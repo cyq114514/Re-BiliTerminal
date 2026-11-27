@@ -45,7 +45,7 @@
                     android:ellipsize="end"
                     android:maxLines="3"
                     android:text="标题标题标题标题标题标题标题标题标题标题标题标题标题标题标题标题"
-                    android:textSize="11sp" />
+                    android:textSize="12sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -73,7 +73,7 @@
                         android:paddingVertical="1dp"
                         android:text="音频"
                         android:textColor="@color/bili_pink"
-                        android:textSize="9sp"
+                        android:textSize="10sp"
                         android:visibility="gone" />
                 </LinearLayout>
             </LinearLayout>
