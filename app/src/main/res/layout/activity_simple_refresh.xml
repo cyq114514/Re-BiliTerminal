@@ -147,58 +147,36 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
-                    <TextView
+                    <!-- 排序胶囊用 ReChip（与番剧页签/搜索筛选同一控件）：颜色与选中态由
+                         ThemeManager 统一落色，这里只声明尺寸与文案，不再写 background/textColor -->
+                    <com.RobinNotBad.BiliClient.ui.widget.ReChip
                         android:id="@+id/sortByFavTime"
                         android:layout_width="wrap_content"
                         android:layout_height="30dp"
                         android:layout_marginEnd="6dp"
-                        android:background="@drawable/sel_filter_chip"
-                        android:gravity="center"
-                        android:paddingHorizontal="12dp"
-                        android:singleLine="true"
-                        android:text="收藏时间"
-                        android:textColor="@color/sel_bangumi_tab_text"
-                        android:textSize="12sp" />
+                        android:text="收藏时间" />
 
-                    <TextView
+                    <com.RobinNotBad.BiliClient.ui.widget.ReChip
                         android:id="@+id/sortByView"
                         android:layout_width="wrap_content"
                         android:layout_height="30dp"
                         android:layout_marginEnd="6dp"
-                        android:background="@drawable/sel_filter_chip"
-                        android:gravity="center"
-                        android:paddingHorizontal="12dp"
-                        android:singleLine="true"
-                        android:text="播放量"
-                        android:textColor="@color/sel_bangumi_tab_text"
-                        android:textSize="12sp" />
+                        android:text="播放量" />
 
-                    <TextView
+                    <com.RobinNotBad.BiliClient.ui.widget.ReChip
                         android:id="@+id/sortByPubtime"
                         android:layout_width="wrap_content"
                         android:layout_height="30dp"
                         android:layout_marginEnd="6dp"
-                        android:background="@drawable/sel_filter_chip"
-                        android:gravity="center"
-                        android:paddingHorizontal="12dp"
-                        android:singleLine="true"
-                        android:text="投稿时间"
-                        android:textColor="@color/sel_bangumi_tab_text"
-                        android:textSize="12sp" />
+                        android:text="投稿时间" />
 
                     <!-- 多选管理入口：只有收藏夹内容页会点亮；破坏性操作，执行前二次确认 -->
-                    <TextView
+                    <com.RobinNotBad.BiliClient.ui.widget.ReChip
                         android:id="@+id/manageEntries"
                         android:layout_width="wrap_content"
                         android:layout_height="30dp"
                         android:layout_marginEnd="6dp"
-                        android:background="@drawable/sel_filter_chip"
-                        android:gravity="center"
-                        android:paddingHorizontal="12dp"
-                        android:singleLine="true"
                         android:text="管理"
-                        android:textColor="@color/sel_bangumi_tab_text"
-                        android:textSize="12sp"
                         android:visibility="gone" />
 
                 </LinearLayout>

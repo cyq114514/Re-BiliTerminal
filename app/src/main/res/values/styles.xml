@@ -112,4 +112,43 @@
         <item name="android:windowCloseOnTouchOutside">true</item>
     </style>
 
+    <!-- ============================================================
+         Re Glass × MD3：新组件与动效
+         ============================================================ -->
+
+    <!-- 弹窗窗口动效：由 DialogStyle.apply(dialog) 挂载；关掉界面动画时不挂 -->
+    <style name="Animation.ReDialog" parent="android:Animation">
+        <item name="android:windowEnterAnimation">@anim/re_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/re_dialog_exit</item>
+    </style>
+
+    <!--
+        Re Chip 默认样式。
+        注意：颜色（填充/描边/文字）由 ReChip 在 Java 里按 ThemeManager 落色，
+        XML 只负责尺寸与排版；在布局里再写 android:background 会被控件覆盖。
+    -->
+    <style name="Widget.BiliClient.Chip" parent="Widget.AppCompat.TextView">
+        <item name="android:layout_height">@dimen/chip_height</item>
+        <item name="android:gravity">center</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:paddingLeft">@dimen/chip_padding_horizontal</item>
+        <item name="android:paddingRight">@dimen/chip_padding_horizontal</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <!--
+        Segmented Button 容器：子项由 ReSegmentedButton 在 Java 里生成。
+        必须显式写 parent=""：样式名带点号时 AAPT 会隐式去找父样式 Widget.BiliClient，
+        而它不存在 → 整包资源链接失败（Agent A 构建时已发现，2026-11-27）。
+    -->
+    <style name="Widget.BiliClient.SegmentedButton" parent="">
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:padding">@dimen/segment_padding</item>
+    </style>
+
 </resources>

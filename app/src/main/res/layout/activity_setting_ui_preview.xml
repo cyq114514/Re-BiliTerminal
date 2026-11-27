@@ -98,6 +98,107 @@
                 </LinearLayout>
             </com.RobinNotBad.BiliClient.ui.widget.BiliCardView>
 
+            <!-- ================= Re Glass × MD3 组件画廊 =================
+                 本段只用于视觉验收：颜色全部来自 ThemeManager，不接受任何写死色值。
+                 横向内容用 HorizontalScrollView 包裹，384 圆屏/窄屏下可滑动，不挤压布局。 -->
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="10dp"
+                android:alpha="0.9"
+                android:text="Chip（标签 / 筛选）"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="@dimen/activity_padding_horizontal"
+                    android:paddingEnd="@dimen/activity_padding_horizontal">
+
+                    <com.RobinNotBad.BiliClient.ui.widget.ReChip
+                        android:id="@+id/chip_demo_1"
+                        style="@style/Widget.BiliClient.Chip"
+                        android:layout_width="wrap_content"
+                        android:text="全部" />
+
+                    <com.RobinNotBad.BiliClient.ui.widget.ReChip
+                        android:id="@+id/chip_demo_2"
+                        style="@style/Widget.BiliClient.Chip"
+                        android:layout_width="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:text="番剧" />
+
+                    <com.RobinNotBad.BiliClient.ui.widget.ReChip
+                        android:id="@+id/chip_demo_3"
+                        style="@style/Widget.BiliClient.Chip"
+                        android:layout_width="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:text="已缓存" />
+
+                    <com.RobinNotBad.BiliClient.ui.widget.ReChip
+                        android:id="@+id/chip_demo_4"
+                        style="@style/Widget.BiliClient.Chip"
+                        android:layout_width="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:enabled="false"
+                        android:text="禁用" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="10dp"
+                android:alpha="0.9"
+                android:text="Segmented Button（互斥选项）"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <com.RobinNotBad.BiliClient.ui.widget.ReSegmentedButton
+                android:id="@+id/segment_demo"
+                style="@style/Widget.BiliClient.SegmentedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="6dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="10dp"
+                android:alpha="0.9"
+                android:text="语义色 Token（玻璃结构色不随主题变化）"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/token_swatches"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="6dp"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/contrast_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="8dp"
+                android:alpha="0.7"
+                android:textSize="11sp" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

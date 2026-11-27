@@ -48,6 +48,130 @@
 - **圆屏（`player_ui_round`）不铺顶/底卡片**：圆边缘弦宽放不下；顶栏退回浮动文字 + 1px 阴影，底排上移并加宽侧边距、右列缩到 26dp。**Why:** 384 圆屏实测 5 键底排的外两键会掉出可视圆。
 - **不改按钮顺序、id、Click 与显隐逻辑**；视觉集中在 `PlayerActivity.applyPlayerVisualTheme()` 与 `setPlayerToggleIcon()`，浮层用 shape drawable，避免在 NoSwipe 主题下引入 Material 容器。
 
+## Re Glass × Material 3（2026-11-27 视觉体系升级）
+
+> 一句话：**MD3 在这里提供"颜色的名字"，Re Glass 决定"材质的做法"。**
+> 不迁移 Compose、不换 MD3 主题、不把玻璃卡片改成不透明 Surface。
+
+### 语义色彩（唯一出口 `ThemeManager.getScheme()`）
+
+| MD3 角色 | Re Glass 映射 | 是否随主题变化 |
+|---|---|---|
+| `surface` | 页面黑底 `#000000` | 否（结构色） |
+| `surfaceContainer` | 玻璃卡片 `#4D262626` | **否**（结构色，禁止按主题调透明度） |
+| `surfaceContainerHigh` | 浮层/嵌套卡片 `#66262626` | **否** |
+| `primary` | 强调色（默认 `#FE679A`） | 是 |
+| `primaryContainer` | 高亮卡片底 `primary@0x1A` | 是 |
+| `secondary` | 强调色的低彩度伴色（Tonal Palette tone 80） | 是 |
+| `secondaryContainer` | 半透明次级容器（`secondary@0x24`） | 是 |
+| `outline` | 焦点/选中描边（自定义主题下 = 强调色） | 是 |
+| `outlineVariant` | 卡片发丝描边 `#363636` | **否** |
+| `onSurface` | 主要文字 `#EBE0E2` | 否 |
+| `onSurfaceVariant` | 次要文字 `#999999` | 否 |
+| `error` / `success` / `warning` | `#FF5722` / `#7BC86C` / `#FFB74D` | 否 |
+
+- **组件不许再写死 RGB**：新代码一律 `ThemeManager.getPrimary()` / `getSecondary()` / `getSurfaceContainer()` …
+  需要更细的档位用 `ThemeManager.getPrimaryPalette().tone(60)`（HCT 0~100 明度色阶）。
+- **默认主题逐像素不变**：`ReColorScheme.DEFAULT` 全是改造前常量，不走任何算法。
+- **`onPrimary` 自适应只发生在自定义主题**：自定义强调色配白字对比度 < 3.0 时自动改用同色系暗字；
+  默认粉配白字（约 2.2:1）是既成视觉语言，**不改**。
+
+### 卡片材质（不可动）
+
+- 玻璃卡片 = `surfaceContainer` 半透明底 + `outlineVariant` 0.5dp 描边 + `card_round_new` 10dp；
+  **不得**改成 MD3 默认不透明 Surface，**不得**为了"更像 MD3"统一调透明度。
+- 卡片仍走 `press_scale` 按压缩放（API 23+），不叠 MD3 水波纹。
+- 全局「卡片透明度」设置（`UiAlpha`）继续生效；新组件在取色时用 `UiAlpha.fade()` 自行折算。
+
+### 组件状态（P0，统一口径）
+
+| 状态 | 表现 | Token |
+|---|---|---|
+| Default | 玻璃底 + 发丝描边 | `surfaceContainer` / `outlineVariant` |
+| Pressed | 内容之上叠 12% 状态层（卡片走按压缩放） | `STATE_PRESSED_ALPHA 0x1F` |
+| Focused | 12% 状态层 | `STATE_FOCUSED_ALPHA 0x1F` |
+| Selected / Checked | 强调色实底或 20% 强调槽 + 强调文字 | `primary` / `primaryContainer` |
+| Disabled | 内容整体 38%，底不变 | `STATE_DISABLED_CONTENT_ALPHA 0x61` |
+
+- 新组件用 `StateLayer.pill(...)`（自绘 overlay，跟随圆角）；**旧卡片不要改造**，避免一次全站换交互。
+
+### Chip（`ReChip`）
+
+- 用途：搜索筛选、番剧分类、动态分类、标签、收藏夹筛选。**不是**所有文字标签都要变 chip。
+- 尺寸：高 28dp、水平内边距 10dp、圆角 `radius_chip` 14dp、文字 12sp 单行省略；
+  触摸目标自动补到 48dp。
+- 颜色：未选中 = 玻璃底 + 发丝描边 + 次要文字；选中 = 强调色实底 + `onPrimary` 文字。
+- 点击默认切换选中（`setToggleOnClick(false)` 可关）；切换动效 160ms 颜色过渡。
+- 布局里**不要**写 `android:background`，会被控件的状态层替换。
+
+**已迁移到 ReChip（2026-11-27，第一批）**：
+
+| 位置 | 说明 |
+|---|---|
+| 番剧页签 tab0~3 + 索引筛选行 | 原先手拼 `chipBackground()`，未选中是 `0x15000000`（偏暗、无描边），已回到卡片 token |
+| 搜索页类别页签 | 同上，删除 `searchChipBackground()` |
+| 收藏夹排序/管理 chip | 同上，`styleChip/applyChipState` 只保留尺寸 |
+
+**仍保留 `@drawable/sel_filter_chip` 的位置**：源列表「导入/嗅探/还原」、源匹配头部、源搜索、番剧源入口、
+`activity_simple_refresh` 的非排序动作。这些胶囊**没有选中态**，现状与 ReChip 未选中视觉一致，
+迁移只增加回归面，故不动。若其中之一将来需要选中态，必须改用 `ReChip`（否则又会踩 `sel_filter_chip`
+选中态写死 `bili_pink` 的老坑）。
+
+### Segmented Button（`ReSegmentedButton`）
+
+- 只用于**互斥**且选项 2~4 个的场合（内容分类、播放模式、少量设置项）。
+- 视觉：整块玻璃容器（`surfaceContainer` + `outlineVariant` + 14dp），
+  选中槽 = 强调色 20% 填充 + 强调色 0.5dp 描边 + 强调色文字；未选中 = 次要文字、无底。
+- 尺寸：单项高 32dp，容器内边距 2dp；文字 12sp 单行，`setSegmentTextSizeSp()` 可在手表降到 11sp。
+- 选中切换 160ms 过渡；换主题直接落终态。
+
+### 弹窗与底部面板
+
+- `AdaptiveDialog`：`dialog_bg` + `card_round_new` + 0.5dp `outlineVariant`；标题 16sp 粗、正文 13sp、
+  按钮 13sp 文字按钮，统一由 `DialogStyle.apply()` 挂 200ms 淡入 + 0.96 缩放，退出 140ms。
+- 关掉「界面过渡动画」后**不挂**动效（`DesignTokens.duration()` 返回 0）。
+- `AdaptiveDialog.applySize()` 的圆屏几何属于圆屏窗口的责任范围，**本窗口不改**。
+- BottomSheet 顶部圆角从 16dp 收到 `card_round_new`（10dp），与三档圆角规范一致。
+
+### 动效规范（`DesignTokens`）
+
+| 场景 | 时长 | 插值 |
+|---|---|---|
+| 状态反馈（按下/焦点） | 120ms | `DesignTokens.standard()` |
+| 选中切换（chip / segment） | 160ms | `standard()` |
+| 弹窗进入 | 200ms | `decelerate_cubic`（XML） |
+| 弹窗退出 | 140ms | `accelerate_quad`（XML） |
+
+- 只做 alpha / 颜色 / 极轻 scale；**不做位移、回弹、发光、模糊**。
+- 所有时长必须经过 `DesignTokens.duration()`，跟随「关闭界面过渡动画」开关。
+- 低性能设备优先：不为动效新增 View 层级，不在 `onDraw` 里逐帧算渐变。
+
+### 动态取色（唯一来源：应用内自定义壁纸）
+
+- 优先级：**手动指定主题 > 动态取色（应用内壁纸主色） > Re 默认主题**。
+  实现即 `ThemeManager.resolveEffectiveSeed()`（手选优先，未手选且背景图启用时用图主色）。
+- **绝对禁止**读取系统壁纸 / 使用系统 Monet / 因 Android 12+ 自动应用系统动态色。
+  系统壁纸变化不得影响应用主题。
+- 取色链路：`BackgroundManager.importImage()` → `ImageSeeder.extractSeed()`（色相直方图 + HCT 圆平均）
+  → `ThemeManager.derive()` → `ReColorScheme`（Tonal Palette 派生）。
+- 性能：解码/取色全部在后台线程；采样边长 112px；主色与亮度随图落盘
+  （`bg_image_seed` / `bg_image_luma`），冷启动零解码；`SEED_VERSION` 变更时自动重算。
+- 失败回退：无图 / 取色为 0（灰阶图）/ URI 失效 / 版本不符 → 回退默认主题或手选色。
+
+### 配色可读性（评估，不自动改材质）
+
+- `ThemeContrast.evaluate()`：把 `card_bg_new` 的 30% alpha 与壁纸亮度合成后再算 WCAG 对比度；
+  正文阈值 4.5、图标/次要文字 3.0。
+- 结果只用于**提示**（界面预览页 / 主题配色页），不允许据此自动改透明度或圆角。
+- 已知偏差：亮度线性混合对 sRGB 是近似，误差约 ±0.5 个对比度单位；不是无障碍合规报告。
+
+### 圆屏与方屏的通用视觉要求
+
+- 颜色语义、卡片材质、组件状态**与屏幕形态无关**：圆屏和方屏共享同一套 token。
+- 本窗口不检测屏幕形态、不算安全区、不改圆屏布局；新组件靠父布局的既有内缩工作。
+- 新组件必须能在窄宽（384 圆屏内容宽约 271px）下不溢出：文字单行省略、横向内容可滚动、
+  触摸目标 ≥ 48dp。
+
 ## 通用清单
 
 - 图标只用一套风格（项目现有 `icon_*.xml` 为 filled vector），正文/按钮里不用 emoji，不手画复杂 vector 路径。

@@ -19,6 +19,12 @@
     <dimen name="radius_chip">14dp</dimen>
     <dimen name="badge_padding_horizontal">4dp</dimen>
     <dimen name="badge_padding_vertical">1dp</dimen>
+
+    <!-- Re Glass × MD3 组件尺寸（与 DesignTokens.java 一一对应，勿单方面改值） -->
+    <dimen name="chip_height">28dp</dimen>
+    <dimen name="chip_padding_horizontal">10dp</dimen>
+    <dimen name="segment_height">32dp</dimen>
+    <dimen name="segment_padding">2dp</dimen>
     <dimen name="menu_button_label_spacing">6dp</dimen>
     <dimen name="topbar_padding_horizontal">12dp</dimen>
 

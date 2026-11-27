@@ -13,7 +13,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.RobinNotBad.BiliClient.R;
-import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.adapter.BgmGridAdapter;
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardAdapter;
@@ -23,6 +22,7 @@ import com.RobinNotBad.BiliClient.api.BgmApi;
 import com.RobinNotBad.BiliClient.api.BgmCache;
 import com.RobinNotBad.BiliClient.model.bgm.BgmSubject;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.ui.widget.ReChip;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -48,7 +48,8 @@ public class BangumiActivity extends InstanceActivity {
     /** 收起时显示的筛选行数：排序 + 前两组 */
     private static final int FILTER_COLLAPSED_ROWS = 3;
 
-    private TextView[] tabs;
+    /** 页签是 ReChip（颜色/状态由 ThemeManager 统一管，不再在业务代码里拼 drawable） */
+    private ReChip[] tabs;
     private SwipeRefreshLayout[] refreshes;
     //空态/失败态：4 个 tab 共用一块（X-11，此前布局无该节点、失败只有 toast）
     private TextView emptyTip;
@@ -104,7 +105,7 @@ public class BangumiActivity extends InstanceActivity {
         //所以这里不能用 setTopbarExit()（finish 会直接退出应用）：点返回箭头要回到导航菜单。
         setMenuClick();
 
-        tabs = new TextView[]{findViewById(R.id.tab0), findViewById(R.id.tab1),
+        tabs = new ReChip[]{findViewById(R.id.tab0), findViewById(R.id.tab1),
                 findViewById(R.id.tab2), findViewById(R.id.tab3)};
         refreshes = new SwipeRefreshLayout[]{findViewById(R.id.refresh0), findViewById(R.id.refresh1),
                 findViewById(R.id.refresh2), findViewById(R.id.refresh3)};
@@ -124,6 +125,11 @@ public class BangumiActivity extends InstanceActivity {
             recyclers[i].setLayoutManager(new CustomLinearManager(this));
             ImageAutoLoadScrollListener.install(recyclers[i]);
             final int idx = i;
+            //选中态由 switchTab 统一控制：点一下自动切换会和它打架，导致状态来回跳
+            tabs[i].setToggleOnClick(false);
+            //尺寸沿用改造前（30dp 高 / 13sp / 左右 14dp），只换承载控件与配色来源
+            tabs[i].setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+            tabs[i].setPadding(dp(14), 0, dp(14), 0);
             tabs[i].setOnClickListener(v -> switchTab(idx));
         }
         if (!recommendEnabled) tabs[TAB_RECOMMEND].setVisibility(View.GONE);
@@ -219,23 +225,14 @@ public class BangumiActivity extends InstanceActivity {
         });
     }
 
-    /** Tab/筛选 chip 的胶囊底：选中=主题色、未选中=暗底（与 sel_filter_chip 同形，颜色跟随主题） */
-    private android.graphics.drawable.GradientDrawable chipBackground(boolean selected) {
-        android.graphics.drawable.GradientDrawable drawable = new android.graphics.drawable.GradientDrawable();
-        drawable.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        drawable.setCornerRadius(dp(14));
-        drawable.setColor(selected ? ThemeManager.getPrimary() : 0x15000000);
-        return drawable;
-    }
-
     private void switchTab(int tab) {
         if (tab == TAB_RECOMMEND && !recommendEnabled) tab = TAB_FOLLOWING;
         currentTab = tab;
         for (int i = 0; i < TAB_COUNT; i++) {
-            //选中态：主题色胶囊底白字，选中加粗——背景在代码里按主题色重建，
-            //sel_filter_chip 的硬编码旧粉不随主题（一致性整改）
-            tabs[i].setSelected(i == tab);
-            tabs[i].setBackground(chipBackground(i == tab));
+            //选中态由 ReChip 按主题色填充并做 160ms 过渡；加粗是页签特有的第二重信号，保留。
+            //此前这里手拼 drawable，未选中色是 0x15000000（8% 黑），与 DESIGN.md
+            //「未选中 = 玻璃卡片底 + 发丝描边」不一致，切主题时也不会跟随。
+            tabs[i].setChecked(i == tab);
             tabs[i].setTypeface(null, i == tab ? Typeface.BOLD : Typeface.NORMAL);
             refreshes[i].setVisibility(i == tab ? View.VISIBLE : View.GONE);
         }
@@ -577,17 +574,15 @@ public class BangumiActivity extends InstanceActivity {
         return row;
     }
 
-    private TextView createFilterChip(String text, boolean selected, View.OnClickListener listener) {
-        TextView chip = new TextView(this);
+    private ReChip createFilterChip(String text, boolean selected, View.OnClickListener listener) {
+        ReChip chip = new ReChip(this);
         chip.setText(text);
         //12sp→13sp、26dp→30dp：与顶栏 Tab 胶囊同一字号/触控档（此前字小面小，手表难点）
-        chip.setTextSize(13);
-        chip.setGravity(Gravity.CENTER);
+        chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
         chip.setPadding(dp(10), 0, dp(10), 0);
-        //背景与文字色走代码级主题色（原硬编码 0xFF888888/#FB7299 不随主题）
-        chip.setBackground(chipBackground(selected));
-        chip.setSelected(selected);
-        chip.setTextColor(selected ? 0xFFFFFFFF : getResources().getColor(R.color.text_gray));
+        //点选后整行会被 renderFilterRows() 重建，这里不能再自增选中态
+        chip.setToggleOnClick(false);
+        chip.setChecked(selected, false);
         chip.setOnClickListener(listener);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));

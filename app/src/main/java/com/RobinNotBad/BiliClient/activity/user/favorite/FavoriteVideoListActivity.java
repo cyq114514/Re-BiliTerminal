@@ -50,8 +50,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     private long longClickTimestamp;
 
     private String order = FavoriteApi.ORDER_FAV_TIME;
-    private TextView sortByFavTime, sortByView, sortByPubtime, manageEntries;
-    private int unselectedSortColor;
+    private com.RobinNotBad.BiliClient.ui.widget.ReChip sortByFavTime, sortByView, sortByPubtime, manageEntries;
     private boolean managing = false;
     private boolean loading = false;
 
@@ -249,9 +248,8 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         sortByView = findViewById(R.id.sortByView);
         sortByPubtime = findViewById(R.id.sortByPubtime);
         manageEntries = findViewById(R.id.manageEntries);
-        unselectedSortColor = getResources().getColor(R.color.text_gray);
 
-        //胶囊化：与番剧页签、搜索筛选同一套观感（选中=主题色底白字，未选中=半透明暗底）
+        //胶囊化：与番剧页签、搜索筛选同一套控件（ReChip），颜色/状态由 ThemeManager 统一
         styleChip(sortByFavTime);
         styleChip(sortByView);
         styleChip(sortByPubtime);
@@ -266,31 +264,25 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         manageEntries.setOnClickListener(view -> toggleManage());
     }
 
-    /** 把纯文字按钮改成胶囊 chip：圆角、高度 30dp、左右 12dp 内边距（颜色在 updateSortColors 里刷） */
-    private void styleChip(TextView chip) {
+    /**
+     * 胶囊化：只保留既有尺寸（30dp 高 / 左右 12dp），颜色与选中态交给 {@code ReChip}。
+     *
+     * <p>此前这里手拼 {@code GradientDrawable}（未选中 0x1F000000），与
+     * DESIGN.md「未选中 = 玻璃卡片底 + 发丝描边」不一致，且与番剧页签是两套实现。
+     */
+    private void styleChip(com.RobinNotBad.BiliClient.ui.widget.ReChip chip) {
         if (chip == null) return;
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(14));
-        bg.setColor(0x1F000000);
-        chip.setBackground(bg);
-        chip.setGravity(Gravity.CENTER);
+        //选中态由 updateSortColors 统一控制，点击不自动切换
+        chip.setToggleOnClick(false);
         chip.setMinHeight(dp(30));
         chip.setPadding(dp(12), 0, dp(12), 0);
         chip.setSingleLine(true);
     }
 
-    /** 按选中态刷 chip 的背景与文字色（跟随主题色） */
-    private void applyChipState(TextView chip, boolean selected) {
+    /** 按选中态刷新 chip（底色/文字色/过渡都由 ReChip 按主题色处理） */
+    private void applyChipState(com.RobinNotBad.BiliClient.ui.widget.ReChip chip, boolean selected) {
         if (chip == null) return;
-        android.graphics.drawable.Drawable bg = chip.getBackground();
-        if (bg instanceof android.graphics.drawable.GradientDrawable) {
-            android.graphics.drawable.GradientDrawable shape =
-                    (android.graphics.drawable.GradientDrawable) bg.mutate();
-            shape.setColor(selected ? ThemeManager.getPrimary() : 0x1F000000);
-            chip.setBackground(shape);
-        }
-        chip.setTextColor(selected ? android.graphics.Color.WHITE : unselectedSortColor);
+        chip.setChecked(selected);
     }
 
     private void switchOrder(String target) {

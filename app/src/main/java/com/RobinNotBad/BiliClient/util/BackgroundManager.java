@@ -65,6 +65,14 @@ public class BackgroundManager {
      */
     public static final String KEY_SEED_VERSION = "bg_image_seed_ver";
 
+    /**
+     * 背景图平均相对亮度（0~1），导入时随主色一起落盘。
+     *
+     * <p>用途：评估"亮壁纸 + 30% 玻璃卡片"合成后文字还能不能读（见 {@code ThemeContrast}）。
+     * 缺省 -1 = 还没算过；老版本导入的图在解码时补算。
+     */
+    public static final String KEY_LUMA = "bg_image_luma";
+
     /** 当前取色算法版本；改动 {@code ImageSeeder} 的选色逻辑时 +1 */
     private static final int SEED_VERSION = 3;
 
@@ -133,10 +141,12 @@ public class BackgroundManager {
             //主色提取顺手在这里做掉：位图已经在内存里，且本方法本来就在后台线程；
             //落盘后开屏与全站强调色都能零成本读到（见 ThemeManager 的有效种子解析）
             int seed = ImageSeeder.extractSeed(bitmap);
+            float luma = ImageSeeder.averageLuminance(bitmap);
             bitmap.recycle();
 
             SharedPreferencesUtil.putString(KEY_PATH, target.getAbsolutePath());
             SharedPreferencesUtil.putInt(KEY_SEED, seed);
+            SharedPreferencesUtil.putFloat(KEY_LUMA, luma);
             SharedPreferencesUtil.putBoolean(KEY_SEED_DONE, true);
             SharedPreferencesUtil.putInt(KEY_SEED_VERSION, SEED_VERSION);
             //换了图，缓存必须失效
@@ -159,6 +169,7 @@ public class BackgroundManager {
         SharedPreferencesUtil.putBoolean(KEY_ENABLE, false);
         //主色跟着图一起失效，否则删图后还会残留一个"来自背景图"的主题色
         SharedPreferencesUtil.removeValue(KEY_SEED);
+        SharedPreferencesUtil.removeValue(KEY_LUMA);
         SharedPreferencesUtil.removeValue(KEY_SEED_DONE);
         SharedPreferencesUtil.removeValue(KEY_SEED_VERSION);
         resetCache();
@@ -181,6 +192,22 @@ public class BackgroundManager {
         //注意不能写 seed > 0：不透明 ARGB 是 0xFFRRGGBB，在 Java 里恒为负数
         if (seed == 0) return 0;
         return 0xFF000000 | (seed & 0x00FFFFFF);
+    }
+
+    /**
+     * 背景图的实际平均亮度（已按「暗度」折算），供可读性评估用。
+     *
+     * <p>暗度是黑色遮罩，合成后 RGB 近似按 {@code 1 - dim} 缩放，因此亮度也按同一系数近似。
+     * 这是**估算**，不追求逐像素精确——它只用来判断"文字会不会读不清"这一档粒度。
+     *
+     * @return 0~1；未启用背景图 / 没有图 / 还没算过时返回 -1
+     */
+    public static float getEffectiveLuminance() {
+        if (!isEnabled()) return -1f;
+        float luma = SharedPreferencesUtil.getFloat(KEY_LUMA, -1f);
+        if (luma < 0f) return -1f;
+        float dim = getDim() / 100f;
+        return Math.max(0f, Math.min(1f, luma * (1f - dim)));
     }
 
     private static void resetCache() {
@@ -242,10 +269,12 @@ public class BackgroundManager {
         if (SharedPreferencesUtil.getBoolean(KEY_SEED_DONE, false)
                 && SharedPreferencesUtil.getInt(KEY_SEED_VERSION, 0) == SEED_VERSION) return;
         int seed = ImageSeeder.extractSeed(bitmap);
+        float luma = ImageSeeder.averageLuminance(bitmap);
         SharedPreferencesUtil.putInt(KEY_SEED, seed);
+        SharedPreferencesUtil.putFloat(KEY_LUMA, luma);
         SharedPreferencesUtil.putBoolean(KEY_SEED_DONE, true);
         SharedPreferencesUtil.putInt(KEY_SEED_VERSION, SEED_VERSION);
-        Logu.d("background", "背景图主色计算完成：" + Integer.toHexString(seed));
+        Logu.d("background", "背景图主色计算完成：" + Integer.toHexString(seed) + "，亮度 " + luma);
     }
 
     /**

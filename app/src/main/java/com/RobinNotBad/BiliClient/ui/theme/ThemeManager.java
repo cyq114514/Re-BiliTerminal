@@ -72,6 +72,11 @@ public final class ThemeManager {
     private static int primarySoft = DEFAULT_PRIMARY_SOFT;
     private static int primaryBorder = DEFAULT_PRIMARY_BORDER;
     private static int ambient = DEFAULT_AMBIENT;
+    /**
+     * 当前生效的完整语义色板。默认主题下直接指向 {@link ReColorScheme#DEFAULT}（零计算），
+     * 自定义种子时由 {@link #derive()} 整体替换。
+     */
+    private static ReColorScheme scheme = ReColorScheme.DEFAULT;
 
     /** 已创建组件的刷新回调；用弱引用，Activity 销毁后自动失效 */
     private static final List<WeakReference<OnThemeChangedListener>> LISTENERS = new ArrayList<>();
@@ -108,6 +113,114 @@ public final class ThemeManager {
     public static int getAmbient() {
         ensureLoaded();
         return themeActive() ? ambient : DEFAULT_AMBIENT;
+    }
+
+    // ------------------------------------------------------------------ 语义色（MD3 角色）
+
+    /**
+     * 当前完整的语义色板。
+     *
+     * <p>默认主题（或关掉新版美学）返回 {@link ReColorScheme#DEFAULT} 常量对象，
+     * 不分配、不计算；自定义种子返回派生方案。所有新组件应只读这里，
+     * 不要再硬编码某个 RGB。
+     */
+    public static ReColorScheme getScheme() {
+        ensureLoaded();
+        return themeActive() ? scheme : ReColorScheme.DEFAULT;
+    }
+
+    /** 半透明强调色容器（高亮卡片底），语义同 MD3 primaryContainer */
+    public static int getPrimaryContainer() {
+        return getScheme().primaryContainer;
+    }
+
+    /** 强调色实底上的文字/图标色；自定义主题下会按对比度自适应 */
+    public static int getOnPrimary() {
+        return getScheme().onPrimary;
+    }
+
+    public static int getSecondary() {
+        return getScheme().secondary;
+    }
+
+    public static int getSecondaryContainer() {
+        return getScheme().secondaryContainer;
+    }
+
+    public static int getOnSecondaryContainer() {
+        return getScheme().onSecondaryContainer;
+    }
+
+    /** 页面背景语义色（黑底） */
+    public static int getSurface() {
+        return getScheme().surface;
+    }
+
+    /** Re 玻璃卡片底（结构色，不随主题变化） */
+    public static int getSurfaceContainer() {
+        return getScheme().surfaceContainer;
+    }
+
+    /** 较高层级玻璃浮层底（结构色） */
+    public static int getSurfaceContainerHigh() {
+        return getScheme().surfaceContainerHigh;
+    }
+
+    /** 页面内二级底（比黑底亮一档，非卡片场景用；结构色） */
+    public static int getSurfaceVariant() {
+        return getScheme().surfaceVariant;
+    }
+
+    public static int getOnSurface() {
+        return getScheme().onSurface;
+    }
+
+    public static int getOnSurfaceVariant() {
+        return getScheme().onSurfaceVariant;
+    }
+
+    /** 强调/焦点描边：默认主题是中性亮灰，自定义主题跟随强调色 */
+    public static int getOutline() {
+        return getScheme().outline;
+    }
+
+    /** 原有卡片发丝描边（结构色，不随主题变化） */
+    public static int getOutlineVariant() {
+        return getScheme().outlineVariant;
+    }
+
+    public static int getError() {
+        return getScheme().error;
+    }
+
+    public static int getSuccess() {
+        return getScheme().success;
+    }
+
+    public static int getWarning() {
+        return getScheme().warning;
+    }
+
+    /** 主色调色板（HCT 0~100 明度色阶），供需要更多档位的组件取值 */
+    public static TonalPalette getPrimaryPalette() {
+        return getScheme().primaryPalette;
+    }
+
+    public static TonalPalette getSecondaryPalette() {
+        return getScheme().secondaryPalette;
+    }
+
+    public static TonalPalette getNeutralPalette() {
+        return getScheme().neutralPalette;
+    }
+
+    public static TonalPalette getNeutralVariantPalette() {
+        return getScheme().neutralVariantPalette;
+    }
+
+    /** 当前配色是否由"应用内自定义壁纸"驱动（= 没手选过 + 背景图已启用 + 取到主色） */
+    public static boolean isDynamicFromWallpaper() {
+        return isSeedFromBackground();
     }
 
     /** 用户选择的种子色（不管新版美学是否开启，供设置页展示） */
@@ -238,6 +351,7 @@ public final class ThemeManager {
             primarySoft = DEFAULT_PRIMARY_SOFT;
             primaryBorder = DEFAULT_PRIMARY_BORDER;
             ambient = DEFAULT_AMBIENT;
+            scheme = ReColorScheme.DEFAULT;
             return;
         }
         double[] hct = toHct(effectiveSeed);
@@ -253,6 +367,9 @@ public final class ThemeManager {
         // 彩度略微收一点，避免大面积泛色过艳
         double ambientTone = Math.min(70d, tone + 2d);
         ambient = fromHct(hue, Math.max(chroma * 0.95d, 8d), ambientTone, primary);
+
+        // 语义色板：玻璃结构色全部保持不变，只派生强调色/次级/描边/氛围
+        scheme = ReColorScheme.fromSeed(effectiveSeed, primary, primarySoft, ambient);
     }
 
     /**

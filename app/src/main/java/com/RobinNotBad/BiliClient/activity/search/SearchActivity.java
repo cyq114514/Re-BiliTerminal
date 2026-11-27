@@ -77,13 +77,13 @@ public class SearchActivity extends InstanceActivity {
      * 会把刚收起的头部又弹回来——这是"快速滑动时顶部栏突然显现"的直接来源。
      */
     private int recyclerScrollState = RecyclerView.SCROLL_STATE_IDLE;
-    /** 类别页签的占位监听只注册一次（buildSearchTabs 每次搜索都会重建内层胶囊） */
-    private boolean tabsPaddingBound = false;
+    /** 头部让位高度的布局监听只注册一次（buildSearchTabs 每次搜索都会重建内层胶囊） */
+    private boolean headerPaddingBound = false;
     private boolean refreshing = false;
     /** 方向累计器（px）：慢速拖动时每帧只有 1~3px，人手微停顿/回抖就让单帧 dy 反号，
      * 按单帧符号翻头部会"收起又弹出"循环（2026-11-14 用户报告）。同向累计跨过阈值才算一次真实意图 */
     private float scrollAccum;
-    /** 头部收起/展开动画进行中：页签 onLayoutChange 每帧都会把 syncTabsPadding 调起来，不能跟动画抢 padding */
+    /** 头部收起/展开动画进行中：头部 onLayoutChange 每帧都会把 syncHeaderPadding 调起来，不能跟动画抢 padding */
     private boolean headerAnimating = false;
     private ValueAnimator headerAnimator;
     /** 一次手势内头部最多翻转一次：在手势边界（DRAGGING 进入 / IDLE 回到静止）解锁。
@@ -120,7 +120,7 @@ public class SearchActivity extends InstanceActivity {
     ViewPagerFragmentAdapter vpfAdapter;
     //类别页签（适配审计 P2-11）：结果分类胶囊条，随 ViewPager 翻页同步选中态
     View searchTabsScroll;
-    final java.util.List<TextView> tabChips = new ArrayList<>();
+    final java.util.List<com.RobinNotBad.BiliClient.ui.widget.ReChip> tabChips = new ArrayList<>();
     //构建 fragmentList 时所用的排序配置串；onResume 发现配置变了（用户在「搜索类别排序」页
     //拖完回来）就整页重建，见 onResume 注释
     private String appliedCategoryOrder = "";
@@ -641,14 +641,19 @@ public class SearchActivity extends InstanceActivity {
         if (container == null) return;
         searchTabsScroll = findViewById(R.id.search_tabs_scroll);
         container.removeAllViews();
-        //给内容区腾出页签高度：页签悬浮在 ViewPager 上，不垫的话第一行结果卡被压住。
-        //高度不能写死 36dp：字体放大后 13sp 文字撑高胶囊，固定值会把第一行结果压掉一截
-        //（用户反馈 2026-11-08「分类有点挡」）。改成按页签实测高度垫，并额外留 6dp 间隙
-        if (!tabsPaddingBound) {
-            tabsPaddingBound = true;
-            searchTabsScroll.addOnLayoutChangeListener((v, left, top, right, bottom,
-                                                        oldLeft, oldTop, oldRight, oldBottom) ->
-                    syncTabsPadding());
+        //给内容区腾出「整个头部」的高度：搜索框与类别页签都悬浮在 ViewPager 上（viewPager 顶部锚的是顶栏，
+        //见 activity_search.xml），不垫的话第一行结果卡会被压住。此前只垫了页签高度，
+        //搜索栏那 40 余 dp 也算漏了，于是分类条正好压在结果卡头上（2026-11-27 用户反馈）。
+        //高度不能写死：字体放大后 13sp 文字会撑高胶囊，改为按 search_header 实测高度垫，另留 6dp 间隙。
+        //监听挂在 search_header 上（原来挂页签）：页签显隐、旋屏、字体变化都会改变头部高度，只盯页签会漏
+        if (!headerPaddingBound && searchHeader != null) {
+            headerPaddingBound = true;
+            //post 出去再垫：回调发生在 layout 过程中，直接 setPadding 会触发
+            //"requestLayout() improperly called during layout"，部分 ROM 上这一帧不生效
+            View header = searchHeader;
+            header.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                              oldLeft, oldTop, oldRight, oldBottom) ->
+                    header.post(this::syncHeaderPadding));
         }
         tabChips.clear();
         int padH = ToolsUtil.dp2px(10f);
@@ -656,16 +661,19 @@ public class SearchActivity extends InstanceActivity {
             String key = keys.get(i);
             String label = SearchSortActivity.CATEGORY_NAMES.get(key);
             if (label == null) label = key;
-            TextView chip = new TextView(this);
+            //ReChip：底色/文字色随 ThemeManager，选中切换带 160ms 过渡；
+            //原先手拼 drawable 的未选中色是 0x15000000（8% 黑），与卡片 token 不一致
+            com.RobinNotBad.BiliClient.ui.widget.ReChip chip =
+                    new com.RobinNotBad.BiliClient.ui.widget.ReChip(this);
             chip.setText(label);
             chip.setTextSize(13);
-            chip.setGravity(android.view.Gravity.CENTER);
             chip.setPadding(padH, 0, padH, 0);
+            //选中态由 selectTab() 统一设置：点一下自动切换会和 ViewPager 的当前页打架
+            chip.setToggleOnClick(false);
             int idx = i;
             chip.setOnClickListener(v -> viewPager.setCurrentItem(idx, true));
             //高度用 minHeight + wrap_content：固定 30dp 在字体放大时会把 13sp 文字裁掉
             chip.setMinHeight(ToolsUtil.dp2px(30f));
-            chip.setGravity(android.view.Gravity.CENTER);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.setMargins(0, 0, ToolsUtil.dp2px(6f), 0);
@@ -677,42 +685,38 @@ public class SearchActivity extends InstanceActivity {
     }
 
     /**
-     * 结果列表顶部给「悬浮类别页签」让出的高度，只该在页签真正可见时存在。
+     * 结果列表顶部要给「悬浮头部」让出的高度（搜索框 + 类别页签 + 6dp 间隙）。
      *
-     * <p>页签现在收在 search_header 里跟着搜索框一起收起，收起后再留着这块 padding
-     * 会在顶栏下沿空出一条带（页签已经不在了，没人填它）。
+     * <p>viewPager 的顶边锚在顶栏上沿，整个 search_header 是浮在它上面的，所以列表必须整体下移
+     * 一个头部高度。此前只垫了页签高度，搜索栏那一段没算，分类条就压在结果卡头上
+     * （2026-11-27 用户反馈：分类与搜索框都压在卡片上方）。
+     *
+     * <p>高度不写死：字体放大、页签显隐、旋屏都会变；实测取不到时（首帧前 / 头部刚 GONE）
+     * 回落到收起前缓存的高度 {@link #searchHeaderHeight}。
      */
-    /** 页签可见时应垫给 viewPager 的顶 padding：页签实测高度 + 间隙（高度不能写死，字体放大胶囊会撑高） */
-    private int tabsPadHeight() {
-        if (searchTabsScroll == null || searchTabsScroll.getVisibility() != View.VISIBLE) return 0;
-        return searchTabsScroll.getHeight() + ToolsUtil.dp2px(6f);
+    private int headerPadHeight() {
+        View header = searchHeader != null ? searchHeader : searchBar;
+        if (header == null) return 0;
+        int h = header.getHeight();
+        if (h <= 0) h = searchHeaderHeight;
+        if (h <= 0) return 0;
+        return h + ToolsUtil.dp2px(6f);
     }
 
-    private void syncTabsPadding() {
+    private void syncHeaderPadding() {
         if (viewPager == null) return;
-        //收起/展开动画每帧都在改 viewPager padding，页签的 onLayoutChange 又会每帧把这里调起来，
+        //收起/展开动画每帧都在改 viewPager padding，头部的 onLayoutChange 又会每帧把这里调起来，
         //动画期间必须让位，动画收尾的监听里会补调一次
         if (headerAnimating) return;
-        int top = searchBarVisible ? tabsPadHeight() : 0;
+        int top = searchBarVisible ? headerPadHeight() : 0;
         if (viewPager.getPaddingTop() != top) viewPager.setPadding(0, top, 0, 0);
     }
 
     private void selectTab(int position) {
         for (int i = 0; i < tabChips.size(); i++) {
-            TextView chip = tabChips.get(i);
-            boolean selected = i == position;
-            chip.setSelected(selected);
-            chip.setBackground(searchChipBackground(selected));
-            chip.setTextColor(selected ? 0xFFFFFFFF : getResources().getColor(R.color.text_gray));
+            //ReChip 自己管底色/文字色与选中过渡，这里只负责"谁是当前页"
+            tabChips.get(i).setChecked(i == position);
         }
-    }
-
-    private android.graphics.drawable.GradientDrawable searchChipBackground(boolean selected) {
-        android.graphics.drawable.GradientDrawable drawable = new android.graphics.drawable.GradientDrawable();
-        drawable.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        drawable.setCornerRadius(ToolsUtil.dp2px(14f));
-        drawable.setColor(selected ? ThemeManager.getPrimary() : 0x15000000);
-        return drawable;
     }
 
     /**
@@ -721,10 +725,11 @@ public class SearchActivity extends InstanceActivity {
      * 否则不透明底板会把下面的搜索结果盖掉。
      */
     private void showKeywordPanel() {
-        //回到历史/建议面板时隐藏类别页签（适配审计 P2-11），同时收回给内容区垫的高度
+        //回到历史/建议面板时隐藏类别页签（适配审计 P2-11），同时按新头部高度重算让位
+        //（历史/建议卡自己锚在 search_header 下沿，不受这个 padding 影响）
         if (searchTabsScroll != null) {
             searchTabsScroll.setVisibility(View.GONE);
-            syncTabsPadding();
+            syncHeaderPadding();
         }
         //热搜开关关闭时一律显示历史卡：两张卡同位叠放互斥，给历史让位就等于关掉热搜面板
         if (hotSearchEnabled && !hotSearchList.isEmpty()) {
@@ -1024,7 +1029,8 @@ public class SearchActivity extends InstanceActivity {
 
         //视觉偏移 = paddingTop + translationY。先把 padding 一次性设到目标值（唯一一次 layout），
         //再用 translationY 把内容拉回当前视觉位置，动画期间只动 translationY
-        final int targetPad = show ? tabsPadHeight() : 0;
+        //padding 与头部现在同高：收起时内容与头部同幅度上移，比原来（内容 40dp、头部 84dp）更同步
+        final int targetPad = show ? headerPadHeight() : 0;
         final float contentOffset = viewPager.getPaddingTop() + viewPager.getTranslationY();
         if (viewPager.getPaddingTop() != targetPad) viewPager.setPadding(0, targetPad, 0, 0);
         viewPager.setTranslationY(contentOffset - targetPad);
@@ -1046,14 +1052,14 @@ public class SearchActivity extends InstanceActivity {
                 headerAnimator = null;
                 viewPager.setTranslationY(0); //padding 在动画开始时就已落定，这里只归零视觉补偿
                 if (!show) header.setVisibility(View.GONE); //头部连同页签一起走，结果列表顶上没人再需要让位
-                syncTabsPadding(); //落定补一次：防止页签高度在动画期间变化（如字体放大/旋转）
+                syncHeaderPadding(); //落定补一次：防止头部高度在动画期间变化（页签显隐/字体放大/旋转）
             }
         });
         headerAnimator = animator;
         animator.start();
     }
 
-    /** 撤销在跑的头部动画（若在跑）：先摘牌再 cancel，并清掉动画中标记，让 syncTabsPadding 恢复介入 */
+    /** 撤销在跑的头部动画（若在跑）：先摘牌再 cancel，并清掉动画中标记，让 syncHeaderPadding 恢复介入 */
     private void cancelHeaderAnimation() {
         if (headerAnimator != null) {
             ValueAnimator stale = headerAnimator;
@@ -1075,8 +1081,8 @@ public class SearchActivity extends InstanceActivity {
         //动画期间 viewPager 靠 translationY 做视觉补偿，落定终态必须归零，
         //否则中途搜索会在列表上留一截错位
         if (viewPager != null) viewPager.setTranslationY(0);
-        //页签刚置回 VISIBLE 还没走完布局，post 一次等量完高度再垫 padding
-        header.post(this::syncTabsPadding);
+        //页签刚置回 VISIBLE 还没走完布局，post 一次等量完头部高度再垫 padding
+        header.post(this::syncHeaderPadding);
     }
 
     private void requestFragmentFocus(){

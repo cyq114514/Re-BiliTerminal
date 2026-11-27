@@ -254,6 +254,16 @@
                         android:alpha="0.9"
                         android:textSize="11sp" />
 
+                    <!-- 配色可读性提示：只在有壁纸参与合成或对比度不足时显示（见 ThemeContrast） -->
+                    <TextView
+                        android:id="@+id/theme_contrast"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:alpha="0.7"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_preview"
                         android:layout_width="match_parent"

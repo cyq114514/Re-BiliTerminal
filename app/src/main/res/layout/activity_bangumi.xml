@@ -59,7 +59,9 @@
                 app:layout_scrollFlags="scroll">
 
                 <!-- 主 Tab（4个：推荐/追番/索引/热门；推荐页可在设置中关闭）
-                     胶囊式页签：复用筛选 chip 的选择器，选中粉色底白字并加粗 -->
+                     胶囊式页签：ReChip，选中=主题强调色实底 + onPrimary 文字并加粗。
+                     尺寸（30dp / 13sp / 14dp 内边距）在 BangumiActivity 里统一设置，
+                     颜色由 ReChip 跟随 ThemeManager，XML 不再写 background / textColor -->
                 <!-- 1.3.3 反馈：界面调大后 4 个页签 + 源入口会挤成一团。
                      包一层 HorizontalScrollView，页签改按内容宽从左往右排，放不下左右滑 -->
                 <HorizontalScrollView
@@ -78,35 +80,27 @@
 
                     <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent"
                         android:gravity="center">
-                        <TextView android:id="@+id/tab0" android:layout_width="wrap_content"
-                            android:layout_height="30dp" android:gravity="center" android:paddingHorizontal="14dp"
-                            android:text="推荐" android:textSize="13sp" android:textStyle="bold"
-                            android:textColor="@color/sel_bangumi_tab_text"
-                            android:background="@drawable/sel_filter_chip" />
+                        <com.RobinNotBad.BiliClient.ui.widget.ReChip android:id="@+id/tab0"
+                            android:layout_width="wrap_content" android:layout_height="30dp"
+                            android:text="推荐" />
                     </LinearLayout>
                     <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent"
                         android:gravity="center">
-                        <TextView android:id="@+id/tab1" android:layout_width="wrap_content"
-                            android:layout_height="30dp" android:gravity="center" android:paddingHorizontal="14dp"
-                            android:text="追番" android:textSize="13sp"
-                            android:textColor="@color/sel_bangumi_tab_text"
-                            android:background="@drawable/sel_filter_chip" />
+                        <com.RobinNotBad.BiliClient.ui.widget.ReChip android:id="@+id/tab1"
+                            android:layout_width="wrap_content" android:layout_height="30dp"
+                            android:text="追番" />
                     </LinearLayout>
                     <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent"
                         android:gravity="center">
-                        <TextView android:id="@+id/tab2" android:layout_width="wrap_content"
-                            android:layout_height="30dp" android:gravity="center" android:paddingHorizontal="14dp"
-                            android:text="索引" android:textSize="13sp"
-                            android:textColor="@color/sel_bangumi_tab_text"
-                            android:background="@drawable/sel_filter_chip" />
+                        <com.RobinNotBad.BiliClient.ui.widget.ReChip android:id="@+id/tab2"
+                            android:layout_width="wrap_content" android:layout_height="30dp"
+                            android:text="索引" />
                     </LinearLayout>
                     <LinearLayout android:layout_width="wrap_content" android:layout_height="match_parent"
                         android:gravity="center">
-                        <TextView android:id="@+id/tab3" android:layout_width="wrap_content"
-                            android:layout_height="30dp" android:gravity="center" android:paddingHorizontal="14dp"
-                            android:text="热门" android:textSize="13sp"
-                            android:textColor="@color/sel_bangumi_tab_text"
-                            android:background="@drawable/sel_filter_chip" />
+                        <com.RobinNotBad.BiliClient.ui.widget.ReChip android:id="@+id/tab3"
+                            android:layout_width="wrap_content" android:layout_height="30dp"
+                            android:text="热门" />
                     </LinearLayout>
                     <!-- 第三方源入口：固定 40dp，不参与 4 个页签的等分。
                          5 个等宽格在 213dp 的手表上每格只剩 42dp，中文标签会溢出 -->

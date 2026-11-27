@@ -131,6 +131,53 @@ public final class ImageSeeder {
         }
     }
 
+    /** 亮度评估的采样边长：只要一个平均值，32px 足够 */
+    private static final int LUMA_SAMPLE_EDGE = 32;
+
+    /**
+     * 图片平均相对亮度（0~1），用于评估"亮壁纸 + 半透明玻璃卡片"的可读性。
+     *
+     * <p>为什么不做加权/区域分析：这里只需要回答一个问题——"这张底图会不会把卡片顶亮到
+     * 白字读不清"。整图平均亮度对这个判断足够，且代价远低于再一次色相统计。
+     *
+     * <p>必须在后台线程调用；内部会缩放出一张 32px 的小图再丢弃。
+     *
+     * @return 0~1；取不到时返回 -1（调用方按"未知"处理，不参与评估）
+     */
+    public static float averageLuminance(Bitmap source) {
+        if (source == null || source.isRecycled()) return -1f;
+        Bitmap sample = null;
+        try {
+            int longest = Math.max(source.getWidth(), source.getHeight());
+            if (longest <= 0) return -1f;
+            if (longest <= LUMA_SAMPLE_EDGE) {
+                sample = source;
+            } else {
+                float ratio = LUMA_SAMPLE_EDGE / (float) longest;
+                sample = Bitmap.createScaledBitmap(source,
+                        Math.max(1, Math.round(source.getWidth() * ratio)),
+                        Math.max(1, Math.round(source.getHeight() * ratio)), false);
+            }
+            int width = sample.getWidth();
+            int height = sample.getHeight();
+            int[] pixels = new int[width * height];
+            sample.getPixels(pixels, 0, width, 0, 0, width, height);
+            double sum = 0;
+            int counted = 0;
+            for (int color : pixels) {
+                if (((color >>> 24) & 0xFF) == 0) continue;   // 全透明像素不参与
+                sum += ReColorScheme.relativeLuminance(color);
+                counted++;
+            }
+            if (counted == 0) return -1f;
+            return (float) (sum / counted);
+        } catch (Throwable t) {
+            return -1f;
+        } finally {
+            if (sample != null && sample != source && !sample.isRecycled()) sample.recycle();
+        }
+    }
+
     /**
      * 从 ARGB 像素数组里取主色。
      *

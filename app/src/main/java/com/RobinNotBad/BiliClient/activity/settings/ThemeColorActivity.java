@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeContrast;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.BiliCardView;
 import com.RobinNotBad.BiliClient.ui.widget.ColorPickerView;
@@ -46,6 +47,7 @@ public class ThemeColorActivity extends BaseActivity {
 
     private EditText hexInput;
     private TextView stateText;
+    private TextView contrastText;
     private TextView accentText;
     private TextView badge;
     private MaterialButton previewButton;
@@ -63,6 +65,7 @@ public class ThemeColorActivity extends BaseActivity {
         asyncInflate(R.layout.activity_setting_theme_color, (layoutView, resId) -> {
             hexInput = findViewById(R.id.hex_input);
             stateText = findViewById(R.id.theme_state);
+            contrastText = findViewById(R.id.theme_contrast);
             accentText = findViewById(R.id.preview_accent_text);
             badge = findViewById(R.id.preview_badge);
             previewButton = findViewById(R.id.preview_button);
@@ -296,6 +299,31 @@ public class ThemeColorActivity extends BaseActivity {
             } else {
                 stateText.setText("当前配色 " + toHex(seed) + "（" + nearestPresetName(seed) + "）");
             }
+        }
+
+        updateContrastHint();
+    }
+
+    /**
+     * 可读性提示（只在"有壁纸参与合成"或"对比度不足"时出现）。
+     *
+     * <p>刻意只提示、不自动改色：玻璃卡片的透明度与圆角是设计语言，
+     * 不该被某一张壁纸悄悄改掉（见 DESIGN.md「不得统一改变透明度」）。
+     */
+    private void updateContrastHint() {
+        if (contrastText == null) return;
+        try {
+            ThemeContrast.Report report = ThemeContrast.evaluate();
+            boolean needHint = report.overWallpaper || report.level != ThemeContrast.LEVEL_GOOD;
+            if (!needHint) {
+                contrastText.setVisibility(View.GONE);
+                return;
+            }
+            contrastText.setVisibility(View.VISIBLE);
+            contrastText.setText("可读性：" + report.summary);
+            contrastText.setAlpha(report.level == ThemeContrast.LEVEL_GOOD ? 0.6f : 0.95f);
+        } catch (Throwable t) {
+            contrastText.setVisibility(View.GONE);
         }
     }
 

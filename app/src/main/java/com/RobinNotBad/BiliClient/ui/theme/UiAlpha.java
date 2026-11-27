@@ -60,11 +60,22 @@ public final class UiAlpha {
     private UiAlpha() {
     }
 
-    public static void apply(View root) {
-        if (root == null) return;
+    /**
+     * 当前设置的卡片/胶囊透明度（0~100，已夹到合法范围）。
+     *
+     * <p>新组件（ReChip / ReSegmentedButton）不经过本类的树遍历（它们的底是 Java 现造的
+     * Drawable，匹配不到资源 ConstantState），改为在取色时用 {@link #fade(int, int)} 直接折算。
+     */
+    public static int percent() {
         int percent = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0);
         if (percent < 0) percent = 0;
         if (percent > 100) percent = 100;
+        return percent;
+    }
+
+    public static void apply(View root) {
+        if (root == null) return;
+        int percent = percent();
         if (percent == 0 && !everApplied) return;
         if (percent > 0) everApplied = true;
         applyTree(root, percent);
@@ -204,7 +215,12 @@ public final class UiAlpha {
         bg.mutate().setAlpha(Math.round(baseAlpha * (100 - percent) / 100f));
     }
 
-    private static int fade(int color, int percent) {
+    /**
+     * 按透明度百分比折算一个颜色（只改 alpha）。
+     *
+     * <p>公开给新组件复用：它们的背景是 Java 现造的 Drawable，走不到本类的资源白名单。
+     */
+    public static int fade(int color, int percent) {
         int alpha = Math.round(Color.alpha(color) * (100 - percent) / 100f);
         return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
     }

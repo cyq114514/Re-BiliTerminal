@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    自适应弹窗进入动效：淡入 + 轻微放大（96% → 100%）。
+    时长与 DesignTokens.DURATION_ENTER_MS 对齐（200ms），插值走减速曲线。
+    只做 alpha + scale，不做位移/回弹：低性能设备上属性动画的开销集中在重绘，
+    位移会让整张卡片每帧重新合成，手表上肉眼可见掉帧。
+-->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/decelerate_cubic"
+    android:duration="200">
+
+    <alpha
+        android:fromAlpha="0.0"
+        android:toAlpha="1.0" />
+
+    <scale
+        android:fromXScale="0.96"
+        android:fromYScale="0.96"
+        android:pivotX="50%"
+        android:pivotY="50%"
+        android:toXScale="1.0"
+        android:toYScale="1.0" />
+</set>

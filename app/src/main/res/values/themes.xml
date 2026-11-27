@@ -83,10 +83,11 @@
         <item name="shapeAppearanceOverlay">@style/ShapeAppearance.BiliClient.BottomSheet</item>
     </style>
 
+    <!-- 底部面板圆角收到卡片 token（原 16dp 是唯一一处"第四档圆角"，与 DESIGN.md 三档规范冲突） -->
     <style name="ShapeAppearance.BiliClient.BottomSheet" parent="">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSizeTopLeft">16dp</item>
-        <item name="cornerSizeTopRight">16dp</item>
+        <item name="cornerSizeTopLeft">@dimen/card_round_new</item>
+        <item name="cornerSizeTopRight">@dimen/card_round_new</item>
         <item name="cornerSizeBottomLeft">0dp</item>
         <item name="cornerSizeBottomRight">0dp</item>
     </style>
