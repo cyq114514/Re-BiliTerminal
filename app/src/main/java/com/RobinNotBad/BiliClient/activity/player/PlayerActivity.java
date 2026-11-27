@@ -1539,8 +1539,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         float textDelta = 0f;
         if (!show && layout_control != null && layout_control.getHeight() > 0
                 && bottom_text_bar != null && bottom_text_bar.getBottom() > 0) {
-            textDelta = Math.max(0f, layout_control.getHeight() - bottom_text_bar.getBottom()
-                    - ToolsUtil.dp2px(6f));
+            //圆屏不贴底：屏幕底缘在安全区外，时间胶囊/CC 字幕落到屏幕底会被圆弧裁掉
+            //（384 表实测首字符被裁，审计 P3）。保持锚点位置——控制栏上方/视频下缘，
+            //该处在圆内，也正是圆屏 v4 定稿的字幕设计位。方屏/横屏维持贴底。
+            if (!screen_round) {
+                textDelta = Math.max(0f, layout_control.getHeight() - bottom_text_bar.getBottom()
+                        - ToolsUtil.dp2px(6f));
+            }
         }
         moveBottomText(bottom_text_bar, textDelta);
         moveBottomText(text_subtitle, textDelta);
