@@ -70,6 +70,13 @@ public final class TonalPalette {
         return new TonalPalette(baseColor, hue, Math.max(0d, newChroma));
     }
 
+    /** 只换色相，彩度与基准色不变（MD3 的 tertiary = primary 色相 +60°，就是这么来的） */
+    public TonalPalette withHue(double newHue) {
+        double h = newHue % 360d;
+        if (h < 0) h += 360d;
+        return new TonalPalette(baseColor, h, chroma);
+    }
+
     public double hue() {
         return hue;
     }

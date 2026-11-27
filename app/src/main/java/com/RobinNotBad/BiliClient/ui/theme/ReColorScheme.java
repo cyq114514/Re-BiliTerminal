@@ -69,6 +69,13 @@ public final class ReColorScheme {
     public final int secondaryContainer;
     public final int onSecondaryContainer;
 
+    /** 三级强调：与强调色有可区分差异的补充色（主色相 +60°、低彩度），供"第二类强调"场景 */
+    public final int tertiary;
+    public final int onTertiary;
+    /** 半透明三级容器 */
+    public final int tertiaryContainer;
+    public final int onTertiaryContainer;
+
     public final int surface;
     public final int onSurface;
     public final int surfaceVariant;
@@ -90,6 +97,7 @@ public final class ReColorScheme {
 
     public final TonalPalette primaryPalette;
     public final TonalPalette secondaryPalette;
+    public final TonalPalette tertiaryPalette;
     public final TonalPalette neutralPalette;
     public final TonalPalette neutralVariantPalette;
     public final TonalPalette errorPalette;
@@ -128,6 +136,14 @@ public final class ReColorScheme {
         neutralPalette = primaryPalette.withChroma(4d);
         neutralVariantPalette = primaryPalette.withChroma(8d);
         errorPalette = errorPalette();
+
+        // tertiary 是新增角色，没有"改造前常量"可保：与自定义主题走同一派生算法，
+        // 保证默认主题和自定义主题的三级强调语义一致（主色相 +60°、tone 80）
+        tertiaryPalette = buildTertiaryPalette(primaryPalette);
+        tertiary = tertiaryPalette.tone(80);
+        onTertiary = pickOnColor(tertiary);
+        tertiaryContainer = tertiaryPalette.toneAlpha(80, 0x24);
+        onTertiaryContainer = ON_SURFACE;
     }
 
     private ReColorScheme(int seed, int primary, int primarySoft, int ambient) {
@@ -152,6 +168,13 @@ public final class ReColorScheme {
         // 次级容器保持半透明：新组件压在玻璃卡片上时不能变成一块实心色
         this.secondaryContainer = secondaryPalette.toneAlpha(80, 0x24);
         this.onSecondaryContainer = ON_SURFACE;
+
+        // MD3 的 tertiary 语义：色相相对 primary 偏移 60°、彩度折半，做"第二类强调"
+        this.tertiaryPalette = buildTertiaryPalette(primaryPalette);
+        this.tertiary = tertiaryPalette.tone(80);
+        this.onTertiary = pickOnColor(tertiary);
+        this.tertiaryContainer = tertiaryPalette.toneAlpha(80, 0x24);
+        this.onTertiaryContainer = ON_SURFACE;
 
         // 玻璃材质恒定
         this.surface = SURFACE;
@@ -192,6 +215,18 @@ public final class ReColorScheme {
     private static TonalPalette buildPrimaryPalette(int seed) {
         // MD3: primary 色调板彩度下限 48；项目默认粉的 HCT 彩度约 55，落在同一条线上
         return TonalPalette.of(seed, 48d);
+    }
+
+    /**
+     * 三级强调色调板：主色相 +60°、彩度折半（下限 24 保住可辨识度）。
+     *
+     * <p>MD3 的 tertiary 语义是「与 primary 有可区分差异的第二类强调」；
+     * 这里取 tone 80 当实体色、toneAlpha 80@0x24 当容器，与 secondary 同构。
+     */
+    private static TonalPalette buildTertiaryPalette(TonalPalette primaryPalette) {
+        double shiftedHue = (primaryPalette.hue() + 60d) % 360d;
+        return primaryPalette.withHue(shiftedHue)
+                .withChroma(Math.max(24d, primaryPalette.chroma() / 2d));
     }
 
     private static TonalPalette errorPalette() {

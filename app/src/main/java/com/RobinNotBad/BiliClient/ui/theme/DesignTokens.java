@@ -56,6 +56,23 @@ public final class DesignTokens {
     public static final float SPACE_L_DP = 8f;
     public static final float SPACE_XL_DP = 12f;
 
+    // ---------------------------------------------------------------- 排版（sp）
+
+    /**
+     * 字号阶梯：只登记 DESIGN.md「字号」收敛后的现状档位，不新增值。
+     *
+     * <p>布局 XML 沿用既有写法（全量回写违背最小改动），这里供 Java 自绘/新建组件取值；
+     * 34sp 仅开屏光晕字一处，不设 token。
+     */
+    public static final float FONT_DISPLAY_SP = 24f;      // 开屏/大数字
+    public static final float FONT_HEADLINE_SP = 20f;     // 一级标题
+    public static final float FONT_TITLE_SP = 16f;        // 弹窗/区块标题
+    public static final float FONT_BODY_SP = 14f;         // 正文主
+    public static final float FONT_BODY_SMALL_SP = 13f;   // 正文/说明
+    public static final float FONT_LABEL_SP = 12f;        // chip/次级正文（正文下限）
+    public static final float FONT_MICRO_SP = 11f;        // 角标/次级 meta（仅角标与说明）
+    public static final float FONT_BADGE_SP = 10f;        // 卡片角标专用
+
     // ---------------------------------------------------------------- 状态层透明度
 
     /** MD3 state layer：按下 */

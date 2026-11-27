@@ -60,4 +60,30 @@ public class ReColorSchemeTest {
         int channel = half & 0xFF;
         assertTrue("50% 白应落在 127±2，实际 " + channel, channel >= 126 && channel <= 129);
     }
+
+    @Test
+    public void tertiaryDerivesConsistentlyForDefaultTheme() {
+        ReColorScheme scheme = ReColorScheme.DEFAULT;
+        // tertiary 没有改造前常量：默认主题与自定义主题必须走同一派生（主色相 +60°、彩度折半）
+        TonalPalette primary = TonalPalette.of(0xFFFE679A, 48d);
+        TonalPalette expectedTertiary = primary
+                .withHue((primary.hue() + 60d) % 360d)
+                .withChroma(Math.max(24d, primary.chroma() / 2d));
+        assertEquals(expectedTertiary.tone(80), scheme.tertiary);
+        assertEquals(expectedTertiary.toneAlpha(80, 0x24), scheme.tertiaryContainer);
+        // 容器文字语义与 onPrimaryContainer 一致：主要文字色
+        assertEquals(ReColorScheme.ON_SURFACE, scheme.onTertiaryContainer);
+        // 三级强调必须真的与主强调"有色相差"，否则失去第二类强调的意义
+        assertTrue("tertiary 应与 primary 不同色",
+                scheme.tertiary != scheme.primary);
+    }
+
+    @Test
+    public void withHueWrapsAroundColorWheel() {
+        TonalPalette palette = TonalPalette.ofChroma(0xFF000000, 350d, 48d);
+        assertEquals(50d, palette.withHue(410d).hue(), 0.01d);
+        assertEquals(310d, palette.withHue(-50d).hue(), 0.01d);
+        // 色相变了彩度不变
+        assertEquals(48d, palette.withHue(20d).chroma(), 0.01d);
+    }
 }

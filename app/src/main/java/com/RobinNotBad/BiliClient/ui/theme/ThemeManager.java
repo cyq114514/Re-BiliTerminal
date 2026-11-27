@@ -151,6 +151,24 @@ public final class ThemeManager {
         return getScheme().onSecondaryContainer;
     }
 
+    /** 三级强调：与强调色可区分的第二类强调（主色相 +60°、低彩度） */
+    public static int getTertiary() {
+        return getScheme().tertiary;
+    }
+
+    public static int getOnTertiary() {
+        return getScheme().onTertiary;
+    }
+
+    /** 半透明三级容器 */
+    public static int getTertiaryContainer() {
+        return getScheme().tertiaryContainer;
+    }
+
+    public static int getOnTertiaryContainer() {
+        return getScheme().onTertiaryContainer;
+    }
+
     /** 页面背景语义色（黑底） */
     public static int getSurface() {
         return getScheme().surface;
@@ -208,6 +226,10 @@ public final class ThemeManager {
 
     public static TonalPalette getSecondaryPalette() {
         return getScheme().secondaryPalette;
+    }
+
+    public static TonalPalette getTertiaryPalette() {
+        return getScheme().tertiaryPalette;
     }
 
     public static TonalPalette getNeutralPalette() {
