@@ -36,6 +36,7 @@
 | [modules/network.md](modules/network.md) | 网络封装、API、Cookie/登录态、WBI、TLS、错误处理 |
 | [modules/download.md](modules/download.md) | 下载/缓存、`download.db`、DASH 合成、音频缓存代理 |
 | [modules/settings.md](modules/settings.md) | 设置项、设置搜索、主题/强调色、SP 持久化 |
+| [modules/crash-console.md](modules/crash-console.md) | 改官网崩溃控制台前：`crash_reports` 真实字段清单、筛选/统计口径、不可用能力与索引迁移 |
 
 ### 开发与协作
 
@@ -59,12 +60,18 @@
 | [decisions-tls-backport.md](decisions-tls-backport.md) | 改 `CrashUploader` / 老设备 TLS / Conscrypt 前（代码里有引用） |
 | [变更记录-*.md](变更记录-UI视觉系统升级-20261114.md) | 追某批改动（2026-11-14 共 8 份）的根因、取舍与回滚方式 |
 | [需求-私信反馈整理2-20261114.md](需求-私信反馈整理2-20261114.md) | 用户私信反馈的原文、研究结论与实施/验证记录 |
+| [需求-动态与播放器反馈-20261127.md](需求-动态与播放器反馈-20261127.md) | 动态详情/图片/评论区/私信撤回/播放器横屏 7 条需求的需求整理与可行性判断（未改代码） |
+| [变更记录-动态详情与播放器横屏-20261127.md](变更记录-动态详情与播放器横屏-20261127.md) | 该批需求里 D1/D4/D7 的实施细节、回滚方式与真机复测清单 |
 | [测试流程-第三方播放源-20261106.md](测试流程-第三方播放源-20261106.md) | 回归第三方播放源（线路/剧集/弹幕）前 |
 | [测试流程-功能移植-20261105.md](测试流程-功能移植-20261105.md) | 回归功能移植批次前 |
 | [功能移植评估-Plan.md](功能移植评估-Plan.md) | 评估从上游/第三方移植功能时 |
 | [交接-收藏夹音频播放.md](交接-收藏夹音频播放.md) | 历史交接范例（含当时构建/真机做法；本机路径为历史记录） |
 | [Netlify部署教程.md](Netlify部署教程.md) | 改官网/部署前（注意：教程未覆盖 `netlify/functions/` 反代函数） |
-| [crash-console.html](crash-console.html) | 崩溃上报控制台（`site/console.html` 为手工同步副本，两者可能漂移） |
+| [console.html](../site/console.html) | 崩溃上报控制台（唯一源文件；`docs/crash-console.html` 只是跳转页） |
+| [变更记录-崩溃控制台重构-20261127.md](变更记录-崩溃控制台重构-20261127.md) | 该次重构改了什么、验证证据、已知限制与回滚方式 |
+| [变更记录-圆屏适配体系重构-20261127.md](变更记录-圆屏适配体系重构-20261127.md) | 改圆屏布局 / `ScreenProfile` / `RoundGeometry` / 列表圆屏适配前 |
+| [parallel-ui-refactor/agent-a-round-audit.md](parallel-ui-refactor/agent-a-round-audit.md) | 想知道圆屏体系改造前的现状与缺陷清单（2026-11-27 审计） |
+| [parallel-ui-refactor/round-ui-contract.md](parallel-ui-refactor/round-ui-contract.md) | 屏幕形态接口约定（Agent A / Agent B 共用边界） |
 
 > **2026-11-14 批次（共 8 份变更记录）**：[UI 一致性与主题色收口](变更记录-UI一致性与主题色收口-20261114.md)、[UI 视觉系统升级](变更记录-UI视觉系统升级-20261114.md)、[开屏跟随配色](变更记录-开屏跟随配色-20261114.md)、[性能审计修复](变更记录-性能审计修复-20261114.md)、[批量删除与私信按钮](变更记录-批量删除与私信按钮-20261114.md)、[搜索页头部防抖](变更记录-搜索页头部防抖-20261114.md)、[番剧缓存](变更记录-番剧缓存-20261114.md)、[缓存听歌与网络错误](变更记录-缓存听歌与网络错误-20261114.md)。
 
@@ -82,5 +89,6 @@
 - **不要**把 `audit/` 里的结论直接当现状：它们对应的是当时的代码，后续批次已多次改动。
 - 文档中的 `path:line` 以写作时的分支为准；代码变动后行号会漂移，优先用方法名/常量名（`grep -n`）重新定位。
 - `audit/第三方播放源-移植方案-20261106.md` 引用的 `docs/optional-features.md`、`util/OptionalFeatures.kt` 是**上游私有仓库**的文件，本仓库没有，属上游事实，不是本仓库缺陷。
-- 站点（`site/`）与文档（`docs/`）存在同源内容，当前**靠手工同步**（如崩溃控制台、更新日志快照），改动时两边都要看。
+- 站点（`site/`）与文档（`docs/`）存在同源内容，当前**靠手工同步**（如更新日志快照），改动时两边都要看。
+  崩溃控制台自 2026-11-27 起已收敛为单一源文件 `site/console.html`，`docs/crash-console.html` 只做跳转。
 - 版本事实以 `app/build.gradle`（versionName/versionCode）与 `git tag` 为准；`site/assets/site.js` 里的兜底版本号只是离线预览用的旧快照。
