@@ -246,7 +246,7 @@ public class ReChip extends androidx.appcompat.widget.AppCompatTextView
 
     /**
      * 触摸目标补到 48dp：chip 视觉高度只有 28dp，手表/小屏上直接点容易点空。
-     * 只在父容器还没有被别处占用 TouchDelegate 时设置，避免踩掉 BaseActivity 的「⋮」代理。
+     * 父容器已被别的 TouchDelegate 占用时（如页面级代理）不再设置，避免踩掉别人的命中区。
      */
     private void expandTouchTarget() {
         final int min = DesignTokens.dp(getContext(), DesignTokens.MIN_TOUCH_DP);

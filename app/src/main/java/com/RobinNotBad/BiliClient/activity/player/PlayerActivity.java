@@ -212,6 +212,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean isPlaying, isPrepared, hasDanmaku,
             isOnlineVideo, isLiveMode, isSeeking, isDanmakuVisible;
     private boolean menu_opened = false;
+    //圆屏左下角 ☰ 的「快捷行」（倍速/±10s/画质）：initUI 圆屏分支程序化创建，
+    //与「更多」面板（right_second）同一条胶囊带、互斥展开，见 toggleQualityQuickRow
+    private HorizontalScrollView qualityQuickRow;
+    private boolean qualityRowOpened = false;
     private boolean isAudioOnlyMode = false;
     private boolean isLocalAudioFile = false; // 标记是否为本地音频文件
 
@@ -1588,6 +1592,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //不再在收起时改 CENTER / 隐藏 text_online，避免下一次呼出控制栏时出现跳位。
         if (menu_opened)
             btn_menu.performClick();
+        //☰ 快捷行同理：控制层收起时一并收起，下次呼出是干净状态
+        if (qualityRowOpened)
+            closeQualityQuickRow();
     };
 
     // ===== 播放器生命周期专用线程 =====
@@ -2164,7 +2171,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
             if (SharedPreferencesUtil.getBoolean("player_ui_showQualityBtn", true) && isOnlineVideo) {
                 btn_quality.setVisibility(View.VISIBLE);
-                btn_quality.setOnClickListener(view -> showQualitySelectorCard());
+                //圆屏：左下角 ☰ 改为「快捷行」开关（倍速/±10s/画质都收在行内，
+                //见 initUI 圆屏分支）；其余屏幕维持原画质弹层入口
+                if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)
+                        && !legacy_control_layout)
+                    btn_quality.setOnClickListener(view -> toggleQualityQuickRow());
+                else
+                    btn_quality.setOnClickListener(view -> showQualitySelectorCard());
             } else {
                 btn_quality.setVisibility(View.GONE);
             }
@@ -3768,7 +3781,86 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * <p>每次都会按各自基准重新算（新版 28dp、矮屏 24dp；旧版维持 1.3.9 的 34dp），
      * 反复调用（旋转 / 显隐切换 / 重新布局）不会越压越小。
      */
+    /**
+     * 「更多」面板开合。圆屏上左列「更多」的胶囊面板保持原内容（发弹幕/字幕/循环/跳转），
+     * 与左下角 ☰ 的「快捷行」（倍速/±10s/画质）互斥展开，见 {@link #toggleQualityQuickRow()}。
+     */
+    private void toggleQuickMenu() {
+        Logu.w("round", "更多面板 toggle → " + (!menu_opened));
+        menu_opened = !menu_opened;
+        if (menu_opened && qualityRowOpened) closeQualityQuickRow();
+        right_second.setVisibility(menu_opened ? View.VISIBLE : View.GONE);
+        syncRoundTimeBarForMorePanel();
+        if (menu_opened) alignRoundMorePanel();
+        setPlayerToggleIcon(btn_menu,
+                menu_opened ? R.mipmap.moreshow : R.mipmap.morehide,
+                menu_opened);
+        //“更多”不是功能开关，收起态也保持全亮（helper 的 0.5 alpha 只给真正的关闭态）
+        if (btn_menu != null) btn_menu.setAlpha(1f);
+    }
+
+    /**
+     * 圆屏：「更多」面板垫在控制层最底层，而它垂直居中的位置正好压住时间胶囊
+     * （时间条后绘制、盖在面板上，图标芯片半截被遮，2026-11-28 圆表实测）。
+     * 面板开着时把时间条整条 INVISIBLE（不能用 GONE——左右两列和底排都锚在它上面），
+     * 关面板即恢复。仅圆屏新布局生效。
+     */
+    private void syncRoundTimeBarForMorePanel() {
+        if (!screen_round || legacy_control_layout || bottom_text_bar == null) return;
+        bottom_text_bar.setVisibility(menu_opened ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    /**
+     * 圆屏：「更多」胶囊垂直中心对齐「更多」芯片。规则只能居中到控制根，
+     * 而左列整体带 -15dp translationY、芯片实际位置比规则值偏上，
+     * GONE 态又拿不到布局，所以展开可见后再按实测位置平移一次。
+     */
+    private void alignRoundMorePanel() {
+        if (!screen_round || legacy_control_layout) return;
+        right_second.post(() -> {
+            if (btn_menu == null || right_second.getVisibility() != View.VISIBLE) return;
+            int[] pillLoc = new int[2];
+            right_second.getLocationOnScreen(pillLoc);
+            int[] btnLoc = new int[2];
+            btn_menu.getLocationOnScreen(btnLoc);
+            int dy = (btnLoc[1] + btn_menu.getHeight() / 2)
+                    - (pillLoc[1] + right_second.getHeight() / 2);
+            if (dy != 0)
+                right_second.setTranslationY(right_second.getTranslationY() + dy);
+        });
+    }
+
+    /**
+     * 左下角 ☰ 的「快捷行」开合：倍速 / 快进快退 / 画质都收在这一条胶囊里
+     * （initUI 圆屏分支程序化创建）。与「更多」面板互斥：同一条胶囊带只摊一张行，
+     * 展开一边就收起另一边。
+     */
+    private void toggleQualityQuickRow() {
+        Logu.w("round", "☰快捷行 toggle → " + (!qualityRowOpened));
+        if (qualityRowOpened) {
+            closeQualityQuickRow();
+            return;
+        }
+        if (menu_opened) {
+            menu_opened = false;
+            right_second.setVisibility(View.GONE);
+            syncRoundTimeBarForMorePanel();
+            setPlayerToggleIcon(btn_menu, R.mipmap.morehide, false);
+            if (btn_menu != null) btn_menu.setAlpha(1f);
+        }
+        qualityRowOpened = true;
+        if (qualityQuickRow != null) qualityQuickRow.setVisibility(View.VISIBLE);
+    }
+
+    private void closeQualityQuickRow() {
+        qualityRowOpened = false;
+        if (qualityQuickRow != null) qualityQuickRow.setVisibility(View.GONE);
+    }
+
     private void clampSeekColumnHeight() {
+        //圆屏左列只剩倍速/更多两颗（±10s/画质收进 ☰ 快捷行），三行夹取不再适用；
+        //不放行还有一个副作用：±10s 的引用还在，这里会把快捷行里的 30dp 文字钮改回 40dp
+        if (screen_round && !legacy_control_layout) return;
         //锚点：新版是底栏文字条容器 bottom_text_bar；旧版（1.3.9 布局）没有它，
         //回退到进度文字自身——1.3.9 的 clamp 正是以 text_progress.getTop() 为锚点。
         View anchor = bottom_text_bar != null ? bottom_text_bar : text_progress;
@@ -4804,8 +4896,28 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             progressParams.rightMargin = ToolsUtil.dp2px(56f);
             seekbar_progress.setLayoutParams(progressParams);
 
-            text_online.setPadding(0, 0, padding * 3, 0);
-            text_progress.setPadding(padding * 3, 0, 0, 0);
+            //时间/在线人数套实底胶囊（与字幕同款 player_pill_bg）：弹幕带（y116-264）包含
+            //时间条区域（y186-216），裸文字+阴影被弹幕穿过时两段白字叠在一起不可读
+            //（2026-11-27 圆表实测）；胶囊底让弹幕从背后穿过。宽度改 wrap_content 才是胶囊
+            //而不是通栏长条；在线人数需补 alignParentEnd（XML 里靠 match_parent 靠右）
+            text_progress.setBackgroundResource(R.drawable.player_pill_bg);
+            text_progress.setPadding(ToolsUtil.dp2px(10f), 0, ToolsUtil.dp2px(10f), 0);
+            RelativeLayout.LayoutParams progressTextParams =
+                    (RelativeLayout.LayoutParams) text_progress.getLayoutParams();
+            progressTextParams.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            //左列改竖排（倍速/更多，垂直居中）后与左对齐的时间胶囊在 y186-216 相撞，
+            //胶囊居中让开左列，也顺带与上方字幕对齐
+            progressTextParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            text_progress.setLayoutParams(progressTextParams);
+
+            text_online.setBackgroundResource(R.drawable.player_pill_bg);
+            text_online.setPadding(ToolsUtil.dp2px(10f), 0, ToolsUtil.dp2px(10f), 0);
+            RelativeLayout.LayoutParams onlineTextParams =
+                    (RelativeLayout.LayoutParams) text_online.getLayoutParams();
+            onlineTextParams.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            onlineTextParams.addRule(RelativeLayout.ALIGN_PARENT_END);
+            onlineTextParams.setMargins(0, 0, ToolsUtil.dp2px(4f), 0);
+            text_online.setLayoutParams(onlineTextParams);
 
             //「手动跳过」按钮同样要落在可视圆内：它是该档位下唯一的跳过入口，
             //漏掉它就会掉进圆角外的触控死角（其余控件都在这里做过内缩）
@@ -4894,6 +5006,139 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     if (roundLeft != null)
                         roundLeft.setBackgroundResource(R.drawable.player_round_chip_bg);
                 }
+
+                //左列重排（仅圆屏，2026-11-28 用户定稿 v3）：倍速圆钮 + 「更多」两颗竖排居中，
+                //与右列 [弹幕/旋转] 两两对齐；±10s/画质收进左下角 ☰ 展开的「快捷行」。
+                //与右列同口径：wrap_content + 垂直居中 + 关裁剪（两颗 26dp 竖排 112px，
+                //「顶栏底~时间条」的 77px 夹带装不下，旧竖排薄片的根因就在这）
+                RelativeLayout.LayoutParams leftControlParams =
+                        (RelativeLayout.LayoutParams) left_control.getLayoutParams();
+                leftControlParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                leftControlParams.addRule(RelativeLayout.CENTER_VERTICAL);
+                leftControlParams.removeRule(RelativeLayout.BELOW);
+                leftControlParams.removeRule(RelativeLayout.ABOVE);
+                left_control.setLayoutParams(leftControlParams);
+                left_control.setClipChildren(false);
+                //倍速圆钮：与右列 26dp 圆钮同规格（芯片底已在上面的循环里铺好），文字缩到 9sp；
+                //留在左列与「更多」同列（点击仍是速度滑条，显示值随 speed_strs 更新照常）
+                ViewGroup.LayoutParams speedParams = text_speed.getLayoutParams();
+                speedParams.width = ToolsUtil.dp2px(26f);
+                speedParams.height = ToolsUtil.dp2px(26f);
+                text_speed.setLayoutParams(speedParams);
+                text_speed.setGravity(Gravity.CENTER);
+                text_speed.setTextSize(9f);
+                ((LinearLayout.LayoutParams) text_speed.getLayoutParams()).bottomMargin = ToolsUtil.dp2px(4f);
+                //「更多」移到左列（引用不变：开合「更多」面板，图标状态切换照常）；
+                //补 4dp 下边距与右列旋转钮对齐（旋转钮 XML 自带 4dp，缺了它左右列高差 8px 不对称）
+                ViewGroup menuOldRow = (ViewGroup) btn_menu.getParent();
+                if (menuOldRow != null) menuOldRow.removeView(btn_menu);
+                left_control.addView(btn_menu);
+                ((LinearLayout.LayoutParams) btn_menu.getLayoutParams()).bottomMargin = ToolsUtil.dp2px(4f);
+
+                //±10s/画质收进 ☰ 快捷行：镜像 right_second 的胶囊样式（player_pill_bg +
+                //3dp 内衬），两条胶囊都挂控制层根（control_layout，与左列同一 RelativeLayout）。
+                //快捷行水平居中（屏幕中间）、底边锚在时间胶囊容器上缘；「更多」面板保持原内容
+                //（发弹幕/字幕/循环/跳转）、紧贴左列「更多」芯片（见下方 RIGHT_OF）。两条胶囊
+                //互斥展开（见 toggleQuickMenu / toggleQualityQuickRow），宽度统一成「更多」
+                //胶囊的 maxRowWidth（见下方赋值处）；超宽内容在胶囊内部横滑，clipToOutline
+                //让选项贴到胶囊圆角边界就裁掉，不再顶着圆角冲出胶囊
+                HorizontalScrollView quickRow = new HorizontalScrollView(this);
+                quickRow.setBackgroundResource(R.drawable.player_pill_bg);
+                quickRow.setHorizontalScrollBarEnabled(false);
+                quickRow.setClipToOutline(true);
+                quickRow.setVisibility(View.GONE);
+                LinearLayout quickRowContainer = new LinearLayout(this);
+                quickRowContainer.setOrientation(LinearLayout.HORIZONTAL);
+                quickRowContainer.setPadding(ToolsUtil.dp2px(3f), ToolsUtil.dp2px(3f),
+                        ToolsUtil.dp2px(3f), ToolsUtil.dp2px(3f));
+                quickRow.addView(quickRowContainer);
+                ViewGroup ctrlRoot = (ViewGroup) left_control.getParent();
+                RelativeLayout.LayoutParams rowLp = new RelativeLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowLp.addRule(RelativeLayout.CENTER_HORIZONTAL);
+                rowLp.addRule(RelativeLayout.ABOVE, R.id.bottom_text_bar);
+                if (ctrlRoot != null) ctrlRoot.addView(quickRow, 0, rowLp); //垫底：不盖顶栏与卡片
+                qualityQuickRow = quickRow;
+
+                //±10s 收进快捷行（seekBySeconds 点击不变），30dp 文字胶囊与「画质」同规格；
+                //9sp + 3dp 内衬：三颗芯片总宽要塞进左右两列之间的空档（见下方 post 实测定宽）
+                ViewGroup seekOldRow = (ViewGroup) button_seek_back.getParent();
+                if (seekOldRow != null) seekOldRow.removeView(button_seek_back);
+                quickRowContainer.addView(button_seek_back, 0);
+                seekOldRow = (ViewGroup) button_seek_forward.getParent();
+                if (seekOldRow != null) seekOldRow.removeView(button_seek_forward);
+                quickRowContainer.addView(button_seek_forward, 1);
+                for (TextView pillChip : new TextView[]{button_seek_back, button_seek_forward}) {
+                    LinearLayout.LayoutParams chipParams =
+                            (LinearLayout.LayoutParams) pillChip.getLayoutParams();
+                    chipParams.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    chipParams.height = ToolsUtil.dp2px(30f);
+                    chipParams.setMargins(ToolsUtil.dp2px(1f), 0, ToolsUtil.dp2px(1f), 0);
+                    pillChip.setLayoutParams(chipParams);
+                    pillChip.setPadding(ToolsUtil.dp2px(3f), 0, ToolsUtil.dp2px(3f), 0);
+                    pillChip.setTextSize(9f);
+                    pillChip.setGravity(Gravity.CENTER);
+                }
+                //画质入口跟进行内；☰ 被「画质按钮」设置关掉或非在线视频时不加，行为与原来一致
+                if (btn_quality != null && btn_quality.getVisibility() == View.VISIBLE) {
+                    TextView qualityItem = new TextView(this);
+                    qualityItem.setText("画质");
+                    qualityItem.setTextColor(getResources().getColor(R.color.textwhite));
+                    qualityItem.setTextSize(9f);
+                    qualityItem.setGravity(Gravity.CENTER);
+                    qualityItem.setBackgroundResource(R.drawable.player_round_chip_bg);
+                    qualityItem.setPadding(ToolsUtil.dp2px(3f), 0, ToolsUtil.dp2px(3f), 0);
+                    qualityItem.setOnClickListener(view -> showQualitySelectorCard());
+                    LinearLayout.LayoutParams qParams = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ToolsUtil.dp2px(30f));
+                    qParams.setMargins(ToolsUtil.dp2px(1f), 0, ToolsUtil.dp2px(1f), 0);
+                    qualityItem.setLayoutParams(qParams);
+                    quickRowContainer.addView(qualityItem, 2);
+                }
+
+                //两条胶囊统一宽度 = 左右两列之间的空档（布局完成后实测；超过空档就会垫进
+                //列芯片底下）。宽不了的内容各自在胶囊内横滑，clipToOutline 按圆角裁切
+                if (ctrlRoot != null) {
+                    ctrlRoot.post(() -> {
+                        if (qualityQuickRow == null) return;
+                        int[] l = new int[2];
+                        left_control.getLocationOnScreen(l);
+                        int[] r = new int[2];
+                        right_control.getLocationOnScreen(r);
+                        int slot = (r[0] - (l[0] + left_control.getWidth())) - ToolsUtil.dp2px(8f);
+                        if (slot <= 0) return;
+                        ViewGroup.LayoutParams qp = qualityQuickRow.getLayoutParams();
+                        if (qp.width != slot) {
+                            qp.width = slot;
+                            qualityQuickRow.setLayoutParams(qp);
+                        }
+                        ViewGroup.LayoutParams rp = right_second.getLayoutParams();
+                        if (rp.width != slot) {
+                            rp.width = slot;
+                            right_second.setLayoutParams(rp);
+                        }
+                    });
+                }
+
+                //「更多」面板移出右列、挂控制层根：RIGHT_OF 左列 = 胶囊紧贴「更多」芯片；
+                //垂直先用 CENTER_VERTICAL 兜底，展开时再按 menu_btn 实测中心平移
+                //（左列整体带 -15dp translationY，纯规则对不齐芯片，见 alignRoundMorePanel）。
+                //同样按背景圆角裁内容（clipToOutline）
+                ViewGroup oldStrip = (ViewGroup) right_second.getParent();
+                if (oldStrip != null && oldStrip != ctrlRoot) oldStrip.removeView(right_second);
+                RelativeLayout.LayoutParams rsLp = new RelativeLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rsLp.addRule(RelativeLayout.RIGHT_OF, R.id.left_control);
+                rsLp.addRule(RelativeLayout.CENTER_VERTICAL);
+                rsLp.leftMargin = ToolsUtil.dp2px(4f);
+                if (ctrlRoot != null) ctrlRoot.addView(right_second, 0, rsLp);
+                right_second.setClipToOutline(true);
+
+                //两列整体上移 15dp：垂直居中在屏心（y192）时列底 y252 压进度条、列顶离标题太远，
+                //观感"靠下"；上移后列区 y102-222——底让开进度条（y224）、顶不碰标题（y97），
+                //左右列对称且快捷行（随右列）y108-180 完全脱离时间胶囊（y186 起）
+                left_control.setTranslationY(-ToolsUtil.dp2px(15f));
+                right_control.setTranslationY(-ToolsUtil.dp2px(15f));
             }
 
             //右侧按钮列在圆屏上要保证"整列都落在可视圆内"：
@@ -5123,15 +5368,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (button_seek_forward != null)
             button_seek_forward.setOnClickListener(view -> seekBySeconds(1));
 
-        btn_menu.setOnClickListener(view -> {
-            menu_opened = !menu_opened;
-            right_second.setVisibility(menu_opened ? View.VISIBLE : View.GONE);
-            setPlayerToggleIcon(btn_menu,
-                    menu_opened ? R.mipmap.moreshow : R.mipmap.morehide,
-                    menu_opened);
-            //“更多”不是功能开关，收起态也保持全亮（helper 的 0.5 alpha 只给真正的关闭态）
-            btn_menu.setAlpha(1f);
-        });
+        btn_menu.setOnClickListener(view -> toggleQuickMenu());
 
         findViewById(R.id.jump_time_btn).setOnClickListener(view -> showJumpTimeDialog());
 

@@ -44,6 +44,8 @@ public class RefreshMainActivity extends InstanceActivity {
         swipeRefreshLayout.setEnabled(false);
         swipeRefreshLayout.setRefreshing(true);
         recyclerView = findViewById(R.id.recyclerView);
+        //圆屏：底部安全余量移进列表，卡片铺进弧区不再有水平裁切线（见 BaseActivity 注释）
+        applyRoundListEdgeToEdge(recyclerView);
         recyclerView.setLayoutManager(getLayoutManager());
         //与 RefreshListActivity 同口径：低配设备滚动减负（默认 ItemAnimator 在动态页每行增删都在跑）
         recyclerView.setItemAnimator(null);
