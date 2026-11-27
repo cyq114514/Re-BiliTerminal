@@ -1,723 +1,364 @@
 <!DOCTYPE html>
-<!-- 本文件由 docs/crash-console.html 同步而来：改控制台请改源文件后重新复制，避免两份漂移 -->
+<!--
+  崩溃控制台（维护者）。唯一源文件就是本文件，不再从 docs/ 复制副本。
+  依赖：Supabase 登录态 + crash_reports 表的读权限；前端只带 publishable key。
+  样式与逻辑：assets/console/{console.css,core.js,api.js,ui.js}
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Re：哔哩终端 · 崩溃控制台</title>
-<style>
-  :root {
-    --bg: #121212;
-    --panel: #1c1c1e;
-    --panel-2: #232326;
-    --line: #2e2e32;
-    --text: #e8e8ea;
-    --text-dim: #9a9aa2;
-    --accent: #fb7299;
-    --accent-2: #4a9eff;
-    --danger: #ff5c5c;
-    --ok: #3ecf8e;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-  }
-  a { color: var(--accent-2); }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 60px; }
-  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
-  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
-  header .spacer { flex: 1; }
-  .tag { font-size: 12px; color: var(--text-dim); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
-
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
-  .login-card { max-width: 380px; margin: 40px auto; }
-  .login-card h2 { font-size: 16px; margin: 0 0 4px; }
-  .login-card p { color: var(--text-dim); font-size: 13px; margin: 0 0 16px; }
-  label { display: block; font-size: 12px; color: var(--text-dim); margin: 12px 0 6px; }
-  input[type=text], input[type=email], input[type=password], select {
-    width: 100%; padding: 9px 11px; border-radius: 8px;
-    border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
-    font-size: 14px; outline: none;
-  }
-  input:focus, select:focus { border-color: var(--accent); }
-  button {
-    border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
-    padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 13px;
-  }
-  button:hover { border-color: var(--accent); color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #121212; font-weight: 600; }
-  button.primary:hover { opacity: .88; color: #121212; }
-  button.wide { width: 100%; margin-top: 18px; padding: 10px; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 16px; }
-  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
-  .stat .k { font-size: 12px; color: var(--text-dim); }
-  .stat .v { font-size: 20px; font-weight: 600; margin-top: 2px; }
-  .stat .v.warn { color: var(--danger); }
-
-  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-  .toolbar select, .toolbar input { width: auto; min-width: 120px; }
-  .toolbar input { min-width: 200px; flex: 1; }
-  .toolbar .exp { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .toolbar .exp .count { font-size: 12px; color: var(--text-dim); }
-  @media (max-width: 640px) { .toolbar .exp { margin-left: 0; } }
-
-  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
-  .tab { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; font-size: 13px; color: var(--text-dim); }
-  .tab.active { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
-
-  /* 按时间统计崩溃数量的筛选按钮：按钮上直接带该区间的条数 */
-  .ranges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
-  .range { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text-dim); font-size: 12px; }
-  .range:hover { border-color: var(--accent); color: var(--text); }
-  .range.active { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
-  .range .n { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin-left: 6px; color: var(--accent-2); }
-
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--text-dim); font-weight: 500; font-size: 12px; white-space: nowrap; }
-  tbody tr { cursor: pointer; }
-  tbody tr:hover { background: var(--panel-2); }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-  .ellip { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pill { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-dim); }
-  .pill.java { color: var(--ok); border-color: #2a5c45; }
-  .pill.native { color: var(--accent); border-color: #5c2a3d; }
-
-  .empty { text-align: center; color: var(--text-dim); padding: 48px 0; }
-
-  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 20; }
-  .overlay.show { display: block; }
-  .drawer {
-    position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100%);
-    background: var(--panel); border-left: 1px solid var(--line);
-    transform: translateX(100%); transition: transform .18s ease; z-index: 21;
-    display: flex; flex-direction: column;
-  }
-  .drawer.show { transform: translateX(0); }
-  .drawer-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-  .drawer-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
-  .drawer-body { padding: 14px 16px; overflow: auto; flex: 1; }
-  .field { margin-bottom: 12px; }
-  .field .k { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em; }
-  .field .v { margin-top: 3px; word-break: break-all; }
-  pre.stack {
-    background: #0d0d0f; border: 1px solid var(--line); border-radius: 8px;
-    padding: 12px; overflow: auto; max-height: 46vh; font-size: 12px; line-height: 1.55;
-    white-space: pre-wrap; word-break: break-word; margin: 0;
-  }
-  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
-    background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
-    padding: 9px 16px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .18s; z-index: 40; }
-  .toast.show { opacity: 1; }
-  .err { color: var(--danger); font-size: 13px; margin-top: 10px; min-height: 18px; }
-  .hint { color: var(--text-dim); font-size: 12px; margin-top: 10px; }
-  @media (max-width: 640px) {
-    .ellip { max-width: 160px; }
-    th:nth-child(4), td:nth-child(4), th:nth-child(5), td:nth-child(5) { display: none; }
-  }
-</style>
+<meta name="robots" content="noindex, nofollow">
+<title>崩溃控制台 · Re：哔哩终端</title>
+<link rel="icon" href="assets/icon.png">
+<link rel="stylesheet" href="assets/console/console.css">
 </head>
 <body>
 
-<div class="wrap">
-  <!-- 登录 -->
-  <div id="loginView" class="card login-card" style="display:none">
-    <h2>崩溃控制台</h2>
-    <p>用 Supabase 里创建的账号登录，只有登录后能读数据。</p>
-    <label>邮箱</label>
-    <input id="email" type="email" autocomplete="username" placeholder="you@example.com">
-    <label>密码</label>
-    <input id="password" type="password" autocomplete="current-password" placeholder="••••••••">
-    <button id="loginBtn" class="primary wide">登录</button>
-    <div id="loginErr" class="err"></div>
+<!-- ============================================================ 登录 -->
+<div class="login-wrap" id="loginView">
+  <div class="login-card">
+    <div class="login-brand">
+      <span class="logo">Re</span>
+      <div>
+        <div style="font-weight:600;font-size:13px">哔哩终端 · 崩溃控制台</div>
+        <div style="font-size:11px;color:var(--text-3)">维护者专用</div>
+      </div>
+    </div>
+    <h1>登录</h1>
+    <p class="sub">使用 Supabase 中创建的账号。未登录时读不到任何崩溃数据。</p>
+    <div class="field" style="margin-bottom:10px">
+      <label for="email">邮箱</label>
+      <input class="input wide" id="email" type="email" autocomplete="username" placeholder="you@example.com">
+    </div>
+    <div class="field" style="margin-bottom:12px">
+      <label for="password">密码</label>
+      <input class="input wide" id="password" type="password" autocomplete="current-password" placeholder="••••••••">
+    </div>
+    <div class="state error" id="loginErr" hidden style="padding:0 0 10px;text-align:left"></div>
+    <button class="btn primary block" id="loginBtn">登录</button>
+    <div class="login-note">
+      前端只使用 Supabase publishable key（可公开）；数据读权限由数据库 RLS 与登录态控制，
+      service_role key 不会出现在浏览器里。
+    </div>
   </div>
+</div>
 
-  <!-- 主界面 -->
-  <div id="mainView" style="display:none">
-    <header>
-      <h1>崩溃控制台</h1>
-      <span class="tag" id="verTag">—</span>
-      <span class="spacer"></span>
-      <button id="refreshBtn">刷新</button>
-      <button id="logoutBtn">退出</button>
-    </header>
+<!-- ============================================================ 主体 -->
+<div class="app" id="appView" hidden>
 
-    <div class="stats">
-      <div class="stat"><div class="k">今日崩溃</div><div class="v warn" id="statToday">—</div></div>
-      <div class="stat"><div class="k">近 7 天崩溃</div><div class="v" id="statWeek">—</div></div>
-      <div class="stat"><div class="k">影响设备（当前筛选）</div><div class="v" id="statDevices">—</div></div>
-      <div class="stat"><div class="k">记录总数（当前筛选）</div><div class="v" id="statTotal">—</div></div>
-      <div class="stat"><div class="k">最近一次</div><div class="v" id="statLast" style="font-size:14px">—</div></div>
-      <div class="stat"><div class="k">今日活跃设备</div><div class="v" id="statActiveToday">—</div></div>
-      <div class="stat"><div class="k">近 30 天活跃设备</div><div class="v" id="statActive30">—</div></div>
-    </div>
-
-    <div class="tabs">
-      <div class="tab active" data-tab="list">崩溃列表</div>
-      <div class="tab" data-tab="group">按异常聚合</div>
-    </div>
-
-    <!-- 按时间统计崩溃数量：点箭头按钮切换区间，按钮上的数字是该区间的崩溃条数 -->
-    <div class="ranges" id="rangeBar">
-      <button class="range" data-days="1">今天<span class="n" id="cnt1">—</span></button>
-      <button class="range" data-days="3">近 3 天<span class="n" id="cnt3">—</span></button>
-      <button class="range" data-days="7">近 7 天<span class="n" id="cnt7">—</span></button>
-      <button class="range" data-days="30">近 30 天<span class="n" id="cnt30">—</span></button>
-      <button class="range active" data-days="0">全部<span class="n" id="cnt0">—</span></button>
-    </div>
-
-    <div class="toolbar">
-      <select id="fVersion"><option value="">全部版本</option></select>
-      <select id="fModel"><option value="">全部机型</option></select>
-      <select id="fPage"><option value="">全部页面</option></select>
-      <input id="fSearch" type="text" placeholder="搜索异常类型 / 消息…">
-      <div class="exp">
-        <span class="count" id="expCount"></span>
-        <button id="expCsvBtn" title="导出当前筛选结果（不含堆栈，Excel 可直接打开）">导出 CSV</button>
-        <button id="expJsonBtn" title="导出当前筛选结果（含堆栈的完整数据）">导出 JSON</button>
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <span class="logo">Re</span>
+      <div>
+        哔哩终端
+        <small>崩溃控制台</small>
       </div>
     </div>
 
-    <div class="card" style="padding:0; overflow:hidden">
-      <table id="listTable">
-        <thead>
-          <tr><th>时间</th><th>异常</th><th>消息</th><th>机型</th><th>版本</th><th>页面</th></tr>
-        </thead>
-        <tbody id="listBody"></tbody>
-      </table>
-      <table id="groupTable" style="display:none">
-        <thead>
-          <tr><th>异常</th><th>消息</th><th>次数</th><th>设备数</th><th>最近</th></tr>
-        </thead>
-        <tbody id="groupBody"></tbody>
-      </table>
-      <div id="empty" class="empty" style="display:none">没有符合条件的记录</div>
-    </div>
+    <div class="nav-group">视图</div>
+    <button class="nav-item active" data-nav="events" id="navEvents">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      事件列表
+      <span class="count" id="navEventCount">—</span>
+    </button>
+    <button class="nav-item" data-nav="groups" id="navGroups">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      问题聚合
+      <span class="count" id="navGroupCount">—</span>
+    </button>
 
-    <div class="hint">时间显示为本地时区。数据来自你自己的 Supabase 表 crash_reports。</div>
+    <div class="nav-group">保存的视图</div>
+    <div id="savedViews"></div>
+    <div class="nav-empty" id="savedEmpty">还没有保存的视图。把常用筛选条件存下来，下次一键复原。</div>
+
+    <div class="sidebar-foot">
+      <div class="who" id="whoEmail">—</div>
+      <button class="nav-item" id="saveViewBtn">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+        保存当前筛选
+      </button>
+      <button class="nav-item" id="logoutBtn">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 17l-5-5 5-5M5 12h11"/></svg>
+        退出登录
+      </button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="打开导航">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div class="crumb">
+        崩溃控制台 <span class="sep">/</span> <strong id="crumbView">事件列表</strong>
+      </div>
+      <div class="topbar-actions">
+        <span class="pill info" id="loadState" hidden style="height:22px">
+          <span class="spinner" style="width:10px;height:10px;border-width:1.5px"></span> 查询中
+        </span>
+        <button class="btn" id="refreshBtn">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 10-2.3 5.7M20 5v6h-6"/></svg>
+          刷新
+        </button>
+        <button class="btn" id="filtersBtn">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18M7 12h10M11 19h2"/></svg>
+          筛选<span class="badge-n" id="filterCount" hidden>0</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="page-head">
+        <div>
+          <h1 id="pageTitle">事件列表</h1>
+          <p class="sub" id="pageSub">正在加载…</p>
+        </div>
+        <div class="spacer" style="flex:1"></div>
+        <div class="quick-filters">
+          <div class="quick-item">
+            <span class="quick-label">时间</span>
+            <div class="range-bar" id="rangeBar" role="group" aria-label="时间范围"></div>
+          </div>
+          <div class="quick-item">
+            <span class="quick-label">版本</span>
+            <div class="quick-ms" id="versionMs"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="range-custom" id="rangeCustom" hidden>
+        <span class="quick-label">自定义时间</span>
+        <input class="input sm" id="fromInput" type="datetime-local" aria-label="开始时间">
+        <span class="sep">~</span>
+        <input class="input sm" id="toInput" type="datetime-local" aria-label="结束时间">
+        <button class="btn sm primary" id="applyCustomRange">应用</button>
+        <span class="quick-label">本地时间，含首尾</span>
+      </div>
+
+      <section class="stats" id="stats">
+        <div class="stat">
+          <div class="k">全部事件</div>
+          <div class="v" id="statAll">—</div>
+          <div class="sub">不含活跃打点</div>
+        </div>
+        <div class="stat">
+          <div class="k">当前筛选</div>
+          <div class="v accent" id="statTotal">—</div>
+          <div class="sub" id="statTotalSub">条崩溃事件</div>
+        </div>
+        <div class="stat">
+          <div class="k">独立问题</div>
+          <div class="v" id="statIssues">—</div>
+          <div class="sub">按「异常类 + 消息」聚合</div>
+        </div>
+        <div class="stat">
+          <div class="k">受影响设备</div>
+          <div class="v" id="statDevices">—</div>
+          <div class="sub">按安装标识去重</div>
+        </div>
+        <div class="stat">
+          <div class="k">近 7 天新增</div>
+          <div class="v" id="statWeek">—</div>
+          <div class="sub" id="statWeekSub">近 24h —</div>
+        </div>
+        <div class="stat">
+          <div class="k">最近一次</div>
+          <div class="v sm" id="statLast">—</div>
+          <div class="sub" id="statLastSub">—</div>
+        </div>
+      </section>
+
+      <section class="panel" id="chartPanel">
+        <div class="panel-head">
+          <div class="panel-title"><span class="dot"></span>崩溃趋势 <span class="meta" id="chartMeta"></span></div>
+          <div class="spacer"></div>
+          <div class="seg" id="granSeg" role="group" aria-label="聚合粒度">
+            <button class="seg-item active" data-gran="auto">自动</button>
+            <button class="seg-item" data-gran="hour">小时</button>
+            <button class="seg-item" data-gran="day">天</button>
+            <button class="seg-item" data-gran="week">周</button>
+          </div>
+        </div>
+        <div class="chart-area" id="chartArea">
+          <svg class="chart-svg" id="chartSvg" preserveAspectRatio="none" aria-label="崩溃趋势图"></svg>
+          <div class="chart-tip" id="chartTip"></div>
+        </div>
+        <div class="chart-legend" id="chartLegend"></div>
+      </section>
+
+      <section class="filters" id="filters">
+        <div class="filters-head" id="filtersHead" role="button" tabindex="0" aria-expanded="false">
+          <h2>高级筛选</h2>
+          <span class="sum" id="filtersSum"></span>
+          <div class="spacer"></div>
+          <span class="chev">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </span>
+        </div>
+        <div class="filters-body" id="filtersBody" hidden>
+          <div class="filter-grid">
+            <div class="field span-2">
+              <label for="qInput">关键词（空格分隔多个词，词之间 AND）</label>
+              <input class="input" id="qInput" type="search" placeholder="例如：NullPointer 播放器">
+              <span class="hint">同时搜索异常类、消息、Java 堆栈、页面、线程；不区分大小写，支持部分匹配。</span>
+            </div>
+            <div class="field">
+              <label>事件类型</label>
+              <div id="typeMs"></div>
+            </div>
+            <div class="field">
+              <label>异常类</label>
+              <div id="classMs"></div>
+            </div>
+
+            <div class="field">
+              <label>排除版本</label>
+              <div id="excludeVersionMs"></div>
+            </div>
+            <div class="field">
+              <label>设备型号</label>
+              <div id="modelMs"></div>
+            </div>
+            <div class="field">
+              <label>Android 版本</label>
+              <div id="androidMs"></div>
+            </div>
+
+            <div class="field">
+              <label>API Level</label>
+              <div id="sdkMs"></div>
+            </div>
+            <div class="field">
+              <label>崩溃页面</label>
+              <div id="pageMs"></div>
+            </div>
+            <div class="field">
+              <label for="minCountInput">发生次数下限</label>
+              <input class="input" id="minCountInput" type="number" min="0" step="1" placeholder="0 = 不限">
+              <span class="hint">仅作用于「问题聚合」视图。</span>
+            </div>
+            <div class="field">
+              <label for="sortSel">排序</label>
+              <div class="field-row">
+                <select class="select" id="sortSel">
+                  <option value="created_at">发生时间</option>
+                  <option value="exception_class">异常类</option>
+                  <option value="crash_type">事件类型</option>
+                  <option value="device_model">设备型号</option>
+                  <option value="sdk_int">API Level</option>
+                </select>
+                <select class="select" id="dirSel" style="max-width:88px">
+                  <option value="desc">降序</option>
+                  <option value="asc">升序</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field span-2">
+              <label>数据口径</label>
+              <div class="hint" style="line-height:1.75">
+                时间按浏览器本地时区 <b id="tzLabel">—</b> 显示与换算，服务端存 UTC；
+                「最近 N 小时/天」是滚动窗口（now − N），不是自然日。
+              </div>
+            </div>
+          </div>
+
+          <div class="filters-foot">
+            <span class="note" id="facetNote"></span>
+            <div class="spacer"></div>
+            <button class="btn" id="resetFilters">重置默认</button>
+            <button class="btn" id="saveFilterBtn2">保存为视图</button>
+            <button class="btn primary" id="applyFilters">应用筛选</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="chips" id="chips"></div>
+
+      <section class="panel">
+        <div class="table-toolbar">
+          <div class="tabs" role="tablist">
+            <button class="tab active" data-tab="events" role="tab">事件列表</button>
+            <button class="tab" data-tab="groups" role="tab">问题聚合</button>
+          </div>
+          <div class="search-wrap">
+            <span class="ico">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            </span>
+            <input class="input" id="searchInput" type="search" placeholder="搜索异常、消息、堆栈…">
+            <button class="clear" id="clearSearch" hidden aria-label="清空搜索">×</button>
+          </div>
+          <div class="spacer"></div>
+          <span class="cell-dim" id="resultCount">—</span>
+          <button class="btn sm" id="exportCsvBtn">CSV</button>
+          <button class="btn sm" id="exportJsonBtn">JSON</button>
+        </div>
+
+        <div class="table-wrap" id="tableWrap">
+          <table class="data" id="eventTable">
+            <colgroup>
+              <col style="width:132px"><col style="width:232px"><col>
+              <col style="width:74px"><col style="width:122px"><col style="width:104px"><col style="width:96px">
+            </colgroup>
+            <thead><tr id="eventHead"></tr></thead>
+            <tbody id="eventBody"></tbody>
+          </table>
+
+          <table class="data" id="groupTable" hidden>
+            <colgroup>
+              <col style="width:210px"><col><col style="width:66px">
+              <col style="width:74px"><col style="width:132px"><col style="width:132px">
+            </colgroup>
+            <thead><tr id="groupHead"></tr></thead>
+            <tbody id="groupBody"></tbody>
+          </table>
+        </div>
+
+        <div class="cards" id="cardList"></div>
+        <div id="stateBox"></div>
+        <div class="pager" id="pager">
+          <span id="pagerInfo"></span>
+          <div class="spacer"></div>
+          <div class="pages" id="pagerPages"></div>
+          <select class="select sm" id="pageSizeSel" style="width:auto" aria-label="每页条数"></select>
+        </div>
+      </section>
+
+      <p class="page-foot">
+        数据来自 Supabase 表 <code>crash_reports</code>；活跃打点（<code>crash_type=launch</code>）不计入崩溃列表。
+        「独立问题」按「异常类 + 消息」精确匹配聚合，是近似口径。
+      </p>
+    </main>
   </div>
 </div>
 
-<!-- 详情抽屉 -->
-<div id="overlay" class="overlay"></div>
-<div id="drawer" class="drawer">
+<div class="overlay" id="overlay"></div>
+
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="崩溃详情">
   <div class="drawer-head">
-    <h3 id="drawerTitle">崩溃详情</h3>
-    <span class="spacer" style="flex:1"></span>
-    <button id="copyBtn">复制堆栈</button>
-    <button id="closeBtn">关闭</button>
+    <div class="t">
+      <h2 id="drawerTitle">崩溃详情</h2>
+      <div class="sub" id="drawerSub"></div>
+    </div>
+    <div class="acts">
+      <button class="btn sm" id="copyBtn">复制堆栈</button>
+      <button class="icon-btn" id="closeDrawer" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
   </div>
   <div class="drawer-body" id="drawerBody"></div>
-</div>
+</aside>
 
-<div id="toast" class="toast"></div>
+<div class="toast" id="toast"></div>
 
-<script>
-(function () {
-  'use strict';
+<noscript>
+  <div class="login-wrap"><div class="login-card">崩溃控制台需要启用 JavaScript。</div></div>
+</noscript>
 
-  // ---- 配置：只含 publishable key（设计上可公开，读权限由登录态控制） ----
-  var BASE = 'https://yiplvonquoxpfrcayozg.supabase.co';
-  var KEY = 'sb_publishable_c4ZISmj36Nn0stegNoAszA_SlWp-3Xr';
-  var T_LIMIT = 500;
-
-  var $ = function (id) { return document.getElementById(id); };
-  var state = {
-    token: null,
-    refresh: null,
-    exp: 0,
-    rows: [],        // 崩溃记录（crash_type != launch）
-    launches: [],    // 活跃设备打点（crash_type == launch），只用于算日活/月活
-    days: 0,         // 时间筛选：1=今天 3/7/30=近N天 0=全部（默认全部，避免老记录被"今天"藏起来）
-    tab: 'list',
-    current: null
-  };
-
-  // 活跃统计打点与崩溃共用一张表，靠 crash_type=launch 区分；不能混进崩溃列表
-  var LAUNCH_TYPE = 'launch';
-
-  // ---------------------------------------------------------------- 存储
-  function saveSession(session) {
-    state.token = session.access_token;
-    state.refresh = session.refresh_token;
-    state.exp = Date.now() + ((session.expires_in || 3600) * 1000);
-    try {
-      localStorage.setItem('rc_token', state.token);
-      localStorage.setItem('rc_refresh', state.refresh || '');
-      localStorage.setItem('rc_exp', String(state.exp));
-    } catch (e) { /* 隐私模式下忽略 */ }
-  }
-
-  function loadSession() {
-    try {
-      state.token = localStorage.getItem('rc_token');
-      state.refresh = localStorage.getItem('rc_refresh');
-      state.exp = Number(localStorage.getItem('rc_exp') || 0);
-    } catch (e) { state.token = null; }
-    return !!state.token && state.exp > Date.now() + 30000;
-  }
-
-  function clearSession() {
-    state.token = null; state.refresh = null; state.exp = 0;
-    try { localStorage.removeItem('rc_token'); localStorage.removeItem('rc_refresh'); localStorage.removeItem('rc_exp'); } catch (e) {}
-  }
-
-  // ---------------------------------------------------------------- 网络
-  function authHeaders(token) {
-    return { 'apikey': KEY, 'Authorization': 'Bearer ' + (token || KEY), 'Content-Type': 'application/json' };
-  }
-
-  function login(email, password) {
-    return fetch(BASE + '/auth/v1/token?grant_type=password', {
-      method: 'POST',
-      headers: authHeaders(KEY),
-      body: JSON.stringify({ email: email, password: password })
-    }).then(function (r) {
-      return r.json().then(function (data) {
-        if (!r.ok) {
-          throw new Error(data.error_description || data.msg || data.error || ('登录失败 HTTP ' + r.status));
-        }
-        saveSession(data);
-      });
-    });
-  }
-
-  function refreshToken() {
-    if (!state.refresh) return Promise.reject(new Error('登录已过期，请重新登录'));
-    return fetch(BASE + '/auth/v1/token?grant_type=refresh_token', {
-      method: 'POST',
-      headers: authHeaders(KEY),
-      body: JSON.stringify({ refresh_token: state.refresh })
-    }).then(function (r) {
-      return r.json().then(function (data) {
-        if (!r.ok) { clearSession(); throw new Error('登录已过期，请重新登录'); }
-        saveSession(data);
-      });
-    });
-  }
-
-  function fetchJson(path) {
-    return fetch(BASE + '/rest/v1/' + path, {
-      headers: authHeaders(state.token)
-    }).then(function (r) {
-      if (r.status === 401) {
-        return refreshToken().then(function () { return fetchJson(path); });
-      }
-      if (!r.ok) {
-        return r.text().then(function (t) { throw new Error('读取失败 HTTP ' + r.status + '：' + t.slice(0, 200)); });
-      }
-      return r.json();
-    });
-  }
-
-  // 崩溃记录：显式排除 launch（老数据里 crash_type 可能是 null，用 or 一起带上，避免漏掉）
-  function fetchCrashes() {
-    return fetchJson('crash_reports?select=*&or=(crash_type.is.null,crash_type.neq.'
-      + LAUNCH_TYPE + ')&order=created_at.desc&limit=' + T_LIMIT);
-  }
-
-  // 活跃打点：只要安装标识和时间，量大也不占渲染
-  function fetchLaunches() {
-    return fetchJson('crash_reports?select=install_id,created_at&crash_type=eq.'
-      + LAUNCH_TYPE + '&order=created_at.desc&limit=5000');
-  }
-
-  // ---------------------------------------------------------------- 工具
-  function fmtTime(iso) {
-    if (!iso) return '—';
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
-    var p = function (n) { return n < 10 ? '0' + n : '' + n; };
-    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
-           p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
-  }
-
-  function shortClass(name) {
-    if (!name) return '';
-    var i = name.lastIndexOf('.');
-    return i >= 0 ? name.slice(i + 1) : name;
-  }
-
-  function esc(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
-
-  function toast(msg) {
-    var el = $('toast');
-    el.textContent = msg;
-    el.classList.add('show');
-    clearTimeout(toast._t);
-    toast._t = setTimeout(function () { el.classList.remove('show'); }, 1800);
-  }
-
-  // ---------------------------------------------------------------- 导出
-  function exportName(ext) {
-    var d = new Date(), p = function (n) { return n < 10 ? '0' + n : '' + n; };
-    return 'crash-reports-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) +
-           '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.' + ext;
-  }
-
-  function download(name, text, mime) {
-    var blob = new Blob([text], { type: mime });
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () {
-      URL.revokeObjectURL(a.href);
-      document.body.removeChild(a);
-    }, 0);
-  }
-
-  // CSV 标准转义：含引号/逗号/换行的字段用双引号包裹，内部引号翻倍
-  function csvCell(v) {
-    v = v == null ? '' : String(v);
-    return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
-  }
-
-  function exportCsv() {
-    var rows = filtered();
-    if (!rows.length) return;
-    var head = ['时间', '类型', '异常', '消息', '应用版本', '系统版本', 'SDK', '机型', '页面', '线程', '安装标识'];
-    var lines = [head.join(',')];
-    rows.forEach(function (r) {
-      lines.push([
-        fmtTime(r.created_at), r.crash_type || 'java', r.exception_class || '',
-        r.message || '', r.app_version || '', r.android_version || '',
-        r.sdk_int == null ? '' : r.sdk_int, r.device_model || '', r.page || '',
-        r.thread_name || '', r.install_id || ''
-      ].map(csvCell).join(','));
-    });
-    // \uFEFF BOM：让 Excel 按 UTF-8 解析，中文不乱码
-    download(exportName('csv'), '\uFEFF' + lines.join('\r\n'), 'text/csv;charset=utf-8');
-    toast('已导出 ' + rows.length + ' 条（CSV，不含堆栈）');
-  }
-
-  function exportJson() {
-    var rows = filtered();
-    if (!rows.length) return;
-    download(exportName('json'), JSON.stringify(rows, null, 2), 'application/json');
-    toast('已导出 ' + rows.length + ' 条（JSON，含堆栈）');
-  }
-
-  // ---------------------------------------------------------------- 时间筛选
-  // 区间一律按「本地 0 点」对齐：近 N 天 = 含今天在内的 N 个自然日
-  function startOfDaysAgo(n) {
-    var d = new Date();
-    d.setHours(0, 0, 0, 0);
-    d.setDate(d.getDate() - n);
-    return d;
-  }
-
-  function withinDays(iso, days) {
-    if (!days) return true;
-    var d = new Date(iso);
-    return !isNaN(d.getTime()) && d >= startOfDaysAgo(days - 1);
-  }
-
-  function countInDays(days) {
-    if (!days) return state.rows.length;
-    var from = startOfDaysAgo(days - 1);
-    return state.rows.filter(function (r) {
-      var d = new Date(r.created_at);
-      return !isNaN(d.getTime()) && d >= from;
-    }).length;
-  }
-
-  function renderRangeCounts() {
-    [1, 3, 7, 30, 0].forEach(function (days) {
-      var el = $('cnt' + days);
-      if (el) el.textContent = String(countInDays(days));
-    });
-  }
-
-  // ---------------------------------------------------------------- 渲染
-  function uniqueSorted(key) {
-    var seen = {}, out = [];
-    state.rows.forEach(function (r) {
-      var v = r[key];
-      if (v && !seen[v]) { seen[v] = 1; out.push(v); }
-    });
-    return out.sort();
-  }
-
-  function fillSelect(el, values, allLabel) {
-    var keep = el.value;
-    el.innerHTML = '<option value="">' + allLabel + '</option>';
-    values.forEach(function (v) {
-      var o = document.createElement('option');
-      o.value = v; o.textContent = v;
-      el.appendChild(o);
-    });
-    if (values.indexOf(keep) >= 0) el.value = keep;
-  }
-
-  function filtered() {
-    var ver = $('fVersion').value, model = $('fModel').value,
-        page = $('fPage').value, q = $('fSearch').value.trim().toLowerCase();
-    return state.rows.filter(function (r) {
-      if (!withinDays(r.created_at, state.days)) return false;
-      if (ver && r.app_version !== ver) return false;
-      if (model && r.device_model !== model) return false;
-      if (page && r.page !== page) return false;
-      if (q) {
-        var text = ((r.exception_class || '') + ' ' + (r.message || '')).toLowerCase();
-        if (text.indexOf(q) < 0) return false;
-      }
-      return true;
-    });
-  }
-
-  function renderStats(rows) {
-    var todayStart = startOfDaysAgo(0), weekStart = startOfDaysAgo(6);
-    var todayCount = 0, weekCount = 0, devices = {}, last = '';
-    //今日/近7天取全部崩溃记录，不随搜索、机型筛选变化，作为"整体情况"的固定口径
-    state.rows.forEach(function (r) {
-      var d = new Date(r.created_at);
-      if (!isNaN(d.getTime())) {
-        if (d >= todayStart) todayCount++;
-        if (d >= weekStart) weekCount++;
-      }
-      if (!last || new Date(r.created_at) > new Date(last)) last = r.created_at;
-    });
-    //影响设备与记录总数跟随当前筛选
-    rows.forEach(function (r) { if (r.install_id) devices[r.install_id] = 1; });
-
-    $('statToday').textContent = String(todayCount);
-    $('statWeek').textContent = String(weekCount);
-    $('statDevices').textContent = String(Object.keys(devices).length);
-    $('statTotal').textContent = String(rows.length);
-    $('statLast').textContent = last ? fmtTime(last) : '—';
-
-    //活跃设备来自 launch 打点，按安装标识去重；和崩溃表共表但互不影响
-    var activeToday = {}, active30 = {}, monthStart = startOfDaysAgo(29);
-    state.launches.forEach(function (r) {
-      var d = new Date(r.created_at);
-      if (isNaN(d.getTime()) || !r.install_id) return;
-      if (d >= todayStart) activeToday[r.install_id] = 1;
-      if (d >= monthStart) active30[r.install_id] = 1;
-    });
-    $('statActiveToday').textContent = String(Object.keys(activeToday).length);
-    $('statActive30').textContent = String(Object.keys(active30).length);
-  }
-
-  function renderList(rows) {
-    var body = $('listBody');
-    body.innerHTML = rows.map(function (r, i) {
-      return '<tr data-i="' + i + '">' +
-        '<td class="mono" style="white-space:nowrap">' + esc(fmtTime(r.created_at)) + '</td>' +
-        '<td><span class="pill ' + esc(r.crash_type || '') + '">' + esc(r.crash_type || 'java') + '</span> ' +
-            esc(shortClass(r.exception_class)) + '</td>' +
-        '<td><div class="ellip" title="' + esc(r.message) + '">' + esc(r.message || '—') + '</div></td>' +
-        '<td>' + esc(r.device_model || '—') + '</td>' +
-        '<td class="mono">' + esc(r.app_version || '—') + '</td>' +
-        '<td>' + esc(r.page || '—') + '</td>' +
-      '</tr>';
-    }).join('');
-
-    Array.prototype.forEach.call(body.querySelectorAll('tr'), function (tr) {
-      tr.addEventListener('click', function () {
-        showDetail(rows[Number(tr.getAttribute('data-i'))]);
-      });
-    });
-    $('listTable').style.display = rows.length ? '' : 'none';
-    $('groupTable').style.display = 'none';
-    $('empty').style.display = rows.length ? 'none' : '';
-  }
-
-  function renderGroup(rows) {
-    var map = {};
-    rows.forEach(function (r) {
-      var k = (r.exception_class || '') + '\u0000' + (r.message || '');
-      if (!map[k]) map[k] = { cls: r.exception_class, msg: r.message, times: 0, devices: {}, last: r.created_at };
-      map[k].times++;
-      if (r.install_id) map[k].devices[r.install_id] = 1;
-      if (new Date(r.created_at) > new Date(map[k].last)) map[k].last = r.created_at;
-    });
-    var list = Object.keys(map).map(function (k) { return map[k]; })
-      .sort(function (a, b) { return new Date(b.last) - new Date(a.last); });
-
-    $('groupBody').innerHTML = list.map(function (g) {
-      return '<tr data-key="' + esc(g.cls + '\u0000' + (g.msg || '')) + '">' +
-        '<td>' + esc(shortClass(g.cls)) + '</td>' +
-        '<td><div class="ellip" title="' + esc(g.msg) + '">' + esc(g.msg || '—') + '</div></td>' +
-        '<td class="mono">' + g.times + '</td>' +
-        '<td class="mono">' + Object.keys(g.devices).length + '</td>' +
-        '<td class="mono" style="white-space:nowrap">' + esc(fmtTime(g.last)) + '</td>' +
-      '</tr>';
-    }).join('');
-
-    Array.prototype.forEach.call($('groupBody').querySelectorAll('tr'), function (tr) {
-      var key = tr.getAttribute('data-key');
-      var parts = key.split('\u0000');
-      var hits = rows.filter(function (r) { return (r.exception_class || '') === parts[0] && (r.message || '') === (parts[1] || ''); });
-      tr.addEventListener('click', function () { showDetail(hits[0]); });
-    });
-
-    $('groupTable').style.display = list.length ? '' : 'none';
-    $('listTable').style.display = 'none';
-    $('empty').style.display = list.length ? 'none' : '';
-  }
-
-  function render() {
-    var rows = filtered();
-    renderStats(rows);
-    renderRangeCounts();
-    if (state.tab === 'list') renderList(rows); else renderGroup(rows);
-    // 导出区：跟随当前筛选结果
-    $('expCount').textContent = rows.length ? '将导出 ' + rows.length + ' 条' : '';
-    $('expCsvBtn').disabled = !rows.length;
-    $('expJsonBtn').disabled = !rows.length;
-  }
-
-  // ---------------------------------------------------------------- 详情
-  function showDetail(r) {
-    if (!r) return;
-    state.current = r;
-    $('drawerTitle').textContent = shortClass(r.exception_class) || '崩溃详情';
-    var body = $('drawerBody');
-    body.innerHTML =
-      field('时间', esc(fmtTime(r.created_at))) +
-      field('异常类型', '<span class="mono">' + esc(r.exception_class || '—') + '</span>') +
-      field('消息', esc(r.message || '—')) +
-      field('应用版本', esc(r.app_version || '—') + '（Android ' + esc(r.android_version || '?') + ' / SDK ' + esc(r.sdk_int || '?') + '）') +
-      field('机型', esc(r.device_model || '—')) +
-      field('页面', esc(r.page || '—')) +
-      field('线程', '<span class="mono">' + esc(r.thread_name || '—') + '</span>') +
-      field('安装标识', '<span class="mono">' + esc(r.install_id || '—') + '</span>') +
-      field('类型', esc(r.crash_type || 'java')) +
-      '<div class="field"><div class="k">堆栈</div><pre class="stack" id="stackPre">' + esc(r.stacktrace || '（无堆栈）') + '</pre></div>';
-    $('overlay').classList.add('show');
-    $('drawer').classList.add('show');
-  }
-
-  function field(k, v) {
-    return '<div class="field"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
-  }
-
-  function closeDetail() {
-    $('overlay').classList.remove('show');
-    $('drawer').classList.remove('show');
-  }
-
-  // ---------------------------------------------------------------- 流程
-  function enterMain() {
-    $('loginView').style.display = 'none';
-    $('mainView').style.display = '';
-    load();
-  }
-
-  function showLogin() {
-    $('mainView').style.display = 'none';
-    $('loginView').style.display = '';
-    $('loginBtn').disabled = false;
-  }
-
-  function load() {
-    $('refreshBtn').disabled = true;
-    Promise.all([fetchCrashes(), fetchLaunches()]).then(function (res) {
-      state.rows = res[0] || [];
-      state.launches = res[1] || [];
-      fillSelect($('fVersion'), uniqueSorted('app_version'), '全部版本');
-      fillSelect($('fModel'), uniqueSorted('device_model'), '全部机型');
-      fillSelect($('fPage'), uniqueSorted('page'), '全部页面');
-      var versions = uniqueSorted('app_version');
-      $('verTag').textContent = versions.length ? versions.join(' / ') : '无数据';
-      render();
-    }).catch(function (e) {
-      if (/过期|登录/.test(e.message)) { clearSession(); showLogin(); }
-      toast(e.message);
-    }).then(function () {
-      $('refreshBtn').disabled = false;
-    });
-  }
-
-  // ---------------------------------------------------------------- 事件
-  $('loginBtn').addEventListener('click', function () {
-    var email = $('email').value.trim(), pwd = $('password').value;
-    if (!email || !pwd) { $('loginErr').textContent = '请填写邮箱和密码'; return; }
-    $('loginBtn').disabled = true;
-    $('loginErr').textContent = '';
-    login(email, pwd).then(function () {
-      enterMain();
-    }).catch(function (e) {
-      $('loginErr').textContent = e.message;
-      $('loginBtn').disabled = false;
-    });
-  });
-
-  $('password').addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') $('loginBtn').click();
-  });
-
-  $('refreshBtn').addEventListener('click', load);
-  $('expCsvBtn').addEventListener('click', exportCsv);
-  $('expJsonBtn').addEventListener('click', exportJson);
-  $('logoutBtn').addEventListener('click', function () {
-    clearSession();
-    state.rows = [];
-    showLogin();
-  });
-  $('closeBtn').addEventListener('click', closeDetail);
-  $('overlay').addEventListener('click', closeDetail);
-  $('copyBtn').addEventListener('click', function () {
-    if (!state.current) return;
-    var text = state.current.stacktrace || '';
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () { toast('已复制'); },
-        function () { toast('复制失败，请手动选择'); });
-    } else {
-      var ta = document.createElement('textarea');
-      ta.value = text; document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); toast('已复制'); } catch (e) { toast('复制失败'); }
-      document.body.removeChild(ta);
-    }
-  });
-
-  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (tab) {
-    tab.addEventListener('click', function () {
-      Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) { t.classList.remove('active'); });
-      tab.classList.add('active');
-      state.tab = tab.getAttribute('data-tab');
-      render();
-    });
-  });
-
-  // 时间区间筛选按钮：点击切换统计与列表的时间窗
-  Array.prototype.forEach.call(document.querySelectorAll('#rangeBar .range'), function (btn) {
-    btn.addEventListener('click', function () {
-      Array.prototype.forEach.call(document.querySelectorAll('#rangeBar .range'), function (b) {
-        b.classList.remove('active');
-      });
-      btn.classList.add('active');
-      state.days = Number(btn.getAttribute('data-days')) || 0;
-      render();
-    });
-  });
-
-  ['fVersion', 'fModel', 'fPage', 'fSearch'].forEach(function (id) {
-    $(id).addEventListener('input', render);
-    $(id).addEventListener('change', render);
-  });
-
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') closeDetail();
-  });
-
-  // ---------------------------------------------------------------- 启动
-  // 只放了 publishable key，不带任何账号口令；未登录时只显示登录页
-  if (loadSession()) {
-    enterMain();
-  } else {
-    showLogin();
-  }
-})();
-</script>
+<script src="assets/console/core.js"></script>
+<script src="assets/console/api.js"></script>
+<script src="assets/console/ui.js"></script>
 </body>
 </html>
