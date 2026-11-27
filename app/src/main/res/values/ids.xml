@@ -15,4 +15,6 @@
     <item name="ui_alpha_applied" type="id" />
     <!-- RecyclerView 只装一次子项 attach 监听 -->
     <item name="ui_alpha_list_installed" type="id" />
+    <!-- 圆屏列表适配：保存 XML 原始 padding，重复 apply 时从它重算，避免边距累加 -->
+    <item name="round_list_original_padding" type="id" />
 </resources>

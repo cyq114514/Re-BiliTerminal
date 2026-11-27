@@ -13,6 +13,8 @@ import android.widget.EditText;
 import androidx.core.view.ViewConfigurationCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.RobinNotBad.BiliClient.ui.widget.recycler.RoundRecyclerInset;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 public class RotaryRecyclerView extends RecyclerView {
@@ -65,6 +67,25 @@ public class RotaryRecyclerView extends RecyclerView {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         initRotaryScroll();
+        //圆屏列表适配：自挂而不是由各页面逐个调用——Fragment 内的列表、后创建的列表
+        //都不会漏（全站 31 个 RecyclerView 布局里绝大多数是本类）。
+        //post 一次是为了拿到真实宽高；未就绪时 onSizeChanged 会补。
+        post(this::applyRoundInset);
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        //只在尺寸真的变化时重算（padding 变化不会改变本 View 的尺寸，因此不会自激）。
+        //必须 post：onSizeChanged 在 layout 过程中回调，里面直接 setPadding 会触发
+        //"requestLayout improperly called during layout"，部分 ROM 上这一帧不生效
+        post(this::applyRoundInset);
+    }
+
+    /** 幂等：已在圆内就什么都不做，见 {@link RoundRecyclerInset} */
+    private void applyRoundInset() {
+        if (isInEditMode()) return;
+        RoundRecyclerInset.apply(this, ScreenProfile.current(getContext()));
     }
 
     private void initRotaryScroll() {

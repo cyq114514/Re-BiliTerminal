@@ -1,0 +1,190 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Rect;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
+
+import org.junit.Assume;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/**
+ * 圆屏布局的设备侧回归（跑在 CI 的 round-watch / square-watch / 手机矩阵上）。
+ *
+ * <p>与 {@link UiSmokeTest} 分开成一个类，有两个原因：
+ * <ul>
+ *   <li>视觉体系改造那边也在往 UiSmokeTest 里加用例，独立的类不会互相覆盖；</li>
+ *   <li>本类只关心「几何是否成立」，失败能立刻定位到圆屏体系而不是视觉回归。</li>
+ * </ul>
+ *
+ * <p>非圆屏设备上圆屏相关断言走 {@link Assume} 跳过（报告里记为 SKIP，不是 PASS）。
+ */
+@RunWith(AndroidJUnit4.class)
+public class RoundLayoutDeviceTest {
+
+    private Context context;
+
+    @Before
+    public void setUp() {
+        context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        //host 脚本已注入，这里再兜底一次，避免单独跑本类时被首次启动引导挡住
+        context.getSharedPreferences("default", Context.MODE_PRIVATE).edit()
+                .putBoolean("setup", true)
+                .putBoolean("crash_report_enable", false)
+                .putBoolean("crash_report_asked", true)
+                .apply();
+        SystemClock.sleep(500);
+    }
+
+    private boolean deviceIsRound() {
+        return ScreenProfile.isRoundScreen(context);
+    }
+
+    /**
+     * 形态判定必须与系统一致：不能出现「系统说圆屏、我们按方屏排」。
+     *
+     * <p>这条在 API 30 的圆屏手表上会真正执行；API 23 以下的保护逻辑由
+     * {@code ScreenProfileTest} 与代码审查覆盖（本矩阵最低 API 30，跑不到）。
+     */
+    @Test
+    public void profileAgreesWithConfiguration() {
+        ScreenProfile.Profile profile = ScreenProfile.current(context);
+        assertEquals(deviceIsRound(), profile.deviceRound);
+        //不能直接写死 roundUi == deviceRound：三种模式下这台设备的结论本来就不同，
+        //断言的是「由形态+模式+开关推出的结论」与 Profile 一致
+        assertEquals(expectedRoundUi(), profile.roundUi);
+        if (profile.roundUi) {
+            assertTrue("按圆处理的内容列宽必须小于屏宽", profile.contentWidth < profile.widthPx);
+            assertTrue("按圆处理必须给出非零安全内缩", profile.contentInsetH > 0);
+        } else {
+            assertEquals(0, profile.contentInsetH);
+            assertEquals(profile.widthPx, profile.contentWidth);
+        }
+    }
+
+    /** 与 ScreenProfile 等价的独立推导：开关开着，且模式与该设备形态冲突时以模式为准 */
+    private boolean expectedRoundUi() {
+        if (!com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getBoolean(
+                ScreenProfile.KEY_ROUND_ENABLED, false)) {
+            return false;
+        }
+        int mode = ScreenProfile.parseMode(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getString(
+                ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO));
+        if (mode == ScreenProfile.MODE_ROUND) return true;
+        if (mode == ScreenProfile.MODE_SQUARE) return false;
+        return deviceIsRound();
+    }
+
+    /**
+     * 内容区实际内缩必须不小于几何安全区——主菜单是首页，一进来就能验。
+     *
+     * <p>改造前「界面边距」5%/3% 会覆盖几何值，384 圆表上内容被撑到 346px，卡片四角出圆；
+     * 这里直接卡住实际 padding，回归时能立刻发现。
+     */
+    @Test(timeout = 120000)
+    public void contentAreaRespectsSafeColumn() {
+        Assume.assumeTrue("仅按圆屏排版时执行", ScreenProfile.current(context).roundUi);
+        try (ActivityScenario<MenuActivity> scenario =
+                     ActivityScenario.launch(new Intent(context, MenuActivity.class))) {
+            SystemClock.sleep(2500);
+            scenario.onActivity(activity -> {
+                View content = activity.findViewById(android.R.id.content);
+                assertNotNull("找不到内容容器", content);
+                ScreenProfile.Profile profile = profileOf(activity);
+                int usable = content.getWidth() - content.getPaddingLeft() - content.getPaddingRight();
+                assertTrue("内容区可用宽度 " + usable + "px 超过安全列宽 "
+                                + profile.contentWidth + "px（卡片四角会出圆）",
+                        usable <= profile.contentWidth + dp(activity, 1));
+                assertTrue("内容区左内缩 " + content.getPaddingLeft()
+                                + "px 小于几何安全区 " + profile.contentInsetH + "px",
+                        content.getPaddingLeft() >= profile.contentInsetH - dp(activity, 1));
+            });
+        }
+    }
+
+    /** 列表内容列必须落在圆内，滚到底部时最后一张卡片四角不能出圆 */
+    @Test(timeout = 120000)
+    public void listEdgesStayInsideCircle() {
+        Assume.assumeTrue("仅按圆屏排版时执行", ScreenProfile.current(context).roundUi);
+        try (ActivityScenario<MenuActivity> scenario =
+                     ActivityScenario.launch(new Intent(context, MenuActivity.class))) {
+            SystemClock.sleep(2500);
+            scenario.onActivity(activity -> {
+                RecyclerView list = activity.findViewById(R.id.menu_grid);
+                Assume.assumeNotNull("该页面没有菜单网格（旧版菜单），跳过", list);
+                if (list.getAdapter() != null && list.getAdapter().getItemCount() > 0) {
+                    list.scrollToPosition(list.getAdapter().getItemCount() - 1);
+                }
+                SystemClock.sleep(600);
+                assertChildrenInsideCircle(activity, list);
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------ 辅助
+
+    private static ScreenProfile.Profile profileOf(Activity activity) {
+        if (activity instanceof com.RobinNotBad.BiliClient.activity.base.BaseActivity) {
+            ScreenProfile.Profile profile =
+                    ((com.RobinNotBad.BiliClient.activity.base.BaseActivity) activity).getScreenProfile();
+            if (profile != null) return profile;
+        }
+        return ScreenProfile.current(activity);
+    }
+
+    /**
+     * 四角出圆判定。
+     *
+     * <p>这里内联而不是调用 {@code RoundGeometry.maxCornerDepth}：仓库里既有记录显示
+     * 测试 APK 引用该工具类会 ClassNotFoundException（见 {@link UiSmokeTest} 中的注释），
+     * 四角判定只有四行，内联的成本远低于一次 CI 全红。
+     */
+    private static void assertChildrenInsideCircle(Activity activity, ViewGroup group) {
+        View root = activity.getWindow().getDecorView();
+        int cx = root.getWidth() / 2;
+        int cy = root.getHeight() / 2;
+        int radius = Math.min(root.getWidth(), root.getHeight()) / 2;
+        float tolerance = dp(activity, 1);
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            Rect rect = new Rect();
+            if (!child.getGlobalVisibleRect(rect) || rect.isEmpty()) continue;
+            float depth = maxCornerDepth(rect, cx, cy, radius);
+            assertFalse("列表项四角出圆 " + Math.round(depth) + "px：" + rect.toShortString(),
+                    depth > tolerance);
+        }
+    }
+
+    private static float maxCornerDepth(Rect rect, int cx, int cy, int radius) {
+        float max = 0f;
+        max = Math.max(max, (float) Math.hypot(rect.left - cx, rect.top - cy));
+        max = Math.max(max, (float) Math.hypot(rect.right - cx, rect.top - cy));
+        max = Math.max(max, (float) Math.hypot(rect.left - cx, rect.bottom - cy));
+        max = Math.max(max, (float) Math.hypot(rect.right - cx, rect.bottom - cy));
+        return max - radius;
+    }
+
+    private static int dp(Context context, float value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+}

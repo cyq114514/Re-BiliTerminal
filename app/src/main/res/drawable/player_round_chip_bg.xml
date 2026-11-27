@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    圆屏播放器专用的"实底"控件底（圆角 14dp：26dp 方钮上等于整圆，44×28 胶囊上等于胶囊端）。
+    为什么不沿用 player_circle_bg / player_side_pill_bg（70% 深底）：圆屏下视频内接矩形
+    几乎占满整个中带，左右控制列、倍速/快进快退不可避免叠在画面上，70% 的底在亮画面里
+    会把白图标糊成一团；而在画面外的纯黑区里，70% 深底又与背景融为一体，圆钮"缺一角"
+    （2026-11-27 圆表实测用户反馈"控件被裁掉一小部分/被遮挡"）。这里提到 90% 并加
+    35% 白描边：亮画面上读得清、黑背景上描边勾出完整轮廓。
+    只在 PlayerActivity 的圆屏分支替换，方屏/手机播放器不受影响。
+    底色不是主题 token：这是压在任意视频内容上的浮层，与卡片材质体系无关，固定深灰。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#E61C1C1C" />
+    <stroke
+        android:width="1dp"
+        android:color="#59FFFFFF" />
+    <corners android:radius="14dp" />
+</shape>

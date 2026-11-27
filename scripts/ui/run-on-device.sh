@@ -142,7 +142,7 @@ stage "run instrumentation"
 adb logcat -c || true
 set +e
 timeout 900 adb shell am instrument -w -r \
-    -e class com.RobinNotBad.BiliClient.ui.UiSmokeTest \
+    -e class com.RobinNotBad.BiliClient.ui.UiSmokeTest,com.RobinNotBad.BiliClient.ui.RoundLayoutDeviceTest \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1
 INSTRUMENT_EXIT=$?

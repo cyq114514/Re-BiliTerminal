@@ -16,6 +16,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.PorterDuff;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.AnimationDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -673,11 +674,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         screen_landscape = SharedPreferencesUtil.getBoolean("player_autolandscape", false)
                 || SharedPreferencesUtil.getBoolean("ui_landscape", false);
-        if (SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false) && screen_landscape) {
-            MsgUtil.showMsg("不支持默认横屏！");
-            screen_landscape = false;
+        if (SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false)) {
+            //软件旋屏（旋屏兼容方案）下画面由 softwareRotate() 自己转，系统方向必须固定竖屏；
+            //原来这里会把"自动横屏"掰回竖屏并弹「不支持默认横屏！」，于是开了兼容方案的设备
+            //反而永远横不了，只能每次手动点旋转按钮（2026-11-27 反馈）。现在保留 screen_landscape，
+            //等 onPrepared 时再转（softwareRotate 在 isPrepared 之前只会改尺寸、不转画面）
+            safeSetRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         } else {
-            setRequestedOrientation(screen_landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            safeSetRequestedOrientation(screen_landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         }
 
@@ -882,6 +886,21 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         });
         seekbar_progress = findViewById(R.id.videoprogress);
+        //「跳过片头/片尾」胶囊紧贴进度条（用户反馈：原来按"卡片上方 40dp"摆，离进度条约 38dp，
+        //看起来是焊在播放器右侧中间）。进度条是底栏卡片内第一个子 View（卡片 paddingTop 仅 2dp），
+        //胶囊底边贴住卡片上沿就等于紧贴进度条。按实测布局算而不是写死 dp：
+        //旧版控制栏、圆屏内缩、字体放大都会改变卡片与进度条的相对位置，写死就会再次"飘"。
+        //post 一次等首帧布局完成（圆屏分支此时已改过 rightMargin）；并监听底栏卡片布局变化，
+        //横竖屏重建/控制栏高度变化时重新贴合。胶囊显隐不跟着进度条走（见 syncClipSkipPosition 注释）
+        if (clipSkipCard != null) {
+            clipSkipCard.post(this::syncClipSkipPosition);
+            View bottomCard = findViewById(R.id.bottom_control);
+            if (bottomCard != null) bottomCard.addOnLayoutChangeListener(
+                    //post 出去再算：回调发生在 layout 过程中，直接 setLayoutParams 会触发
+                    //"requestLayout() improperly called during layout"，部分 ROM 上这一帧不生效
+                    (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+                            clipSkipCard.post(this::syncClipSkipPosition));
+        }
         loading_text0 = findViewById(R.id.loading_text0);
         loading_text1 = findViewById(R.id.loading_text1);
         text_title = findViewById(R.id.text_title);
@@ -1539,7 +1558,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             text_speed.setVisibility(View.VISIBLE);
             updateDebugButtonVisibility();
         }
-        if (onlineTimer != null) text_online.setVisibility(View.VISIBLE);
+        //「跳过片头」胶囊可见时右侧这条带让给胶囊（两者都在卡片上沿上方右对齐，会互相压住）
+        if (onlineTimer != null && !clipCardShown) text_online.setVisibility(View.VISIBLE);
         //底栏时间/观看人数不再随控制栏切换 gravity/padding：
         //1.4.0 圆屏分支在 hidecon 里把进度文字改成 CENTER，再在 showcon 改回 start，
         //加载态反复呼出/收起控制栏时文字会横向跳到屏幕中间。这里保持 initUI 的圆屏内缩口径不变。
@@ -1710,7 +1730,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //setDisplay 会被切P/切清晰度/错误重试多次触发：新建前必须取消旧实例，
         //否则每次都遗留一个 200ms 轮询 Timer 线程（cancelAllTimers 只能取消最后一次赋值的那个）
         if (surfaceTimer != null) surfaceTimer.cancel();
-        if (SharedPreferencesUtil.getBoolean("player_display", Build.VERSION.SDK_INT < 26)) { // Texture
+        if (useTextureView()) { // Texture（软件旋屏也强制走 TextureView）
             Logu.v("使用texture模式");
             surfaceTimer = newTimerOrNull("surface检测");
             if (surfaceTimer == null) return;   //线程耗尽时不崩播放页，宁可本次无画面
@@ -2036,6 +2056,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         video_now_last = -1;
         video_all = (int) ijkPlayer.getDuration();
 
+        //软件旋屏（兼容方案）下系统方向被固定在竖屏，横屏画面全靠 View 自己转；
+        //不在这里补一次的话，"自动横屏"对这类设备等于失效（2026-11-27 反馈）。
+        //必须放在 isPrepared=true 之后：softwareRotate() 内部有 isPrepared 守卫
+        if (SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false) && screen_landscape) {
+            softwareRotate();
+        }
+
         changeVideoSize();
 
         //新实例必须重新套一遍软件增益：切清晰度/换P/听视频模式都会走这里重建播放器
@@ -2244,11 +2271,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return;
         }
 
-        if (SharedPreferencesUtil.getBoolean("player_ui_round", false)) {
+        //圆屏形态统一由 ScreenProfile 判定（API 19 安全、支持自动/强制三态）
+        if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)) {
+            //圆屏视频不再取"圆内最大内接矩形"：那样视频（384 屏上是 335×188）会占满整条中带，
+            //左右按钮列、字幕、底排全部被挤到画面上，用户看到的就是"控件被裁/被遮挡/字幕挤进视频"
+            //（2026-11-27 圆表实测）。改为给控制带让位：左右各留 26dp 按钮列、上留 39dp 顶栏、
+            //下留到 底排上缘(dp58) 的一整条带；视频 letterbox 在剩余区域里并靠上放置，
+            //于是进度条/底排/字幕全部落在画面之外，左右列不再与画面内容争抢可读性。
             float video_mul = (float) height / (float) width;
-            double sqrt = Math.sqrt(screen_width * screen_width / ((double) (height * height) / (width * width) + 1));
-            video_height = (int) (sqrt * video_mul + 0.5);
-            video_width = (int) (sqrt + 0.5);
+            int sidePad = ToolsUtil.dp2px(26f);      //左右控制列（26dp 圆钮 + 4dp 列边距）
+            int topBand = ToolsUtil.dp2px(39f);      //时钟 + 标题（顶栏实测 0-97px）
+            int availW = Math.max(ToolsUtil.dp2px(80f), screen_width - sidePad * 2);
+            int availH = Math.max(ToolsUtil.dp2px(60f),
+                    screen_height - topBand - ToolsUtil.dp2px(58f));
+            if (availW * height >= availH * width) {
+                video_height = availH;
+                video_width = (int) (availH / video_mul + 0.5f);
+            } else {
+                video_width = availW;
+                video_height = (int) (availW * video_mul + 0.5f);
+            }
         } else {
             int width_case1 = width * screen_height / height;
             int height_case2 = height * screen_width / width;
@@ -2266,7 +2308,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             layout_video.setLayoutParams(new RelativeLayout.LayoutParams(video_width, video_height));
             Logu.v("改变视频区域大小", video_width + "x" + video_height);
             video_origX = (screen_width - video_width) / 2f;
-            video_origY = (screen_height - video_height) / 2f;
+            //圆屏：视频靠上放进「顶栏之下、底排之上」的控制带之间（与上面的尺寸算法配套）；
+            //方屏/手机维持原来的几何居中
+            video_origY = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)
+                    ? ToolsUtil.dp2px(39f)
+                    : (screen_height - video_height) / 2f;
 
             layout_video.postDelayed(() -> {
                 layout_video.setX(video_origX);
@@ -2340,6 +2386,34 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 跳过目标位置由 {@link SegmentSkipController} 按档位决定，控制器自带冷却
      * （seek 需要时间才到位，期间 tick 仍会读到区间内旧位置，不冷却会连续 seek 造成抖动）。
      */
+    /**
+     * 让「跳过片头/片尾」胶囊紧贴进度条上沿（卡上沿再留 4dp 间隙）。
+     *
+     * <p><b>只跟随进度条的位置，不跟随它的显隐</b>：底栏收起时 {@code bottom_control} 只是
+     * INVISIBLE（保留布局高度，见 {@link #fadeControls} 注释），所以这里算出的位置在收起后
+     * 依然成立，胶囊留在原地不动。
+     *
+     * <p>胶囊锚在卡片上方（{@code layout_above="@id/bottom_control"}），因此
+     * {@code bottomMargin = (卡片顶 − 进度条顶) + 间隙}；两者都用窗口坐标，圆屏内缩与
+     * 各种 padding 都不用手工折算。
+     */
+    private void syncClipSkipPosition() {
+        if (clipSkipCard == null || bottom_control == null || seekbar_progress == null) return;
+        if (!(clipSkipCard.getLayoutParams() instanceof RelativeLayout.LayoutParams)) return;
+        //还没量好（首帧前 / 卡片被 GONE）：等 layout 回调再来，写 0 会把胶囊顶到屏幕上沿
+        if (bottom_control.getHeight() <= 0 || seekbar_progress.getHeight() <= 0) return;
+        int[] cardLoc = new int[2];
+        int[] barLoc = new int[2];
+        bottom_control.getLocationInWindow(cardLoc);
+        seekbar_progress.getLocationInWindow(barLoc);
+        int marginBottom = Math.max(0, cardLoc[1] - barLoc[1]) + ToolsUtil.dp2px(4f);
+        RelativeLayout.LayoutParams lp = (RelativeLayout.LayoutParams) clipSkipCard.getLayoutParams();
+        if (lp.bottomMargin != marginBottom) {
+            lp.bottomMargin = marginBottom;
+            clipSkipCard.setLayoutParams(lp);
+        }
+    }
+
     private void maybeSkipClipSegment(int positionMs) {
         final SegmentSkipController controller = clipSkipController;
         if (controller == null || !controller.isEnabled() || isLiveMode) return;
@@ -2360,6 +2434,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         runOnUiThread(() -> {
             if (clipSkipCard != null) clipSkipCard.setVisibility(wantCard ? View.VISIBLE : View.GONE);
+            //胶囊与「x人在看」同占右下这一条带：胶囊可见时把人数让出来，胶囊走了再还回去
+            if (text_online != null) {
+                if (wantCard) text_online.setVisibility(View.GONE);
+                else if (onlineTimer != null) text_online.setVisibility(View.VISIBLE);
+            }
             if (wantCard && manual != null && clipSkipText != null)
                 clipSkipText.setText("跳过" + manual.displayName());
             if (hintNow && hint != null) MsgUtil.showMsg("即将进入" + hint.displayName() + "（仅显示，不自动跳过）");
@@ -3222,7 +3301,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         mContext = DanmakuContext.create();
         HashMap<Integer, Integer> maxLinesPair = new HashMap<>();
-        maxLinesPair.put(BaseDanmaku.TYPE_SCROLL_RL, SharedPreferencesUtil.getInt("player_danmaku_maxline", 15));
+        //圆屏钳制 3 行：148px 弹幕带里塞 5 行太密，小屏上糊成一片（2026-11-27 圆表实测；
+        //手表端成熟产品如腕上视频只做单行弹幕，这里取温和值 3）。仅圆屏生效，
+        //用户设置值与设置页语义不变，手机/方屏路径照旧
+        int maxlineRl = SharedPreferencesUtil.getInt("player_danmaku_maxline", 15);
+        if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this))
+            maxlineRl = Math.min(maxlineRl, 3);
+        maxLinesPair.put(BaseDanmaku.TYPE_SCROLL_RL, maxlineRl);
         HashMap<Integer, Boolean> overlap = new HashMap<>();
         //allowoverlap 的 map 值传给 DFM 是"防重叠"语义（true=会撞的弹幕被拦）；
         //此前只有 LR/BOTTOM 在 map 里，主滚动弹幕（RL）完全不受该设置控制，这里补上
@@ -3757,6 +3842,21 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     /**
+     * 是否使用 TextureView 显示画面。
+     *
+     * <p>软件旋屏靠旋转根布局实现，SurfaceView 是独立图层、不跟 View 一起转，
+     * 所以只要开了「播放器旋屏兼容方案」就强制走 TextureView——不再要求用户
+     * 自己去「设置 → 播放器 → 显示方式」手动切换（2026-11-27 反馈）。
+     *
+     * <p>三处使用必须同口径：创建视图、setDisplay 取 Surface、软件旋屏设变换。
+     * 只要有一处不一致，就会出现"视图是 TextureView 但播放器往 SurfaceView 上画"的黑屏。
+     */
+    private boolean useTextureView() {
+        return SharedPreferencesUtil.getBoolean("player_display", Build.VERSION.SDK_INT < 26)
+                || SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false);
+    }
+
+    /**
      * 软件旋屏，给某些特殊设备用的。
      * 终端屎山又增高啦
      */
@@ -3778,7 +3878,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 root_layout.setPivotY(0);
                 root_layout.setX(screen_landscape ? screen_height : 0);
                 root_layout.setRotation(screen_landscape ? 90 : 0);
-                if (SharedPreferencesUtil.getBoolean("player_display", Build.VERSION.SDK_INT < 26)) {
+                if (useTextureView()) {
                     if (textureView != null) {
                         Matrix matrix = new Matrix();
                         textureView.getTransform(matrix);
@@ -4152,7 +4252,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             mediaSessionHelper = null;
         }
 
-        setRequestedOrientation(SharedPreferencesUtil.getBoolean("ui_landscape", false)
+        safeSetRequestedOrientation(SharedPreferencesUtil.getBoolean("ui_landscape", false)
                 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
 
@@ -4662,7 +4762,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         btn_danmaku.setVisibility(SharedPreferencesUtil.getBoolean("player_ui_showDanmakuBtn", true)
                 ? View.VISIBLE : View.GONE);
 
-        screen_round = SharedPreferencesUtil.getBoolean("player_ui_round", false);
+        screen_round = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this);
 
         //弹层卡片底边距矮屏钳制（适配审计 20261107 P1 附属）：画质/选P等浮层 XML 贴底 56dp，
         //在 ~220dp 高的手表上起点就吃掉 1/4 屏。钳到屏高 10% 上限——手机屏高下 56dp 远小于该值，不受影响。
@@ -4699,7 +4799,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
             LinearLayout.LayoutParams progressParams = (LinearLayout.LayoutParams) seekbar_progress.getLayoutParams();
             progressParams.leftMargin = padding * 4;
-            progressParams.rightMargin = padding * 4;
+            //右端要躲开右列按钮：旧值 padding*4 时轨道右端到 ~x340，压在 menu 按钮（圆屏左缘 ~x280）上
+            //（2026-11-27 圆表实测 videoprogress [44,340] 与 menu_btn [280,332] 重叠）
+            progressParams.rightMargin = ToolsUtil.dp2px(56f);
             seekbar_progress.setLayoutParams(progressParams);
 
             text_online.setPadding(0, 0, padding * 3, 0);
@@ -4711,7 +4813,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (clipCard != null && clipCard.getLayoutParams() instanceof RelativeLayout.LayoutParams) {
                 RelativeLayout.LayoutParams clipParams = (RelativeLayout.LayoutParams) clipCard.getLayoutParams();
                 clipParams.rightMargin = padding * 3;
-                clipParams.bottomMargin = padding * 2;
+                //bottomMargin 交给 syncClipSkipPosition() 按"进度条顶"实测算（贴进度条），
+                //这里若再写 padding*2 会把胶囊重新推离进度条
                 clipCard.setLayoutParams(clipParams);
             }
 
@@ -4741,14 +4844,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //底部 5 个键各自套圆形卡底（播放键仍是强调色圆底，在 applyPlayerVisualTheme 里覆盖）；
             //文字补一层柔和阴影，亮画面下才读得清。
             if (bottom_control != null && !legacy_control_layout) {
-                //圆屏不铺卡片底：拆掉卡底/内边距并整块上移，保证悬浮底卡落在可视圆内。
-                //旧版（1.3.9）底栏本来就是通栏灰条、贴屏底，不改 margin/背景/内边距；
-                //上移量是 1.4 换肤后给悬浮卡片加的，回退旧观感时一并不做。
+                //圆屏不铺卡片底：拆掉卡底/内边距，让整条底栏沉到"视频下缘之下"。
+                //margin 与 changeVideoSize() 的圆屏尺寸算法配套：视频底 ≈ y235，margin 24dp
+                //把卡顶推到 y220、底排压在 y269-322（该处弦宽 283px ≥ 满编 5 键的 268px），
+                //底排/进度条不再压画面；字幕锚在卡上方，落在视频下缘而不是屏幕正中。
+                //旧版（1.3.9）底栏本来就是通栏灰条、贴屏底，不改 margin/背景/内边距。
                 bottom_control.setBackground(null);
                 bottom_control.setPadding(0, 0, 0, 0);
                 ViewGroup.LayoutParams bcLp = bottom_control.getLayoutParams();
                 if (bcLp instanceof RelativeLayout.LayoutParams) {
-                    ((RelativeLayout.LayoutParams) bcLp).setMargins(0, 0, 0, padding * 5);
+                    ((RelativeLayout.LayoutParams) bcLp).setMargins(0, 0, 0, ToolsUtil.dp2px(24f));
                     bottom_control.setLayoutParams(bcLp);
                 }
             }
@@ -4758,7 +4863,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 for (int bottomBtnId : bottomBtnIds) {
                     View bottomBtn = findViewById(bottomBtnId);
                     if (bottomBtn != null)
-                        bottomBtn.setBackgroundResource(R.drawable.player_circle_bg);
+                        bottomBtn.setBackgroundResource(R.drawable.player_round_chip_bg);
                 }
             }
 
@@ -4778,6 +4883,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     rp.width = ToolsUtil.dp2px(26f);
                     rp.height = ToolsUtil.dp2px(26f);
                     roundBtn.setLayoutParams(rp);
+                    //左右列叠在画面两侧（视频内接矩形占满中带，列是躲不开的），
+                    //换 90% 实底 + 白描边，亮画面读得清、黑背景勾得出完整轮廓
+                    roundBtn.setBackgroundResource(R.drawable.player_round_chip_bg);
+                }
+                //左列（-10s / 倍速 / +10s）同样处理
+                int[] roundLeftIds = {R.id.button_seek_back, R.id.text_speed, R.id.button_seek_forward};
+                for (int roundLeftId : roundLeftIds) {
+                    View roundLeft = findViewById(roundLeftId);
+                    if (roundLeft != null)
+                        roundLeft.setBackgroundResource(R.drawable.player_round_chip_bg);
                 }
             }
 
@@ -4806,9 +4921,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 Logu.e("round", "右侧按钮列圆屏布局调整失败: " + e.getMessage());
             }
 
+            //弹幕区对齐"视频带"：左右与视频同宽（各 26dp），下 60dp 让整条弹幕带都落在可视圆内
+            //（旧值 0/padding*3 会让顶部两行弹幕直接飞出圆外被表圈吃掉）；
+            //上留 58dp：顶栏（时钟+标题）圆屏实测到 y109，旧值 32dp 与标题重叠 33px，弹幕会从标题后穿过
             RelativeLayout.LayoutParams danmakuParams = (RelativeLayout.LayoutParams) mDanmakuView.getLayoutParams();
-            danmakuParams.setMargins(0, padding * 3, 0, padding * 3);
+            danmakuParams.setMargins(ToolsUtil.dp2px(26f), ToolsUtil.dp2px(58f),
+                    ToolsUtil.dp2px(26f), ToolsUtil.dp2px(60f));
             mDanmakuView.setLayoutParams(danmakuParams);
+            //DFM 每帧排版宽度取自 surface 画布（DrawHandler:637 setExtraData → AndroidDisplayer.update
+            //用 canvas.getWidth() 覆盖 notifyDispSizeChanged 的值），恒为全屏宽，view 内缩不生效；
+            //而父容器 root_layout / control_layout 都是 clipChildren=false（activity_player.xml），
+            //弹幕会飞出本 view（280 宽）盖住标题/左右列/时间条/底排（2026-11-27 圆表实测）。
+            //手机上 view=match_parent=画布宽，不触发。这里把弹幕绘制裁进弹幕带。
+            //已知限制：顶部/底部固定弹幕仍按全屏宽居中，会偏右 ~26dp（只裁绘制不改排版）。
+            final View danmakuClipView = (View) mDanmakuView;
+            danmakuClipView.post(() -> {
+                if (danmakuClipView.getWidth() > 0 && danmakuClipView.getHeight() > 0)
+                    danmakuClipView.setClipBounds(new Rect(0, 0,
+                            danmakuClipView.getWidth(), danmakuClipView.getHeight()));
+            });
 
             text_subtitle.setMaxWidth((int) (screen_width * 0.65));
 
@@ -4917,7 +5048,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
-        if (SharedPreferencesUtil.getBoolean("player_display", Build.VERSION.SDK_INT < 26)) {
+        if (useTextureView()) {
             textureView = new TextureView(this);
             textureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
                 @Override
@@ -4970,7 +5101,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false))
                 softwareRotate();
             else
-                setRequestedOrientation(screen_landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                safeSetRequestedOrientation(screen_landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         });
 
@@ -5167,11 +5298,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 if (fromUser) {
                     text_newspeed.setText(speed_strs[position]);
                     text_speed.setText(speed_strs[position]);
-                    currentSpeed = speed_values[position];
-                    if (ijkPlayer != null)
-                        ijkPlayer.setSpeed(speed_values[position]);
-                    if (mDanmakuView != null)
-                        mDanmakuView.setSpeed(speed_values[position]);
+                    //必须走 applySpeed 这个统一入口：位置驱动模式下弹幕引擎时钟要恒定 1.0，
+                    //倍速由滚动时长因子体现。直接 mDanmakuView.setSpeed(3.0) 会把时钟拉到 3x，
+                    //表现为"弹幕整屏消失又出现"（用户反馈 2026-11-27：左侧胶囊调倍速后弹幕没了）。
+                    //长按加速三处早就在用 applySpeed，只有这条面板路径漏了。
+                    applySpeed(speed_values[position], "倍速面板");
                     //记住倍速：手动调速才落盘；长按 3x 与 onPrepared 的恢复（fromUser=false）不会走到这里
                     if (SharedPreferencesUtil.getBoolean("player_speed_remember", false))
                         SharedPreferencesUtil.putFloat("player_speed_value", speed_values[position]);
@@ -6634,7 +6765,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false)) return;
         interactionPortraitTemp = true;
         screen_landscape = false;
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        safeSetRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         Logu.v("互动视频", "显示选项，临时切竖屏");
     }
 
@@ -6643,8 +6774,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (!interactionPortraitTemp || destroyed) return;
         interactionPortraitTemp = false;
         screen_landscape = true;
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        safeSetRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         Logu.v("互动视频", "选项收起，还原横屏");
+    }
+
+    /**
+     * 设置屏幕方向的唯一入口，必须走这里，不要再直接调 {@code setRequestedOrientation}。
+     *
+     * <p>部分手表 ROM 把三方应用放进 <b>home 类型</b>的任务栈，AMS 会直接抛
+     * {@code IllegalStateException: Can't change activity type once set: {... mActivityType=home}
+     * activityType=standard}（线上 Mi Watch Android 9，点旋转按钮时 1 分钟内崩两次）。
+     * 这是 ROM 侧的任务类型限制，应用层无法纠正，只能接住并保持当前方向。
+     */
+    private void safeSetRequestedOrientation(int orientation) {
+        try {
+            setRequestedOrientation(orientation);
+        } catch (Throwable t) {
+            Logu.w("player", "设置屏幕方向失败（保持当前方向）: " + t);
+        }
     }
 
     private TextView createChoiceView(InteractionVideoData.InteractionChoice choice) {

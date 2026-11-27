@@ -150,7 +150,7 @@ public class ShareToMsgDialog extends BottomSheetDialogFragment {
         //圆屏适配（适配审计 20261107 P2-21）：BottomSheet 三边贴屏幕边缘，圆表上左右下
         //三条弧线直接裁内容。不开居中重构（改动大、回归面广），改为圆屏时给内容四边
         //内缩安全边距——sheet 仍在底部，但实际内容全部退进可视圆
-        if (SharedPreferencesUtil.getBoolean("player_ui_round", false)) {
+        if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(requireContext())) {
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             int insetH = (int) (dm.widthPixels * 0.08);
             int insetV = (int) (dm.heightPixels * 0.06);

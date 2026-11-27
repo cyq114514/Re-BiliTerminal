@@ -428,10 +428,11 @@
             android:layout_alignParentRight="true"
             android:background="@drawable/bg_clip_skip"
             android:layout_marginEnd="12dp"
-            android:layout_marginBottom="40dp"
+            android:layout_marginBottom="6dp"
             android:visibility="gone">
-            <!-- marginBottom 留 40dp：下方 text_online（"x人在看"）同样贴 bottom_control 上沿右对齐，
-                 只留 12dp 时两者垂直带会重叠约 4dp，卡片声明更靠后、会压住人数数字 -->
+            <!-- marginBottom 6dp = 进度条顶到卡片顶的 2dp + 4dp 间隙，紧贴进度条；
+                 运行期由 PlayerActivity.syncClipSkipPosition() 按实测布局重算。
+                 与 text_online（"x人在看"，同占右下这一条带）的冲突由代码解决：胶囊可见时把人数隐掉 -->
 
             <TextView
                 android:id="@+id/clip_skip_text"

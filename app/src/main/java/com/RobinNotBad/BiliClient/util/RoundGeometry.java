@@ -64,4 +64,54 @@ public final class RoundGeometry {
                 (screenW + width) / 2, (screenH + height) / 2);
         return maxCornerDepth(rect, screenW / 2, screenH / 2, radius(screenW, screenH));
     }
+
+    /**
+     * 居中矩形的四角最大出圆深度，但不构造 {@link Rect}。
+     *
+     * <p>与 {@link #maxCornerDepth(Rect, int, int, int)} 同值，供滚动/布局回调这类
+     * 可能被频繁调用的位置使用，避免每次 new Rect。
+     */
+    public static float cornerDepthForSize(float width, float height,
+                                           int cx, int cy, int radius) {
+        if (width <= 0f || height <= 0f) return 0f;
+        float halfW = width / 2f;
+        float halfH = height / 2f;
+        // 四角对称：(±halfW, ±halfH) 到圆心的距离都相同，算一次即可
+        float max = (float) Math.hypot(halfW, halfH);
+        return max - radius;
+    }
+
+    /** 点相对圆心是否落在圆内（局部安全区判定，不分配对象） */
+    public static boolean isInsideCircle(float x, float y, int cx, int cy, int radius) {
+        if (radius <= 0) return false;
+        float dx = x - cx;
+        float dy = y - cy;
+        return dx * dx + dy * dy <= (float) radius * radius;
+    }
+
+    /**
+     * 反解：想让「居中内容列」在圆内始终保有一段高度为 {@code minBandRatio × 短边} 的
+     * 完整可视带，这个列最多能有多宽。
+     *
+     * <p>由 {@code 2*sqrt(r²-(W/2)²) ≥ band} 解出 {@code W ≤ 2*sqrt(r²-(band/2)²)}。
+     * 用途是替代「水平 12% 屏宽」这类固定百分比：屏幕一变宽/一变窄，百分比给出的列宽
+     * 与圆弧的关系完全不成比例，而这里始终由几何关系决定。
+     *
+     * @param minBandRatio 可视带高度占屏幕短边的比例，取值 (0, 1]
+     * @return px；参数非法时返回 0
+     */
+    public static int contentWidthForBand(int screenW, int screenH, float minBandRatio) {
+        if (screenW <= 0 || screenH <= 0) return 0;
+        if (minBandRatio <= 0f) return 0;
+        if (minBandRatio > 1f) minBandRatio = 1f;
+        int r = radius(screenW, screenH);
+        if (r <= 0) return 0;
+        double band = (double) Math.min(screenW, screenH) * minBandRatio;
+        double halfBand = band / 2d;
+        double inner = (double) r * r - halfBand * halfBand;
+        if (inner <= 0d) return 0;
+        int width = (int) (2d * Math.sqrt(inner));
+        if (width > screenW) width = screenW;
+        return Math.max(0, width);
+    }
 }

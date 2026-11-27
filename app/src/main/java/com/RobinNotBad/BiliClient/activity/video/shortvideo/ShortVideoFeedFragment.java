@@ -232,7 +232,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
         //圆屏适配（适配审计 20261107 P1-3）：短视频页此前没有任何圆屏分支，返回键贴在
         //左上角 2dp 处——圆表上正好落进可视区外的死角。内缩 6% 屏宽、4% 屏高
-        if (SharedPreferencesUtil.getBoolean("player_ui_round", false)) {
+        if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(getContext())) {
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             android.widget.FrameLayout.LayoutParams backParams =
                     (android.widget.FrameLayout.LayoutParams) btnBack.getLayoutParams();
@@ -921,9 +921,13 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         userPaused = false;
         cancelWatchdog();
         try {
-            player.reset();
-            //reset() 会把 native 实例整个重建，选项与 surface 都得重新挂（见 applyPlayerOptions 注释）
-            applyPlayerOptions(player);
+            //这里绝不能 reset()：本方法由 onScrollStateChanged 回调，跑在主线程，而 reset 内部
+            //SDL_WaitThread 等 native 读线程退出的等待没有超时——上一条还在 prepare/连 CDN 时
+            //滑到下一条，主线程就被拖住，系统判 10 秒无输入响应直接 ANR（线上 SM-R920 一条）。
+            //沿用 dropPlayer 的既有做法：旧实例丢给后台线程 release，直接起一个新实例，
+            //播放选项由 ensurePlayer 内部重新下发，效果与 reset 后重挂一致。
+            dropPlayer();
+            ensurePlayer();
             player.setSurface(videoSurface);
             bindPlayerListeners(player, token);
             //必须带 Referer：B 站媒体 CDN 对缺 Referer 的请求会 403，表现就是 prepare 永远不回调。

@@ -226,6 +226,8 @@ public final class AdaptiveDialog {
                 window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 window.setGravity(Gravity.CENTER);
             }
+            //统一出现/退出动效；只碰 windowAnimations，不动 applySize 的圆屏几何
+            com.RobinNotBad.BiliClient.ui.theme.DialogStyle.apply(dialog);
 
             dialog.setCancelable(cancelable);
             dialog.setCanceledOnTouchOutside(cancelable);
@@ -285,7 +287,9 @@ public final class AdaptiveDialog {
             //圆屏上按钮宽度只剩 ~107px：13sp+8dp 内边距会把「关闭上报」折成两行。
             //不做竖排（竖排按钮会吃掉正文高度，崩溃说明只剩 1px）；改小字号/内边距，
             //让四个汉字在一行内放下，正文区域保持原样。
-            boolean roundScreen = SharedPreferencesUtil.getBoolean("player_ui_round", false);
+            //口径统一走 ScreenProfile：此前这里只看开关、不看设备形态，手机上开了开关
+            //弹窗会被收窄而内容区没有，同一台设备两套结论
+            boolean roundScreen = ScreenProfile.isRoundUi(context);
             //按 neutral(2) → negative(3) → positive(4) 排序，和系统弹窗一致的视觉顺序
             Collections.sort(buttons, (a, b) -> Integer.compare(a.order, b.order));
 
@@ -339,7 +343,7 @@ public final class AdaptiveDialog {
             //圆屏：窗口本身是透明背景，真正可见的是 root 里让出 padH/padV 之后的卡片。
             //84%×86% 的窗口对应 322×330 卡片，四角在 384 圆上必然出圆；改成收窄到 72%，
             //高度按内接圆反算（卡片四角刚好落在圆内），超高内容继续走内部滚动。
-            boolean roundScreen = SharedPreferencesUtil.getBoolean("player_ui_round", false);
+            boolean roundScreen = ScreenProfile.isRoundUi(context);
             int padH = 0, padV = 0;
             if (roundScreen) {
                 padH = (int) (metrics.widthPixels * 0.04);

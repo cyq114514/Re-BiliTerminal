@@ -68,6 +68,7 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
@@ -84,12 +85,23 @@ public class BaseActivity extends AppCompatActivity {
     public final ActivityResultLauncher<Intent> relayDynamicLauncher = getRelayDynamicLauncher(this);
     public boolean force_single_column = false;
 
-    /** 真正按圆屏几何处理：既开了「圆屏适配」，系统也报告圆屏 */
+    /** 当前屏幕形态快照（见 {@link ScreenProfile}）：全类唯一形态数据源，onCreate 算一次 */
+    protected ScreenProfile.Profile screenProfile;
+    /** 真正按圆屏几何处理：{@code screenProfile.roundUi} 的本地副本（老代码里用得太多，保留字段减少改动面） */
     private boolean roundUi;
     /** 默认圆屏内缩（px）。roundInsetT 用于没有顶栏的全屏提示页 */
     private int roundInsetH, roundInsetB, roundInsetT;
     /** 用户手设了「界面边距」时沿用旧逻辑，不再叠加默认圆屏内缩 */
     private boolean customPaddingApplied;
+
+    /**
+     * 非圆屏设备打开「圆屏适配」时的旧观感缩进（水平 8% 屏宽 / 底部 6% 屏高）。
+     *
+     * <p>圆屏分支已经改成几何反解，这一支是为了不改变已经在手机上开着此开关的用户的观感
+     * 而原样保留的兼容分支，不是新的适配策略。
+     */
+    private static final float LEGACY_INSET_H_RATIO = 0.08f;
+    private static final float LEGACY_INSET_B_RATIO = 0.06f;
 
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
     private View audioCapsule;
@@ -144,12 +156,17 @@ public class BaseActivity extends AppCompatActivity {
 
         int scrW = metrics.widthPixels;
         int scrH = metrics.heightPixels;
-        //圆屏内容区安全边距。旧的 8% 水平 / 6% 底部在 384 圆屏上必然让 324px 宽卡片四角出圆
-        //（首卡顶边 y=68 时四角已到 194px，半径只有 192px）。这里改为：
-        //水平 12%，底部按内接圆算（约 18%）；顶部留给顶栏，没有顶栏的全屏提示页再补同样的顶边距。
-        //用户手设「界面边距」时仍以用户值为准（只叠加历史的底部 3%）。
-        boolean roundPref = SharedPreferencesUtil.getBoolean("player_ui_round", false);
-        roundUi = roundPref && getResources().getConfiguration().isScreenRound();
+
+        //屏幕形态：全类只在这里判定一次（含 API 版本保护），后续一律读快照，不再各页各拍一个百分比。
+        //roundUi（几何按圆处理）与 roundPref（特殊页按圆屏摆）是两个口径，具体含义见 ScreenProfile。
+        screenProfile = ScreenProfile.of(scrW, scrH, metrics.density,
+                ScreenProfile.isRoundScreen(getResources().getConfiguration()),
+                ScreenProfile.parseMode(SharedPreferencesUtil.getString(
+                        ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO)),
+                SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
+        roundUi = screenProfile.roundUi;
+        boolean roundPref = screenProfile.specialPagesRound;
+
         if (paddingH_percent != 0 || paddingV_percent != 0) {
             Logu.d("debug", "调整边距");
             int paddingH = scrW * paddingH_percent / 100;
@@ -158,6 +175,16 @@ public class BaseActivity extends AppCompatActivity {
             //圆屏底部 3% 补偿从 padding_percent 分支里挪出独立判断（此前不开「界面边距」就完全失效）
             if (roundPref)
                 paddingB += scrH * 0.03;
+            //圆屏上「界面边距」只是额外加宽，不能小于几何安全区：
+            //首次引导页打开圆屏开关时会自动写入 5%/3%，若让它覆盖几何值，
+            //384 圆屏上内容宽会被撑到 346px，卡片四角必然出圆（P0 级观感缺陷）
+            if (roundUi && roundContentInset()) {
+                paddingH = Math.max(paddingH, screenProfile.contentInsetH);
+                paddingB = Math.max(paddingB, screenProfile.contentInsetV);
+                roundInsetH = paddingH;
+                roundInsetB = paddingB;
+                roundInsetT = paddingB;
+            }
             window_width = scrW - paddingH * 2;
             window_height = scrH - paddingT - paddingB;
             applyContentPadding(paddingH, paddingT, paddingH, paddingB);
@@ -166,20 +193,19 @@ public class BaseActivity extends AppCompatActivity {
             int paddingH;
             int paddingB;
             if (roundUi) {
-                //按内容宽度反算：让卡片顶边落在顶栏下方时四角仍在圆内。
-                //再留 3dp 安全边距：0.4px 的纯几何余量在描边/抗锯齿下看起来仍是"贴着圆边被切"
-                paddingH = Math.max(1, Math.round(scrW * 0.12f) + ToolsUtil.dp2px(3));
-                paddingB = Math.max(1, RoundGeometry.verticalInsetForWidth(scrW, scrH, scrW - paddingH * 2)
-                        + ToolsUtil.dp2px(3));
+                //几何反解：内容列宽由「圆内保住 65% 短边的可视带」解出，再留 3dp 抗锯齿余量。
+                //不再用「水平 12% 屏宽」——百分比与圆弧的关系随屏幕形状变化，不是几何量。
+                paddingH = Math.max(1, screenProfile.contentInsetH);
+                paddingB = Math.max(1, screenProfile.contentInsetV);
                 roundInsetH = paddingH;
                 roundInsetB = paddingB;
                 roundInsetT = paddingB;
             } else {
-                //方屏/手机开了「圆屏适配」：保持旧观感，避免这次改动影响非圆设备
-                paddingH = (int) (scrW * 0.08);
-                paddingB = (int) (scrH * 0.06);
+                //非圆屏设备开了开关：保持旧观感（兼容分支，不是新的适配策略）
+                paddingH = (int) (scrW * LEGACY_INSET_H_RATIO);
+                paddingB = (int) (scrH * LEGACY_INSET_B_RATIO);
             }
-            Logu.d("round", "内容区默认安全边距 " + paddingH + "/" + paddingB);
+            Logu.d("round", screenProfile + " 内容区默认安全边距 " + paddingH + "/" + paddingB);
             window_width = scrW - paddingH * 2;
             window_height = scrH - paddingB;
             applyContentPadding(paddingH, 0, paddingH, paddingB);
@@ -442,11 +468,23 @@ public class BaseActivity extends AppCompatActivity {
      */
     protected boolean roundContentInset() {
         String cls = getClass().getSimpleName();
+
         if ("PlayerActivity".equals(cls) || "ShortVideoPlayerActivity".equals(cls)
                 || "ImageViewerActivity".equals(cls)) return false;
         //伪装计算器页刻意满屏（套边距反而露馅）。它 extends Activity 不经过本类，正常到不了这里，
         //防御性按类名挡一道（instanceof 会因类型不相干直接编译失败）
         return !"CalculatorActivity".equals(cls);
+    }
+
+    /**
+     * 屏幕形态快照（圆屏判定/内容列宽/安全区的唯一数据源）。
+     *
+     * <p>子类与自绘控件要按形态摆布局时从这里取，<b>不要</b>再自己读
+     * {@code player_ui_round} 或 {@code Configuration.isScreenRound()}——
+     * 那正是改造前 13 处口径打架的来源。
+     */
+    public ScreenProfile.Profile getScreenProfile() {
+        return screenProfile;
     }
 
     /**
@@ -703,7 +741,7 @@ public class BaseActivity extends AppCompatActivity {
             TextView clock = findViewById(R.id.timeText);
             pagename.setMaxLines(1);
             pagename.setEllipsize(TextUtils.TruncateAt.END);
-            if (SharedPreferencesUtil.getBoolean("player_ui_round", false)) {
+            if (screenProfile != null && screenProfile.specialPagesRound) {
                 if (clock == null) {
                     //布局没有 timeText（如投票/音频页旧版顶栏）：圆屏重排依赖时钟居中，
                     //缺它就跳过整套重排，下面仍要执行顶栏动作收纳
@@ -711,7 +749,9 @@ public class BaseActivity extends AppCompatActivity {
                 } else {
                     try {
                         ViewGroup.LayoutParams params = pagename.getLayoutParams();
-                        int paddingH = (int) (window_width * 0.18);
+                        //圆屏用几何反解出的内容列内缩；非圆屏沿用旧的 18% 内容宽观感（兼容分支）
+                        int paddingH = roundUi ? screenProfile.topBarSidePadding
+                                : (int) (window_width * 0.18);
                         int paddingV = (int) (window_width * 0.03);
                         pagename.setPadding(paddingH, paddingV, paddingH, 0);
                         if (params instanceof RelativeLayout.LayoutParams) {

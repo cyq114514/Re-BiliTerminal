@@ -91,7 +91,7 @@ public class ImageViewerActivity extends BaseActivity {
         ImageButton download = findViewById(R.id.btn_download);
         //圆屏适配（适配审计 P2-24）：下载按钮/页码贴屏幕底角 8dp，圆表上正落四角裁切区。
         //圆屏开关开启时按比例内缩（本页 NoSwipe 不吃 BaseActivity 内容边距，需自己处理）
-        if (com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getBoolean("player_ui_round", false)) {
+        if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)) {
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             int cornerInset = (int) (dm.widthPixels * 0.08);
             int bottomInset = (int) (dm.heightPixels * 0.06);

@@ -93,7 +93,7 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
      * 只在圆屏开关开启时生效，竖屏手机行为不变。
      */
     private void applyRoundInset(View page, ViewGroup parent) {
-        if (!SharedPreferencesUtil.getBoolean("player_ui_round", false)) return;
+        if (!com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(parent.getContext())) return;
         int scrW = parent.getResources().getDisplayMetrics().widthPixels;
         int scrH = parent.getResources().getDisplayMetrics().heightPixels;
         int side = (int) (scrW * 0.08);

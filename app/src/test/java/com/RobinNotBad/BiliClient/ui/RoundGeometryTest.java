@@ -1,0 +1,141 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+
+/**
+ * 圆屏几何测试。
+ *
+ * <p>重点不是"能算出来"，而是钉住两件事：
+ * <ol>
+ *   <li>已经上线验证过的四个方法数值不变（改算法不许改观感）；</li>
+ *   <li>新增的 {@code contentWidthForBand} 在 384×384 圆表上反解出的内容列宽，
+ *       与改造前「水平 12% + 3dp」的实测值一致。</li>
+ * </ol>
+ *
+ * <p>用 Robolectric 而不是裸 JUnit：{@code maxCornerDepth} 的入参是
+ * {@link android.graphics.Rect}，裸 JUnit 下 android.jar 的桩实现不会真正保存坐标
+ * （{@code returnDefaultValues = true} 让 getter 一律返回 0），断言会全部失真。
+ */
+@RunWith(RobolectricTestRunner.class)
+public class RoundGeometryTest {
+
+    /** 384×384 圆表（Wear 小圆表，CI 的 round-watch 就是这个尺寸），density 2.0 */
+    private static final int W = 384;
+    private static final int H = 384;
+    /** 内容列要在圆内保住的可视带比例，与 ScreenProfile 内部一致 */
+    private static final float BAND = 0.65f;
+
+    @Test
+    public void radiusUsesShorterSide() {
+        assertEquals(192, RoundGeometry.radius(384, 384));
+        assertEquals(160, RoundGeometry.radius(320, 400));
+        assertEquals(0, RoundGeometry.radius(0, 384));
+    }
+
+    @Test
+    public void maxHeightForWidthMatchesInscribedRectangle() {
+        // r=192, half=140 -> 2*sqrt(192²-140²) = 2*131.39 = 262.78
+        assertEquals(262, RoundGeometry.maxHeightForWidth(W, H, 280));
+        // 271 宽时：2*sqrt(192²-135²) = 2*136.52 = 273.05
+        assertEquals(273, RoundGeometry.maxHeightForWidth(W, H, 271));
+        // 宽度达到直径时没有可用高度
+        assertEquals(0, RoundGeometry.maxHeightForWidth(W, H, 384));
+        // 宽度超出直径同样返回 0，不能返回负数
+        assertEquals(0, RoundGeometry.maxHeightForWidth(W, H, 1000));
+    }
+
+    @Test
+    public void verticalInsetMovesRectangleInsideCircle() {
+        int width = 280;
+        int inset = RoundGeometry.verticalInsetForWidth(W, H, width);
+        assertEquals(61, inset);
+        // 用这个内缩量摆出来的矩形，四角必须刚好不超出圆
+        int height = RoundGeometry.maxHeightForWidth(W, H, width);
+        assertTrue(RoundGeometry.maxCornerDepth(W, H, width, height) <= 0f);
+    }
+
+    @Test
+    public void verticalInsetDegeneratesToRadiusWhenWidthTooLarge() {
+        // 宽度 >= 直径时没有合法高度，退化为整个半径（保守，但不会给 0 导致内容贴边）
+        assertEquals(192, RoundGeometry.verticalInsetForWidth(W, H, 400));
+    }
+
+    @Test
+    public void maxCornerDepthIsPositiveOnlyWhenCornerOutside() {
+        android.graphics.Rect inside = new android.graphics.Rect(100, 100, 200, 200);
+        assertTrue(RoundGeometry.maxCornerDepth(inside, 192, 192, 192) < 0f);
+
+        // 四角正好落在圆周上：sqrt(2)*135.76 ≈ 192
+        android.graphics.Rect onEdge = new android.graphics.Rect(56, 56, 328, 328);
+        float depth = RoundGeometry.maxCornerDepth(onEdge, 192, 192, 192);
+        assertEquals(0f, depth, 1.5f);
+
+        android.graphics.Rect outside = new android.graphics.Rect(0, 0, 384, 384);
+        assertTrue(RoundGeometry.maxCornerDepth(outside, 192, 192, 192) > 0f);
+
+        // 空矩形不参与判定
+        assertEquals(0f, RoundGeometry.maxCornerDepth(new android.graphics.Rect(), 192, 192, 192), 0f);
+    }
+
+    @Test
+    public void cornerDepthForSizeEqualsRectVersion() {
+        float a = RoundGeometry.cornerDepthForSize(280, 262, 192, 192, 192);
+        float b = RoundGeometry.maxCornerDepth(W, H, 280, 262);
+        assertEquals(b, a, 0.01f);
+        // 无 Rect 版本不能在非法尺寸上抛异常或返回正数
+        assertEquals(0f, RoundGeometry.cornerDepthForSize(0, 262, 192, 192, 192), 0f);
+    }
+
+    @Test
+    public void isInsideCircleHandlesBoundary() {
+        assertTrue(RoundGeometry.isInsideCircle(192, 192, 192, 192, 192));
+        assertTrue(RoundGeometry.isInsideCircle(192 + 191, 192, 192, 192, 192));
+        assertFalse(RoundGeometry.isInsideCircle(192 + 193, 192, 192, 192, 192));
+        // 半径非法时不认为任何点在圆内
+        assertFalse(RoundGeometry.isInsideCircle(0, 0, 0, 0, 0));
+    }
+
+    /**
+     * 关键回归：新算法必须复现旧观感。
+     *
+     * <p>改造前 {@code BaseActivity} 是 {@code round(384*0.12)+dp2px(3)} = 46+6 = 52，
+     * 内容宽 280px。新算法由 0.65 的带宽反解出 291px 列宽，(384-291)/2=46，
+     * 再加同一个 3dp 余量，得到同一个 52px / 280px。
+     */
+    @Test
+    public void contentWidthForBandReproducesLegacyColumn() {
+        int width = RoundGeometry.contentWidthForBand(W, H, BAND);
+        assertEquals(291, width);
+        int legacyInset = Math.round(W * 0.12f) + 6;      // 46 + 3dp@2x
+        int geometryInset = (W - width) / 2 + 6;           // 46 + 3dp@2x
+        assertEquals(legacyInset, geometryInset);
+        assertEquals(280, W - geometryInset * 2);
+    }
+
+    @Test
+    public void contentWidthForBandScalesWithScreen() {
+        // 320 圆表：r=160, band=208 -> 2*sqrt(160²-104²)=2*121.6=243
+        assertEquals(243, RoundGeometry.contentWidthForBand(320, 320, BAND));
+        // 方屏手机上带宽不再是约束：列宽收敛到屏宽本身
+        int wide = RoundGeometry.contentWidthForBand(1080, 1920, BAND);
+        assertTrue(wide > 0 && wide <= 1080);
+    }
+
+    @Test
+    public void contentWidthForBandRejectsBadInput() {
+        assertEquals(0, RoundGeometry.contentWidthForBand(0, 384, BAND));
+        assertEquals(0, RoundGeometry.contentWidthForBand(384, 384, 0f));
+        assertEquals(0, RoundGeometry.contentWidthForBand(384, 384, -1f));
+        // 比例越界按 1.0 收口：带宽取满屏高时圆内无解，返回 0 由调用方兜底，
+        // 绝不能返回一个负数或让上层算出 0 宽内容区
+        assertEquals(0, RoundGeometry.contentWidthForBand(W, H, 5f));
+    }
+}

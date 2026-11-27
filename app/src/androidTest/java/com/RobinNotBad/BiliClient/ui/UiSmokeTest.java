@@ -30,6 +30,7 @@ import com.RobinNotBad.BiliClient.activity.video.RecommendActivity;
 import com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 
 import org.junit.After;
 import org.junit.Assume;
@@ -356,7 +357,9 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
      * 当成"出圆"误报；真正影响可读性的是文字和可点击控件。
      */
     private void assertRoundSafe(String name, Activity activity) {
-        if (!activity.getResources().getConfiguration().isScreenRound()) return;
+        //判定走 ScreenProfile 而不是裸读 Configuration：强制方屏模式下内容本就铺满全屏，
+        //这里若仍按「设备是圆屏」判，会把预期行为误报成出圆（2026-11-27 圆屏模拟器实测）。
+        if (!ScreenProfile.isRoundUi(activity)) return;
         View decor = activity.getWindow().getDecorView();
         int screenW = decor.getWidth();
         int screenH = decor.getHeight();

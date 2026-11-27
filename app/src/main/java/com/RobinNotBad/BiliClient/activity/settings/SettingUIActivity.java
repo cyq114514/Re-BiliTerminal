@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CrashTrace;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
@@ -125,19 +126,27 @@ public class SettingUIActivity extends BaseActivity {
             });
 
             SwitchMaterial round = findViewById(R.id.switch_round);
-            round.setChecked(SharedPreferencesUtil.getBoolean("player_ui_round", false));
+            round.setChecked(SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
             round.setOnCheckedChangeListener((buttonView, isChecked) -> {
                 if (isChecked) {
-                    uiPaddingH.setText("5");
-                    uiPaddingV.setText("3");
-                    SharedPreferencesUtil.putBoolean("player_ui_round", true);
-                    MsgUtil.showMsg("界面边距已更改\n可以手动微调喵");
+                    //圆屏打开时「界面边距」只是额外加宽，不再需要预填 5/3 去"手动凑"安全区
+                    SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true);
+                    updateRoundModeDesc(findViewById(R.id.switch_round_desc));
+                    MsgUtil.showMsg("界面将按屏幕形态排版\n可点下方的说明文字切换形态");
                 } else {
-                    uiPaddingH.setText("0");
-                    uiPaddingV.setText("0");
-                    SharedPreferencesUtil.putBoolean("player_ui_round", false);
+                    SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false);
+                    //旧版开关打开时会把边距预填成 5/3；关掉时一并清掉，避免留下"关不掉的内缩"
+                    if ("5".equals(uiPaddingH.getText().toString())) uiPaddingH.setText("0");
+                    if ("3".equals(uiPaddingV.getText().toString())) uiPaddingV.setText("0");
+                    updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                 }
             });
+            //三态布局策略：点说明文字弹选择（复用现有说明位，不新增控件，避免与视觉体系改造抢布局文件）
+            TextView roundDesc = findViewById(R.id.switch_round_desc);
+            if (roundDesc != null) {
+                updateRoundModeDesc(roundDesc);
+                roundDesc.setOnClickListener(view -> showRoundModeDialog());
+            }
 
             //顶栏渐隐黑（2026-11-14 反馈：私信页页头遮罩效果好，全局化）：BaseActivity.setRound
             //每次 onStart 都会按此开关重设顶栏背景，返回页面即生效，无需重启
@@ -146,6 +155,17 @@ public class SettingUIActivity extends BaseActivity {
             titlebarFade.setOnCheckedChangeListener((buttonView, isChecked) -> {
                 SharedPreferencesUtil.putBoolean("titlebar_fade", isChecked);
                 MsgUtil.showMsg(isChecked ? "顶栏渐隐黑已开启\n返回页面即生效" : "顶栏渐隐黑已关闭\n返回页面即生效");
+            });
+
+            //旧版消息页样式（用户反馈 2026-11-27）：布局在 MessageActivity.onCreate 里二选一，
+            //所以改完要重进消息页；默认 false，不改变绝大多数用户的现有观感
+            SwitchMaterial msgLegacy = findViewById(R.id.switch_msg_legacy);
+            msgLegacy.setChecked(SharedPreferencesUtil.getBoolean(
+                    SharedPreferencesUtil.MSG_UI_LEGACY, false));
+            msgLegacy.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, isChecked);
+                MsgUtil.showMsg(isChecked ? "已切回旧版消息页样式\n重进消息页生效"
+                        : "已恢复新版消息页样式\n重进消息页生效");
             });
 
             SwitchMaterial quickSwipe = findViewById(R.id.switch_quick_swipe);
@@ -219,7 +239,9 @@ public class SettingUIActivity extends BaseActivity {
                                 SharedPreferencesUtil.putInt("paddingV_percent", 0);
                                 SharedPreferencesUtil.putFloat("dpi", 1.0f);
                                 SharedPreferencesUtil.putInt("density", -1);
-                                SharedPreferencesUtil.putBoolean("player_ui_round", false);
+                                SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false);
+                                SharedPreferencesUtil.putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO);
+                                updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                                 uiScaleInput.setText("1.0");
                                 uiPaddingH.setText("0");
                                 uiPaddingV.setText("0");
@@ -246,6 +268,49 @@ public class SettingUIActivity extends BaseActivity {
             scrollView.setFocusableInTouchMode(true);
             scrollView.requestFocus();
         });
+    }
+
+    /** 把当前形态与可选策略写进说明位，状态任何时刻都能看到 */
+    private void updateRoundModeDesc(TextView desc) {
+        if (desc == null) return;
+        if (!SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false)) {
+            desc.setText(R.string.desc_setting_ui_round);
+            return;
+        }
+        int mode = ScreenProfile.parseMode(SharedPreferencesUtil.getString(
+                ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO));
+        String modeName;
+        if (mode == ScreenProfile.MODE_ROUND) modeName = getString(R.string.round_mode_round);
+        else if (mode == ScreenProfile.MODE_SQUARE) modeName = getString(R.string.round_mode_square);
+        else modeName = getString(R.string.round_mode_auto);
+        desc.setText(getString(R.string.round_mode_hint, modeName,
+                getString(ScreenProfile.isRoundScreen(this)
+                        ? R.string.round_device_round : R.string.round_device_square)));
+    }
+
+    /** 三态选择：自动 / 强制圆屏 / 强制方屏 */
+    private void showRoundModeDialog() {
+        if (!SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false)) {
+            MsgUtil.showMsg(getString(R.string.round_mode_need_enable));
+            return;
+        }
+        final int current = ScreenProfile.parseMode(SharedPreferencesUtil.getString(
+                ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO));
+        final String[] items = {
+                getString(R.string.round_mode_auto),
+                getString(R.string.round_mode_round),
+                getString(R.string.round_mode_square)};
+        new AdaptiveDialog.Builder(this)
+                .setTitle(R.string.round_mode_title)
+                .setSingleChoiceItems(items, current, (dialog, which) -> {
+                    SharedPreferencesUtil.putString(ScreenProfile.KEY_MODE,
+                            ScreenProfile.modeToString(which));
+                    updateRoundModeDesc(findViewById(R.id.switch_round_desc));
+                    dialog.dismiss();
+                    MsgUtil.showMsg("已切换为" + items[which] + "\n返回页面即生效");
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 开关激活色跟随主题色；默认主题下不做任何改动，保持原版渲染 */
