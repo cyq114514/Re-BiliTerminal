@@ -6,7 +6,8 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.animation.ObjectAnimator;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.graphics.Color;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -136,9 +137,14 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
      *
      * <p>必须先取消旧动画：holder 会复用，上一行的渐隐还在跑时会把刚绑定到这行的
      * 别的内容也染上色。
+     *
+     * <p>用 ValueAnimator + ArgbEvaluator 而不是 {@code ObjectAnimator.ofArgb}：后者是 API 21
+     * 才有的静态方法，本项目 minSdk 19 且没开 desugaring，Android 4.4/5.0 上会在 onBindViewHolder
+     * 里抛 NoSuchMethodError（线上 MiKidsWatch 4.4.4 已复现 3 次，滚到目标子评论必崩）。
+     * ValueAnimator 与 ArgbEvaluator 都是 API 11，全版本一份实现，不再分叉。
      */
     private void bindSeekHighlight(TextView textView, boolean highlight) {
-        ObjectAnimator running = (ObjectAnimator) textView.getTag(R.id.tag_color_anim);
+        ValueAnimator running = (ValueAnimator) textView.getTag(R.id.tag_color_anim);
         if (running != null) {
             running.cancel();
             textView.setTag(R.id.tag_color_anim, null);
@@ -147,8 +153,13 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             textView.setBackgroundColor(Color.TRANSPARENT);
             return;
         }
-        ObjectAnimator anim = ObjectAnimator.ofArgb(textView, "backgroundColor", (ThemeManager.getPrimary() & 0x00FFFFFF) | 0x66000000, ThemeManager.getPrimary() & 0x00FFFFFF);
+        final int fromColor = (ThemeManager.getPrimary() & 0x00FFFFFF) | 0x66000000;
+        final int toColor = ThemeManager.getPrimary() & 0x00FFFFFF;
+        ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setEvaluator(new ArgbEvaluator());
         anim.setDuration(1000);
+        anim.addUpdateListener(a ->
+                textView.setBackgroundColor((Integer) a.getAnimatedValue()));
         textView.setTag(R.id.tag_color_anim, anim);
         anim.start();
     }

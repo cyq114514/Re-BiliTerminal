@@ -25,6 +25,7 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -184,13 +185,24 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         volumeBar = findViewById(R.id.volumeBar);
         if (audioManager != null && volumeBar != null) {
-            volumeBar.setMax(audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-            volumeBar.setProgress(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC));
+            //进页面读一次系统音量：AudioService 已经挂掉/正在重启时这几个调用会抛
+            //DeadSystemException 或 Parcel 读取 NPE（线上 M9U 8.1、PRO 6 7.1.1 各 1 条），
+            //读不到就先让滑条保持布局里的默认值，不影响播放
+            try {
+                volumeBar.setMax(audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                volumeBar.setProgress(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC));
+            } catch (Throwable t) {
+                Logu.e("audio", "读取系统音量失败: " + t);
+            }
             volumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
                 public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                    if (fromUser && audioManager != null)
+                    if (!fromUser || audioManager == null) return;
+                    try {
                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0);
+                    } catch (Throwable t) {
+                        Logu.e("audio", "设置系统音量失败: " + t);
+                    }
                 }
 
                 @Override public void onStartTrackingTouch(SeekBar bar) { }
@@ -491,11 +503,25 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         MsgUtil.showMsg("音量：" + percent + "%");
     }
 
-    /** 把系统音量同步到滑条与按钮之间的百分比文字（硬件音量键改动也会跟到） */
+    /**
+     * 把系统音量同步到滑条与按钮之间的百分比文字（硬件音量键改动也会跟到）。
+     *
+     * <p>本方法被 {@code refreshUi()} 每秒调用一次，而 AudioService 一旦挂掉或正在重启，
+     * {@link AudioManager#getStreamVolume} 会抛 {@code DeadSystemException}（包成 RuntimeException）
+     * 或 Parcel 读取的 NPE——线上 M9U 8.1 / PRO 6 7.1.1 各 1 条。这类异常每轮都会复现，
+     * 不接住就是"打开听歌页每秒崩一次"。读不到就跳过这一轮，界面保持上一次的值。
+     */
     private void syncVolumeUi() {
         if (audioManager == null) return;
-        int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        int now = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int max;
+        int now;
+        try {
+            max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            now = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        } catch (Throwable t) {
+            Logu.w("audio", "同步系统音量失败，本轮跳过: " + t);
+            return;
+        }
         if (volumeBar != null) volumeBar.setProgress(now);
         if (volPercent != null)
             volPercent.setText((max > 0 ? Math.round(now * 100f / max) : 0) + "%");

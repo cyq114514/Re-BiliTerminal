@@ -197,6 +197,39 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <!-- 旧版消息页样式（用户反馈 2026-11-27）：1.4 把 4 张全宽入口卡合并成 2×2 网格，
+                 有人更喜欢 1.3.9 的竖排卡片。只切布局与未读文案，加载/点击逻辑共用 -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="10dp">
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switch_msg_legacy"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@android:color/transparent"
+                        android:text="旧版消息页样式" />
+
+                    <TextView
+                        android:id="@+id/switch_msg_legacy_desc"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="6dp"
+                        android:layout_marginTop="1dp"
+                        android:layout_marginBottom="4dp"
+                        android:alpha="0.9"
+                        android:text="消息页入口区回到 1.3.9 的四张全宽卡片竖排，未读数也回到「(3未读)」写法；关闭为现版的 2×2 入口网格。切换后重进消息页生效"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

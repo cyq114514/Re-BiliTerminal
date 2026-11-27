@@ -68,12 +68,37 @@ public class PlaybackService extends Service {
      */
     private String lastSnapshot;
 
-    /**Activity 退后台时调用；重复调用无害，只是多走一次 onStartCommand 刷新通知。*/
+    /**
+     * Activity 退后台时调用；重复调用无害，只是多走一次 onStartCommand 刷新通知。
+     *
+     * <p>这里优先用 {@code startService} 而不是 {@code startForegroundService}：后者会起系统的
+     * 「5 秒内必须 startForeground()」计时，而这个计时<b>从调用那一刻就开始</b>，可 service 的
+     * onCreate 还要等主线程调度——onPause 之后的进度上报、播放器收尾一旦拖住主线程，就是
+     * {@code RemoteServiceException: Context.startForegroundService() did not then call
+     * Service.startForeground()} 直接打死进程（线上 Watch W527 Android 11 一条）。
+     * 1.4.2 在 onCreate 里挂占位通知只覆盖了「onCreate 进来了但 startForeground 晚」，
+     * 覆盖不了「onCreate 根本没被调度到」。
+     *
+     * <p>调用点固定在 {@code PlayerActivity.onPause}，此时应用仍在前台可见，Android 8+ 的后台
+     * 服务限制不生效。万一某台设备已判后台（{@code IllegalStateException}），退回
+     * {@code startForegroundService} 保留原行为；再失败也只是这次没有后台保活通知，不崩。
+     */
     public static void start(Context context, PlayerActivity activity) {
         sPlayerActivityRef = new WeakReference<>(activity);
         Intent intent = new Intent(context, PlaybackService.class);
-        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent);
-        else context.startService(intent);
+        try {
+            context.startService(intent);
+            return;
+        } catch (Throwable t) {
+            Logu.w("playback", "startService 被拒，退回 startForegroundService：" + t);
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                context.startForegroundService(intent);
+            } catch (Throwable t) {
+                Logu.e("playback", "启动后台播放服务失败：" + t);
+            }
+        }
     }
 
     /**Activity 回前台或销毁时调用；服务没在跑也无害。*/

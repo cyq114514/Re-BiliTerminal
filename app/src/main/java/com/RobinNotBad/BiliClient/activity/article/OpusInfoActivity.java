@@ -68,6 +68,13 @@ public class OpusInfoActivity extends BaseActivity {
                 .observe(this, (result) -> result.onSuccess((opus) -> {
                     if (!ToolsUtil.isHostAlive(this)) return;
                     if (opus.type == Opus.TYPE_DYNAMIC_OLD_STYLE) {
+                        //从动态详情页的「以图文模式查看」进来时不能再跳回 DynamicInfoActivity：
+                        //那边没有图文正文，跳回去等于两个页面互踢（2026-11-27 动态默认卡片模式）
+                        if (getIntent().getBooleanExtra("fromDynamic", false)) {
+                            MsgUtil.showMsg("这条动态没有图文正文");
+                            finish();
+                            return;
+                        }
                         Intent intent1 = new Intent(this, DynamicInfoActivity.class);
                         intent1.putExtra("id", oid);
                         intent1.putExtra("seekReply", seek_reply);

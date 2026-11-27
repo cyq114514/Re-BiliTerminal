@@ -37,13 +37,21 @@ public class MessageActivity extends InstanceActivity {
     private boolean firstResume = true;
     private boolean loadingSessions;
     private boolean loadingUnread;
+    /** 旧版（1.3.9）消息页样式：只影响布局与未读文案，其余逻辑两版共用 */
+    private boolean legacyUi;
 
     @SuppressLint({"SetTextI18n", "InflateParams"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        asyncInflate(R.layout.activity_message, (layoutView, resId) -> {
+        //旧版消息页样式（用户反馈）：1.4 把 4 张全宽入口卡合并成一张 2×2 的卡，
+        //有人更喜欢 1.3.9 的竖排卡片。这里只切布局、不复制逻辑：
+        //activity_message_legacy.xml 是 v1.3.9 的 activity_message.xml 逐字复制，
+        //两套布局的 id 集合完全一致（34 个），下面的 findViewById 与点击绑定两边通用。
+        //开关在「设置 → 界面」，改完重进消息页生效。
+        legacyUi = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, false);
+        asyncInflate(legacyUi ? R.layout.activity_message_legacy : R.layout.activity_message, (layoutView, resId) -> {
             SwipeRefreshLayout swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
             this.swipeRefreshLayout = swipeRefreshLayout;
             //此前禁用下拉刷新，会话/未读只能靠重进页面更新；打开后返回消息页也能手动刷
@@ -149,7 +157,8 @@ public class MessageActivity extends InstanceActivity {
                 }
                 if (finalStats == null) return;
                 try {
-                    //2×2 卡片每格只有半屏宽，未读数用紧凑的 (n)，不再写「n未读」
+                    //未读文案随样式走：1.3.9 的全宽卡写「(n未读)」，现版 2×2 格子只有半屏宽，
+                    //只写「(n)」，否则一行文字会被 ellipsize 截断
                     ((TextView) findViewById(R.id.reply_text)).setText(
                             "回复我的" + unreadSuffix(finalStats.optInt("reply", 0)));
                     ((TextView) findViewById(R.id.like_text)).setText(
@@ -163,8 +172,10 @@ public class MessageActivity extends InstanceActivity {
         });
     }
 
-    private static String unreadSuffix(int count) {
-        return count > 0 ? ("(" + count + ")") : "";
+    /** 未读数后缀：旧版样式回落 1.3.9 的「(n未读)」，现版用紧凑的「(n)」 */
+    private String unreadSuffix(int count) {
+        if (count <= 0) return "";
+        return legacyUi ? ("(" + count + "未读)") : ("(" + count + ")");
     }
 
     /**

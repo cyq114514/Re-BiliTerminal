@@ -67,8 +67,10 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 "每一格表冠放大/缩小的倍数。默认 1.08；越接近 1 越细腻，越大越快。填 0 表示用默认值", "0"));
 
         sectionList.add(new SettingSection("title", "播放器", "", "", ""));
-        sectionList.add(new SettingSection("switch", "播放器旋屏兼容方案", "dev_player_rotate_software",
-                "在极少数手表上（如小米手表），系统旋屏存在显示不全的问题。打开此开关，播放器将会使用软件旋屏方法。", "false"));
+        sectionList.add(new SettingSection("switch", "强制横屏（软件旋屏）", "dev_player_rotate_software",
+                "系统旋屏在部分设备（如小米手表）上会显示不全、或某些分辨率下根本横不过来时打开："
+                        + "播放器改为把画面自己旋转 90°，并自动切到 TextureView。"
+                        + "配合「播放器自动横屏」开启后，进播放页会直接横屏，不必再手动点旋转按钮。", "false"));
         //章节看点：原「显示视频分段」用词与官方功能名不一致，改名（2026-11-07 设置页重构）
         sectionList.add(new SettingSection("switch", "显示章节看点", "player_show_viewpoints",
                 "显示视频的章节看点信息，可快速跳转到指定章节", "false"));

@@ -46,6 +46,13 @@ public class SharedPreferencesUtil {
      * 只换布局与换肤，不影响任何播放/手势逻辑。
      */
     public static final String PLAYER_UI_LEGACY_CONTROL = "player_ui_legacy_control";
+    /**
+     * 消息页使用 1.3.9 的旧版布局（true）。
+     *
+     * <p>默认 false：保持 1.4 的「一张卡 + 2×2 入口网格」。开启后回到 1.3.9 的
+     * 四张全宽入口卡竖排（含 `(n未读)` 旧文案）。只换布局与文案，加载/点击/下拉刷新逻辑不变。
+     */
+    public static final String MSG_UI_LEGACY = "msg_ui_legacy";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";

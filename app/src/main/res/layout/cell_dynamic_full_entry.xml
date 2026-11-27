@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  动态详情页底部的「以图文模式查看」入口。
+  卡片模式只渲染 desc 摘要 + 首图缩略图，图文混排/多图原图要点进文章模式才有。
+  样式与次级卡片（评论楼中楼条）同语言：card_bg_nested 底 + 卡片圆角。
+-->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/dynamic_full_entry"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="12dp"
+    android:layout_marginTop="8dp"
+    android:layout_marginEnd="12dp"
+    android:layout_marginBottom="8dp"
+    android:background="@drawable/background_card_soft"
+    android:gravity="center"
+    android:paddingTop="12dp"
+    android:paddingBottom="12dp"
+    android:text="@string/dynamic_view_full"
+    android:textColor="@color/bili_blue"
+    android:textSize="14sp" />

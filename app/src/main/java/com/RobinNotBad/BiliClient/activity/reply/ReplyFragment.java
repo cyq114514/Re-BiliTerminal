@@ -575,6 +575,23 @@ public class ReplyFragment extends RefreshListFragment {
                 }
                 ReplyApi.ReplyResult result = ReplyApi.getRepliesLazyWithRetry(aid, seek, pagination, type, sort, list);
                 if (generation != loadGeneration) return;   //已被更新的刷新作废
+                //seek>0（从消息或某条评论定位进来）时上面的请求带了 seek_rpid，服务端不返回
+                //top_replies，置顶评论会整条消失（2026-11-27 反馈：消息跳转后看不到置顶）。
+                //这里单独补一次首页、只取置顶插到列表头；与普通列表重复的 rpid
+                //由下面的 filterDuplicateReplies 按"先到先得"去掉，所以置顶一定留得住
+                if (seek > 0) {
+                    List<Reply> topList = new ArrayList<>();
+                    ReplyApi.fillTopReplies(aid, type, sort, topList);
+                    if (generation != loadGeneration) return;
+                    if (!topList.isEmpty()) {
+                        Logu.d("ReplyFragment", "补回置顶评论 " + topList.size() + " 条（seek=" + seek + "）");
+                        list.addAll(0, topList);
+                    }
+                }
+                //「最终生效」那次请求真正用的游标。下方落库时会把字段 pagination 改成响应回来的
+                //nextOffset，错误详情若直接读字段就会显示成"下一页游标"，看的人会以为请求带了旧游标
+                //（2026-11-27 排查动态评论区 0 条时就被这行误导过一次）。兜底重拉统一传空游标
+                String usedOffset = pagination;
                 //热度排序（mode=3）对"只有一两条新评论"的评论区经常返回空列表，而头部显示的
                 //"共 N 条评论"是另一个接口给的数字——于是表现成"读得到数量但加载不出来"。
                 //这里在"接口成功、列表为空、但确实说有 N 条"时，换时间排序再拉一次；
@@ -591,6 +608,7 @@ public class ReplyFragment extends RefreshListFragment {
                         Logu.d("ReplyFragment", "热度排序返回空但共 " + count + " 条，改用时间排序拉到 " + alt.size() + " 条");
                         list = alt;
                         result = altResult;
+                        usedOffset = "";
                         sort = 2;
                     }
                 }
@@ -609,6 +627,7 @@ public class ReplyFragment extends RefreshListFragment {
                                     + "，拉到 " + typed.size() + " 条");
                             list = typed;
                             result = typedResult;
+                            usedOffset = "";
                             type = altType;
                             replyType = altType;   //发评论/点赞也要跟着用真正存评论的类型
                             break;
@@ -616,6 +635,7 @@ public class ReplyFragment extends RefreshListFragment {
                     }
                 }
                 final String finalAltDetail = altDetail;
+                final String finalUsedOffset = usedOffset;
                 if (result.isSuccess()) {
                     ReplyApi.filterDuplicateReplies(list, loadedRpids);
                     final List<Reply> unique = list;
@@ -641,7 +661,7 @@ public class ReplyFragment extends RefreshListFragment {
                         if (replyList.isEmpty() && count > 0) {
                             String detail = "评论区一条都没拉到，但接口说共有 " + count + " 条。\n\n"
                                     + "type=" + type + "  oid=" + aid + "\n"
-                                    + "seek=" + seek + "  sort=" + sort + "  pagination=\"" + pagination + "\"\n\n"
+                                    + "seek=" + seek + "  sort=" + sort + "  pagination=\"" + finalUsedOffset + "\"\n\n"
                                     + finalResult.detail
                                     + (finalAltDetail != null ? finalAltDetail : "");
                             Logu.e("ReplyFragment", detail.replace("\n", " | "));

@@ -257,6 +257,46 @@ public class ReplyApi {
         return ok;
     }
 
+    /**
+     * 只取置顶评论（不掺普通列表）。
+     *
+     * <p>从消息/评论定位进评论区时（{@code seek_rpid > 0}），服务端不返回 {@code top_replies}，
+     * 本类的合并条件也都以 {@code rpid <= 0} 为前提，于是置顶评论在跳转后的列表里整条消失
+     * （2026-11-27 反馈）。这里单独补一次首页请求，只解析 {@code data.top_replies}。
+     *
+     * <p>失败静默：置顶拿不到只是少一条，不能让整个评论区加载失败。
+     *
+     * @param out 置顶评论追加到这里；没有置顶时保持为空
+     */
+    public static void fillTopReplies(long oid, int type, int sort, List<Reply> out) {
+        if (out == null || oid <= 0) return;
+        NetWorkUtil.FormData reqData = new NetWorkUtil.FormData().setUrlParam(true)
+                .put("type", type).put("oid", oid).put("plat", 1)
+                .put("web_location", "1315875").put("mode", sort);
+        try {
+            reqData.put("pagination_str", new JSONObject().put("offset", ""));
+        } catch (JSONException ignored) {
+            return;
+        }
+        //wbi 失败时按主链路的同一口径降级到无签名接口，各试一次
+        for (int attempt = 0; attempt < 2; attempt++) {
+            boolean useWbi = attempt == 0;
+            try {
+                String path = useWbi ? "/x/v2/reply/wbi/main" : "/x/v2/reply/main";
+                String url = "https://api.bilibili.com" + path + reqData;
+                JSONObject root = NetWorkUtil.getJson(useWbi ? ConfInfoApi.signWBI(url) : url,
+                        NetWorkUtil.webHeaders, 2);
+                if (root.optInt("code", -1) != 0) continue;
+                JSONObject data = root.optJSONObject("data");
+                JSONArray topReplies = data != null ? data.optJSONArray("top_replies") : null;
+                if (topReplies != null) analyzeReplyArray(true, topReplies, out);
+                if (!out.isEmpty()) return;
+            } catch (Exception e) {
+                Logu.w("ReplyApi", "fillTopReplies(" + (useWbi ? "wbi" : "nowbi") + ") failed: " + e.getMessage());
+            }
+        }
+    }
+
     /** 调试详情用的原文截断：太长会撑爆详情页，也会把整页 JSON 塞进日志 */
     private static String truncateForDetail(String s) {
         if (s == null) return "(null)";

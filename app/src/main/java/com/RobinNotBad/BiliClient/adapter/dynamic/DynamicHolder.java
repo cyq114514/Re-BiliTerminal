@@ -595,9 +595,17 @@ public class DynamicHolder extends RecyclerView.ViewHolder {
                 item_dynamic_comment.setVisibility(View.VISIBLE);
                 item_dynamic_comment.setText(toWan(dynamic.stats.reply));
                 item_dynamic_comment.setOnClickListener(view -> {
+                    //第 4 个参数是"目标评论 rpid"（seekReply），不是"是否跳评论区"的开关。
+                    //这里原来传 1L 当开关用，后果是：动态详情页把它当真实 rpid 发给
+                    //  /x/v2/reply/wbi/main?seek_rpid=1；评论接口对不存在的 rpid 只返回
+                    //cursor + top_replies（置顶评论），而 ReplyApi 只在 rpid<=0 时才合并
+                    //top_replies，两条兜底（换时间排序、换评论类型）也以 seek<=0 为前提，
+                    //于是评论区一条都解析不出来，弹"接口说共 N 条却一条没拉到"（2026-11-27 反馈）。
+                    //传 0 就够了：OpusInfoActivity 判的是 seek_reply != -1（0 照样跳评论页），
+                    //ReplyFragment 判的是 seek <= 0（0 与 -1 同为"无目标评论"）。
                     if (context instanceof Activity)
                         TerminalContext.getInstance().enterDynamicDetailPage((Activity) context,
-                                dynamic.dynamicId, getAdapterPosition(), 1L);
+                                dynamic.dynamicId, getAdapterPosition(), 0L);
                     else
                         TerminalContext.getInstance().enterDynamicDetailPage(context, dynamic.dynamicId, getAdapterPosition());
                 });

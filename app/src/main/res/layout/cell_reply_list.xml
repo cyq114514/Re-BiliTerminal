@@ -31,11 +31,12 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="4dp"
+        android:layout_marginEnd="6dp"
         android:textSize="13sp"
         android:text="蔡徐坤"
         app:layout_constraintBottom_toTopOf="@+id/replyPubDate"
         app:layout_constraintStart_toEndOf="@+id/replyAvatar"
-        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintEnd_toStartOf="@+id/item_reply_top"
         app:layout_constraintTop_toTopOf="@id/replyAvatar" />
 
     <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
@@ -43,12 +44,13 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="4dp"
+        android:layout_marginEnd="6dp"
         android:alpha="0.7"
         android:text="11-45-14"
         android:textSize="11sp"
         app:layout_constraintBottom_toBottomOf="@+id/replyAvatar"
         app:layout_constraintStart_toEndOf="@+id/replyAvatar"
-        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintEnd_toStartOf="@+id/item_reply_top"
         app:layout_constraintTop_toBottomOf="@+id/replyUsername" />
 
     <TextView
@@ -107,20 +109,23 @@
         app:layout_constraintTop_toTopOf="@+id/likes" />
 
     <!-- 置顶：只有评论区管理员（UP 主/合作稿 staff）可见，代码里接管显隐；
-         服务端硬性要求一级评论（12030）且一个区只有一个置顶位（12029） -->
+         服务端硬性要求一级评论（12030）且一个区只有一个置顶位（12029）。
+         位置在卡片右上角（与头像顶边对齐）：底部操作行只留点赞/踩/删除/回复，
+         置顶这种低频管理操作不再和回复挤在同一条线上。
+         GONE 时 ConstraintLayout 会把它塌成 0 宽，上面的用户名/时间自动占满整行。 -->
     <TextView
         android:id="@+id/item_reply_top"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
+        android:layout_marginTop="10dp"
         android:alpha="0.7"
         android:gravity="center_vertical"
         android:text="置顶"
         android:textSize="13sp"
         android:textColor="@color/textwhite"
         app:drawableStartCompat="@drawable/icon_star"
-        app:layout_constraintStart_toEndOf="@+id/item_reply_delete"
-        app:layout_constraintTop_toTopOf="@+id/likes" />
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
     <androidx.constraintlayout.utils.widget.ImageFilterView
         android:id="@+id/imageCard"

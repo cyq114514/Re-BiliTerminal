@@ -11,6 +11,7 @@ import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
 import com.RobinNotBad.BiliClient.activity.article.OpusInfoActivity;
+import com.RobinNotBad.BiliClient.activity.dynamic.DynamicInfoActivity;
 import com.RobinNotBad.BiliClient.activity.live.LiveInfoActivity;
 import com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity;
 import com.RobinNotBad.BiliClient.api.ArticleApi;
@@ -195,7 +196,10 @@ public class TerminalContext {
      *                  服务端只有收到子评论 rpid 才会把它排进主评论预览的第一位。
      */
     public void enterDynamicDetailPage(Context context, long id, int position, long seekReply, long seekChild) {
-        Intent intent = new Intent(context, OpusInfoActivity.class);
+        //动态默认进卡片模式（DynamicInfoActivity）：转发/投票/点赞/评论入口、删除后回传列表都在这里。
+        //图文混排的全文由卡片上的「以图文模式查看」入口跳 OpusInfoActivity（2026-11-27 反馈：
+        //所有动态都被当成文章打开，动态本身的卡片信息丢了）
+        Intent intent = new Intent(context, DynamicInfoActivity.class);
         intent.putExtra("position", position);
         intent.putExtra("id", id);
         intent.putExtra("seekReply", seekReply);
@@ -207,7 +211,9 @@ public class TerminalContext {
      * 由于动态有可删除的特性，部分页面依赖动态页面activity的result实现页面更新，这里加入额外的一个兼容方法
      */
     public void enterDynamicDetailPageForResult(Activity activity, long id, int position, int requestId) {
-        Intent intent = new Intent(activity, OpusInfoActivity.class);
+        //必须指向 DynamicInfoActivity：删除动态后它才会 setResult(RESULT_OK)，
+        //列表页（DynamicActivity:403 / UserInfoActivity:73）据此刷新。OpusInfoActivity 没有删除入口
+        Intent intent = new Intent(activity, DynamicInfoActivity.class);
         intent.putExtra("id", id);
         intent.putExtra("position", position);
         activity.startActivityForResult(intent, requestId);
