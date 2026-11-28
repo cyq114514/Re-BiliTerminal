@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.activity;
 
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.media.MediaScannerConnection;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
@@ -144,6 +145,12 @@ public class DownloadActivity extends BaseActivity {
                 return;
             }
             if (exitOnFinish) {
+                //公共目录直写的文件媒体库不会自动收录，相册要等重启全盘扫描才可见：
+                //下载完成后显式触发一次媒体扫描（mime 传 null 由系统嗅探，兜住 CDN 带参数的扩展名）
+                //视频下载（exitOnFinish=true）同样走到这里：默认目录有 .nomedia 挡扫描，无副作用；
+                //用户关闭「不进相册」时视频也能立即进相册。仅封面下载（exitOnFinish=false）不触发
+                runOnUiThread(() -> MediaScannerConnection.scanFile(
+                        getApplicationContext(), new String[]{file.getAbsolutePath()}, null, null));
                 runOnUiThread(() -> MsgUtil.showMsg("下载完成"));
                 Timer timer = new Timer();
                 timer.schedule(new TimerTask() {
