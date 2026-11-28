@@ -630,7 +630,12 @@ public class DownloadService extends Service {
             int mergeResult = MediaMerger.mergeAv(videoTmp, audioTmp, merged, null, () -> !started);
             if (mergeResult != MediaMerger.RESULT_OK) {
                 Logu.e("download", "DASH 合并失败（" + mergeResult + "）");
-                MsgUtil.showMsg("音视频合并失败（" + mergeResult + "），请重新下载");
+                if (mergeResult == MediaMerger.RESULT_UNSUPPORTED) {
+                    // API 25 以下 MediaMuxer 不支持 B 帧，重试同样失败，不误导用户反复重新下载
+                    MsgUtil.showMsg("系统版本过低（需 Android 7.1 以上），无法合并音视频，该视频无法下载");
+                } else {
+                    MsgUtil.showMsg("音视频合并失败（" + mergeResult + "），请重新下载");
+                }
                 return ERR_UNKNOWN;
             }
             return NORMAL;

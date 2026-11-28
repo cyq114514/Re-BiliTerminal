@@ -4,6 +4,7 @@ import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
+import android.os.Build;
 import android.os.StatFs;
 
 import java.io.File;
@@ -40,6 +41,8 @@ public final class MediaMerger {
     public static final int RESULT_STOPPED = 3;
     /** 其他失败：IO 异常、MediaMuxer 不支持该编码、产物不完整等 */
     public static final int RESULT_FAILED = 4;
+    /** 系统版本过低：Android 7.1（API 25）之前的 MediaMuxer 不支持 MP4 B 帧，重试也不会成功 */
+    public static final int RESULT_UNSUPPORTED = 5;
 
     private static final String TAG = "MediaMerger";
     /** 每次读写的缓冲区大小 */
@@ -54,6 +57,22 @@ public final class MediaMerger {
     private static final String KEY_ROTATION = "rotation-degrees";
 
     private MediaMerger() {
+    }
+
+    /** 第一个支持 MP4 B 帧 muxing 的 API level（Android 7.1）。 */
+    static final int MIN_SDK_B_FRAME_MUXING = 25;
+
+    /**
+     * 本系统版本的 MediaMuxer 能否封装带 B 帧的 H.264。
+     *
+     * <p>Android 官方文档写明：MediaMuxer 从 Android 7.1（API 25）起才支持 muxing B-frames in MP4；
+     * 更早的版本把带 B 帧的 H.264 写进去会在 native 层直接崩溃（SIGSEGV/abort），
+     * Java 的 try-catch 接不住，也不会走 {@link MediaMuxer} 的 Java 异常路径。B 站 1080P 及以上
+     * 的 DASH 视频流普遍带 B 帧，所以 API 25 以下一律在动手前跳过合并。
+     * 抽成只看参数的纯函数是为了让边界可用 JVM 单测覆盖。
+     */
+    static boolean supportsBFrameMuxing(int sdkInt) {
+        return sdkInt >= MIN_SDK_B_FRAME_MUXING;
     }
 
     public interface ProgressListener {
@@ -74,6 +93,14 @@ public final class MediaMerger {
      */
     public static int mergeAv(File videoFile, File audioFile, File mergedFile,
                               ProgressListener onProgress, StopChecker shouldStop) {
+        // 必须在任何 MediaMuxer 使用之前拦下：API 25 以下写 B 帧是 native 崩溃，进程直接消失，
+        // 走不到下面 try-catch 的失败兜底，也就没有「保留源文件/提示重新下载」的机会。
+        if (!supportsBFrameMuxing(Build.VERSION.SDK_INT)) {
+            Logu.e(TAG, "合并跳过：Android " + Build.VERSION.RELEASE + "（API " + Build.VERSION.SDK_INT
+                    + "）的 MediaMuxer 不支持 B 帧");
+            return RESULT_UNSUPPORTED;
+        }
+
         if (videoFile == null || audioFile == null || !videoFile.isFile() || !audioFile.isFile()) {
             Logu.e(TAG, "合并跳过：输入文件不存在（video="
                     + (videoFile == null ? "null" : videoFile.getAbsolutePath())
