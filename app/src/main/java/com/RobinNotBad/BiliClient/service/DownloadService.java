@@ -742,10 +742,27 @@ public class DownloadService extends Service {
      */
     private int downloadThirdCover(DownloadSection section, File file) throws IOException {
         String url = section.url_cover == null ? "" : section.url_cover.trim();
+        if (url.isEmpty()) {
+            //入库时兜底失败（或该列没写进去）的第二次兜底：下载时按作品名再查一次。
+            //这条 W 日志是唯一的取证点——没有它就只能靠猜「为什么没封面」。
+            url = resolveThirdCover(section.title, "");
+            Logu.w("download", "封面 URL 缺失，运行时兜底：" + (url.isEmpty() ? "仍无" : briefUrl(url)));
+        } else {
+            Logu.w("download", "封面 URL 来自任务：" + briefUrl(url));
+        }
         if (url.isEmpty()) return ERR_NETWORK;
         HttpUrl parsed = HttpUrl.parse(url);
-        if (parsed == null) return ERR_NETWORK;
+        if (parsed == null) {
+            Logu.w("download", "封面 URL 无法解析：" + briefUrl(url));
+            return ERR_NETWORK;
+        }
         return downloadFrom(new MediaSource(parsed.toString(), false), file, section.mediaHeaderMap());
+    }
+
+    /** 日志里只留 80 字符，避免把带签名的长 URL 整条写进 logcat */
+    private static String briefUrl(String url) {
+        if (url == null) return "";
+        return url.length() <= 80 ? url : url.substring(0, 80) + "…";
     }
 
     private int downloadThird(DownloadSection section, File file) throws IOException {
