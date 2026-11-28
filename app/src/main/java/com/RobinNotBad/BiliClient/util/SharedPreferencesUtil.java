@@ -65,6 +65,12 @@ public class SharedPreferencesUtil {
     public static final String RESUME_PAGE_ENABLE = "resume_page_enable";
     //新版美学设计（移植自 Re-WearBili 的视觉语言）总开关，关闭后回到旧版观感
     public static final String NEW_UI_DESIGN = "new_ui_design";
+    /**
+     * 开屏文字（设置项在「偏好设置 → 视觉与动画」，SplashActivity 读取）。
+     * 空串 = 不显示文字；默认值由 {@link #SPLASH_TEXT_DEFAULT} 统一供给，避免设置页与开屏页两处文案漂移。
+     */
+    public static final String SPLASH_TEXT = "ui_splashtext";
+    public static final String SPLASH_TEXT_DEFAULT = "欢迎使用\nRe：哔哩终端";
     //新版开屏动画单独开关：新版开屏用「图标 + 粉色短线 + 氛围光晕」，部分设备上图标与整体观感不协调，
     //允许单独关掉回到旧版纯黑+文字，而不影响其它页面的新版美学（仅在新版美学开启时生效）
     public static final String SPLASH_NEW_UI = "splash_new_ui";

@@ -111,6 +111,10 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                     context.getString(R.string.desc_async_inflate_enable), "true"));
             sectionList.add(new SettingSection("switch", "提示样式（气泡/横条）", SharedPreferencesUtil.SNACKBAR_ENABLE,
                     "打开此选项，会启用新提示信息显示方式", "true"));
+            //开屏文字从 1.0.2 起就有（SplashActivity 一直读 ui_splashtext），2026-11-07 设置页
+            //重构时条目丢失；现在放回「视觉与动画」，与两个开屏开关相邻，输入即落库、下次冷启动生效
+            sectionList.add(new SettingSection("input_string", "开屏文字", SharedPreferencesUtil.SPLASH_TEXT,
+                    context.getString(R.string.setting_lab_splashtext), SharedPreferencesUtil.SPLASH_TEXT_DEFAULT));
             sectionList.add(new SettingSection("switch", "新版开屏动画", SharedPreferencesUtil.SPLASH_NEW_UI,
                     "新版开屏为「图标+粉色短线+氛围光晕」，觉得图标不协调可关闭，回到纯黑+文字的旧开屏；"
                             + "仅在打开「启动时等待请求完成」时完整播放", "true"));

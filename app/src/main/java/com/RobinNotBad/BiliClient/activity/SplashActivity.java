@@ -46,7 +46,7 @@ public class SplashActivity extends Activity {
     private TextView splashTextView;
     private int splashFrame;
     private Timer splashTimer;
-    private String splashText = "欢迎使用\nRe：哔哩终端";
+    private String splashText = SharedPreferencesUtil.SPLASH_TEXT_DEFAULT;
     /**「启动时等待请求完成」：onCreate 读一次，决定画完整开屏还是只保留系统首帧图标。 */
     private boolean waitForRequests;
 
@@ -102,19 +102,26 @@ public class SplashActivity extends Activity {
             AmbientBackground ambient = findViewById(R.id.splash_ambient);
             if (ambient != null) ambient.setBreathing(true);
         }
-        splashText = SharedPreferencesUtil.getString("ui_splashtext", "欢迎使用\nRe：哔哩终端");
+        splashText = SharedPreferencesUtil.getString(SharedPreferencesUtil.SPLASH_TEXT,
+                SharedPreferencesUtil.SPLASH_TEXT_DEFAULT);
 
         //关掉等待模式时内容里没有 splashText（只有系统首帧那张图），也就不需要打字机定时器
         if (splashTextView != null) {
-            splashTimer = new Timer();
-            splashTimer.schedule(new TimerTask() {
-                @Override
-                public void run() {
-                    runOnUiThread(() -> showSplashText(splashFrame));
-                    splashFrame++;
-                    if (splashFrame > splashText.length()) this.cancel();
-                }
-            }, 100, 100);
+            if (splashText.isEmpty()) {
+                //用户在设置里清空开屏文字：连布局里的默认文案一起清掉，也不再启动打字动画
+                //（否则 0 长度仍会在首帧闪一个 "_" 光标）
+                splashTextView.setText("");
+            } else {
+                splashTimer = new Timer();
+                splashTimer.schedule(new TimerTask() {
+                    @Override
+                    public void run() {
+                        runOnUiThread(() -> showSplashText(splashFrame));
+                        splashFrame++;
+                        if (splashFrame > splashText.length()) this.cancel();
+                    }
+                }, 100, 100);
+            }
         }
 
         //只有从桌面图标正常冷启动才做页面恢复；
