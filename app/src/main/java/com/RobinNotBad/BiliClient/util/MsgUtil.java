@@ -4,8 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.database.SQLException;
-import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
@@ -15,11 +14,15 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
+
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.DialogActivity;
 import com.RobinNotBad.BiliClient.activity.ShowTextActivity;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.snackbar.SnackbarContentLayout;
 
@@ -126,18 +129,34 @@ public class MsgUtil {
     public static Snackbar createSnack(View view, CharSequence text, int duration, Action action, int bottomInsetPx) {
         Snackbar snackbar;
         snackbar = Snackbar.make(view, text, duration);
-        snackbar.setBackgroundTint(Color.argb(0x85, 0x80, 0x80, 0x80));
-        snackbar.setTextColor(Color.rgb(0xeb, 0xe0, 0xe2));
+        snackbar.setTextColor(ThemeManager.getOnSurface());
+        snackbar.setActionTextColor(ThemeManager.getOnSurfaceVariant());
         View snackBarView = snackbar.getView();
         snackBarView.setOnTouchListener((v, event) -> false);
-        snackBarView.setPadding(ToolsUtil.dp2px(6), 0, 0, 0);
-        if (bottomInsetPx > 0) {
-            ViewGroup.LayoutParams rawLp = snackBarView.getLayoutParams();
-            if (rawLp instanceof ViewGroup.MarginLayoutParams) {
-                ((ViewGroup.MarginLayoutParams) rawLp).bottomMargin = bottomInsetPx;
-                snackBarView.setLayoutParams(rawLp);
-            }
+
+        // 2026-11-28 全项目视觉审计 P1-4：
+        // 旧提示条是 52% 灰、全宽、直角的 Material 默认块，和玻璃卡片语言完全两张皮。
+        // 这里改成 dialog_bg 底 + 10dp 圆角 + 0.5dp 发丝描边 + 左右 12dp 外边距的浮条；
+        // 圆屏的 bottomInsetPx 抬升逻辑保留（它负责把提示条抬出下巴），只在其上再加 8dp 呼吸位。
+        GradientDrawable snackBg = new GradientDrawable();
+        snackBg.setShape(GradientDrawable.RECTANGLE);
+        snackBg.setColor(ContextCompat.getColor(view.getContext(), R.color.dialog_bg));
+        snackBg.setCornerRadius(ToolsUtil.dp2px(10));
+        snackBg.setStroke(Math.max(1, ToolsUtil.dp2px(0.5f)), ThemeManager.getOutlineVariant());
+        // 先清掉 Material 默认的 backgroundTint，否则它会盖在新底色上
+        ViewCompat.setBackgroundTintList(snackBarView, null);
+        snackBarView.setBackground(snackBg);
+
+        ViewGroup.LayoutParams rawLp = snackBarView.getLayoutParams();
+        if (rawLp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
+            int side = ToolsUtil.dp2px(12);
+            lp.leftMargin = side;
+            lp.rightMargin = side;
+            lp.bottomMargin = bottomInsetPx + ToolsUtil.dp2px(8);
+            snackBarView.setLayoutParams(lp);
         }
+
         SnackbarContentLayout contentLayout = ((SnackbarContentLayout) ((FrameLayout) snackBarView).getChildAt(0));
 
         if (action != null) snackbar.setAction(action.getText(), action.getOnClickListener());
@@ -152,9 +171,8 @@ public class MsgUtil {
         }
 
         TextView msgView = contentLayout.getMessageView();
-        msgView.setMaxLines(16);
+        msgView.setMaxLines(8);
         msgView.setTextSize(13);
-        msgView.setTypeface(Typeface.defaultFromStyle(Typeface.BOLD));
         msgView.setPadding(0, 0, ToolsUtil.dp2px(4), 0);
 
         return snackbar;

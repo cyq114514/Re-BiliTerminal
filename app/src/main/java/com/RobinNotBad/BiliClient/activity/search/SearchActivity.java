@@ -301,6 +301,9 @@ public class SearchActivity extends InstanceActivity {
             });
             historyRecyclerview.setLayoutManager(new CustomLinearManager(this));
             historyRecyclerview.setAdapter(searchHistoryAdapter);
+            //空历史不上屏：旧版固定 setHistoryPanelVisible(true)，没有记录时也留一张全屏空卡片
+            //和「清空」按钮（2026-11-28 手机 AVD 截图），看起来像页面坏了。
+            setHistoryPanelVisible(searchHistory != null && !searchHistory.isEmpty());
             if (searchHistory.size() > 4) {
                 historyRecyclerview.setFocusable(true);
                 historyRecyclerview.setFocusableInTouchMode(true);
