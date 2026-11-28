@@ -131,6 +131,14 @@
 - 尺寸：单项高 32dp，容器内边距 2dp；文字 12sp 单行，`setSegmentTextSizeSp()` 可在手表降到 11sp。
 - 选中切换 160ms 过渡；换主题直接落终态。
 
+### 空态、加载与提示（2026-11-28 全项目视觉审计）
+
+- **列表空态只有一个入口**：`style="@style/Widget.BiliClient.EmptyTip"`（13sp `text_gray` + `icon_empty` + 8dp `drawablePadding` + 居中；定位留在各布局）。此前 11 处空态 6 处是白字 14sp 无图标，同一语义三种长相，不得再新增白字空态。
+- **下拉刷新只有一个入口**：`ReSwipeRefreshLayout`（进度圆底透明、圆环 `ThemeManager.getPrimary()`、监听换色）。不要回退到 `SwipeRefreshLayout` 默认的白底圆——那是「白盘 + 粉点」的根因。
+- **Snackbar 是玻璃浮条**：`dialog_bg` 底 + 10dp 圆角 + 0.5dp `outlineVariant` 描边 + 左右 12dp / 底 8dp 外边距；正文 13sp 常规、`maxLines=8`；圆屏的 `bottomInset` 抬升继续生效。旧版 52% 灰全宽直角块作废。
+- **占位图必须是深色**：`mipmap-nodpi/placeholder.png` / `article_placeholder.png` 底 `#232323`、图形 `#5E5E5E`；亮灰/亮青占位图会在弱网时压过整屏深色 UI。
+- **封面圆角 = 10dp**：`GlideUtil.COVER_ROUND_DP` 与 `card_round_new` 同档；6dp 只属于旧的 `card_round`，不得再用于新封面/新图片。
+
 ### 弹窗与底部面板
 
 - `AdaptiveDialog`：`dialog_bg` + `card_round_new` + 0.5dp `outlineVariant`；标题 16sp 粗、正文 13sp、
@@ -181,9 +189,29 @@
 - 新组件必须能在窄宽（384 圆屏内容宽约 271px）下不溢出：文字单行省略、横向内容可滚动、
   触摸目标 ≥ 48dp。
 
+### 手机/宽屏密度（2026-11-28 全项目视觉审计）
+
+- **触发条件**：最短边 ≥360dp（`values-sw360dp` / `layout-sw360dp`）。384 圆表 192dp、
+  方表 180dp、320dp 小屏手机不命中，保持原观感。
+- **页面留白 12dp**：覆盖 `activity_padding_horizontal`；卡片不再 6dp 贴边。
+- **视频卡变体**：`layout-sw360dp/cell_video_list.xml` —— 封面 38%、标题 14sp/2 行顶对齐、
+  meta 11sp 紧随，卡片约 100dp；同一屏至少 4 张（原 2.5 张）。
+  **不得把手机上的 14sp/2 行/38% 回写给手表原版**；手表原版仍是 12sp/3 行/48%。
+- **主菜单 3 列**（≥600dp 4 列，横屏至少 3 列）：`MenuActivity.menuSpanCount()` 按当前宽度算；
+  手机格用 56dp 圆钮 + 12sp 标签（`layout-sw360dp/cell_menu_grid.xml`），手表仍是 48dp + 11sp + 2 列。
+- 原则依据：Wear OS 质量分级「更大的屏幕绝不能显示更少的信息」；
+  手机不是手表的放大版，但颜色/字号档位/圆角仍共享同一套 token。
+
 ## 通用清单
 
 - 图标只用一套风格（项目现有 `icon_*.xml` 为 filled vector），正文/按钮里不用 emoji，不手画复杂 vector 路径。
 - 层级靠字重、颜色、间距拉开，不靠不断加大字号；间距沿用现有 chip 的 6dp / 10dp / 12dp，不另造 13dp、17dp 这类手调值。
 - 硬编码文案进 `strings.xml`；同一件事只说一遍，标题上面的装饰小字一律删。
 - 不加渐变、发光描边、毛玻璃；分组先靠留白，其次底色，最后分割线。
+- **长文页（免责声明/协议/更新说明）**：正文 13sp 左对齐 + `lineSpacingExtra=3dp`、卡片内边距 8dp；
+  标题放进滚动区（短文本首屏可见，长文本可滚走），底部按钮固定 40dp 高、上下 inset 归零；
+  滚动条常显（`fadeScrollbars=false`）。不得再用「居中 14sp + 卡片 alpha 0.7」的长文排版。
+- **首次引导/设置表单**：分组用 `CardStyle` 卡片，行标题 14sp 粗、说明 11sp `text_gray`；
+  次要操作（预览/恢复默认）用 `ButtonStyle.Text`（不要带底/描边），主操作只有一个玻璃实底按钮。
+- **输入行**：数字输入右对齐 + 单位 `%` 同行居中；EditText 在自带底的行容器里必须 `background="@null"`，
+  不得出现「胶囊/卡片底 + 系统下划线」双底。

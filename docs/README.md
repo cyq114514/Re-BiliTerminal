@@ -73,6 +73,14 @@
 | [parallel-ui-refactor/agent-a-round-audit.md](parallel-ui-refactor/agent-a-round-audit.md) | 想知道圆屏体系改造前的现状与缺陷清单（2026-11-27 审计） |
 | [parallel-ui-refactor/round-ui-contract.md](parallel-ui-refactor/round-ui-contract.md) | 屏幕形态接口约定（Agent A / Agent B 共用边界） |
 | [计划-视觉体系阶段C与收尾-20261128.md](计划-视觉体系阶段C与收尾-20261128.md) | 执行或跟进 MD3 视觉体系阶段 C（手机端页面统一）任一批次前：批次表、每批固定动作、验证矩阵与协调前提 |
+| [audit/MD3-全项目视觉审计-20261128.md](audit/MD3-全项目视觉审计-20261128.md) | 全项目视觉现状、页面清单、P0/P1/P2 问题与双端截图证据（2026-11-28） |
+| [调研-外部视觉参考-20261128.md](调研-外部视觉参考-20261128.md) | 需要外部设计依据时：M3 Expressive/Wear、NIA、Re-WearBili、Auxio 等 14 项的许可证、源码落点与取舍 |
+| [计划-全项目视觉深度美化-20261128.md](计划-全项目视觉深度美化-20261128.md) | 执行本轮视觉美化前：优先级、批次、验证矩阵、回滚与非目标 |
+| [变更记录-全项目视觉美化-20261128.md](变更记录-全项目视觉美化-20261128.md) | 追本轮实际改了什么、涉及文件、编译/测试/截图证据与未验证项 |
+| [audit/ui-full-audit-20261128/UI_FULL_AUDIT.md](audit/ui-full-audit-20261128/UI_FULL_AUDIT.md) | 全项目 UI 巡检底册：页面/布局/Fragment 清单、四形态实测覆盖与问题分级（2026-11-28） |
+| [audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md](audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md) | 圆屏 / 方屏 / 词典笔 / 手机四形态适配报告、屏幕参数与未验证项 |
+| [audit/ui-full-audit-20261128/UI_TEST_RESULTS.md](audit/ui-full-audit-20261128/UI_TEST_RESULTS.md) | 本轮实测记录：AVD 配置、ABI 临时口径、构建/单测/冒烟结果、截图与 Logcat |
+| [audit/ui-full-audit-20261128/UI_FIX_LOG.md](audit/ui-full-audit-20261128/UI_FIX_LOG.md) | 本轮 4 处修复（热搜窄列 / 首启圆屏默认 / 三态对话框行 / 播放器矮屏判定）的文件、理由与回滚 |
 
 > **2026-11-14 批次（共 8 份变更记录）**：[UI 一致性与主题色收口](变更记录-UI一致性与主题色收口-20261114.md)、[UI 视觉系统升级](变更记录-UI视觉系统升级-20261114.md)、[开屏跟随配色](变更记录-开屏跟随配色-20261114.md)、[性能审计修复](变更记录-性能审计修复-20261114.md)、[批量删除与私信按钮](变更记录-批量删除与私信按钮-20261114.md)、[搜索页头部防抖](变更记录-搜索页头部防抖-20261114.md)、[番剧缓存](变更记录-番剧缓存-20261114.md)、[缓存听歌与网络错误](变更记录-缓存听歌与网络错误-20261114.md)。
 
