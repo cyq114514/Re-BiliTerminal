@@ -91,7 +91,8 @@ public final class HlsDownloader {
         }
     }
 
-    private static final int PARALLEL = 3;
+    /** 4 路并发：源站一般能扛住，再高容易被限速；3 路下一集 200+ 片要几分钟 */
+    private static final int PARALLEL = 4;
     private static final int MAX_PLAYLIST_DEPTH = 3;
     private static final int MAX_SEGMENTS = 5000;
     private static final long MAX_SEGMENT_BYTES = 32L * 1024 * 1024;
@@ -112,7 +113,7 @@ public final class HlsDownloader {
                             .followSslRedirects(true)
                             .retryOnConnectionFailure(true)
                             .connectTimeout(10, TimeUnit.SECONDS)
-                            .readTimeout(30, TimeUnit.SECONDS)
+                            .readTimeout(15, TimeUnit.SECONDS)   //单片刻录 15s 足够；卡住的分片快速失败重试，别拖住整集
                             .dns(new NetWorkUtil.Inet4Selector())
                             .build();
                 }
@@ -231,9 +232,17 @@ public final class HlsDownloader {
         } finally {
             pool.shutdown();
             try {
-                // 中止时也要等线程退出，否则调用方删目录会和写文件撞车
-                pool.awaitTermination(60, TimeUnit.SECONDS);
+                //必须等所有分片线程真正结束再返回：原来固定 await 60s，超时后线程还在下载，
+                //调用方已经开始拼接 → 缺片 → 报「下载失败，文件错误」（2026-11-29 真机反复出现，
+                //重发一次又能续传下完，正是这个时序造成的假失败）。
+                while (!pool.awaitTermination(2, TimeUnit.SECONDS)) {
+                    if (cancel.cancelled()) {
+                        pool.shutdownNow();
+                        break;
+                    }
+                }
             } catch (InterruptedException e) {
+                pool.shutdownNow();
                 Thread.currentThread().interrupt();
             }
         }
@@ -255,7 +264,12 @@ public final class HlsDownloader {
             for (int i = 0; i < playlist.segments.size(); i++) {
                 if (cancel.cancelled()) return RESULT_CANCEL;
                 File file = segmentFile(workDir, i);
-                if (!file.exists() || !copy(file, out, cancel)) return RESULT_FILE;
+                if (!file.exists() || !copy(file, out, cancel)) {
+                    //缺片属于「没下完」，不是磁盘错误：报网络错误让用户重试，重试只会补缺的那几片
+                    markError("分片未下载完（第 " + (i + 1) + "/" + playlist.segments.size()
+                            + " 片缺失），重试可续传");
+                    return RESULT_NETWORK;
+                }
             }
             out.flush();
             out.close();

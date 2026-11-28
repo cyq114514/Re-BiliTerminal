@@ -135,6 +135,28 @@ public class DownloadSection {
         return SourceMedia.headersFromIntent(mediaHeaders);
     }
 
+    /**
+     * 从集名里解析集号，供第三方弹幕匹配用。
+     *
+     * <p>第三方条目没有 cid/ep 号，只有 {@code child}（如「第01话」「12」「HD中字」）。
+     * 取第一段 1~4 位数字作为集号；解析不出（剧场版「HD中字」等）返回 0，调用方按第 1 集处理。
+     */
+    public int episodeNumber() {
+        if (child == null) return 0;
+        int value = 0;
+        int digits = 0;
+        for (int i = 0; i < child.length() && digits < 4; i++) {
+            char c = child.charAt(i);
+            if (c >= '0' && c <= '9') {
+                value = value * 10 + (c - '0');
+                digits++;
+            } else if (digits > 0) {
+                break;
+            }
+        }
+        return value;
+    }
+
     public PlayerData toPlayerData() {
         PlayerData data = new PlayerData();
         //番剧下载条目必须带番剧身份，否则 DownloadService 会走 UGC 的 x/player/playurl

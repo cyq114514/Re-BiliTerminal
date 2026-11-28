@@ -40,6 +40,7 @@ import org.json.JSONException;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -323,7 +324,7 @@ public class DownloadService extends Service {
                             } else {
                                 toastState("下载视频");
                                 result = thirdCache
-                                        ? downloadThirdMedia(section, path_single)
+                                        ? downloadThirdMedia(task, path_single)
                                         : downFile(urls_video, new File(path_single, "video.mp4"), true);
                                 if (result != NORMAL) {
                                     failed = true;
@@ -332,6 +333,10 @@ public class DownloadService extends Service {
                                     continue;
                                 }
                             }
+
+                            //第三方源：把弹弹play 弹幕一并存进本集目录，离线播放才有弹幕。
+                            //没配 AppSecret 时 available() 为 false，这里静默跳过（不影响下载）
+                            if (thirdCache) saveThirdDanmaku(task, path_single);
 
                             break;
                         case "video_multi": // 多集视频
@@ -413,7 +418,7 @@ public class DownloadService extends Service {
                     }
 
                     //仅音频缓存：把歌词一并写进缓存目录，听歌模式离线时直接读（2026-11-21 反馈）
-                    final DownloadSection doneSection = section;
+                    final DownloadSection doneSection = task;
                     final long doneDuration = mediaDurationMs;
                     if (doneSection.isAudioOnly()) {
                         CenterThreadPool.run(() -> saveLyricsToCache(doneSection, doneDuration));
@@ -772,6 +777,39 @@ public class DownloadService extends Service {
         if (why != null && !why.isEmpty()) MsgUtil.showMsgLong("缓存失败：" + why);
         if (result == HlsDownloader.RESULT_UNSUPPORTED) return ERR_FILE;
         return result == HlsDownloader.RESULT_FILE ? ERR_FILE : ERR_NETWORK;
+    }
+
+    /**
+     * 第三方源的弹幕缓存：按「作品名 + 集号」去弹弹play 匹配，写成 danmaku.xml 放进本集目录。
+     *
+     * <p>播放页的第三方弹幕是「起播后再去拉」，离线时没有网络就拿不到；缓存时把它一并存下来，
+     * 本地列表点开就自动读这个文件。匹配不到/没配凭据都只是没有弹幕，不能让下载失败。
+     */
+    private void saveThirdDanmaku(DownloadSection section, File dir) {
+        try {
+            File target = new File(dir, "danmaku.xml");
+            if (target.exists() && target.length() > 0) return;
+            if (!com.RobinNotBad.BiliClient.source.danmaku.ThirdPartyDanmaku.available()) return;
+
+            int episode = section.episodeNumber();
+            String title = section.title == null ? "" : section.title.trim();
+            if (title.isEmpty()) return;
+            toastState("下载弹幕");
+            File fetched = com.RobinNotBad.BiliClient.source.danmaku.ThirdPartyDanmaku
+                    .fetch(this, title, episode <= 0 ? 1 : episode);
+            if (fetched == null || !fetched.exists() || fetched.length() == 0) return;
+
+            try (FileInputStream in = new FileInputStream(fetched);
+                 FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[16 * 1024];
+                int len;
+                while ((len = in.read(buffer)) != -1) out.write(buffer, 0, len);
+            }
+            Logu.w("download", "第三方弹幕已缓存：" + target.length() + " 字节");
+        } catch (Throwable t) {
+            //弹幕是附加物：任何异常都不影响已经下好的视频
+            Logu.w("download", "第三方弹幕缓存失败：" + t.getClass().getSimpleName());
+        }
     }
 
     /** 递归删除（只为清理分片临时目录；失败忽略） */

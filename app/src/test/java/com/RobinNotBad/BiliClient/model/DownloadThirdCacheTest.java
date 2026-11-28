@@ -67,6 +67,22 @@ public class DownloadThirdCacheTest {
     }
 
     @Test
+    public void episodeNumberParsedFromChildName() {
+        //第三方条目没有 cid/ep，弹幕匹配只能靠集名里的数字；解析不出的走第 1 集
+        assertEquals(12, withChild("第12话").episodeNumber());
+        assertEquals(1, withChild("第01集").episodeNumber());
+        assertEquals(3, withChild("03").episodeNumber());
+        assertEquals(0, withChild("HD中字").episodeNumber());
+        assertEquals(0, withChild("").episodeNumber());
+    }
+
+    private static DownloadSection withChild(String child) {
+        DownloadSection section = new DownloadSection();
+        section.child = child;
+        return section;
+    }
+
+    @Test
     public void databaseHasThirdCacheColumns() {
         Context context = ApplicationProvider.getApplicationContext();
         DownloadSqlHelper helper = new DownloadSqlHelper(context);
