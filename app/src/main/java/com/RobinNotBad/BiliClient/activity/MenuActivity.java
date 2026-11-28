@@ -172,8 +172,7 @@ public class MenuActivity extends BaseActivity {
             RotaryRecyclerView menuGrid = findViewById(R.id.menu_grid);
             menuGrid.setVisibility(View.VISIBLE);
             findViewById(R.id.menu_scroll).setVisibility(View.GONE);
-            menuGrid.setLayoutManager(new CustomGridManager(this,
-                    SharedPreferencesUtil.getBoolean("ui_landscape", false) ? 3 : 2));
+            menuGrid.setLayoutManager(new CustomGridManager(this, menuSpanCount()));
             //菜单是静态内容：关掉默认 item 动画避免 notifyDataSetChanged 时整格交叉淡入，
             //setHasFixedSize 减少不必要的整表布局请求，低配手表上更顺
             menuGrid.setItemAnimator(null);
@@ -257,6 +256,22 @@ public class MenuActivity extends BaseActivity {
         }
 
         Log.e("debug", "MenuActivity onCreate in: " + (System.currentTimeMillis() - time));
+    }
+
+    /**
+     * 主菜单列数：屏幕形态定密度，不改变条目/排序/点击逻辑。
+     *
+     * <p>手表原版固定 2 列（横屏 3 列），48dp 圆钮在 192dp 圆屏上刚好；
+     * 411dp 手机上 2 列只占上半屏、下半屏全空（2026-11-28 手机 AVD 截图）。
+     * 这里按当前可用宽度切：≥360dp 3 列、≥600dp 4 列；手表 192/180dp 仍是 2 列。
+     * 横屏保留“至少 3 列”的既有观感。
+     */
+    private int menuSpanCount() {
+        int widthDp = getResources().getConfiguration().screenWidthDp;
+        boolean landscape = SharedPreferencesUtil.getBoolean("ui_landscape", false);
+        if (widthDp >= 600) return 4;
+        if (landscape || widthDp >= 360) return 3;
+        return 2;
     }
 
     @Override

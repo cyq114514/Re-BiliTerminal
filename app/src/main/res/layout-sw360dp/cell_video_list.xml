@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  手机/宽屏（最短边 ≥360dp）的视频卡片变体（2026-11-28 全项目视觉审计 P1-1）。
+
+  手表原版：封面 48% + 标题垂直居中 + 3 行 12sp，卡片高约 145dp（411dp 手机上）。
+  本变体：封面 38% + 标题 14sp 顶对齐 2 行 + meta 11sp 紧随，卡片高约 100dp；
+  同一屏从 2.5 张提升到约 6 张，符合 Wear 质量分级“更大屏不得显示更少信息”。
+  ID / 类型与 values 版完全一致（cardView / img_cover / text_title / extra_text /
+  text_viewcount / text_upname），VideoCardHolder 无需分支。
+-->
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/cardView"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
+    android:layout_marginVertical="@dimen/list_margin_vertical">
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="8dp">
+
+        <com.RobinNotBad.BiliClient.ui.widget.RatioImageView
+            android:id="@+id/img_cover"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:adjustViewBounds="true"
+            android:scaleType="fitCenter"
+            android:src="@mipmap/placeholder"
+            app:coverRatio="1.6"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintWidth_percent="0.38" />
+
+        <TextView
+            android:id="@+id/text_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:lineSpacingExtra="1dp"
+            android:maxLines="2"
+            android:text="标题标题标题标题标题标题标题标题标题标题"
+            android:textSize="14sp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@id/img_cover"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <LinearLayout
+            android:id="@+id/extra_text"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@id/img_cover"
+            app:layout_constraintTop_toBottomOf="@id/text_title">
+
+            <TextView
+                android:id="@+id/text_viewcount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:alpha="0.7"
+                android:drawableStart="@drawable/icon_play_12"
+                android:singleLine="true"
+                android:text="11.4万"
+                android:textSize="11sp" />
+
+            <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
+                android:id="@+id/text_upname"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:alpha="0.7"
+                android:drawableStart="@drawable/icon_person"
+                android:singleLine="true"
+                android:text="UP主"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</com.google.android.material.card.MaterialCardView>

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  手机/宽屏（最短边 ≥360dp）的主菜单格变体（2026-11-28 全项目视觉审计 P1-1）。
+  手表原版：48dp 圆钮 + 11sp 标签 + 2 列；手机 411dp 上两列只占上半屏。
+  本变体：56dp 圆钮 + 12sp 标签；列数由 MenuActivity 按屏宽切到 3（≥600dp 4）列。
+  颜色/描边仍是 background_menu_button 的卡片 token，不另造语言。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingHorizontal="4dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="6dp">
+
+    <FrameLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content">
+
+        <ImageView
+            android:id="@+id/menu_icon"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:background="@drawable/background_menu_button"
+            android:padding="13dp" />
+
+        <TextView
+            android:id="@+id/menu_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end|top"
+            android:layout_marginEnd="2dp"
+            android:background="@drawable/background_badge"
+            android:minWidth="14dp"
+            android:paddingHorizontal="@dimen/badge_padding_horizontal"
+            android:paddingVertical="@dimen/badge_padding_vertical"
+            android:textAlignment="center"
+            android:textColor="@color/textwhite"
+            android:textSize="10sp"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/menu_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/menu_button_label_spacing"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:singleLine="true"
+        android:textSize="12sp" />
+</LinearLayout>
