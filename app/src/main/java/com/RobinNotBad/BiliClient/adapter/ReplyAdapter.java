@@ -142,6 +142,11 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
      * 才有的静态方法，本项目 minSdk 19 且没开 desugaring，Android 4.4/5.0 上会在 onBindViewHolder
      * 里抛 NoSuchMethodError（线上 MiKidsWatch 4.4.4 已复现 3 次，滚到目标子评论必崩）。
      * ValueAnimator 与 ArgbEvaluator 都是 API 11，全版本一份实现，不再分叉。
+     *
+     * <p><b>必须用 {@code ofObject} 而不是 {@code ofFloat} + setEvaluator</b>：
+     * {@link ArgbEvaluator#evaluate(float, Object, Object)} 会把起止值强转成 {@link Integer}；
+     * 若用 ofFloat，传给它的起止值是 Float，首帧就抛
+     * {@code ClassCastException: Float cannot be cast to Integer}（2026-11-28 线上崩溃）。
      */
     private void bindSeekHighlight(TextView textView, boolean highlight) {
         ValueAnimator running = (ValueAnimator) textView.getTag(R.id.tag_color_anim);
@@ -155,8 +160,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
         }
         final int fromColor = (ThemeManager.getPrimary() & 0x00FFFFFF) | 0x66000000;
         final int toColor = ThemeManager.getPrimary() & 0x00FFFFFF;
-        ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
-        anim.setEvaluator(new ArgbEvaluator());
+        ValueAnimator anim = ValueAnimator.ofObject(new ArgbEvaluator(), fromColor, toColor);
         anim.setDuration(1000);
         anim.addUpdateListener(a ->
                 textView.setBackgroundColor((Integer) a.getAnimatedValue()));
