@@ -512,9 +512,9 @@ public class VideoInfoFragment extends BaseFragment {
 
         //稍后再看：详情页直接做成可取消的切换。首次点击不知道当前是否已在列表里，
         //先拉一次列表查 aid；之后用本地状态，避免每次点击都拉全量列表。
-        //按钮文案在手表窄屏上会变长（取消稍后再看），因此窄屏字号收到 11sp。
-        int watchLaterTextSize = getResources().getConfiguration().screenWidthDp < 400 ? 11 : 13;
-        addWatchlater.setTextSize(watchLaterTextSize);
+        //字号不在这里改：曾按「窄屏 <400dp 收到 11sp」处理过长文案「取消稍后再看」，
+        //结果 393dp 的普通手机也命中 11sp，同页缓存/播放/转发都是主题 14sp，视觉上明显不统一
+        //（2026-11-29 反馈）。统一走 ButtonStyle 的 14sp；文案最长 6 字，半宽按钮容得下。
         watchLaterBusy = false;
         if (watchLaterState != null) {
             addWatchlater.setText(watchLaterState ? "取消稍后再看" : "稍后再看");
