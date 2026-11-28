@@ -331,6 +331,10 @@ public class SearchBangumiFragment extends SearchFragment {
             final List<BgmSubject> list = found;
             CenterThreadPool.runOnUiThread(() -> {
                 if (!isAdded() || generation != loadGeneration) return;
+                //请求在途时用户可能刚把开关关掉（removeBgmCards 已清空列表并把代际置 -1）：
+                //这里必须再看一眼开关，否则迟到的响应会把条目重新插回去——表现出来就是
+                //「关了又冒出来、再打开反而没反应」
+                if (!isBgmMergeEnabled()) return;
                 appendBgmCards(list);
             });
         });

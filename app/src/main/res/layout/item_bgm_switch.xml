@@ -8,12 +8,12 @@
     android:paddingTop="4dp"
     android:paddingBottom="14dp">
 
+    <!-- 字号与左右内边距由 ReChip.init() 统一给（12sp / CHIP_PADDING_H_DP），
+         XML 里再写会被覆盖，所以只保留高度与内容 -->
     <com.RobinNotBad.BiliClient.ui.widget.ReChip
         android:id="@+id/bgm_switch_chip"
         android:layout_width="wrap_content"
         android:layout_height="30dp"
         android:layout_gravity="center_horizontal"
-        android:paddingHorizontal="14dp"
-        android:textSize="13sp"
         android:text="@string/search_bgm_switch_off" />
 </FrameLayout>

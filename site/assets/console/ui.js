@@ -684,6 +684,9 @@
             }).catch(function (err) {
                 //失败/中止都留 null，下次 loadAll 再试；绝不能影响崩溃数据本身的显示
                 if (!isAbort(err)) console.warn('活跃打点查询失败：' + (err && err.message ? err.message : err));
+                //controller 可能已经 abort（退出登录）或超时：置空，下次重建，
+                //否则复用已 abort 的 signal 会让后续请求立刻失败、两张卡永远是「—」
+                state.launchAbort = null;
             }).then(function () {
                 state.launchPromise = null;
             });
