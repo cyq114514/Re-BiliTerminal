@@ -19,9 +19,11 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
+import com.RobinNotBad.BiliClient.api.BgmApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.helper.sql.DownloadSqlHelper;
 import com.RobinNotBad.BiliClient.model.DownloadSection;
+import com.RobinNotBad.BiliClient.model.bgm.BgmSubject;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.SubtitleLink;
 import com.RobinNotBad.BiliClient.model.VideoCard;
@@ -1227,6 +1229,35 @@ public class DownloadService extends Service {
     }
 
     /**
+     * 第三方封面兜底：规则类源（MacCMS/Kazumi 规则）的搜索解析只产出标题、不产出封面，
+     * 于是 {@code url_cover} 是空串，下完卡片就是占位图。
+     *
+     * <p>封面为空时按作品名去 Bangumi 查一次，取第一张封面并走 wsrv 代理（境内可达）。
+     * 只在为空时触发；任何失败都返回空串 —— 少一张封面不影响下载。
+     */
+    private static String resolveThirdCover(String title, String cover) {
+        String raw = cover == null ? "" : cover.trim();
+        if (!raw.isEmpty()) return raw;
+        String keyword = title == null ? "" : title.trim();
+        if (keyword.isEmpty()) return "";
+        try {
+            List<BgmSubject> found = BgmApi.searchSubjects(keyword, 0, true);
+            if (found == null || found.isEmpty()) return "";
+            BgmSubject subject = found.get(0);
+            String image = subject.coverLarge != null && !subject.coverLarge.isEmpty()
+                    ? subject.coverLarge
+                    : (subject.coverCommon != null && !subject.coverCommon.isEmpty()
+                    ? subject.coverCommon : subject.coverGrid);
+            if (image == null || image.isEmpty()) return "";
+            Logu.w("download", "第三方封面兜底：按标题命中 Bangumi 封面");
+            return BgmApi.imageFor(image, 0);
+        } catch (Throwable t) {
+            Logu.w("download", "第三方封面兜底失败：" + t.getClass().getSimpleName());
+            return "";
+        }
+    }
+
+    /**
      * 第三方源直链缓存入库（{@code download_type=third_mp4}）。
      *
      * <p>与 B 站条目最大的区别：<b>地址与请求头随任务落库</b>。第三方源的解析结果没有可重复调用的
@@ -1262,9 +1293,9 @@ public class DownloadService extends Service {
                         new Object[]{"video_single", "none", 0L, 0L, 0,
                                 title == null ? "" : title,
                                 child == null ? "" : child,
-                                //不能套 GlideUtil.url：那是 B 站图片处理参数（@...q_...w.jpeg），
-                                //追加到源站封面上会直接 404
-                                cover == null ? "" : cover.trim(),
+                                //规则类源不产出封面（coverUrl 为空）→ 按标题去 Bangumi 兜一张；
+                                //有值时也不能套 GlideUtil.url（B 站图片参数会让源站 404）
+                                resolveThirdCover(title, cover),
                                 hls ? "third_hls" : "third_mp4", "", 0L, 0L, 0, url,
                                 headers == null ? "" : headers});
 
