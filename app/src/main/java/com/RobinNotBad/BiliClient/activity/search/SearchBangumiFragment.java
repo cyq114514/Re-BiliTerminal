@@ -15,6 +15,8 @@ import com.RobinNotBad.BiliClient.model.bgm.BgmSubject;
 import com.RobinNotBad.BiliClient.source.SourceManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
+import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.json.JSONArray;
 
@@ -34,6 +36,11 @@ import java.util.Set;
  *
  * <p>为什么是 Bangumi 而不是直接拿站点结果混排：站点搜索没有封面，标题也不可信，
  * 混进来只会让列表变脏（上一版就是这个毛病）。Bangumi 只做元数据，站点只做资源。
+ *
+ * <p><b>2026-11-28 增补</b>：补漏改为<b>用户可关</b>——开关在搜索框左侧（仅番剧分类显示，
+ * 与排序按钮同位互斥），持久化在 {@code search_bgm_source}，默认开启（等于历史行为）。
+ * 关闭后完全不请求 BgmApi，并把已补的 third_bgm 条目移出列表；
+ * 同时把补漏失败从 D 级静默日志改为 W 级 + 界面提示（用户手动开启时才提示，自动补漏仍静默）。
  */
 public class SearchBangumiFragment extends SearchFragment {
 
@@ -42,8 +49,9 @@ public class SearchBangumiFragment extends SearchFragment {
 
     private ArrayList<VideoCard> bangumiCardList = new ArrayList<>();
     private VideoCardAdapter bangumiCardAdapter;
-    /** 已为哪一代列表补过 Bangumi 结果：同一次搜索只补一次 */
-    private int mergedGeneration = -1;
+    /** 已为哪一代列表补过 Bangumi 结果：同一次搜索只补一次。
+     *  volatile：主线程占位、后台线程在「无启用源/接口失败/没搜到」时回滚为 -1 允许重试 */
+    private volatile int mergedGeneration = -1;
     private int mergedCount = 0;
 
     public SearchBangumiFragment() {
@@ -117,26 +125,95 @@ public class SearchBangumiFragment extends SearchFragment {
         });
     }
 
+    /** 番剧库补漏开关（持久化，默认开）：关掉后完全不请求 BgmApi */
+    public static boolean isBgmMergeEnabled() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SEARCH_BGM_SOURCE, true);
+    }
+
+    /**
+     * 开关切换后的即时生效（主线程调用）。
+     *
+     * <ul>
+     *   <li>关：把已补的 third_bgm 条目从列表移除，并允许下次再补；</li>
+     *   <li>开：当前关键词已有结果就立刻补一次，不用重新搜 B 站。</li>
+     * </ul>
+     */
+    public void setBgmMergeEnabled(boolean enabled) {
+        if (!isAdded()) return;
+        if (!enabled) {
+            removeBgmCards();
+            return;
+        }
+        if (keyword == null || keyword.trim().isEmpty()) return;
+        appendBangumiExtras(loadGeneration, true);
+    }
+
+    /** 关闭开关时清掉已补的 Bangumi 条目（散页追加过，条目已不连续，整体重绑最省事） */
+    private void removeBgmCards() {
+        if (bangumiCardList == null || bangumiCardAdapter == null) return;
+        boolean removed = false;
+        for (int i = bangumiCardList.size() - 1; i >= 0; i--) {
+            VideoCard card = bangumiCardList.get(i);
+            if (card != null && "third_bgm".equals(card.type)) {
+                bangumiCardList.remove(i);
+                removed = true;
+            }
+        }
+        mergedCount = 0;
+        mergedGeneration = -1;
+        if (removed) bangumiCardAdapter.notifyDataSetChanged();
+    }
+
     /**
      * 用关键词搜 Bangumi，把 B 站没有的番剧补在列表末尾。
      *
      * <p>只在第一页补一次；没导入任何第三方源时不补（补了也播不了，属于噪声）。
      */
     private void appendBangumiExtras(final int generation) {
+        appendBangumiExtras(generation, false);
+    }
+
+    /**
+     * @param userTriggered 是否由用户手动打开开关触发：只有这种情况才在界面上报错，
+     *                      自动补漏失败保持静默（否则每个关键词都弹一次会很吵）
+     */
+    private void appendBangumiExtras(final int generation, final boolean userTriggered) {
         if (generation != loadGeneration || mergedGeneration == generation) return;
+        if (!isBgmMergeEnabled()) return;
         final String kw = keyword;
         if (kw == null || kw.trim().isEmpty()) return;
-        if (SourceManager.get().enabled().isEmpty()) return;
         mergedGeneration = generation;
         mergedCount = 0;
         CenterThreadPool.run(() -> {
+            //没有启用的第三方源：补了也播不了，自动补漏静默跳过；手动开启时明确告诉用户去哪开
+            if (SourceManager.get().enabled().isEmpty()) {
+                mergedGeneration = -1;   //用户启用源后再开一次开关仍然能补上
+                if (userTriggered) CenterThreadPool.runOnUiThread(() -> {
+                    if (isAdded()) MsgUtil.showMsg("没有启用任何第三方番剧源，先去「片源管理」启用");
+                });
+                return;
+            }
             List<BgmSubject> found = null;
             try {
                 found = BgmApi.searchSubjects(kw, 0, true);
             } catch (Throwable t) {
-                Logu.d("third-merge", "番剧库搜索失败：" + t.getClass().getSimpleName());
+                //W 级：V/D/I 在正式包被开关关掉，只有 W/E 一定进 logcat（同 BgmApi.request）
+                Logu.w("third-merge", "番剧库搜索失败：" + t.getClass().getSimpleName());
+                mergedGeneration = -1;
+                if (userTriggered) CenterThreadPool.runOnUiThread(() -> {
+                    if (!isAdded()) return;
+                    //区分「网络抖动」与「本包根本没配反代」：后者在境内必然失败，
+                    //提示里点明原因，用户才不会以为是开关没生效
+                    MsgUtil.showMsg(BgmApi.isProxyConfigured()
+                            ? "番剧库暂时不可用，稍后再试"
+                            : "番剧库连不上：本安装包未配置接口反代，境内网络通常不可用");
+                });
+                return;
             }
-            if (found == null || found.isEmpty()) return;
+            if (found == null || found.isEmpty()) {
+                mergedGeneration = -1;   //本地没搜到：下次刷新/重开开关仍可再试
+                return;
+            }
             final List<BgmSubject> list = found;
             CenterThreadPool.runOnUiThread(() -> {
                 if (!isAdded() || generation != loadGeneration) return;

@@ -128,6 +128,24 @@
             app:layout_constraintTop_toTopOf="@+id/keywordInput"
             app:srcCompat="@drawable/icon_sort" />
 
+        <!-- 番剧库补漏开关：只在番剧分类显示，与上面的排序按钮互斥（同位叠放，不新增占位）。
+             开启 = 主题强调色、关闭 = 正文色，点击切换是否查询 Bangumi 番剧库；
+             着色与显隐统一由 SearchActivity.updateSearchBarAction 负责 -->
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/bgmSourceButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/search_bgm_source_button"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="@+id/keywordInput"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="@+id/keywordInput"
+            app:srcCompat="@drawable/icon_bgm_source" />
+
         <View
             android:id="@+id/search"
             android:layout_width="44dp"

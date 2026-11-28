@@ -38,6 +38,14 @@ public class SharedPreferencesUtil {
     public static final String FOLLOW_GROUP_MODE = "follow_group_mode";
     public static final String NIGHT_REMINDER_ENABLE = "night_reminder_enable";
     public static final String SEARCH_DEFAULT_CONTENT_ENABLE = "search_default_content_enable";
+    /**
+     * 番剧搜索结果页是否查询 Bangumi 番剧库做补漏（把 B 站没有的番以 third_bgm 卡片补在末尾）。
+     *
+     * <p>默认 true = 与 2026-11 引入的自动补漏行为一致；关闭后完全不请求 BgmApi，
+     * 也把已补的 third_bgm 条目从列表移除。开关入口是搜索框左侧的「番剧库」按钮，
+     * 只在番剧分类下显示（见 {@code SearchActivity.updateSearchBarAction}）。
+     */
+    public static final String SEARCH_BGM_SOURCE = "search_bgm_source";
     public static final String PLAYER_MEDIA_SESSION_ENABLE = "player_media_session_enable";
     /**
      * 播放页控制层使用 1.3.9 的旧版布局（true）。
