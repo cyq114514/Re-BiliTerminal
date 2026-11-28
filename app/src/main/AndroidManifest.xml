@@ -595,6 +595,11 @@
             android:label="选集"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.source.SourceAutoActivity"
+            android:exported="false"
+            android:label="自动选源"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.source.SourceMatchActivity"
             android:exported="false"
             android:label="选择片源"

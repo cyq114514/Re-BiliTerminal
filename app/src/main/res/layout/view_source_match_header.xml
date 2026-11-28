@@ -71,9 +71,22 @@
         android:paddingBottom="2dp">
 
         <TextView
+            android:id="@+id/btnAuto"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:background="@drawable/sel_filter_chip"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:text="自动选源"
+            android:textColor="@color/sel_bangumi_tab_text"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/btnOriginal"
             android:layout_width="wrap_content"
             android:layout_height="30dp"
+            android:layout_marginStart="6dp"
             android:background="@drawable/sel_filter_chip"
             android:gravity="center"
             android:paddingHorizontal="12dp"

@@ -23,6 +23,8 @@ public final class SourcePreferenceStore {
 
     private static final String PREFIX_LINE = "third_line_";
     private static final String PREFIX_EPISODE = "third_ep_";
+    /** 自动选线开关（按源+作品记忆）：true = 不固定线路，按健康度自动挑可用线路 */
+    private static final String PREFIX_AUTO = "third_auto_";
     /** 记忆条数上限：超了就整体清空（手表存储紧张，不做 LRU 记账） */
     private static final int MAX_ENTRIES = 400;
 
@@ -41,6 +43,21 @@ public final class SourcePreferenceStore {
 
     public static void setChannelId(String scope, String channelId) {
         SharedPreferencesUtil.putString(PREFIX_LINE + scope, channelId == null ? "" : channelId);
+        trimIfNeeded();
+    }
+
+    /**
+     * 是否自动选线。
+     *
+     * <p>默认 true：Animeko 式「点开就播」——不要求用户先挑线路，引擎按健康度
+     * （上次成功 → 未失败）依次试所有可用线路；用户手动点了某条线路才切回固定。
+     */
+    public static boolean isAutoChannel(String scope) {
+        return SharedPreferencesUtil.getBoolean(PREFIX_AUTO + scope, true);
+    }
+
+    public static void setAutoChannel(String scope, boolean auto) {
+        SharedPreferencesUtil.putBoolean(PREFIX_AUTO + scope, auto);
         trimIfNeeded();
     }
 
@@ -66,11 +83,13 @@ public final class SourcePreferenceStore {
             Map<String, ?> all = SharedPreferencesUtil.getSharedPreferences().getAll();
             int count = 0;
             for (String key : all.keySet()) {
-                if (key.startsWith(PREFIX_LINE) || key.startsWith(PREFIX_EPISODE)) count++;
+                if (key.startsWith(PREFIX_LINE) || key.startsWith(PREFIX_EPISODE)
+                        || key.startsWith(PREFIX_AUTO)) count++;
             }
             if (count <= MAX_ENTRIES) return;
             for (String key : all.keySet()) {
-                if (key.startsWith(PREFIX_LINE) || key.startsWith(PREFIX_EPISODE))
+                if (key.startsWith(PREFIX_LINE) || key.startsWith(PREFIX_EPISODE)
+                        || key.startsWith(PREFIX_AUTO))
                     SharedPreferencesUtil.removeValue(key);
             }
         } catch (Throwable ignored) {

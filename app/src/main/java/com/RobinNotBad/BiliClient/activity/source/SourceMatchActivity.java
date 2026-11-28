@@ -18,6 +18,7 @@ import com.RobinNotBad.BiliClient.source.model.SourceException;
 import com.RobinNotBad.BiliClient.source.model.SourceInfo;
 import com.RobinNotBad.BiliClient.source.model.SourceSubject;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 
@@ -27,8 +28,10 @@ import java.util.List;
 /**
  * 「Bangumi 条目 → 各站点候选」的匹配页。
  *
- * <p>不做自动匹配：同名不同季、剧场版、OVA 靠字符串判断必然出错，强制用户点一下
- * （RE 的私有侧也是「手动选源」）。默认用中文名搜，中文名 0 结果时自动用原名再搜一次。
+ * <p>默认仍手动点一个源进选集；顶部「自动选源」是 Animeko 式入口：
+ * 把当前匹配到的候选整批交给 {@link SourceAutoActivity}，探测多个源、按集号合并剧集，
+ * 点一集后跨源跨线路自动解析。跨源合并可能有同名不同季的风险，所以手动入口保留。
+ * 默认用中文名搜，中文名 0 结果时自动用原名再搜一次。
  */
 public class SourceMatchActivity extends InstanceActivity {
 
@@ -60,6 +63,9 @@ public class SourceMatchActivity extends InstanceActivity {
     /** 是否已点过「搜索全部源」：之后同页搜索不再套 24 源上限 */
     private boolean searchAll = false;
     private TextView btnAll;
+    private TextView btnAuto;
+    /** 当前已匹配到的条目：点「自动选源」时整批带过去，跨源合并剧集 */
+    private final List<SourceSubject> foundSubjects = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,6 +94,7 @@ public class SourceMatchActivity extends InstanceActivity {
         emptyTip = header.findViewById(R.id.emptyTip);
         btnOriginal = header.findViewById(R.id.btnOriginal);
         btnAll = header.findViewById(R.id.btnAll);
+        btnAuto = header.findViewById(R.id.btnAuto);
 
         ((TextView) header.findViewById(R.id.text_title)).setText(title);
         TextView originalView = header.findViewById(R.id.text_original);
@@ -120,6 +127,8 @@ public class SourceMatchActivity extends InstanceActivity {
             search(title.isEmpty() ? original : title, true);
         });
 
+        btnAuto.setOnClickListener(view -> openAutoSource());
+
         if (!title.isEmpty() && !original.isEmpty() && !title.equals(original))
             btnOriginal.setVisibility(View.VISIBLE);
 
@@ -135,6 +144,8 @@ public class SourceMatchActivity extends InstanceActivity {
         final int myGeneration = ++generation;
         if (task != null) task.cancel();
         adapter.clear();
+        foundSubjects.clear();
+        if (btnAuto != null) btnAuto.setVisibility(View.GONE);
         lastError = "";
         filteredCount = 0;
         List<SourceInfo> sources = searchAll
@@ -179,10 +190,12 @@ public class SourceMatchActivity extends InstanceActivity {
                         }
                     }
                 }
+                for (SourceSubject candidate : relevant) addFoundSubject(candidate);
                 adapter.addAll(relevant);
                 if (adapter.size() > 0) {
                     emptyTip.setVisibility(View.GONE);
                     recycler.setVisibility(View.VISIBLE);
+                    btnAuto.setVisibility(foundSubjects.isEmpty() ? View.GONE : View.VISIBLE);
                 }
             }
 
@@ -216,6 +229,29 @@ public class SourceMatchActivity extends InstanceActivity {
         intent.putExtra(SourceDetailActivity.EXTRA_SOURCE_ID, subject.sourceId);
         intent.putExtra(SourceDetailActivity.EXTRA_SUBJECT, subject);
         startActivity(intent);
+    }
+
+    /** 自动选源：把当前全部匹配候选交给跨源页，由它探测源、合并剧集、自动选线 */
+    private void openAutoSource() {
+        if (foundSubjects.isEmpty()) {
+            MsgUtil.showMsg("还没有匹配到可用源");
+            return;
+        }
+        Intent intent = new Intent(this, SourceAutoActivity.class);
+        intent.putExtra(SourceAutoActivity.EXTRA_TITLE, title);
+        intent.putExtra(SourceAutoActivity.EXTRA_ORIGINAL, original);
+        intent.putExtra(SourceAutoActivity.EXTRA_COVER, cover);
+        intent.putExtra(SourceAutoActivity.EXTRA_SUBJECTS, new ArrayList<>(foundSubjects));
+        startActivity(intent);
+    }
+
+    private void addFoundSubject(SourceSubject subject) {
+        if (subject == null) return;
+        for (SourceSubject existing : foundSubjects) {
+            if (existing.sourceId.equals(subject.sourceId) && existing.key().equals(subject.key()))
+                return;
+        }
+        foundSubjects.add(subject);
     }
 
     private void showEmpty(String message) {

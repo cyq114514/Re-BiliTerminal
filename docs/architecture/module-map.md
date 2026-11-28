@@ -43,21 +43,21 @@
 |---|---|---|---|
 | `activity/` 顶层 | 15 | 壳层/工具型页面：启动、菜单、崩溃页、对话框外壳、文本/图片查看、计算器伪装、外链、彩蛋 | `SplashActivity`、`MenuActivity`、`CatchActivity`、`GetIntentActivity`、`CalculatorActivity`、`DialogActivity`、`EchoCaveActivity` |
 | `activity/base` | 6 | 基类（主题覆盖层、方向锁、恢复栈、DPI/圆屏、EventBus、`startActivity` 重写） | `BaseActivity`(797)、`InstanceActivity`、`RefreshListActivity`、`RefreshMainActivity`、`BaseFragment`、`RefreshListFragment` |
-| `activity/*` 13 子包 | 133 | 业务页面，见 §4（与顶层 15 合计 148） | `activity/player/PlayerActivity`(6544) |
+| `activity/*` 13 子包 | 134 | 业务页面，见 §4（与顶层 15 合计 149） | `activity/player/PlayerActivity`(6544) |
 | `api/` | 50 | HTTP 请求 + JSON/Gson 解析一体，全部是静态方法；无服务接口抽象（仅 `BgmApi` 内 2 个回调接口） | `PlayerApi`(921)、`BgmApi`(1042)、`DynamicApi`、`UserInfoApi`、`ConfInfoApi` |
 | `adapter/` | 57（17 顶层 + 8 子包） | RecyclerView/ViewPager 适配器 | `SettingsAdapter`、`QualitySelectorAdapter`、`ReplyAdapter`、`MenuGridAdapter` |
 | `model/` | 67（65 顶层 + `bgm`/`message` 子包） | POJO / 响应模型（Parcelable + Gson/JSON 双风格） | `PlayerData`、`ApiResult`、`ApiResponse`、`SettingSection` |
 | `service/` | 4 | 3 个前台 Service + 音频缓存代理 | `DownloadService`(1149)、`AudioPlayerService`(1619)、`PlaybackService`(266)、`AudioCacheProxy` |
-| `source/` | 40（9 顶层 + 7 子包） | 第三方番剧源子系统：规则、订阅存储、WebView 嗅探、本地 HLS 代理、弹幕 | `SourceManager`、`SourceStore`、`SafeRegex`、`RuleLimits`、`LocalHlsProxy`、`ThirdPartyPlayback` |
+| `source/` | 45（9 顶层 + 7 子包） | 第三方番剧源子系统：规则、订阅存储、WebView 嗅探、本地 HLS 代理、弹幕、跨源自动选源 | `SourceManager`、`SourceStore`、`SafeRegex`、`RuleLimits`、`LocalHlsProxy`、`ThirdPartyPlayback`、`SourceAutoPlayback` |
 | `ui/` | 21（`theme` + `widget`） | 主题（种子色/HCT 派生/递归上色）与自绘控件 | `ThemeManager`、`ThemeApplier`、`AmbientBackground`、`RotaryRecyclerView`、`HighEnergyProgressBar` |
 | `util/` | 70（69 顶层 + `view` 子包） | 网络/持久化/崩溃/线程/格式化/业务跳转 | `NetWorkUtil`(871)、`CrashUploader`、`CenterThreadPool`、`SharedPreferencesUtil`、`TerminalContext`、`UpdateManager` |
 | `helper/` | 4（含 `sql`） | Glide 模块、MediaSession 隔离层、教程、下载 SQLite | `MediaSessionHelper`、`CustomGlideModule`、`DownloadSqlHelper` |
 | `event/` `listener/` | 2 / 3 | EventBus 事件与点击回调接口 | `SnackEvent`、`ReplyEvent` |
 | 根包 | 2 | `BiliTerminal`(Application)、`ErrorCatch`(全局 UncaughtExceptionHandler) | — |
 
-`source/` 子包职责：`rule`（远程规则安全层）、`resolve`（HTML 扫描 + WebView 嗅探）、`play`（HLS/本地代理/第三方播放编排）、`net`（URL 守卫与独立超时）、`animeko`、`danmaku`、`model`。
+`source/` 子包职责：`rule`（远程规则安全层）、`resolve`（HTML 扫描 + WebView 嗅探）、`play`（HLS/本地代理/第三方播放编排 + 跨源合并与自动选源）、`net`（URL 守卫与独立超时）、`animeko`、`danmaku`、`model`。
 
-## 4 activity 13 子包（递归计数，共 148 个文件）
+## 4 activity 13 子包（递归计数，共 149 个文件）
 
 | 子包 | 文件数 | 业务域 | 代表页面 |
 |---|---|---|---|
@@ -69,7 +69,7 @@
 | `base` | 6 | 基类 | §3 |
 | `dynamic` | 6 | 动态流/详情/话题/投票/发动态 | `DynamicActivity`、`DynamicInfoFragment`、`SendDynamicActivity` |
 | `message` | 5 | 消息中心/私信/通知 | `MessageActivity`、`PrivateMsgActivity` |
-| `source` | 5 | 第三方源：搜索/选片源/选集/数据源管理/导入 | `SourceSearchActivity`、`SourceMatchActivity`、`SourceDetailActivity`、`SourceListActivity`、`SourceImportActivity` |
+| `source` | 6 | 第三方源：搜索/选片源/跨源自动选源/选集/数据源管理/导入 | `SourceSearchActivity`、`SourceMatchActivity`、`SourceAutoActivity`、`SourceDetailActivity`、`SourceListActivity`、`SourceImportActivity` |
 | `reply` | 3 | 评论区/写评论/评论详情 | `ReplyFragment`、`WriteReplyActivity` |
 | `live` | 3 | 直播推荐/关注/详情 | `LiveInfoActivity`、`RecommendLiveActivity` |
 | `privacy` | 3 | 隐私锁 + 计算器伪装 | `PrivacyLockSettingsActivity`、`CalcSettingsActivity` |
@@ -86,7 +86,7 @@
 | 番剧 | `BangumiActivity` / `BangumiInfoFragment` | `BangumiApi`、`PlayerApi`（PGC v2/v1）、`BgmApi`（bgm.tv 反代） |
 | 播放 | `PlayerActivity`（在线/番剧/直播/本地/第三方统一入口） | `PlayerApi`、`PlayerData`、ijkplayer、`DanmakuFlameMaster` |
 | 短视频 | `ShortVideoFeedFragment` / `ShortVideoPlayerActivity` | `ShortVideoFeedApi`（**另一套播放器代码**） |
-| 第三方源 | `SourceSearchActivity` → `SourceMatchActivity` → `SourceDetailActivity` | `source/**`（`SourceManager`、`MediaResolver`、`WebViewSniffer`、`LocalHlsProxy`） |
+| 第三方源 | `SourceSearchActivity` → `SourceMatchActivity` → `SourceDetailActivity`；找源页「自动选源」→ `SourceAutoActivity`（跨源合并剧集/自动选源选线） | `source/**`（`SourceManager`、`MediaResolver`、`WebViewSniffer`、`LocalHlsProxy`、`SourceAutoPlayback`） |
 | 音频/后台播放 | `AudioPlayerActivity` + 顶栏音频胶囊 | `AudioPlayerService`、`AudioCacheProxy`、`PlaybackService` |
 | 下载 | `DownloadActivity` / `video/local/DownloadListActivity` / `LocalListActivity` | `DownloadService`、`DownloadSqlHelper`、`MediaMerger` |
 | 用户与社交 | `MySpaceActivity`、`user/favorite/*`、`DynamicActivity`、`PrivateMsgActivity`、`ReplyFragment` | `UserInfoApi`、`FavoriteApi`、`DynamicApi`、`PrivateMsgApi`、`ImGrpcApi` |

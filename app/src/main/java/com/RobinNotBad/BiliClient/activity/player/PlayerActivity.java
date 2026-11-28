@@ -265,6 +265,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean thirdPartyErrorHintShown = false;
     /** 本次播放对应的线路 ID：播放器报错时据此自动屏蔽线路 */
     private String thirdChannelKey = "";
+    /** 自动选线模式：播放报错时回传选集页，自动换下一条可用线路重试同一集 */
+    private boolean thirdAutoRetry = false;
+    /** 已经请求过自动换线：finish() 时把失败标记带回上一页，且避免错误码重复触发 */
+    private boolean thirdAutoRetryRequested = false;
     /** 第三方弹幕匹配参数（番剧名 + 集号）；为空表示不尝试 */
     private String thirdDanmakuTitle = "";
     private int thirdDanmakuEpisode = 0;
@@ -607,6 +611,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (thirdDanmakuTitle == null) thirdDanmakuTitle = "";
         thirdChannelKey = intent.getStringExtra("third_channel_key");
         if (thirdChannelKey == null) thirdChannelKey = "";
+        thirdAutoRetry = intent.getBooleanExtra("third_auto_retry", false);
         thirdDanmakuEpisode = intent.getIntExtra("third_danmaku_ep", 0);
 
         //片头/片尾片段（取不到就是 null，跳过能力整体不生效）。档位只读一次，
@@ -1943,6 +1948,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (isThirdPartyPlayback && !thirdChannelKey.isEmpty()) {
                 com.RobinNotBad.BiliClient.source.SourceChannelHealth.get()
                         .notePlaybackFailure(thirdChannelKey);
+                //自动选线：这条已屏蔽，直接回选集页让引擎换下一条重试同一集。
+                //必须带线路 ID 才重试，否则同一线路不进入屏蔽列表会造成死循环。
+                if (thirdAutoRetry && !thirdAutoRetryRequested && !destroyed) {
+                    thirdAutoRetryRequested = true;
+                    runOnUiThread(() -> {
+                        MsgUtil.showMsgLong("这条线路播放失败，正在自动换线…");
+                        finish();
+                    });
+                    return true;
+                }
             }
             //原来返回 false，错误会继续走到 onCompletion 被当成“播放完毕”，用户会误以为视频播完了；
             //改为标记错误态并提示，点播放按钮重新载入重试（controlVideo 里分发）
@@ -7423,8 +7438,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     public void finish() {
         if (isPlaying)
             playerPause();
+        Intent result = null;
         if (ijkPlayer != null) {
-            Intent result = new Intent();
+            result = new Intent();
             //只回传后台定时器维护的 video_now。finish() 跑在主线程，而退出瞬间播放器往往还在收尾 seek，
             //此时 ijkPlayer.getCurrentPosition() 可能长时间不返回——它会直接卡死主线程（表现为"退出播放后整个应用卡死"），
             //且卡在这里连 setResult 都执行不到，连进度都会一起丢。250ms 的精度对续播足够。
@@ -7434,8 +7450,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //否则会用进入时的旧P cid + 新P的进度覆盖掉播放器已上报的正确记录
             result.putExtra("cid", cid);
             Logu.d("进度回传", String.valueOf(progressMs));
+        }
+        //自动换线：把「这条线路播放失败」带回选集页；即使播放器还没初始化出 ijkPlayer 也要回传
+        if (thirdAutoRetryRequested) {
+            if (result == null) result = new Intent();
+            result.putExtra("third_playback_failed", true);
+            result.putExtra("third_failed_channel_key", thirdChannelKey);
+        }
+        if (result != null)
             setResult(RESULT_OK, result);
-        } else
+        else
             setResult(RESULT_CANCELED);
         super.finish();
     }

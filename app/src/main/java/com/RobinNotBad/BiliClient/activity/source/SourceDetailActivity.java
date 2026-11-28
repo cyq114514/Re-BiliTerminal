@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.activity.source;
 
+import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -61,6 +62,16 @@ public class SourceDetailActivity extends InstanceActivity {
     private SourceEpisodeAdapter adapter;
     private final List<SourceChannel> channels = new ArrayList<>();
     private int selectedChannel = 0;
+    /** true = 自动选线（默认）：不向引擎指定首选线路，按健康度依次试完所有可用线路 */
+    private boolean autoChannel = true;
+    /** 用户最后点的剧集：播放页报错自动换线时用它重试同一集 */
+    private SourceEpisode lastPlayedEpisode;
+    /** 播放页回传「这条线路失败」后置位，等 onResume 刷新线路再自动重试 */
+    private boolean pendingAutoRetry = false;
+    /** 自动换线重试的续播位置（毫秒）：播放失败回传的 progress */
+    private int autoRetryProgressMs = 0;
+    /** 页面当前是否可见：用于判断活动结果回调时是否已经回到 onResume 之后 */
+    private boolean pageResumed = false;
     private boolean resolving = false;
     /** 本次被自动屏蔽的线路数（用于状态栏提示与「恢复」入口） */
     private int blockedChannels = 0;
@@ -97,12 +108,13 @@ public class SourceDetailActivity extends InstanceActivity {
             return;
         }
         scope = SourcePreferenceStore.scopeOf(info, subject);
+        autoChannel = SourcePreferenceStore.isAutoChannel(scope);
 
         titleView.setText(subject.title);
         sourceView.setText(getString(R.string.source_detail_from, info.displayName()));
 
         adapter = new SourceEpisodeAdapter();
-        adapter.setOnItemClickListener((episode, position) -> playEpisode(episode));
+        adapter.setOnItemClickListener((episode, position) -> playEpisode(episode, 0));
         adapter.setOnItemLongClickListener((episode, position) -> showEpisodeMenu(episode));
         recycler.setLayoutManager(new CustomLinearManager(this));
         recycler.setAdapter(adapter);
@@ -126,6 +138,41 @@ public class SourceDetailActivity extends InstanceActivity {
                 updateChannelStatus();
             }
         }
+        //onActivityResult 先于 onResume 到达：这里再统一重试，保证线路列表已按新的屏蔽状态刷新
+        pageResumed = true;
+        maybeAutoRetry();
+    }
+
+    @Override
+    protected void onPause() {
+        pageResumed = false;
+        super.onPause();
+    }
+
+    /**
+     * 播放页报错后回传「这条线路失败」。这里只置位，真正重试放到 onResume：
+     * 回传先于 onResume 到达，onResume 会先按新的屏蔽状态刷新线路列表。
+     */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != ThirdPartyPlayback.REQUEST_PLAY || resultCode != RESULT_OK || data == null) return;
+        if (!data.getBooleanExtra("third_playback_failed", false)) return;
+        if (!autoChannel || lastPlayedEpisode == null) return;
+        autoRetryProgressMs = Math.max(0, data.getIntExtra("progress", 0));
+        pendingAutoRetry = true;
+        //个别系统可能先回调 onResume 再回传结果：页面已经在前台时直接补一次
+        if (!isFinishing() && !isDestroyed() && pageResumed) maybeAutoRetry();
+    }
+
+    private void maybeAutoRetry() {
+        if (!pendingAutoRetry) return;
+        pendingAutoRetry = false;
+        if (!autoChannel || lastPlayedEpisode == null || channels.isEmpty()
+                || isFinishing() || isDestroyed()) return;
+        resolving = false;
+        statusText.setText("线路播放失败，自动换线…");
+        playEpisode(lastPlayedEpisode, autoRetryProgressMs);
     }
 
     private void loadChannels() {
@@ -133,7 +180,7 @@ public class SourceDetailActivity extends InstanceActivity {
         List<SourceChannel> cached = SourceManager.get().cachedChannels(info.id, subject.key());
         if (cached != null && !cached.isEmpty()) {
             applyChannels(cached);
-            selectedChannel = rememberedChannelIndex();
+            selectInitialChannel();
             renderChannels();
             fillEpisodes();
             updateChannelStatus();
@@ -174,7 +221,7 @@ public class SourceDetailActivity extends InstanceActivity {
                 //缓存里存原始线路（含被屏蔽的），这样「恢复」不用重新抓详情页
                 SourceManager.get().putChannels(info.id, subject.key(), loaded);
                 applyChannels(loaded);
-                selectedChannel = rememberedChannelIndex();
+                selectInitialChannel();
                 renderChannels();
                 fillEpisodes();
                 updateChannelStatus();
@@ -208,6 +255,7 @@ public class SourceDetailActivity extends InstanceActivity {
         }
         String text = getString(R.string.source_detail_channel_count,
                 channels.size(), totalEpisodes());
+        if (autoChannel && !channels.isEmpty()) text += " · 自动选线";
         if (blockedChannels > 0) text += " · 已屏蔽 " + blockedChannels + " 条不可用线路";
         statusText.setText(text);
     }
@@ -228,6 +276,27 @@ public class SourceDetailActivity extends InstanceActivity {
         MsgUtil.showMsg("已恢复全部线路");
     }
 
+    /** 初始展示线路：自动模式用健康度排序后的第一条（列表要有个基准），手动模式回填上次线路 */
+    private void selectInitialChannel() {
+        if (channels.isEmpty()) {
+            selectedChannel = 0;
+            return;
+        }
+        if (autoChannel) {
+            //自动模式也要有一个列表基准：健康度排序后的第一条（跳过没有剧集的空线路）
+            selectedChannel = 0;
+            for (int i = 0; i < channels.size(); i++) {
+                if (!channels.get(i).episodes.isEmpty()) {
+                    selectedChannel = i;
+                    break;
+                }
+            }
+            return;
+        }
+        selectedChannel = rememberedChannelIndex();
+        if (selectedChannel >= channels.size()) selectedChannel = 0;
+    }
+
     private int rememberedChannelIndex() {
         String remembered = SourcePreferenceStore.getChannelId(scope);
         if (remembered == null || remembered.isEmpty()) return 0;
@@ -245,46 +314,51 @@ public class SourceDetailActivity extends InstanceActivity {
 
     private void renderChannels() {
         channelRow.removeAllViews();
+        //自动选线放第一位：默认选中，用户不挑线路时由引擎按健康度试到一条能用的
+        channelRow.addView(createChannelChip("自动", autoChannel, view -> {
+            if (autoChannel) return;
+            autoChannel = true;
+            SourcePreferenceStore.setAutoChannel(scope, true);
+            selectInitialChannel();
+            renderChannels();
+            fillEpisodes();
+            updateChannelStatus();
+        }));
         for (int i = 0; i < channels.size(); i++) {
             final int index = i;
             SourceChannel channel = channels.get(i);
-            TextView chip = new TextView(this);
-            chip.setText(channel.name);
-            chip.setTextSize(13);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dp(12), 0, dp(12), 0);
-            boolean selected = i == selectedChannel;
-            chip.setBackground(chipBackground(selected));
-            chip.setTextColor(selected ? 0xFFFFFFFF : getResources().getColor(R.color.text_gray));
-            chip.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
-            params.setMargins(0, 0, dp(6), 0);
-            chip.setLayoutParams(params);
-            chip.setOnClickListener(view -> {
-                if (selectedChannel == index) return;
-                selectedChannel = index;
+            channelRow.addView(createChannelChip(channel.name, !autoChannel && i == selectedChannel, view -> {
+                autoChannel = false;
+                SourcePreferenceStore.setAutoChannel(scope, false);
+                if (selectedChannel != index) selectedChannel = index;
                 renderChannels();
                 fillEpisodes();
-            });
-            channelRow.addView(chip);
+                updateChannelStatus();
+            }));
         }
         //被自动屏蔽过就给一个恢复入口：否则一次误判会让线路永久消失
         if (blockedChannels > 0) {
-            TextView restore = new TextView(this);
-            restore.setText("恢复 " + blockedChannels + " 条");
-            restore.setTextSize(13);
-            restore.setGravity(Gravity.CENTER);
-            restore.setPadding(dp(12), 0, dp(12), 0);
-            restore.setBackground(chipBackground(false));
-            restore.setTextColor(getResources().getColor(R.color.text_gray));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
-            params.setMargins(0, 0, dp(6), 0);
-            restore.setLayoutParams(params);
-            restore.setOnClickListener(view -> restoreChannels());
-            channelRow.addView(restore);
+            channelRow.addView(createChannelChip("恢复 " + blockedChannels + " 条", false,
+                    view -> restoreChannels()));
         }
+    }
+
+    /** 线路 chip 统一样式；自动/手动/恢复三类只在文案与回调上不同 */
+    private TextView createChannelChip(String text, boolean selected, View.OnClickListener listener) {
+        TextView chip = new TextView(this);
+        chip.setText(text);
+        chip.setTextSize(13);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(12), 0, dp(12), 0);
+        chip.setBackground(chipBackground(selected));
+        chip.setTextColor(selected ? 0xFFFFFFFF : getResources().getColor(R.color.text_gray));
+        chip.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
+        params.setMargins(0, 0, dp(6), 0);
+        chip.setLayoutParams(params);
+        chip.setOnClickListener(listener);
+        return chip;
     }
 
     private void fillEpisodes() {
@@ -301,15 +375,17 @@ public class SourceDetailActivity extends InstanceActivity {
         }
     }
 
-    private void playEpisode(SourceEpisode episode) {
+    private void playEpisode(SourceEpisode episode, int startProgressMs) {
         if (resolving) {
             MsgUtil.showMsg("正在解析，请稍候");
             return;
         }
         resolving = true;
+        lastPlayedEpisode = episode;
         statusText.setText(getString(R.string.source_detail_resolving, episode.display()));
-        ThirdPartyPlayback.start(this, info, subject, channels, selectedChannel, episode.index, scope,
-                new ThirdPartyPlayback.Callback() {
+        ThirdPartyPlayback.start(this, info, subject, channels,
+                autoChannel ? -1 : selectedChannel, episode, scope, autoChannel,
+                startProgressMs, new ThirdPartyPlayback.Callback() {
                     @Override
                     public void onStatus(String text) {
                         if (isFinishing()) return;
@@ -360,7 +436,8 @@ public class SourceDetailActivity extends InstanceActivity {
         }
         resolving = true;
         statusText.setText(getString(R.string.source_detail_resolving, episode.display()));
-        ThirdPartyPlayback.resolve(this, info, subject, channels, selectedChannel, episode.index, scope,
+        ThirdPartyPlayback.resolve(this, info, subject, channels,
+                autoChannel ? -1 : selectedChannel, episode, scope, autoChannel,
                 new ThirdPartyPlayback.ResolveCallback() {
                     @Override
                     public void onStatus(String text) {

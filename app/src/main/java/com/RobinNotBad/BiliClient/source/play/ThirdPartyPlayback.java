@@ -39,6 +39,8 @@ public final class ThirdPartyPlayback {
     /** 先只解析 1 条线路；这条 2s 还没结果，再补第 2 条（坏线路已被屏蔽，不必再等 4s） */
     private static final int PARALLEL_CHANNELS = 2;
     private static final long ESCALATE_DELAY_MS = 2_000L;
+    /** 播放页回传「这条线路播放失败」的请求码（自动选线时用于自动换下一条） */
+    public static final int REQUEST_PLAY = 0x3B11;
 
     public interface Callback {
         /** 过程文案（主线程），如「正在解析线路 2/5」 */
@@ -69,22 +71,35 @@ public final class ThirdPartyPlayback {
     private ThirdPartyPlayback() {
     }
 
+    /**
+     * 起播：自动/手动选线共用同一套调度。
+     *
+     * @param preferredChannelIndex 手动模式的首选线路下标；自动模式传 -1
+     * @param targetEpisode         用户点的那一集。跨线路 failover 时按 sort/sortRaw/name 匹配同一集，
+     *                             不能直接复用下标——不同线路的集数/顺序可能不一样
+     * @param autoSelect            true = 按健康度依次试完所有可用线路；false = 保留旧行为（最多 4 条）
+     */
     public static void start(final Activity activity, final SourceInfo info, final SourceSubject subject,
                              final List<SourceChannel> channels, final int preferredChannelIndex,
-                             final int episodeIndex, final String scope, final Callback callback) {
-        startInternal(activity, info, subject, channels, preferredChannelIndex, episodeIndex, scope, callback, null);
+                             final SourceEpisode targetEpisode, final String scope, final boolean autoSelect,
+                             final int startProgressMs, final Callback callback) {
+        startInternal(activity, info, subject, channels, preferredChannelIndex, targetEpisode, scope,
+                autoSelect, startProgressMs, callback, null);
     }
 
     /** 只解析不播放：缓存下载用（见 {@link ResolveCallback}） */
     public static void resolve(final Activity activity, final SourceInfo info, final SourceSubject subject,
                                final List<SourceChannel> channels, final int preferredChannelIndex,
-                               final int episodeIndex, final String scope, final ResolveCallback callback) {
-        startInternal(activity, info, subject, channels, preferredChannelIndex, episodeIndex, scope, null, callback);
+                               final SourceEpisode targetEpisode, final String scope, final boolean autoSelect,
+                               final ResolveCallback callback) {
+        startInternal(activity, info, subject, channels, preferredChannelIndex, targetEpisode, scope,
+                autoSelect, 0, null, callback);
     }
 
     private static void startInternal(final Activity activity, final SourceInfo info, final SourceSubject subject,
                                       final List<SourceChannel> channels, final int preferredChannelIndex,
-                                      final int episodeIndex, final String scope,
+                                      final SourceEpisode targetEpisode, final String scope, final boolean autoSelect,
+                                      final int startProgressMs,
                                       final Callback callback, final ResolveCallback resolveCallback) {
         if (activity == null || info == null || subject == null) {
             failEither(callback, resolveCallback, "参数不完整");
@@ -97,7 +112,8 @@ public final class ThirdPartyPlayback {
         //再挡一层：选集页已过滤，但线路可能在页面打开期间刚被播放器判失败。
         //坏线路每条都要等一次 8~10s 超时，跳掉它们是加载提速的主要来源。
         final SourceChannelHealth health = SourceChannelHealth.get();
-        String preferredId = preferredChannelIndex >= 0 && preferredChannelIndex < channels.size()
+        String preferredId = !autoSelect && preferredChannelIndex >= 0
+                && preferredChannelIndex < channels.size()
                 ? channels.get(preferredChannelIndex).id : "";
         final List<SourceChannel> usable = new ArrayList<>();
         for (SourceChannel channel : channels) {
@@ -106,6 +122,11 @@ public final class ThirdPartyPlayback {
         if (usable.isEmpty()) {
             failEither(callback, resolveCallback, "线路均已被屏蔽，可在选集页点「恢复」重试");
             return;
+        }
+        if (autoSelect) {
+            //自动模式不信任调用方的排序：上次成功过的排前面，其余保持原顺序稳定排序
+            usable.sort((left, right) ->
+                    Long.compare(health.lastSuccess(right.id), health.lastSuccess(left.id)));
         }
         int mappedPreferred = 0;
         for (int i = 0; i < usable.size(); i++) {
@@ -120,8 +141,9 @@ public final class ThirdPartyPlayback {
             return;
         }
         Session session = new Session(activity, info, subject, usable, source,
-                mappedPreferred, episodeIndex, scope, callback, resolveCallback);
-        emitStatus(callback, resolveCallback, "开始解析…");
+                mappedPreferred, targetEpisode, scope, autoSelect, startProgressMs,
+                callback, resolveCallback);
+        emitStatus(callback, resolveCallback, autoSelect ? "自动选线…" : "开始解析…");
         session.schedule();
         session.armEscalation();
     }
@@ -133,7 +155,12 @@ public final class ThirdPartyPlayback {
         private final List<SourceChannel> channels;
         private final ThirdPartySource source;
         private final int preferredChannelIndex;
-        private final int episodeIndex;
+        /** 用户点的那一集；跨线路匹配同一集时用它的 sort/sortRaw/name */
+        private final SourceEpisode targetEpisode;
+        /** true = 自动选线：按健康度依次试完所有可用线路 */
+        private final boolean autoSelect;
+        /** 起播进度（毫秒）：自动换线重试时从上次失败的位置继续，不从头播 */
+        private final int startProgressMs;
         private final String scope;
         private final Callback callback;
         /** 非 null 表示「只解析不播放」模式（缓存下载） */
@@ -160,20 +187,28 @@ public final class ThirdPartyPlayback {
         };
 
         Session(Activity activity, SourceInfo info, SourceSubject subject, List<SourceChannel> channels,
-                ThirdPartySource source, int preferredChannelIndex, int episodeIndex, String scope,
-                Callback callback, ResolveCallback resolveCallback) {
+                ThirdPartySource source, int preferredChannelIndex, SourceEpisode targetEpisode, String scope,
+                boolean autoSelect, int startProgressMs, Callback callback, ResolveCallback resolveCallback) {
             this.activity = activity;
             this.info = info;
             this.subject = subject;
             this.channels = channels;
             this.source = source;
             this.preferredChannelIndex = Math.max(0, preferredChannelIndex);
-            this.episodeIndex = episodeIndex;
+            this.targetEpisode = targetEpisode;
+            this.autoSelect = autoSelect;
+            this.startProgressMs = Math.max(0, startProgressMs);
             this.scope = scope;
             this.callback = callback;
             this.resolveCallback = resolveCallback;
             this.allowSniff = SourceManager.get().sniffEnabled();
-            this.attempts = Math.min(channels.size(), RuleLimits.MAX_FAILOVER_ATTEMPTS);
+            //自动模式要把所有可用线路都试一遍（用户明确要 Animeko 那样的自动选线）；
+            //手动模式保留原来的 4 条上限，避免用户选了线路还去扫全站
+            this.attempts = autoSelect
+                    ? channels.size()
+                    : Math.min(channels.size(), RuleLimits.MAX_FAILOVER_ATTEMPTS);
+            //自动模式一开始就并行 2 条，减少「第一条正在超时、第二条还没开始」的空等
+            this.maxParallel = autoSelect ? Math.min(PARALLEL_CHANNELS, attempts) : 1;
         }
 
         /** 保持最多 {@link #PARALLEL_CHANNELS} 条线路在解析，首条成功即结束 */
@@ -186,9 +221,9 @@ public final class ThirdPartyPlayback {
             while (inFlight < maxParallel && pointer < attempts) {
                 final int order = pointer++;
                 final SourceChannel channel = channels.get((preferredChannelIndex + order) % channels.size());
-                final SourceEpisode episode = episodeOf(channel, episodeIndex);
+                final SourceEpisode episode = episodeOf(channel, targetEpisode);
                 if (episode == null) {
-                    reasons.add(channel.name + "：没有这一集");
+                    reasons.add(channel.name + "：没有对应剧集");
                     continue;
                 }
                 inFlight++;
@@ -309,7 +344,8 @@ public final class ThirdPartyPlayback {
             String playUrl = LocalHlsProxy.get().rewrite(media.mediaUrl, media.headers);
             data.videoUrl = playUrl;
             data.extraHeaders = media.headersForIntent();
-            data.progress = 0;
+            //自动换线重试从上次失败的位置继续；普通起播为 0
+            data.progress = startProgressMs;
             //第三方弹幕只有「番剧名+集号」可用（没有 cid）；集号取解析出的数值集号，解析不出回退下标+1
             String danmakuTitle = subject.danmakuTitle == null || subject.danmakuTitle.isEmpty()
                     ? subject.title : subject.danmakuTitle;
@@ -330,7 +366,10 @@ public final class ThirdPartyPlayback {
                     Intent intent = PlayerApi.jumpToPlayer(data, true);
                     //播放页报错时据此把线路标记为不可用；不经过 PlayerData，Parcel 顺序不用动
                     intent.putExtra("third_channel_key", channel.id);
-                    activity.startActivity(intent);
+                    //自动模式：播放页报错后回传结果，选集页自动换下一条可用线路重试同一集
+                    if (autoSelect) intent.putExtra("third_auto_retry", true);
+                    //用 forResult 起播：自动换线需要拿到播放页「这条线路失败」的回传
+                    activity.startActivityForResult(intent, REQUEST_PLAY);
                     if (callback != null) callback.onStarted();
                 } catch (Throwable t) {
                     emitFail("打开播放器失败：" + t.getClass().getSimpleName());
@@ -363,11 +402,52 @@ public final class ThirdPartyPlayback {
         }
     }
 
-    private static SourceEpisode episodeOf(SourceChannel channel, int episodeIndex) {
+    /**
+     * 在一条线路里找「用户点的那一集」。
+     *
+     * <p>同一条线路直接用原下标；跨线路时按 {@code sort}（数值集号）匹配，再退
+     * {@code sortRaw}/{@code name}。<b>不能</b>直接复用下标：不同站点的集数、顺序、
+     * 特别篇插入位置都可能不同，复用下标会播错集。
+     *
+     * <p>单集线路（剧场版/单集站）只有一集时允许兜底；多集线路匹配不到就返回 null，
+     * 让这条线路直接失败，而不是静默播第一集。
+     */
+    static SourceEpisode matchEpisode(SourceChannel channel, SourceEpisode target) {
         if (channel == null || channel.episodes.isEmpty()) return null;
-        if (episodeIndex >= 0 && episodeIndex < channel.episodes.size())
-            return channel.episodes.get(episodeIndex);
-        return channel.episodes.get(0);
+        if (target == null) return channel.episodes.get(0);
+
+        //同一条线路：用户点的就是它，按 index 取最准确
+        if (channel.id != null && channel.id.equals(target.channelId)
+                && target.index >= 0 && target.index < channel.episodes.size())
+            return channel.episodes.get(target.index);
+
+        if (target.sort > 0) {
+            for (SourceEpisode episode : channel.episodes) {
+                if (episode.sort > 0 && Math.abs(episode.sort - target.sort) < 1e-6)
+                    return episode;
+            }
+        }
+        String raw = target.sortRaw == null ? "" : target.sortRaw.trim();
+        if (!raw.isEmpty()) {
+            for (SourceEpisode episode : channel.episodes) {
+                String candidate = episode.sortRaw == null ? "" : episode.sortRaw.trim();
+                if (raw.equalsIgnoreCase(candidate)) return episode;
+            }
+        }
+        String name = target.name == null ? "" : target.name.trim();
+        if (!name.isEmpty()) {
+            for (SourceEpisode episode : channel.episodes) {
+                String candidate = episode.name == null ? "" : episode.name.trim();
+                if (name.equals(candidate)) return episode;
+            }
+        }
+        //单集线路（剧场版、单集站）允许兜底；多集线路匹配不到就判失败，避免播错集
+        if (channel.episodes.size() == 1) return channel.episodes.get(0);
+        return null;
+    }
+
+    private static SourceEpisode episodeOf(SourceChannel channel, SourceEpisode target) {
+        return matchEpisode(channel, target);
     }
 
     private static void emitStatus(Callback callback, ResolveCallback resolve, String text) {
