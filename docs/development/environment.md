@@ -39,7 +39,7 @@ ALIAS_PASSWORD=******
 
 缺 `KEY_PATH` 时 release 会静默产出 `app-release-unsigned.apk`（`app/build.gradle:71-102` 的条件挂载）。`KEY_PATH` 含中文会因 `Properties.load()` 按 ISO-8859-1 解析而报 `keystore file not found`。
 
-4. 可选凭据（同样只走 `local.properties` 或 CI secrets）：`BGM_PROXY_AUTH`（Bangumi 反代 Basic 头）、`DANDAN_APP_ID`/`DANDAN_APP_SECRET`（弹弹play 弹幕）。缺失只降级，不影响其他功能。
+4. 可选凭据（同样只走 `local.properties` 或 CI secrets）：`BGM_RB_SECRET`（Bangumi 反代新通道 `/rbp` 的 enroll 密钥，44 字符 Base64）、`BGM_PROXY_AUTH`（旧通道 `/basic` 的 Basic 头，保留为降级）、`DANDAN_APP_ID`/`DANDAN_APP_SECRET`（弹弹play 弹幕）。缺失只降级，不影响其他功能；两个 BGM 凭据都缺时只有 `api.bgm.tv` 直连可用。
 
 ## 3. 本地构建（x86_64 / CI 正常路径）
 

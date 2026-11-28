@@ -118,14 +118,15 @@ release    仅 tag v*              原有发布链（签名/资源冒烟/Release
   - 新 tag 的 `versionCode` 必须大于当前最新 Release；同 tag 补发跳过递增检查；
   - 签名 4 个 secrets 必须齐全，正式 tag **禁止 unsigned 发布**。
 - 构建后额外硬校验：`apksigner verify` 必须通过，且 APK `versionCode` 与 `build.gradle` 一致。
-- 7 个 secrets（签名 4 键 + `BGM_PROXY_AUTH` + `DANDAN_APP_ID/SECRET`）只在 release job 注入；
+- 8 个 secrets（签名 4 键 + `BGM_RB_SECRET`（新通道 `/rbp` enroll 密钥）+ `BGM_PROXY_AUTH`（旧通道降级）+ `DANDAN_APP_ID/SECRET`）只在 release job 注入；
   debug/unit-test job 在任何凭据写入之前完成。
 - `versionCode` 优先从已构建 APK 的 `aapt2 dump badging` 读取；Release 资源冒烟（教程插图 ≥6）保留。
 - `update.json` 生成/上传逻辑未改；签名缺失不再是“降级发布”，而是直接失败。
 - **不要**在普通测试 job 里执行发布动作，也不要把 release secrets 提升到 workflow 级 `env`。
 
-> 关于 `BuildConfig` 里的静态凭据：`DANDAN_APP_ID`/`DANDAN_APP_SECRET`/`BGM_PROXY_AUTH` 会打进 APK，
-> 对 APK 用户**不是秘密**；本次没有更换生产凭据，也没有改注入方式。CI 只保证「普通 PR 不接触 secrets、日志不打印明文」。
+> 关于 `BuildConfig` 里的静态凭据：`DANDAN_APP_ID`/`DANDAN_APP_SECRET`/`BGM_PROXY_AUTH`/`BGM_RB_SECRET` 都会打进 APK，
+> 对 APK 用户**不是秘密**（`BGM_RB_SECRET` 与旧 Basic 头同级：只挡裸 curl 与随手脚本，真正的闸门是服务端 IP 限速 + 只统计有真实业务请求的 tid）。
+> 2026-11-29 起新通道 `/rbp` 用 `BGM_RB_SECRET` 做 enroll 签名，**尚无任何正式包**携带它——第一个带它的 release 才算切换生效。CI 只保证「普通 PR 不接触 secrets、日志不打印明文」。
 
 ## 6. 维护手册
 

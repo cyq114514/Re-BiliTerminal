@@ -66,6 +66,13 @@ android {
         //缺失时反代不进候选，客户端自动退回 api.bgm.tv 直连（境外可用，境内大概率连不上）。
         def bgmProxyAuth = danmakuProps.getProperty("BGM_PROXY_AUTH", "").trim()
         buildConfigField "String", "BGM_PROXY_AUTH", "\"${bgmProxyAuth}\""
+
+        //Bangumi 反代新通道（/rbp）的共享 enroll 密钥（app_secret，44 字符 Base64）：同样只从
+        //local.properties 读，不入库；CI 在 tag 发版时由仓库 secret BGM_RB_SECRET 注入。
+        //纯 ASCII（A-Za-z0-9+/=），Properties.load 按 ISO-8859-1 解析不会坏。
+        //缺失时新通道不进候选，退回旧 /basic 通道；两者都缺则只剩 api.bgm.tv 直连。
+        def bgmRbSecret = danmakuProps.getProperty("BGM_RB_SECRET", "").trim()
+        buildConfigField "String", "BGM_RB_SECRET", "\"${bgmRbSecret}\""
     }
 
     signingConfigs {

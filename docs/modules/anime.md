@@ -26,12 +26,13 @@
 ## 禁止 / 慎改（红线）
 
 1. **进度口径**：不要加"本地按集进度回写"，会与服务端打架；不要把投稿视频的 `wbi/v2 last_play_cid` 配对逻辑用于 PGC——`getEpisodeProgressMs` 对 `isPgc` 直接 `return 0`（`:703-707`）就是为了避免串集。
-2. **`BGM_PROXY_AUTH` 注入链**：`app/build.gradle:63-68` → `BuildConfig` → `BgmApi.proxyAuth:101-107`。凭据缺失时反代不可用，境内番剧库接口整体失败。
-3. **`BgmApi` 候选 base 顺序与常量**（`:184-209`）：反代在前、直连垫底、Kazumi 不进通用候选（`/v0/*` 需 AppID 签名，实测 401，只有热门榜免签 `:694-696`）。改顺序 = 弱网/境内超时放大。
-4. **`BGM_BASE_MODE` 的取值语义**（`:186-228`）：`auto/direct/proxy`，旧值 `bgmapi/kazumi` 已映射到反代；`active_base` 只认两套，历史镜像值必须判无效（`:205-209`）。新增模式值要同时改 `toBase` 与 `isKnownBase`。
-5. **PGC 的 `season_type`**：国创/电视剧等分区传错会让服务端按错误剧集类型取流（`DownloadService.java:955-958` 注释）。落库三列 `epid/season_id/season_type` 不可省。
-6. **`download.db` 的 `video_pgc` 语义**：改动即历史番剧缓存条目取流错接口（见 `download.md`）。
-7. **第三方源边界**：`BgmSubjectActivity:224-231` 向 `SourceMatchActivity` 传了 `EXTRA_BGM_ID`，但该字段目前只有声明与 `putExtra`（全仓 grep 无读取点），**不得把 bgmId 当第三方站内 ID 使用**；第三方源播放必须走 `ThirdPartyPlayback`（强制内置播放器）。
+2. **凭据注入链**：`app/build.gradle:63-75` → `BuildConfig.BGM_RB_SECRET`（新通道 `/rbp` 的 enroll 密钥）与 `BuildConfig.BGM_PROXY_AUTH`（旧通道 `/basic` 的 Basic 头）→ `BgmApi.rbSecret():146` / `BgmApi.proxyAuth()`。新通道缺密钥就不进候选 → 退旧 `/basic` → 再缺只剩 `api.bgm.tv` 直连，境内番剧库接口整体失败。
+3. **`BgmApi` 候选 base 顺序与常量**（`:68-74`、`:388-409`）：新通道 `rb` 在前 → 旧 `/basic` → 直连垫底；Kazumi 不进通用候选（`/v0/*` 需 AppID 签名，实测 401，只有热门榜免签）。改顺序 = 弱网/境内超时放大。
+4. **新通道身份链路（`/rbp`）**（`rbDevice:200-228`、`ensureToken:252`、`enroll:278-317`、`request:444-470`）：`device` 必须是 `[0-9a-f]{16,64}` 且**永久固定**（存 `rb_device`，不要放进 `BgmCache`，会被季度键淘汰逻辑顺手清掉）；`ver` 参与 HMAC 签名，必须与 body 上报同值；令牌只走 `X-RB-Token` 头（不进 URL），401 才清令牌重签一次。改动这里即服务端按新设备/新安装计数。
+5. **`BGM_BASE_MODE` 的取值语义**（`:417-431`）：`auto/direct/proxy`，旧值 `bgmapi/kazumi` 已映射到反代；`active_base` 只认新通道/旧通道/直连三套，历史镜像值必须判无效。新增模式值要同时改 `toBase` 与 `isKnownBase`。
+6. **PGC 的 `season_type`**：国创/电视剧等分区传错会让服务端按错误剧集类型取流（`DownloadService.java:955-958` 注释）。落库三列 `epid/season_id/season_type` 不可省。
+7. **`download.db` 的 `video_pgc` 语义**：改动即历史番剧缓存条目取流错接口（见 `download.md`）。
+8. **第三方源边界**：`BgmSubjectActivity:224-231` 向 `SourceMatchActivity` 传了 `EXTRA_BGM_ID`，但该字段目前只有声明与 `putExtra`（全仓 grep 无读取点），**不得把 bgmId 当第三方站内 ID 使用**；第三方源播放必须走 `ThirdPartyPlayback`（强制内置播放器）。
 
 ## 必查回归清单（按波及面排序）
 

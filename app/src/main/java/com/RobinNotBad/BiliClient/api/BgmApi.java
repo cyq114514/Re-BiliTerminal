@@ -14,6 +14,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -27,6 +28,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -43,11 +47,15 @@ import okhttp3.ResponseBody;
  * Origin / Referer 注入每个请求，且关闭了重定向跟随并只允许跳回 B 站域。拿它请求 api.bgm.tv
  * 等于把 SESSDATA 交给第三方，所以这里一切从零构建：不带 Cookie、只走 https、独立 UA。
  *
- * <p><b>接口源</b>：国内网络普遍无法直连 api.bgm.tv，主通道换成带 Basic 鉴权的反代
- * {@link #BASE_PROXY}（文档：Bangumi 反代 · 接入说明）。反代要求三个头——{@code Authorization}、
- * 以 {@code ReBiliClient/} 开头的 {@code User-Agent}、{@code X-Rebili-Device}——统一由网络拦截器
- * 加（见 {@link #client()}）。凭据编进 {@code BuildConfig.BGM_PROXY_AUTH}（local.properties /
- * CI secret 注入，不入库）：为空时反代不进候选，只走 api.bgm.tv 直连。
+ * <p><b>接口源</b>：国内网络普遍无法直连 api.bgm.tv，主通道是自建反代的<b>新通道 rb</b>
+ * （{@link #BASE_RB}，文档：{@code 接入文档new.md}）。新通道由服务端签发身份：客户端自生成
+ * 32 位 hex 的 {@code device}，用共享密钥对 {@code v1|device|platform|ver|ts} 做 HMAC-SHA256
+ * 向 {@code /rb/enroll} 换一个长期令牌，之后每个业务请求带 {@code X-RB-Token}/{@code X-RB-Ver}/
+ * {@code X-RB-Platform}（见 {@link #client()} 与 {@link #ensureToken()}）。密钥编进
+ * {@code BuildConfig.BGM_RB_SECRET}（local.properties / CI secret 注入，不入库）。
+ *
+ * <p>旧通道 {@link #BASE_PROXY}（{@code /basic} + Basic 头）保留为第二候选：新通道 enroll 失败
+ * （429 限速 / 密钥旋转 / enforce 下 401）时还能降级，服务端下线旧通道后删掉这一个常量即可。
  *
  * <p>逐个候选真实请求，第一个成功者被记住 24 小时（见 {@link #candidateBases()}）。
  *
@@ -56,15 +64,29 @@ import okhttp3.ResponseBody;
  */
 public class BgmApi {
 
-    /** 反代入口：只开放 8443（HTTPS/HTTP2），域名证书正常。文档给的 IP 兜底（证书 6 天）未接入 */
-    private static final String BASE_PROXY = "https://bangumi.moe.zsapp.asia:8443/basic";
+    /** 反代根：只开放 8443（HTTPS/HTTP2），域名证书正常。文档给的 IP 兜底（证书 6 天）未接入 */
+    private static final String PROXY_ROOT = "https://bangumi.moe.zsapp.asia:8443";
+    /** 新通道：nginx 把 {@code /rbp} 整段剥掉再转发上游，所以路径前缀在客户端侧拼、上游看到原路径 */
+    private static final String BASE_RB = PROXY_ROOT + "/rbp";
+    /** 旧通道（Basic 鉴权），保留为降级候选；服务端下线后删掉即可，无需动其他代码 */
+    private static final String BASE_PROXY = PROXY_ROOT + "/basic";
+    /** enroll 自助注册端点（无令牌，走 HMAC 签名） */
+    private static final String ENROLL_URL = PROXY_ROOT + "/rb/enroll";
     private static final String PROXY_HOST = "bangumi.moe.zsapp.asia";
     private static final int PROXY_PORT = 8443;
     private static final String BASE_DIRECT = "https://api.bgm.tv";
     /** 仅用于热门榜单（反代没有榜单接口）；通用 /v0 路径在它上面会 401 */
     private static final String BASE_KAZUMI = "https://api.kazumi.fyi";
-    /** 反代按设备去重统计的标识：一台设备一个固定值，只存摘要，内容随意 */
+    /** 旧通道按设备去重统计的标识（可伪造，仅旧通道用）：一台设备一个固定值 */
     private static final String DEVICE_ID_KEY = "bgm_device_id";
+    /** 新通道设备标识：服务端只认 {@code [0-9a-f]{16,64}}，本客户端生成 32 位 hex 后永不改变 */
+    private static final String RB_DEVICE_KEY = "rb_device";
+    /** 新通道令牌：长期有效，401 时才重新 enroll */
+    private static final String RB_TOKEN_KEY = "rb_token";
+    /** enroll 返回的 tid，仅用于日志/排障展示，不参与请求 */
+    private static final String RB_TID_KEY = "rb_tid";
+    private static final String RB_DEVICE_RE = "[0-9a-f]{16,64}";
+    private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
 
     /** 服务端把 search 的 limit 硬钳在 20（请求 100 也只回 20），分页必须按 20 走 */
     public static final int PAGE_SIZE = 20;
@@ -82,6 +104,9 @@ public class BgmApi {
     private static volatile OkHttpClient client;
     private static volatile String activeBase;
     private static volatile String deviceIdCache;
+    private static volatile String rbDeviceCache;
+    /** 进程内令牌缓存；null 表示「还没读过/已失效」，由 {@link #ensureToken()} 补 */
+    private static volatile String rbTokenCache;
 
     private BgmApi() {
     }
@@ -110,6 +135,28 @@ public class BgmApi {
     private static boolean isProxyUrl(HttpUrl url) {
         return url != null && url.isHttps() && url.port() == PROXY_PORT
                 && PROXY_HOST.equalsIgnoreCase(url.host());
+    }
+
+    /** 新通道（{@code /rbp/} 前缀）的请求：只有这一族带令牌头，{@code /rb/enroll} 不带 */
+    private static boolean isRbUrl(HttpUrl url) {
+        return isProxyUrl(url) && url.encodedPath().startsWith("/rbp/");
+    }
+
+    /** 新通道 enroll 密钥（app_secret）；空字符串 = 未配置，新通道不进候选 */
+    private static String rbSecret() {
+        String secret = BuildConfig.BGM_RB_SECRET;
+        return secret == null ? "" : secret.trim();
+    }
+
+    public static boolean isRbConfigured() {
+        return !rbSecret().isEmpty();
+    }
+
+    /** 裸版本号：服务端要求 ≤24 字符且不带 {@code ReBiliClient/} 前缀（否则版本分布混进脏值） */
+    private static String versionName() {
+        String ver = BuildConfig.VERSION_NAME;
+        if (ver == null || ver.isEmpty()) return "unknown";
+        return ver.length() > 24 ? ver.substring(0, 24) : ver;
     }
 
     /**
@@ -142,6 +189,149 @@ public class BgmApi {
         }
     }
 
+    /**
+     * 新通道设备标识：32 位小写 hex，生成后永久固定（重装 App 才换新的，服务端按「一台新装」处理）。
+     *
+     * <p>为什么不用 IMEI / AndroidID / OAID：Android 10+ 拿不到，且按接入文档口径这类硬件标识
+     * 本就不该由客户端采集。服务端只做格式校验（{@code [0-9a-f]{16,64}}），内容纯随机。
+     *
+     * <p>存主配置的理由同 {@link #deviceId()}：被 BgmCache 的淘汰逻辑顺手清掉，就会凭空多出一台设备。
+     */
+    private static String rbDevice() {
+        String cached = rbDeviceCache;
+        if (cached != null) return cached;
+        synchronized (CLIENT_LOCK) {
+            if (rbDeviceCache == null) {
+                String value = null;
+                try {
+                    value = SharedPreferencesUtil.getString(RB_DEVICE_KEY, null);
+                } catch (Throwable ignored) {
+                }
+                if (value == null || !value.matches(RB_DEVICE_RE)) {
+                    byte[] bytes = new byte[16];
+                    new SecureRandom().nextBytes(bytes);
+                    StringBuilder builder = new StringBuilder(32);
+                    for (byte b : bytes) {
+                        builder.append(HEX_DIGITS[(b >> 4) & 0xF]).append(HEX_DIGITS[b & 0xF]);
+                    }
+                    value = builder.toString();
+                    try {
+                        SharedPreferencesUtil.putString(RB_DEVICE_KEY, value);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                rbDeviceCache = value;
+            }
+            return rbDeviceCache;
+        }
+    }
+
+    /** 读本地令牌（绝不发起网络）：拦截器只能走这条，否则会在拦截器里嵌套一次 enroll */
+    private static String rbToken() {
+        String token = rbTokenCache;
+        if (token != null) return token.isEmpty() ? null : token;
+        synchronized (CLIENT_LOCK) {
+            if (rbTokenCache == null) {
+                String stored = null;
+                try {
+                    stored = SharedPreferencesUtil.getString(RB_TOKEN_KEY, null);
+                } catch (Throwable ignored) {
+                }
+                rbTokenCache = stored == null ? "" : stored.trim();
+            }
+            return rbTokenCache.isEmpty() ? null : rbTokenCache;
+        }
+    }
+
+    /**
+     * 确保新通道有令牌：首次启动或令牌失效时 enroll 一次。
+     *
+     * <p>失败直接抛 {@link IOException}：调用方（{@link #request}）把它当成「该接口源不可用」，
+     * 顺序退到旧 {@code /basic} 通道再退直连——enroll 挂掉不该让番剧库整块不可用。
+     */
+    private static void ensureToken() throws IOException {
+        if (!isRbConfigured()) throw new IOException("未配置 BGM_RB_SECRET");
+        if (rbToken() != null) return;
+        synchronized (CLIENT_LOCK) {
+            if (rbToken() != null) return;
+            enroll();
+        }
+    }
+
+    private static void invalidateToken() {
+        synchronized (CLIENT_LOCK) {
+            rbTokenCache = "";
+        }
+        try {
+            SharedPreferencesUtil.putString(RB_TOKEN_KEY, "");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 自助注册：{@code POST /rb/enroll}，签名 {@code HMAC_SHA256(secret, "v1|device|platform|ver|ts")}。
+     *
+     * <p>时序坑：{@code ver} 参与签名，必须与 body 里上报的是**同一个字符串**，所以这里只取一次变量。
+     * {@code ts} 是 Unix 秒，服务端要求与服务端时间相差 ≤900 秒，设备时间乱调会得到 {@code stale_ts}
+     * ——失败原因写进异常与日志，不静默。
+     */
+    private static void enroll() throws IOException {
+        String device = rbDevice();
+        String ver = versionName();
+        String ts = String.valueOf(System.currentTimeMillis() / 1000);
+        String sig = hmacSha256Hex(rbSecret(), "v1|" + device + "|android|" + ver + "|" + ts);
+
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("device", device);
+            payload.put("platform", "android");
+            payload.put("ver", ver);
+            payload.put("ts", ts);
+            payload.put("sig", sig);
+            //渠道统计用；本包只从仓库 Release 分发，固定 site
+            payload.put("channel", "site");
+        } catch (JSONException e) {
+            throw new IOException("enroll 请求构造失败", e);
+        }
+
+        String text = execute(ENROLL_URL, "POST", payload.toString());
+        try {
+            JSONObject root = new JSONObject(text);
+            if (!root.optBoolean("ok", false)) {
+                throw new IOException("enroll 被拒：" + root.optString("err", "unknown"));
+            }
+            String token = root.optString("token", "").trim();
+            if (token.isEmpty()) throw new IOException("enroll 未返回令牌");
+            String tid = root.optString("tid", "");
+            rbTokenCache = token;
+            try {
+                SharedPreferencesUtil.putString(RB_TOKEN_KEY, token);
+                if (!tid.isEmpty()) SharedPreferencesUtil.putString(RB_TID_KEY, tid);
+            } catch (Throwable ignored) {
+            }
+            //W 级：正式包里 V/D/I 都被开关关掉，只有 W/E 一定进 logcat，真机排障靠它确认身份链路
+            Logu.w("bgm-api", "enroll 成功 tid=" + tid + " mode=" + root.optString("mode", ""));
+        } catch (JSONException e) {
+            throw new IOException("enroll 响应解析失败", e);
+        }
+    }
+
+    /** 小写十六进制 HMAC-SHA256（服务端是 {@code hmac.compare_digest(want, sig.lower())}） */
+    private static String hmacSha256Hex(String key, String message) throws IOException {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key.getBytes("UTF-8"), "HmacSHA256"));
+            byte[] digest = mac.doFinal(message.getBytes("UTF-8"));
+            StringBuilder builder = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                builder.append(HEX_DIGITS[(b >> 4) & 0xF]).append(HEX_DIGITS[b & 0xF]);
+            }
+            return builder.toString();
+        } catch (Exception e) {
+            throw new IOException("enroll 签名计算失败", e);
+        }
+    }
+
     private static OkHttpClient client() {
         if (client != null) return client;
         synchronized (CLIENT_LOCK) {
@@ -152,16 +342,30 @@ public class BgmApi {
                         .followRedirects(true)
                         .followSslRedirects(true)
                         .retryOnConnectionFailure(true)
-                        //反代三件套必须挂网络拦截器：应用拦截器只跑第一次请求，302 之后的第二跳
-                        //收不到头（反代文档第 6 节专门警告的坑）；网络拦截器对每一跳都执行
+                        //鉴权头必须挂网络拦截器：应用拦截器只跑第一次请求，302 之后的第二跳
+                        //收不到头（旧通道文档第 6 节专门警告的坑）；网络拦截器对每一跳都执行
                         .addNetworkInterceptor(chain -> {
                             Request request = chain.request();
-                            if (!isProxyUrl(request.url())) return chain.proceed(request);
+                            HttpUrl url = request.url();
+                            if (!isProxyUrl(url)) return chain.proceed(request);
                             Request.Builder builder = request.newBuilder()
-                                    .header("User-Agent", userAgent())
-                                    .header("X-Rebili-Device", deviceId());
-                            String auth = proxyAuth();
-                            if (!auth.isEmpty()) builder.header("Authorization", auth);
+                                    .header("User-Agent", userAgent());
+                            if (isRbUrl(url)) {
+                                //新通道把身份放在请求头里（auth_request 子请求带不了 body/URI）。
+                                //只读进程内缓存，不发网络：enroll 自己也要走这个 client，否则自我递归。
+                                //令牌不会外泄：重定向到 lain.bgm.tv 时 host 不匹配，这一跳不再进入本分支
+                                String token = rbTokenCache;
+                                if (token != null && !token.isEmpty()) {
+                                    builder.header("X-RB-Token", token);
+                                }
+                                builder.header("X-RB-Ver", versionName())
+                                        .header("X-RB-Platform", "android");
+                            } else if (!url.encodedPath().startsWith("/rb/")) {
+                                //旧通道三件套；/rb/enroll 是自助注册，既不需要 Basic 也不该带设备头
+                                builder.header("X-Rebili-Device", deviceId());
+                                String auth = proxyAuth();
+                                if (!auth.isEmpty()) builder.header("Authorization", auth);
+                            }
                             return chain.proceed(builder.build());
                         })
                         .connectTimeout(6, TimeUnit.SECONDS)
@@ -197,15 +401,17 @@ public class BgmApi {
         }
         //kazumi 不进通用候选：它的 /v0/* 需要自己的 AppID 签名（实测 401），只有
         ///kazumi/v1/popular/subjects 免签可用，热门榜仍固定用它，见 getPopular()
+        //新通道优先：带身份、服务端长期方案；旧 /basic 留作第二候选，服务端下线后再删
+        if (isRbConfigured() && !bases.contains(BASE_RB)) bases.add(BASE_RB);
         if (isProxyConfigured() && !bases.contains(BASE_PROXY)) bases.add(BASE_PROXY);
         if (!bases.contains(BASE_DIRECT)) bases.add(BASE_DIRECT);
         return bases;
     }
 
     private static boolean isKnownBase(String base) {
-        //只认当前两套。历史版本把 api.bgmapi.com / api.kazumi.fyi 记进过 active_base，
-        //升级后必须判为无效，否则 24 小时内还会继续往已弃用的镜像打请求
-        return BASE_PROXY.equals(base) || BASE_DIRECT.equals(base);
+        //只认当前三套（新通道 / 旧通道 / 直连）。历史版本把 api.bgmapi.com / api.kazumi.fyi
+        //记进过 active_base，升级后必须判为无效，否则 24 小时内还会继续往已弃用的镜像打请求
+        return BASE_RB.equals(base) || BASE_PROXY.equals(base) || BASE_DIRECT.equals(base);
     }
 
     private static String toBase(String mode) {
@@ -216,8 +422,9 @@ public class BgmApi {
             case "bgmapi":
             case "kazumi":
             default:
-                //旧版本的 bgmapi/kazumi 模式值一并映射到反代；凭据缺失时反代必然 401，
-                //此时退回直连，而不是让用户看到整页错误
+                //旧版本的 bgmapi/kazumi 模式值一并映射到反代；两种反代凭据都缺时退回直连，
+                //而不是让用户看到整页错误
+                if (isRbConfigured()) return BASE_RB;
                 return isProxyConfigured() ? BASE_PROXY : BASE_DIRECT;
         }
     }
@@ -243,7 +450,24 @@ public class BgmApi {
         for (String base : bases) {
             String url = base + pathAndQuery;
             try {
-                String body = execute(url, method, jsonBody);
+                String body;
+                if (BASE_RB.equals(base)) {
+                    //新通道：先确保有令牌（首次启动 enroll 一次）。enroll 失败会抛 IOException，
+                    //由外层 catch 记成「该源不可用」并继续下一个候选，不影响整页
+                    ensureToken();
+                    try {
+                        body = execute(url, method, jsonBody);
+                    } catch (RbAuthException e) {
+                        //令牌被吊销/轮换（服务端 401）：清本地令牌、重新 enroll 后只重发一次。
+                        //仍然失败就抛给外层换源，不做无限重试
+                        Logu.w("bgm-api", "新通道 401，重新 enroll：" + e.getMessage());
+                        invalidateToken();
+                        ensureToken();
+                        body = execute(url, method, jsonBody);
+                    }
+                } else {
+                    body = execute(url, method, jsonBody);
+                }
                 if (!base.equals(activeBase)) {
                     activeBase = base;
                     BgmCache.put(ACTIVE_BASE_KEY, base);
@@ -310,11 +534,23 @@ public class BgmApi {
                 response = client().newCall(buildBgmRequest(url, method, jsonBody)).execute();
             }
             int code = response.code();
-            //反代把两种拒绝分得很清楚：先判 UA（403），再判凭证（401）。
-            //文案写进异常是为了让真机 logcat 一眼看出该改 UA 还是该换密钥
-            if (code == 401) throw new IOException("HTTP 401（反代凭证缺失或已失效）");
-            if (code == 403) throw new IOException("HTTP 403（User-Agent 未通过反代白名单）");
-            if (code != 200) throw new IOException("HTTP " + code);
+            //反代把几种拒绝分得很清楚：先判 UA（403），再判凭证（401），enroll 另有 400/403 带 err 字段。
+            //文案写进异常是为了让真机 logcat 一眼看出该改 UA、该换密钥还是该查签名/时间窗
+            if (code == 401) {
+                if (isRbUrl(HttpUrl.parse(url))) {
+                    //新通道令牌无效（吊销/轮换/enforce）：交给 request() 重新 enroll 后重发一次
+                    throw new RbAuthException("HTTP 401（新通道令牌失效：" + errorSnippet(response) + "）");
+                }
+                throw new IOException("HTTP 401（反代凭证缺失或已失效）");
+            }
+            if (code == 403) {
+                String detail = errorSnippet(response);
+                throw new IOException("HTTP 403（" + (detail.isEmpty() ? "User-Agent 未通过反代白名单" : detail) + "）");
+            }
+            if (code != 200) {
+                String detail = errorSnippet(response);
+                throw new IOException("HTTP " + code + (detail.isEmpty() ? "" : "（" + detail + "）"));
+            }
 
             ResponseBody body = response.body();
             if (body == null) throw new IOException("空响应");
@@ -327,6 +563,27 @@ public class BgmApi {
             return text;
         } finally {
             if (response != null) response.close();
+        }
+    }
+
+    /** 取错误响应体前 120 字符：enroll 的 {@code err} 字段（bad_sig / stale_ts / ip_rate）靠它进日志 */
+    private static String errorSnippet(Response response) {
+        try {
+            ResponseBody body = response.body();
+            if (body == null) return "";
+            String text = body.string();
+            if (text == null) return "";
+            text = text.trim().replace('\n', ' ');
+            return text.length() > 120 ? text.substring(0, 120) : text;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 新通道 401：令牌失效，调用方负责清令牌 + 重新 enroll 后重发一次 */
+    private static class RbAuthException extends IOException {
+        RbAuthException(String message) {
+            super(message);
         }
     }
 
@@ -816,9 +1073,11 @@ public class BgmApi {
      * 这里统一按像素宽请求（wsrv 会自动缩放到 w 指定的宽度）。
      * 用户关掉图片代理时原样返回，不破坏地址。
      *
-     * <p><b>为什么不用反代取图</b>：反代 {@code /basic/v0/…/image} 会 302 到
-     * {@code /basic/lain/…}，但该路由实测是 nginx 404（2026-11-14 用同一组请求头复测），
-     * 直接切过去会全站裂图。图片链路继续走 wsrv，与接口源解耦；等反代补上 /lain 再改这一处。
+     * <p><b>为什么不用反代取图</b>：旧通道 {@code /basic/lain/…} 实测 nginx 404（2026-11-14 复测），
+     * 切过去会全站裂图。新通道 {@code /rbp/lain/…} 已可用（2026-11-29 实测 200 + image/jpeg，
+     * {@code /rbp/v0/…/image} 302 到它），但要走它就得带 {@code X-RB-Token}——令牌绝不能发给
+     * wsrv.nl 这种第三方图片代理；改直连反代属于行为变更（丢 wsrv 的缩放/webp），留待单独决策。
+     * 图片链路继续走 wsrv，与接口源解耦。
      */
     public static String imageFor(String raw, int widthPx) {
         String url = raw == null ? "" : raw.trim();
@@ -1028,15 +1287,30 @@ public class BgmApi {
     /** 仅供调试：当前接口源与候选顺序 */
     public static Map<String, String> debugInfo() {
         Map<String, String> info = new LinkedHashMap<>();
-        //不打印凭据本身，只打印"是否已注入"，避免把密钥抄进日志/用户反馈截图
+        //不打印凭据/令牌本身，只打印"是否已注入"与 tid，避免把密钥抄进日志或用户反馈截图
+        info.put("rbConfigured", String.valueOf(isRbConfigured()));
         info.put("proxyConfigured", String.valueOf(isProxyConfigured()));
         info.put("activeBase", String.valueOf(getActiveBase()));
         StringBuilder candidates = new StringBuilder();
         for (String base : candidateBases()) {
             if (candidates.length() > 0) candidates.append(" → ");
-            candidates.append(hostOf(base));
+            candidates.append(baseLabel(base));
         }
         info.put("candidates", candidates.toString());
+        String tid = null;
+        try {
+            tid = SharedPreferencesUtil.getString(RB_TID_KEY, "");
+        } catch (Throwable ignored) {
+        }
+        if (tid != null && !tid.isEmpty()) info.put("rbTid", tid);
         return info;
+    }
+
+    /** 调试展示用短名：两个反代同 host，只打域名区分不出来 */
+    private static String baseLabel(String base) {
+        if (BASE_RB.equals(base)) return "rb";
+        if (BASE_PROXY.equals(base)) return "basic";
+        if (BASE_DIRECT.equals(base)) return "direct";
+        return hostOf(base);
     }
 }
