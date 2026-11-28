@@ -25,6 +25,8 @@ import com.RobinNotBad.BiliClient.model.DownloadSection;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.SubtitleLink;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.source.model.SourceMedia;
+import com.RobinNotBad.BiliClient.source.play.HlsDownloader;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
@@ -177,7 +179,7 @@ public class DownloadService extends Service {
                 section = section_tmp;
                 long mediaDurationMs = 0;   //歌词匹配用：本条的媒体时长（取流时拿到）
                 //第三方源直链：不取 B 站流、不带 B 站 Cookie，地址与请求头都在任务里（见 startDownloadThird）
-                final boolean thirdDirect = section.isThirdDirect();
+                final boolean thirdCache = section.isThirdCache();
 
                 // 获取视频链接（候选列表：官方 CDN 优先、PCDN 垫底，见 PlayerApi.buildMediaCandidates）
                 List<String> urls_video, urls_audio;
@@ -187,7 +189,7 @@ public class DownloadService extends Service {
 
                     // 第三方源直链（download_type=third_mp4）：地址与请求头随任务落库，
                     // 绝不能走 PlayerApi —— 那是 B 站取流接口，aid/cid 为 0 只会拿到错误
-                    if (thirdDirect) {
+                    if (thirdCache) {
                         urls_video = new ArrayList<>(1);
                         urls_video.add(section.mediaUrl);
                         urls_audio = null;
@@ -276,7 +278,7 @@ public class DownloadService extends Service {
                             toastState("下载封面");
                             result = downFile(section.url_cover, new File(path_single, "cover.png"));
                             //第三方封面来自源站/图片代理，随时可能 403：少一张封面不该让整集作废
-                            if (result != NORMAL && !thirdDirect) {
+                            if (result != NORMAL && !thirdCache) {
                                 failed = true;
                                 exitCode = result;
                                 setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
@@ -284,7 +286,7 @@ public class DownloadService extends Service {
                             }
 
                             // 仅音频模式不下载字幕和弹幕；第三方源没有 cid/弹幕地址，同样跳过
-                            if (!section.isAudioOnly() && !thirdDirect) {
+                            if (!section.isAudioOnly() && !thirdCache) {
                                 toastState("下载字幕");
                                 downSubtitles(section.aid, section.cid, path_single);
 
@@ -318,8 +320,8 @@ public class DownloadService extends Service {
                                 }
                             } else {
                                 toastState("下载视频");
-                                result = thirdDirect
-                                        ? downloadThird(section, new File(path_single, "video.mp4"))
+                                result = thirdCache
+                                        ? downloadThirdMedia(section, path_single)
                                         : downFile(urls_video, new File(path_single, "video.mp4"), true);
                                 if (result != NORMAL) {
                                     failed = true;
@@ -692,13 +694,21 @@ public class DownloadService extends Service {
         return lastResult;
     }
 
-    /** 单个候选地址的实际下载：支持 Range 续传 + 长度校验。 */
+    /**
+     * 第三方源缓存：按类型分派到直链或 HLS。
+     *
+     * @param dir 本集的落盘目录（产物固定叫 video.mp4，本地列表靠它识别）
+     */
+    private int downloadThirdMedia(DownloadSection section, File dir) throws IOException {
+        if (section.isThirdHls()) return downloadHls(section, dir);
+        return downloadThird(section, new File(dir, "video.mp4"));
+    }
+
     /**
      * 第三方源直链下载：任意域 + 源站请求头（防盗链）。
      *
      * <p>与 {@link #downFile} 的区别只有两点：不做 B 站域名白名单判断（源站是任意域），
      * 请求头用源站白名单头（Referer/UA/Origin/Cookie…）<b>替换</b>默认头。
-     * 仍然不支持 HLS —— m3u8 的下载器属下一阶段，这里只接受单文件直链。
      */
     private int downloadThird(DownloadSection section, File file) throws IOException {
         String url = section.mediaUrl == null ? "" : section.mediaUrl.trim();
@@ -708,6 +718,54 @@ public class DownloadService extends Service {
         Logu.w("download", "第三方直链 host=" + parsed.host() + " 头=" + section.mediaHeaderMap().keySet());
         //trusted=false：绝不带 B 站 Cookie（源站拿到 SESSDATA 是事故）
         return downloadFrom(new MediaSource(parsed.toString(), false), file, section.mediaHeaderMap());
+    }
+
+    /**
+     * 第三方源 HLS 下载：交给 {@link HlsDownloader}（并发拉分片 + AES-128 解密 + 顺序拼接）。
+     *
+     * <p>分片落在本集目录下的 {@code segments/}：失败时保留，下次按分片续传；
+     * 成功后删除，避免占空间。产物仍是 {@code video.mp4}（TS 拼接的容器由 ijk 按内容探测）。
+     */
+    private int downloadHls(DownloadSection section, File dir) {
+        String url = section.mediaUrl == null ? "" : section.mediaUrl.trim();
+        if (url.isEmpty()) return ERR_NETWORK;
+        HttpUrl parsed = HttpUrl.parse(url);
+        if (parsed == null) return ERR_NETWORK;
+
+        SourceMedia media = new SourceMedia();
+        media.mediaUrl = parsed.toString();
+        for (Map.Entry<String, String> entry : section.mediaHeaderMap().entrySet()) {
+            //走 addHeader 的白名单，避免把任意头带给源站
+            media.addHeader(entry.getKey(), entry.getValue());
+        }
+
+        File segments = new File(dir, "segments");
+        File target = new File(dir, "video.mp4");
+        toastState("下载分片");
+        Logu.w("download", "第三方 HLS host=" + parsed.host() + " 头=" + media.headers.keySet());
+        int result = HlsDownloader.download(media, target, segments, (done, total) -> {
+            if (total > 0) percent = Math.min(0.999f, 1f * done / total);
+        }, () -> !started);
+
+        if (result == HlsDownloader.RESULT_OK) {
+            deleteRecursively(segments);
+            return NORMAL;
+        }
+        if (result == HlsDownloader.RESULT_CANCEL) return ERR_UNKNOWN;
+        if (result == HlsDownloader.RESULT_UNSUPPORTED) {
+            MsgUtil.showMsg("该流不支持缓存（SAMPLE-AES 或字节区间分片）");
+            return ERR_FILE;
+        }
+        return result == HlsDownloader.RESULT_FILE ? ERR_FILE : ERR_NETWORK;
+    }
+
+    /** 递归删除（只为清理分片临时目录；失败忽略） */
+    private static void deleteRecursively(File file) {
+        if (file == null || !file.exists()) return;
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) deleteRecursively(child);
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
     }
 
     /**
@@ -1111,9 +1169,10 @@ public class DownloadService extends Service {
      * @param cover    封面链接（可空；下载失败不会影响该集）
      * @param mediaUrl 源站直链（仅单文件，如 mp4）
      * @param headers  {@link SourceMedia#headersForIntent()} 的扁平串（可空）
+     * @param hls      true = m3u8 分片流（由 {@link HlsDownloader} 下载拼接），false = 单文件直链
      */
     public static void startDownloadThird(String title, String child, String cover,
-                                          String mediaUrl, String headers) {
+                                          String mediaUrl, String headers, boolean hls) {
         CenterThreadPool.run(() -> {
             Cursor cursor = null;
             try {
@@ -1135,7 +1194,7 @@ public class DownloadService extends Service {
                                 title == null ? "" : title,
                                 child == null ? "" : child,
                                 GlideUtil.url(cover),
-                                "third_mp4", "", 0L, 0L, 0, url,
+                                hls ? "third_hls" : "third_mp4", "", 0L, 0L, 0, url,
                                 headers == null ? "" : headers});
 
                 File path = FileUtil.getVideoDownloadPath(title, child);

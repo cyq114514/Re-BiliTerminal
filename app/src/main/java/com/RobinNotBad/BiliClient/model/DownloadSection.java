@@ -115,9 +115,19 @@ public class DownloadSection {
         return "audio_only".equals(downloadType);
     }
 
-    /** 是否第三方源直链缓存（不取 B 站流，地址与请求头随任务落库） */
+    /** 是否第三方源直链缓存（单文件，如 mp4；不取 B 站流，地址与请求头随任务落库） */
     public boolean isThirdDirect() {
         return "third_mp4".equals(downloadType);
+    }
+
+    /** 是否第三方源 HLS 缓存（m3u8 分片，由 HlsDownloader 下载并拼接） */
+    public boolean isThirdHls() {
+        return "third_hls".equals(downloadType);
+    }
+
+    /** 第三方源缓存（直链或 HLS）：两者都不取 B 站流 */
+    public boolean isThirdCache() {
+        return isThirdDirect() || isThirdHls();
     }
 
     /** 第三方源请求头；老库/损坏数据返回空 Map，下载时回退默认头 */

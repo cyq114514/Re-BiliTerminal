@@ -338,15 +338,15 @@ public class SourceDetailActivity extends InstanceActivity {
     }
 
     /**
-     * 长按选集：目前只提供「缓存本集」。
+     * 长按选集：缓存到本地。
      *
-     * <p>第三方源离线缓存分两阶段：本版只支持**源站直接给出的单文件地址**（mp4 等）；
-     * HLS（m3u8）需要分片下载 + AES 解密 + 拼接，属下一阶段，这里明确提示而不是假装支持。
+     * <p>支持两种：单文件直链（mp4 等）与 HLS（m3u8，分片下载后拼接；AES-128 由
+     * {@code HlsDownloader} 本地解密）。SAMPLE-AES / 字节区间分片会明确报不支持。
      */
     private void showEpisodeMenu(SourceEpisode episode) {
         new AdaptiveDialog.Builder(this)
                 .setTitle(episode.display())
-                .setMessage("缓存到本地：需要先把这集解析成直链；HLS（m3u8）分片流暂不支持缓存")
+                .setMessage("缓存到本地：先解析出这集的播放地址；HLS 会分片下载后拼接，耗时较长")
                 .setPositiveButton("缓存本集", (dialog, which) -> cacheEpisode(episode))
                 .setNegativeButton("取消", null)
                 .show();
@@ -376,14 +376,10 @@ public class SourceDetailActivity extends InstanceActivity {
                             MsgUtil.showMsg("这条线路没有可用地址");
                             return;
                         }
-                        //HLS 分片流不能按单文件下载：直连只会存下几百字节的 m3u8 文本
-                        if (url.toLowerCase(Locale.ROOT).contains(".m3u8")) {
-                            statusText.setText(R.string.source_detail_started);
-                            MsgUtil.showMsg("这条线路是 HLS 分片流，缓存功能暂未支持");
-                            return;
-                        }
+                        //m3u8 走分片下载器（并发拉片 + AES-128 解密 + 顺序拼接）；直链仍走单文件
+                        boolean hls = url.toLowerCase(Locale.ROOT).contains(".m3u8");
                         DownloadService.startDownloadThird(subject.title, target.display(),
-                                subject.coverUrl, url, media.headersForIntent());
+                                subject.coverUrl, url, media.headersForIntent(), hls);
                         statusText.setText("已加入缓存队列");
                     }
 

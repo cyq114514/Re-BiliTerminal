@@ -13,7 +13,7 @@
 | 同上 | `downloadDashPair:600-631`（`MediaMerger.mergeAv:620`） | DASH 双流：视频/音频各下一份再 remux 成 `video.mp4` |
 | `helper/sql/DownloadSqlHelper.java` | `download.db` 版本 6 `:13`；建表 `:17-33`；`onUpgrade:35-77` | 列语义：`state/type/qn/download_type/audio_url/epid/season_id/season_type`，v6 加 `media_url/media_headers`（第三方直链缓存）；迁移只 ALTER 不 drop |
 | `model/DownloadSection.java` | 字段 `:21-31`；Cursor 兜底 `:32-75`；`isThirdDirect/mediaHeaderMap` | 旧库缺列时按 `getColumnIndex==-1` 兜底，读侧必须兼容 |
-| 第三方源直链缓存（v6） | 入队 `DownloadService.startDownloadThird`；落盘 `downloadThird`/`buildDownloadHeaders`；入口 `activity/source/SourceDetailActivity` 长按选集 + `ThirdPartyPlayback.resolve` | 只支持**单文件直链**（mp4 等），HLS 分片流明确提示不支持；地址与请求头随任务落库，链接几小时即过期，失败只能重新解析 |
+| 第三方源缓存（v6） | 入队 `DownloadService.startDownloadThird`；分派 `downloadThirdMedia`；直链 `downloadThird`/`buildDownloadHeaders`；HLS `source/play/HlsDownloader`；入口 `activity/source/SourceDetailActivity` 长按选集 + `ThirdPartyPlayback.resolve` | 两类：`third_mp4`（单文件直链）与 `third_hls`（m3u8 分片，3 并发 + AES-128 解密 + 顺序拼接，分片落 `集目录/segments/` 支持续传）；地址与请求头随任务落库，链接几小时即过期；`SAMPLE-AES`/`EXT-X-BYTERANGE` 明确不支持 |
 | `util/MediaMerger.java` | 结果码 `:34-42`；能力边界 `:20-28` | 只 remux 不转码；**杜比 ec-3/FLAC 写不进去** |
 | `util/FileUtil.java` | `getVideoDownloadPath:85-105`、`stringToFile:119` | DASH 之外所有落盘目录都走这里；`.nomedia` 与相册语义在此 |
 | `service/AudioCacheProxy.java` | 上限 `:51`、`cacheDir:109`、`localUrl:131`（返回代理地址 `:134`）、`prefetch:138`、`startServer:185` | 音频本地代理（`audio_cache_v2`，80MB）——听歌不卡的关键件 |
