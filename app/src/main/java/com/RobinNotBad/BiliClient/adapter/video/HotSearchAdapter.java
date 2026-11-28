@@ -48,7 +48,7 @@ public class HotSearchAdapter extends RecyclerView.Adapter<HotSearchAdapter.Hold
 
         holder.rankText.setText(String.valueOf(rank));
         //前三名强调色高亮：走主题色（此前硬编码旧版粉 FB7299，不随主题）（批次6）
-        int rankColor = rank <= 3 ? ThemeManager.getPrimary() : 0xFF999999;
+        int rankColor = rank <= 3 ? ThemeManager.getPrimary() : context.getResources().getColor(R.color.text_gray);
         holder.rankText.setTextColor(rankColor);
 
         holder.keywordText.setText(item.showName);
