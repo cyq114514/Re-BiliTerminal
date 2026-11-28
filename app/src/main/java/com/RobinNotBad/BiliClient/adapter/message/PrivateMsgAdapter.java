@@ -23,8 +23,10 @@ import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.CopyTextActivity;
 import com.RobinNotBad.BiliClient.activity.ImageViewerActivity;
+import com.RobinNotBad.BiliClient.api.ImGrpcApi;
 import com.RobinNotBad.BiliClient.api.PrivateMsgApi;
 import com.RobinNotBad.BiliClient.model.PrivateMessage;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -49,6 +51,8 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
     private long selfUid = -1;
     private final JSONArray emoteArray;
     private final Context context;
+    /** 会话对方 uid（撤回时作为 gRPC SendMsg 的接收方）；由 PrivateMsgActivity 传入 */
+    private final long talkerUid;
 
     public static class ViewHolder extends RecyclerView.ViewHolder {
         final TextView timeTv;
@@ -81,10 +85,11 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         }
     }
 
-    public PrivateMsgAdapter(List<PrivateMessage> msgList, JSONArray emoteArray, Context context) {
+    public PrivateMsgAdapter(List<PrivateMessage> msgList, JSONArray emoteArray, Context context, long talkerUid) {
         this.mPrivateMsgList = msgList;
         this.context = context;
         this.emoteArray = emoteArray;
+        this.talkerUid = talkerUid;
     }
 
     @Override
@@ -104,6 +109,9 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
             return;
 
         try {
+            //行根可见性每 bind 复位：撤回事件行会把 root 置 GONE，holder 复用后不清回
+            //VISIBLE 会让普通消息整行消失
+            holder.root.setVisibility(View.VISIBLE);
             bindTime(holder, position, msg);
             holder.nameTv.setText(msg.name);
             if (selfUid == -1) {
@@ -120,6 +128,28 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                 holder.root.setGravity(Gravity.START);
                 holder.textContentCard.setCardBackgroundColor(Color.parseColor("#78242424"));
                 holder.textContentCard.setStrokeWidth(1);
+            }
+
+            //服务端下发的撤回事件（msg_type=5）：被撤回的原消息行已就地显示「xx撤回了一条
+            //消息」，事件行信息重复，整行折叠成 0 高，避免一条撤回出现两行提示
+            //（2026-11-28 实测发现双行，与官方客户端单行口径对齐）。协议保证事件的 seqno
+            //大于原消息，事件在列表里则原消息必然也在，折叠不丢信息
+            if (msg.type == PrivateMessage.TYPE_RETRACT) {
+                holder.root.setVisibility(View.GONE);
+                return;
+            }
+
+            //被撤回的原消息：本地即时置位（自己撤回，msgStatus=1）或被列表中的撤回事件引用
+            //（对方/其他端撤回，bind 时扫描事件）。服务端仍会返回原内容，客户端负责隐藏气泡、
+            //就地渲染提示行。早退跳过末尾的长按菜单绑定：已撤回的消息不再提供复制/撤回
+            if (msg.msgStatus == 1 || isRetractedByEvent(msg)) {
+                holder.tipTv.setVisibility(View.VISIBLE);
+                holder.tipTv.setText(msg.name.isEmpty() ? "已撤回" : msg.name + "撤回了一条消息");
+                holder.nameTv.setVisibility(View.GONE);
+                holder.picMsg.setVisibility(View.GONE);
+                holder.videoCard.setVisibility(View.GONE);
+                holder.textContentCard.setVisibility(View.GONE);
+                return;
             }
 
             switch (msg.type) {
@@ -186,14 +216,6 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                         Log.e("PrivateMsgAdapter", e.toString());
                     }
                     break;
-                case PrivateMessage.TYPE_RETRACT:
-                    holder.tipTv.setVisibility(View.VISIBLE);
-                    holder.nameTv.setVisibility(View.GONE);
-                    holder.picMsg.setVisibility(View.GONE);
-                    holder.videoCard.setVisibility(View.GONE);
-                    holder.textContentCard.setVisibility(View.GONE);
-                    holder.tipTv.setText(msg.name + "撤回了一条消息");
-                    break;
                 case PrivateMessage.TYPE_VIDEO:
                     holder.videoCard.setVisibility(View.VISIBLE);
                     holder.nameTv.setVisibility(View.VISIBLE);
@@ -251,20 +273,102 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                     holder.videoCard.setVisibility(View.GONE);
             }
 
+            //长按气泡弹操作菜单：文本可复制；自己发的消息多一项「撤回」（2026-11-28 新增）。
+            //图片/视频气泡也挂长按（仅自己的消息会出菜单）；已撤回消息在上方早退，不会走到这里
             holder.textContentCard.setOnLongClickListener(view -> {
-                try {
-                    Intent intent = new Intent(context, CopyTextActivity.class);
-                    intent.putExtra("content", msg.content.getString("content"));
-                    context.startActivity(intent);
-
-                } catch (Exception err) {
-                    err.printStackTrace();
-                }
-                return false;
+                showMsgMenu(holder, msg);
+                return true;
+            });
+            holder.picMsg.setOnLongClickListener(view -> {
+                showMsgMenu(holder, msg);
+                return true;
+            });
+            holder.videoCard.setOnLongClickListener(view -> {
+                showMsgMenu(holder, msg);
+                return true;
             });
         } catch (Exception err) {
             Log.e(PrivateMessage.class.getName(), err.toString());
         }
+    }
+
+    /**
+     * 该消息是否已被列表中的撤回事件（msg_type=5，content=被撤回消息的 msg_key）撤回。
+     *
+     * <p>用于「对方/其他端撤回」场景：原消息早已入列（msgStatus 仍为 0、内容可见），
+     * 事件经 15s 轮询到达后靠本扫描在重绑时隐藏原内容。协议保证事件 seqno 大于原消息，
+     * 事件在列表里则原消息必然也已入列，不会漏判。O(n) 扫描在 bind 期开销可忽略
+     * （会话消息量 ≤ 拉取窗口 50 + 增量）。
+     */
+    private boolean isRetractedByEvent(PrivateMessage msg) {
+        if (msg.msgId == 0) return false;
+        for (PrivateMessage m : mPrivateMsgList) {
+            if (m != null && m.type == PrivateMessage.TYPE_RETRACT && m.retractTargetKey == msg.msgId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 长按消息的操作菜单（AdaptiveDialog 动作列表，圆屏适配由其内部处理）。
+     *
+     * <p>文本消息人人可复制（他人文本此前是长按直接进复制页，现统一收进菜单）；
+     * 自己发的消息多一项「撤回」，已撤回的不重复提供。图片/视频消息只有自己的
+     * 才出菜单（撤回），别人的没有任何可操作项、静默不弹。
+     */
+    private void showMsgMenu(ViewHolder holder, PrivateMessage msg) {
+        int position = holder.getAdapterPosition();
+        if (position == RecyclerView.NO_POSITION) return;
+        if (selfUid == -1) selfUid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, -1);
+        List<String> actions = new ArrayList<>(2);
+        if (msg.type == PrivateMessage.TYPE_TEXT) actions.add("复制");
+        if (msg.uid == selfUid && msg.msgStatus != 1) actions.add("撤回");
+        if (actions.isEmpty()) return;
+        //回调参数是 Builder 里那个 Dialog 本体，先 dismiss 再执行动作
+        new AdaptiveDialog.Builder(context)
+                .setTitle("消息操作")
+                .setItems(actions.toArray(new String[0]), (dialog, which) -> {
+                    dialog.dismiss();
+                    if ("复制".equals(actions.get(which))) {
+                        try {
+                            Intent intent = new Intent(context, CopyTextActivity.class);
+                            intent.putExtra("content", msg.content.getString("content"));
+                            context.startActivity(intent);
+                        } catch (Exception err) {
+                            Log.e("PrivateMsgAdapter", err.toString());
+                        }
+                    } else if ("撤回".equals(actions.get(which))) {
+                        retractMsg(msg, position);
+                    }
+                })
+                .show();
+    }
+
+    /**
+     * 撤回自己发的一条消息：gRPC SendMsg msg_type=5、content=目标 msgKey（参照 PiliPlus）。
+     * 成功后本地把 msgStatus 置 1 并重绑该行（立即反馈），15s 定时刷新再以服务端状态兜底。
+     */
+    private void retractMsg(PrivateMessage msg, int position) {
+        if (talkerUid <= 0 || msg.msgId <= 0) {
+            MsgUtil.showMsg("撤回失败：消息信息不完整");
+            return;
+        }
+        CenterThreadPool.run(() -> {
+            ImGrpcApi.Result result = ImGrpcApi.retractMsg(
+                    SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0),
+                    talkerUid, msg.msgId);
+            if (!(context instanceof Activity)) return;
+            ((Activity) context).runOnUiThread(() -> {
+                if (result.success) {
+                    msg.msgStatus = 1;
+                    notifyItemChanged(position);
+                    MsgUtil.showMsg("已撤回");
+                } else {
+                    MsgUtil.showMsg("撤回失败：" + result.message);
+                }
+            });
+        });
     }
 
     public void addItem(ArrayList<PrivateMessage> list) {

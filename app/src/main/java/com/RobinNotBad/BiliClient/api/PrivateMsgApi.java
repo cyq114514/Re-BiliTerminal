@@ -84,6 +84,22 @@ public class PrivateMsgApi {
                 }
                 msgObject.timestamp = msgJson.getLong("timestamp");
                 msgObject.msg_source = msgJson.getInt("msg_source");
+                //msg_status：1=发送者已撤回。服务端仍会返回原内容，客户端负责隐藏
+                msgObject.msgStatus = msgJson.optInt("msg_status", 0);
+                if (msgObject.type == PrivateMessage.TYPE_RETRACT) {
+                    //撤回事件的 content 是被撤回消息的 msg_key：本客户端与第三方发的都是
+                    //纯数字串；防御性兼容 {"msg_key":...} 的 JSON 形态
+                    String retractContent = msgJson.optString("content");
+                    if (retractContent.startsWith("{")) {
+                        try {
+                            msgObject.retractTargetKey = new JSONObject(retractContent).optLong("msg_key", 0);
+                        } catch (Exception ignore) {}
+                    } else {
+                        try {
+                            msgObject.retractTargetKey = Long.parseLong(retractContent.trim());
+                        } catch (NumberFormatException ignore) {}
+                    }
+                }
                 msgObject.msgId = msgJson.getLong("msg_key");
                 msgObject.msgSeqno = msgJson.getLong("msg_seqno");
                 list.add(msgObject);

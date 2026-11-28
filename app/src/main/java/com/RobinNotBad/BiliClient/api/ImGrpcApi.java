@@ -59,9 +59,28 @@ public final class ImGrpcApi {
      * @param content 卡片 JSON：id/title/headline/source=5/thumb/author/author_id/bvid
      */
     public static Result sendShareCard(long senderUid, long receiverUid, JSONObject content) {
+        return send(senderUid, receiverUid, 7, content.toString());
+    }
+
+    /**
+     * 撤回一条自己发出的私信。
+     *
+     * <p>协议（参照 PiliPlus whisper_detail 的实现）：撤回没有独立接口，就是通过 gRPC
+     * SendMsg 发一条 msg_type=5（EN_MSG_TYPE_DRAW_BACK）的消息，content 为被撤回消息的
+     * msg_key 十进制字符串。成功后服务端把原消息标记 msg_status=1，双方各收到一条
+     * msg_type=5 的撤回提示。仅对自己发出的消息有效，超时间窗/非本人消息会返回错误码。
+     *
+     * @param msgKey 被撤回消息的 msg_key（即 {@code PrivateMessage.msgId}）
+     */
+    public static Result retractMsg(long senderUid, long receiverUid, long msgKey) {
+        return send(senderUid, receiverUid, 5, String.valueOf(msgKey));
+    }
+
+    /** SendMsg 公共流程：msg_type 与 content 由调用方定（7=分享卡片，5=撤回）。 */
+    private static Result send(long senderUid, long receiverUid, int msgType, String content) {
         Result result = new Result();
         try {
-            byte[] msg = buildMsg(senderUid, receiverUid, 7, content.toString());
+            byte[] msg = buildMsg(senderUid, receiverUid, msgType, content);
             Proto req = new Proto();
             req.message(1, msg);
             req.string(5, UUID.randomUUID().toString());
@@ -225,6 +244,11 @@ public final class ImGrpcApi {
                 return "发送太快，请稍后再试";
             case 21035:
                 return "该类消息暂不支持";
+            //撤回专属错误码（2026-11-28 真机实测：对超窗消息撤回返回 21041）
+            case 21041:
+                return "消息已超期，不能撤回了哦";
+            case 21042:
+                return "消息已经撤回";
             case 21047:
                 return "对方未关注/回复前只能发 1 条消息";
             case 25003:

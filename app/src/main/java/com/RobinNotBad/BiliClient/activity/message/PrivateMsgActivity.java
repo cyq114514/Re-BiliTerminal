@@ -207,7 +207,8 @@ public class PrivateMsgActivity extends BaseActivity {
                 list = PrivateMsgApi.getPrivateMsgList(allMsg);
                 Collections.reverse(list);
                 emoteArray = PrivateMsgApi.getEmoteJsonArray(allMsg);
-                adapter = new PrivateMsgAdapter(list, emoteArray, this);
+                //talkerUid 传给适配器：长按撤回时作为 gRPC SendMsg 的接收方
+                adapter = new PrivateMsgAdapter(list, emoteArray, this, uid);
                 
                 runOnUiThread(() -> {
                     CustomLinearManager manager = new CustomLinearManager(this);
@@ -463,6 +464,21 @@ public class PrivateMsgActivity extends BaseActivity {
                         if (added > 0) {
                             adapter.notifyItemRangeChanged(oldListSize - 1, list.size());
                             msgView.smoothScrollToPosition(list.size() - 1);
+                        }
+                        //撤回事件（msg_type=5）入列后，把它引用的原消息行重绑成「已撤回」提示行
+                        //（对方/其他端撤回时原消息早已入列且内容可见，靠事件触发隐藏）。
+                        //事件行本身在适配器里折叠成 0 高，这里的通知只影响原消息行
+                        for (PrivateMessage newMsg : newList) {
+                            if (newMsg == null || newMsg.type != PrivateMessage.TYPE_RETRACT
+                                    || newMsg.retractTargetKey == 0) continue;
+                            for (int i = 0; i < list.size(); i++) {
+                                PrivateMessage origin = list.get(i);
+                                if (origin != null && origin.type != PrivateMessage.TYPE_RETRACT
+                                        && origin.msgId == newMsg.retractTargetKey) {
+                                    adapter.notifyItemChanged(i);
+                                    break;
+                                }
+                            }
                         }
                     });
                 }
