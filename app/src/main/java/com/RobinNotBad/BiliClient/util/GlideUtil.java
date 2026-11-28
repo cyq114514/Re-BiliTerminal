@@ -20,9 +20,9 @@ public class GlideUtil {
     public static final int QUALITY_LOW = 25;
     public static final int MAX_W_HIGH = 1024;
     public static final int MAX_W_LOW = 512;
-    //新版美学封面：16:10 裁切 + 6dp 圆角
+    //新版美学封面：16:10 裁切 + 10dp 圆角
     public static final float COVER_RATIO = 1.6f;
-    public static final int COVER_ROUND_DP = 6;
+    public static final int COVER_ROUND_DP = 10;   // = card_round_new：封面与卡片同一档圆角（2026-11-28 审计 P1-6）
 
     public static String url(String url) {
         //接口字段缺失（Reply.sender.avatar、VideoCard.cover 等为 null）是常态而非异常，
@@ -150,7 +150,7 @@ public class GlideUtil {
         return options;
     }
 
-    //列表封面统一入口：新版美学下 16:10 CenterCrop + 6dp 圆角（Re-WearBili 语言）；
+    //列表封面统一入口：新版美学下 16:10 CenterCrop + 10dp 圆角（Re-WearBili 语言）；
     //关闭新版时恢复旧版 fitCenter 自适应 + 5dp 圆角
     public static void requestCover(ImageView view, String url, int placeholder) {
         if (skipIfHostDead(view)) return;

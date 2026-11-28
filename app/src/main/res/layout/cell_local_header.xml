@@ -41,6 +41,6 @@
         android:gravity="center"
         android:text="还没有视频缓存~"
         android:textColor="@color/text_gray"
-        android:textSize="12sp"
+        android:textSize="13sp"
         android:visibility="gone" />
 </LinearLayout>

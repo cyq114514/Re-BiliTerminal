@@ -113,17 +113,8 @@
 
     <TextView
         android:id="@+id/emptyTip"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        style="@style/Widget.BiliClient.EmptyTip"
         android:layout_centerVertical="true"
-        android:drawablePadding="8dp"
-        android:gravity="center"
         android:text="@string/source_list_empty"
-        android:textAlignment="center"
-        android:textColor="@color/text_gray"
-        android:textSize="13sp"
-        android:visibility="gone"
-        app:drawableTint="@color/text_dim"
-        app:drawableTintMode="src_in"
-        app:drawableTopCompat="@drawable/icon_empty" />
+        android:visibility="gone" />
 </RelativeLayout>

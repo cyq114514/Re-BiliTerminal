@@ -37,7 +37,7 @@
 
     </RelativeLayout>
 
-    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+    <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
         android:id="@+id/swipeRefreshLayout"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -330,6 +330,6 @@
 
         </com.RobinNotBad.BiliClient.ui.widget.RotaryNestedScrollView>
 
-    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+    </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
 
 </RelativeLayout>

@@ -89,10 +89,13 @@
                 android:paddingEnd="6dp"
                 android:paddingBottom="3dp">
 
+        <!-- 外层 searchbar 已提供 10dp 胶囊底；这里必须关掉 EditText 自带下划线，
+             否则会出现「胶囊 + 下划线」双底（2026-11-28 手机 AVD 截图） -->
         <EditText
             android:id="@+id/keywordInput"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:background="@null"
             android:drawableEnd="@drawable/icon_search"
             android:ems="10"
             android:hint="@string/hint_search"

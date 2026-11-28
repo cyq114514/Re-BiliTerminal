@@ -67,13 +67,9 @@
 
         <TextView
             android:id="@+id/emptyTip"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            style="@style/Widget.BiliClient.EmptyTip"
             android:layout_marginBottom="40dp"
-            android:gravity="center"
             android:text="没有找到相关设置"
-            android:textColor="@color/text_gray"
-            android:textSize="13sp"
             android:visibility="gone" />
 
     </LinearLayout>

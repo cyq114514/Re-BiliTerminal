@@ -110,18 +110,9 @@
     <!-- 空结果提示跟着头部走：留在页面里居中会和头部（约 140dp）在手表小屏上重叠 -->
     <TextView
         android:id="@+id/emptyTip"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        style="@style/Widget.BiliClient.EmptyTip"
         android:layout_marginTop="20dp"
-        android:drawablePadding="8dp"
-        android:gravity="center"
         android:paddingHorizontal="10dp"
         android:text="@string/source_match_empty"
-        android:textAlignment="center"
-        android:textColor="@color/text_gray"
-        android:textSize="13sp"
-        android:visibility="gone"
-        app:drawableTint="@color/text_dim"
-        app:drawableTintMode="src_in"
-        app:drawableTopCompat="@drawable/icon_empty" />
+        android:visibility="gone" />
 </LinearLayout>

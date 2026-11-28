@@ -78,7 +78,7 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
                 String coverUrl = GlideUtil.url(videoCard.cover);
                 if (!coverUrl.equals(lastCoverUrl)) {
                     lastCoverUrl = coverUrl;
-                    //新版美学：16:10 CenterCrop + 6dp 圆角；旧版 fitCenter（requestCover 内按开关切换）
+                    //新版美学：16:10 CenterCrop + 10dp 圆角；旧版 fitCenter（requestCover 内按开关切换）
                     GlideUtil.requestCover(cover, videoCard.cover, R.mipmap.placeholder);
                 }
             }

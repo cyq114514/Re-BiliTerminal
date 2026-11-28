@@ -38,11 +38,15 @@
             android:layout_toStartOf="@id/timeText"
             android:layout_toLeftOf="@id/timeText"
             android:background="@drawable/sel_refresh_chip"
+            android:drawablePadding="4dp"
             android:gravity="center"
             android:paddingHorizontal="10dp"
             android:text="批量"
             android:textColor="@color/text_gray"
-            android:textSize="11sp"
+            android:textSize="12sp"
+            app:drawableStartCompat="@drawable/icon_check"
+            app:drawableTint="@color/text_gray"
+            app:drawableTintMode="src_in"
             android:visibility="gone" />
 
         <com.RobinNotBad.BiliClient.ui.widget.TextClock
@@ -184,7 +188,7 @@
 
         </LinearLayout>
 
-        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
             android:id="@+id/swipeRefreshLayout"
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -195,7 +199,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
-        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+        </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
 
     </LinearLayout>
 
@@ -204,18 +208,9 @@
          文字却留在中间，看起来就是"图标和文字错位"。让视图自身按内容定高并整体居中即可 -->
     <TextView
         android:id="@+id/emptyTip"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        style="@style/Widget.BiliClient.EmptyTip"
         android:layout_centerVertical="true"
-        android:gravity="center"
         android:text="啥都木有~"
-        android:textAlignment="center"
-        android:textColor="@color/text_gray"
-        android:textSize="13sp"
-        app:drawableTopCompat="@drawable/icon_empty"
-        app:drawableTint="@color/text_dim"
-        app:drawableTintMode="src_in"
-        android:drawablePadding="8dp"
         android:visibility="gone" />
 
 </RelativeLayout>

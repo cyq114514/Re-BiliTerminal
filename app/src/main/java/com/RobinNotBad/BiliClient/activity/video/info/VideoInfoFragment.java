@@ -297,7 +297,7 @@ public class VideoInfoFragment extends BaseFragment {
             return;
         }
 
-        //显示封面（新版美学：16:10 CenterCrop + 6dp 圆角；旧版 fitCenter，requestCover 内按开关切换）
+        //显示封面（新版美学：16:10 CenterCrop + 10dp 圆角；旧版 fitCenter，requestCover 内按开关切换）
         GlideUtil.requestCover(cover, videoInfo.cover, R.mipmap.placeholder);
 
         if (SharedPreferencesUtil.getBoolean("tags_enable", true)) {

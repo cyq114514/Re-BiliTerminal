@@ -151,37 +151,35 @@
             android:layout_height="match_parent"
             app:layout_behavior="@string/appbar_scrolling_view_behavior">
 
-            <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
                 android:id="@+id/refresh0" android:layout_width="match_parent" android:layout_height="match_parent">
                 <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView android:id="@+id/recycler0"
                     android:layout_width="match_parent" android:layout_height="match_parent" />
-            </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
 
-            <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
                 android:id="@+id/refresh1" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
                 <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView android:id="@+id/recycler1"
                     android:layout_width="match_parent" android:layout_height="match_parent" />
-            </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
 
-            <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
                 android:id="@+id/refresh2" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
                 <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView android:id="@+id/recycler2"
                     android:layout_width="match_parent" android:layout_height="match_parent" />
-            </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
 
-            <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
                 android:id="@+id/refresh3" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone">
                 <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView android:id="@+id/recycler3"
                     android:layout_width="match_parent" android:layout_height="match_parent" />
-            </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
 
             <!-- 空态/失败态：4 个 tab 共用一块，列表为空或加载失败时上屏（X-11） -->
             <TextView
                 android:id="@+id/emptyTip"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                style="@style/Widget.BiliClient.EmptyTip"
                 android:layout_gravity="center"
-                android:gravity="center"
                 android:text="啥都木有~"
                 android:visibility="gone" />
 
