@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 番剧搜索结果列表的尾部条目：「番剧库补漏」开关。
+     放在最后一个番剧卡片正下面（列表为空时是唯一一条），点击切换是否查询 Bangumi。
+     外观交给 ReChip（选中=主题强调色实底、未选=玻璃底），XML 不写 background/textColor。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingTop="4dp"
+    android:paddingBottom="14dp">
+
+    <com.RobinNotBad.BiliClient.ui.widget.ReChip
+        android:id="@+id/bgm_switch_chip"
+        android:layout_width="wrap_content"
+        android:layout_height="30dp"
+        android:layout_gravity="center_horizontal"
+        android:paddingHorizontal="14dp"
+        android:textSize="13sp"
+        android:text="@string/search_bgm_switch_off" />
+</FrameLayout>

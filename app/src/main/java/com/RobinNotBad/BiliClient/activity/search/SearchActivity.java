@@ -131,8 +131,6 @@ public class SearchActivity extends InstanceActivity {
     private String appliedCategoryOrder = "";
     //结果排序入口：仅当前分类支持排序（视频/专栏）时显示，文案带当前档位
     private ImageButton sortButton;
-    //番剧库补漏开关：仅番剧分类显示（与 sortButton 同位互斥），点击切换是否查询 Bangumi
-    private ImageButton bgmSourceButton;
 
     String[] specialList = {"心理疾病", "自杀", "自尽", "自残", "抑郁", "双相", "安眠药"};
 
@@ -178,8 +176,6 @@ public class SearchActivity extends InstanceActivity {
             searchHeader = findViewById(R.id.search_header);
             sortButton = findViewById(R.id.sortButton);
             sortButton.setOnClickListener(view -> showSortDialog());
-            bgmSourceButton = findViewById(R.id.bgmSourceButton);
-            bgmSourceButton.setOnClickListener(view -> toggleBgmSource());
             historyRecyclerview = findViewById(R.id.history_recyclerview);
             suggestionsRecyclerview = findViewById(R.id.suggestions_recyclerview);
             clearHistory = findViewById(R.id.clear_history);
@@ -225,7 +221,7 @@ public class SearchActivity extends InstanceActivity {
             vpfAdapter = new ViewPagerFragmentAdapter(getSupportFragmentManager(), fragmentList);
             viewPager.setAdapter(vpfAdapter);
             //fragment 实例化完成后才能读到排序能力，post 一次把按钮状态刷出来
-            viewPager.post(this::updateSearchBarAction);
+            viewPager.post(this::updateSortButton);
             buildSearchTabs(tabKeys);
 
             viewPager.addOnPageChangeListener(new ViewPager.OnPageChangeListener() {
@@ -253,7 +249,7 @@ public class SearchActivity extends InstanceActivity {
                     if (fragment != null) {
                         fragment.refresh();
                     }
-                    updateSearchBarAction();
+                    updateSortButton();
                     selectTab(position);
                 }
 
@@ -509,7 +505,7 @@ public class SearchActivity extends InstanceActivity {
         vpfAdapter = new ViewPagerFragmentAdapter(getSupportFragmentManager(), fragmentList);
         viewPager.setAdapter(vpfAdapter);
         viewPager.setOffscreenPageLimit(4);
-        viewPager.post(this::updateSearchBarAction);
+        viewPager.post(this::updateSortButton);
         buildSearchTabs(tabKeys);
 
         String keyword = keywordInput.getText().toString();
@@ -535,27 +531,18 @@ public class SearchActivity extends InstanceActivity {
     }
 
     /**
-     * 刷新搜索框左侧的动作按钮：排序（视频/专栏）与番剧库补漏开关（番剧）互斥显示。
+     * 按当前 tab 的排序能力刷新左侧排序按钮。
      *
-     * <p>只按"分类能力"决定显隐，不再要求"已经搜出结果"——那个耦合正是 1.2.7 修过的
-     * "按钮不出现、要左右滑一次分类才冒出来"。关键词为空时点排序只提示、不发请求。
+     * <p>只按"分类是否支持排序"决定显隐（视频/专栏显示，番剧/用户/直播隐藏），
+     * 不再要求"已经搜出结果"——那个耦合正是 1.2.7 修过的"按钮不出现、要左右滑一次分类才冒出来"。
+     * 关键词为空时点按钮只提示、不发请求，所以常显是安全的。
      *
-     * <p>图标着色：排序在默认档位（综合排序）用正文色、改过档位用主题强调色；
-     * 番剧库开关开启用主题强调色、关闭用正文色——两者都是"强调色 = 用户改过默认状态"。
+     * <p>图标着色：默认档位（综合排序）用正文色；用户改过档位后改用主题强调色，
+     * 一眼能看出"当前不是默认排序"。
      */
-    private void updateSearchBarAction() {
-        if (sortButton == null || bgmSourceButton == null || vpfAdapter == null || viewPager == null) return;
+    private void updateSortButton() {
+        if (sortButton == null || vpfAdapter == null || viewPager == null) return;
         SearchFragment fragment = (SearchFragment) vpfAdapter.getFragment(viewPager.getCurrentItem());
-
-        //番剧分类：右侧动作位让给「番剧库补漏」开关（番剧不支持排序，两者不会同时需要）
-        boolean bangumiTab = fragment instanceof SearchBangumiFragment;
-        bgmSourceButton.setVisibility(bangumiTab ? View.VISIBLE : View.GONE);
-        if (bangumiTab) {
-            boolean on = SearchBangumiFragment.isBgmMergeEnabled();
-            int bgmColor = on ? ThemeManager.getPrimary() : ContextCompat.getColor(this, R.color.textwhite);
-            ImageViewCompat.setImageTintList(bgmSourceButton, ColorStateList.valueOf(bgmColor));
-        }
-
         String[][] options = fragment != null ? fragment.sortOptions() : new String[0][];
         if (options.length == 0) {
             sortButton.setVisibility(View.GONE);
@@ -565,25 +552,6 @@ public class SearchActivity extends InstanceActivity {
         int color = customOrder ? ThemeManager.getPrimary() : ContextCompat.getColor(this, R.color.textwhite);
         ImageViewCompat.setImageTintList(sortButton, ColorStateList.valueOf(color));
         sortButton.setVisibility(View.VISIBLE);
-    }
-
-    /**
-     * 切换「番剧库补漏」：持久化到 {@link SharedPreferencesUtil#SEARCH_BGM_SOURCE}，
-     * 并让当前番剧页立刻生效——开启且已有结果时立即补一次（不重跑 B 站请求），
-     * 关闭时把已补的 third_bgm 条目从列表移除。
-     *
-     * <p>默认开启（与历史行为一致），只有用户显式关掉才完全不请求 Bangumi。
-     */
-    private void toggleBgmSource() {
-        boolean enable = !SearchBangumiFragment.isBgmMergeEnabled();
-        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.SEARCH_BGM_SOURCE, enable);
-        if (vpfAdapter != null && viewPager != null) {
-            SearchFragment fragment = (SearchFragment) vpfAdapter.getFragment(viewPager.getCurrentItem());
-            if (fragment instanceof SearchBangumiFragment)
-                ((SearchBangumiFragment) fragment).setBgmMergeEnabled(enable);
-        }
-        updateSearchBarAction();
-        MsgUtil.showMsg(enable ? "已开启番剧库补漏（第三方源）" : "已关闭番剧库补漏");
     }
 
     /**
@@ -634,7 +602,7 @@ public class SearchActivity extends InstanceActivity {
             row.setOnClickListener(v -> {
                 if (holder[0] != null) holder[0].dismiss();
                 fragment.selectSort(option[1]);
-                updateSearchBarAction();
+                updateSortButton();
             });
             container.addView(row);
         }
@@ -950,7 +918,7 @@ public class SearchActivity extends InstanceActivity {
                     }
                     //关键词已下发到各 fragment，排序入口这时才具备显示条件；post 一次否则按钮
                     //要等用户左右滑一次 tab（触发 onPageSelected）才冒出来
-                    viewPager.post(this::updateSearchBarAction);
+                    viewPager.post(this::updateSortButton);
                 } catch (Exception e) {
                     report(e);
                 }

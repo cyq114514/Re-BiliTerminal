@@ -3,16 +3,22 @@ package com.RobinNotBad.BiliClient.activity.search;
 import android.annotation.SuppressLint;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
 
+import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardAdapter;
+import com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder;
 import com.RobinNotBad.BiliClient.api.BgmApi;
 import com.RobinNotBad.BiliClient.api.SearchApi;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.model.bgm.BgmSubject;
 import com.RobinNotBad.BiliClient.source.SourceManager;
+import com.RobinNotBad.BiliClient.ui.widget.ReChip;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -37,10 +43,11 @@ import java.util.Set;
  * <p>为什么是 Bangumi 而不是直接拿站点结果混排：站点搜索没有封面，标题也不可信，
  * 混进来只会让列表变脏（上一版就是这个毛病）。Bangumi 只做元数据，站点只做资源。
  *
- * <p><b>2026-11-28 增补</b>：补漏改为<b>用户可关</b>——开关在搜索框左侧（仅番剧分类显示，
- * 与排序按钮同位互斥），持久化在 {@code search_bgm_source}，默认开启（等于历史行为）。
+ * <p><b>2026-11-28 增补</b>：补漏改为<b>用户可关</b>——开关是列表末尾的一行胶囊
+ * （{@code item_bgm_switch.xml}，永远排在最后一个番剧卡片正下面，列表为空时是唯一一条），
+ * 持久化在 {@code search_bgm_source}，默认开启（等于历史行为）。
  * 关闭后完全不请求 BgmApi，并把已补的 third_bgm 条目移出列表；
- * 同时把补漏失败从 D 级静默日志改为 W 级 + 界面提示（用户手动开启时才提示，自动补漏仍静默）。
+ * 同时把补漏失败从 D 级静默日志改为 W 级 + 界面提示（用户手动点击时才提示，自动补漏仍静默）。
  */
 public class SearchBangumiFragment extends SearchFragment {
 
@@ -49,6 +56,8 @@ public class SearchBangumiFragment extends SearchFragment {
 
     private ArrayList<VideoCard> bangumiCardList = new ArrayList<>();
     private VideoCardAdapter bangumiCardAdapter;
+    /** 列表适配器：把 bangumiCardAdapter 包一层，末尾固定追加「番剧库补漏」开关行 */
+    private BangumiListAdapter listAdapter;
     /** 已为哪一代列表补过 Bangumi 结果：同一次搜索只补一次。
      *  volatile：主线程占位、后台线程在「无启用源/接口失败/没搜到」时回滚为 -1 允许重试 */
     private volatile int mergedGeneration = -1;
@@ -68,7 +77,8 @@ public class SearchBangumiFragment extends SearchFragment {
 
         bangumiCardList = new ArrayList<>();
         bangumiCardAdapter = new VideoCardAdapter(requireContext(), bangumiCardList);
-        setAdapter(bangumiCardAdapter);
+        listAdapter = new BangumiListAdapter(bangumiCardAdapter);
+        setAdapter(listAdapter);
 
         setOnRefreshListener(this::refreshInternal);
         setOnLoadMoreListener(this::continueLoading);
@@ -165,6 +175,109 @@ public class SearchBangumiFragment extends SearchFragment {
     }
 
     /**
+     * 列表适配器包装：末尾固定一行「番剧库补漏」开关。
+     *
+     * <p>RecyclerView 1.1.0 没有 {@code ConcatAdapter}，又不想为此升依赖（会牵动整个 Material 链），
+     * 这里手写透传：内层类型统一 +1 避开 footer 的 0；内层 notify 全部经
+     * {@link RecyclerView.AdapterDataObserver} 转发，所以调用方仍然只操作 bangumiCardAdapter。
+     */
+    private class BangumiListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private static final int TYPE_FOOTER = 0;
+        private final VideoCardAdapter inner;
+
+        BangumiListAdapter(VideoCardAdapter inner) {
+            this.inner = inner;
+            inner.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
+                @Override
+                public void onChanged() {
+                    notifyDataSetChanged();
+                }
+
+                @Override
+                public void onItemRangeInserted(int start, int count) {
+                    notifyItemRangeInserted(start, count);
+                }
+
+                @Override
+                public void onItemRangeRemoved(int start, int count) {
+                    notifyItemRangeRemoved(start, count);
+                }
+
+                @Override
+                public void onItemRangeChanged(int start, int count) {
+                    notifyItemRangeChanged(start, count);
+                }
+
+                @Override
+                public void onItemRangeMoved(int from, int to, int count) {
+                    notifyItemMoved(from, to);
+                }
+            });
+        }
+
+        @Override
+        public int getItemCount() {
+            return inner.getItemCount() + 1;
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            if (position >= inner.getItemCount()) return TYPE_FOOTER;
+            return inner.getItemViewType(position) + 1;
+        }
+
+        @NonNull
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            if (viewType == TYPE_FOOTER) {
+                View view = LayoutInflater.from(parent.getContext())
+                        .inflate(R.layout.item_bgm_switch, parent, false);
+                return new FooterHolder(view);
+            }
+            return inner.onCreateViewHolder(parent, viewType - 1);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            if (holder instanceof FooterHolder) {
+                bindFooterSwitch((FooterHolder) holder);
+                return;
+            }
+            inner.bindViewHolder((VideoCardHolder) holder, position);
+        }
+
+        /** 只重绑 footer 这一项（开关翻转 / 补漏结果变化后调用） */
+        void refreshFooter() {
+            notifyItemChanged(inner.getItemCount());
+        }
+    }
+
+    private class FooterHolder extends RecyclerView.ViewHolder {
+        final ReChip chip;
+
+        FooterHolder(View itemView) {
+            super(itemView);
+            chip = itemView.findViewById(R.id.bgm_switch_chip);
+        }
+    }
+
+    /** footer 开关行：选中态 = 开；点一下翻状态并立即生效 */
+    private void bindFooterSwitch(FooterHolder holder) {
+        boolean on = isBgmMergeEnabled();
+        //状态只由 SP 决定，不让 ReChip 自己先翻——否则点击瞬间控件与 SP 会短暂脱钩
+        holder.chip.setToggleOnClick(false);
+        holder.chip.setChecked(on, false);
+        holder.chip.setText(on ? R.string.search_bgm_switch_on : R.string.search_bgm_switch_off);
+        holder.chip.setOnClickListener(v -> {
+            boolean enable = !isBgmMergeEnabled();
+            SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.SEARCH_BGM_SOURCE, enable);
+            setBgmMergeEnabled(enable);
+            if (listAdapter != null) listAdapter.refreshFooter();
+            MsgUtil.showMsg(enable ? "已开启番剧库补漏（第三方源）" : "已关闭番剧库补漏");
+        });
+    }
+
+    /**
      * 用关键词搜 Bangumi，把 B 站没有的番剧补在列表末尾。
      *
      * <p>只在第一页补一次；没导入任何第三方源时不补（补了也播不了，属于噪声）。
@@ -185,11 +298,12 @@ public class SearchBangumiFragment extends SearchFragment {
         mergedGeneration = generation;
         mergedCount = 0;
         CenterThreadPool.run(() -> {
-            //没有启用的第三方源：补了也播不了，自动补漏静默跳过；手动开启时明确告诉用户去哪开
+            //没有启用的第三方源：补了也播不了，跳过补漏。这是配置问题而不是网络失败，
+            //用户最容易误判成「番剧库没查」，所以自动补漏时也明确说一句（一次搜索只说一次）
             if (SourceManager.get().enabled().isEmpty()) {
-                mergedGeneration = -1;   //用户启用源后再开一次开关仍然能补上
-                if (userTriggered) CenterThreadPool.runOnUiThread(() -> {
-                    if (isAdded()) MsgUtil.showMsg("没有启用任何第三方番剧源，先去「片源管理」启用");
+                mergedGeneration = -1;   //用户启用源后再点一次开关仍然能补上
+                CenterThreadPool.runOnUiThread(() -> {
+                    if (isAdded()) MsgUtil.showMsg("没有启用任何第三方番剧源，番剧库补漏已跳过（去「片源管理」启用）");
                 });
                 return;
             }
@@ -280,8 +394,11 @@ public class SearchBangumiFragment extends SearchFragment {
             page = 1;
             mergedCount = 0;
             mergedGeneration = -1;
-            if (this.bangumiCardAdapter == null)
+            if (this.bangumiCardAdapter == null) {
                 this.bangumiCardAdapter = new VideoCardAdapter(this.requireContext(), this.bangumiCardList);
+                //包一层才有末尾的开关行；view 重建后内层 adapter 也是新的，包装必须同步重建
+                this.listAdapter = new BangumiListAdapter(this.bangumiCardAdapter);
+            }
             int size_old = this.bangumiCardList.size();
             this.bangumiCardList.clear();
             if (size_old != 0) this.bangumiCardAdapter.notifyItemRangeRemoved(0, size_old);

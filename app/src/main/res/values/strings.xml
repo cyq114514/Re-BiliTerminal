@@ -1,7 +1,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Re：哔哩终端</string>
     <string name="search_sort_button">排序</string>
-    <string name="search_bgm_source_button">番剧库补漏</string>
+    <string name="search_bgm_switch_on">番剧库补漏 · 开</string>
+    <string name="search_bgm_switch_off">番剧库补漏 · 关</string>
     <string name="search_sort_dialog_title">排序方式</string>
     <string name="search_sort_dismiss_hint">点空白处取消</string>
     <string name="search_sort_need_keyword">先输入关键词再选排序</string>
