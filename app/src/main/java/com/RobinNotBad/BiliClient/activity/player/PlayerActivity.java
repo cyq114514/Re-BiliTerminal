@@ -3899,8 +3899,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
 
         //横屏矮屏再压一档：默认 24dp、下限 16dp，保证三行在 60dp 内放得下
-        boolean compact = screen_landscape
-                && Math.min(screen_width, screen_height) < ToolsUtil.dp2px(300f);
+        boolean compact = isCompactLandscapeScreen();
         int defaultHeight = ToolsUtil.dp2px(compact ? 24f : 28f);
         boolean speedVisible = text_speed != null && text_speed.getVisibility() == View.VISIBLE;
         int rows = speedVisible ? 3 : 2;
@@ -4607,6 +4606,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 保证任何倍率下这一行都恰好塞得进屏幕，宽屏保持原尺寸不动。
      */
     /**
+     * 真·横屏矮屏：横屏口径 且 短边 &lt; 300dp。
+     *
+     * <p>横屏口径 = prefs 派生的 {@code screen_landscape}（兼容软件旋屏：窗口竖着、内容自己转 90°）
+     * **或窗口实际宽度 &gt; 高度**。后者为了原生横屏设备（词典笔/点读笔一类）被系统强制横屏、
+     * 但「默认横屏 / 横屏模式」开关没开的场景——旧写法只看 prefs，会漏掉整层压缩，
+     * 控件照旧互压（UI 巡检 2026-11-28）。软件旋屏模式下 {@code screen_width/height}
+     * 已在 {@code softwareRotate()} 里按逻辑横屏换过轴，min() 口径不变。
+     */
+    private boolean isCompactLandscapeScreen() {
+        boolean landscape = screen_landscape || screen_width > screen_height;
+        return landscape && Math.min(screen_width, screen_height) < ToolsUtil.dp2px(300f);
+    }
+
+    /**
      * 横屏矮屏（词典笔/点读笔一类细长屏）的紧凑控制层（2026-11-22 反馈：控件互相压叠）。
      *
      * <p>控制层按 dp 叠加：顶栏约 40dp + 文字条约 18dp + 底栏约 70dp ≈ 130dp。
@@ -4660,9 +4673,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             text_subtitle.setTextSize(11f);
         }
 
-        //2) 只对横屏 + 短边不足 300dp 的细长屏压缩
-        if (!screen_landscape) return;
-        if (Math.min(screen_width, screen_height) >= ToolsUtil.dp2px(300f)) return;
+        //2) 只对横屏 + 短边不足 300dp 的细长屏压缩（横屏口径见 isCompactLandscapeScreen）
+        if (!isCompactLandscapeScreen()) return;
 
         //顶栏只留标题：电量/时钟在矮屏上是纯高度开销
         if (battery != null) battery.setVisibility(View.GONE);

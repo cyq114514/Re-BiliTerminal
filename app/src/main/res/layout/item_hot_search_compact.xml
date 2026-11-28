@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 窄列热搜行（圆屏 384 内容宽约 140dp 时启用，见 HotSearchAdapter.onCreateViewHolder）。
+     原单行布局的固定元素（排名 36dp + 徽标 21dp + 热度 ~39dp）已占掉 140dp 里的绝大部分，
+     标题只剩约 12px，被挤成一字一行的竖排并截断（UI 巡检 2026-11-28 P1）。
+     这里把排名/徽标/热度收进一行，标题独占整行（最多 3 行），保证标题可读。
+     行内 id 与 item_hot_search 完全一致，Holder 绑定代码不需要分支。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingVertical="10dp"
+    android:paddingHorizontal="12dp"
+    android:background="?attr/selectableItemBackground">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/rankText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:minWidth="20dp"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:textColor="@color/bili_pink" />
+
+        <ImageView
+            android:id="@+id/iconView"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_marginStart="4dp"
+            android:visibility="gone"
+            android:scaleType="fitCenter" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/heatText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textSize="11sp"
+            android:textColor="@color/text_gray" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/keywordText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="3"
+        android:textSize="14sp"
+        android:textColor="@color/textwhite" />
+
+</LinearLayout>

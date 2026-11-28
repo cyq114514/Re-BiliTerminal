@@ -66,6 +66,7 @@
 | [测试流程-功能移植-20261105.md](测试流程-功能移植-20261105.md) | 回归功能移植批次前 |
 | [功能移植评估-Plan.md](功能移植评估-Plan.md) | 评估从上游/第三方移植功能时 |
 | [交接-收藏夹音频播放.md](交接-收藏夹音频播放.md) | 历史交接范例（含当时构建/真机做法；本机路径为历史记录） |
+| [handoffs/20261128-全量UI巡检与四形态适配.md](handoffs/20261128-全量UI巡检与四形态适配.md) | 接力全量 UI 巡检/四形态适配前：当前状态、未提交清单、修复 E 验证步骤与提交计划 |
 | [Netlify部署教程.md](Netlify部署教程.md) | 改官网/部署前（注意：教程未覆盖 `netlify/functions/` 反代函数） |
 | [console.html](../site/console.html) | 崩溃上报控制台（唯一源文件；`docs/crash-console.html` 只是跳转页） |
 | [变更记录-崩溃控制台重构-20261127.md](变更记录-崩溃控制台重构-20261127.md) | 该次重构改了什么、验证证据、已知限制与回滚方式 |
@@ -80,7 +81,7 @@
 | [audit/ui-full-audit-20261128/UI_FULL_AUDIT.md](audit/ui-full-audit-20261128/UI_FULL_AUDIT.md) | 全项目 UI 巡检底册：页面/布局/Fragment 清单、四形态实测覆盖与问题分级（2026-11-28） |
 | [audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md](audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md) | 圆屏 / 方屏 / 词典笔 / 手机四形态适配报告、屏幕参数与未验证项 |
 | [audit/ui-full-audit-20261128/UI_TEST_RESULTS.md](audit/ui-full-audit-20261128/UI_TEST_RESULTS.md) | 本轮实测记录：AVD 配置、ABI 临时口径、构建/单测/冒烟结果、截图与 Logcat |
-| [audit/ui-full-audit-20261128/UI_FIX_LOG.md](audit/ui-full-audit-20261128/UI_FIX_LOG.md) | 本轮 4 处修复（热搜窄列 / 首启圆屏默认 / 三态对话框行 / 播放器矮屏判定）的文件、理由与回滚 |
+| [audit/ui-full-audit-20261128/UI_FIX_LOG.md](audit/ui-full-audit-20261128/UI_FIX_LOG.md) | 本轮 5 处修复（热搜窄列 / 首启圆屏默认 / 三态对话框行 / 播放器矮屏判定 / 横屏模式入口）的文件、理由与回滚 |
 
 > **2026-11-14 批次（共 8 份变更记录）**：[UI 一致性与主题色收口](变更记录-UI一致性与主题色收口-20261114.md)、[UI 视觉系统升级](变更记录-UI视觉系统升级-20261114.md)、[开屏跟随配色](变更记录-开屏跟随配色-20261114.md)、[性能审计修复](变更记录-性能审计修复-20261114.md)、[批量删除与私信按钮](变更记录-批量删除与私信按钮-20261114.md)、[搜索页头部防抖](变更记录-搜索页头部防抖-20261114.md)、[番剧缓存](变更记录-番剧缓存-20261114.md)、[缓存听歌与网络错误](变更记录-缓存听歌与网络错误-20261114.md)。
 

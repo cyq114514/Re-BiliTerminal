@@ -148,6 +148,16 @@ public class SettingUIActivity extends BaseActivity {
                 roundDesc.setOnClickListener(view -> showRoundModeDialog());
             }
 
+            //横屏模式（2026-11-28 UI 巡检新增）：ui_landscape 早已被 BaseActivity / PlayerActivity
+            //读取，但一直没有设置入口；词典笔这类原生横屏设备被锁竖屏时无法自助修正。
+            //方向在页面 onCreate 时锁定，所以改完要重进页面（与本页其它开关同一口径）
+            SwitchMaterial landscape = findViewById(R.id.switch_landscape);
+            landscape.setChecked(SharedPreferencesUtil.getBoolean("ui_landscape", false));
+            landscape.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                SharedPreferencesUtil.putBoolean("ui_landscape", isChecked);
+                MsgUtil.showMsg(isChecked ? "已切换为横屏模式\n重进页面生效" : "已恢复竖屏模式\n重进页面生效");
+            });
+
             //顶栏渐隐黑（2026-11-14 反馈：私信页页头遮罩效果好，全局化）：BaseActivity.setRound
             //每次 onStart 都会按此开关重设顶栏背景，返回页面即生效，无需重启
             SwitchMaterial titlebarFade = findViewById(R.id.switch_titlebar_fade);

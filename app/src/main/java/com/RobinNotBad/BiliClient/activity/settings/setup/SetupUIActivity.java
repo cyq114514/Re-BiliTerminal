@@ -10,6 +10,7 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.settings.UIPreviewActivity;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
@@ -32,7 +33,19 @@ public class SetupUIActivity extends BaseActivity {
         uiPaddingV.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingV_percent", 0)));
 
         SwitchMaterial round = findViewById(R.id.switch_round);
-        round.setChecked(SharedPreferencesUtil.getBoolean("player_ui_round", false));
+        //首次引导按设备形态预置：圆屏设备默认开启，用户直接点「确认设置」也走圆屏布局。
+        //（此前恒为 false，圆表新用户不手动打开就一路方屏；UI 巡检 2026-11-28 发现。
+        // 已存过值——含用户显式关闭——时仍以存值为准。）
+        boolean roundStored = SharedPreferencesUtil.getSharedPreferences()
+                .contains("player_ui_round");
+        boolean roundDefault = SharedPreferencesUtil.getBoolean("player_ui_round",
+                ScreenProfile.isRoundScreen(this));
+        //只在 UI 上打勾不落盘的话，向导结束后 ScreenProfile 仍读到 false（界面不会内缩），
+        //所以未写过该键且设备是圆屏时立即落盘一次（UI 巡检 2026-11-28 回归发现）。
+        if (!roundStored && roundDefault) {
+            SharedPreferencesUtil.putBoolean("player_ui_round", true);
+        }
+        round.setChecked(roundDefault);
         round.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isChecked) {
                 uiPaddingH.setText("5");

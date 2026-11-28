@@ -18,6 +18,7 @@ import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
 import com.RobinNotBad.BiliClient.model.HotSearchCard;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 
 import java.util.List;
 
@@ -34,7 +35,14 @@ public class HotSearchAdapter extends RecyclerView.Adapter<HotSearchAdapter.Hold
     @NonNull
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(context).inflate(R.layout.item_hot_search, parent, false);
+        //窄列（圆屏 384 内容宽约 140dp）走两行紧凑布局：单行布局的排名/徽标/热度是固定宽度，
+        //在 140dp 里只会给标题剩约 12px，标题被挤成一字一行的竖排（UI 巡检 2026-11-28 P1）。
+        //阈值 180dp：384 圆屏内容宽 140dp 命中；412 方表(206dp)、小屏手机(314dp+)、手机均不命中。
+        ScreenProfile.Profile profile = ScreenProfile.current(context);
+        int layoutId = profile.contentWidth < profile.dp(180f)
+                ? R.layout.item_hot_search_compact
+                : R.layout.item_hot_search;
+        View view = LayoutInflater.from(context).inflate(layoutId, parent, false);
         //行内强调文字跟随主题色；主题变化需重进页面，故按 holder 创建时应用一次即可
         ThemeApplier.apply(view);
         return new Holder(view);

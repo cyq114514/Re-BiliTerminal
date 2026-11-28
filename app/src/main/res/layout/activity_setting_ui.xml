@@ -166,6 +166,38 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <!-- 横屏模式（2026-11-28 UI 巡检新增）：ui_landscape 自 1.x 起只有读取、没有设置入口，
+                 词典笔这类原生横屏设备此前只能被锁竖屏（整屏旋转 90°），无法自助修正 -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="10dp">
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switch_landscape"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@android:color/transparent"
+                        android:text="横屏模式" />
+
+                    <TextView
+                        android:id="@+id/switch_landscape_desc"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="6dp"
+                        android:layout_marginTop="1dp"
+                        android:layout_marginBottom="4dp"
+                        android:alpha="0.9"
+                        android:text="整个应用按横屏排版，适合词典笔 / 平板等原生横屏设备。只影响之后打开的页面；播放器另有「默认横屏」控制播放页自动转屏"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <!-- 顶栏渐隐黑（2026-11-14 反馈：私信页/下载页页头遮罩效果好，全局化） -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
