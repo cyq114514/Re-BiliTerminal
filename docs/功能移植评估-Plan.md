@@ -218,3 +218,41 @@ Revival: main 60d4559d58b47be22853f85ca9fc7204850c2747
 1. 本地缓存续播是否默认开启，隐私模式下是否不写本地进度？
 2. 存储功能是否只做只读统计，还是允许在白名单与二次确认下清理？
 3. 是否允许为 SAF/测试设施新增依赖？未批准前对应专项不启动。
+
+## 十、2026-11-28 增量复核（RE +697 commits）
+
+> 方式：两仓库克隆到 `/tmp/re-eval-20261128/` 只读分析（部分克隆 RE、完整克隆 Revival），未运行其脚本；对照本仓库 1.3.9 工作树逐项 grep 去重。
+
+**结论：Revival 无新增（仍 13 commits，HEAD `60d4559`），本评估第四/五节对其的分级全部维持原样；RE 自 2026-11-05 基线 `0a53239` 后新增 697 提交（至 26.11.28，155 个 feat），播放器已全面 Kotlin 化（`PlayerActivity.kt`），只能功能参考、Java 重写。**
+
+### 已落地（本次按第十节结论直接实施）
+
+| 修复 | 本仓库提交 | 来源 |
+|---|---|---|
+| DFM `recordRenderingTime` 空链表竞态：`removeFirst` → `pollFirst` | `6ab2566` | RE `33b979eb`（控制台崩溃 #416，真机栈） |
+| `MediaMerger` DASH 合并前守卫 API<25 MediaMuxer B 帧 native 崩溃，新增 `RESULT_UNSUPPORTED` + 诚实文案 + `MediaMergerBFrameTest` | `ac3f621` | RE `d82db42b`（Android 5.1 真机复现） |
+
+### 本仓库 1.3.9 已具备，RE 清单中无需再移植
+
+分网络画质、跳到指定时间、横滑灵敏度、AI 摘要、本地缓存续播、视频笔记、空间内搜索、分享面板（视频/私信）、片头片尾跳过（`SegmentSkipController`）——均已在阶段 1~5 期间落地或原已有。
+
+### RE 新增功能候选（按建议顺序，均需按第五节方式逐阶段验收）
+
+| 顺序 | 功能 | RE 侧证据 | 成本 | 备注 |
+|---|---|---|---|---|
+| 1 | SponsorBlock 跳广告片段（默认关） | `api/SponsorBlockApi.kt`（221 行，哈希前缀查询不上传 BV、独立 OkHttpClient 不带 Cookie、失败返回空表） | M | 接入现有 `SegmentSkipController`，架构同构 |
+| 2 | 拖动进度条缩略图预览 | `PlayerApi.java getVideoShot()`（Java 可直接参考，`x/player/videoshot`） | M | UI 接本仓库播放器手势层；圆屏价值一般 |
+| 3 | 直播间榜单三榜（大航海/粉丝团/礼物价） | `LiveRankApi` 相关 feat（26.11.27~28） | M | 本仓库 `LiveApi.java` 无此块 |
+| 4 | 私信会话级治理（免打扰/标已读/末条时间/聊天设置页） | 26.11.18~21 一批 message feat | M | 与 2026-11-27 已落地的私信撤回衔接 |
+| 5 | 推荐流「减少推荐/屏蔽作者」+ 合集定位上次观看 + 收藏夹整夹全选 | 26.11.09~28 各一条 | S-M | 小功能，可打包一批 |
+| 6 | 弹幕屏蔽词两侧同一套归一化（全角/键帽变体逃逸） | RE `2a1a33ae` | S | 先比对两侧屏蔽词实现是否同源 |
+
+### 明确不移植（RE 新增中）
+
+新版播放器界面/槽位布局/界面形态切换（整套 Kotlin 重构，与本仓库圆屏适配体系冲突）；灵动岛（RE 自己已「暂时关闭并隐藏入口」）；主题背景图/玻璃质感三档（MD3 视觉体系刚收口）；更新通道三档/静默下载（触碰 `update.json` 红线）；短信登录官方链路（登录态敏感面）。
+
+### 验证记录
+
+- 本次两项修复：`./gradlew :app:assembleDebug` 通过；`:app:testDebugUnitTest --rerun-tasks` 30 套件 / 264 用例 / 0 失败 0 跳过（含新增 3 用例）。
+- `git diff --check`：`DrawHandler.java` 等被报 trailing whitespace 均为 index 本就 CRLF 的既有存储风格（`git ls-files --eol` 证实），非本次引入。
+- CI：未推送，状态 NOT RUN。
