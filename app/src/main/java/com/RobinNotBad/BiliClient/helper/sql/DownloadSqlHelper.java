@@ -10,7 +10,7 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 
 public class DownloadSqlHelper extends SQLiteOpenHelper {
     public DownloadSqlHelper(@Nullable Context context) {
-        super(context, "download.db", null, 5);
+        super(context, "download.db", null, 6);
     }
 
     @Override
@@ -28,7 +28,10 @@ public class DownloadSqlHelper extends SQLiteOpenHelper {
                 "audio_url TEXT," + // 音频流URL
                 "epid BIGINT DEFAULT 0," + // 番剧剧集 id（pgc/player/web/v2/playurl 按集定位）
                 "season_id BIGINT DEFAULT 0," +
-                "season_type INTEGER DEFAULT 0)"); // 国创/电视剧等分区取流必须带真实值
+                "season_type INTEGER DEFAULT 0," + // 国创/电视剧等分区取流必须带真实值
+                //v6：第三方源直链缓存（download_type=third_mp4）。B 站条目这两列为空，语义不变
+                "media_url TEXT," + // 源站直链（几小时过期，失败只能重新解析）
+                "media_headers TEXT)"); // 源站请求头，SourceMedia.headersForIntent() 的扁平串
     }
 
     @Override
@@ -59,6 +62,17 @@ public class DownloadSqlHelper extends SQLiteOpenHelper {
                 }
                 try {
                     db.execSQL("ALTER TABLE download ADD COLUMN season_type INTEGER DEFAULT 0");
+                } catch (Throwable ignored) {
+                }
+            }
+            //v5 → v6（第三方源直链缓存）：同样是逐列独立 ALTER，历史记录一条不动
+            if (oldVersion < 6) {
+                try {
+                    db.execSQL("ALTER TABLE download ADD COLUMN media_url TEXT");
+                } catch (Throwable ignored) {
+                }
+                try {
+                    db.execSQL("ALTER TABLE download ADD COLUMN media_headers TEXT");
                 } catch (Throwable ignored) {
                 }
             }

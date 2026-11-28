@@ -11,8 +11,9 @@
 | 同上 | 入队 `startDownloadBangumi:961`、`startDownload:994,1035`、`startDownloadBatch:1085` | 三条入队路径 + 批量；`aid+cid` 去重在插库前做 |
 | 同上 | `downFile:650`、`downloadFrom:669`、完成收尾 `:396-403`、异常收口 `:440-448` | 候选逐个重试 + Range 续传 + 长度校验；成功即删 DB 行 |
 | 同上 | `downloadDashPair:600-631`（`MediaMerger.mergeAv:620`） | DASH 双流：视频/音频各下一份再 remux 成 `video.mp4` |
-| `helper/sql/DownloadSqlHelper.java` | `download.db` 版本 5 `:13`；建表 `:17-31`；`onUpgrade:35-65` | 列语义：`state/type/qn/download_type/audio_url/epid/season_id/season_type`；迁移只 ALTER 不 drop |
-| `model/DownloadSection.java` | 字段 `:21-27`；Cursor 兜底 `:32-65` | 旧库缺列时按 `getColumnIndex==-1` 兜底，读侧必须兼容 |
+| `helper/sql/DownloadSqlHelper.java` | `download.db` 版本 6 `:13`；建表 `:17-33`；`onUpgrade:35-77` | 列语义：`state/type/qn/download_type/audio_url/epid/season_id/season_type`，v6 加 `media_url/media_headers`（第三方直链缓存）；迁移只 ALTER 不 drop |
+| `model/DownloadSection.java` | 字段 `:21-31`；Cursor 兜底 `:32-75`；`isThirdDirect/mediaHeaderMap` | 旧库缺列时按 `getColumnIndex==-1` 兜底，读侧必须兼容 |
+| 第三方源直链缓存（v6） | 入队 `DownloadService.startDownloadThird`；落盘 `downloadThird`/`buildDownloadHeaders`；入口 `activity/source/SourceDetailActivity` 长按选集 + `ThirdPartyPlayback.resolve` | 只支持**单文件直链**（mp4 等），HLS 分片流明确提示不支持；地址与请求头随任务落库，链接几小时即过期，失败只能重新解析 |
 | `util/MediaMerger.java` | 结果码 `:34-42`；能力边界 `:20-28` | 只 remux 不转码；**杜比 ec-3/FLAC 写不进去** |
 | `util/FileUtil.java` | `getVideoDownloadPath:85-105`、`stringToFile:119` | DASH 之外所有落盘目录都走这里；`.nomedia` 与相册语义在此 |
 | `service/AudioCacheProxy.java` | 上限 `:51`、`cacheDir:109`、`localUrl:131`（返回代理地址 `:134`）、`prefetch:138`、`startServer:185` | 音频本地代理（`audio_cache_v2`，80MB）——听歌不卡的关键件 |
@@ -27,7 +28,7 @@
 ## 禁止 / 慎改（红线）
 
 1. **单 worker 保证**（`:60,160-164`）：允许多 worker = 同一条目被两个线程重复下载、互删目录；`START_STICKY` 重投递正是靠这层挡住的。
-2. **`download.db` 版本与列语义**（`DownloadSqlHelper:13-31`）：v5 新增 `epid/season_id/season_type`；`onUpgrade` 必须逐列独立 `ALTER`，**绝不 drop 表**（`:51-64` 注释：用户几十条历史记录比一次结构修正重要）。降版本回滚 = 数据丢失。
+2. **`download.db` 版本与列语义**（`DownloadSqlHelper:13-33`）：v5 新增 `epid/season_id/season_type`，v6 新增 `media_url/media_headers`（第三方直链缓存，B 站条目恒为空、语义不变）；`onUpgrade` 必须逐列独立 `ALTER`，**绝不 drop 表**（注释：用户几十条历史记录比一次结构修正重要）。降版本回滚 = 数据丢失。
 3. **通知 ID 1027 / channel**（`:80-81`）：与后台播放 1028、音频 1029 共用同一通知空间（`PlaybackService:42-43`、`AudioPlayerService:87-88`），撞 ID 会互相覆盖。
 4. **`START_STICKY` 与静态状态复位**（`:151-158,446-448`）：改返回值 = 进程被杀后队列不续跑；漏复位 `started` = 所有下载入口永远提示"队列已在进行中"，只能杀进程。
 5. **候选顺序与 Range 语义**（`PlayerApi.buildMediaCandidates:213`、`downloadFrom:669` 内 `:693-704`）：去掉长度校验 = 半截文件当成功（本地列表可播但损坏）；忽略 `206/416` = 断点续传失效；`200` 不覆盖写 = 文件头部错乱。

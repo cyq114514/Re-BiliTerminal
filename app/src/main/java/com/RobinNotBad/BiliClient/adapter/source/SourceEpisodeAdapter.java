@@ -23,11 +23,21 @@ public class SourceEpisodeAdapter extends RecyclerView.Adapter<SourceEpisodeAdap
         void onItemClick(SourceEpisode episode, int position);
     }
 
+    /** 长按选集：目前用于「缓存本集」（第三方源离线下载） */
+    public interface OnItemLongClickListener {
+        void onItemLongClick(SourceEpisode episode, int position);
+    }
+
     private final List<SourceEpisode> list = new ArrayList<>();
     private OnItemClickListener listener;
+    private OnItemLongClickListener longClickListener;
 
     public void setOnItemClickListener(OnItemClickListener listener) {
         this.listener = listener;
+    }
+
+    public void setOnItemLongClickListener(OnItemLongClickListener listener) {
+        this.longClickListener = listener;
     }
 
     public void update(List<SourceEpisode> data) {
@@ -57,6 +67,11 @@ public class SourceEpisodeAdapter extends RecyclerView.Adapter<SourceEpisodeAdap
         holder.itemView.setOnClickListener(view -> ClickGuard.protect(view, () -> {
             if (listener != null) listener.onItemClick(episode, index);
         }));
+        holder.itemView.setOnLongClickListener(view -> {
+            if (longClickListener == null) return false;
+            longClickListener.onItemLongClick(episode, index);
+            return true;
+        });
     }
 
     private String sortLabel(SourceEpisode episode) {

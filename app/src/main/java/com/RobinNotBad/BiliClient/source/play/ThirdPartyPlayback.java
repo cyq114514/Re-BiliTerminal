@@ -51,18 +51,47 @@ public final class ThirdPartyPlayback {
         void onFailed(String reason);
     }
 
+    /**
+     * 只解析、不播放（缓存下载用）。
+     *
+     * <p>与 {@link #start} 共用同一套线路调度、健康度与失败原因，区别只在拿到媒体地址后
+     * 回调 {@link #onResolved} 而不是起播 —— 下载需要的正是「解析后的直链 + 请求头」。
+     */
+    public interface ResolveCallback {
+        void onStatus(String text);
+
+        /** 解析成功（主线程）。media 里的地址可能已过期，调用方应尽快使用 */
+        void onResolved(SourceChannel channel, SourceEpisode episode, SourceMedia media);
+
+        void onFailed(String reason);
+    }
+
     private ThirdPartyPlayback() {
     }
 
     public static void start(final Activity activity, final SourceInfo info, final SourceSubject subject,
                              final List<SourceChannel> channels, final int preferredChannelIndex,
                              final int episodeIndex, final String scope, final Callback callback) {
+        startInternal(activity, info, subject, channels, preferredChannelIndex, episodeIndex, scope, callback, null);
+    }
+
+    /** 只解析不播放：缓存下载用（见 {@link ResolveCallback}） */
+    public static void resolve(final Activity activity, final SourceInfo info, final SourceSubject subject,
+                               final List<SourceChannel> channels, final int preferredChannelIndex,
+                               final int episodeIndex, final String scope, final ResolveCallback callback) {
+        startInternal(activity, info, subject, channels, preferredChannelIndex, episodeIndex, scope, null, callback);
+    }
+
+    private static void startInternal(final Activity activity, final SourceInfo info, final SourceSubject subject,
+                                      final List<SourceChannel> channels, final int preferredChannelIndex,
+                                      final int episodeIndex, final String scope,
+                                      final Callback callback, final ResolveCallback resolveCallback) {
         if (activity == null || info == null || subject == null) {
-            fail(callback, "参数不完整");
+            failEither(callback, resolveCallback, "参数不完整");
             return;
         }
         if (channels == null || channels.isEmpty()) {
-            fail(callback, "该作品没有可用线路");
+            failEither(callback, resolveCallback, "该作品没有可用线路");
             return;
         }
         //再挡一层：选集页已过滤，但线路可能在页面打开期间刚被播放器判失败。
@@ -75,7 +104,7 @@ public final class ThirdPartyPlayback {
             if (!health.isBlocked(channel.id)) usable.add(channel);
         }
         if (usable.isEmpty()) {
-            fail(callback, "线路均已被屏蔽，可在选集页点「恢复」重试");
+            failEither(callback, resolveCallback, "线路均已被屏蔽，可在选集页点「恢复」重试");
             return;
         }
         int mappedPreferred = 0;
@@ -87,12 +116,12 @@ public final class ThirdPartyPlayback {
         }
         final ThirdPartySource source = SourceManager.get().newSource(info);
         if (source == null) {
-            fail(callback, SourceManager.get().unsupportedReason(info));
+            failEither(callback, resolveCallback, SourceManager.get().unsupportedReason(info));
             return;
         }
         Session session = new Session(activity, info, subject, usable, source,
-                mappedPreferred, episodeIndex, scope, callback);
-        status(callback, "开始解析…");
+                mappedPreferred, episodeIndex, scope, callback, resolveCallback);
+        emitStatus(callback, resolveCallback, "开始解析…");
         session.schedule();
         session.armEscalation();
     }
@@ -107,6 +136,8 @@ public final class ThirdPartyPlayback {
         private final int episodeIndex;
         private final String scope;
         private final Callback callback;
+        /** 非 null 表示「只解析不播放」模式（缓存下载） */
+        private final ResolveCallback resolveCallback;
         private final boolean allowSniff;
         private final List<String> reasons = new ArrayList<>();
         private final int attempts;
@@ -130,7 +161,7 @@ public final class ThirdPartyPlayback {
 
         Session(Activity activity, SourceInfo info, SourceSubject subject, List<SourceChannel> channels,
                 ThirdPartySource source, int preferredChannelIndex, int episodeIndex, String scope,
-                Callback callback) {
+                Callback callback, ResolveCallback resolveCallback) {
             this.activity = activity;
             this.info = info;
             this.subject = subject;
@@ -140,6 +171,7 @@ public final class ThirdPartyPlayback {
             this.episodeIndex = episodeIndex;
             this.scope = scope;
             this.callback = callback;
+            this.resolveCallback = resolveCallback;
             this.allowSniff = SourceManager.get().sniffEnabled();
             this.attempts = Math.min(channels.size(), RuleLimits.MAX_FAILOVER_ATTEMPTS);
         }
@@ -166,7 +198,7 @@ public final class ThirdPartyPlayback {
             if (inFlight == 0 && pointer >= attempts) {
                 finished = true;
                 handler.removeCallbacks(escalate);
-                fail(callback, buildFailure());
+                emitFail(buildFailure());
             }
         }
 
@@ -259,6 +291,14 @@ public final class ThirdPartyPlayback {
         }
 
         private void startPlayback(SourceChannel channel, SourceEpisode episode, SourceMedia media) {
+            //只解析模式（缓存下载）：把解析结果交回调用方，不组装 PlayerData、不起播
+            if (resolveCallback != null) {
+                CenterThreadPool.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    resolveCallback.onResolved(channel, episode, media);
+                });
+                return;
+            }
             //HLS 代理要先抓一次原始 m3u8（网络请求）；网页嗅探回调在主线程，
             //整段放到后台线程再回主线程起播，避免 NetworkOnMainThreadException
             SourceManager.get().pool().execute(() -> {
@@ -293,7 +333,7 @@ public final class ThirdPartyPlayback {
                     activity.startActivity(intent);
                     if (callback != null) callback.onStarted();
                 } catch (Throwable t) {
-                    fail(callback, "打开播放器失败：" + t.getClass().getSimpleName());
+                    emitFail("打开播放器失败：" + t.getClass().getSimpleName());
                 }
             });
             });
@@ -311,7 +351,15 @@ public final class ThirdPartyPlayback {
         }
 
         private void statusOnUi(final String text) {
-            CenterThreadPool.runOnUiThread(() -> status(callback, text));
+            CenterThreadPool.runOnUiThread(() -> emitStatus(callback, resolveCallback, text));
+        }
+
+        /** 失败统一出口：播放模式回调 onFailed，只解析模式回调 ResolveCallback.onFailed */
+        private void emitFail(final String reason) {
+            CenterThreadPool.runOnUiThread(() -> {
+                if (callback != null) callback.onFailed(reason);
+                else if (resolveCallback != null) resolveCallback.onFailed(reason);
+            });
         }
     }
 
@@ -322,13 +370,15 @@ public final class ThirdPartyPlayback {
         return channel.episodes.get(0);
     }
 
-    private static void status(Callback callback, String text) {
+    private static void emitStatus(Callback callback, ResolveCallback resolve, String text) {
         if (callback != null) callback.onStatus(text);
+        else if (resolve != null) resolve.onStatus(text);
     }
 
-    private static void fail(Callback callback, String reason) {
-        if (callback != null) {
-            CenterThreadPool.runOnUiThread(() -> callback.onFailed(reason));
-        }
+    private static void failEither(Callback callback, ResolveCallback resolve, String reason) {
+        CenterThreadPool.runOnUiThread(() -> {
+            if (callback != null) callback.onFailed(reason);
+            else if (resolve != null) resolve.onFailed(reason);
+        });
     }
 }

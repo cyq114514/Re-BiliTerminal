@@ -2,10 +2,12 @@ package com.RobinNotBad.BiliClient.model;
 
 import android.database.Cursor;
 
+import com.RobinNotBad.BiliClient.source.model.SourceMedia;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.io.File;
+import java.util.Map;
 
 public class DownloadSection {
     public long id;
@@ -25,6 +27,10 @@ public class DownloadSection {
     public long epid;
     public long seasonId;
     public int seasonType;
+    /** 第三方源直链（仅 download_type=third_mp4 有效；B 站条目为空） */
+    public String mediaUrl = "";
+    /** 第三方源请求头，格式同 {@link SourceMedia#headersForIntent()}：{@code k\u0001v\nk\u0001v} */
+    public String mediaHeaders = "";
 
     public DownloadSection() {
     }
@@ -65,6 +71,14 @@ public class DownloadSection {
         int seasonTypeIndex = cursor.getColumnIndex("season_type");
         if (seasonTypeIndex != -1) seasonType = cursor.getInt(seasonTypeIndex);
 
+        //v6 列：同样按列名取，老库（还没 ALTER）读不到就保持空串
+        int mediaUrlIndex = cursor.getColumnIndex("media_url");
+        if (mediaUrlIndex != -1 && cursor.getString(mediaUrlIndex) != null)
+            mediaUrl = cursor.getString(mediaUrlIndex);
+        int mediaHeadersIndex = cursor.getColumnIndex("media_headers");
+        if (mediaHeadersIndex != -1 && cursor.getString(mediaHeadersIndex) != null)
+            mediaHeaders = cursor.getString(mediaHeadersIndex);
+
         StringBuilder sBuilder = new StringBuilder();
         sBuilder.append(title.substring(0, Math.min(8, title.length())));
         sBuilder.append(title.length() > 7 ? "..." : "");
@@ -99,6 +113,16 @@ public class DownloadSection {
      */
     public boolean isAudioOnly() {
         return "audio_only".equals(downloadType);
+    }
+
+    /** 是否第三方源直链缓存（不取 B 站流，地址与请求头随任务落库） */
+    public boolean isThirdDirect() {
+        return "third_mp4".equals(downloadType);
+    }
+
+    /** 第三方源请求头；老库/损坏数据返回空 Map，下载时回退默认头 */
+    public Map<String, String> mediaHeaderMap() {
+        return SourceMedia.headersFromIntent(mediaHeaders);
     }
 
     public PlayerData toPlayerData() {

@@ -43,6 +43,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
@@ -175,6 +176,8 @@ public class DownloadService extends Service {
 
                 section = section_tmp;
                 long mediaDurationMs = 0;   //歌词匹配用：本条的媒体时长（取流时拿到）
+                //第三方源直链：不取 B 站流、不带 B 站 Cookie，地址与请求头都在任务里（见 startDownloadThird）
+                final boolean thirdDirect = section.isThirdDirect();
 
                 // 获取视频链接（候选列表：官方 CDN 优先、PCDN 垫底，见 PlayerApi.buildMediaCandidates）
                 List<String> urls_video, urls_audio;
@@ -182,8 +185,14 @@ public class DownloadService extends Service {
                 try {
                     PlayerData data = section.toPlayerData();
 
-                    // 如果是仅音频下载，使用DASH格式获取音频流
-                    if (section.isAudioOnly()) {
+                    // 第三方源直链（download_type=third_mp4）：地址与请求头随任务落库，
+                    // 绝不能走 PlayerApi —— 那是 B 站取流接口，aid/cid 为 0 只会拿到错误
+                    if (thirdDirect) {
+                        urls_video = new ArrayList<>(1);
+                        urls_video.add(section.mediaUrl);
+                        urls_audio = null;
+                        url_danmaku = null;   //第三方没有 cid，落盘分支会跳过字幕与弹幕
+                    } else if (section.isAudioOnly()) {
                         PlayerApi.getVideoDash(data);
                         //优先用刚拉取的新链接：数据库里持久化的 URL 数小时就过期，
                         //重试/延迟下载的音频必然 403
@@ -266,15 +275,16 @@ public class DownloadService extends Service {
 
                             toastState("下载封面");
                             result = downFile(section.url_cover, new File(path_single, "cover.png"));
-                            if (result != NORMAL) {
+                            //第三方封面来自源站/图片代理，随时可能 403：少一张封面不该让整集作废
+                            if (result != NORMAL && !thirdDirect) {
                                 failed = true;
                                 exitCode = result;
                                 setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                 continue;
                             }
 
-                            // 仅音频模式不下载字幕和弹幕
-                            if (!section.isAudioOnly()) {
+                            // 仅音频模式不下载字幕和弹幕；第三方源没有 cid/弹幕地址，同样跳过
+                            if (!section.isAudioOnly() && !thirdDirect) {
                                 toastState("下载字幕");
                                 downSubtitles(section.aid, section.cid, path_single);
 
@@ -308,7 +318,9 @@ public class DownloadService extends Service {
                                 }
                             } else {
                                 toastState("下载视频");
-                                result = downFile(urls_video, new File(path_single, "video.mp4"), true);
+                                result = thirdDirect
+                                        ? downloadThird(section, new File(path_single, "video.mp4"))
+                                        : downFile(urls_video, new File(path_single, "video.mp4"), true);
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
@@ -681,10 +693,67 @@ public class DownloadService extends Service {
     }
 
     /** 单个候选地址的实际下载：支持 Range 续传 + 长度校验。 */
-    private int downloadFrom(MediaSource source, File file) throws IOException {
-        ArrayList<String> headers = source.trusted
+    /**
+     * 第三方源直链下载：任意域 + 源站请求头（防盗链）。
+     *
+     * <p>与 {@link #downFile} 的区别只有两点：不做 B 站域名白名单判断（源站是任意域），
+     * 请求头用源站白名单头（Referer/UA/Origin/Cookie…）<b>替换</b>默认头。
+     * 仍然不支持 HLS —— m3u8 的下载器属下一阶段，这里只接受单文件直链。
+     */
+    private int downloadThird(DownloadSection section, File file) throws IOException {
+        String url = section.mediaUrl == null ? "" : section.mediaUrl.trim();
+        if (url.isEmpty()) return ERR_NETWORK;
+        HttpUrl parsed = HttpUrl.parse(url);
+        if (parsed == null) return ERR_NETWORK;
+        Logu.w("download", "第三方直链 host=" + parsed.host() + " 头=" + section.mediaHeaderMap().keySet());
+        //trusted=false：绝不带 B 站 Cookie（源站拿到 SESSDATA 是事故）
+        return downloadFrom(new MediaSource(parsed.toString(), false), file, section.mediaHeaderMap());
+    }
+
+    /**
+     * 默认请求头 + 源站覆盖项。
+     *
+     * <p>同名键必须<b>替换</b>：{@link NetWorkUtil#get(String, ArrayList)} 用 {@code addHeader}
+     * 逐条添加，重复的 User-Agent/Referer 会让服务端取到 B 站那一份，盗链站点直接 403。
+     */
+    private static ArrayList<String> buildDownloadHeaders(boolean trusted, Map<String, String> override) {
+        ArrayList<String> base = trusted
                 ? new ArrayList<>(NetWorkUtil.webHeaders)
                 : NetWorkUtil.webHeadersWithoutCookie();
+        if (override == null || override.isEmpty()) return base;
+        for (int i = base.size() - 2; i >= 0; i -= 2) {
+            if (overrideKey(override, base.get(i)) != null) {
+                base.remove(i);
+                base.remove(i);
+            }
+        }
+        for (Map.Entry<String, String> entry : override.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) continue;
+            base.add(entry.getKey());
+            base.add(entry.getValue());
+        }
+        return base;
+    }
+
+    /** 大小写不敏感地找覆盖项的键，找不到返回 null */
+    private static String overrideKey(Map<String, String> override, String key) {
+        for (String candidate : override.keySet()) {
+            if (candidate != null && candidate.equalsIgnoreCase(key)) return candidate;
+        }
+        return null;
+    }
+
+    private int downloadFrom(MediaSource source, File file) throws IOException {
+        return downloadFrom(source, file, null);
+    }
+
+    /**
+     * @param override 源站白名单请求头（第三方源下载用）：与默认头同名时**替换**而不是追加。
+     *                 {@link NetWorkUtil#get(String, ArrayList)} 是用 {@code addHeader} 拼请求的，
+     *                 追加会出现重复的 User-Agent/Referer，服务端取哪一个不可控 —— 防盗链站点会直接 403。
+     */
+    private int downloadFrom(MediaSource source, File file, Map<String, String> override) throws IOException {
+        ArrayList<String> headers = buildDownloadHeaders(source.trusted, override);
 
         long existing = file.exists() ? file.length() : 0;
         boolean resume = existing > 0;
@@ -1021,6 +1090,60 @@ public class DownloadService extends Service {
                 if (!sign.exists()) sign.createNewFile();
 
                 MsgUtil.showMsg("已添加番剧缓存");
+                start(-1);
+            } catch (Exception e) {
+                MsgUtil.err(e);
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+        });
+    }
+
+    /**
+     * 第三方源直链缓存入库（{@code download_type=third_mp4}）。
+     *
+     * <p>与 B 站条目最大的区别：<b>地址与请求头随任务落库</b>。第三方源的解析结果没有可重复调用的
+     * 接口，且链接通常几小时就过期，所以只能在插入后立刻下；失败就报错重来（重新解析一次），
+     * 不能像 B 站那样"每次下载前现取地址"。
+     *
+     * @param title    作品名（目录第一层）
+     * @param child    集名（目录第二层，可空）
+     * @param cover    封面链接（可空；下载失败不会影响该集）
+     * @param mediaUrl 源站直链（仅单文件，如 mp4）
+     * @param headers  {@link SourceMedia#headersForIntent()} 的扁平串（可空）
+     */
+    public static void startDownloadThird(String title, String child, String cover,
+                                          String mediaUrl, String headers) {
+        CenterThreadPool.run(() -> {
+            Cursor cursor = null;
+            try {
+                String url = mediaUrl == null ? "" : mediaUrl.trim();
+                if (url.isEmpty()) {
+                    MsgUtil.showMsg("这条线路没有直链地址，无法缓存");
+                    return;
+                }
+                SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
+                cursor = database.rawQuery("select id from download where media_url=? limit 1", new String[]{url});
+                if (cursor != null && cursor.getCount() > 0) {
+                    MsgUtil.showMsg("该集已在下载队列中");
+                    return;
+                }
+                database.execSQL("insert into download(type,state,aid,cid,qn,title,child,cover,download_type,"
+                                + "audio_url,epid,season_id,season_type,media_url,media_headers) "
+                                + "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        new Object[]{"video_single", "none", 0L, 0L, 0,
+                                title == null ? "" : title,
+                                child == null ? "" : child,
+                                GlideUtil.url(cover),
+                                "third_mp4", "", 0L, 0L, 0, url,
+                                headers == null ? "" : headers});
+
+                File path = FileUtil.getVideoDownloadPath(title, child);
+                path.mkdirs();
+                File sign = new File(path, ".DOWNLOADING");
+                if (!sign.exists()) sign.createNewFile();
+
+                MsgUtil.showMsg("已添加缓存任务");
                 start(-1);
             } catch (Exception e) {
                 MsgUtil.err(e);

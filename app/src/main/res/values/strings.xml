@@ -377,6 +377,7 @@
     <string name="source_detail_resolving">正在解析：%1$s</string>
     <string name="source_detail_started">已交给播放器；返回可换线路</string>
     <string name="source_detail_failed">解析失败，可换线路重试</string>
+    <string name="source_detail_hint_cache">点选集播放 · 长按可缓存本集（仅直链）</string>
     <string name="source_detail_failed_title">没有线路能播</string>
 
     <string name="source_list_title">第三方数据源</string>

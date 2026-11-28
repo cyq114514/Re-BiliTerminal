@@ -30,9 +30,9 @@ import java.util.Set;
  *
  * <p>覆盖三件最容易造成用户数据丢失的契约：
  * <ol>
- *   <li>onCreate 建出的 v5 表列集合完整，插入后能原样读回；</li>
- *   <li>v1/v3/v4 旧库升级到 v5 时只 ALTER 补列，历史下载记录一条不丢、旧列值不被重置；</li>
- *   <li>已是 v5 再打开（或重复 onUpgrade）是幂等的。</li>
+ *   <li>onCreate 建出的 v6 表列集合完整，插入后能原样读回；</li>
+ *   <li>v1/v3/v4 旧库升级到 v6 时只 ALTER 补列，历史下载记录一条不丢、旧列值不被重置；</li>
+ *   <li>已是 v6 再打开（或重复 onUpgrade）是幂等的。</li>
  * </ol>
  *
  * <p>另复现 DownloadService 依赖的两条 SQL 语义：{@code aid+cid} 已存在即不重复插入、
@@ -57,9 +57,10 @@ public class DownloadSqlHelperTest {
                     "title TEXT,child TEXT,cover TEXT," +
                     "download_type TEXT DEFAULT 'video',audio_url TEXT)";
 
-    private static final Set<String> V5_COLUMNS = new HashSet<>(Arrays.asList(
+    private static final Set<String> V6_COLUMNS = new HashSet<>(Arrays.asList(
             "id", "type", "state", "aid", "cid", "qn", "title", "child", "cover",
-            "download_type", "audio_url", "epid", "season_id", "season_type"));
+            "download_type", "audio_url", "epid", "season_id", "season_type",
+            "media_url", "media_headers"));
 
     private Context context;
 
@@ -78,12 +79,12 @@ public class DownloadSqlHelperTest {
     // ---------------------------------------------------------------- onCreate
 
     @Test
-    public void onCreateCreatesFullV5SchemaAndInsertRoundTrips() {
+    public void onCreateCreatesFullV6SchemaAndInsertRoundTrips() {
         DownloadSqlHelper helper = new DownloadSqlHelper(context);
         SQLiteDatabase db = helper.getWritableDatabase();
         try {
-            assertEquals(5, db.getVersion());
-            assertEquals(V5_COLUMNS, columns(db));
+            assertEquals(6, db.getVersion());
+            assertEquals(V6_COLUMNS, columns(db));
 
             db.execSQL("insert into download(type,state,aid,cid,qn,title,child,cover," +
                             "download_type,audio_url,epid,season_id,season_type) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -113,6 +114,21 @@ public class DownloadSqlHelperTest {
                 cursor.close();
             }
 
+            // v6 新增两列：第三方直链与请求头必须能原样存取
+            db.execSQL("insert into download(type,state,aid,cid,qn,title,child,cover,download_type," +
+                            "media_url,media_headers) values(?,?,?,?,?,?,?,?,?,?,?)",
+                    new Object[]{"video_single", "none", 3L, 4L, 80, "第三方缓存", "第1话",
+                            "http://cover/t.jpg", "third_mp4",
+                            "https://cdn.example/v.mp4", "Referer\u0001https://example.com"});
+            Cursor third = db.rawQuery("select media_url,media_headers from download where aid=3", null);
+            try {
+                assertTrue(third.moveToFirst());
+                assertEquals("https://cdn.example/v.mp4", third.getString(0));
+                assertTrue(third.getString(1).startsWith("Referer"));
+            } finally {
+                third.close();
+            }
+
             // 省略 download_type 时应落到建表默认值 'video'
             db.execSQL("insert into download(type,state,aid,cid,qn,title,child,cover) values(?,?,?,?,?,?,?,?)",
                     new Object[]{"video_single", "none", 1L, 2L, 16, "默认类型标题", "", ""});
@@ -132,23 +148,23 @@ public class DownloadSqlHelperTest {
 
     // -------------------------------------------------------------- 旧库迁移
 
-    /** 模拟真实的 v4 库（番剧三列尚未加入）：升级后历史记录不丢，旧列值不被重置，新列取默认 0。 */
+    /** 模拟真实的 v4 库（番剧三列与媒体两列尚未加入）：升级后历史记录不丢，旧列值不被重置，新列取默认 0/NULL。 */
     @Test
-    public void v4DatabaseUpgradesToV5WithoutLosingHistory() {
+    public void v4DatabaseUpgradesToV6WithoutLosingHistory() {
         createLegacyV4Database(4);
         assertUpgradeKeepsV4History();
     }
 
-    /** 模拟降级/异常写入导致的 v3 版本标记（表仍是 v1 的 9 列）：v3 → v5 两段迁移都要生效。 */
+    /** 模拟降级/异常写入导致的 v3 版本标记（表仍是 v1 的 9 列）：v3 → v6 三段迁移都要生效。 */
     @Test
-    public void v3DatabaseUpgradesToV5WithoutLosingHistory() {
+    public void v3DatabaseUpgradesToV6WithoutLosingHistory() {
         createLegacyV1Database(3);
         assertUpgradeKeepsV1History();
     }
 
-    /** 最初的 v1 库直接升到 v5：先补 download_type/audio_url，再补番剧三列，历史记录保留。 */
+    /** 最初的 v1 库直接升到 v6：先补 download_type/audio_url，再补番剧三列，最后补媒体两列，历史记录保留。 */
     @Test
-    public void v1DatabaseUpgradesToV5WithoutLosingHistory() {
+    public void v1DatabaseUpgradesToV6WithoutLosingHistory() {
         createLegacyV1Database(1);
         assertUpgradeKeepsV1History();
     }
@@ -157,12 +173,12 @@ public class DownloadSqlHelperTest {
         DownloadSqlHelper helper = new DownloadSqlHelper(context);
         SQLiteDatabase db = helper.getWritableDatabase();
         try {
-            assertEquals(5, db.getVersion());
-            assertEquals(V5_COLUMNS, columns(db));
+            assertEquals(6, db.getVersion());
+            assertEquals(V6_COLUMNS, columns(db));
             assertEquals(2, count(db, "select * from download"));
 
             Cursor cursor = db.rawQuery("select id,type,title,aid,cid,download_type,audio_url," +
-                    "epid,season_id,season_type from download order by id", null);
+                    "epid,season_id,season_type,media_url,media_headers from download order by id", null);
             try {
                 assertTrue(cursor.moveToFirst());
                 // 两条历史记录：id/title/aid/cid 原样保留
@@ -178,6 +194,9 @@ public class DownloadSqlHelperTest {
                 assertEquals(0L, cursor.getLong(7));
                 assertEquals(0L, cursor.getLong(8));
                 assertEquals(0, cursor.getInt(9));
+                //v6 的媒体两列对旧行无默认值 → NULL（读侧 DownloadSection 兜底为空串）
+                assertTrue(cursor.isNull(10));
+                assertTrue(cursor.isNull(11));
 
                 assertTrue(cursor.moveToNext());
                 assertEquals(2, cursor.getInt(0));
@@ -188,6 +207,9 @@ public class DownloadSqlHelperTest {
                 assertTrue(cursor.isNull(6));
                 assertEquals(0L, cursor.getLong(7));
                 assertEquals(0, cursor.getInt(9));
+                //v6 的媒体两列对旧行无默认值 → NULL（读侧 DownloadSection 兜底为空串）
+                assertTrue(cursor.isNull(10));
+                assertTrue(cursor.isNull(11));
 
                 assertFalse(cursor.moveToNext());
             } finally {
@@ -202,12 +224,12 @@ public class DownloadSqlHelperTest {
         DownloadSqlHelper helper = new DownloadSqlHelper(context);
         SQLiteDatabase db = helper.getWritableDatabase();
         try {
-            assertEquals(5, db.getVersion());
-            assertEquals(V5_COLUMNS, columns(db));
+            assertEquals(6, db.getVersion());
+            assertEquals(V6_COLUMNS, columns(db));
             assertEquals(2, count(db, "select * from download"));
 
             Cursor cursor = db.rawQuery("select id,type,title,aid,cid,download_type,audio_url," +
-                    "epid,season_id,season_type from download order by id", null);
+                    "epid,season_id,season_type,media_url,media_headers from download order by id", null);
             try {
                 assertTrue(cursor.moveToFirst());
                 assertEquals(1, cursor.getInt(0));
@@ -221,6 +243,9 @@ public class DownloadSqlHelperTest {
                 assertEquals(0L, cursor.getLong(7));
                 assertEquals(0L, cursor.getLong(8));
                 assertEquals(0, cursor.getInt(9));
+                //v6 的媒体两列对旧行无默认值 → NULL（读侧 DownloadSection 兜底为空串）
+                assertTrue(cursor.isNull(10));
+                assertTrue(cursor.isNull(11));
 
                 assertTrue(cursor.moveToNext());
                 assertEquals(2, cursor.getInt(0));
@@ -229,6 +254,9 @@ public class DownloadSqlHelperTest {
                 assertEquals("", cursor.getString(6));
                 assertEquals(0L, cursor.getLong(7));
                 assertEquals(0, cursor.getInt(9));
+                //v6 的媒体两列对旧行无默认值 → NULL（读侧 DownloadSection 兜底为空串）
+                assertTrue(cursor.isNull(10));
+                assertTrue(cursor.isNull(11));
 
                 assertFalse(cursor.moveToNext());
             } finally {
@@ -239,14 +267,14 @@ public class DownloadSqlHelperTest {
         }
     }
 
-    /** 已是最新版本（v5）再打开、再 onUpgrade 一次，都不应重建表或动数据。 */
+    /** 已是最新版本（v6）再打开、再 onUpgrade 一次，都不应重建表或动数据。 */
     @Test
     public void reopenLatestVersionIsIdempotent() {
         // 先用 helper 建库并写入一条完整记录
         DownloadSqlHelper first = new DownloadSqlHelper(context);
         SQLiteDatabase db = first.getWritableDatabase();
         try {
-            assertEquals(5, db.getVersion());
+            assertEquals(6, db.getVersion());
             db.execSQL("insert into download(type,state,aid,cid,qn,title,child,cover," +
                             "download_type,audio_url,epid,season_id,season_type) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     new Object[]{"video_single", "downloading", 5001L, 6001L, 64,
@@ -258,15 +286,15 @@ public class DownloadSqlHelperTest {
         DownloadSqlHelper second = new DownloadSqlHelper(context);
         SQLiteDatabase reopened = second.getWritableDatabase();
         try {
-            assertEquals(5, reopened.getVersion());
+            assertEquals(6, reopened.getVersion());
             assertEquals(1, count(reopened, "select * from download"));
             // 版本相同不会触发 onCreate/onUpgrade；列集合与数据都应保持原样
-            assertEquals(V5_COLUMNS, columns(reopened));
+            assertEquals(V6_COLUMNS, columns(reopened));
 
             // 直接再调一次 onUpgrade（oldVersion >= newVersion 的守卫）也不应破坏数据
-            second.onUpgrade(reopened, 5, 5);
-            second.onUpgrade(reopened, 6, 5);
-            assertEquals(5, reopened.getVersion());
+            second.onUpgrade(reopened, 6, 6);
+            second.onUpgrade(reopened, 7, 6);
+            assertEquals(6, reopened.getVersion());
             assertEquals(1, count(reopened, "select * from download"));
 
             Cursor cursor = reopened.rawQuery("select title,state,aid,cid from download", null);

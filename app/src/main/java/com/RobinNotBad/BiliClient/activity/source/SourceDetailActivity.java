@@ -22,8 +22,10 @@ import com.RobinNotBad.BiliClient.source.model.SourceChannel;
 import com.RobinNotBad.BiliClient.source.model.SourceEpisode;
 import com.RobinNotBad.BiliClient.source.model.SourceException;
 import com.RobinNotBad.BiliClient.source.model.SourceInfo;
+import com.RobinNotBad.BiliClient.source.model.SourceMedia;
 import com.RobinNotBad.BiliClient.source.model.SourceSubject;
 import com.RobinNotBad.BiliClient.source.play.ThirdPartyPlayback;
+import com.RobinNotBad.BiliClient.service.DownloadService;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
@@ -32,6 +34,7 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 源作品详情：线路 + 剧集 + 起播。
@@ -100,6 +103,7 @@ public class SourceDetailActivity extends InstanceActivity {
 
         adapter = new SourceEpisodeAdapter();
         adapter.setOnItemClickListener((episode, position) -> playEpisode(episode));
+        adapter.setOnItemLongClickListener((episode, position) -> showEpisodeMenu(episode));
         recycler.setLayoutManager(new CustomLinearManager(this));
         recycler.setAdapter(adapter);
 
@@ -287,6 +291,8 @@ public class SourceDetailActivity extends InstanceActivity {
         if (selectedChannel < 0 || selectedChannel >= channels.size()) return;
         final SourceChannel channel = channels.get(selectedChannel);
         adapter.update(channel.episodes);
+        //长按缓存是新交互，列表填好就把提示挂出来（解析/起播过程中不抢文案）
+        if (!resolving) statusText.setText(R.string.source_detail_hint_cache);
         int remembered = SourcePreferenceStore.getEpisodeIndex(scope);
         if (remembered >= 0 && remembered < channel.episodes.size()) {
             recycler.post(() -> recycler.scrollToPosition(remembered));
@@ -327,6 +333,66 @@ public class SourceDetailActivity extends InstanceActivity {
                                 .setMessage(reason)
                                 .setNegativeButton("知道了", null)
                                 .show();
+                    }
+                });
+    }
+
+    /**
+     * 长按选集：目前只提供「缓存本集」。
+     *
+     * <p>第三方源离线缓存分两阶段：本版只支持**源站直接给出的单文件地址**（mp4 等）；
+     * HLS（m3u8）需要分片下载 + AES 解密 + 拼接，属下一阶段，这里明确提示而不是假装支持。
+     */
+    private void showEpisodeMenu(SourceEpisode episode) {
+        new AdaptiveDialog.Builder(this)
+                .setTitle(episode.display())
+                .setMessage("缓存到本地：需要先把这集解析成直链；HLS（m3u8）分片流暂不支持缓存")
+                .setPositiveButton("缓存本集", (dialog, which) -> cacheEpisode(episode))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 只解析不播放：拿到直链 + 源站请求头后插下载队列，落盘由 DownloadService 的 third_mp4 分支负责 */
+    private void cacheEpisode(SourceEpisode episode) {
+        if (resolving) {
+            MsgUtil.showMsg("正在解析，请稍候");
+            return;
+        }
+        resolving = true;
+        statusText.setText(getString(R.string.source_detail_resolving, episode.display()));
+        ThirdPartyPlayback.resolve(this, info, subject, channels, selectedChannel, episode.index, scope,
+                new ThirdPartyPlayback.ResolveCallback() {
+                    @Override
+                    public void onStatus(String text) {
+                        if (!isFinishing()) statusText.setText(text);
+                    }
+
+                    @Override
+                    public void onResolved(SourceChannel channel, SourceEpisode target, SourceMedia media) {
+                        resolving = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        String url = media == null || media.mediaUrl == null ? "" : media.mediaUrl.trim();
+                        if (url.isEmpty()) {
+                            MsgUtil.showMsg("这条线路没有可用地址");
+                            return;
+                        }
+                        //HLS 分片流不能按单文件下载：直连只会存下几百字节的 m3u8 文本
+                        if (url.toLowerCase(Locale.ROOT).contains(".m3u8")) {
+                            statusText.setText(R.string.source_detail_started);
+                            MsgUtil.showMsg("这条线路是 HLS 分片流，缓存功能暂未支持");
+                            return;
+                        }
+                        DownloadService.startDownloadThird(subject.title, target.display(),
+                                subject.coverUrl, url, media.headersForIntent());
+                        statusText.setText("已加入缓存队列");
+                    }
+
+                    @Override
+                    public void onFailed(String reason) {
+                        resolving = false;
+                        if (isFinishing()) return;
+                        statusText.setText(R.string.source_detail_failed);
+                        MsgUtil.showMsg("解析失败：" + reason);
                     }
                 });
     }
