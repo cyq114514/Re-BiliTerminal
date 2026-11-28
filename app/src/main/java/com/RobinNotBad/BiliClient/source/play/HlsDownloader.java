@@ -222,7 +222,7 @@ public final class HlsDownloader {
         File tmp = new File(file.getParentFile(), "remux_tmp.mp4");
         int result;
         try {
-            result = MediaMerger.mergeAv(file, file, tmp, null, cancel::cancelled);
+            result = MediaMerger.remuxSingle(file, tmp, cancel::cancelled);
         } catch (Throwable t) {
             Logu.w(DOWNLOAD_TAG, "TS→MP4 remux 异常：" + t.getClass().getSimpleName());
             tmp.delete();

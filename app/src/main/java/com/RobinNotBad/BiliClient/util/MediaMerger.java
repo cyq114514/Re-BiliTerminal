@@ -276,6 +276,108 @@ public final class MediaMerger {
         }
     }
 
+    /**
+     * 单文件 remux：MPEG-TS → MP4（只换容器，不重编码）。
+     *
+     * <p>为什么不能直接复用 {@link #mergeAv}：那个方法是给 DASH 的「两文件、PTS 从 0 起」设计的，
+     * 原样把 {@code getSampleTime()} 写进 MediaMuxer。HLS 拼出来的 TS 有两个额外特性会让它失败
+     * （真机日志：{@code writeSampleData returned an error}）：
+     * <ul>
+     *   <li>PTS 起点是任意 90kHz 基数（可能大到"几小时"），直接当微秒用会溢出/被拒；</li>
+     *   <li>视频 PTS 因 B 帧回跳，同轨内非单调，MediaMuxer 要求严格递增。</li>
+     * </ul>
+     *
+     * <p>这里多两步：两轨共用一个基准归零（保持音画相对位置），每轨输出时间戳强制单调（回跳 +1µs）。
+     *
+     * @return {@link #RESULT_OK} 成功；其它值失败，调用方应保留源文件
+     */
+    public static int remuxSingle(File src, File out, StopChecker shouldStop) {
+        if (src == null || !src.exists()) return RESULT_NO_TRACK;
+        if (!hasEnoughSpace(out, src.length())) return RESULT_NO_SPACE;
+
+        MediaExtractor extractor = null;
+        MediaMuxer muxer = null;
+        boolean muxerStarted = false;
+        try {
+            extractor = new MediaExtractor();
+            extractor.setDataSource(src.getAbsolutePath());
+
+            int videoTrack = selectTrack(extractor, "video/");
+            int audioTrack = selectTrack(extractor, "audio/");
+            if (videoTrack < 0 && audioTrack < 0) {
+                Logu.e(TAG, "remux 跳过：没有可用的视频/音频轨");
+                return RESULT_NO_TRACK;
+            }
+            MediaFormat videoFormat = videoTrack >= 0 ? extractor.getTrackFormat(videoTrack) : null;
+            MediaFormat audioFormat = audioTrack >= 0 ? extractor.getTrackFormat(audioTrack) : null;
+
+            muxer = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            int videoOut = videoTrack >= 0 ? muxer.addTrack(videoFormat) : -1;
+            int audioOut = audioTrack >= 0 ? muxer.addTrack(audioFormat) : -1;
+            if (videoFormat != null && videoFormat.containsKey(KEY_ROTATION)) {
+                int rotation = videoFormat.getInteger(KEY_ROTATION);
+                if (rotation != 0) muxer.setOrientationHint(rotation);
+            }
+            muxer.start();
+            muxerStarted = true;
+
+            ByteBuffer buffer = ByteBuffer.allocateDirect(BUFFER_SIZE);
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            long globalBase = Long.MIN_VALUE;
+            long[] lastOut = {-1L, -1L};
+            int[] tracks = {videoTrack, audioTrack};
+            int[] outTracks = {videoOut, audioOut};
+
+            //一次只能 select 一条轨，所以按轨扫两遍；MediaMuxer 只要求「每轨内部单调」，不要求跨轨交错
+            for (int i = 0; i < 2; i++) {
+                if (tracks[i] < 0) continue;
+                extractor.selectTrack(tracks[i]);
+                extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+                while (true) {
+                    if (shouldStop != null && shouldStop.shouldStop()) return RESULT_STOPPED;
+                    long pts = extractor.getSampleTime();
+                    if (pts < 0) break;
+                    int size = extractor.readSampleData(buffer, 0);
+                    if (size < 0) break;
+                    if (globalBase == Long.MIN_VALUE) globalBase = pts;
+                    long outUs = pts - globalBase;
+                    if (outUs < 0) outUs = 0;
+                    if (outUs <= lastOut[i]) outUs = lastOut[i] + 1;   //B 帧回跳 → 强制递增
+                    lastOut[i] = outUs;
+                    buffer.position(0);
+                    buffer.limit(size);
+                    boolean sync = (extractor.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0;
+                    info.set(0, size, outUs, sync ? MediaExtractor.SAMPLE_FLAG_SYNC : 0);
+                    muxer.writeSampleData(outTracks[i], buffer, info);
+                    extractor.advance();
+                }
+                extractor.unselectTrack(tracks[i]);
+            }
+
+            muxer.stop();
+            muxerStarted = false;
+            return RESULT_OK;
+        } catch (Exception e) {
+            Logu.e(TAG, "remux 失败：" + e.getMessage());
+            return RESULT_FAILED;
+        } finally {
+            releaseExtractor(extractor);
+            if (muxerStarted) {
+                try {
+                    muxer.stop();
+                } catch (Exception e) {
+                    Logu.e(TAG, "remux 收尾失败，产物不完整：" + e.getMessage());
+                }
+            }
+            if (muxer != null) {
+                try {
+                    muxer.release();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
     /** 释放 extractor，释放失败不影响合并结果 */
     private static void releaseExtractor(MediaExtractor extractor) {
         if (extractor == null) return;
