@@ -4,8 +4,11 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
@@ -22,6 +25,7 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 
 import java.io.File;
 import java.lang.ref.WeakReference;
@@ -61,6 +65,25 @@ public class DownloadListActivity extends RefreshListActivity {
         if (btnBatch != null) {
             btnBatch.setVisibility(View.VISIBLE);
             btnBatch.setOnClickListener(v -> toggleManage());
+            //圆屏顶栏重排后时钟/标题都居中，两侧落在弧区外（384 表实测 btn_batch 左上角
+            //出圆 15dp）；旧版把这类动作收进底部「⋮」，⋮ 已按批次 0 定稿整体移除。
+            //本页没有可复用的行，把它下移到顶栏下方的内容区首行（与收藏页排序 chip 同层，
+            //该高度带整行宽都在圆内），批量/删除(n) 的状态文本与点击逻辑不变。
+            //方屏/手机保持 XML 原位。
+            ScreenProfile.Profile profile = getScreenProfile();
+                if (profile != null && profile.roundUi) {
+                    ViewGroup top = findViewById(R.id.top);
+                    ViewGroup listContainer = findViewById(R.id.listContainer);
+                if (top != null && listContainer != null && btnBatch.getParent() == top) {
+                    top.removeView(btnBatch);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.gravity = Gravity.CENTER_HORIZONTAL;
+                    lp.topMargin = profile.dp(4);
+                    lp.bottomMargin = profile.dp(2);
+                    listContainer.addView(btnBatch, 0, lp);
+                }
+            }
         }
 
         CenterThreadPool.run(() -> {

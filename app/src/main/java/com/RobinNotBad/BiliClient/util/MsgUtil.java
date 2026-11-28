@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -72,6 +73,15 @@ public class MsgUtil {
     }
 
     public static void processSnackEvent(SnackEvent snackEvent, View view) {
+        processSnackEvent(snackEvent, view, 0);
+    }
+
+    /**
+     * @param bottomInsetPx 提示条抬高的底部余量 px。圆屏列表页把容器底部安全余量移进了
+     *                      列表（贴弧滚动），Snackbar 挂在内容容器上会重新落进弧区下巴，
+     *                      由调用方（BaseActivity）传回该余量把提示条抬回圆内；其余场景传 0。
+     */
+    public static void processSnackEvent(SnackEvent snackEvent, View view, int bottomInsetPx) {
         long currentTime = System.currentTimeMillis();
 
         int duration;
@@ -85,7 +95,7 @@ public class MsgUtil {
         if (currentTime >= endTime) {
             EventBus.getDefault().removeStickyEvent(snackEvent);
         } else {
-            createSnack(view, snackEvent.getMessage(), (int) (endTime - currentTime))
+            createSnack(view, snackEvent.getMessage(), (int) (endTime - currentTime), null, bottomInsetPx)
                     .show();
         }
 
@@ -104,11 +114,16 @@ public class MsgUtil {
     }
 
     public static Snackbar createSnack(View view, CharSequence text, int duration) {
-        return createSnack(view, text, duration, null);
+        return createSnack(view, text, duration, null, 0);
     }
 
     @SuppressLint({"ClickableViewAccessibility", "RestrictedApi"})
     public static Snackbar createSnack(View view, CharSequence text, int duration, Action action) {
+        return createSnack(view, text, duration, action, 0);
+    }
+
+    @SuppressLint({"ClickableViewAccessibility", "RestrictedApi"})
+    public static Snackbar createSnack(View view, CharSequence text, int duration, Action action, int bottomInsetPx) {
         Snackbar snackbar;
         snackbar = Snackbar.make(view, text, duration);
         snackbar.setBackgroundTint(Color.argb(0x85, 0x80, 0x80, 0x80));
@@ -116,6 +131,13 @@ public class MsgUtil {
         View snackBarView = snackbar.getView();
         snackBarView.setOnTouchListener((v, event) -> false);
         snackBarView.setPadding(ToolsUtil.dp2px(6), 0, 0, 0);
+        if (bottomInsetPx > 0) {
+            ViewGroup.LayoutParams rawLp = snackBarView.getLayoutParams();
+            if (rawLp instanceof ViewGroup.MarginLayoutParams) {
+                ((ViewGroup.MarginLayoutParams) rawLp).bottomMargin = bottomInsetPx;
+                snackBarView.setLayoutParams(rawLp);
+            }
+        }
         SnackbarContentLayout contentLayout = ((SnackbarContentLayout) ((FrameLayout) snackBarView).getChildAt(0));
 
         if (action != null) snackbar.setAction(action.getText(), action.getOnClickListener());

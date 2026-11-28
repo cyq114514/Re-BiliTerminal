@@ -904,7 +904,12 @@ public class BaseActivity extends AppCompatActivity {
         //挂到内容容器上而不是 DecorView：内容容器带着「界面边距」的 padding，提示条才会跟着内缩，
         //不会掉进圆屏设备的下巴里（DecorView 现在没有 padding 了，见 applyContentPadding）
         View host = findViewById(android.R.id.content);
-        MsgUtil.processSnackEvent(event, host != null ? host : getWindow().getDecorView().getRootView());
+        //贴弧列表页（applyRoundListEdgeToEdge）把容器底部余量移进了列表，容器 padding 归零后
+        //提示条会重新落进下巴（批次 8 圆屏冒烟实测 downloads 页出圆 7dp）——把该余量作为
+        //Snackbar 的 bottomMargin 传回去，提示条抬回圆内
+        int bottomInset = (roundListEdgeToEdge && screenProfile != null) ? roundInsetB : 0;
+        MsgUtil.processSnackEvent(event, host != null ? host : getWindow().getDecorView().getRootView(),
+                bottomInset);
         //sticky 事件只应被消费一次：此前 onStart 注册与 onResume 各取一次，换页后还会把
         //上一页的"下载列表为空"之类提示重新弹出来（番剧详情页实测）
         EventBus.getDefault().removeStickyEvent(event);

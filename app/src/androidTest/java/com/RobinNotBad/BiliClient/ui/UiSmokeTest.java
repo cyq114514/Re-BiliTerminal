@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -376,6 +377,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     private void collectRoundBad(View view, Activity activity, int cx, int cy, int radius,
                                  float tolerance, List<String> out) {
         if (out.size() >= 8 || view.getVisibility() != View.VISIBLE) return;
+        //随列表滚动的内容（卡片/头部项）豁免：贴弧滚动是批次 0 定稿设计——容器底部余量
+        //移进 RecyclerView 后，卡片"滚动中自然铺进底部弧区、被圆弧逐行裁掉"（见
+        //BaseActivity.applyRoundListEdgeToEdge javadoc），出圆是设计内形态而非回归。
+        //门禁继续覆盖所有固定件：顶栏、筛选/排序行、空态、Snackbar、弹窗等。
+        if (hasRecyclerViewAncestor(view)) return;
         boolean text = view instanceof TextView;
         boolean leafControl = view.isClickable() && !(view instanceof ViewGroup);
         if (text || leafControl) {
@@ -408,6 +414,15 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 if (out.size() >= 8) return;
             }
         }
+    }
+
+    private static boolean hasRecyclerViewAncestor(View view) {
+        for (View p = view.getParent() instanceof View ? (View) view.getParent() : null;
+             p != null;
+             p = p.getParent() instanceof View ? (View) p.getParent() : null) {
+            if (p instanceof RecyclerView) return true;
+        }
+        return false;
     }
 
     /**
