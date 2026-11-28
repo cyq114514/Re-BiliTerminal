@@ -281,9 +281,12 @@ public class DownloadService extends Service {
                             }
 
                             toastState("下载封面");
+                            //第三方单集的媒体目录是「作品/集」，而缓存列表只读「作品/cover.png」；
+                            //由 DownloadSection.coverFile 统一决定落点（B 站条目不受影响）
+                            File coverFile = task.coverFile(path_single);
                             result = thirdCache
-                                    ? downloadThirdCover(task, new File(path_single, "cover.png"))
-                                    : downFile(task.url_cover, new File(path_single, "cover.png"));
+                                    ? downloadThirdCover(task, coverFile)
+                                    : downFile(task.url_cover, coverFile);
                             //第三方封面来自源站/图片代理，随时可能 403：少一张封面不该让整集作废
                             if (result != NORMAL && !thirdCache) {
                                 failed = true;
@@ -751,12 +754,59 @@ public class DownloadService extends Service {
             Logu.w("download", "封面 URL 来自任务：" + briefUrl(url));
         }
         if (url.isEmpty()) return ERR_NETWORK;
+
+        int result = downloadThirdCoverUrl(section, file, url);
+        if (result == NORMAL) {
+            Logu.w("download", "封面已缓存 size=" + file.length() + " path=" + file.getAbsolutePath());
+            return NORMAL;
+        }
+        //下载被取消（started=false）时不要再发起兜底查询，否则用户点了取消还要多等一次网络
+        if (result == ERR_UNKNOWN || !started) return result;
+
+        //源站封面可能过期/防盗链/代理抽风：按作品名去 Bangumi 兜一张再试一次。
+        String fallback = resolveThirdCover(section.title, "");
+        Logu.w("download", "封面下载失败(" + result + ")，Bangumi 兜底："
+                + (fallback.isEmpty() ? "无结果" : briefUrl(fallback)));
+        //同一地址已经试过反代 + 直连两条路，原样重试没有意义
+        if (fallback.isEmpty() || fallback.equals(url)) return result;
+
+        //两次请求的是不同图片，不能把上一次的半截文件当续传起点
+        if (file.exists() && !file.delete()) return result;
+        int retry = downloadThirdCoverUrl(section, file, fallback);
+        Logu.w("download", "封面兜底下载结果=" + retry + " size=" + file.length());
+        return retry;
+    }
+
+    /**
+     * 一条封面地址的完整尝试。
+     *
+     * <p>Bangumi 图床先走 {@code /rbp} 反代（wsrv.nl 在部分国内移动网络被 TLS reset/403，
+     * 2026-11-29 真机取证），反代失败再按原地址直下；第三方源封面没有反代映射，直接走原地址。
+     */
+    private int downloadThirdCoverUrl(DownloadSection section, File file, String url) throws IOException {
+        if (!BgmApi.coverProxyUrl(url).isEmpty()) {
+            if (BgmApi.downloadCover(url, file)) {
+                Logu.w("download", "反代封面下载成功 size=" + file.length());
+                return NORMAL;
+            }
+            Logu.w("download", "反代封面失败，改试原地址：" + briefUrl(url));
+        }
+        return downloadThirdCoverFrom(section, file, url);
+    }
+
+    /** 下载一次封面并校验非空：0 字节响应（代理限流/空 200）不能当成功 */
+    private int downloadThirdCoverFrom(DownloadSection section, File file, String url) throws IOException {
         HttpUrl parsed = HttpUrl.parse(url);
         if (parsed == null) {
             Logu.w("download", "封面 URL 无法解析：" + briefUrl(url));
             return ERR_NETWORK;
         }
-        return downloadFrom(new MediaSource(parsed.toString(), false), file, section.mediaHeaderMap());
+        int result = downloadFrom(new MediaSource(parsed.toString(), false), file, section.mediaHeaderMap());
+        if (result == NORMAL && (!file.exists() || file.length() == 0)) {
+            Logu.w("download", "封面响应为空：" + briefUrl(url));
+            return ERR_NETWORK;
+        }
+        return result;
     }
 
     /** 日志里只留 80 字符，避免把带签名的长 URL 整条写进 logcat */

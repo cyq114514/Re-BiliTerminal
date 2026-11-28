@@ -16,6 +16,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 
+import java.io.File;
 import java.util.Map;
 
 /**
@@ -74,6 +75,55 @@ public class DownloadThirdCacheTest {
         assertEquals(3, withChild("03").episodeNumber());
         assertEquals(0, withChild("HD中字").episodeNumber());
         assertEquals(0, withChild("").episodeNumber());
+    }
+
+    // ---------------------------------------------------------- 封面落盘位置
+
+    /**
+     * 「缓存」页只读「作品目录/cover.png」，第三方单集的媒体目录多一层「集」：
+     * 封面必须提到作品目录，否则视频能列出但卡片永远是占位图。
+     */
+    @Test
+    public void thirdSingleCoverTargetsWorkDirectory() {
+        File root = new File(System.getProperty("java.io.tmpdir"), "bili-cover-test");
+        File mediaDir = new File(new File(root, "作品A"), "第01话");
+
+        for (String type : new String[]{"third_mp4", "third_hls"}) {
+            DownloadSection third = new DownloadSection();
+            third.type = "video_single";
+            third.downloadType = type;
+            third.title = "作品A";
+            third.child = "第01话";
+
+            assertEquals(type + " 的封面应落在作品目录",
+                    new File(new File(root, "作品A"), "cover.png"), third.coverFile(mediaDir));
+        }
+    }
+
+    @Test
+    public void thirdSingleWithoutChildKeepsMediaDirectory() {
+        File root = new File(System.getProperty("java.io.tmpdir"), "bili-cover-test");
+        File mediaDir = new File(root, "剧场版");
+
+        DownloadSection third = new DownloadSection();
+        third.type = "video_single";
+        third.downloadType = "third_mp4";
+        third.child = "";
+
+        assertEquals(new File(mediaDir, "cover.png"), third.coverFile(mediaDir));
+    }
+
+    @Test
+    public void ugcCoverKeepsMediaDirectory() {
+        File root = new File(System.getProperty("java.io.tmpdir"), "bili-cover-test");
+        File mediaDir = new File(root, "普通视频");
+
+        DownloadSection ugc = new DownloadSection();
+        ugc.type = "video_single";
+        ugc.downloadType = "video";
+        ugc.child = "";
+
+        assertEquals(new File(mediaDir, "cover.png"), ugc.coverFile(mediaDir));
     }
 
     private static DownloadSection withChild(String child) {

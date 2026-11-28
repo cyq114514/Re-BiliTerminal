@@ -192,7 +192,9 @@ public class LocalListActivity extends InstanceActivity {
                 LocalVideo localVideo = new LocalVideo();
                 localVideo.title = video.getName();
 
-                localVideo.cover = (new File(video, "cover.png")).toString();
+                //作品层封面：B 站多集/单集与新版第三方单集都落在这里
+                File rootCover = new File(video, "cover.png");
+                localVideo.cover = rootCover.toString();
 
                 localVideo.pageList = new ArrayList<>();
                 localVideo.danmakuFileList = new ArrayList<>();
@@ -223,6 +225,9 @@ public class LocalListActivity extends InstanceActivity {
                     File[] pages = video.listFiles(); // 分页视频
                     if (pages != null) {
                         boolean allAudio = true;
+                        //旧版第三方单集（以及把封面写在集目录的其他缓存）没有作品层封面：
+                        //记下第一个有媒体的分集封面，循环后回落，避免卡片恒为占位图
+                        File pageCover = null;
                         for (File page : pages) {
                             if (page.isDirectory()) {
                                 File mark = new File(page, ".DOWNLOADING");
@@ -239,6 +244,10 @@ public class LocalListActivity extends InstanceActivity {
 
                                 if (pageMediaFile != null) {
                                     if (pageMediaFile == pageVideoFile) allAudio = false;
+                                    if (pageCover == null) {
+                                        File childCover = new File(page, "cover.png");
+                                        if (childCover.exists()) pageCover = childCover;
+                                    }
                                     localVideo.pageList.add(page.getName());
                                     localVideo.sizeList.add(pageMediaFile.length());
                                     localVideo.videoFileList.add(pageMediaFile.toString());
@@ -246,6 +255,8 @@ public class LocalListActivity extends InstanceActivity {
                                 }
                             }
                         }
+                        if (!rootCover.exists() && pageCover != null)
+                            localVideo.cover = pageCover.toString();
                         localVideo.audioOnly = allAudio && !localVideo.videoFileList.isEmpty();
                         localVideo.calcTotalSize();
                         if (localVideo.videoFileList.size() > 0)

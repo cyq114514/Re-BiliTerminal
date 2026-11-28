@@ -13,7 +13,10 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -59,8 +62,10 @@ import okhttp3.ResponseBody;
  *
  * <p>逐个候选真实请求，第一个成功者被记住 24 小时（见 {@link #candidateBases()}）。
  *
- * <p><b>封面图不走反代</b>：反代的 {@code /lain/*} 图片路由实测 404（302 跳过去是 nginx 404 页），
- * 图片链路维持 wsrv.nl 代理（见 {@link #imageFor(String, int)}），与接口源解耦。
+ * <p><b>封面显示仍走 wsrv，缓存下载走反代</b>：{@link #imageFor(String, int)} 生成的展示地址
+ * 维持 wsrv.nl（令牌不能发给第三方图片代理）；但**缓存封面下载**走已鉴权的
+ * {@code /rbp/lain}（{@link #downloadCover}），因为 wsrv 在部分国内移动网络会被
+ * TLS reset / 403（2026-11-29 真机取证）。两条链路互不影响。
  */
 public class BgmApi {
 
@@ -1073,11 +1078,9 @@ public class BgmApi {
      * 这里统一按像素宽请求（wsrv 会自动缩放到 w 指定的宽度）。
      * 用户关掉图片代理时原样返回，不破坏地址。
      *
-     * <p><b>为什么不用反代取图</b>：旧通道 {@code /basic/lain/…} 实测 nginx 404（2026-11-14 复测），
-     * 切过去会全站裂图。新通道 {@code /rbp/lain/…} 已可用（2026-11-29 实测 200 + image/jpeg，
-     * {@code /rbp/v0/…/image} 302 到它），但要走它就得带 {@code X-RB-Token}——令牌绝不能发给
-     * wsrv.nl 这种第三方图片代理；改直连反代属于行为变更（丢 wsrv 的缩放/webp），留待单独决策。
-     * 图片链路继续走 wsrv，与接口源解耦。
+     * <p><b>为什么显示不走反代</b>：反代图片要带 {@code X-RB-Token}，不能把令牌拼进交给
+     * Glide 的 URL（会被当成普通图片地址外发）；显示继续走 wsrv，用户关掉图片代理时原样返回。
+     * 缓存封面下载由 {@link #downloadCover} 单独走反代（见 {@link #coverProxyUrl}），不经过这里。
      */
     public static String imageFor(String raw, int widthPx) {
         String url = raw == null ? "" : raw.trim();
@@ -1092,6 +1095,139 @@ public class BgmApi {
                 .append(source.replace("&", "%26"));
         if (widthPx > 0) builder.append("&w=").append(widthPx).append("&output=webp&q=88");
         return builder.toString();
+    }
+
+    /** 封面文件上限：正常 Bangumi 原图几百 KB，超过这个数按异常响应处理，避免写爆缓存目录 */
+    private static final long MAX_COVER_BYTES = 8L * 1024 * 1024;
+
+    /**
+     * 把 Bangumi 图床地址映射到反代的 {@code /rbp} 图片路由；不是 Bangumi 图返回空串。
+     *
+     * <p>wsrv.nl 在部分国内移动网络会被 TLS reset / 403（2026-11-29 真机取证：封面 URL
+     * 正确但两次下载都失败、size=0；反代 {@code /rbp/lain/…} 同网实测 200 + image/jpeg）。
+     * 因此缓存封面时优先走反代，wsrv/直连只作为兜底。
+     *
+     * <p>支持三种输入：{@code lain.bgm.tv} 原图、{@code api.bgm.tv/v0/…/image}、
+     * 已包一层的 {@code wsrv.nl/?url=…}（先拆出内层地址）。反代根路径 {@code /rbp}
+     * 由 nginx 剥掉再转发，所以客户端拼 {@code /rbp/lain/…}，上游看到 {@code /lain/…}。
+     */
+    public static String coverProxyUrl(String raw) {
+        String url = raw == null ? "" : raw.trim();
+        if (url.isEmpty()) return "";
+        if (url.startsWith("http://")) url = "https://" + url.substring("http://".length());
+
+        HttpUrl parsed = HttpUrl.parse(url);
+        if (parsed == null) return "";
+        //wsrv 只取内层原始地址；内层可能不带 scheme（imageFor 生成时就去掉了 https://）
+        if ("wsrv.nl".equalsIgnoreCase(parsed.host())) {
+            String inner = parsed.queryParameter("url");
+            if (inner == null || inner.trim().isEmpty()) return "";
+            inner = inner.trim();
+            if (inner.startsWith("http://")) inner = "https://" + inner.substring("http://".length());
+            if (!inner.startsWith("https://")) inner = "https://" + inner;
+            parsed = HttpUrl.parse(inner);
+            if (parsed == null) return "";
+        }
+
+        String host = parsed.host();
+        String path = parsed.encodedPath();
+        String query = parsed.query() == null ? "" : "?" + parsed.encodedQuery();
+        //已经是反代图片地址（含 /rbp/v0 的 302 入口）：不要再套一层
+        if (PROXY_HOST.equalsIgnoreCase(host) && path.startsWith("/rbp/")) return parsed.toString();
+        if ("lain.bgm.tv".equalsIgnoreCase(host))
+            return BASE_RB + "/lain" + path + query;
+        if ("api.bgm.tv".equalsIgnoreCase(host) && path.startsWith("/v0/"))
+            return BASE_RB + path + query;
+        return "";
+    }
+
+    /**
+     * 下载 Bangumi 封面到本地：走已鉴权的反代客户端（自动带 X-RB-Token，跟随同 host 302）。
+     *
+     * <p>先写 {@code .part} 再改名，失败不会留下半张图让 Glide 当成有效封面；
+     * 响应为空、非图片、超过上限都判失败。
+     *
+     * @return true = file 已写入非空图片
+     */
+    public static boolean downloadCover(String raw, File file) {
+        String url = coverProxyUrl(raw);
+        if (url.isEmpty() || file == null) return false;
+
+        File parent = file.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            Logu.w("bgm-cover", "封面目录创建失败：" + parent);
+            return false;
+        }
+        File part = new File(file.getPath() + ".part");
+
+        Response response = null;
+        InputStream inputStream = null;
+        FileOutputStream outputStream = null;
+        try {
+            Request request = new Request.Builder()
+                    .url(url)
+                    .header("User-Agent", userAgent())
+                    .header("Accept", "image/*,*/*;q=0.8")
+                    .build();
+            response = client().newCall(request).execute();
+            if (!response.isSuccessful() || response.body() == null) {
+                Logu.w("bgm-cover", "HTTP " + response.code() + " host="
+                        + (HttpUrl.parse(url) == null ? "?" : HttpUrl.parse(url).host()));
+                return false;
+            }
+            String contentType = response.header("Content-Type");
+            if (contentType != null
+                    && !contentType.toLowerCase(Locale.ROOT).startsWith("image/")
+                    && !contentType.toLowerCase(Locale.ROOT).startsWith("application/octet-stream")) {
+                Logu.w("bgm-cover", "响应不是图片：" + contentType);
+                return false;
+            }
+
+            inputStream = response.body().byteStream();
+            outputStream = new FileOutputStream(part);
+            byte[] buffer = new byte[16 * 1024];
+            long total = 0;
+            int len;
+            while ((len = inputStream.read(buffer)) != -1) {
+                total += len;
+                if (total > MAX_COVER_BYTES) {
+                    Logu.w("bgm-cover", "封面超过上限：" + total);
+                    return false;
+                }
+                outputStream.write(buffer, 0, len);
+            }
+            outputStream.flush();
+            if (total <= 0) {
+                Logu.w("bgm-cover", "封面响应为空");
+                return false;
+            }
+            if (file.exists() && !file.delete()) return false;
+            if (!part.renameTo(file)) {
+                Logu.w("bgm-cover", "封面改名失败：" + file);
+                return false;
+            }
+            return true;
+        } catch (IOException e) {
+            Logu.w("bgm-cover", "封面下载异常 " + e.getClass().getSimpleName()
+                    + " host=" + (HttpUrl.parse(url) == null ? "?" : HttpUrl.parse(url).host()));
+            return false;
+        } finally {
+            if (inputStream != null) {
+                try {
+                    inputStream.close();
+                } catch (IOException ignored) {
+                }
+            }
+            if (outputStream != null) {
+                try {
+                    outputStream.close();
+                } catch (IOException ignored) {
+                }
+            }
+            if (response != null) response.close();
+            //改名成功后 part 已不存在；失败/未完成时清掉临时文件
+            if (part.exists()) part.delete();
+        }
     }
 
     /** 热门榜缓存：6 小时内不重复请求，超时才后台刷新（榜单不会分钟级变化） */

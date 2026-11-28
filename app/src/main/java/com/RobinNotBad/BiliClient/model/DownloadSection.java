@@ -130,6 +130,25 @@ public class DownloadSection {
         return isThirdDirect() || isThirdHls();
     }
 
+    /**
+     * 缓存封面落盘位置。
+     *
+     * <p>「缓存」页按「作品目录/cover.png」取封面（LocalListActivity.scan），而第三方单集的
+     * 媒体目录多一层「作品/集」；封面若跟着媒体目录走，视频能列出来但卡片永远是占位图。
+     * 所以第三方单集把封面提到作品目录；B 站单集/多集与无集名的第三方条目维持原目录。
+     *
+     * @param mediaDir 该条目的媒体目录（video.mp4 / audio.m4a 所在目录）
+     */
+    public File coverFile(File mediaDir) {
+        if (isThirdCache() && "video_single".equals(type)
+                && title != null && !title.isEmpty()
+                && child != null && !child.isEmpty()) {
+            File workDir = mediaDir.getParentFile();
+            if (workDir != null) return new File(workDir, "cover.png");
+        }
+        return new File(mediaDir, "cover.png");
+    }
+
     /** 第三方源请求头；老库/损坏数据返回空 Map，下载时回退默认头 */
     public Map<String, String> mediaHeaderMap() {
         return SourceMedia.headersFromIntent(mediaHeaders);

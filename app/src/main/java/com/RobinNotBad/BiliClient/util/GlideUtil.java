@@ -153,6 +153,20 @@ public class GlideUtil {
     //列表封面统一入口：新版美学下 16:10 CenterCrop + 10dp 圆角（Re-WearBili 语言）；
     //关闭新版时恢复旧版 fitCenter 自适应 + 5dp 圆角
     public static void requestCover(ImageView view, String url, int placeholder) {
+        requestCoverInternal(view, url(url), placeholder);
+    }
+
+    /**
+     * 第三方源/本地文件封面：地址原样加载。
+     *
+     * <p>{@link #requestCover} 会调用 {@link #url(String)} 给 http 图片追加 B 站处理参数
+     * （{@code @...q_...w.webp}），源站图会直接 404；第三方封面必须走这个入口。
+     */
+    public static void requestCoverRaw(ImageView view, String url, int placeholder) {
+        requestCoverInternal(view, url == null ? "" : url, placeholder);
+    }
+
+    private static void requestCoverInternal(ImageView view, String modelUrl, int placeholder) {
         if (skipIfHostDead(view)) return;
         boolean newUi = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true);
         if (view instanceof RatioImageView) {
@@ -160,7 +174,7 @@ public class GlideUtil {
         }
         if (newUi) {
             view.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            Glide.with(view).asDrawable().load(url(url))
+            Glide.with(view).asDrawable().load(modelUrl)
                     .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
                     .format(DecodeFormat.PREFER_RGB_565)
                     .transition(GlideUtil.getTransitionOptions())
@@ -171,7 +185,7 @@ public class GlideUtil {
         } else {
             //旧版观感：fitCenter 自适应 + 5dp 圆角（与历史版本各封面调用点的 RoundedCorners(5) 一致）
             view.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            Glide.with(view).asDrawable().load(url(url))
+            Glide.with(view).asDrawable().load(modelUrl)
                     .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
                     .format(DecodeFormat.PREFER_RGB_565)
                     .transition(GlideUtil.getTransitionOptions())

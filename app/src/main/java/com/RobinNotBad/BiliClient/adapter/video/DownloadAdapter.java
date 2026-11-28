@@ -187,9 +187,15 @@ public class DownloadAdapter extends RecyclerView.Adapter<DownloadAdapter.Downlo
                     extra.setText("未知状态？");
             }
 
-            if (!section.url_cover.isEmpty())
-                //封面走 GlideUtil.url() 的服务端降采样（@25q_512w），避免直载原始大图（requestCover 内部已走 url()）
-                GlideUtil.requestCover(cover, section.url_cover, R.mipmap.placeholder);
+            if (section.url_cover != null && !section.url_cover.isEmpty()) {
+                if (section.isThirdCache()) {
+                    //第三方封面不是 B 站图床，requestCover 内部的 B 站图片参数会让源站 404
+                    GlideUtil.requestCoverRaw(cover, section.url_cover, R.mipmap.placeholder);
+                } else {
+                    //封面走 GlideUtil.url() 的服务端降采样（@25q_512w），避免直载原始大图
+                    GlideUtil.requestCover(cover, section.url_cover, R.mipmap.placeholder);
+                }
+            }
         }
 
         /**
