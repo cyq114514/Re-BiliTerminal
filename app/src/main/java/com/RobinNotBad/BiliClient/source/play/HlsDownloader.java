@@ -24,6 +24,7 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import okhttp3.CookieJar;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -62,6 +63,32 @@ public final class HlsDownloader {
     /** 取消检查：由 DownloadService 的 started 决定，用户点取消/服务停止时退出 */
     public interface Canceller {
         boolean cancelled();
+    }
+
+    /**
+     * 最近一次失败原因（人话，供 DownloadService 直接上屏）。
+     *
+     * <p>下载失败现在只有「网络错误/文件错误」两种笼统文案，用户和排查者都看不出是
+     * 防盗链 403、返回了 HTML、还是分片全挂。下载是单 worker 串行，用静态字段记录即可。
+     */
+    private static volatile String lastError = "";
+
+    public static String lastError() {
+        return lastError;
+    }
+
+    private static void markError(String message) {
+        lastError = message == null ? "" : message;
+        Logu.w(DOWNLOAD_TAG, lastError);
+    }
+
+    private static String hostOf(String url) {
+        try {
+            HttpUrl parsed = HttpUrl.parse(url);
+            return parsed == null ? "?" : parsed.host();
+        } catch (Throwable t) {
+            return "?";
+        }
     }
 
     private static final int PARALLEL = 3;
@@ -114,13 +141,15 @@ public final class HlsDownloader {
 
         Playlist playlist = null;
         String url = media.mediaUrl.trim();
+        String lastBody = "";
         try {
             // 多级播放列表：master → variant（最多 3 层，够覆盖常见 CDN）
             for (int depth = 0; depth < MAX_PLAYLIST_DEPTH; depth++) {
                 String body = fetchText(url, headers);
-                Playlist parsed = parse(body);
+                lastBody = body == null ? "" : body;
+                Playlist parsed = parsePlaylist(body, url);
                 if (parsed.unsupported) {
-                    Logu.w(DOWNLOAD_TAG, "不支持的播放列表特性：" + parsed.reason);
+                    markError("该流不支持下载：" + parsed.reason);
                     return RESULT_UNSUPPORTED;
                 }
                 if (parsed.variantUrl == null) {
@@ -130,12 +159,21 @@ public final class HlsDownloader {
                 url = parsed.variantUrl;
             }
         } catch (IOException e) {
-            Logu.w(DOWNLOAD_TAG, "拉取播放列表失败：" + e.getMessage());
+            //防盗链最常见的表现就是 403，或 200 + 一张 HTML/JSON 错误页，必须把原因留下来
+            markError("拉取播放列表失败：" + e.getMessage() + "（host=" + hostOf(url) + "）");
             return RESULT_NETWORK;
         }
-        if (playlist == null || playlist.segments.isEmpty()) return RESULT_NETWORK;
+        if (playlist == null || playlist.segments.isEmpty()) {
+            //最容易被误判成"网络错误"的一类：源站回了 200，但内容不是 m3u8（防盗链页/错误 JSON）
+            String head = lastBody.replace('\n', ' ').replace('\r', ' ');
+            if (head.length() > 120) head = head.substring(0, 120) + "…";
+            markError((lastBody.contains("#EXTM3U")
+                    ? "播放列表里没有可用分片（可能是加密/字节区间格式）"
+                    : "返回内容不是 m3u8，疑似被防盗链拦截") + "：" + head);
+            return RESULT_NETWORK;
+        }
         if (playlist.segments.size() > MAX_SEGMENTS) {
-            Logu.w(DOWNLOAD_TAG, "分片过多：" + playlist.segments.size());
+            markError("分片过多：" + playlist.segments.size());
             return RESULT_UNSUPPORTED;
         }
         if (cancel.cancelled()) return RESULT_CANCEL;
@@ -359,8 +397,15 @@ public final class HlsDownloader {
     }
 
     private static byte[] fetchBytes(String url, Map<String, String> headers) throws IOException {
-        if (UrlGuard.check(url) != null) throw new IOException("地址被安全检查拒绝");
-        Request.Builder builder = new Request.Builder().url(url);
+        String reject = UrlGuard.check(url);
+        if (reject != null) throw new IOException("地址被安全检查拒绝：" + reject);
+        Request.Builder builder;
+        try {
+            builder = new Request.Builder().url(url);
+        } catch (Throwable t) {
+            //URL 里带未编码字符等：OkHttp 抛的是 IllegalArgumentException，不转成 IOException 会一路冒到 worker
+            throw new IOException("地址无法解析：" + t.getClass().getSimpleName());
+        }
         if (headers != null) {
             for (Map.Entry<String, String> entry : headers.entrySet()) {
                 if (entry.getKey() != null && entry.getValue() != null)
@@ -370,13 +415,29 @@ public final class HlsDownloader {
         Response response = null;
         try {
             response = client().newCall(builder.build()).execute();
-            if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
             ResponseBody body = response.body();
+            if (!response.isSuccessful()) {
+                //403/404 的响应体往往就是"哪里不对"的唯一线索（防盗链页/JSON 错误）
+                String snippet = "";
+                try {
+                    if (body != null) snippet = body.string();
+                } catch (Throwable ignored) {
+                }
+                if (snippet.length() > 80) snippet = snippet.substring(0, 80) + "…";
+                snippet = snippet.replace('\n', ' ').replace('\r', ' ');
+                throw new IOException("HTTP " + response.code()
+                        + (snippet.isEmpty() ? "" : " body=" + snippet));
+            }
             if (body == null) throw new IOException("空响应体");
             if (body.contentLength() > MAX_SEGMENT_BYTES) throw new IOException("分片过大");
             byte[] bytes = body.bytes();
             if (bytes.length > MAX_SEGMENT_BYTES) throw new IOException("分片过大");
             return bytes;
+        } catch (IOException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new IOException(t.getClass().getSimpleName()
+                    + (t.getMessage() == null ? "" : "：" + t.getMessage()));
         } finally {
             if (response != null) response.close();
         }
@@ -405,10 +466,29 @@ public final class HlsDownloader {
     }
 
     /**
-     * 解析 m3u8 文本。
+     * 先绝对化再解析。
      *
-     * <p>调用前应先经过 {@link HlsPlaylist#rewrite}（sink 原样返回），这样相对地址已经绝对化。
-     * 拿不到绝对地址（被 {@link UrlGuard} 判非法）的行会被忽略，避免把非法地址当真去下。
+     * <p>m3u8 里的分片普遍是相对路径（{@code 0000000.ts}），直接当 URL 会被 {@link UrlGuard}
+     * 判非法而整条丢掉，表现出来就是「播放列表里没有可用分片」——2026-11-29 真机日志踩过这个坑。
+     * {@link HlsPlaylist#rewrite} 会把分片行与 {@code URI="..."}（KEY/MAP）都按播放列表地址补全，
+     * sink 原样返回即可（不换成本地代理地址）。
+     */
+    static Playlist parsePlaylist(String body, String baseUrl) {
+        if (body == null) return parse(null);
+        String absolute = body;
+        try {
+            String rewritten = HlsPlaylist.rewrite(body, baseUrl, url -> url);
+            if (rewritten != null) absolute = rewritten;
+        } catch (Throwable t) {
+            Logu.w(DOWNLOAD_TAG, "播放列表地址补全失败，按原文解析：" + t.getClass().getSimpleName());
+        }
+        return parse(absolute);
+    }
+
+    /**
+     * 解析 m3u8 文本（分片地址须已是绝对地址，见 {@link #parsePlaylist}）。
+     *
+     * <p>拿不到绝对地址（被 {@link UrlGuard} 判非法）的行会被忽略，避免把非法地址当真去下。
      */
     static Playlist parse(String body) {
         Playlist playlist = new Playlist();

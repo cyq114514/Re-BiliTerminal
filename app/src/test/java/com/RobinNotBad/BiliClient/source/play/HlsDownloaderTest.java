@@ -131,6 +131,31 @@ public class HlsDownloaderTest {
     }
 
     @Test
+    public void relativeSegmentsAreResolvedAgainstPlaylistUrl() {
+        //真机踩过的坑：分片写成相对路径 0000000.ts，直接当 URL 会被 UrlGuard 丢掉，
+        //表现为「播放列表里没有可用分片」（2026-11-29 00:10 日志）
+        String body = "#EXTM3U\n"
+                + "#EXT-X-VERSION:3\n"
+                + "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n"
+                + "#EXTINF:3.68,\n0000000.ts\n"
+                + "#EXTINF:3.68,\n0000001.ts\n";
+        HlsDownloader.Playlist playlist = HlsDownloader.parsePlaylist(body,
+                "https://cdn.example.com/v/index.m3u8");
+        assertEquals(2, playlist.segments.size());
+        assertEquals("https://cdn.example.com/v/0000000.ts", playlist.segments.get(0));
+        assertEquals("https://cdn.example.com/v/0000001.ts", playlist.segments.get(1));
+        assertEquals("https://cdn.example.com/v/key.bin", playlist.keys.get(0).uri);
+    }
+
+    @Test
+    public void masterVariantRelativePathIsResolved() {
+        String body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nhigh/index.m3u8\n";
+        HlsDownloader.Playlist playlist = HlsDownloader.parsePlaylist(body,
+                "https://cdn.example.com/v/master.m3u8");
+        assertEquals("https://cdn.example.com/v/high/index.m3u8", playlist.variantUrl);
+    }
+
+    @Test
     public void unsafeSegmentsAreDropped() {
         String body = "#EXTM3U\n"
                 + "#EXTINF:6.0,\nhttp://127.0.0.1/seg0.ts\n"

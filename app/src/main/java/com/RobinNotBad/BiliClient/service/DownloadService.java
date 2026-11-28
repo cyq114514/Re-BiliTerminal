@@ -752,10 +752,10 @@ public class DownloadService extends Service {
             return NORMAL;
         }
         if (result == HlsDownloader.RESULT_CANCEL) return ERR_UNKNOWN;
-        if (result == HlsDownloader.RESULT_UNSUPPORTED) {
-            MsgUtil.showMsg("该流不支持缓存（SAMPLE-AES 或字节区间分片）");
-            return ERR_FILE;
-        }
+        //失败原因直接上屏：笼统的「网络错误」没法判断是防盗链 403、返回 HTML 还是分片全挂
+        String why = HlsDownloader.lastError();
+        if (why != null && !why.isEmpty()) MsgUtil.showMsgLong("缓存失败：" + why);
+        if (result == HlsDownloader.RESULT_UNSUPPORTED) return ERR_FILE;
         return result == HlsDownloader.RESULT_FILE ? ERR_FILE : ERR_NETWORK;
     }
 
