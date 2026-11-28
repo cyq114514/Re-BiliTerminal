@@ -251,6 +251,87 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # 手动触发的「测试包」：注入签名与全部凭据（Bangumi / 弹弹play）、产出签名 APK 上传 artifact，
+  # 但**不创建 Release、不部署官网、不改 versionCode** —— 仅用于真机验证凭据相关功能。
+  # 用法：Actions → CI → Run workflow（可选分支）→ 下载 artifact test-apk-<run_number>。
+  test-apk:
+    name: 测试包（手动 / 含凭据 / 不发版）
+    if: github.event_name == 'workflow_dispatch'
+    needs: [checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17（含 Gradle 缓存）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: 准备 Android SDK（platform 33 / build-tools）
+        run: ./scripts/ci-prepare-sdk.sh
+
+      - name: 写入构建配置（签名 + Bangumi + 弹弹play 凭据）
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
+          BGM_PROXY_AUTH: ${{ secrets.BGM_PROXY_AUTH }}
+          BGM_RB_SECRET: ${{ secrets.BGM_RB_SECRET }}
+          DANDAN_APP_ID: ${{ secrets.DANDAN_APP_ID }}
+          DANDAN_APP_SECRET: ${{ secrets.DANDAN_APP_SECRET }}
+        run: |
+          set -Eeuo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEY_PASSWORD" ] || [ -z "$ALIAS_NAME" ] || [ -z "$ALIAS_PASSWORD" ]; then
+            echo "::error::签名 secrets 不完整，无法产出可安装的测试包"
+            exit 1
+          fi
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            echo "$KEYSTORE_B64" | base64 -d > "$HOME/release.jks"
+            echo "KEY_PATH=$HOME/release.jks"
+            echo "KEY_PASSWORD=$KEY_PASSWORD"
+            echo "ALIAS_NAME=$ALIAS_NAME"
+            echo "ALIAS_PASSWORD=$ALIAS_PASSWORD"
+            if [ -n "$BGM_PROXY_AUTH" ]; then
+              echo "BGM_PROXY_AUTH=$BGM_PROXY_AUTH"
+            fi
+            if [ -n "$BGM_RB_SECRET" ]; then
+              echo "BGM_RB_SECRET=$BGM_RB_SECRET"
+            fi
+            if [ -n "$DANDAN_APP_ID" ] && [ -n "$DANDAN_APP_SECRET" ]; then
+              echo "DANDAN_APP_ID=$DANDAN_APP_ID"
+              echo "DANDAN_APP_SECRET=$DANDAN_APP_SECRET"
+            fi
+          } > local.properties
+          if [ -z "$DANDAN_APP_ID" ] || [ -z "$DANDAN_APP_SECRET" ]; then
+            echo "::warning::未配置 DANDAN_APP_ID / DANDAN_APP_SECRET，测试包不会有第三方弹幕"
+          fi
+          # 只打印键名，值一律抹掉
+          sed -E 's/(KEY_PASSWORD|ALIAS_PASSWORD|BGM_PROXY_AUTH|BGM_RB_SECRET|DANDAN_APP_ID|DANDAN_APP_SECRET)=.*/\1=***/' local.properties
+
+      - name: 构建测试包（Release 变体、同签名、versionCode 不变）
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: 校验签名
+        run: |
+          set -Eeuo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" | head -6
+
+      - name: 上传测试包
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-apk-${{ github.run_number }}
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: 发布（tag）
     # 只有 tag 推送才进入发布链；普通 PR / main push 永远不会拿到写权限与 secrets
@@ -323,6 +404,7 @@ jobs:
           ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
           ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
           BGM_PROXY_AUTH: ${{ secrets.BGM_PROXY_AUTH }}
+          BGM_RB_SECRET: ${{ secrets.BGM_RB_SECRET }}
           DANDAN_APP_ID: ${{ secrets.DANDAN_APP_ID }}
           DANDAN_APP_SECRET: ${{ secrets.DANDAN_APP_SECRET }}
         run: |
@@ -342,20 +424,26 @@ jobs:
             if [ -n "$BGM_PROXY_AUTH" ]; then
               echo "BGM_PROXY_AUTH=$BGM_PROXY_AUTH"
             fi
+            # 新通道 enroll 密钥：44 字符 Base64，纯 ASCII，同样不受 ISO-8859-1 解析影响
+            if [ -n "$BGM_RB_SECRET" ]; then
+              echo "BGM_RB_SECRET=$BGM_RB_SECRET"
+            fi
             # 弹弹play：纯 ASCII（AppId 短串 + 32 位 Secret），同样不受 ISO-8859-1 解析影响
             if [ -n "$DANDAN_APP_ID" ] && [ -n "$DANDAN_APP_SECRET" ]; then
               echo "DANDAN_APP_ID=$DANDAN_APP_ID"
               echo "DANDAN_APP_SECRET=$DANDAN_APP_SECRET"
             fi
           } > local.properties
-          if [ -z "$BGM_PROXY_AUTH" ]; then
-            echo "::warning::未配置 BGM_PROXY_AUTH，包内 Bangumi 接口只能直连 api.bgm.tv（境内大概率不可用）"
+          if [ -z "$BGM_PROXY_AUTH" ] && [ -z "$BGM_RB_SECRET" ]; then
+            echo "::warning::未配置 BGM_RB_SECRET / BGM_PROXY_AUTH，包内 Bangumi 接口只能直连 api.bgm.tv（境内大概率不可用）"
+          elif [ -z "$BGM_RB_SECRET" ]; then
+            echo "::warning::未配置 BGM_RB_SECRET，包内只能走旧 /basic 通道（服务端计划下线）"
           fi
           if [ -z "$DANDAN_APP_ID" ] || [ -z "$DANDAN_APP_SECRET" ]; then
             echo "::warning::未配置 DANDAN_APP_ID / DANDAN_APP_SECRET，第三方番剧不会有弹幕"
           fi
           # 打印时抹掉敏感值，保留键名供排查
-          sed -E 's/(KEY_PASSWORD|ALIAS_PASSWORD|BGM_PROXY_AUTH|DANDAN_APP_ID|DANDAN_APP_SECRET)=.*/\1=***/' local.properties
+          sed -E 's/(KEY_PASSWORD|ALIAS_PASSWORD|BGM_PROXY_AUTH|BGM_RB_SECRET|DANDAN_APP_ID|DANDAN_APP_SECRET)=.*/\1=***/' local.properties
 
       - name: 构建 Release 包
         run: ./gradlew :app:assembleRelease --stacktrace
