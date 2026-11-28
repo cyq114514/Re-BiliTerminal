@@ -23,6 +23,9 @@
     /** 活跃打点与崩溃共用一张表，靠 crash_type=launch 区分，列表必须排除 */
     var LAUNCH_TYPE = 'launch';
 
+    /** 活跃设备统计的窗口：今日 + 近 30 个自然日（沿用旧控制台口径） */
+    var LAUNCH_WINDOW_DAYS = 30;
+
     /** 列表只取必要列：stacktrace 最大 32000 字符，列表页一律不取，点开详情再按 id 拉 */
     var LIST_COLUMNS = 'id,created_at,crash_type,exception_class,message,app_version,'
         + 'android_version,sdk_int,device_model,page,thread_name,install_id';
@@ -673,6 +676,49 @@
         };
     }
 
+    /**
+     * 活跃打点扫描（只服务「今日活跃设备 / 近 30 天活跃设备」两张卡）。
+     *
+     * <p>与崩溃列表完全隔离：列表和其余统计都用 baseCondition() 排除 launch，这里反过来只取 launch。
+     * 只拉 30 个自然日窗口内的行 —— 旧版控制台是全表 `limit=5000`，量涨上去就变成
+     * 「最近 5000 条」的假数据，且没法标注。
+     */
+    function buildLaunchQuery(pageIndex, now) {
+        var monthStart = startOfLocalDay(now).getTime() - (LAUNCH_WINDOW_DAYS - 1) * 86400e3;
+        return buildPath('crash_reports', [
+            'select=install_id,created_at',
+            'and=(' + [
+                'crash_type.eq.' + quoteValue(LAUNCH_TYPE),
+                'created_at.gte.' + quoteValue(new Date(monthStart).toISOString())
+            ].join(',') + ')',
+            'order=created_at.desc',
+            'limit=' + SCAN_PAGE_SIZE,
+            'offset=' + (pageIndex * SCAN_PAGE_SIZE)
+        ]);
+    }
+
+    /**
+     * 把活跃打点行汇总成「今日 / 近 30 天」的活跃设备数（install_id 去重）。
+     *
+     * <p>口径与旧控制台一致：今日 = 本机 0 点起；近 30 天 = 含今天在内的 30 个自然日窗口
+     * （即「29 天前的 0 点」到 now）。没有 install_id 的行不计。
+     */
+    function summarizeLaunches(rows, now) {
+        var todayStart = startOfLocalDay(now).getTime();
+        var monthStart = todayStart - (LAUNCH_WINDOW_DAYS - 1) * 86400e3;
+        var today = {};
+        var month = {};
+        (rows || []).forEach(function (r) {
+            if (!r || !r.install_id) return;
+            var t = parseDate(r.created_at);
+            if (!t) return;
+            var ms = t.getTime();
+            if (ms >= monthStart) month[r.install_id] = 1;
+            if (ms >= todayStart) today[r.install_id] = 1;
+        });
+        return {today: Object.keys(today).length, month: Object.keys(month).length};
+    }
+
     /** 最近一次崩溃（用于统计卡片，不受排序影响） */
     function buildLatestQuery(filters, now) {
         return buildPath('crash_reports', [
@@ -1085,6 +1131,9 @@
 
     root.CC = {
         LAUNCH_TYPE: LAUNCH_TYPE,
+        LAUNCH_WINDOW_DAYS: LAUNCH_WINDOW_DAYS,
+        buildLaunchQuery: buildLaunchQuery,
+        summarizeLaunches: summarizeLaunches,
         LIST_COLUMNS: LIST_COLUMNS,
         SCAN_COLUMNS: SCAN_COLUMNS,
         SCAN_PAGE_SIZE: SCAN_PAGE_SIZE,

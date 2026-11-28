@@ -198,6 +198,28 @@ eq('空 id 列表返回空路径', CC.buildStackSnippetPath([]), '');
 const totalPath = CC.buildTotalQuery(NOW).path;
 contains('总数查询只排 launch', decoded(totalPath), 'or(crash_type.is.null,crash_type.neq."launch")');
 
+// ---- 活跃打点（今日 / 近 30 天活跃设备，2026-11-28 恢复）
+const launchPath = decoded(CC.buildLaunchQuery(0, NOW));
+contains('活跃打点只取 launch', launchPath, 'crash_type.eq."launch"');
+contains('活跃打点只取必要列', launchPath.split('&')[0], 'select=install_id,created_at');
+contains('活跃打点按时间倒序', launchPath, 'order=created_at.desc');
+contains('活跃打点第 2 页 offset', decoded(CC.buildLaunchQuery(1, NOW)), 'offset=1000');
+contains('活跃打点带 30 天窗口下界', launchPath, 'created_at.gte.');
+notContains('活跃打点不套崩溃列表的排除条件', launchPath, 'crash_type.neq');
+
+const DAY = 86400e3;
+const launchRows = [
+    {install_id: 'a', created_at: NOW.toISOString()},
+    {install_id: 'a', created_at: new Date(NOW.getTime() - 3600e3).toISOString()},
+    {install_id: 'b', created_at: new Date(NOW.getTime() - 3 * DAY).toISOString()},
+    {install_id: 'c', created_at: new Date(NOW.getTime() - 40 * DAY).toISOString()},
+    {install_id: null, created_at: NOW.toISOString()}
+];
+const launchSum = CC.summarizeLaunches(launchRows, NOW);
+eq('今日活跃设备按安装标识去重', launchSum.today, 1);
+eq('近 30 天活跃设备去重且排除窗外', launchSum.month, 2);
+eq('没有活跃打点时返回 0 而不是 NaN', CC.summarizeLaunches([], NOW).today, 0);
+
 console.log('\n== 聚合与趋势 ==');
 const rows = [
     {id: 1, exception_class: 'java.lang.NullPointerException', message: 'a', install_id: 'd1', app_version: '1.4.2', created_at: '2026-11-27T01:00:00Z', crash_type: 'java'},
@@ -268,7 +290,8 @@ if (LIVE) {
         ['扫描第 2 页', CC.buildScanQuery(def, 1, NOW)],
         ['筛选项', CC.buildFacetQuery(def, 0, NOW)],
         ['详情', CC.buildDetailPath(1)],
-        ['总数 limit=0', CC.buildTotalQuery(NOW).path]
+        ['总数 limit=0', CC.buildTotalQuery(NOW).path],
+        ['活跃打点 30 天窗口', CC.buildLaunchQuery(0, NOW)]
     ];
     for (const [name, p] of probes) {
         let res;

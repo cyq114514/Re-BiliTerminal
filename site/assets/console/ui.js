@@ -22,6 +22,11 @@
         scanRows: [],
         scanTruncated: false,
         scanLoaded: false,
+        //活跃打点（crash_type=launch）：与筛选无关，一次拉 30 天窗口，供两张「活跃设备」卡使用
+        launches: null,
+        launchTruncated: false,
+        launchPromise: null,
+        launchAbort: null,
         allTotal: null,
         lastRow: null,
         facets: emptyFacets(),
@@ -665,6 +670,25 @@
                 })
             : Promise.resolve();
 
+        //活跃设备（今日 / 近 30 天）：口径与筛选无关，只拉一次 30 天窗口的 launch 打点。
+        //用独立 controller + 进行中 promise 去重：切筛选会 abort 主请求，但不该连带打断它，
+        //也不该每改一个筛选条件就重发一次同样的查询。
+        if (state.launches == null && !state.launchPromise) {
+            if (!state.launchAbort) state.launchAbort = new AbortController();
+            state.launchPromise = API.scan(function (i) {
+                return CC.buildLaunchQuery(i, now);
+            }, CC.SCAN_MAX_ROWS, {signal: state.launchAbort.signal}).then(function (res) {
+                state.launches = res.rows;
+                state.launchTruncated = res.truncated;
+                renderHeadStats();
+            }).catch(function (err) {
+                //失败/中止都留 null，下次 loadAll 再试；绝不能影响崩溃数据本身的显示
+                if (!isAbort(err)) console.warn('活跃打点查询失败：' + (err && err.message ? err.message : err));
+            }).then(function () {
+                state.launchPromise = null;
+            });
+        }
+
         var facetKey = filters.range + '|' + filters.from + '|' + filters.to;
         var facetP = (state.facetKey !== facetKey || forceFacets)
             ? API.scan(function (i) {
@@ -838,6 +862,16 @@
         setText('statDevices', scan.length ? approx(Object.keys(devices).length, truncated) : emptyText);
         setText('statWeek', scan.length ? approx(week, truncated) : emptyText);
         setText('statWeekSub', '近 24h ' + (scan.length ? approx(today, truncated) : emptyText));
+
+        //活跃设备：来自 launch 打点（与崩溃表共表），与当前筛选无关，口径=本机 0 点 / 近 30 个自然日
+        if (state.launches == null) {
+            setText('statActiveToday', '—');
+            setText('statActive30', '—');
+        } else {
+            var launchSum = CC.summarizeLaunches(state.launches, state.now);
+            setText('statActiveToday', approx(launchSum.today, state.launchTruncated));
+            setText('statActive30', approx(launchSum.month, state.launchTruncated));
+        }
 
         var last = state.lastRow && state.lastRow.created_at;
         setText('statLast', last ? CC.fmtDateShort(last) : '—');
@@ -1790,6 +1824,7 @@
 
         $('refreshBtn').addEventListener('click', function () {
             state.allTotal = null;
+            state.launches = null;   //活跃打点跟着刷新，否则「今日活跃」会一直停在首次加载的值
             loadAll(true);
         });
 
@@ -1797,6 +1832,12 @@
             API.clearSession();
             state.rows = [];
             state.scanRows = [];
+            //活跃打点连同它的独立 controller 一起清掉，换账号后不能沿用上一个人的数据
+            if (state.launchAbort) state.launchAbort.abort();
+            state.launchAbort = null;
+            state.launchPromise = null;
+            state.launches = null;
+            state.launchTruncated = false;
             showLogin('已退出登录');
         });
 

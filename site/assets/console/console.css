@@ -499,9 +499,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ---------------------------------------------------------------- 统计 */
 
+/* 8 张卡（2026-11-28 恢复「今日/近 30 天活跃设备」后）：4 列 × 2 行。
+   每行必须整除，否则右/下边框会缺一格 —— 断点里也要保持整除（860px 以下 2 列 × 4 行）。 */
 .stats {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-lg);
@@ -515,6 +517,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
     min-width: 0;
 }
 .stat:last-child { border-right: 0; }
+.stat:nth-child(4n) { border-right: 0; }
+.stat:nth-child(-n+4) { border-bottom: 1px solid var(--border); }
 
 .stat .k {
     display: flex;
@@ -1315,9 +1319,7 @@ mark { background: rgba(240, 180, 76, .26); color: #ffe2ac; border-radius: 2px; 
 /* ---------------------------------------------------------------- 响应式 */
 
 @media (max-width: 1320px) {
-    .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .stat:nth-child(3n) { border-right: 0; }
-    .stat:nth-child(-n+3) { border-bottom: 1px solid var(--border); }
+    /* 8 张卡不能被 3 整除，这里保持 4 列，只收窄筛选网格 */
     .filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .filter-grid .span-4 { grid-column: span 3; }
 }
@@ -1352,9 +1354,9 @@ mark { background: rgba(240, 180, 76, .26); color: #ffe2ac; border-radius: 2px; 
 
     .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .stat { border-right: 1px solid var(--border); }
-    .stat:nth-child(3n) { border-right: 1px solid var(--border); }
+    .stat:nth-child(4n) { border-right: 1px solid var(--border); }
     .stat:nth-child(2n) { border-right: 0; }
-    .stat:nth-child(-n+4) { border-bottom: 1px solid var(--border); }
+    .stat:nth-child(-n+6) { border-bottom: 1px solid var(--border); }
 
     .table-wrap { display: none; }
     .cards { display: block; }
