@@ -86,6 +86,11 @@ public class SearchActivity extends InstanceActivity {
     /** 头部收起/展开动画进行中：头部 onLayoutChange 每帧都会把 syncHeaderPadding 调起来，不能跟动画抢 padding */
     private boolean headerAnimating = false;
     private ValueAnimator headerAnimator;
+    /** 翻页收起的延迟请求是否在途：onPageScrolled 每帧都会来，一次翻页只投递一次 */
+    private boolean pageCollapsePosted = false;
+    /** 头部显隐动作代际：任何主动的收起/展开（含用户下拉唤头、搜索恢复头部）都会让在途的翻页收起失效，
+     *  延迟一帧的收起不得抢用户在同一次翻页里做出的新意图 */
+    private int headerIntentGeneration = 0;
     /** 一次手势内头部最多翻转一次：在手势边界（DRAGGING 进入 / IDLE 回到静止）解锁。
      * 手势中途反向累计再大也不翻——慢拖的犹豫回拉迟早能喂出反向 48dp，只靠阈值拦不住"闪"（复测反馈） */
     private boolean headerToggleUsed = false;
@@ -223,7 +228,13 @@ public class SearchActivity extends InstanceActivity {
                 @Override
                 public void onPageScrolled(int position, float positionOffset, int positionOffsetPixels) {
                     if (position != 0) {
-                        onScrolled(256, true); //翻页要让路：意图明确，强制收起，不经累计器
+                        //翻页要让路：意图明确，强制收起，不经累计器。但不能在这里直接收：
+                        //onPageScrolled 由 ViewPager.computeScroll() 在**绘制阶段**派发，此时 setPadding
+                        //只置属性、layout 要等下一帧，而 setTranslationY 已写进本帧的 RenderNode——
+                        //本帧内容仍按旧 padding 排版、又叠上新 translation，整页多下跳一个头部高度再弹回
+                        //（2026-11-28 复现日志：translation 落地 14ms 后 padding 的 layout 才落地）。
+                        //投到下一帧 ANIMATION 阶段（同帧 traversal 之前）执行，两者才能同帧生效。
+                        requestHeaderCollapseForPageChange();
                         if (tutorial_show) {
                             tutorial_show = false;
                             findViewById(R.id.text_tutorial_pager).setVisibility(View.GONE);
@@ -985,6 +996,32 @@ public class SearchActivity extends InstanceActivity {
         }
     }
 
+    /**
+     * 翻页收起头部，投到下一帧的 ANIMATION 阶段执行。
+     *
+     * <p><b>为什么不直接收</b>：{@code onPageScrolled} 是从 {@code ViewPager.computeScroll()} 派发的，
+     * 属于**绘制阶段**。这时 {@code setPadding} 只改属性并请求下一帧 layout，而 {@code setTranslationY}
+     * 是立即写进本帧 RenderNode 的渲染属性：本帧内容按旧 padding 排版、又叠上新 translation，
+     * 合成出来整页向下多跳一个头部高度，下一帧 layout 落地才回到原位
+     * （2026-11-28 用户复现「切到已有结果的番剧页，卡片向下跳一下马上回来」）。
+     * {@code postOnAnimation} 在 Choreographer 的 ANIMATION 阶段执行，排在**同帧** traversal 之前，
+     * padding 的 layout 与 translation 因此同帧生效。
+     *
+     * <p>延迟会引入一次「在途收起」窗口：期间用户下拉唤头或搜索恢复头部时，
+     * {@link #headerIntentGeneration} 已变，本次翻页收起直接作废，不抢用户意图。
+     */
+    private void requestHeaderCollapseForPageChange() {
+        if (viewPager == null || !searchBarVisible || pageCollapsePosted) return;
+        pageCollapsePosted = true;
+        final int intentAtPost = headerIntentGeneration;
+        viewPager.postOnAnimation(() -> {
+            pageCollapsePosted = false;
+            if (viewPager == null || isDestroyed() || isFinishing()) return;
+            if (intentAtPost != headerIntentGeneration) return; //期间有主动显隐动作，听那边的
+            if (searchBarVisible) onScrolled(256, true);
+        });
+    }
+
     /** 头部当前是否展开（给 SearchFragment 的下拉判定用） */
     public boolean isSearchBarVisible() {
         return searchBarVisible;
@@ -1016,6 +1053,8 @@ public class SearchActivity extends InstanceActivity {
         View header = searchHeader != null ? searchHeader : searchBar;
         if (header == null || viewPager == null) return;
 
+        //主动显隐：作废可能还在途的翻页收起（见 requestHeaderCollapseForPageChange）
+        headerIntentGeneration++;
         searchBarVisible = show;
         scrollAccum = 0;
         cancelHeaderAnimation();
@@ -1076,6 +1115,8 @@ public class SearchActivity extends InstanceActivity {
     private void restoreHeader() {
         View header = searchHeader != null ? searchHeader : searchBar;
         if (header == null) return;
+        //搜索恢复头部是主动显隐：作废在途的翻页收起
+        headerIntentGeneration++;
         cancelHeaderAnimation();
         searchBarVisible = true;
         scrollAccum = 0;
