@@ -717,7 +717,11 @@ public class DrawHandler extends Handler {
         mDrawTimes.addLast(lastTime);
         int frames = mDrawTimes.size();
         if (frames > MAX_RECORD_SIZE) {
-            mDrawTimes.removeFirst();
+            // 用 pollFirst 而不是 removeFirst：mDrawTimes 的几处 clear()（handleMessage /
+            // updateInCurrentThread / updateInNewThread / notifyRendering）都不持有本对象的锁，
+            // 而 size() 与 removeFirst() 之间被那次 clear 抢先，就会对空链表 removeFirst 抛
+            // NoSuchElementException。pollFirst 在空链表上返回 null，不抛，行为等价。
+            mDrawTimes.pollFirst();
             frames = MAX_RECORD_SIZE;
         }
     }
