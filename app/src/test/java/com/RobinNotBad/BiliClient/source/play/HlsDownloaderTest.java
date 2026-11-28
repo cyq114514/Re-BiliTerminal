@@ -178,6 +178,27 @@ public class HlsDownloaderTest {
     }
 
     @Test
+    public void detectsMpegTsContainer() throws Exception {
+        //拼接产物是不是 TS 决定要不要 remux；只有 188 字节对齐的 0x47 才算
+        java.io.File ts = java.io.File.createTempFile("hls", ".ts");
+        byte[] buf = new byte[376];
+        buf[0] = 0x47;
+        buf[188] = 0x47;
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(ts)) {
+            out.write(buf);
+        }
+        assertTrue(HlsDownloader.isMpegTs(ts));
+        ts.delete();
+
+        java.io.File mp4 = java.io.File.createTempFile("hls", ".mp4");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(mp4)) {
+            out.write(new byte[]{0, 0, 0, 0x18, 'f', 't', 'y', 'p'});
+        }
+        assertFalse(HlsDownloader.isMpegTs(mp4));
+        mp4.delete();
+    }
+
+    @Test
     public void unsafeSegmentsAreDropped() {
         String body = "#EXTM3U\n"
                 + "#EXTINF:6.0,\nhttp://127.0.0.1/seg0.ts\n"

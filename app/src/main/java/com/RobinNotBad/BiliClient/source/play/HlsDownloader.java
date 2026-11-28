@@ -202,7 +202,53 @@ public final class HlsDownloader {
         if (segResult != RESULT_OK) return segResult;
         if (cancel.cancelled()) return RESULT_CANCEL;
 
-        return concat(playlist, workDir, target, cancel);
+        int concatResult = concat(playlist, workDir, target, cancel);
+        if (concatResult == RESULT_OK) remuxToMp4(target, cancel);
+        return concatResult;
+    }
+
+    /**
+     * 把拼接出来的 MPEG-TS 重新封装成标准 MP4（只换容器，不重编码）。
+     *
+     * <p>HLS 分片拼出来的是 TS 流，但产物名必须是 {@code video.mp4}（本地列表只认这个名字）。
+     * 「TS 装进 .mp4」在部分播放器上音频轨处理不一致（真机反馈：有画面没声音，而文件本身
+     * 的 PMT 里 AAC 轨确实存在），所以下载完成后统一 remux 一次，名实相符。
+     *
+     * <p>fMP4（带 EXT-X-MAP）拼出来本来就是 MP4，检测到不是 TS 直接跳过。失败也保留原文件，
+     * 不影响「已经下好了」这个事实。
+     */
+    private static void remuxToMp4(File file, Canceller cancel) {
+        if (!isMpegTs(file)) return;
+        File tmp = new File(file.getParentFile(), "remux_tmp.mp4");
+        int result;
+        try {
+            result = MediaMerger.mergeAv(file, file, tmp, null, cancel::cancelled);
+        } catch (Throwable t) {
+            Logu.w(DOWNLOAD_TAG, "TS→MP4 remux 异常：" + t.getClass().getSimpleName());
+            tmp.delete();
+            return;
+        }
+        if (result == MediaMerger.RESULT_OK && tmp.exists() && tmp.length() > 0) {
+            if (file.delete() && !tmp.renameTo(file)) {
+                Logu.w(DOWNLOAD_TAG, "remux 产物改名失败，保留临时文件：" + tmp.getAbsolutePath());
+            }
+            Logu.w(DOWNLOAD_TAG, "TS→MP4 remux 完成：" + file.length() + " 字节");
+        } else {
+            tmp.delete();
+            Logu.w(DOWNLOAD_TAG, "TS→MP4 remux 失败（码 " + result + "），保留原 TS 文件");
+        }
+    }
+
+    /** 是否 MPEG-TS（188 字节同步）：用来判断要不要 remux */
+    static boolean isMpegTs(File file) {
+        if (file == null || !file.exists() || file.length() < 189) return false;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            byte[] head = new byte[189];
+            int read = in.read(head);
+            return read == 189 && head[0] == 0x47 && head[188] == 0x47;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /** fMP4 的 init 段先落盘（命名 seg_init.bin，与分片一起按序拼接）；已存在则跳过 */
@@ -270,6 +316,7 @@ public final class HlsDownloader {
             videoTs.delete();
             audioTs.delete();
             Logu.w(DOWNLOAD_TAG, "音视频已合并：" + target.length() + " 字节");
+            remuxToMp4(target, cancel);
             return RESULT_OK;
         }
         //合并失败：保留画面（无声），至少能看；音频临时文件删掉
