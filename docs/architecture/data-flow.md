@@ -81,13 +81,14 @@
 |---|---|---|---|
 | 1 | `activity/SplashActivity.java:221,366` | 首屏之后才跑 `runStartupChecks`（不挡开屏）；离线兜底也会查一次（`:357`） | ⟶BG |
 | 2 | `api/AppInfoApi.java:54` | `checkVersion(context)` | BG |
-| 3 | `util/UpdateManager.java:218` | `fetchLatest()` | BG |
-| 4 | `util/UpdateManager.java:76` | 主通道：`releases/latest/download/update.json`（**直连 github.com，镜像不能参与元数据校验**） | BG |
-| 5 | `util/UpdateManager.java:77,274` | 兜底：GitHub Releases API（update.json 404 时）；镜像前缀仅用于**下载**（`KEY_MIRROR_PREFIX`，`:87,149`） | BG |
-| 6 | `util/UpdateManager.java:380` | `isNewer` 比较 versionName（含 versionCode 兼容） | BG |
-| 7 | `activity/settings/UpdateActivity.java:61` | 用户确认更新 → 下载 | UI |
-| 8 | `util/UpdateManager.java:523,634` | `downloadApk`（进度回调）→ `verifyApkIntegrity`（sha256 + 签名证书指纹比对 `:669-671`） | BG |
-| 9 | `util/UpdateManager.java:698,716,720` | `installApk` → `FileProvider.getUriForFile` → `ACTION_VIEW`（`application/vnd.android.package-archive`）交系统安装器 | UI |
+| 3 | `util/UpdateManager.java:310,314` | `fetchLatest()`：官网 → update.json 直连/镜像 → Releases API，串行探测 | BG |
+| 4 | `util/UpdateManager.java:90,387` | **首通道**：官网反代 `/api/update.json`（短超时 8s，开关 `update_official_first` 默认开，检查页「更新源」可切掉，读写见 `:133,236,240`）。只提供版本元数据，下载地址按 `fileName` 重建，**不采信它给的 `apkUrl`** | BG |
+| 5 | `util/UpdateManager.java:80,409,416` | 主通道：`releases/latest/download/update.json`（直连 github.com 走短超时 8s，镜像不能参与元数据校验） | BG |
+| 6 | `util/UpdateManager.java:91,455` | 兜底：GitHub Releases API（update.json 404 时）；镜像前缀仅用于**下载**（`KEY_MIRROR_PREFIX`，`:124`） | BG |
+| 7 | `util/UpdateManager.java:532` | `isNewer` 比较 versionName（含 versionCode 兼容） | BG |
+| 8 | `activity/settings/UpdateActivity.java:61` | 用户确认更新 → 下载 | UI |
+| 9 | `util/UpdateManager.java:739,850` | `downloadApk`（进度回调）→ `verifyApkIntegrity`（sha256 + 签名证书指纹比对） | BG |
+| 10 | `util/UpdateManager.java:914` | `installApk` → `FileProvider.getUriForFile` → `ACTION_VIEW`（`application/vnd.android.package-archive`）交系统安装器 | UI |
 
 ## 6 登录态 / Cookie 刷新（所有链路的公共前置）
 

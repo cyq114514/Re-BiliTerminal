@@ -136,8 +136,17 @@ site/
 | 本地手动 `netlify deploy --prod` | 是（应急用，见本节末尾） |
 
 发版时 CI 的顺序是：`release` job 构建签名 APK → 创建/更新 GitHub Release 与 `update.json`
-→ `deploy-site` job 部署 `site/` + `netlify/functions/`。页面版本号来自
-`/api/update.json` 的实时代理，所以 APK 和官网永远是同一版。
+→ `deploy-site` job 部署 `site/` + `netlify/functions/`。
+
+> **版本信息只有一个地址：`/api/update.json`**（Functions 反代）。它在服务端实时回源
+> GitHub 的 `releases/latest`，所以**即使官网文案很久没重新部署、或积分耗尽后再也部署不了，
+> 页面显示的最新版本与下载链接依然是最新的**（这条特性不要破坏）。
+>
+> 该函数已加 CDN 边缘缓存 5 分钟（`netlify-cdn-cache-control`），发版后最长 5 分钟页面才切到新版。
+>
+> ⚠️ 不要把版本信息改成「发版时生成静态 `update.json`、页面优先读静态文件」：静态文件只在
+> 部署成功时才更新，某次部署失败（积分耗尽 / secrets 失效 / CI 红灯）就会让页面停在旧版本、
+> 把下载链到旧 APK。2026-11-28 曾这样改过，当天已回退。
 
 ### 一次性配置（新站点 / 换账号时做一次）
 

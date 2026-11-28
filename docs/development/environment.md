@@ -106,7 +106,7 @@ ALIAS_PASSWORD=******
 - **报告与 artifact**：`unit-test` job 用 `scripts/summarize-tests.py` 写 GitHub Job Summary（测试总数/失败数/耗时/失败用例名与消息），并上传 `unit-test-results` artifact（XML + HTML，保留 14 天）；Debug APK artifact 保留 7 天。编译失败时没有 XML，汇总脚本会明确报 `NOT RUN`（退出码 2），不会误报 PASS。
 - **release secrets 共 7 个**：`KEYSTORE_B64`（base64 解码为 `$HOME/release.jks`）、`KEY_PASSWORD`、`ALIAS_NAME`、`ALIAS_PASSWORD`（签名，4 键"全有才签名、缺任一按未签名"）；`BGM_PROXY_AUTH`（Bangumi 反代 Basic 头，缺则境内番剧库不可用）；`DANDAN_APP_ID`、`DANDAN_APP_SECRET`（弹弹play 弹幕签名，缺则第三方番剧无弹幕）。缺失只在 CI 打 `::warning`，不失败。
 - **Release 资产命名**：签名成功为 `Re-BiliTerminal-<tag>-release.apk`；未签名为 `Re-BiliTerminal-<tag>-release-unsigned.apk`。
-- **`update.json` 字段**：`versionCode`、`versionName`、`sha256`、`size`、`fileName`、`notes`、`htmlUrl`。**versionCode 优先从已构建 APK 的 `aapt2 dump badging` 读取**（与包体强一致）；解析失败才回退 `app/build.gradle` 的 grep 并打告警。客户端 `UpdateManager` 主通道读取 `releases/latest/download/update.json`。
+- **`update.json` 字段**：`versionCode`、`versionName`、`sha256`、`size`、`fileName`、`notes`、`htmlUrl`。**versionCode 优先从已构建 APK 的 `aapt2 dump badging` 读取**（与包体强一致）；解析失败才回退 `app/build.gradle` 的 grep 并打告警。客户端 `UpdateManager` **首选**官网反代 `/api/update.json`（短超时 8s，2026-11-28 起；检查页「更新源」可选 官网/直连/镜像 并持久化到 `update_official_first`），不可用时才回退 `releases/latest/download/update.json` → 镜像 → Releases API。
 - **已知发布链风险（历史遗留，未修）**：secrets 缺失导致未签名包时，流程仍会生成并上传 `update.json`，客户端可能提示更新到签名不一致、无法安装的包。修复需要产品决策（阻断 Release / 不写 update.json / update.json 标记 signed:false），不在本次文档修复范围。
 
 ### 真实运行记录（2026-11-21，旧版 CI：仅 build 链）

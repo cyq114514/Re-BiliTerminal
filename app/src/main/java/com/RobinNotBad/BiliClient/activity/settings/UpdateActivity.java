@@ -67,38 +67,60 @@ public class UpdateActivity extends BaseActivity {
         });
         findViewById(R.id.update_mirror).setOnClickListener(v -> showMirrorChooser());
 
-        //初始镜像标签：恢复上次选择的更新源
-        String prefix = UpdateManager.getMirrorPrefix();
-        ((TextView) findViewById(R.id.update_mirror)).setText(
-                prefix.isEmpty() ? "更新源：直连（点击切换镜像）" : "更新源：" + hostOf(prefix) + "（点击切换）");
+        //初始标签：恢复上次选择的更新源
+        ((TextView) findViewById(R.id.update_mirror)).setText(sourceLabel());
 
         startCheck(false);
     }
 
-    /**镜像选择：直连 / 内置镜像 / 自定义前缀（只重写 github.com 开头的地址）。*/
+    /**
+     * 更新源选择：官网 / 直连 / 内置镜像 / 自定义前缀。
+     *
+     * <p>「官网」与镜像前缀是两个正交设置：官网只决定**元数据**从哪取（内容仍由 GitHub
+     * Release 产出），镜像前缀同时决定下载地址与探测哪几个镜像。选「官网」会清空镜像
+     * 前缀——下载前缀由 {@code UpdateManager.officialDownloadPrefix()} 取内置镜像第一项。
+     * 选「直连」或某个镜像则关掉官网优先，回到原来的探测顺序。
+     */
     private void showMirrorChooser() {
-        final String[] presets = UpdateManager.MIRROR_PRESETS;
-        String[] labels = new String[presets.length + 1];
-        labels[0] = "直连（GitHub 原始地址）";
-        for (int i = 1; i < labels.length; i++) labels[i] = "镜像：" + hostOf(presets[i - 1]);
-        labels[presets.length] = "自定义镜像前缀…";
+        final String[] presets = UpdateManager.MIRROR_PRESETS;   //[0] 是空串（代表直连），不能当镜像列出来
+        final java.util.List<String> mirrors = new java.util.ArrayList<>();
+        for (String preset : presets) if (!preset.isEmpty()) mirrors.add(preset);
 
-        String current = UpdateManager.getMirrorPrefix();
-        int checked = -1;
-        for (int i = 0; i < presets.length; i++)
-            if (presets[i].equals(current)) checked = i;
+        //列表：0 官网，1 直连，2.. 内置镜像，最后一项自定义
+        final int customIndex = mirrors.size() + 2;
+        String[] labels = new String[customIndex + 1];
+        labels[0] = "官网（推荐）";
+        labels[1] = "直连（GitHub 原始地址）";
+        for (int i = 0; i < mirrors.size(); i++) labels[i + 2] = "镜像：" + hostOf(mirrors.get(i));
+        labels[customIndex] = "自定义镜像前缀…";
+
+        int checked;
+        if (UpdateManager.isOfficialFirstEnabled()) {
+            checked = 0;
+        } else {
+            String current = UpdateManager.getMirrorPrefix();
+            checked = current.isEmpty() ? 1 : customIndex;
+            for (int i = 0; i < mirrors.size(); i++) {
+                if (mirrors.get(i).equals(current)) {
+                    checked = i + 2;
+                    break;
+                }
+            }
+        }
 
         new AdaptiveDialog.Builder(this)
                 .setTitle("选择更新源")
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    if (which < presets.length) {
-                        UpdateManager.setMirrorPrefix(presets[which]);
-                        dialog.dismiss();
-                        onMirrorChanged();
-                    } else {
-                        dialog.dismiss();
+                    dialog.dismiss();
+                    if (which == customIndex) {
                         showCustomMirrorInput();
+                        return;
                     }
+                    UpdateManager.setOfficialFirstEnabled(which == 0);
+                    //「官网」「直连」都清空镜像前缀：前者由 officialDownloadPrefix 兜底，
+                    //后者就是直连（空串）；镜像项则写入该前缀
+                    UpdateManager.setMirrorPrefix(which <= 1 ? "" : mirrors.get(which - 2));
+                    onSourceChanged();
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -124,8 +146,10 @@ public class UpdateActivity extends BaseActivity {
                         MsgUtil.showMsg("镜像前缀必须是 https:// 开头");
                         return;
                     }
+                    //自定义前缀就是「不要官网优先」：否则元数据仍走官网，这个选择毫无效果
+                    UpdateManager.setOfficialFirstEnabled(false);
                     UpdateManager.setMirrorPrefix(value);
-                    onMirrorChanged();
+                    onSourceChanged();
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -137,12 +161,17 @@ public class UpdateActivity extends BaseActivity {
         return slash == -1 ? host : host.substring(0, slash);
     }
 
-    @SuppressLint("SetTextI18n")
-    private void onMirrorChanged() {
+    /** 更新源标签：官网 / 直连 / 镜像 host 三态，点一下可切换 */
+    private static String sourceLabel() {
+        if (UpdateManager.isOfficialFirstEnabled()) return "更新源：官网（点击切换）";
         String prefix = UpdateManager.getMirrorPrefix();
-        ((TextView) findViewById(R.id.update_mirror)).setText(
-                prefix.isEmpty() ? "更新源：直连（点击切换镜像）" : "更新源：" + hostOf(prefix) + "（点击切换）");
-        //切换镜像后重查一次，立即验证新源是否可用
+        return prefix.isEmpty() ? "更新源：直连（点击切换）" : "更新源：" + hostOf(prefix) + "（点击切换）";
+    }
+
+    @SuppressLint("SetTextI18n")
+    private void onSourceChanged() {
+        ((TextView) findViewById(R.id.update_mirror)).setText(sourceLabel());
+        //切换更新源后重查一次，立即验证新源是否可用
         UpdateManager.deleteOldApkFile();
         downloadedApk = null;
         startCheck(true);

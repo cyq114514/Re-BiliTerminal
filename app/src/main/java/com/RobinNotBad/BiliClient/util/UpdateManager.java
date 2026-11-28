@@ -42,7 +42,11 @@ import okhttp3.ResponseBody;
 /**
  * 应用内自动检查更新（数据源：本仓库 cyq114514/Re-BiliTerminal 的 GitHub Releases）。
  *
- * 双通道设计：
+ * 三通道设计（按探测顺序）：
+ * - 首通道：官网 Netlify 反代的 update.json。它由境外服务器代取 release 资产，绕开
+ *   「github.com 能连、release 资产域连不上」的国内网络现状（2026-11-28 无代理实测：
+ *   GitHub 直连 update.json 3/3 超时 25s，官网 0.7~1.3s 返回同一份内容）。官网只提供
+ *   版本元数据，下载地址仍按 fileName 重建到 GitHub/镜像，不采信它自带的 apkUrl。
  * - 主通道：release 资产 update.json（CI 发布时自动生成上传），走
  *   releases/latest/download/update.json 稳定直链。该地址在 github.com 域下，
  *   可被 ghproxy 系镜像整体前缀代理，且不占 api.github.com 的 60 次/小时限流。
@@ -74,6 +78,16 @@ public class UpdateManager {
     public static final String REPO_OWNER_SLASH_NAME = "cyq114514/Re-BiliTerminal";
     /**update.json 资产的稳定直链：始终指向"最新 release"上的该资产*/
     public static final String UPDATE_JSON_URL = "https://github.com/" + REPO_OWNER_SLASH_NAME + "/releases/latest/download/update.json";
+    /**
+     * 官网（Netlify）反代的 update.json，内容与上面的 release 资产逐字节相同。
+     *
+     * <p>域名与 {@code AboutActivity} / {@code CrashUploader} 里用的官网保持一致。
+     * 之所以排在最前面：无代理的国内网络下 github.com 能连（302 在 0.6s 内返回），但
+     * 重定向目标 release-assets.githubusercontent.com 不可达，导致 update.json 主通道
+     * 实测 3/3 全部超时；官网由境外服务器代取，是唯一稳定又快（0.7~1.3s）的通道。
+     * 该地址不在 github.com 域下，{@link #applyMirror(String, String)} 不会重写它。
+     */
+    public static final String OFFICIAL_UPDATE_JSON_URL = "https://re-biliterminal.netlify.app/api/update.json";
     private static final String RELEASE_API = "https://api.github.com/repos/" + REPO_OWNER_SLASH_NAME + "/releases/latest";
     private static final String RELEASE_LATEST_DOWNLOAD_DIR = "https://github.com/" + REPO_OWNER_SLASH_NAME + "/releases/latest/download/";
     private static final String USER_AGENT = "Re-BiliTerminal-UpdateCheck";
@@ -83,9 +97,40 @@ public class UpdateManager {
     private static final String LEGACY_APK_FILE_NAME = "Re-BiliTerminal-update.apk";
 
     /**内置镜像预设（前缀 + 直连）；公共镜像可用性经常变化，用户可在检查更新页切换或自定义。
-     * ghfast.top 近期实测 TLS 握手不稳定，排到最后，避免每次自动检查都先等它超时。*/
-    public static final String[] MIRROR_PRESETS = {"", "https://gh-proxy.com/", "https://ghfast.top/"};
+     *
+     * <p>顺序即自动检查的探测顺序，同时决定官网源命中时的默认下载前缀
+     * （见 {@link #officialDownloadPrefix()}）——所以排在第一位的那条会直接决定
+     * "点立即更新"从哪下包，不只是影响探测快慢。
+     *
+     * <p>2026-11-28 无代理实测（本机 macOS，同一时段，元数据首字节 / APK 首字节）：
+     * gh.acmsz.top 1.16~1.22s / 1.33s；gh-proxy.org 0.87~2.10s / 0.97s；
+     * gh-proxy.com 2.22~3.02s / 2.25s（同日另一时段曾 13.5s）；gh.monlor.com 首字节 1.2s
+     * 但整包抖动到 7.1s；gh.nxnow.top 8~10.6s；ghfast.top 3/3 超时（当前不可用）。
+     * 据此把 acmsz 提到第一、gh-proxy.org 第二、gh-proxy.com 退到第三。全部镜像都支持
+     * APK 的 Range 续传（实测 206）。
+     *
+     * <p>注意：镜像可用性波动极大（同一天内 gh-proxy.com 可以从 13.5s 变 2.2s；GitHub 直连
+     * 也是时通时不通），这个顺序只是当前最优猜测，不是长期保证。探测本身是串行 fallback，
+     * 某条变慢只影响总耗时，不影响最终能否拿到结果。*/
+    public static final String[] MIRROR_PRESETS = {
+            "",
+            "https://gh.acmsz.top/",
+            "https://gh-proxy.org/",
+            "https://gh-proxy.com/",
+            "https://gh.monlor.com/",
+            "https://gh.nxnow.top/",
+            "https://ghfast.top/"
+    };
     private static final String KEY_MIRROR_PREFIX = "update_mirror_prefix";
+    /**
+     * 是否优先走官网反代取版本元数据（检查页「更新源」里的第一项）。默认 true。
+     *
+     * <p>与 {@link #KEY_MIRROR_PREFIX} 是两个正交的选择：关掉它表示"元数据不走官网"，
+     * 此时回到原来的 直连 → 镜像 探测顺序；镜像前缀只决定下载地址与探测哪几个镜像。
+     * 之所以单独存一个键而不是给镜像前缀塞特殊值：现有代码多处把镜像前缀当 URL 用
+     * （applyMirror / hostOf / setMirrorPrefix 的 https 校验），塞特殊值会一路漏改。
+     */
+    private static final String KEY_OFFICIAL_FIRST = "update_official_first";
     /**用户点过"忽略此版本"的版本名（每次发现新版本只会提示一次）*/
     private static final String KEY_SKIPPED_VERSION = "update_skipped_version";
 
@@ -94,6 +139,7 @@ public class UpdateManager {
 
     private static volatile OkHttpClient updateClient;
     private static volatile OkHttpClient metadataClient;
+    private static volatile OkHttpClient shortProbeClient;
     private static volatile boolean downloadCanceled = false;
     /**上次成功拿到可用更新元数据（无论是否有新版）的时间；持久化，进程重启后仍生效*/
     private static final String KEY_LAST_AUTO_CHECK_MS = "update_last_auto_check_ms";
@@ -154,9 +200,45 @@ public class UpdateManager {
         return metadataClient;
     }
 
+    /**
+     * 短超时探测 client（官网源 + GitHub 直连源共用）。
+     *
+     * <p>这两个源都可能在「连接已建立、响应体永远不来」的状态挂住：直连是 302 之后的
+     * release 资产域不可达，官网是 CDN/函数冷启动异常。用 metadataClient 的 20s 总闸
+     * 会把一次不可用放大成用户可见的半分钟等待，而且这两个源后面还有镜像兜底，
+     * 所以只给 8s——正常响应实测 0.7~1.4s，8s 足够覆盖抖动，也能及时让位。
+     * 复用 metadataClient 的连接池（newBuilder 共享池），不额外占连接。
+     */
+    private static OkHttpClient shortProbeClient() {
+        if (shortProbeClient == null) {
+            synchronized (UpdateManager.class) {
+                if (shortProbeClient == null) {
+                    shortProbeClient = metadataClient().newBuilder()
+                            .connectTimeout(5, TimeUnit.SECONDS)
+                            .readTimeout(6, TimeUnit.SECONDS)
+                            .callTimeout(8, TimeUnit.SECONDS)
+                            .build();
+                }
+            }
+        }
+        return shortProbeClient;
+    }
+
     /**当前生效的镜像前缀（空串 = 直连）。*/
     public static String getMirrorPrefix() {
         return SharedPreferencesUtil.getString(KEY_MIRROR_PREFIX, "");
+    }
+
+    /**
+     * 是否优先走官网反代取版本元数据。默认 true（老用户升级后无需任何操作即可受益）。
+     * 用户在「更新源」里选「直连」或某个镜像时会被置为 false。
+     */
+    public static boolean isOfficialFirstEnabled() {
+        return SharedPreferencesUtil.getBoolean(KEY_OFFICIAL_FIRST, true);
+    }
+
+    public static void setOfficialFirstEnabled(boolean enabled) {
+        SharedPreferencesUtil.putBoolean(KEY_OFFICIAL_FIRST, enabled);
     }
 
     /**
@@ -213,8 +295,8 @@ public class UpdateManager {
     }
 
     /**
-     * 拉取最新版本信息：update.json 资产优先（直连优先于镜像），API 兜底。
-     * 网络失败抛 IOException；两路都拿不到版本元数据时返回 versionCode=0 的
+     * 拉取最新版本信息：官网反代 → update.json 直连/镜像 → Releases API 兜底。
+     * 网络失败抛 IOException；全部通道都拿不到版本元数据时返回 versionCode=0 的
      * {@link UpdateInfo}（isUsable()==false，只够展示"发布页/日志"，无法自动比较版本）。
      */
     /**
@@ -231,7 +313,23 @@ public class UpdateManager {
 
     public static UpdateInfo fetchLatest(SourceListener listener) throws IOException {
         UpdateInfo info = null;
-        //元数据信任与镜像分离：update.json 永远先走 github.com 直连（镜像无法伪造直连拿到
+        //首要通道：官网反代。无代理的国内网络下它比 GitHub 直连快一个数量级甚至唯一可用，
+        //拿到可用元数据就直接返回——绝大多数用户本来就"没有新版"，不该为此等镜像探测。
+        //用户可在「更新源」里显式关掉（选直连 / 某个镜像），此时完全按原顺序探测。
+        if (isOfficialFirstEnabled()) {
+            if (listener != null) listener.onTrying("官网");
+            try {
+                info = fetchViaOfficialSite();
+            } catch (IOException e) {
+                Logu.d("update", "官网源失败：" + e.getMessage());
+            }
+            if (info != null) {
+                cachedInfo = info;
+                return info;
+            }
+        }
+
+        //元数据信任与镜像分离：官网不可用时退回 update.json 直连（镜像无法伪造直连拿到
         //的哈希），直连失败才退回镜像取元数据；即便镜像同时篡改了哈希与 APK 包体，
         //安装前的签名校验（verifyApkSignature）仍会拦下伪造包。
         //候选源：直连 → 用户选择的镜像 → 没选镜像时依次试内置镜像
@@ -282,11 +380,52 @@ public class UpdateManager {
         return list.toArray(new String[0]);
     }
 
+    /**
+     * 官网反代 update.json。与 {@link #fetchViaUpdateJson(String)} 共用解析逻辑，
+     * 区别只有两点：走短超时 client、下载前缀不能用官网地址（见 {@link #officialDownloadPrefix()}）。
+     */
+    private static UpdateInfo fetchViaOfficialSite() throws IOException {
+        return fetchUpdateJsonFrom(OFFICIAL_UPDATE_JSON_URL, shortProbeClient(), officialDownloadPrefix());
+    }
+
+    /**
+     * 官网元数据源对应的下载前缀：用户显式选过镜像就尊重用户；没选时用内置镜像里排第一的
+     * 那个（{@link #MIRROR_PRESETS} 的顺序即维护者按可用性排的探测顺序）。
+     *
+     * <p>没有退回直连：无代理网络下 release 资产域实测 15s 超时、0 字节，把用户丢给直连
+     * 等于"点了立即更新必然失败"。包体无论从哪个前缀下载，安装前都要过
+     * {@link #verifyApkIntegrity} 的哈希/大小与签名双校验，所以这里的选择不影响安全性。
+     */
+    static String officialDownloadPrefix() {
+        String user = getMirrorPrefix();
+        if (!user.isEmpty()) return user;
+        for (String preset : MIRROR_PRESETS) {
+            if (!preset.isEmpty()) return preset;
+        }
+        return "";
+    }
+
     /**release 资产 update.json。prefix 为空表示直连。资产不存在/不含文件名时返回 null 走兜底。*/
     private static UpdateInfo fetchViaUpdateJson(String prefix) throws IOException {
-        String url = applyMirror(prefix, UPDATE_JSON_URL);
+        //下载地址：用户手动选了镜像就始终走用户的镜像（旧行为，下载更快也更容易成功）；
+        //没选镜像（自动探测）时才跟随本次真正取到元数据的那个源
+        String downloadPrefix = getMirrorPrefix();
+        if (downloadPrefix.isEmpty()) downloadPrefix = prefix;
+        //直连这一源用短超时：无代理网络下 302 之后会挂在 release 资产域上，等满 20s
+        //才轮到镜像。镜像源仍用 metadataClient（部分镜像首页响应就要 13s，不能掐）
+        OkHttpClient client = prefix == null || prefix.isEmpty() ? shortProbeClient() : metadataClient();
+        return fetchUpdateJsonFrom(applyMirror(prefix, UPDATE_JSON_URL), client, downloadPrefix);
+    }
+
+    /**
+     * 从任意 update.json 地址解析版本元数据。
+     *
+     * @param downloadPrefix APK 下载地址的前缀（用户镜像 / 内置镜像 / 空串直连），
+     *                       与元数据来源解耦：官网来的元数据也不会把下载引到官网上。
+     */
+    private static UpdateInfo fetchUpdateJsonFrom(String url, OkHttpClient client, String downloadPrefix) throws IOException {
         Request request = new Request.Builder().url(url).header("User-Agent", USER_AGENT).build();
-        try (Response response = metadataClient().newCall(request).execute()) {
+        try (Response response = client.newCall(request).execute()) {
             try (ResponseBody body = response.body()) {
                 if (response.code() == 404) return null;   //最新 release 还没上传 update.json：走 API 兜底
                 if (!response.isSuccessful() || body == null)
@@ -304,10 +443,6 @@ public class UpdateManager {
                 //unsigned 包无法覆盖安装：视为没有可用更新资产，走 API 兜底（同样会过滤）
                 if (info.versionName.isEmpty() || fileName.isEmpty() || fileName.toLowerCase(Locale.ROOT).contains("unsigned"))
                     return null;
-                //下载地址：用户手动选了镜像就始终走用户的镜像（旧行为，下载更快也更容易成功）；
-                //没选镜像（自动探测）时才跟随本次真正取到元数据的那个源
-                String downloadPrefix = getMirrorPrefix();
-                if (downloadPrefix.isEmpty()) downloadPrefix = prefix;
                 info.apkUrl = applyMirror(downloadPrefix, RELEASE_LATEST_DOWNLOAD_DIR + fileName);
                 return info;
             } catch (org.json.JSONException e) {
