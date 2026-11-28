@@ -148,6 +148,28 @@ public class HlsDownloaderTest {
     }
 
     @Test
+    public void variantWithEmbeddedAudioIsPreferred() {
+        //高码率纯视频 + 低码率带音频：必须选带音频那条，否则下出来就是「有画面没声音」
+        String body = "#EXTM3U\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=4000000,CODECS=\"avc1.640028\"\n" + BASE + "video-only.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=1200000,CODECS=\"avc1.4d401f,mp4a.40.2\"\n" + BASE + "av.m3u8\n";
+        HlsDownloader.Playlist playlist = HlsDownloader.parsePlaylist(body, BASE + "master.m3u8");
+        assertEquals(BASE + "av.m3u8", playlist.variantUrl);
+        assertNull("自带音频的变体不该再挂外部音频组", playlist.variantAudioGroup);
+    }
+
+    @Test
+    public void separateAudioGroupIsCaptured() {
+        String body = "#EXTM3U\n"
+                + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"中文\",DEFAULT=YES,URI=\"audio/main.m3u8\"\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS=\"avc1.640028\",AUDIO=\"aud\"\n" + BASE + "video.m3u8\n";
+        HlsDownloader.Playlist playlist = HlsDownloader.parsePlaylist(body, BASE + "master.m3u8");
+        assertEquals(BASE + "video.m3u8", playlist.variantUrl);
+        assertEquals("aud", playlist.variantAudioGroup);
+        assertEquals(BASE + "audio/main.m3u8", playlist.audioGroups.get("aud"));
+    }
+
+    @Test
     public void masterVariantRelativePathIsResolved() {
         String body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nhigh/index.m3u8\n";
         HlsDownloader.Playlist playlist = HlsDownloader.parsePlaylist(body,

@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.source.play;
 import com.RobinNotBad.BiliClient.source.model.SourceMedia;
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
 import com.RobinNotBad.BiliClient.util.Logu;
+import com.RobinNotBad.BiliClient.util.MediaMerger;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import java.io.File;
@@ -180,25 +181,103 @@ public final class HlsDownloader {
         if (cancel.cancelled()) return RESULT_CANCEL;
 
         if (!workDir.exists() && !workDir.mkdirs()) return RESULT_FILE;
+
+        String audioUrl = playlist.variantAudioGroup == null ? null
+                : playlist.audioGroups.get(playlist.variantAudioGroup);
+        Logu.w(DOWNLOAD_TAG, "选定流 bw=" + playlist.variantBandwidth
+                + " codecs=" + playlist.variantCodecs
+                + " 音频=" + (audioUrl == null ? "内嵌" : "外部播放列表"));
+
+        // 音视频分离：变体只有画面，声音在另一条播放列表里，必须一起下再合并
+        if (audioUrl != null) {
+            return downloadWithSeparateAudio(playlist, audioUrl, workDir, target, headers, cancel, progress);
+        }
+
         int total = playlist.segments.size() + (playlist.initUrl == null ? 0 : 1);
         AtomicInteger done = new AtomicInteger();
-
-        // init 段（fMP4）先下，命名 seg_init.bin 以便与分片一起按序拼接
-        if (playlist.initUrl != null) {
-            File initFile = new File(workDir, "seg_init.bin");
-            if (!initFile.exists() || initFile.length() == 0) {
-                int result = fetchSegment(playlist.initUrl, playlist.initKey, 0, initFile, headers, cancel);
-                if (result != RESULT_OK) return result;
-            }
-            done.incrementAndGet();
-            if (progress != null) progress.onProgress(done.get(), total);
-        }
+        int initResult = prepareInit(playlist, workDir, headers, cancel, done, total, progress);
+        if (initResult != RESULT_OK) return initResult;
 
         int segResult = downloadSegments(playlist, workDir, headers, cancel, done, total, progress);
         if (segResult != RESULT_OK) return segResult;
         if (cancel.cancelled()) return RESULT_CANCEL;
 
         return concat(playlist, workDir, target, cancel);
+    }
+
+    /** fMP4 的 init 段先落盘（命名 seg_init.bin，与分片一起按序拼接）；已存在则跳过 */
+    private static int prepareInit(Playlist playlist, File dir, Map<String, String> headers,
+                                   Canceller cancel, AtomicInteger done, int total, Progress progress) {
+        if (playlist.initUrl == null) return RESULT_OK;
+        if (!dir.exists() && !dir.mkdirs()) return RESULT_FILE;
+        File initFile = new File(dir, "seg_init.bin");
+        if (initFile.exists() && initFile.length() > 0) {
+            if (progress != null) progress.onProgress(done.incrementAndGet(), total);
+            return RESULT_OK;
+        }
+        int result = fetchSegment(playlist.initUrl, playlist.initKey, 0, initFile, headers, cancel);
+        if (result == RESULT_OK && progress != null) progress.onProgress(done.incrementAndGet(), total);
+        return result;
+    }
+
+    /**
+     * 音视频分离的 HLS：变体只出画面，声音在独立的音频播放列表里。
+     *
+     * <p>两条轨各自下分片、各自拼成临时 TS，再用 {@link MediaMerger} remux 成一个 MP4。
+     * 合并失败时保留无声视频并提示——整集失败对用户更糟。
+     *
+     * <p>视频分片仍落在 {@code workDir} 根下（与只下视频时同名），所以换到这条路径也能续传。
+     */
+    private static int downloadWithSeparateAudio(Playlist video, String audioUrl, File workDir,
+                                                 File target, Map<String, String> headers,
+                                                 Canceller cancel, Progress progress) {
+        Playlist audio;
+        try {
+            audio = parsePlaylist(fetchText(audioUrl, headers), audioUrl);
+        } catch (IOException e) {
+            markError("拉取音频播放列表失败：" + e.getMessage());
+            return RESULT_NETWORK;
+        }
+        if (audio.segments.isEmpty()) {
+            markError("音频播放列表里没有分片");
+            return RESULT_NETWORK;
+        }
+
+        File audioDir = new File(workDir, "audio");
+        int total = video.segments.size() + (video.initUrl == null ? 0 : 1)
+                + audio.segments.size() + (audio.initUrl == null ? 0 : 1);
+        AtomicInteger done = new AtomicInteger();
+
+        int result = prepareInit(video, workDir, headers, cancel, done, total, progress);
+        if (result != RESULT_OK) return result;
+        result = downloadSegments(video, workDir, headers, cancel, done, total, progress);
+        if (result != RESULT_OK) return result;
+        result = prepareInit(audio, audioDir, headers, cancel, done, total, progress);
+        if (result != RESULT_OK) return result;
+        result = downloadSegments(audio, audioDir, headers, cancel, done, total, progress);
+        if (result != RESULT_OK) return result;
+        if (cancel.cancelled()) return RESULT_CANCEL;
+
+        File videoTs = new File(workDir, "video_tmp.ts");
+        File audioTs = new File(workDir, "audio_tmp.ts");
+        result = concat(video, workDir, videoTs, cancel);
+        if (result != RESULT_OK) return result;
+        result = concat(audio, audioDir, audioTs, cancel);
+        if (result != RESULT_OK) return result;
+
+        int merged = MediaMerger.mergeAv(videoTs, audioTs, target, null, cancel::cancelled);
+        if (merged == MediaMerger.RESULT_OK) {
+            videoTs.delete();
+            audioTs.delete();
+            Logu.w(DOWNLOAD_TAG, "音视频已合并：" + target.length() + " 字节");
+            return RESULT_OK;
+        }
+        //合并失败：保留画面（无声），至少能看；音频临时文件删掉
+        markError("音频合并失败（码 " + merged + "），已保存无声视频");
+        if (target.exists()) target.delete();
+        boolean renamed = videoTs.renameTo(target);
+        audioTs.delete();
+        return renamed ? RESULT_OK : RESULT_FILE;
     }
 
     /** 并发下载分片；已存在的分片直接跳过（断点续传粒度 = 分片） */
@@ -474,6 +553,14 @@ public final class HlsDownloader {
     static final class Playlist {
         /** 非空表示这是 master 播放列表，需要再拉这一层 */
         String variantUrl;
+        /** 所选变体的 CODECS（判断音频是否内嵌） */
+        String variantCodecs;
+        /** 所选变体依赖的外部音频组 ID（AUDIO="..."），null 表示音频内嵌在分片里 */
+        String variantAudioGroup;
+        /** 音频组 GROUP-ID → 播放列表地址（EXT-X-MEDIA TYPE=AUDIO 的 URI，已绝对化） */
+        final Map<String, String> audioGroups = new java.util.LinkedHashMap<>();
+        /** 所选变体的带宽，仅用于日志 */
+        long variantBandwidth;
         final List<String> segments = new ArrayList<>();
         /** 与 segments 一一对应的 key（无加密为 null） */
         final List<Key> keys = new ArrayList<>();
@@ -512,8 +599,11 @@ public final class HlsDownloader {
         Playlist playlist = new Playlist();
         if (body == null) return playlist;
         Key current = null;
+        long bestScore = -1;
         long bestBandwidth = -1;
         long pendingBandwidth = -1;
+        String pendingCodecs = null;
+        String pendingAudioGroup = null;
         boolean pendingVariant = false;
 
         for (String raw : body.split("\n", -1)) {
@@ -521,9 +611,25 @@ public final class HlsDownloader {
             String trimmed = line.trim();
             if (trimmed.isEmpty()) continue;
 
+            if (trimmed.startsWith("#EXT-X-MEDIA")) {
+                //HLS 允许音视频分离：变体只出画面，声音在独立的音频播放列表里。
+                //只下变体会「有画面没声音」，所以先把音频组登记下来（URI 已被 rewrite 绝对化）。
+                String type = attr(trimmed, "TYPE");
+                String groupId = attr(trimmed, "GROUP-ID");
+                String uri = attr(trimmed, "URI");
+                if ("AUDIO".equalsIgnoreCase(type) && groupId != null && uri != null
+                        && UrlGuard.check(uri) == null) {
+                    boolean isDefault = "YES".equalsIgnoreCase(attr(trimmed, "DEFAULT"));
+                    if (isDefault || !playlist.audioGroups.containsKey(groupId))
+                        playlist.audioGroups.put(groupId, uri);
+                }
+                continue;
+            }
             if (trimmed.startsWith("#EXT-X-STREAM-INF")) {
                 pendingVariant = true;
                 pendingBandwidth = attrLong(trimmed, "BANDWIDTH", -1);
+                pendingCodecs = attr(trimmed, "CODECS");
+                pendingAudioGroup = attr(trimmed, "AUDIO");
                 continue;
             }
             if (trimmed.startsWith("#EXT-X-KEY")) {
@@ -563,10 +669,19 @@ public final class HlsDownloader {
             if (trimmed.startsWith("#")) continue;   // 其它标签（EXTINF/ENDLIST…）与本下载器无关
 
             if (pendingVariant) {
-                //master 播放列表：取带宽最高的一条（没有 BANDWIDTH 就取第一条）
-                if (pendingBandwidth > bestBandwidth) {
+                //选流优先级：自带音频（CODECS 含音频编码）> 能配到独立音频组 > 码率高。
+                //只按带宽挑会在「高码率纯视频 + 独立音频组」的站上得到无声视频。
+                boolean selfAudio = hasAudioCodec(pendingCodecs);
+                boolean hasGroup = pendingAudioGroup != null
+                        && playlist.audioGroups.containsKey(pendingAudioGroup);
+                long score = (selfAudio ? 2 : 0) + (hasGroup ? 1 : 0);
+                if (score > bestScore || (score == bestScore && pendingBandwidth > bestBandwidth)) {
+                    bestScore = score;
                     bestBandwidth = pendingBandwidth;
                     playlist.variantUrl = trimmed;
+                    playlist.variantCodecs = pendingCodecs;
+                    playlist.variantAudioGroup = hasGroup ? pendingAudioGroup : null;
+                    playlist.variantBandwidth = pendingBandwidth;
                 }
                 pendingVariant = false;
                 continue;
@@ -595,6 +710,14 @@ public final class HlsDownloader {
         int end = line.indexOf(',', start);
         if (end < 0) end = line.length();
         return line.substring(start, end).trim();
+    }
+
+    /** CODECS 里是否带音频编码（mp4a/ac-3/ec-3/opus/flac/mp3）：带了说明音频内嵌在分片里 */
+    private static boolean hasAudioCodec(String codecs) {
+        if (codecs == null || codecs.isEmpty()) return false;
+        String lower = codecs.toLowerCase(Locale.ROOT);
+        return lower.contains("mp4a") || lower.contains("ac-3") || lower.contains("ec-3")
+                || lower.contains("opus") || lower.contains("flac") || lower.contains("mp3");
     }
 
     private static long attrLong(String line, String name, long fallback) {
