@@ -14,6 +14,12 @@
     <string name="about_to_uncle">本软件开发的目的是使配置较低的安卓手表与老旧手机能够使用B站网页端提供的部分基本功能。本软件基于B站网页端接口运行，不会对任何接口进行恶意轰炸，也不会主动收集任何用户隐私信息。若你在启动时授权崩溃上报，应用会在崩溃时把崩溃堆栈与机型信息发送到开发者自建的收集服务，该授权可随时在设置中关闭。软件不存在付费功能，代码完全开源，收到的捐赠仅用于软件服务器的日常维护。如果您仍然认为本软件侵犯了您的权利，请联系我们（有事好商量呜呜呜）\n同时，我们也不对学生用户在不恰当的时间、地点使用本软件导致的财产损失（设备被没收）或精神伤害（？）负责。请尽量自控，不要影响到自己的学习和生活哦！</string>
 
     <string name="desc_setup_ui">首次使用，非常建议调整下界面哦~\n调整下面的选项，然后查看预览\n直到对布局满意为止</string>
+    <!-- 首次引导页顶部说明：旧版复用 desc_setup_ui（带前导空格的三行居中文本），
+         在左对齐的分组卡布局里会显得很怪；单独一句短说明更适合阅读。 -->
+    <string name="desc_setup_ui_intro">首次使用，建议先调整界面。</string>
+    <!-- 首次引导页的圆屏说明：设置页沿用详细版 desc_setting_ui_round，
+         引导页只有 192dp 宽，长说明会占满首屏，这里用短版。 -->
+    <string name="desc_setup_ui_round">开启后页面按圆屏布局；部分页面可能未完全适配。</string>
     <string name="desc_setup_ui_padding">第一个输入框为横向边距，第二个输入框为纵向边距，单位百分比。\n出于保护，数值超过30不会保存。</string>
     <string name="desc_setting_ui">有效范围为0.25~5.00（倍），建议每次仅进行轻微调节，调节后请预览页面，确认显示正常后完成修改，打开新页面后将会生效。\n注意：尽量不要调到两个最值处，否则你可能会后悔！若乱调此选项，导致应用无法正常使用的，请清除应用数据或卸载重装！</string>
     <string name="desc_setting_ui_density">最低72，建议每次仅进行轻微调节，调节后请预览页面，确认显示正常后完成修改，打开新页面后将会生效。\n若乱调此选项，导致应用无法正常使用的，请清除应用数据或卸载重装！\n注：此选项可能有其他问题，没有必要请不要修改。</string>
@@ -180,7 +186,7 @@
     <string name="desc_night_reminder">在23:00–03:00期间打开应用时显示休息提醒</string>
     <string name="desc_resume_page">默认关闭。开启后，下次打开应用会回到上次退出前浏览的页面（应用被系统回收后重开时生效）；关闭则始终进入主页</string>
     <string name="section_ui_size">界面大小</string>
-    <string name="desc_setup_ui_size">有效范围：0.25倍-5.00倍，建议少量多次调节</string>
+    <string name="desc_setup_ui_size">有效范围：0.1 ~ 10.0，建议少量多次调节</string>
     <string name="text_ui_padding_horizontal">横向</string>
     <string name="text_ui_padding_vertical">纵向</string>
 
@@ -262,7 +268,7 @@
     <string name="pagename_setting_ui">界面设置</string>
     <string name="pagename_setting_ui_preview">界面大小预览</string>
     <string name="pagename_setup_intro">初次见面……</string>
-    <string name="pagename_setup_ui">调整界面……</string>
+    <string name="pagename_setup_ui">调整界面</string>
     <string name="pagename_splash">正在连接……</string>
     <string name="pagename_test">测试页面</string>
     <string name="pagename_tutorial">教程</string>

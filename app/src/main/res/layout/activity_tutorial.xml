@@ -25,7 +25,7 @@
                 android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:text="@string/pagename_tutorial"
-                android:textSize="17sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/content"

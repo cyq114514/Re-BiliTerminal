@@ -285,7 +285,8 @@
             android:name=".activity.settings.setup.SetupUIActivity"
             android:exported="false"
             android:label="初始设置"
-            android:screenOrientation="locked" />
+            android:screenOrientation="locked"
+            android:windowSoftInputMode="stateAlwaysHidden" />
         <activity
             android:name=".activity.settings.setup.IntroductionActivity"
             android:exported="false"

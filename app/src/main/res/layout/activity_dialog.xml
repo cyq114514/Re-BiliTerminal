@@ -1,53 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   提示框页（免责声明、更新说明等）。
-  外层必须是「标题 + 可滚动正文 + 固定按钮」的竖排结构：旧版把按钮放在长文末尾，
+  外层必须是「可滚动正文 + 固定按钮」的竖排结构：旧版把按钮放在长文末尾，
   圆表首屏只看到半截正文，按钮在滚动到底之前根本看不到，用户被卡在首屏。
+
+  2026-11-28 全项目视觉审计 P0：384 圆表上内容容器被上下安全区压到 250px，
+  标题（43px）+ 48dp 按钮（96px）再吃掉 139px，滚动区只剩 77px，正文只露两行；
+  且正文居中、无行距、卡片 alpha=0.7，长文实际不可读。这里改为：
+  · 标题放进滚动内容（短文本时仍在首屏，长文本时可随正文滚走，把高度让给正文）；
+  · 按钮收到 40dp（整行宽、唯一操作，仍远大于 Wear 32dp 组件基线），
+    上下 inset 归零，视觉高度即触控高度；
+  · 正文左对齐 13sp + 3dp 行距，去掉卡片 alpha；卡片内边距 8dp。
+  圆屏底部安全区仍由 BaseActivity 的内容容器负责，本布局不判形态。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:paddingHorizontal="@dimen/activity_padding_horizontal"
+    android:paddingHorizontal="8dp"
+    android:paddingTop="6dp"
     tools:context=".activity.DialogActivity">
-
-    <TextView
-        android:id="@+id/tip_title"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:gravity="center"
-        android:text="@string/pagename_dialog"
-        android:textSize="17sp" />
 
     <com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView
         android:id="@+id/dialog_scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:fadeScrollbars="false"
+        android:scrollbarSize="2dp"
+        android:scrollbarStyle="insideOverlay">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <TextView
+                android:id="@+id/tip_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:layout_marginBottom="2dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="2"
+                android:text="@string/pagename_dialog"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:alpha="0.7"
-                android:padding="8dp">
+                android:layout_marginTop="2dp">
 
                 <TextView
                     android:id="@+id/content"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_margin="6dp"
-                    android:alpha="0.9"
-                    android:gravity="center"
+                    android:lineSpacingExtra="3dp"
+                    android:padding="8dp"
                     android:text="内容"
-                    android:textSize="14sp" />
+                    android:textAlignment="viewStart"
+                    android:textColor="@color/textwhite"
+                    android:textSize="13sp"
+                    tools:ignore="RtlCompat" />
 
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
@@ -57,7 +74,10 @@
         android:id="@+id/close_btn"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:layout_marginBottom="4dp"
+        android:layout_marginTop="3dp"
+        android:layout_marginBottom="2dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:minHeight="40dp"
         android:text="知道了" />
 </LinearLayout>

@@ -26,7 +26,7 @@
                 android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:text="@string/pagename_catch"
-                android:textSize="18sp" />
+                android:textSize="16sp" />
 
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"

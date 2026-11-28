@@ -11,7 +11,7 @@
     android:gravity="center"
     android:layout_gravity="center_horizontal"
     android:textColor="@color/textwhite"
-    android:textSize="17sp"
+    android:textSize="16sp"
     android:textStyle="bold"
     android:elevation="4dp" />
 
