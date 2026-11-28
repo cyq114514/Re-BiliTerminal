@@ -323,12 +323,26 @@ public final class MediaMerger {
 
             ByteBuffer buffer = ByteBuffer.allocateDirect(BUFFER_SIZE);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            long globalBase = Long.MIN_VALUE;
-            long[] lastOut = {-1L, -1L};
             int[] tracks = {videoTrack, audioTrack};
             int[] outTracks = {videoOut, audioOut};
 
-            //一次只能 select 一条轨，所以按轨扫两遍；MediaMuxer 只要求「每轨内部单调」，不要求跨轨交错
+            //基准取「两轨首样本 PTS 的较小值」，否则音频比视频早开始时会被 clamp 到 0 →
+            //整条音轨延后，表现为音画不同步
+            long base = Long.MAX_VALUE;
+            for (int i = 0; i < 2; i++) {
+                if (tracks[i] < 0) continue;
+                extractor.selectTrack(tracks[i]);
+                extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+                long firstPts = extractor.getSampleTime();
+                if (firstPts >= 0 && firstPts < base) base = firstPts;
+                extractor.unselectTrack(tracks[i]);
+            }
+            if (base == Long.MAX_VALUE) base = 0;
+
+            //一次只能 select 一条轨，所以按轨扫两遍；MediaMuxer 只要求「每轨内部单调」，不要求跨轨交错。
+            //注意：这里**不能**把 B 帧回跳硬改成 +1µs —— 那会把显示时间压成解码顺序，
+            //表现就是音画不同步（视频 PTS 里约一半样本是回跳的）。归零后原样写入即可，
+            //MPEG4Writer 会用 ctts 表达 B 帧。
             for (int i = 0; i < 2; i++) {
                 if (tracks[i] < 0) continue;
                 extractor.selectTrack(tracks[i]);
@@ -339,11 +353,8 @@ public final class MediaMerger {
                     if (pts < 0) break;
                     int size = extractor.readSampleData(buffer, 0);
                     if (size < 0) break;
-                    if (globalBase == Long.MIN_VALUE) globalBase = pts;
-                    long outUs = pts - globalBase;
+                    long outUs = pts - base;
                     if (outUs < 0) outUs = 0;
-                    if (outUs <= lastOut[i]) outUs = lastOut[i] + 1;   //B 帧回跳 → 强制递增
-                    lastOut[i] = outUs;
                     buffer.position(0);
                     buffer.limit(size);
                     boolean sync = (extractor.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0;

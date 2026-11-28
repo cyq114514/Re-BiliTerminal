@@ -279,7 +279,9 @@ public class DownloadService extends Service {
                             }
 
                             toastState("下载封面");
-                            result = downFile(task.url_cover, new File(path_single, "cover.png"));
+                            result = thirdCache
+                                    ? downloadThirdCover(task, new File(path_single, "cover.png"))
+                                    : downFile(task.url_cover, new File(path_single, "cover.png"));
                             //第三方封面来自源站/图片代理，随时可能 403：少一张封面不该让整集作废
                             if (result != NORMAL && !thirdCache) {
                                 failed = true;
@@ -730,6 +732,20 @@ public class DownloadService extends Service {
      * <p>与 {@link #downFile} 的区别只有两点：不做 B 站域名白名单判断（源站是任意域），
      * 请求头用源站白名单头（Referer/UA/Origin/Cookie…）<b>替换</b>默认头。
      */
+    /**
+     * 第三方封面：源站是任意域，且图片往往校验 Referer。
+     *
+     * <p>原来复用 {@link #downFile} 会被域名策略拒（非 B 站域 + fromPlayUrl=false），
+     * 表现就是「缓存下来的视频卡片没有封面」。
+     */
+    private int downloadThirdCover(DownloadSection section, File file) throws IOException {
+        String url = section.url_cover == null ? "" : section.url_cover.trim();
+        if (url.isEmpty()) return ERR_NETWORK;
+        HttpUrl parsed = HttpUrl.parse(url);
+        if (parsed == null) return ERR_NETWORK;
+        return downloadFrom(new MediaSource(parsed.toString(), false), file, section.mediaHeaderMap());
+    }
+
     private int downloadThird(DownloadSection section, File file) throws IOException {
         String url = section.mediaUrl == null ? "" : section.mediaUrl.trim();
         if (url.isEmpty()) return ERR_NETWORK;
@@ -1246,7 +1262,9 @@ public class DownloadService extends Service {
                         new Object[]{"video_single", "none", 0L, 0L, 0,
                                 title == null ? "" : title,
                                 child == null ? "" : child,
-                                GlideUtil.url(cover),
+                                //不能套 GlideUtil.url：那是 B 站图片处理参数（@...q_...w.jpeg），
+                                //追加到源站封面上会直接 404
+                                cover == null ? "" : cover.trim(),
                                 hls ? "third_hls" : "third_mp4", "", 0L, 0L, 0, url,
                                 headers == null ? "" : headers});
 
