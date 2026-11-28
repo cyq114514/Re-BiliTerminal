@@ -312,9 +312,13 @@ public final class HlsDownloader {
                 return RESULT_OK;
             } catch (IOException e) {
                 last = RESULT_NETWORK;
+                if (attempt == SEGMENT_RETRY) {
+                    markError("分片下载失败：host=" + hostOf(url) + " " + e.getMessage());
+                }
             } catch (Throwable t) {
                 // 解密/写盘异常不该无限重试
                 Logu.e(DOWNLOAD_TAG, "分片处理失败：" + t.getClass().getSimpleName());
+                markError("分片处理失败：" + t.getClass().getSimpleName());
                 return RESULT_UNSUPPORTED;
             }
         }

@@ -177,34 +177,36 @@ public class DownloadService extends Service {
                     break;
 
                 section = section_tmp;
+                //本轮的任务引用：onDestroy 会把静态 section 置 null，worker 必须只认这个局部值
+                final DownloadSection task = section_tmp;
                 long mediaDurationMs = 0;   //歌词匹配用：本条的媒体时长（取流时拿到）
                 //第三方源直链：不取 B 站流、不带 B 站 Cookie，地址与请求头都在任务里（见 startDownloadThird）
-                final boolean thirdCache = section.isThirdCache();
+                final boolean thirdCache = task.isThirdCache();
 
                 // 获取视频链接（候选列表：官方 CDN 优先、PCDN 垫底，见 PlayerApi.buildMediaCandidates）
                 List<String> urls_video, urls_audio;
                 String url_danmaku;
                 try {
-                    PlayerData data = section.toPlayerData();
+                    PlayerData data = task.toPlayerData();
 
                     // 第三方源直链（download_type=third_mp4）：地址与请求头随任务落库，
                     // 绝不能走 PlayerApi —— 那是 B 站取流接口，aid/cid 为 0 只会拿到错误
                     if (thirdCache) {
                         urls_video = new ArrayList<>(1);
-                        urls_video.add(section.mediaUrl);
+                        urls_video.add(task.mediaUrl);
                         urls_audio = null;
                         url_danmaku = null;   //第三方没有 cid，落盘分支会跳过字幕与弹幕
-                    } else if (section.isAudioOnly()) {
+                    } else if (task.isAudioOnly()) {
                         PlayerApi.getVideoDash(data);
                         //优先用刚拉取的新链接：数据库里持久化的 URL 数小时就过期，
                         //重试/延迟下载的音频必然 403
                         urls_audio = new ArrayList<>(data.audioUrls);
                         if (urls_audio.isEmpty() && data.audioUrl != null && !data.audioUrl.isEmpty())
                             urls_audio.add(data.audioUrl);
-                        if (urls_audio.isEmpty() && section.audioUrl != null && !section.audioUrl.isEmpty())
-                            urls_audio.add(section.audioUrl);
+                        if (urls_audio.isEmpty() && task.audioUrl != null && !task.audioUrl.isEmpty())
+                            urls_audio.add(task.audioUrl);
                         urls_video = null; // 仅音频模式不需要视频
-                    } else if ("video_dash".equals(section.downloadType)) {
+                    } else if ("video_dash".equals(task.downloadType)) {
                         // DASH 双流下载（1080P 高码率/4K 等 durl 拿不到的清晰度）：
                         // 视频、音频各下一份后在本地 remux 成单个 MP4
                         PlayerApi.getVideoDash(data);
@@ -222,7 +224,7 @@ public class DownloadService extends Service {
                                 urls_video.add(data.videoUrl);
                             urls_audio = null;
                         }
-                    } else if ("video_pgc".equals(section.downloadType)) {
+                    } else if ("video_pgc".equals(task.downloadType)) {
                         //番剧缓存：pgc/player/web/v2/playurl（PiliPlus 同款），返回 durl 分段 mp4，
                         //音视频已混合，不需要 remux。落盘仍走 type=video_single 的既有分支。
                         //注意 getBangumi 目前只暴露 durl 第 1 段的 CDN 候选列表（与在线播放同口径），
@@ -242,20 +244,20 @@ public class DownloadService extends Service {
                     url_danmaku = data.danmakuUrl;
                     mediaDurationMs = data.durationMs;
                 } catch (JSONException e) {
-                    setState(section.id, "error");
-                    notifyCompletion("下载链接获取失败：\n" + section.name_short, (int) section.id);
+                    setState(task.id, "error");
+                    notifyCompletion("下载链接获取失败：\n" + task.name_short, (int) task.id);
                     section = null;
                     refreshDownloadList();
                     continue;
                 } catch (IOException e) {
                     failed = true;
                     exitCode = ERR_NETWORK;
-                    setState(section.id, "none");
+                    setState(task.id, "none");
                     continue;
                 }
 
                 try {
-                    setState(section.id, "downloading");
+                    setState(task.id, "downloading");
                     percent = 0;
                     refreshDownloadList();
 
@@ -263,59 +265,59 @@ public class DownloadService extends Service {
 
                     int result;
 
-                    switch (section.type) {
+                    switch (task.type) {
                         case "video_single": // 单集视频
-                            File path_single = section.getPath();
+                            File path_single = task.getPath();
 
                             file_sign = new File(path_single, ".DOWNLOADING");
                             if (!file_sign.exists() && !file_sign.createNewFile()) {
                                 failed = true;
                                 exitCode = ERR_FILE;
-                                setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                 continue;
                             }
 
                             toastState("下载封面");
-                            result = downFile(section.url_cover, new File(path_single, "cover.png"));
+                            result = downFile(task.url_cover, new File(path_single, "cover.png"));
                             //第三方封面来自源站/图片代理，随时可能 403：少一张封面不该让整集作废
                             if (result != NORMAL && !thirdCache) {
                                 failed = true;
                                 exitCode = result;
-                                setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                 continue;
                             }
 
                             // 仅音频模式不下载字幕和弹幕；第三方源没有 cid/弹幕地址，同样跳过
-                            if (!section.isAudioOnly() && !thirdCache) {
+                            if (!task.isAudioOnly() && !thirdCache) {
                                 toastState("下载字幕");
-                                downSubtitles(section.aid, section.cid, path_single);
+                                downSubtitles(task.aid, task.cid, path_single);
 
                                 toastState("下载弹幕");
                                 result = downDanmaku(url_danmaku, new File(path_single, "danmaku.xml"));
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
-                                    setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                     continue;
                                 }
                             }
 
                             // 根据下载类型选择下载内容
-                            if (section.isAudioOnly()) {
+                            if (task.isAudioOnly()) {
                                 toastState("下载音频");
                                 result = downFile(urls_audio, new File(path_single, "audio.m4a"), true);
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
-                                    setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                     continue;
                                 }
-                            } else if ("video_dash".equals(section.downloadType)) {
+                            } else if ("video_dash".equals(task.downloadType)) {
                                 result = downloadDashPair(urls_video, urls_audio, path_single);
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
-                                    setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                     continue;
                                 }
                             } else {
@@ -326,20 +328,20 @@ public class DownloadService extends Service {
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
-                                    setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                     continue;
                                 }
                             }
 
                             break;
                         case "video_multi": // 多集视频
-                            File path_page = section.getPath();
+                            File path_page = task.getPath();
                             File path_parent = path_page.getParentFile();
 
                             if (!path_page.exists() && !path_page.mkdirs()) {
                                 failed = true;
                                 exitCode = ERR_FILE;
-                                setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                 continue;
                             }
 
@@ -347,53 +349,53 @@ public class DownloadService extends Service {
                             if (!file_sign.exists() && !file_sign.createNewFile()) {
                                 failed = true;
                                 exitCode = ERR_FILE;
-                                setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                 continue;
                             }
 
                             toastState("下载封面");
                             File cover_multi = new File(path_parent, "cover.png");
                             if (!cover_multi.exists()) {
-                                result = downFile(section.url_cover, cover_multi);
+                                result = downFile(task.url_cover, cover_multi);
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
-                                    setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                     continue;
                                 }
                             }
 
                             // 仅音频模式不下载字幕和弹幕
-                            if (!section.isAudioOnly()) {
+                            if (!task.isAudioOnly()) {
                                 toastState("下载字幕");
-                                downSubtitles(section.aid, section.cid, path_page);
+                                downSubtitles(task.aid, task.cid, path_page);
 
                                 toastState("下载弹幕");
                                 result = downDanmaku(url_danmaku, new File(path_page, "danmaku.xml"));
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
-                                    setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                     continue;
                                 }
                             }
 
                             // 根据下载类型选择下载内容
-                            if (section.isAudioOnly()) {
+                            if (task.isAudioOnly()) {
                                 toastState("下载音频");
                                 result = downFile(urls_audio, new File(path_page, "audio.m4a"), true);
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
-                                    setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                     continue;
                                 }
-                            } else if ("video_dash".equals(section.downloadType)) {
+                            } else if ("video_dash".equals(task.downloadType)) {
                                 result = downloadDashPair(urls_video, urls_audio, path_page);
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
-                                    setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                     continue;
                                 }
                             } else {
@@ -402,7 +404,7 @@ public class DownloadService extends Service {
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
-                                    setState(section.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
+                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
                                     continue;
                                 }
                             }
@@ -417,19 +419,19 @@ public class DownloadService extends Service {
                         CenterThreadPool.run(() -> saveLyricsToCache(doneSection, doneDuration));
                     }
 
-                    notifyCompletion("下载成功：\n" + section.name_short, (int) section.id);
+                    notifyCompletion("下载成功：\n" + task.name_short, (int) task.id);
 
                     if (file_sign != null && file_sign.exists())
                         file_sign.delete();
 
-                    deleteSection(section.id);
+                    deleteSection(task.id);
 
                     refreshLocalList();
                     section = null;
                 } catch (IOException e) {
                     failed = true;
                     exitCode = ERR_FILE;
-                    setState(section.id, "error");
+                    setState(task.id, "error");
                 }
             }
 
@@ -469,7 +471,20 @@ public class DownloadService extends Service {
                 //无论正常/异常/被取消，都必须复位状态并让服务退出，否则前台通知常驻
                 started = false;
                 WORKER_RUNNING.set(false);
-                stopSelf();
+                //收尾瞬间可能刚好有新任务插入（插入线程与 worker 抢跑）：直接 stopSelf 会让那条任务
+                //永远没人处理（现象是「点了缓存没反应」）。先看一眼队列，还有活就接着干。
+                DownloadSection pending = null;
+                try {
+                    pending = getFirst();
+                } catch (Throwable ignored) {
+                }
+                if (pending != null && exitCode == NORMAL) {
+                    Logu.w("download", "收尾时发现新任务，继续处理 id=" + pending.id);
+                    started = true;
+                    start(-1);
+                } else {
+                    stopSelf();
+                }
             }
         });
 
