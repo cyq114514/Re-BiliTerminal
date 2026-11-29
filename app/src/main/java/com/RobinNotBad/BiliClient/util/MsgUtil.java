@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.activity.DialogActivity;
 import com.RobinNotBad.BiliClient.activity.ShowTextActivity;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.snackbar.SnackbarContentLayout;
 
@@ -138,11 +139,18 @@ public class MsgUtil {
         // 旧提示条是 52% 灰、全宽、直角的 Material 默认块，和玻璃卡片语言完全两张皮。
         // 这里改成 dialog_bg 底 + 10dp 圆角 + 0.5dp 发丝描边 + 左右 12dp 外边距的浮条；
         // 圆屏的 bottomInsetPx 抬升逻辑保留（它负责把提示条抬出下巴），只在其上再加 8dp 呼吸位。
+        //
+        // 2026-11-29：底色/描边必须在这里自己折算全局透明度。UiAlpha 的树遍历只认
+        // 资源背景的 ConstantState，而这条背景是代码 new 的 GradientDrawable，永远匹配不到——
+        // 表现为点赞/三连/删除/发送等操作后的提示条不跟「面板透明度」设置。
+        int alphaPercent = UiAlpha.percent();
         GradientDrawable snackBg = new GradientDrawable();
         snackBg.setShape(GradientDrawable.RECTANGLE);
-        snackBg.setColor(ContextCompat.getColor(view.getContext(), R.color.dialog_bg));
+        snackBg.setColor(UiAlpha.fade(
+                ContextCompat.getColor(view.getContext(), R.color.dialog_bg), alphaPercent));
         snackBg.setCornerRadius(ToolsUtil.dp2px(10));
-        snackBg.setStroke(Math.max(1, ToolsUtil.dp2px(0.5f)), ThemeManager.getOutlineVariant());
+        snackBg.setStroke(Math.max(1, ToolsUtil.dp2px(0.5f)),
+                UiAlpha.fade(ThemeManager.getOutlineVariant(), alphaPercent));
         // 先清掉 Material 默认的 backgroundTint，否则它会盖在新底色上
         ViewCompat.setBackgroundTintList(snackBarView, null);
         snackBarView.setBackground(snackBg);

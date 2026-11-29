@@ -108,8 +108,11 @@ public class UserDynamicFragment extends RefreshListFragment {
                     adapter = next;
                     setAdapter(next);
                     setRefreshing(false);
-                    if (fresh.isEmpty()) showEmptyView("TA 还没有发布过动态~");
-                    else hideEmptyView();
+                    //绝不能在这里 showEmptyView：它会把整个 RecyclerView 设成 GONE，
+                    //而第 0 项就是 cell_user_info（头像/昵称/签名/关注按钮），空动态时整块消失、
+                    //只剩一句「TA 还没有发布过动态」（1.4.0 修过，1.3.9 崩溃批次 a26c03c 又改回来了）。
+                    //空提示已经由 adapter 的 EmptyHolder 占位承担，这里只需保证列表可见。
+                    hideEmptyView();
                 });
             } catch (Exception e) {
                 //旧世代失败的提示不能盖掉新世代：只有仍是当前刷新时才报错

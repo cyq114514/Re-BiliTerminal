@@ -20,9 +20,16 @@ public class GlideUtil {
     public static final int QUALITY_LOW = 25;
     public static final int MAX_W_HIGH = 1024;
     public static final int MAX_W_LOW = 512;
-    //新版美学封面：16:10 裁切 + 10dp 圆角
+    //新版美学封面：16:10 裁切 + 6dp 圆角
     public static final float COVER_RATIO = 1.6f;
-    public static final int COVER_ROUND_DP = 10;   // = card_round_new：封面与卡片同一档圆角（2026-11-28 审计 P1-6）
+    /**
+     * 封面圆角。注意<b>不能</b>取 10dp（= card_round_new）：列表封面在卡片内左右各内缩 10dp，
+     * 与卡片自己的 10dp 圆角形成"套弧"。左缘两道弧相距只有 10dp，看上去就是左边被放大了一圈，
+     * 右缘没有外弧作参照反而显小——用户反馈的"推荐封面 R 角左边大右边小"（2026-11-29）。
+     * 6dp 让封面弧明显小于卡片弧，左右两侧看到的都是一道 6dp 内弧，观感一致。
+     * （内容图/动态图不走卡片嵌套，仍按 P1-6 统一 10dp，见各 ImageFilterView 的 app:round。）
+     */
+    public static final int COVER_ROUND_DP = 6;
 
     public static String url(String url) {
         //接口字段缺失（Reply.sender.avatar、VideoCard.cover 等为 null）是常态而非异常，

@@ -104,7 +104,6 @@ public class RecommendActivity extends RefreshMainActivity {
                 Log.e("debug", "推荐返回 " + count + " 条，去重后 " + filtered.size() + " 条");
 
                 final boolean emptyPage = filtered.isEmpty();
-                setRefreshing(false);
 
                 runOnUiThread(() -> {
                     if (filtered.isEmpty()) {
@@ -114,6 +113,8 @@ public class RecommendActivity extends RefreshMainActivity {
                             //空态上屏而非只 toast：emptyTip 此前从未接线，用户看到的是纯空白（X-44）
                             showEmptyView("暂无推荐内容\n下拉刷新重试");
                         }
+                        //空态与收转圈同帧完成，避免"转圈停了却还没内容"的空窗
+                        setRefreshing(false);
                         return;
                     }
                     hideEmptyView();
@@ -126,6 +127,10 @@ public class RecommendActivity extends RefreshMainActivity {
                     } else if (videoCardAdapter != null) {
                         videoCardAdapter.notifyItemRangeInserted(start, filtered.size());
                     }
+                    //转圈必须等列表真正上屏后再收：此前 setRefreshing(false) 在 runOnUiThread 之前调用，
+                    //转圈先停、卡片后到，首屏/下拉都表现为"加载中一闪就没、然后空一下才出内容"
+                    //（2026-11-29 反馈：进推荐页顿一下、加载中不出现）。多等一帧让首屏布局完成。
+                    recyclerView.post(() -> setRefreshing(false));
                 });
             } catch (Exception e) {
                 loadFail(e);

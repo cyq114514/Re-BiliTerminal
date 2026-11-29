@@ -16,6 +16,7 @@ import androidx.appcompat.content.res.AppCompatResources;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
+import androidx.core.widget.CompoundButtonCompat;
 import androidx.core.widget.TextViewCompat;
 
 import com.RobinNotBad.BiliClient.R;
@@ -263,12 +264,16 @@ public final class ThemeApplier {
     /**
      * CheckBox/RadioButton 的勾选色：buttonTint 三态重建。
      * 已有 tint 列表时只换选中态 RGB（alpha/常态/禁用态原样保留）；没有就按主题拼一份。
-     * buttonTintList 是 API 21+ 接口，以下保持原样（与 progressTint 同口径）。
+     *
+     * <p>必须走 {@link CompoundButtonCompat}，不能用框架的 {@code get/setButtonTintList}：
+     * 后者是 API 21 起的接口，Android 4.4 上会直接 {@code NoSuchMethodError}（旧实现干脆
+     * {@code return}），于是 4.4 设备的勾选框一直停在上游默认粉、不跟自定义颜色
+     * （2026-11-29 反馈）。AppCompat 的 backport 在 API 19 走 {@code TintableCompoundButton}
+     * 或反射 {@code mButtonDrawable}，全版本可用。
      */
     private static void applyButtonTint(android.widget.CompoundButton button, int primary) {
-        if (Build.VERSION.SDK_INT < 21) return;
         try {
-            ColorStateList tint = button.getButtonTintList();
+            ColorStateList tint = CompoundButtonCompat.getButtonTintList(button);
             ColorStateList rebuilt;
             if (tint != null) {
                 rebuilt = replaceCheckedColor(tint, primary);
@@ -277,7 +282,7 @@ public final class ThemeApplier {
                 int disabled = (off & 0x00FFFFFF) | 0x55000000;
                 rebuilt = new ColorStateList(SWITCH_STATES, new int[]{primary, off, disabled});
             }
-            if (rebuilt != null) button.setButtonTintList(rebuilt);
+            if (rebuilt != null) CompoundButtonCompat.setButtonTintList(button, rebuilt);
         } catch (Throwable ignored) {
             //tint 拿不到就保持原色：颜色不完全跟随，但绝不崩
         }

@@ -89,19 +89,34 @@ public class ImageViewerActivity extends BaseActivity {
         TextView textView = findViewById(R.id.text_page);
 
         ImageButton download = findViewById(R.id.btn_download);
-        //圆屏适配（适配审计 P2-24）：下载按钮/页码贴屏幕底角 8dp，圆表上正落四角裁切区。
-        //圆屏开关开启时按比例内缩（本页 NoSwipe 不吃 BaseActivity 内容边距，需自己处理）
+        //圆屏适配（适配审计 P2-24 → 2026-11-29 反馈修正）：下载键必须放在圆屏「下巴」正中。
+        //旧实现是左下角按 8%W/6%H 内缩，但圆表左下那块几何上仍在圆外——按钮画得出来、
+        //点不到（用户反馈 1.4.3「图片下载键又按不到了，上个版本可以」）。
+        //屏幕水平中线处的圆弧一直延伸到屏幕底边，居中 + 底部 10dp 呼吸位就完整落在圆内。
+        //本页是 NoSwipe/沉浸式，roundContentInset() 返回 false，不吃 BaseActivity 的内缩，只能自己摆。
         if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)) {
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-            int cornerInset = (int) (dm.widthPixels * 0.08);
-            int bottomInset = (int) (dm.heightPixels * 0.06);
+            int edgeBottom = Math.max(1, Math.round(dm.density * 10f));
             android.widget.RelativeLayout.LayoutParams dl = (android.widget.RelativeLayout.LayoutParams) download.getLayoutParams();
-            dl.setMargins(cornerInset, 0, 0, bottomInset);
+            dl.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
+            dl.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_LEFT);
+            dl.addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL);
+            dl.leftMargin = 0;
+            dl.rightMargin = 0;
+            dl.bottomMargin = edgeBottom;
             download.setLayoutParams(dl);
+            //页码跟着挪到下载键上方居中：留在右下角同样会被圆边裁掉
             View pageText = findViewById(R.id.text_page);
             if (pageText != null) {
                 android.widget.RelativeLayout.LayoutParams pl = (android.widget.RelativeLayout.LayoutParams) pageText.getLayoutParams();
-                pl.setMargins(0, 0, cornerInset, bottomInset);
+                pl.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_END);
+                pl.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_RIGHT);
+                pl.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_BOTTOM);
+                pl.addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL);
+                pl.addRule(android.widget.RelativeLayout.ABOVE, R.id.btn_download);
+                pl.leftMargin = 0;
+                pl.rightMargin = 0;
+                pl.bottomMargin = Math.max(1, Math.round(dm.density * 6f));
                 pageText.setLayoutParams(pl);
             }
         }

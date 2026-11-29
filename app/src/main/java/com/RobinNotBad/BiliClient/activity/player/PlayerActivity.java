@@ -433,6 +433,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** 本次弹幕拉取采用的视频时长（秒）：缓存键按它分桶（F4），downdanmuNew 里赋值 */
     private int danmakuDurationSec = 0;
     private int video_width, video_height;
+    /** 方屏左侧纵列当前被夹到的高度：右侧三键跟它同尺寸，避免左小右大 */
+    private int seekColumnButtonSizePx;
+    /** 底排按钮原始左右 margin（px）：fitBottomButtons 会按比例缩放，重排前必须还原 */
+    private int[][] bottomButtonBaseMargins;
+
+    //===== 倍速音画同步守护（对齐 PiliPlus 的 autosync 思路，见 maybeResyncAvDrift）=====
+    /** ijk 属性 id：FFP_PROP_FLOAT_AVDIFF（秒，正=画面时钟超前音频主时钟） */
+    private static final int IJK_PROP_FLOAT_AVDIFF = 10005;
+    /** 超过这个错位（秒）才算"音画不同步"：ijk 自身帧调度的正常抖动在 ±80ms 内 */
+    private static final float AV_DRIFT_RESYNC_SEC = 0.30f;
+    /** 采样间隔：250ms tick × 8 = 2s；连续 2 次超标（约 4s）才动手，避免误伤 */
+    private static final int AV_DRIFT_SAMPLE_TICKS = 8;
+    private static final int AV_DRIFT_STRIKES_TO_FIX = 2;
+    /** 两次自动纠偏的最小间隔：seek 会重新起播，不能太频繁 */
+    private static final long AV_DRIFT_RESYNC_COOLDOWN_MS = 20000L;
+    private java.lang.reflect.Method ijkPropFloatMethod;
+    private boolean ijkPropFloatLookupDone;
+    private int avDriftSampleTick;
+    private int avDriftStrikes;
+    private long avDriftLastFixWall;
 
     private AudioManager audioManager;
 
@@ -2213,6 +2233,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             btn_quality.setVisibility(View.GONE);
         }
 
+        //底排的「选P / 画质」显隐是在这里才定的，initUI 那次 fit 还看不到它们；
+        //先按当前模式恢复基准尺寸再重算一次，避免实际只有 4 个键却按 5 个缩一圈
+        applyCompactLandscapeUi();
+        fitBottomButtons();
+        alignSideColumns();
+        //倍速文字在这里才变可见：左列从 2 行变 3 行，按新的可用高度重新夹一次；
+        //右侧三键会跟着左列同步尺寸并重新对齐
+        if (left_control != null) left_control.post(this::clampSeekColumnHeight);
+
         seekbar_progress.setMax(video_all);
         progress_str = StringUtil.toTime(video_all / 1000);
 
@@ -2305,15 +2334,27 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
 
         //圆屏形态统一由 ScreenProfile 判定（API 19 安全、支持自动/强制三态）
-        if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)) {
+        //长条屏（手机开圆屏适配）：圆表按 26dp 侧列摆没问题，2:1 的屏上侧列会显得很小，
+        //视频也被挤窄；高度充裕时按普通屏的 32dp 走。
+        boolean roundLayout = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this);
+        //圆表接近正方形；明显不是正方形（手机横竖屏都算）时按普通屏尺寸走
+        boolean longRound = Math.max(screen_width, screen_height)
+                > Math.min(screen_width, screen_height) * 1.3f;
+        int roundVideoY = 0;
+
+        if (roundLayout) {
             //圆屏视频不再取"圆内最大内接矩形"：那样视频（384 屏上是 335×188）会占满整条中带，
             //左右按钮列、字幕、底排全部被挤到画面上，用户看到的就是"控件被裁/被遮挡/字幕挤进视频"
-            //（2026-11-27 圆表实测）。改为给控制带让位：左右各留 26dp 按钮列、上留 39dp 顶栏、
+            //（2026-11-27 圆表实测）。改为给控制带让位：左右各留按钮列、上留 39dp 顶栏、
             //下留到 底排上缘(dp58) 的一整条带；视频 letterbox 在剩余区域里并靠上放置，
             //于是进度条/底排/字幕全部落在画面之外，左右列不再与画面内容争抢可读性。
             float video_mul = (float) height / (float) width;
-            int sidePad = ToolsUtil.dp2px(26f);      //左右控制列（26dp 圆钮 + 4dp 列边距）
+            int sidePad = ToolsUtil.dp2px(longRound ? 32f : 26f);  //左右控制列
             int topBand = ToolsUtil.dp2px(39f);      //时钟 + 标题（顶栏实测 0-97px）
+            //长条屏上顶栏随界面缩放一起长高，固定 39dp 会让视频顶部钻到标题卡下面；
+            //改用实测底边。圆表没有缩放问题时仍走 39dp，避免把视频带压小。
+            if (longRound && layout_top != null && layout_top.getBottom() > 0)
+                topBand = layout_top.getBottom() + ToolsUtil.dp2px(2f);
             int availW = Math.max(ToolsUtil.dp2px(80f), screen_width - sidePad * 2);
             int availH = Math.max(ToolsUtil.dp2px(60f),
                     screen_height - topBand - ToolsUtil.dp2px(58f));
@@ -2324,6 +2365,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 video_width = availW;
                 video_height = (int) (availW * video_mul + 0.5f);
             }
+            Logu.v("video", "圆屏可用带 " + availW + "x" + availH
+                    + (longRound ? "（长条屏，侧列 32dp）" : "（圆表，侧列 26dp）"));
+            //在「顶栏之下、底排之上」这条带里垂直居中。圆表上视频高度本来就占满
+            //可用带，居中与原来的贴顶几乎等价；长条屏上视频受宽度限制、下方大片留黑，
+            //贴顶会像"画面挂在屏幕上方"（1.4.3 反馈），居中后才是正常的播放位置。
+            roundVideoY = topBand + Math.max(0, (availH - video_height) / 2);
         } else {
             int width_case1 = width * screen_height / height;
             int height_case2 = height * screen_width / width;
@@ -2337,15 +2384,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
 
+        final float targetY = roundLayout
+                ? roundVideoY
+                : (screen_height - video_height) / 2f;
+
         runOnUiThread(() -> {
             layout_video.setLayoutParams(new RelativeLayout.LayoutParams(video_width, video_height));
             Logu.v("改变视频区域大小", video_width + "x" + video_height);
             video_origX = (screen_width - video_width) / 2f;
-            //圆屏：视频靠上放进「顶栏之下、底排之上」的控制带之间（与上面的尺寸算法配套）；
+            //圆屏：放进「顶栏之下、底排之上」的控制带并在带内垂直居中；
             //方屏/手机维持原来的几何居中
-            video_origY = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)
-                    ? ToolsUtil.dp2px(39f)
-                    : (screen_height - video_height) / 2f;
+            video_origY = targetY;
 
             layout_video.postDelayed(() -> {
                 layout_video.setX(video_origX);
@@ -2377,6 +2426,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         diagReadbackIfNeeded();
                         maybeSkipClipSegment(video_now);
                         syncDanmakuIfDrifted(video_now);
+                        maybeResyncAvDrift(video_now);
                         float curr_sec = video_now / 1000f;
                         runOnUiThread(() -> {
                             if (isLiveMode) {
@@ -3928,15 +3978,104 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         applySeekButtonHeight(button_seek_back, buttonHeight, defaultHeight);
         applySeekButtonHeight(text_speed, buttonHeight, defaultHeight);
         applySeekButtonHeight(button_seek_forward, buttonHeight, defaultHeight);
+        //右侧三键跟左列同尺寸：原来右侧固定 32dp，放大界面后左边被夹到 20dp、
+        //右边仍是 32dp，同一条屏上一边大一边小（1.4.3 反馈截图）
+        applyRightColumnSize(buttonHeight);
+        alignSideColumns();
+    }
+
+    /**
+     * 方屏/手机：左右两列按中心对齐。
+     *
+     * <p>左列锚在 {@code bottom_text_bar} 上、右列锚在 {@code bottom_control} 上，
+     * 而文字条本身就在底栏上方，两个可用区间的中心天然差了半个文字条高度；
+     * 两侧按钮等高后就会呈现"左边整体偏上、右边整体偏下"。
+     * 这里按两列实测中心把右列整体平移过去（圆屏/旧版各有自己的摆法，不动）。
+     */
+    private void alignSideColumns() {
+        if (screen_round || legacy_control_layout) return;
+        if (left_control == null || right_control == null) return;
+        right_control.post(() -> {
+            if (left_control == null || right_control == null) return;
+            int leftHeight = left_control.getHeight();
+            int rightHeight = right_control.getHeight();
+            if (leftHeight <= 0 || rightHeight <= 0) return;
+            //左列 getY 含已有位移；右列用 getTop 做基准，反复调用不会越挪越远
+            float targetCenter = left_control.getY() + leftHeight / 2f;
+            float rightCenter = right_control.getTop() + rightHeight / 2f;
+            right_control.setTranslationY(targetCenter - rightCenter);
+        });
+    }
+
+    /**
+     * 按背景圆角裁剪内容。{@code View#setClipToOutline} 是 API 21 才有的方法，
+     * 而圆屏分支在 Android 4.4 手表（MiKidsWatch，crash 上报 2026-11-29 / id 19487）上也会走到：
+     * 直接调用会抛 {@code NoSuchMethodError: HorizontalScrollView.setClipToOutline}，
+     * 整个 onCreate 被带崩。API 19/20 上不裁圆角即可，功能不受影响。
+     */
+    private static void clipToOutlineIfSupported(View view) {
+        if (view == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            view.setClipToOutline(true);
+        }
+    }
+
+    /**
+     * 方屏/手机：把右侧「弹幕 / 旋转 / 更多」三键同步成左侧当前尺寸。
+     *
+     * <p>左侧纵列会被 {@link #clampSeekColumnHeight()} 按可用高度夹小，右侧原先一直是
+     * XML 的 32dp；界面放大后两者的差距会非常明显。圆屏分支自己定 26/32dp，
+     * 旧版布局是 28dp 方键，都不走这里。
+     */
+    private void applyRightColumnSize(int sizePx) {
+        if (screen_round || legacy_control_layout || sizePx <= 0) return;
+        if (seekColumnButtonSizePx == sizePx) return;
+        seekColumnButtonSizePx = sizePx;
+        int[] ids = {R.id.danmaku_btn, R.id.rotate_btn, R.id.menu_btn};
+        for (int id : ids) {
+            View btn = findViewById(id);
+            if (btn == null) continue;
+            ViewGroup.LayoutParams lp = btn.getLayoutParams();
+            if (lp == null) continue;
+            if (lp.width != sizePx || lp.height != sizePx) {
+                lp.width = sizePx;
+                lp.height = sizePx;
+                btn.setLayoutParams(lp);
+            }
+            //按钮变小后 7dp 内衬会把图标挤没，按比例收到 22%
+            int pad = Math.max(ToolsUtil.dp2px(2f), Math.round(sizePx * 0.22f));
+            if (btn.getPaddingLeft() != pad || btn.getPaddingTop() != pad
+                    || btn.getPaddingRight() != pad || btn.getPaddingBottom() != pad) {
+                btn.setPadding(pad, pad, pad, pad);
+            }
+        }
     }
 
     private void applySeekButtonHeight(TextView button, int height, int defaultHeight) {
         if (button == null) return;
         ViewGroup.LayoutParams params = button.getLayoutParams();
-        if (params == null || params.height == height) return;
+        if (params == null) return;
+        //新版三颗都是圆钮：oval 背景只有落在正方形上才是圆。这里必须同时压宽，
+        //否则「界面大小」放大、可用高度变紧后，32dp 宽会一路配着 20dp 高变成椭圆
+        //（1.4.3 反馈截图）。旧版 1.3.9 是 wrap_content × 34dp 的文字胶囊，不能套用。
+        int width = legacy_control_layout ? params.width : height;
+        if (params.height == height && params.width == width) return;
         params.height = height;
+        params.width = width;
         button.setLayoutParams(params);
-        button.setTextSize(height < defaultHeight ? 11f : 12f);
+        if (legacy_control_layout) {
+            button.setTextSize(height < defaultHeight ? 11f : 12f);
+            return;
+        }
+        //圆变小后文字按高度同比缩：20dp 圆里 11sp 的 "x 1.0" 会折成两行、
+        //"-10s" 会被裁掉；8sp 起还能完整显示
+        float density = getResources().getDisplayMetrics().density;
+        float textSize = Math.min(12f, Math.max(8f, height / density * 0.42f));
+        button.setTextSize(textSize);
+        button.setIncludeFontPadding(false);
+        //单个词放不下时 Android 会按字符硬折行（"+10s" 就变成 "+10"/"s" 两行，
+        //截图里像多冒出一个按钮）；锁单行，宁可轻微裁边也不折行
+        button.setSingleLine(true);
     }
 
     /** direction：1 快进、-1 快退；走 seekToPosition，弹幕零点会跟着对齐 */
@@ -4096,6 +4235,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         applyCompactLandscapeUi();
         fitBottomButtons();
         fitRightControl();
+        alignSideColumns();
 
         //横竖切换后控制区高度完全变了，左侧纵列要重新夹一次
         if (left_control != null) left_control.post(this::clampSeekColumnHeight);
@@ -4628,10 +4768,32 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 但「默认横屏 / 横屏模式」开关没开的场景——旧写法只看 prefs，会漏掉整层压缩，
      * 控件照旧互压（UI 巡检 2026-11-28）。软件旋屏模式下 {@code screen_width/height}
      * 已在 {@code softwareRotate()} 里按逻辑横屏换过轴，min() 口径不变。
+     *
+     * <p><b>短边换算必须用出厂密度</b>：{@link ToolsUtil#dp2px} 读的是当前 Resources 的 density，
+     * 而「界面缩放」（{@code dpi} 偏好）会通过 {@code configuration.densityDpi} 把它整体放大
+     * （见 {@code BiliTerminal#getFitDisplayContext} / {@code BaseActivity#setDensity}）。
+     * 用缩放后的 density 折算 300dp，等于把阈值一起放大：1080p 手机在 1.4x 缩放下短边只剩
+     * ~280「缩放 dp」，被误判成词典笔矮屏，于是电量/时钟被隐藏、底栏被压缩（1.4.3 反馈）。
+     * 这里改用 {@link DisplayMetrics#DENSITY_DEVICE_STABLE} 把像素还原成真实 dp。
      */
     private boolean isCompactLandscapeScreen() {
         boolean landscape = screen_landscape || screen_width > screen_height;
-        return landscape && Math.min(screen_width, screen_height) < ToolsUtil.dp2px(300f);
+        if (!landscape) return false;
+        int deviceDpi = DisplayMetrics.DENSITY_DEVICE_STABLE;
+        if (deviceDpi <= 0) deviceDpi = getResources().getDisplayMetrics().densityDpi;
+        return isCompactLandscape(Math.min(screen_width, screen_height), deviceDpi);
+    }
+
+    /**
+     * 纯函数版矮屏判定：短边像素 + 出厂 dpi → 是否属于「短边 &lt; 300dp」。
+     *
+     * <p>抽出来是为了让 JVM 单测能直接断言阈值（{@code PlayerCompactLandscapeTest}）：
+     * 这里曾经用 {@code ToolsUtil.dp2px(300f)}，把「界面缩放」叠加后的 density 当成物理密度，
+     * 1080p 手机在 1.4x 缩放下会被误判成矮屏。
+     */
+    static boolean isCompactLandscape(int shortSidePx, int deviceDpi) {
+        if (shortSidePx <= 0 || deviceDpi <= 0) return false;
+        return shortSidePx * 160f / deviceDpi < 300f;
     }
 
     /**
@@ -4743,12 +4905,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 View button = group.getChildAt(j);
                 ViewGroup.LayoutParams lp = button.getLayoutParams();
                 if (lp == null) continue;
-                if (lp.width == width && lp.height == height) continue;
-                lp.width = width;
-                lp.height = height;
-                button.setLayoutParams(lp);
-                if (button instanceof ImageButton)
+                if (lp.width != width || lp.height != height) {
+                    lp.width = width;
+                    lp.height = height;
+                    button.setLayoutParams(lp);
+                }
+                //padding 必须无条件校正：播放键 XML 是 10dp（其余 7dp），若只在尺寸变化时
+                //写 padding，首帧尺寸恰好等于基准 38dp 会直接 continue，播放键就留着 10dp，
+                //图标被挤小一圈；转屏后尺寸变过一次才会被改成 7dp（"暂停键转屏后才正常"）
+                if (button instanceof ImageButton
+                        && (button.getPaddingLeft() != iconPad || button.getPaddingTop() != iconPad
+                        || button.getPaddingRight() != iconPad || button.getPaddingBottom() != iconPad)) {
                     button.setPadding(iconPad, iconPad, iconPad, iconPad);
+                }
             }
         }
     }
@@ -4760,6 +4929,27 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         View rowView = bottom_buttons.getChildAt(0);
         if (!(rowView instanceof ViewGroup)) return;
         ViewGroup row = (ViewGroup) rowView;
+        int childCount = row.getChildCount();
+        //fitBottomButtons 会按比例缩放 margin；重排（旋转/换P/显隐）时先从原始值还原，
+        //否则 margin 越缩越小，同样的宽度会算出一次比一次大的按钮（暂停键首次小、转屏后变大）
+        if (bottomButtonBaseMargins == null || bottomButtonBaseMargins.length != childCount) {
+            bottomButtonBaseMargins = new int[childCount][2];
+            for (int i = 0; i < childCount; i++) {
+                ViewGroup.LayoutParams lp = row.getChildAt(i).getLayoutParams();
+                if (lp instanceof ViewGroup.MarginLayoutParams) {
+                    bottomButtonBaseMargins[i][0] = ((ViewGroup.MarginLayoutParams) lp).leftMargin;
+                    bottomButtonBaseMargins[i][1] = ((ViewGroup.MarginLayoutParams) lp).rightMargin;
+                }
+            }
+        } else {
+            for (int i = 0; i < childCount; i++) {
+                ViewGroup.LayoutParams lp = row.getChildAt(i).getLayoutParams();
+                if (lp instanceof ViewGroup.MarginLayoutParams) {
+                    ((ViewGroup.MarginLayoutParams) lp).leftMargin = bottomButtonBaseMargins[i][0];
+                    ((ViewGroup.MarginLayoutParams) lp).rightMargin = bottomButtonBaseMargins[i][1];
+                }
+            }
+        }
 
         //顶/底改成悬浮卡片后，可用宽度还要扣掉 bottom_control 的左右外边距与内边距，
         //否则小屏仍按整屏宽计算，按钮行会被卡片内边缘裁掉。
@@ -4777,7 +4967,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         int needPx = 0, count = 0;
         for (int i = 0; i < row.getChildCount(); i++) {
-            ViewGroup.LayoutParams lp = row.getChildAt(i).getLayoutParams();
+            View child = row.getChildAt(i);
+            //GONE 按钮不参与排版（选P 单集/第三方无画质时都是 GONE）：以前按"满编 5 键"
+            //预留宽度会把 4 个可见键白白缩一圈，暂停键首屏尤其明显
+            if (child.getVisibility() != View.VISIBLE) continue;
+            ViewGroup.LayoutParams lp = child.getLayoutParams();
             if (!(lp instanceof ViewGroup.MarginLayoutParams)) continue;
             ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
             //wrap_content/match_parent 的按钮算不出确定宽度，跳过（不参与收缩，避免乘出负数）
@@ -4789,13 +4983,29 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         float scale = (float) availPx / needPx;
         float density = getResources().getDisplayMetrics().density;
-        //下限取「24dp」与「均分可用宽度」中更小的那个：放大到 24dp 本身就超宽时，
+        //先把缩放后的左右外边距算出来：原下限只看 avail/count，没扣 margin，
+        //极窄/放大场景会被"每颗至少 24dp"的最低下限重新顶出屏幕（两侧按钮被裁）。
+        int scaledMargins = 0;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            ViewGroup.LayoutParams lp = child.getLayoutParams();
+            if (!(lp instanceof ViewGroup.MarginLayoutParams)) continue;
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            if (mlp.width <= 0) continue;
+            scaledMargins += (int) (mlp.leftMargin * scale) + (int) (mlp.rightMargin * scale);
+        }
+        int fitWidth = Math.max(1, (availPx - scaledMargins) / count);
+        //下限取「24dp」与「扣掉边距后均分」中更小的那个：放大到 24dp 本身就超宽时，
         //宁可按钮变小也要让 5 个都露出来（用户诉求是"能看见能点"）
-        int minW = Math.min((int) (24 * density + 0.5f), availPx / count);
-        int minH = Math.max(1, (int) (minW * 42f / 38f));
+        int minW = Math.min((int) (24 * density + 0.5f), fitWidth);
+        //新版按钮本来就是正方形；旧版 1.3.9 才是 38×42
+        int minH = legacy_control_layout ? Math.max(1, (int) (minW * 42f / 38f)) : minW;
 
         for (int i = 0; i < row.getChildCount(); i++) {
-            ViewGroup.LayoutParams lp = row.getChildAt(i).getLayoutParams();
+            View child = row.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            ViewGroup.LayoutParams lp = child.getLayoutParams();
             if (!(lp instanceof ViewGroup.MarginLayoutParams)) continue;
             ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
             if (mlp.width <= 0) continue;
@@ -4803,7 +5013,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             mlp.height = Math.max((int) (mlp.height * scale), minH);
             mlp.leftMargin = (int) (mlp.leftMargin * scale);
             mlp.rightMargin = (int) (mlp.rightMargin * scale);
-            View child = row.getChildAt(i);
             child.setLayoutParams(mlp);
             //圆屏会把按钮压到 20dp 出头；7dp 固定 padding 会把图标挤没，这里按比例收到 2dp
             if (screen_round && child instanceof ImageButton) {
@@ -4920,6 +5129,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         if (screen_round) {
             int padding = (int) (screen_width * 0.03);
+            //长条屏（手机开圆屏适配，横竖屏都算）与圆表的差别：圆表 384×384 上 26dp 侧列是合适的，
+            //但同样的 26dp 放到手机上只占屏宽很小一块，图标缩成一个小点；底排两侧
+            //18% 的内缩也会把整行挤小。高度/宽度充裕时按普通屏尺寸走。
+            boolean longRound = Math.max(screen_width, screen_height)
+                    > Math.min(screen_width, screen_height) * 1.3f;
+            int roundSideSizeDp = longRound ? 32 : 26;
+            int roundSideSizePx = ToolsUtil.dp2px(roundSideSizeDp);
+            int roundSideBg = longRound
+                    ? R.drawable.player_round_circle_bg
+                    : R.drawable.player_round_chip_bg;
 
             LinearLayout.LayoutParams progressParams = (LinearLayout.LayoutParams) seekbar_progress.getLayoutParams();
             progressParams.leftMargin = padding * 4;
@@ -4979,9 +5198,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
             }
 
-            //圆屏底排：屏底弦宽只有 ~130px，5 键必须上移并加宽侧边距才落在圆内。
-            //旧版底栏是通栏灰条 + 方形键，1.3.9 在圆屏下只内缩一个 padding
-            int roundSidePadding = legacy_control_layout ? padding : padding * 6;
+            //圆屏底排：圆表屏底弦宽只有 ~130px，5 键必须上移并加宽侧边距才落在圆内；
+            //长条屏底边是直角、宽度也够，不用再让出 18%×2，否则底排会被 fitBottomButtons
+            //缩一圈（1.4.3 反馈"底部按钮显示不全/变小"）。旧版 1.3.9 仍只内缩一个 padding
+            int roundSidePadding = legacy_control_layout
+                    ? padding
+                    : (longRound ? padding : padding * 6);
             bottom_buttons.setPadding(roundSidePadding, 0, roundSidePadding, padding);
 
             //圆屏上下边缘的弦宽放不下完整卡片：顶/底不铺卡片底，回到浮动控件。
@@ -5007,7 +5229,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 for (int bottomBtnId : bottomBtnIds) {
                     View bottomBtn = findViewById(bottomBtnId);
                     if (bottomBtn != null)
-                        bottomBtn.setBackgroundResource(R.drawable.player_round_chip_bg);
+                        bottomBtn.setBackgroundResource(roundSideBg);
                 }
             }
 
@@ -5015,8 +5237,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //旧版左列是贴边胶囊组（1.3.9 无左侧内缩），右列只缩一个 padding
             if (!legacy_control_layout) left_control.setPadding(padding * 3, 0, 0, 0);
             right_control.setPadding(0, 0, legacy_control_layout ? padding : padding * 4, 0);
-            //右列缩到 26dp：底排上移后，32dp 的整列会压到最下面那颗按钮；
-            //26dp × 3 + 间距 = 164px，正好在底排上方居中收住
+            //右列：圆表缩到 26dp（底排上移后 32dp 整列会压到最下面那颗按钮）；
+            //长条屏高度够，用 32dp，图标才不至于缩成一个小点。
             //旧版右列本身就是 28dp 方键、底排也不上移，按 1.3.9 保持原尺寸
             if (!legacy_control_layout) {
                 int[] roundRightBtnIds = {R.id.danmaku_btn, R.id.rotate_btn, R.id.menu_btn};
@@ -5024,20 +5246,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     View roundBtn = findViewById(roundRightBtnId);
                     if (roundBtn == null) continue;
                     ViewGroup.LayoutParams rp = roundBtn.getLayoutParams();
-                    rp.width = ToolsUtil.dp2px(26f);
-                    rp.height = ToolsUtil.dp2px(26f);
+                    rp.width = roundSideSizePx;
+                    rp.height = roundSideSizePx;
                     roundBtn.setLayoutParams(rp);
                     //左右列叠在画面两侧（视频内接矩形占满中带，列是躲不开的），
                     //换 90% 实底 + 白描边，亮画面读得清、黑背景勾得出完整轮廓
-                    roundBtn.setBackgroundResource(R.drawable.player_round_chip_bg);
+                    roundBtn.setBackgroundResource(roundSideBg);
+                    //图标内衬按按钮大小同比收：26dp 还留 7dp 时内容只剩 12dp，
+                    //圆表上看上去就像"按钮里只有一个小点"（1.4.3 反馈）
+                    int roundIconPad = ToolsUtil.dp2px(roundSideSizeDp * 0.22f);
+                    roundBtn.setPadding(roundIconPad, roundIconPad, roundIconPad, roundIconPad);
                 }
-                //左列（-10s / 倍速 / +10s）同样处理
-                int[] roundLeftIds = {R.id.button_seek_back, R.id.text_speed, R.id.button_seek_forward};
+                //左列的 ±10s 随后会移进 ☰ 快捷行（30dp 文字胶囊），保持 chip 圆角；
+                //倍速圆钮跟侧列同一套圆底
+                int[] roundLeftIds = {R.id.button_seek_back, R.id.button_seek_forward};
                 for (int roundLeftId : roundLeftIds) {
                     View roundLeft = findViewById(roundLeftId);
                     if (roundLeft != null)
                         roundLeft.setBackgroundResource(R.drawable.player_round_chip_bg);
                 }
+                text_speed.setBackgroundResource(roundSideBg);
 
                 //左列重排（仅圆屏，2026-11-28 用户定稿 v3）：倍速圆钮 + 「更多」两颗竖排居中，
                 //与右列 [弹幕/旋转] 两两对齐；±10s/画质收进左下角 ☰ 展开的「快捷行」。
@@ -5051,14 +5279,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 leftControlParams.removeRule(RelativeLayout.ABOVE);
                 left_control.setLayoutParams(leftControlParams);
                 left_control.setClipChildren(false);
-                //倍速圆钮：与右列 26dp 圆钮同规格（芯片底已在上面的循环里铺好），文字缩到 9sp；
+                //倍速圆钮：与侧列同规格（圆底已在上面的循环里铺好）；
                 //留在左列与「更多」同列（点击仍是速度滑条，显示值随 speed_strs 更新照常）
                 ViewGroup.LayoutParams speedParams = text_speed.getLayoutParams();
-                speedParams.width = ToolsUtil.dp2px(26f);
-                speedParams.height = ToolsUtil.dp2px(26f);
+                speedParams.width = roundSideSizePx;
+                speedParams.height = roundSideSizePx;
                 text_speed.setLayoutParams(speedParams);
                 text_speed.setGravity(Gravity.CENTER);
-                text_speed.setTextSize(9f);
+                //26dp 里 9sp 的 "x 1.0" 会折成上下两行（截图里像多出来一颗按钮）；
+                //8sp + 单行 + 去掉字体额外行距才能收进一个圆
+                text_speed.setTextSize(longRound ? 9f : 8f);
+                text_speed.setSingleLine(true);
+                text_speed.setIncludeFontPadding(false);
                 ((LinearLayout.LayoutParams) text_speed.getLayoutParams()).bottomMargin = ToolsUtil.dp2px(4f);
                 //「更多」移到左列（引用不变：开合「更多」面板，图标状态切换照常）；
                 //补 4dp 下边距与右列旋转钮对齐（旋转钮 XML 自带 4dp，缺了它左右列高差 8px 不对称）
@@ -5077,7 +5309,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 HorizontalScrollView quickRow = new HorizontalScrollView(this);
                 quickRow.setBackgroundResource(R.drawable.player_pill_bg);
                 quickRow.setHorizontalScrollBarEnabled(false);
-                quickRow.setClipToOutline(true);
+                clipToOutlineIfSupported(quickRow);
                 quickRow.setVisibility(View.GONE);
                 LinearLayout quickRowContainer = new LinearLayout(this);
                 quickRowContainer.setOrientation(LinearLayout.HORIZONTAL);
@@ -5164,7 +5396,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 rsLp.addRule(RelativeLayout.CENTER_VERTICAL);
                 rsLp.leftMargin = ToolsUtil.dp2px(4f);
                 if (ctrlRoot != null) ctrlRoot.addView(right_second, 0, rsLp);
-                right_second.setClipToOutline(true);
+                clipToOutlineIfSupported(right_second);
 
                 //两列整体上移 15dp：垂直居中在屏心（y192）时列底 y252 压进度条、列顶离标题太远，
                 //观感"靠下"；上移后列区 y102-222——底让开进度条（y224）、顶不碰标题（y97），
@@ -5189,7 +5421,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                 int columnWidth = legacy_control_layout
                         ? ToolsUtil.dp2px(28f) + padding
-                        : ToolsUtil.dp2px(26f) + padding * 4;
+                        : roundSideSizePx + padding * 4;
                 int maxRowWidth = Math.max(screen_width - columnWidth - ToolsUtil.dp2px(8f), ToolsUtil.dp2px(56f));
                 ViewGroup.LayoutParams rowParams = right_second.getLayoutParams();
                 rowParams.width = maxRowWidth;
@@ -5198,12 +5430,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 Logu.e("round", "右侧按钮列圆屏布局调整失败: " + e.getMessage());
             }
 
-            //弹幕区对齐"视频带"：左右与视频同宽（各 26dp），下 60dp 让整条弹幕带都落在可视圆内
+            //弹幕区对齐"视频带"：左右与视频同宽（各 roundSideSizePx），下 60dp 让整条弹幕带都落在可视圆内
             //（旧值 0/padding*3 会让顶部两行弹幕直接飞出圆外被表圈吃掉）；
             //上留 58dp：顶栏（时钟+标题）圆屏实测到 y109，旧值 32dp 与标题重叠 33px，弹幕会从标题后穿过
             RelativeLayout.LayoutParams danmakuParams = (RelativeLayout.LayoutParams) mDanmakuView.getLayoutParams();
-            danmakuParams.setMargins(ToolsUtil.dp2px(26f), ToolsUtil.dp2px(58f),
-                    ToolsUtil.dp2px(26f), ToolsUtil.dp2px(60f));
+            danmakuParams.setMargins(roundSideSizePx, ToolsUtil.dp2px(58f),
+                    roundSideSizePx, ToolsUtil.dp2px(60f));
             mDanmakuView.setLayoutParams(danmakuParams);
             //DFM 每帧排版宽度取自 surface 画布（DrawHandler:637 setExtraData → AndroidDisplayer.update
             //用 canvas.getWidth() 覆盖 notifyDispSizeChanged 的值），恒为全屏宽，view 内缩不生效；
@@ -5265,6 +5497,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         applyCompactLandscapeUi();
         fitBottomButtons();
         fitRightControl();
+        alignSideColumns();
 
         //主题色统一收口：播放键圆底、进度条、面板滑块、发送键都用 ThemeManager.getPrimary()。
         //放在 fit 之后：圆屏分支可能刚把底键背景换成圆卡，这里再给播放键盖强调色圆底。
@@ -5567,14 +5800,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 if (fromUser) {
                     text_newspeed.setText(speed_strs[position]);
                     text_speed.setText(speed_strs[position]);
-                    //必须走 applySpeed 这个统一入口：位置驱动模式下弹幕引擎时钟要恒定 1.0，
-                    //倍速由滚动时长因子体现。直接 mDanmakuView.setSpeed(3.0) 会把时钟拉到 3x，
-                    //表现为"弹幕整屏消失又出现"（用户反馈 2026-11-27：左侧胶囊调倍速后弹幕没了）。
-                    //长按加速三处早就在用 applySpeed，只有这条面板路径漏了。
-                    applySpeed(speed_values[position], "倍速面板");
-                    //记住倍速：手动调速才落盘；长按 3x 与 onPrepared 的恢复（fromUser=false）不会走到这里
-                    if (SharedPreferencesUtil.getBoolean("player_speed_remember", false))
-                        SharedPreferencesUtil.putFloat("player_speed_value", speed_values[position]);
+                    //拖动过程中<b>只预览文字，不真正改速率</b>：从 1.0 拖到 2.0 会连续经过
+                    //1.25/1.5/1.75/2.0，每格一次 ijkPlayer.setSpeed() 会在极短时间内反复改
+                    //SoundTouch 的 tempo，切换处残留的采样延迟累积成常量偏移，松手后就是
+                    //"倍速音画不同步"（2026-11-29 反馈）。松手时只应用最终值，
+                    //与 PiliPlus 的倍速菜单"选中才 setRate"一致。
                 }
             }
 
@@ -5586,6 +5816,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
+                //速率只在松手时落一次：见 onProgressChanged 里的说明
+                int position = seekBar.getProgress();
+                applySpeed(speed_values[position], "倍速面板");
+                //记住倍速：手动调速才落盘；长按 3x 与 onPrepared 的恢复（fromUser=false）不会走到这里
+                if (SharedPreferencesUtil.getBoolean("player_speed_remember", false))
+                    SharedPreferencesUtil.putFloat("player_speed_value", speed_values[position]);
+
                 speedTimer = newTimerOrNull("倍速提示");
                 if (speedTimer == null) {
                     layout_speed.setVisibility(View.GONE);
@@ -5705,6 +5942,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             landingCorrectionCount = 0;
             landingLastCorrectionDiff = 0;
             landingCorrectionDisabled = false;
+            //跳转前后位置是跳变的，旧的音画差采样没有参考价值
+            avDriftSampleTick = 0;
+            avDriftStrikes = 0;
 
             ijkPlayer.seekTo(position);
             seekDanmakuTo(position, "USER");
@@ -6141,6 +6381,110 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         Logu.d("倍速", source + " -> " + speed + "x（弹幕"
                 + (danmakuFeedMode ? "时钟 1.0x + 滚动时长 ×" + speed + "）" : "时钟同步）"));
+        //旧速率下的 AVDIFF 采样作废：新速率要几百毫秒才在音频输出里生效，
+        //拿切换瞬间的旧基线判漂移必然误判
+        avDriftSampleTick = 0;
+        avDriftStrikes = 0;
+    }
+
+    /**
+     * 倍速音画漂移守护。
+     *
+     * <p>PiliPlus 用 mpv，倍速下靠 {@code autosync=30} + {@code video-sync=display-resample}
+     * 让引擎持续把画面时钟拉回音频主时钟；ijkplayer 没有等价开关，但把同一个量暴露成了属性
+     * {@code FFP_PROP_FLOAT_AVDIFF}（{@code ffp->stat.avdiff}，见 ijk 源码 {@code compute_target_delay}）。
+     * 这里在 Java 侧补一个低频看门狗：连续两次采样都超出 300ms 才判定真漂移，
+     * 再"原地 seek"让两路时钟一起重置。
+     *
+     * <p>为什么不学 mpv 做平滑纠偏：ijk 的纠偏只发生在帧调度里（超前丢帧、滞后拉长），
+     * 而 SoundTouch 在倍速切换处残留的采样延迟是<b>常量偏移</b>，帧调度拉不回来；
+     * 只有 seek 能清空音频输出缓冲，让音视频从同一关键帧重新起算。
+     *
+     * <p>只在倍速 ≠ 1x、非直播、非纯音频模式下生效：1x 没有 SoundTouch 参与，误伤没有收益。
+     */
+    private void maybeResyncAvDrift(int positionMs) {
+        if (isLiveMode || isAudioOnlyMode || !isPlaying || isSeeking) {
+            avDriftStrikes = 0;
+            return;
+        }
+        if (Math.abs(currentPlayerSpeed() - 1.0f) < 0.001f) {
+            avDriftStrikes = 0;
+            return;
+        }
+        if (++avDriftSampleTick < AV_DRIFT_SAMPLE_TICKS) return;
+        avDriftSampleTick = 0;
+
+        float diff = readAvDiffSec();
+        if (Float.isNaN(diff) || Float.isInfinite(diff)) {
+            avDriftStrikes = 0;
+            return;
+        }
+        if (Math.abs(diff) < AV_DRIFT_RESYNC_SEC) {
+            if (avDriftStrikes > 0) Logu.d("倍速", "音画错位已回落：" + diff + "s");
+            avDriftStrikes = 0;
+            return;
+        }
+        if (++avDriftStrikes < AV_DRIFT_STRIKES_TO_FIX) {
+            Logu.w("倍速", "音画错位 " + diff + "s（第 " + avDriftStrikes + " 次采样，继续观察）");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (avDriftLastFixWall > 0 && now - avDriftLastFixWall < AV_DRIFT_RESYNC_COOLDOWN_MS) {
+            //已经纠过一次、还在冷却期：先记一笔，冷却结束后的下一次采样再决定。
+            //strikes 清零而不是继续累加，否则冷却一结束就会立刻再 seek 一次
+            avDriftStrikes = 0;
+            Logu.w("倍速", "音画错位 " + diff + "s，距上次纠偏不足 "
+                    + AV_DRIFT_RESYNC_COOLDOWN_MS / 1000 + "s，暂不动手");
+            return;
+        }
+        avDriftLastFixWall = now;
+        avDriftStrikes = 0;
+        final int target = Math.max(0, positionMs);
+        Logu.w("倍速", "音画错位 " + diff + "s 持续 " + AV_DRIFT_STRIKES_TO_FIX
+                + " 次采样，原地 seek 到 " + target + "ms 重置时钟");
+        runOnUiThread(() -> {
+            if (destroyed || ijkPlayer == null || !isPrepared) return;
+            //不走 seekToPosition：它会清空并重拉弹幕，而这里只修 A/V，不该打断弹幕
+            isSeeking = true;
+            ijkPlayer.seekTo(target);
+            if (mainHandler != null) {
+                mainHandler.postDelayed(() -> isSeeking = false, DANMAKU_LANDING_GRACE_MS);
+            } else {
+                isSeeking = false;
+            }
+        });
+    }
+
+    /**
+     * 读取 ijk 的 A/V 时钟差（秒，正=画面超前音频）。
+     *
+     * <p>{@code _getPropertyFloat} 在 ijkplayer-java 里是 private native：本仓库规定
+     * {@code ijkplayer-java} 原样不改，所以用反射取。属性 id 不可用时 native 返回传入的
+     * 默认值 {@code NaN}，看门狗会静默跳过——旧版 .so 上没有这个属性也不会误判。
+     */
+    private float readAvDiffSec() {
+        IjkMediaPlayer player = ijkPlayer;
+        if (player == null) return Float.NaN;
+        if (!ijkPropFloatLookupDone) {
+            ijkPropFloatLookupDone = true;
+            try {
+                java.lang.reflect.Method m = IjkMediaPlayer.class.getDeclaredMethod(
+                        "_getPropertyFloat", int.class, float.class);
+                m.setAccessible(true);
+                ijkPropFloatMethod = m;
+            } catch (Throwable t) {
+                Logu.w("倍速", "无法读取 AVDIFF，自动纠偏停用：" + t);
+            }
+        }
+        if (ijkPropFloatMethod == null) return Float.NaN;
+        try {
+            Object v = ijkPropFloatMethod.invoke(player, IJK_PROP_FLOAT_AVDIFF, Float.NaN);
+            return v instanceof Float ? (Float) v : Float.NaN;
+        } catch (Throwable t) {
+            ijkPropFloatMethod = null;   //一次失败就别每 2s 抛一次异常
+            Logu.w("倍速", "读取 AVDIFF 失败，自动纠偏停用：" + t);
+            return Float.NaN;
+        }
     }
 
     /**

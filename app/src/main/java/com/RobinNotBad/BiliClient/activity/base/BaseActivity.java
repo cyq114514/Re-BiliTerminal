@@ -24,6 +24,7 @@ import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -50,6 +51,7 @@ import com.RobinNotBad.BiliClient.model.ApiResult;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
+import com.RobinNotBad.BiliClient.ui.theme.CardRippleGuard;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.ui.widget.AmbientBackground;
@@ -420,6 +422,9 @@ public class BaseActivity extends AppCompatActivity {
                 //卡片/胶囊透明度：与主题色同一入口，默认 0 时 UiAlpha 直接返回
                 UiAlpha.apply(content);
                 UiAlpha.installOnLists(content);
+                //低内存/手表上摘掉卡片涟漪：mask 位图按卡片尺寸分配，整屏高的卡片会 OOM
+                CardRippleGuard.apply(content);
+                CardRippleGuard.installOnLists(content);
             }
         } catch (Throwable t) {
             //换色失败只影响观感，绝不能连累页面启动
@@ -833,6 +838,24 @@ public class BaseActivity extends AppCompatActivity {
         View decor = getWindow().getDecorView();
         UiAlpha.apply(decor);
         UiAlpha.installOnLists(decor);
+        //同上：低内存/手表每次回到页面都复核一次（新挂上的卡片也能覆盖到）
+        CardRippleGuard.apply(decor);
+        CardRippleGuard.installOnLists(decor);
+        //ViewPager 的 Fragment 视图是在第一次 onMeasure 里才实例化的，onStart 这次遍历看不到；
+        //补一个一次性 global-layout 监听，等首帧布局完成（卡片已进树）再摘一遍涟漪。
+        //只在低内存/手表上注册，普通手机零开销。
+        if (CardRippleGuard.isDisabled(this)) {
+            final View decorForGuard = decor;
+            decorForGuard.getViewTreeObserver().addOnGlobalLayoutListener(
+                    new ViewTreeObserver.OnGlobalLayoutListener() {
+                        @Override
+                        public void onGlobalLayout() {
+                            decorForGuard.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                            CardRippleGuard.apply(decorForGuard);
+                            CardRippleGuard.installOnLists(decorForGuard);
+                        }
+                    });
+        }
     }
 
     @Override

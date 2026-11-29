@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    圆屏播放器的“实底圆形”控件底。
+    与 player_round_chip_bg 同一套 90% 深底 + 35% 白描边（压在亮画面上也能读清），
+    区别只在外形：chip 是 14dp 圆角——26dp 方钮上刚好等于整圆，32/38dp 方钮上却会留下直边。
+    长条屏（手机开圆屏适配）把侧列/底排放大到 32/38dp 后需要真正的圆形。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#E61C1C1C" />
+    <stroke
+        android:width="1dp"
+        android:color="#59FFFFFF" />
+</shape>

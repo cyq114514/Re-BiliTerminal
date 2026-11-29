@@ -52,6 +52,8 @@ public class PrivateMsgActivity extends BaseActivity {
     List<PrivateMessage> list = Collections.synchronizedList(new ArrayList<>());
     JSONArray emoteArray = new JSONArray();
     RecyclerView msgView;
+    /** 首屏加载指示：数据回来前 msg_view 是空的，用户看到的是"顿一下但没有加载中" */
+    View msgLoading;
     EditText contentEt;
     //hint 跑马灯覆盖层（2026-11-14 反馈）：未输入且未聚焦时展示长文案滚动
     MarqueeTextView hintMarquee;
@@ -113,6 +115,7 @@ public class PrivateMsgActivity extends BaseActivity {
         setContentView(R.layout.activity_private_msg);
 
         msgView = findViewById(R.id.msg_view);
+        msgLoading = findViewById(R.id.msg_loading);
         contentEt = findViewById(R.id.msg_input_et);
         //hint 跑马灯覆盖层（2026-11-14 反馈）：TextView 的 marquee 不作用于 hint，
         //未输入且未聚焦时用覆盖层展示长文案滚动；applyTo 会设 focusable(true)，
@@ -201,7 +204,11 @@ public class PrivateMsgActivity extends BaseActivity {
                 }
                 allMsg = PrivateMsgApi.getPrivateMsg(uid, 50, 0, 0);
                 if (allMsg == null || allMsg.length() == 0) {
-                    runOnUiThread(() -> MsgUtil.showMsg("无法加载私信，请检查网络或登录状态"));
+                    runOnUiThread(() -> {
+                        //失败也要收转圈，否则整个页面只剩一个永远转的加载盘
+                        if (msgLoading != null) msgLoading.setVisibility(View.GONE);
+                        MsgUtil.showMsg("无法加载私信，请检查网络或登录状态");
+                    });
                     return;
                 }
                 list = PrivateMsgApi.getPrivateMsgList(allMsg);
@@ -215,6 +222,8 @@ public class PrivateMsgActivity extends BaseActivity {
                     manager.setStackFromEnd(true);
                     msgView.setLayoutManager(manager);
                     msgView.setAdapter(adapter);
+                    //列表已上屏，同帧收掉首屏转圈：避免"转圈先停、消息后到"的空窗
+                    if (msgLoading != null) msgLoading.setVisibility(View.GONE);
                     msgView.addOnScrollListener(new RecyclerView.OnScrollListener() {
                         @Override
                         public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
@@ -269,7 +278,10 @@ public class PrivateMsgActivity extends BaseActivity {
                     }, 15000, 15000);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> MsgUtil.err(e));
+                runOnUiThread(() -> {
+                    if (msgLoading != null) msgLoading.setVisibility(View.GONE);
+                    MsgUtil.err(e);
+                });
             }
         });
 

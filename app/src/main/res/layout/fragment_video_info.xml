@@ -287,15 +287,27 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
+            <!-- 「取消稍后再看」6 个字，系统字体放大到 2x 时半宽按钮放不下会折成两行，
+                 两行按钮把这一行撑高后紧贴下面的「转发」，视觉上就是"稍后再看叠到转发下面"
+                 （2026-11-29 截图反馈）。这里改成单行 + 自动缩字号：平时仍是主题 14sp，
+                 只有放不下时才缩到 10sp，既不折行也不把整页字号拉小（不重蹈之前统一 11sp 的覆辙）。 -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/addWatchlater"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="2dp"
                 android:layout_weight="0.5"
-                android:text="稍后再看" />
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="稍后再看"
+                app:autoSizeMaxTextSize="14sp"
+                app:autoSizeMinTextSize="10sp"
+                app:autoSizeTextType="uniform" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/download"
@@ -303,6 +315,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="2dp"
                 android:layout_weight="0.5"
+                android:gravity="center"
+                android:maxLines="1"
                 android:text="缓存" />
         </LinearLayout>
 
@@ -311,10 +325,8 @@
             android:id="@+id/relay"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="转发"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toEndOf="parent"
-            app:layout_constraintTop_toBottomOf="@+id/download" />
+            android:layout_marginTop="2dp"
+            android:text="转发" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/video_summary"

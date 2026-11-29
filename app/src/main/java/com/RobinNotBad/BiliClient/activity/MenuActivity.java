@@ -202,6 +202,17 @@ public class MenuActivity extends BaseActivity {
                 entries.add(new MenuGridAdapter.MenuEntry(btn, label, menuIconRes(btn), badge));
             }
             menuGridAdapter.setEntries(entries);
+
+            //圆屏：菜单网格此前没走贴弧滚动，底部安全余量一直压在内容容器上，网格可视底边
+            //是一条水平直线——第三行卡片到线就被整排切掉、下面再点不到（2026-11-29 截图：
+            //「不要把下半部分裁掉」）。把余量移进列表后，卡片滚动中自然铺进底部弧区、
+            //滚到底时最后一行也能完整滑进圆内，整个圆盘都被用上。
+            int sidePadding = menuGrid.getPaddingLeft();
+            applyRoundListEdgeToEdge(menuGrid);
+            //基类会给列表把左右内边距清 0（它默认列表靠内容容器的水平内缩定位）；
+            //菜单网格自己在 XML 里还有一层 activity_padding_horizontal，恢复回来
+            menuGrid.setPadding(sidePadding, menuGrid.getPaddingTop(),
+                    sidePadding, menuGrid.getPaddingBottom());
         } else {
             for (String btn : btnList) {
                 MaterialButton materialButton = new MaterialButton(this);
