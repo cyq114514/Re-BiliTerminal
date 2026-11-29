@@ -4774,14 +4774,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * （见 {@code BiliTerminal#getFitDisplayContext} / {@code BaseActivity#setDensity}）。
      * 用缩放后的 density 折算 300dp，等于把阈值一起放大：1080p 手机在 1.4x 缩放下短边只剩
      * ~280「缩放 dp」，被误判成词典笔矮屏，于是电量/时钟被隐藏、底栏被压缩（1.4.3 反馈）。
-     * 这里改用 {@link DisplayMetrics#DENSITY_DEVICE_STABLE} 把像素还原成真实 dp。
+     * 这里改用 {@link ToolsUtil#getStableDensityDpi} 把像素还原成真实 dp。
+     *
+     * <p><b>不要改回直接写 {@code DisplayMetrics.DENSITY_DEVICE_STABLE}</b>：那是 API 24
+     * 才有的字段，4.4~6.0 的 framework.jar 里没有，第一次执行到 getstatic 就抛
+     * {@link NoSuchFieldError}（Error，catch 不到）——1.4.4 在 4.4 设备上打开播放页必崩的
+     * 根因，详见 {@link ToolsUtil#getStableDensityDpi} 的注释。
      */
     private boolean isCompactLandscapeScreen() {
         boolean landscape = screen_landscape || screen_width > screen_height;
         if (!landscape) return false;
-        int deviceDpi = DisplayMetrics.DENSITY_DEVICE_STABLE;
-        if (deviceDpi <= 0) deviceDpi = getResources().getDisplayMetrics().densityDpi;
-        return isCompactLandscape(Math.min(screen_width, screen_height), deviceDpi);
+        return isCompactLandscape(Math.min(screen_width, screen_height),
+                ToolsUtil.getStableDensityDpi(this));
     }
 
     /**

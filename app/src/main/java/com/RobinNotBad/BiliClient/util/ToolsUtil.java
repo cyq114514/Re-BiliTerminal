@@ -4,8 +4,10 @@ import android.animation.AnimatorInflater;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.res.Resources;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.widget.ImageView;
 
@@ -16,6 +18,7 @@ import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.R;
 
+import java.lang.reflect.Field;
 import java.math.BigInteger;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -33,6 +36,100 @@ public class ToolsUtil {
         final float fontScale = BiliTerminal.context.getResources()
                 .getDisplayMetrics().scaledDensity;
         return (int) (spValue * fontScale + 0.5f);
+    }
+
+    /** 出厂密度解析结果缓存：进程生命周期内不会变；0 表示尚未解析（解析结果一定 &gt; 0）。 */
+    private static int cachedStableDensityDpi = 0;
+
+    /**
+     * 出厂密度（{@code ro.sf.lcd_density} 对应的 dpi），用来把屏幕像素还原成「物理 dp」，
+     * 不受应用内「界面缩放」影响。
+     *
+     * <p><b>为什么不能读当前 Resources 的 densityDpi</b>：本应用的「界面缩放」就是改
+     * {@code configuration.densityDpi}（见 {@link BiliTerminal#getFitDisplayContext} 与
+     * {@code BaseActivity#setDensity}），拿它折算等于把判定阈值一起放大，结论会随缩放漂移。
+     *
+     * <p><b>为什么不能直接写 {@link DisplayMetrics#DENSITY_DEVICE_STABLE}</b>：这个字段是
+     * <b>API 24（Android 7.0）才加的公开 API</b>，而本项目 minSdk=19。compileSdk 33 的
+     * android.jar 里有它，所以编译能过；但 4.4~6.0 的 framework.jar 里没有，运行时第一次执行到
+     * 那条 getstatic 就抛 {@link NoSuchFieldError}——它是 {@link Error}，
+     * {@code catch (Exception)} 兜不住，直接闪退。1.4.4 在 Android 4.4 上打开播放页必崩
+     * （{@code No static field DENSITY_DEVICE_STABLE ... at
+     * PlayerActivity.isCompactLandscapeScreen}）。
+     *
+     * <p>所以这里一律走反射：API 24+ 读 {@code DENSITY_DEVICE_STABLE}，19~23 读老名字
+     * {@code DENSITY_DEVICE}（KitKat 起就有，取值同样是 {@code ro.sf.lcd_density}）。
+     * 个别裁剪 ROM 把这两个静态字段都删了时逐级退：{@code Resources.getSystem()} 的
+     * densityDpi（4.4 的系统资源未初始化、读到 0 会继续往下退）、当前 Context 的 densityDpi，
+     * 最后按 160 处理——宁可把矮屏判成普通屏，也不能再崩。
+     *
+     * @param context 可选；为 null 时用 {@link BiliTerminal#context} 兜底
+     */
+    public static int getStableDensityDpi(Context context) {
+        int cached = cachedStableDensityDpi;
+        if (cached > 0) return cached;
+
+        int fromStableField = readStaticIntField(DisplayMetrics.class, "DENSITY_DEVICE_STABLE");
+        int fromLegacyField = readStaticIntField(DisplayMetrics.class, "DENSITY_DEVICE");
+        int fromSystemResources = 0;
+        try {
+            fromSystemResources = Resources.getSystem().getDisplayMetrics().densityDpi;
+        } catch (Throwable ignored) {
+            //读个密度而已，拿不到就继续退下一档，绝不能把页面带崩
+        }
+        int fromAppResources = 0;
+        try {
+            Context ctx = context != null ? context : BiliTerminal.context;
+            if (ctx != null) fromAppResources = ctx.getResources().getDisplayMetrics().densityDpi;
+        } catch (Throwable ignored) {
+            //同上：任何异常都在这里吞掉
+        }
+
+        int dpi = resolveStableDensityDpi(fromStableField, fromLegacyField,
+                fromSystemResources, fromAppResources);
+        cachedStableDensityDpi = dpi;
+        Logu.d("density", "出厂密度=" + dpi + "dpi（stable=" + fromStableField
+                + " legacy=" + fromLegacyField + " system=" + fromSystemResources
+                + " app=" + fromAppResources + "）");
+        return dpi;
+    }
+
+    /**
+     * {@link #getStableDensityDpi} 的纯函数部分：按「出厂字段 → 老字段 → 系统资源 → 应用资源」
+     * 取第一个正值，全都没有时按 {@link DisplayMetrics#DENSITY_MEDIUM}（160）处理。
+     *
+     * <p>抽出来是为了 JVM 单测能直接断言候选顺序——Robolectric 只有 API 33 的 framework，
+     * 造不出「4.4 没有 DENSITY_DEVICE_STABLE」的现场，但候选顺序本身是可以断言的。
+     */
+    static int resolveStableDensityDpi(int stableFieldDpi, int legacyFieldDpi,
+                                       int systemResourcesDpi, int appResourcesDpi) {
+        if (stableFieldDpi > 0) return stableFieldDpi;
+        if (legacyFieldDpi > 0) return legacyFieldDpi;
+        if (systemResourcesDpi > 0) return systemResourcesDpi;
+        if (appResourcesDpi > 0) return appResourcesDpi;
+        return DisplayMetrics.DENSITY_MEDIUM;
+    }
+
+    /**
+     * 反射读一个 {@code public static int} 字段；读不到（字段不存在 / 隐藏 API 策略拦截 /
+     * 类型不符）一律返回 0，交给调用方退下一档。
+     *
+     * <p>必须 {@code catch (Throwable)}：低版本 framework.jar 里缺字段时抛的是
+     * {@link NoSuchFieldError}（Error），另外还有 {@link IllegalAccessError}、
+     * Android 9+ 隐藏 API 拦截等非 Exception 分支。
+     */
+    private static int readStaticIntField(Class<?> owner, String fieldName) {
+        try {
+            Field field = owner.getField(fieldName);
+            Object value = field.get(null);
+            if (value instanceof Integer) {
+                int dpi = (Integer) value;
+                if (dpi > 0) return dpi;
+            }
+        } catch (Throwable ignored) {
+            //拿不到就当没有，由调用方逐级兜底
+        }
+        return 0;
     }
 
     /**
