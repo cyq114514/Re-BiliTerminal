@@ -28,6 +28,14 @@
     <p class="lead">只写用户能感知的变化。完整的技术细节在仓库的 <code>docs/更新日志.md</code>。</p>
 
     <div class="log-item">
+      <h3>1.4.4fix</h3>
+      <div class="date">2026-11-29 · versionCode 20261201</div>
+      <ul>
+        <li><strong>稳定性</strong>：修 Android 4.4 ~ 6.0（部分老系统与手表）打开任何视频就闪退——播放页判断「横屏矮屏」时读了一个只有 Android 7.0 才有的系统字段，老系统上不存在，一读就崩；现在改成所有版本都能用的读取方式。其余功能与 1.4.4 一致。</li>
+      </ul>
+    </div>
+
+    <div class="log-item">
       <h3>1.4.4</h3>
       <div class="date">2026-11-29 · versionCode 20261130</div>
       <ul>
