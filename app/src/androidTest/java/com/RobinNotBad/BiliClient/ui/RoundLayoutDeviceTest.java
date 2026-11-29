@@ -128,13 +128,23 @@ public class RoundLayoutDeviceTest {
         try (ActivityScenario<MenuActivity> scenario =
                      ActivityScenario.launch(new Intent(context, MenuActivity.class))) {
             SystemClock.sleep(2500);
+            //第一步只发滚动：scrollToPosition 仅登记 pendingScrollPosition，真正落位在下一帧 layout
             scenario.onActivity(activity -> {
                 RecyclerView list = activity.findViewById(R.id.menu_grid);
                 Assume.assumeNotNull("该页面没有菜单网格（旧版菜单），跳过", list);
                 if (list.getAdapter() != null && list.getAdapter().getItemCount() > 0) {
                     list.scrollToPosition(list.getAdapter().getItemCount() - 1);
                 }
-                SystemClock.sleep(600);
+            });
+            //等待必须留在 instrumentation 线程：onActivity 的 lambda 跑在主线程，原来把 sleep(600)
+            //写在 lambda 里会把主线程一起堵住，滚动后的那一帧 layout 永远等不到，断言量到的是
+            //滚动前首屏；而贴弧滚动的首屏底部本来就会露出一截被圆弧裁掉的下一行（DESIGN.md
+            //「圆屏底部安全余量的口径」2026-11-28 定稿），出圆是设计内形态而不是回归。
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            SystemClock.sleep(600);
+            scenario.onActivity(activity -> {
+                RecyclerView list = activity.findViewById(R.id.menu_grid);
+                assertNotNull("滚动后菜单网格丢失", list);
                 assertChildrenInsideCircle(activity, list);
             });
         }
