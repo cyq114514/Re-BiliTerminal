@@ -95,7 +95,37 @@ else
     ok "没有 @Ignore 跳过用例"
 fi
 
-# 4. CI 必须真的跑测试，且不得用 continue-on-error 吞核心失败
+# 4. 播放页「底部文字贴底」不得绕开 PlayerBottomTextPolicy
+#    1.4.4 的旧版布局开关（activity_player_legacy）没有 bottom_text_bar 这一层容器；
+#    贴底位移一旦只认它，旧版下 delta 恒为 0、进度/在线人数卡在画面中间——正是 1.4.2
+#    修过的问题。锚点回退与位移口径收在策略类里，fadeControls 必须走它；
+#    这里防止后来的重构把这处回退又拆掉（纯 JVM 测试覆盖不到这行接线）。
+PLAYER_ACTIVITY=app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.java
+PLAYER_TEXT_POLICY=app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerBottomTextPolicy.java
+
+if [ -f "$PLAYER_ACTIVITY" ]; then
+    if grep -q 'PlayerBottomTextPolicy.stickAnchor' "$PLAYER_ACTIVITY" \
+        && grep -q 'PlayerBottomTextPolicy.stickDelta' "$PLAYER_ACTIVITY"; then
+        ok "播放页底部文字贴底走 PlayerBottomTextPolicy（旧版布局有锚点回退）"
+    else
+        bad "fadeControls 未使用 PlayerBottomTextPolicy：旧版布局（无 bottom_text_bar）下贴底会失效"
+    fi
+    inline_anchor=$(grep -nE 'bottom_text_bar\.getBottom\(\)' "$PLAYER_ACTIVITY" 2>/dev/null || true)
+    if [ -n "$inline_anchor" ]; then
+        bad "播放页仍直接用 bottom_text_bar.getBottom() 算贴底位移：旧版布局下它是 null，贴底被静默跳过"
+        printf '%s\n' "$inline_anchor" | sed 's/^/       /'
+    else
+        ok "播放页没有绕过策略类直接用 bottom_text_bar 算位移"
+    fi
+else
+    bad "缺少 ${PLAYER_ACTIVITY}（无法校验贴底锚点回退）"
+fi
+
+if [ ! -f "$PLAYER_TEXT_POLICY" ]; then
+    bad "缺少 ${PLAYER_TEXT_POLICY}（贴底锚点回退的收口处）"
+fi
+
+# 5. CI 必须真的跑测试，且不得用 continue-on-error 吞核心失败
 if [ -f "$WF" ]; then
     if grep -qE ':app:testDebugUnitTest' "$WF"; then
         ok "CI 执行 :app:testDebugUnitTest"

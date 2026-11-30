@@ -1559,20 +1559,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //底部时间/在线人数与 CC 字幕一起贴着屏幕底走：
         //1.3.9 以前底栏是 wrap_content，收起时内部控件 GONE 后高度塌缩，文字自然落到底部；
         //1.4.0 换肤改用 INVISIBLE 保留整卡高度（防止锚点失效），文字就停在卡片上沿。
-        //字幕锚在 bottom_text_bar 上，translationY 不会互相带走，两个 View 必须各自平移同一距离。
-        //delta 用实测布局算，兼容圆屏（底栏 marginBottom 被改成 padding*5）与横屏。
-        float textDelta = 0f;
-        if (!show && layout_control != null && layout_control.getHeight() > 0
-                && bottom_text_bar != null && bottom_text_bar.getBottom() > 0) {
-            //圆屏不贴底：屏幕底缘在安全区外，时间胶囊/CC 字幕落到屏幕底会被圆弧裁掉
-            //（384 表实测首字符被裁，审计 P3）。保持锚点位置——控制栏上方/视频下缘，
-            //该处在圆内，也正是圆屏 v4 定稿的字幕设计位。方屏/横屏维持贴底。
-            if (!screen_round) {
-                textDelta = Math.max(0f, layout_control.getHeight() - bottom_text_bar.getBottom()
-                        - ToolsUtil.dp2px(6f));
-            }
+        //1.4.2 起按实测布局算 delta 贴底；锚点与平移口径统一收在 PlayerBottomTextPolicy：
+        //旧版（1.3.9 XML）没有 bottom_text_bar，锚点回退到进度文字，否则 delta 恒为 0
+        //——那正是旧样式下文字卡在画面中间的原因（与 clampSeekColumnHeight 的回退同一口径）。
+        //圆屏不贴底（底缘在安全区外、会裁字），由策略里的 round 分支保证。
+        //translationY 不参与锚点计算：锚点与被锚的 View 必须各自平移同一距离。
+        View bottomTextAnchor = PlayerBottomTextPolicy.stickAnchor(bottom_text_bar, text_progress);
+        float textDelta = show ? 0f : PlayerBottomTextPolicy.stickDelta(
+                layout_control != null ? layout_control.getHeight() : 0,
+                bottomTextAnchor != null ? bottomTextAnchor.getBottom() : 0,
+                ToolsUtil.dp2px(6f), screen_round);
+        if (PlayerBottomTextPolicy.movesItemsIndividually(bottom_text_bar)) {
+            //旧版：进度/在线人数是控制根的直接子 View，没有容器能带着它们一起走
+            moveBottomText(text_progress, textDelta);
+            moveBottomText(text_online, textDelta);
+        } else {
+            //新版：整条文字条容器一起走，进度/人数都装在它里面
+            moveBottomText(bottom_text_bar, textDelta);
         }
-        moveBottomText(bottom_text_bar, textDelta);
         moveBottomText(text_subtitle, textDelta);
     }
 
