@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.activity.message;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,6 +18,8 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -33,6 +36,7 @@ import com.RobinNotBad.BiliClient.util.AppAuthStore;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import com.google.android.material.button.MaterialButton;
 
@@ -160,6 +164,22 @@ public class ShareToMsgDialog extends BottomSheetDialogFragment {
             view.setPadding(insetH, insetV, insetH, insetB);
         }
 
+        //键盘弹起时底部「发送」按钮被输入法盖住（1.4.4 反馈：点不到、要先把键盘收起来）。
+        //BottomSheet 的窗口高度是 wrap_content，ADJUST_RESIZE 只缩窗口、不会把底部按钮顶上来，
+        //所以把输入法高度作为底部内边距补进来；圆屏已有安全边距，两者取大值，不叠加。
+        final int baseBottomPad = view.getPaddingBottom();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            ViewCompat.setOnApplyWindowInsetsListener(view, (v, insets) -> {
+                int ime = insets.getSystemWindowInsetBottom();
+                int bottom = Math.max(baseBottomPad, ime);
+                if (v.getPaddingBottom() != bottom) {
+                    v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), bottom);
+                }
+                return insets;
+            });
+            ViewCompat.requestApplyInsets(view);
+        }
+
         RecyclerView userList = view.findViewById(R.id.share_user_list);
         //表冠滚动需要焦点路由到列表（适配审计 P2-8）；attach 后生效
         userList.requestFocus();
@@ -257,16 +277,48 @@ public class ShareToMsgDialog extends BottomSheetDialogFragment {
                 if (loadingTip != null) {
                     if (!result.isEmpty()) {
                         loadingTip.setVisibility(View.GONE);
+                        loadingTip.setOnClickListener(null);
                     } else {
                         loadingTip.setVisibility(View.VISIBLE);
+                        //空白面板只剩一个「更多」按钮（1.4.4 反馈）：空态与失败都要有一行说明，
+                        //并且点这行就能重试，不用关掉面板再重开
                         loadingTip.setText(fail == null
-                                ? "暂无最近会话，点「更多」选择用户"
-                                : "最近会话加载失败，点「更多」选择用户");
+                                ? "暂无最近会话，点「更多」选择用户；点这里重新加载"
+                                : "最近会话加载失败，点这里重试，或点「更多」选择用户");
+                        loadingTip.setOnClickListener(v -> retryLoadRecent());
                     }
                 }
                 updateSendState();
             });
         });
+    }
+
+    /**
+     * 最近会话为空 / 加载失败时的重试：重新拉一次，不打断已经选中的用户。
+     * 失败原因（网络、未登录）由 loadRecent 自己再判断一次，这里只负责解除「已加载」标记。
+     */
+    private void retryLoadRecent() {
+        if (!isAdded() || loadingTip == null) return;
+        recentLoaded = false;
+        loadingTip.setText("正在加载最近会话…");
+        loadRecent();
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        //#44：弹窗不允许「往下滑就关掉」，只能点右上角 ✕、点面板外的空白处，或发送成功自动关闭。
+        //同时固定展开态：默认的 collapsed/peek 会让面板只露一条，在圆屏与小屏上看起来像空白页。
+        android.app.Dialog dialog = getDialog();
+        if (dialog instanceof com.google.android.material.bottomsheet.BottomSheetDialog) {
+            View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (sheet != null) {
+                BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(sheet);
+                behavior.setSkipCollapsed(true);
+                behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+                behavior.setDraggable(false);
+            }
+        }
     }
 
     private boolean contains(long mid) {

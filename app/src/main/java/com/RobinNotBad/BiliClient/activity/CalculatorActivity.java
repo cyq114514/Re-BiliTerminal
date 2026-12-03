@@ -51,6 +51,8 @@ public class CalculatorActivity extends Activity {
     private static final int MAX_INPUT_LEN = 12; //显示宽度限制，超长输入挤爆 40sp 的显示区
     //布局完成前 post 的 runnable 可能拿到 0 高度：用有限次重试兜住（最多 5 次）
     private int fitKeypadRetry = 0;
+    //圆屏几何内缩要等行高定稿后再算，用这个标记把 fitKeypadToScreen 与圆屏分支串起来
+    private boolean roundScreen = false;
 
     @Override
     protected void attachBaseContext(Context newBase) {
@@ -168,13 +170,17 @@ public class CalculatorActivity extends Activity {
                 }
             }
         }
+        //行高定稿后再按内接圆算左右内缩：圆屏上同一行的可用宽度随它离圆心多远变化，
+        //原来固定 10% 的内缩在底部几行远远不够（末行会整排落在圆外）
+        if (roundScreen) keypad.post(this::applyRoundInsets);
     }
 
     /**
      * 圆屏适配（用户反馈 2026-11-07：手表上按键太小、输入框太大）。
      *
-     * <p>只缩首末两行：圆的最宽处在中段，中间三行保持满宽（按键最大），
-     * 上下两行各向内收一点，避免四个角落的键落进圆外的裁切区。
+     * <p>圆内一个居中矩形的最大宽度由它离圆心多远决定（见 {@link #applyRoundInsets()}），
+     * 所以这里只定字号与上下留白：底部一行必须抬高——圆弧最下缘的可用宽度趋近 0，
+     * 末行贴着屏幕底部时四个键全在圆外；留出 10% 屏高后末行才有一段能放下按键的宽度。
      * 显示区字号同时压到 26sp，把省下来的高度让给键盘。
      */
     private void applyRoundLayout() {
@@ -185,25 +191,74 @@ public class CalculatorActivity extends Activity {
         } catch (Throwable ignored) {
         }
         if (!round) return;
+        roundScreen = true;
 
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         ViewGroup keypad = findViewById(R.id.calc_keypad);
         if (keypad == null) return;
 
         display.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        //圆屏显示区被内缩后，长数字换第二行会把键盘整体顶出屏幕；固定单行，
+        //省略号在左侧（XML 的 ellipsize="start"），末位数字仍然看得到
+        display.setMaxLines(1);
         preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-
-        int rowInset = (int) (dm.widthPixels * 0.10f);
-        if (keypad.getChildCount() > 0)
-            keypad.getChildAt(0).setPadding(rowInset, 0, rowInset, 0);
-        int last = keypad.getChildCount() - 1;
-        if (last > 0)
-            keypad.getChildAt(last).setPadding(rowInset, 0, rowInset, 0);
 
         View root = (View) keypad.getParent();
         if (root != null)
-            root.setPadding(root.getPaddingLeft(), (int) (dm.heightPixels * 0.03f),
-                    root.getPaddingRight(), (int) (dm.heightPixels * 0.02f));
+            root.setPadding(root.getPaddingLeft(), (int) (dm.heightPixels * 0.06f),
+                    root.getPaddingRight(), (int) (dm.heightPixels * 0.10f));
+        //显示区换行（长数字占两行）会把键盘整体顶上去，行位置一变内缩就要重算；
+        //只比较键盘顶边，避免内缩自己触发的布局反复回调
+        keypad.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                          oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (top != oldTop) keypad.post(this::applyRoundInsets);
+        });
+        //左右内缩要等 fitKeypadToScreen 收缩完行高、行位置定稿后才算，见 fitKeypadToScreen 末尾
+    }
+
+    /**
+     * 按屏幕内接圆收窄显示区与每一行按键（圆屏专用）。
+     *
+     * <p>圆心到某一行上下边缘的垂直距离为 dy 时，这一行能占的最大宽度是
+     * {@code 2 * sqrt(r² - dy²)}；固定百分比（旧实现的 10%）在顶部显示区和底部末行
+     * 都不成立。逐行独立计算后，四角按键才都还在圆内。
+     */
+    private void applyRoundInsets() {
+        LinearLayout keypad = findViewById(R.id.calc_keypad);
+        if (keypad == null || keypad.getWidth() <= 0) return;
+        insetIntoScreenCircle(preview);
+        insetIntoScreenCircle(display);
+        for (int i = 0; i < keypad.getChildCount(); i++)
+            insetIntoScreenCircle(keypad.getChildAt(i));
+    }
+
+    /** 把一个满宽控件左右收进屏幕内接圆（算法见 {@link #applyRoundInsets()}）。 */
+    private void insetIntoScreenCircle(View view) {
+        if (view == null) return;
+        int width = view.getWidth();
+        int height = view.getHeight();
+        if (width <= 0 || height <= 0) return;
+
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenW = dm.widthPixels;
+        int screenH = dm.heightPixels;
+        int radius = Math.min(screenW, screenH) / 2;
+        if (radius <= 0) return;
+
+        int[] location = new int[2];
+        view.getLocationOnScreen(location);
+        int centerY = screenH / 2;
+        //取离圆心更远的水平边：矩形四角按这条边算，行内每个按键都能落在圆内
+        int dy = Math.max(Math.abs(location[1] - centerY),
+                Math.abs(location[1] + height - centerY));
+        long inner = (long) radius * radius - (long) dy * dy;
+        int maxWidth = inner <= 0 ? 0 : (int) (2 * Math.sqrt(inner));
+        //留 2dp 抗锯齿余量：几何边界上的按键圆角/文字笔画不会正好压在圆弧上被切
+        if (maxWidth > 0) maxWidth = Math.max(0, maxWidth - (int) (dm.density * 2));
+        int inset = Math.max(0, (width - maxWidth) / 2);
+
+        if (view.getPaddingLeft() == inset && view.getPaddingRight() == inset) return;
+        view.setPadding(inset, view.getPaddingTop(), inset, view.getPaddingBottom());
     }
 
     private static boolean isOperator(String label) {

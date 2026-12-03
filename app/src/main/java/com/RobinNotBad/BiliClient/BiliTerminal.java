@@ -32,6 +32,7 @@ import com.RobinNotBad.BiliClient.util.ExitReasonCollector;
 import com.RobinNotBad.BiliClient.util.FrameMonitor;
 import com.RobinNotBad.BiliClient.util.LaunchPing;
 import com.RobinNotBad.BiliClient.util.Logu;
+import com.RobinNotBad.BiliClient.util.NotifyHelper;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -111,6 +112,8 @@ public class BiliTerminal extends Application {
             CrashReportUtil.registerPreferenceListener(this);
             //低电量提醒（用户反馈 2026-11-07）：注册一次粘性电量广播，阈值与开关在偏好设置里
             com.RobinNotBad.BiliClient.util.BatteryLowAlert.install(context);
+            //断网恢复提示是全应用级的一次性监听，挂在 Application 上
+            com.RobinNotBad.BiliClient.util.NetworkWatcher.install(context);
             //上次没传出去的崩溃（弱网/WiFi 被拦）在这次启动补发；
             //同时补发"启动最早期的崩溃"，并把系统记录的 native 崩溃 / ANR / 被低内存杀掉也补报上来。
             //三个任务必须各自独立提交：原来串在同一个 lambda 里，ExitReasonCollector 排在两次网络补发之后，
@@ -248,6 +251,13 @@ public class BiliTerminal extends Application {
                         long updateBaseline = SharedPreferencesUtil.getLong("dynamic_update_baseline", 0);
                         int updateNum = DynamicApi.checkDynamicUpdate("all", updateBaseline);
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, updateNum);
+                        //进入软件即检查动态更新并发系统通知（1.4.4fix #17）：只在比上次通知基线增多时发
+                        int lastNotified = SharedPreferencesUtil.getInt("dynamic_last_notified", 0);
+                        if (updateNum > lastNotified) {
+                            NotifyHelper.notifyMessage(getApplicationContext(),
+                                    "B 站有新动态", updateNum + " 条新动态，点此查看");
+                            SharedPreferencesUtil.putInt("dynamic_last_notified", updateNum);
+                        }
                     } catch (IOException | JSONException e) {
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
                     }
@@ -261,6 +271,13 @@ public class BiliTerminal extends Application {
                         int privateMsgUnread = MessageApi.checkPrivateMsgUnread();
                         int totalUnread = messageUnread + privateMsgUnread;
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, totalUnread);
+                        //进入软件即检查私信/消息并发系统通知（1.4.4fix #17）
+                        int lastNotified = SharedPreferencesUtil.getInt("message_last_notified", 0);
+                        if (totalUnread > lastNotified) {
+                            NotifyHelper.notifyMessage(getApplicationContext(),
+                                    "B 站有新消息", "共 " + totalUnread + " 条未读（含私信），点此查看");
+                            SharedPreferencesUtil.putInt("message_last_notified", totalUnread);
+                        }
                     } catch (Exception e) {
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0);
                     }

@@ -257,19 +257,37 @@ public class UserInfoApi {
         }
 
         int is_senior_member = card.is_senior_member;
+        UserInfo result;
         if (card.vip != null && card.vip.status == 1) {
-            UserInfo result = new UserInfo(mid, name, avatar, sign, data.follower, attention, level, data.following, notice, official, officialDesc, card.vip.role, sys_notice, liveroom, is_senior_member);
+            result = new UserInfo(mid, name, avatar, sign, data.follower, attention, level, data.following, notice, official, officialDesc, card.vip.role, sys_notice, liveroom, is_senior_member);
             result.vip_nickname_color = card.vip.nickname_color;
-            result.is_follow_display = is_follow_display;
-            result.sex = userSex;
-            result.ipLocation = userIpLocation;
-            return result;
         } else {
-            UserInfo result = new UserInfo(mid, name, avatar, sign, data.follower, attention, level, data.following, notice, official, officialDesc, sys_notice, liveroom, is_senior_member);
-            result.is_follow_display = is_follow_display;
-            result.sex = userSex;
-            result.ipLocation = userIpLocation;
-            return result;
+            result = new UserInfo(mid, name, avatar, sign, data.follower, attention, level, data.following, notice, official, officialDesc, sys_notice, liveroom, is_senior_member);
+        }
+        result.is_follow_display = is_follow_display;
+        result.sex = userSex;
+        result.ipLocation = userIpLocation;
+        //互关状态：card 接口只给「我是否关注他」(following)，没有「他是否也关注我」。
+        //补查一次关系接口，attribute==6 即互关；失败/未登录时静默保持 false，不阻断页面加载。
+        fillMutualFollow(result);
+        return result;
+    }
+
+    /** 用 x/relation/relations 查询目标用户与当前登录用户的互关关系（attribute==6 为互关）。 */
+    private static void fillMutualFollow(UserInfo user) {
+        if (user == null || user.mid <= 0) return;
+        //未登录查关系必然失败，直接跳过这次多余请求
+        if (com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getLong(
+                com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.mid, 0) == 0) return;
+        try {
+            String json = NetWorkUtil.getJson(
+                    "https://api.bilibili.com/x/relation/relations?fids=" + user.mid).toString();
+            org.json.JSONObject data = new org.json.JSONObject(json).optJSONObject("data");
+            if (data == null) return;
+            org.json.JSONObject rel = data.optJSONObject(String.valueOf(user.mid));
+            if (rel != null) user.mutualFollow = rel.optInt("attribute", 0) == 6;
+        } catch (Throwable ignored) {
+            //查询失败保持默认 false，与修复前表现一致
         }
     }
 

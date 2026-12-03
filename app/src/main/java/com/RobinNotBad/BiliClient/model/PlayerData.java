@@ -25,6 +25,14 @@ public class PlayerData implements Parcelable {
     public long cid;
     public long mid;
     public int progress = 0;
+    /**
+     * 外部明确指定的起播位置（毫秒），>0 时优先于服务端历史进度。
+     * 用于评论时间戳跳转等场景：这类入口已经知道要跳到哪，不能被 playurl 响应里的
+     * last_play_time 覆盖掉（否则点时间戳会跳回上次观看位置）。
+     */
+    public int forceProgressMs = -1;
+    /** forceProgressMs 生效时，播放器起播后提示的文案（如"已跳转到评论时间点"）；空串不提示 */
+    public String progressHint = "";
     /** 取流响应的 timelength（毫秒），视频真实总时长；0=未取得。弹幕分段数按它算（用户反馈：兜底 1 小时导致 66 分钟后弹幕消失） */
     public long durationMs = 0;
     public long cidHistory = 0;
@@ -123,6 +131,10 @@ public class PlayerData implements Parcelable {
         //详情页预取过 playurl 后 timeStamp 已有值，跳转页的 getVideo 会在 10 分钟内直接早退，
         //不会重新取流；此时 durationMs 若没序列化就是 0，弹幕分段数退回 3600 秒兜底 → 11 段 = 66 分钟
         durationMs = in.readLong();
+        //评论时间戳跳转：外部强制进度与提示文案，追加在末尾与 writeToParcel 同序
+        forceProgressMs = in.readInt();
+        String rawHint = in.readString();
+        progressHint = rawHint != null ? rawHint : "";
         // dashData不序列化，下载时会重新获取
     }
 
@@ -177,6 +189,9 @@ public class PlayerData implements Parcelable {
         dest.writeInt(danmakuEpisode);
         //真实时长：与读取侧末尾严格同序（见 PlayerData(Parcel) 的说明）
         dest.writeLong(durationMs);
+        //评论时间戳跳转：强制进度与提示文案，与读取侧末尾同序
+        dest.writeInt(forceProgressMs);
+        dest.writeString(progressHint != null ? progressHint : "");
         // dashData不序列化，下载时会重新获取
     }
 

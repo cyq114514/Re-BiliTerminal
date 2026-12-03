@@ -231,7 +231,10 @@ public final class AdaptiveDialog {
             com.RobinNotBad.BiliClient.ui.theme.DialogStyle.apply(dialog);
 
             dialog.setCancelable(cancelable);
-            dialog.setCanceledOnTouchOutside(cancelable);
+            //1.4.4fix：所有弹窗统一改为「关闭按钮」关闭，不再支持点空白处关闭——
+            //小屏/圆屏上点空白区域既容易误触、又常常点不到（被误认为卡住）。
+            //无按钮的弹窗已在 buildButtons() 自动补一个底部居中的「关闭」。
+            dialog.setCanceledOnTouchOutside(false);
             if (dismissListener != null) dialog.setOnDismissListener(dismissListener);
             if (cancelListener != null) dialog.setOnCancelListener(cancelListener);
 
@@ -280,6 +283,11 @@ public final class AdaptiveDialog {
 
         private void buildButtons() {
             buttonBar.removeAllViews();
+            //1.4.5：只有列表/自定义内容的弹窗也要留一个常驻「关闭」——
+            //原来靠点空白处关闭，小屏与手表上很容易点不到（或被误认为卡住）。
+            if (buttons.isEmpty() && cancelable) {
+                buttons.add(new ButtonSpec("关闭", 2, DialogInterface.BUTTON_NEUTRAL, null));
+            }
             if (buttons.isEmpty()) {
                 buttonBar.setVisibility(View.GONE);
                 return;

@@ -4,7 +4,7 @@
     <string name="search_bgm_switch_on">番剧库补漏 · 开</string>
     <string name="search_bgm_switch_off">番剧库补漏 · 关</string>
     <string name="search_sort_dialog_title">排序方式</string>
-    <string name="search_sort_dismiss_hint">点空白处取消</string>
+    <string name="search_sort_dismiss_hint" translatable="false" />
     <string name="search_sort_need_keyword">先输入关键词再选排序</string>
     <string name="about_description">轻量的第三方B站客户端</string>
     <string name="about_say">软件名来自原神中的“虚空终端”\n最低兼容安卓4.0\n愿你在这一方小小的屏幕中，找到属于自己的小小的快乐\n提示：长按设置中的“关于”按钮有彩蛋哦！</string>

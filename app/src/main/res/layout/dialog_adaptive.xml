@@ -37,9 +37,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxLines="3"
+                android:maxLines="2"
                 android:textColor="@color/textwhite"
-                android:textSize="16sp"
+                android:textSize="14sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
 
@@ -47,7 +47,7 @@
                 android:id="@+id/dialog_scroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="4dp"
                 android:fadeScrollbars="false"
                 android:scrollbars="vertical"
                 android:visibility="gone">
@@ -89,7 +89,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:baselineAligned="false"
-                android:gravity="end|center_vertical"
+                android:gravity="center"
                 android:orientation="horizontal" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>

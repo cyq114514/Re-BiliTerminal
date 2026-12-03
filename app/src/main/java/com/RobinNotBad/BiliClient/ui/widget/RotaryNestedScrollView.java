@@ -39,15 +39,16 @@ public class RotaryNestedScrollView extends NestedScrollView {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             rotaryEnabled = SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false);
             scrollMultiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0);
+            if (scrollMultiple <= 0) scrollMultiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
             
-            if (rotaryEnabled && scrollMultiple > 0) {
+            if (rotaryEnabled) {
                 setOnGenericMotionListener((v, ev) -> {
                     if (ev.getAction() == MotionEvent.ACTION_SCROLL && 
                         ev.getSource() == InputDevice.SOURCE_ROTARY_ENCODER) {
                         float delta = -ev.getAxisValue(MotionEvent.AXIS_SCROLL) * 
                             ViewConfigurationCompat.getScaledVerticalScrollFactor(
                                 ViewConfiguration.get(getContext()), getContext()) * 2;
-                        smoothScrollBy(0, Math.round(delta * scrollMultiple));
+                        scrollBy(0, Math.round(delta * scrollMultiple));
                         ensureRotaryFocus();
                         return true;
                     }

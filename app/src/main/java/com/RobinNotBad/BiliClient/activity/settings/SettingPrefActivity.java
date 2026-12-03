@@ -121,6 +121,25 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
             sectionList.add(new SettingSection("switch", "启动时等待请求完成", "splash_wait_requests",
                     "打开后启动会先等 Cookie 续期/刷新与终端接口返回、并等开屏打字动画播完再进首页，"
                             + "开屏动画能完整看到；弱网最多多等 6 秒。默认关闭（直接沿用系统首帧图标，开屏立刻进入）", "false"));
+
+            //1.4.5 新增功能项（日志要求放「偏好设置」）
+            sectionList.add(new SettingSection("title", "1.4.5 新增", "", "", ""));
+            //15 联动按键：自定义按键映射需弹窗交互，点此打开专门的子页面
+            sectionList.add(new SettingSection("open", "联动按键", KeyBindingSettingsActivity.class.getName(),
+                    "识别实体按键并绑定返回、主菜单、搜索、刷新等动作，并拦截按键原本的作用（仅软件前台生效）", ""));
+            //16 图片页禁用右滑退出
+            sectionList.add(new SettingSection("switch", "图片页禁用右滑退出", SharedPreferencesUtil.REFIX_IMAGE_DISABLE_SWIPE,
+                    "看图时右滑不再直接退出，只能用返回键或左上角返回", "true"));
+            //18 断网恢复提示
+            sectionList.add(new SettingSection("switch", "断网恢复提示", SharedPreferencesUtil.REFIX_NETWORK_RESTORE_TOAST,
+                    "网络断开后重连时弹提示，并自动刷新当前列表页", "true"));
+            //23 评论时间戳可跳转
+            sectionList.add(new SettingSection("switch", "评论时间戳可跳转", SharedPreferencesUtil.REFIX_REPLY_TIMESTAMP_LINK,
+                    "评论里的 12:34 这类时间戳高亮显示，点一下进入视频并跳到对应位置", "true"));
+            //刷新逻辑：默认关=只有主动下拉/点刷新按钮才刷新；动态、消息页不受影响
+            sectionList.add(new SettingSection("switch", "进入页面自动刷新", SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER,
+                    "关闭后（默认）从菜单切回浏览页会保留原来的列表和滚动位置，只有下拉或点刷新按钮才重新加载，"
+                            + "避免刚看到的结果被刷掉；动态页、消息页始终自动刷新。开启则每次切页都重新加载", "false"));
         }
         return sectionList;
     }
