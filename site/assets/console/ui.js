@@ -652,6 +652,7 @@
             state.scanLoaded = true;
             renderHeadStats();
             renderChart();
+            renderAndroidPanel();
             renderTable();
         });
 
@@ -1041,6 +1042,71 @@
                 renderChart();
             });
         });
+    }
+
+    /* -------------------------------------------------------------- Android 版本分布 */
+
+    /** 展示条数：再多就靠点击筛选缩减，不再加行 */
+    var ANDROID_TOP_N = 8;
+
+    /**
+     * Android 版本分布面板：数据来自统计扫描（state.scanRows），不额外发请求。
+     *
+     * <p>口径必须写清楚：PostgREST 聚合被禁用（PGRST123），这里是「最近 N 条样本」的占比，
+     * 不是全量精确占比 —— 所以 meta 里带上样本量与截断标记，与「独立问题数/设备数」同口径。
+     */
+    function renderAndroidPanel() {
+        var host = $('androidDist');
+        if (!host) return;
+
+        if (!state.scanLoaded) {
+            host.innerHTML = '<div class="dist-empty">统计加载中…</div>';
+            setText('androidMeta', '');
+            return;
+        }
+
+        var rows = state.scanRows || [];
+        var stats = CC.androidVersionStats(rows, ANDROID_TOP_N);
+        setText('androidMeta', stats.total
+            ? '共 ' + num(stats.versionCount) + ' 个版本 · 基于最近 ' + num(rows.length) + ' 条'
+                + (state.scanTruncated ? '（已截断）' : '')
+            : '');
+
+        if (!stats.total) {
+            host.innerHTML = '<div class="dist-empty">当前筛选内没有可统计的记录</div>';
+            return;
+        }
+
+        var selected = state.filters.androidVersions || [];
+        host.innerHTML = stats.buckets.map(function (b) {
+            var name = b.other
+                ? '其他（' + b.other + ' 个版本）'
+                : (b.sdk == null ? '未知系统' : 'Android ' + (b.version || '?') + ' · API ' + b.sdk);
+            // 只有「已知 sdk 且有 android_version」的行才能作为筛选值（筛选按 android_version 精确匹配）
+            var pick = (!b.other && b.sdk != null && b.version) ? b.version : '';
+            var active = pick && selected.length === 1 && selected[0] === pick;
+            var width = Math.max(2, b.ratio * 100).toFixed(1);
+            return '<button type="button" class="dist-row' + (active ? ' active' : '') + '"'
+                + (pick ? ' data-av="' + CC.esc(pick) + '"' : ' disabled')
+                + ' title="' + CC.esc(name) + '">'
+                + '<span class="dist-name">' + CC.esc(name) + '</span>'
+                + '<span class="dist-bar"><i style="width:' + width + '%"></i></span>'
+                + '<span class="dist-num">' + num(b.count) + '</span>'
+                + '<span class="dist-pct">' + (Math.round(b.ratio * 1000) / 10) + '%</span>'
+                + '<span class="dist-dev">' + (b.devices == null ? '—' : num(b.devices) + ' 台') + '</span>'
+                + '</button>';
+        }).join('');
+    }
+
+    /** 点行 = 按该 Android 版本筛选；再点已选中的行 = 取消 */
+    function onAndroidRowClick(e) {
+        var row = e.target && e.target.closest ? e.target.closest('.dist-row') : null;
+        if (!row || row.disabled) return;
+        var av = row.getAttribute('data-av');
+        if (!av) return;
+        var current = state.filters.androidVersions || [];
+        var next = (current.length === 1 && current[0] === av) ? [] : [av];
+        setFilters({androidVersions: next});
     }
 
     function bindChartHover(svg, trend, series, topNames, gran) {
@@ -1891,6 +1957,9 @@
         $('sortSel').addEventListener('change', function () {
             setFilters({sort: $('sortSel').value}, {debounce: 0});
         });
+
+        //Android 版本分布：点一行筛选该版本（再点一次取消）
+        $('androidDist').addEventListener('click', onAndroidRowClick);
         $('dirSel').addEventListener('change', function () {
             setFilters({dir: $('dirSel').value}, {debounce: 0});
         });

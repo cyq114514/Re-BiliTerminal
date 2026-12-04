@@ -616,6 +616,55 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .chart-legend .sw { width: 8px; height: 8px; border-radius: 2px; flex: none; }
 .chart-legend .lg b { font-family: var(--mono); font-weight: 500; color: var(--text-3); }
 
+/* -------------------------------------------------------- Android 版本分布 */
+
+.dist-tip { font-size: 11.5px; color: var(--text-3); }
+
+.dist {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px 12px;
+}
+
+.dist-row {
+    display: grid;
+    grid-template-columns: minmax(120px, 200px) 1fr 56px 52px 64px;
+    align-items: center;
+    gap: 10px;
+    height: 30px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background .12s;
+}
+.dist-row:hover { background: rgba(255, 255, 255, .04); }
+.dist-row.active { background: var(--accent-soft); border-color: var(--accent-line); }
+.dist-row:disabled { cursor: default; opacity: .65; }
+.dist-row:disabled:hover { background: transparent; }
+
+.dist-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.dist-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .06); overflow: hidden; }
+.dist-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+
+.dist-num,
+.dist-pct,
+.dist-dev {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-align: right;
+    color: var(--text-3);
+}
+.dist-num, .dist-pct { color: var(--text-2); }
+
+.dist-empty { padding: 14px; font-size: 12px; color: var(--text-3); }
+
 .chart-tip {
     position: absolute;
     z-index: 5;
@@ -1370,6 +1419,10 @@ mark { background: rgba(240, 180, 76, .26); color: #ffe2ac; border-radius: 2px; 
     .kv { grid-template-columns: minmax(0, 1fr); }
     .stack { max-height: 46vh; }
     .chart-svg { height: 128px; }
+
+    /* 窄屏：设备数列是次要信息，先让位给条形与占比 */
+    .dist-row { grid-template-columns: minmax(96px, 1fr) 1fr 48px 44px; }
+    .dist-dev { display: none; }
 }
 
 @media (max-width: 640px) {

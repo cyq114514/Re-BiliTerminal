@@ -245,6 +245,31 @@ eq('趋势 max', hourTrend.max, 1);
 eq('自动粒度 7 天 = 天', CC.pickGranularity(new Date(NOW.getTime() - 7 * 86400e3), NOW, 'auto'), 'day');
 eq('自动粒度 90 天 = 周', CC.pickGranularity(new Date(NOW.getTime() - 90 * 86400e3), NOW, 'auto'), 'week');
 
+console.log('\n== Android 版本分布 ==');
+const avRows = [
+    {sdk_int: 33, android_version: '13', install_id: 'a'},
+    {sdk_int: 33, android_version: '13', install_id: 'b'},
+    {sdk_int: 33, android_version: '13.0', install_id: 'a'},
+    {sdk_int: 34, android_version: '14', install_id: 'c'},
+    {sdk_int: null, android_version: '', install_id: 'd'},
+    {sdk_int: 33}
+];
+const avStats = CC.androidVersionStats(avRows, 8);
+eq('总量按行计', avStats.total, 6);
+eq('同一 sdk 的 "13" 与 "13.0" 合并成一行', avStats.buckets.find((b) => b.sdk === 33).count, 4);
+eq('设备数按 install_id 去重', avStats.buckets.find((b) => b.sdk === 33).devices, 2);
+eq('按数量降序，最大值在最前', avStats.buckets[0].sdk, 33);
+eq('sdk 为空归入「未知系统」并排最后', avStats.buckets[avStats.buckets.length - 1].sdk, null);
+eq('版本总数', avStats.versionCount, 3);
+eq('占比合计为 1', Math.round(avStats.buckets.reduce((s, b) => s + b.ratio, 0) * 1000) / 1000, 1);
+const avTop = CC.androidVersionStats(avRows, 1);
+eq('超出 limit 合并成「其他」一行', avTop.buckets.length, 2);
+eq('「其他」的设备数不可相加，返回 null', avTop.buckets[1].devices, null);
+eq('「其他」计数是剩余行之和', avTop.buckets[1].count, 2);
+eq('空数据 total 为 0 而不是 NaN', CC.androidVersionStats([], 4).total, 0);
+const sameCount = CC.androidVersionStats([{sdk_int: 30}, {sdk_int: 31}], 8);
+eq('数量相同时新系统在上', sameCount.buckets[0].sdk, 31);
+
 console.log('\n== 文本与转义 ==');
 eq('HTML 转义', CC.highlightHtml('<b>x</b>', ['x']), '&lt;b&gt;<mark>x</mark>&lt;/b&gt;');
 eq('正则特殊字符不炸', CC.highlightHtml('a(b)c', ['(b)']), 'a<mark>(b)</mark>c');

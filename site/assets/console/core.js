@@ -30,8 +30,12 @@
     var LIST_COLUMNS = 'id,created_at,crash_type,exception_class,message,app_version,'
         + 'android_version,sdk_int,device_model,page,thread_name,install_id';
 
-    /** 统计/趋势扫描列：不含 stacktrace，控制单页体积 */
-    var SCAN_COLUMNS = 'id,created_at,crash_type,exception_class,message,app_version,install_id';
+    /**
+     * 统计/趋势扫描列：不含 stacktrace，控制单页体积。
+     * android_version / sdk_int 供「Android 版本分布」聚合；两列都很短，对响应体影响可忽略。
+     */
+    var SCAN_COLUMNS = 'id,created_at,crash_type,exception_class,message,app_version,'
+        + 'android_version,sdk_int,install_id';
 
     /** 筛选项扫描列：只要维度列，用于动态生成版本/机型/异常类等选项 */
     var FACET_COLUMNS = 'app_version,crash_type,exception_class,device_model,'
@@ -982,6 +986,74 @@
         return top;
     }
 
+    /**
+     * Android 版本分布：按 sdk_int 聚合崩溃数 / 设备数。
+     *
+     * <p>分组键用 sdk_int 而不是 android_version：后者是 Build.VERSION.RELEASE 字符串，
+     * 同一系统可能上报 "13" 或 "13.0"，直接当键会把一个系统拆成两行；sdk_int 是整数，
+     * 天然唯一。android_version 只取第一个非空值做显示文案。
+     *
+     * <p>sdk_int 为空的历史行归入「未知系统」：按崩溃数参与排序，数量相同时排最后
+     * （不隐藏，避免看起来像丢数据）。
+     *
+     * @param {Array} rows 统计扫描结果（SCAN_COLUMNS，含 sdk_int / android_version）
+     * @param {number} [limit] 展示条数，其余合并成「其他（N 个版本）」，默认 8
+     * @returns {{total:number, versionCount:number, buckets:Array}}
+     *   buckets 每项 {sdk, version, count, devices, ratio, other?}；
+     *   devices 在「其他」里为 null（不同版本的设备数不能相加，宁可显示 —）
+     */
+    function androidVersionStats(rows, limit) {
+        var size = limit || 8;
+        var map = {};
+        var total = 0;
+
+        (rows || []).forEach(function (r) {
+            if (!r) return;
+            var sdk = r.sdk_int == null || r.sdk_int === '' ? null : Number(r.sdk_int);
+            if (sdk != null && isNaN(sdk)) sdk = null;
+            var key = sdk == null ? 'unknown' : String(sdk);
+            var item = map[key];
+            if (!item) {
+                item = map[key] = {sdk: sdk, version: '', count: 0, devices: {}};
+            }
+            item.count++;
+            total++;
+            if (!item.version && r.android_version) item.version = String(r.android_version);
+            if (r.install_id) item.devices[r.install_id] = 1;
+        });
+
+        var buckets = Object.keys(map).map(function (key) {
+            var item = map[key];
+            return {
+                sdk: item.sdk,
+                version: item.version,
+                count: item.count,
+                devices: Object.keys(item.devices).length,
+                ratio: total ? item.count / total : 0
+            };
+        }).sort(function (a, b) {
+            if (b.count !== a.count) return b.count - a.count;
+            if (a.sdk == null) return 1;    // 未知系统排最后
+            if (b.sdk == null) return -1;
+            return b.sdk - a.sdk;           // 数量相同则新系统在前
+        });
+
+        var top = buckets.slice(0, size);
+        var rest = buckets.slice(size);
+        if (rest.length) {
+            var restCount = rest.reduce(function (sum, x) { return sum + x.count; }, 0);
+            top.push({
+                sdk: null,
+                version: '',
+                count: restCount,
+                devices: null,
+                ratio: total ? restCount / total : 0,
+                other: rest.length
+            });
+        }
+        return {total: total, versionCount: buckets.length, buckets: top};
+    }
+
     /* ------------------------------------------------------------------ 文本处理 */
 
     function escapeRegExp(s) {
@@ -1188,6 +1260,7 @@
         bucketLabel: bucketLabel,
         pickGranularity: pickGranularity,
         topVersions: topVersions,
+        androidVersionStats: androidVersionStats,
         highlightHtml: highlightHtml,
         splitStack: splitStack,
         matchedFields: matchedFields,
