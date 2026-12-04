@@ -1,7 +1,9 @@
 /* 官网脚本：版本信息、下载链接、镜像切换、SHA 复制、滚动动画
  *
- * 版本数据只走 /api/update.json（Netlify 函数反代到 GitHub Release 资产，绕开浏览器
- * 跨域）。它是**运行时实时回源**的：即使官网文案很久没重新部署、甚至积分耗尽后无法
+ * 版本数据只走 api/update.json（**相对路径**，不是 /api/update.json）：Netlify 上是
+ * _redirects 转到 Functions 反代 GitHub Release 资产（绕开浏览器跨域）；GitHub Pages
+ * 备用站没有 Functions，读到的是部署时塞进去的静态快照 site/api/update.json。
+ * Netlify 那份是**运行时实时回源**的：即使官网文案很久没重新部署、甚至积分耗尽后无法
  * 再部署，页面显示的版本号与下载链接依然是最新的。
  * 不要改成"优先读静态 update.json"——静态文件只在部署成功时才更新，某次部署失败就会
  * 让页面停在旧版本、把下载链到旧 APK（2026-11-28 曾这么改过，已回退）。
@@ -90,7 +92,9 @@
 
   function loadVersion() {
     if (!$('dlVersion')) return;
-    fetch('/api/update.json', { cache: 'no-store' })
+    // 相对路径：Netlify 根路径下仍是 /api/update.json（_redirects 反代），
+    // GitHub Pages 项目站点（/Re-BiliTerminal/）下才命中部署时写入的静态快照
+    fetch('api/update.json', { cache: 'no-store' })
       .then(function (r) {
         if (!r.ok) throw new Error('proxy ' + r.status);
         return r.json();

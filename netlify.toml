@@ -1,9 +1,13 @@
 # Netlify 站点配置（官网）
 #
-# 部署策略：官网只在推 tag 发版时更新，普通 commit / PR 不更新线上站点。
+# 部署策略：官网只在推 tag 发版时由 CI 更新，普通 commit / PR 不更新线上站点。
 #   - 普通 push / PR：ignore 命令以 0 退出，Netlify 跳过构建（不更新线上）。
-#   - 发版：CI 的 deploy-site job（.github/workflows/ci.yml）在 tag 上直接用
-#     Netlify CLI 上传 site/ + netlify/functions/，不经过这里的自动构建。
+#   - 发版：CI 的 deploy-site job（.github/workflows/ci.yml）用 Netlify CLI 上传
+#     site-dist/（= site/ + deploy-manifest.json，由 scripts/site/assemble.sh 组装）
+#     与 netlify/functions/，不经过这里的自动构建。
+#   - 频率：**每 4 个 release 才部署一次**（线上 deploy-manifest.json 作记录器，
+#     见 scripts/site/should-deploy.sh）。紧急改文案可在 Actions 勾选 deploy_netlify 强制部署。
+#     降频不影响页面版本号：/api/update.json 是 Functions 运行时回源最新 Release。
 #   - 建议同时在 Netlify 后台把 Build status 设为 Stopped builds（双保险），
 #     CLI 手动部署不受影响。
 
