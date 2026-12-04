@@ -72,6 +72,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:clipToPadding="false"
+            android:minHeight="72dp"
             android:overScrollMode="never" />
 
         <LinearLayout
