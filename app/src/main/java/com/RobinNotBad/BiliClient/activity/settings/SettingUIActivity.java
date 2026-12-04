@@ -31,6 +31,7 @@ public class SettingUIActivity extends BaseActivity {
 
     private EditText uiScaleInput, uiPaddingH, uiPaddingV, density_input;
     private EditText panelAlphaInput;
+    private EditText rotaryRecyclerInput, rotaryScrollInput;
     private EditText bgDimInput;
     private SwitchMaterial bgSwitch;
     private TextView bgImageState;
@@ -82,6 +83,20 @@ public class SettingUIActivity extends BaseActivity {
             panelAlphaInput = findViewById(R.id.ui_panel_alpha_input);
             panelAlphaInput.setText(String.valueOf(
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0)));
+
+            //表冠适配（从实验室并入本页）
+            SwitchMaterial rotarySwitch = findViewById(R.id.switch_rotary);
+            if (rotarySwitch != null) {
+                rotarySwitch.setChecked(SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false));
+                rotarySwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
+                        SharedPreferencesUtil.putBoolean("ui_rotatory_enable", isChecked));
+            }
+            rotaryRecyclerInput = findViewById(R.id.rotary_recycler_input);
+            if (rotaryRecyclerInput != null)
+                rotaryRecyclerInput.setText(String.valueOf(SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f)));
+            rotaryScrollInput = findViewById(R.id.rotary_scroll_input);
+            if (rotaryScrollInput != null)
+                rotaryScrollInput.setText(String.valueOf(SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f)));
 
             SwitchMaterial newUi = findViewById(R.id.switch_new_ui);
             newUi.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true));
@@ -170,13 +185,41 @@ public class SettingUIActivity extends BaseActivity {
             //旧版消息页样式（用户反馈 2026-11-27）：布局在 MessageActivity.onCreate 里二选一，
             //所以改完要重进消息页；默认 false，不改变绝大多数用户的现有观感
             SwitchMaterial msgLegacy = findViewById(R.id.switch_msg_legacy);
-            msgLegacy.setChecked(SharedPreferencesUtil.getBoolean(
-                    SharedPreferencesUtil.MSG_UI_LEGACY, false));
-            msgLegacy.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, isChecked);
-                MsgUtil.showMsg(isChecked ? "已切回旧版消息页样式\n重进消息页生效"
-                        : "已恢复新版消息页样式\n重进消息页生效");
-            });
+            if (msgLegacy != null) {
+                msgLegacy.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.MSG_UI_LEGACY, false));
+                msgLegacy.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, isChecked);
+                    MsgUtil.showMsg(isChecked ? "已切回旧版消息页样式\n重进消息页生效"
+                            : "已恢复新版消息页样式\n重进消息页生效");
+                });
+            }
+
+            //消息页展示模式（1.4.5）：14 大列表 / 22 小列表 / 41 小图标；重进消息页生效。
+            //仅对新版布局生效；开了旧版样式时由 MSG_UI_LEGACY 决定布局，这里的选择暂不生效。
+            final String[] msgLayoutLabels = {"14 大列表", "22 小列表", "41 小图标"};
+            final TextView msgLayoutDesc = findViewById(R.id.msg_layout_desc);
+            Runnable refreshMsgLayoutDesc = () -> {
+                if (msgLayoutDesc == null) return;
+                int mode = SharedPreferencesUtil.getInt(SharedPreferencesUtil.REFIX_MSG_LAYOUT_MODE, 0);
+                if (mode < 0 || mode > 2) mode = 0;
+                msgLayoutDesc.setText("当前：" + msgLayoutLabels[mode] + "\n14 大列表 / 22 小列表 / 41 小图标，适配小屏与圆屏；重进消息页生效");
+            };
+            refreshMsgLayoutDesc.run();
+            View msgLayoutCard = findViewById(R.id.msg_layout_card);
+            if (msgLayoutCard != null) msgLayoutCard.setOnClickListener(view ->
+                    new AdaptiveDialog.Builder(SettingUIActivity.this)
+                            .setTitle("消息页展示模式")
+                            .setSingleChoiceItems(msgLayoutLabels,
+                                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.REFIX_MSG_LAYOUT_MODE, 0),
+                                    (dialog, which) -> {
+                                        SharedPreferencesUtil.putInt(SharedPreferencesUtil.REFIX_MSG_LAYOUT_MODE, which);
+                                        dialog.dismiss();
+                                        refreshMsgLayoutDesc.run();
+                                        MsgUtil.showMsg("已切换为" + msgLayoutLabels[which] + "\n重进消息页生效");
+                                    })
+                            .setNegativeButton("取消", null)
+                            .show());
 
             SwitchMaterial quickSwipe = findViewById(R.id.switch_quick_swipe);
             //默认关闭（与 BaseActivity 的读取口径保持一致）
@@ -392,6 +435,24 @@ public class SettingUIActivity extends BaseActivity {
                 }
             } catch (NumberFormatException e) {
                 Logu.i("ui_alpha", "非法输入已忽略：" + panelAlphaInput.getText().toString());
+            }
+        }
+
+        //表冠灵敏度：允许 0（走默认值），非法/越界输入忽略
+        if (rotaryRecyclerInput != null && !rotaryRecyclerInput.getText().toString().isEmpty()) {
+            try {
+                float v = Float.parseFloat(rotaryRecyclerInput.getText().toString());
+                if (v >= 0f && v <= 20f) SharedPreferencesUtil.putFloat("ui_rotatory_recycler", v);
+            } catch (NumberFormatException e) {
+                Logu.i("rotary", "非法输入已忽略：" + rotaryRecyclerInput.getText().toString());
+            }
+        }
+        if (rotaryScrollInput != null && !rotaryScrollInput.getText().toString().isEmpty()) {
+            try {
+                float v = Float.parseFloat(rotaryScrollInput.getText().toString());
+                if (v >= 0f && v <= 20f) SharedPreferencesUtil.putFloat("ui_rotatory_scroll", v);
+            } catch (NumberFormatException e) {
+                Logu.i("rotary", "非法输入已忽略：" + rotaryScrollInput.getText().toString());
             }
         }
     }

@@ -106,6 +106,40 @@ public class SharedPreferencesUtil {
     //Bangumi 封面是否走 wsrv.nl 图片代理：国内直连 lain.bgm.tv 常失败，默认开启
     public static final String BGM_IMAGE_PROXY = "bgm_image_proxy";
 
+    // ================= 1.4.5 新增（各设置项放在日志指定的对应设置页面） =================
+    /** 联动按键：软件在前台时把实体按键映射成自定义动作（偏好设置） */
+    public static final String REFIX_KEY_BINDING_ENABLE = "refix_key_binding_enable";
+    /** 按键映射，格式 "键码:动作;键码:动作"（动作见 {@code util/KeyActionBinder}) */
+    public static final String REFIX_KEY_BINDING_MAP = "refix_key_binding_map";
+    /** 图片观看页禁用右滑退出（默认开：右滑返回容易误触）（偏好设置） */
+    public static final String REFIX_IMAGE_DISABLE_SWIPE = "refix_image_disable_swipe";
+    /** 私信/动态更新发系统通知（默认关，需要通知权限）（通知与后台） */
+    public static final String REFIX_NOTIFY_ENABLE = "refix_notify_enable";
+    /** 视频详情页默认静音播放（默认关）（内置播放器设置） */
+    public static final String REFIX_DEFAULT_MUTE = "refix_default_mute";
+    /** 无极调音时自动暂停正在播放的视频（默认开）（内置播放器设置） */
+    public static final String REFIX_VOLUME_PAUSE_VIDEO = "refix_volume_pause_video";
+    /** 无极调音支持按键/数值输入微调（默认开）（内置播放器设置） */
+    public static final String REFIX_VOLUME_KEY_ADJUST = "refix_volume_key_adjust";
+    /** 评论里的时间戳高亮并可点击跳转（默认开） */
+    public static final String REFIX_REPLY_TIMESTAMP_LINK = "refix_reply_timestamp_link";
+    /** 网络从断开恢复时弹提示并刷新当前页面（默认开）（偏好设置） */
+    public static final String REFIX_NETWORK_RESTORE_TOAST = "refix_network_restore_toast";
+    /** 消息页展示模式：0 = 14 大列表 / 1 = 22 小列表 / 2 = 41 小图标（界面设置） */
+    public static final String REFIX_MSG_LAYOUT_MODE = "refix_msg_layout_mode";
+    /** 有新消息时在应用内下方弹低遮挡悬浮胶囊（默认开）（通知与后台） */
+    public static final String REFIX_MSG_BUBBLE = "refix_msg_bubble";
+
+    // ================= 1.4.5 追加：互动视频 / 刷新逻辑 =================
+    /** 互动视频支持回溯到上一步（实验功能，默认关）（内置播放器设置） */
+    public static final String INTERACTION_BACKTRACK_ENABLE = "interaction_backtrack_enable";
+    /** 互动选项布局：0 = 竖排一行一个 / 1 = 4×1 一行四个（内置播放器设置） */
+    public static final String INTERACTION_CHOICE_LAYOUT = "interaction_choice_layout";
+    /** 互动选项是否启用走马灯（默认开）（内置播放器设置） */
+    public static final String INTERACTION_CHOICE_MARQUEE = "interaction_choice_marquee";
+    /** 进入页面自动刷新开关（默认开：每次切页重新加载；动态、消息页不受影响）（偏好设置） */
+    public static final String AUTO_REFRESH_ON_ENTER = "auto_refresh_on_enter";
+
     public static String cookies = "cookies";
     public static String mid = "mid";
     public static String csrf = "csrf";
