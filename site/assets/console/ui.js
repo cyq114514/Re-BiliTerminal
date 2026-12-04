@@ -682,6 +682,8 @@
                 state.launches = res.rows;
                 state.launchTruncated = res.truncated;
                 renderHeadStats();
+                renderDauPanel();
+                renderVersionPanel();
             }).catch(function (err) {
                 //失败/中止都留 null，下次 loadAll 再试；绝不能影响崩溃数据本身的显示
                 if (!isAbort(err)) console.warn('活跃打点查询失败：' + (err && err.message ? err.message : err));
@@ -1107,6 +1109,101 @@
         var current = state.filters.androidVersions || [];
         var next = (current.length === 1 && current[0] === av) ? [] : [av];
         setFilters({androidVersions: next});
+    }
+
+    /* ------------------------------------------------ 日活趋势 / 版本渗透率（活跃打点） */
+
+    /**
+     * 近 7 天日活跃设备。数据来自 state.launches（30 天窗口的 launch 打点），不新增请求。
+     *
+     * <p>口径：按本机自然日对 install_id 去重。LaunchPing 保证每设备每天最多一条，
+     * 所以「一天启动多次」不会把日活撑大；用户关掉「使用统计」后不再上报，
+     * 面板因此是「未关闭统计且当天启动过的设备」，不是严格的活跃用户。
+     */
+    function renderDauPanel() {
+        var host = $('dauDist');
+        if (!host) return;
+        var rows = state.launches;
+        if (rows == null) {
+            host.innerHTML = '<div class="dist-empty">活跃打点加载中…</div>';
+            setText('dauMeta', '');
+            return;
+        }
+
+        var series = CC.dailyActiveSeries(rows, state.now, 7);
+        setText('dauMeta', series.max
+            ? '峰值 ' + num(series.max) + ' 台' + (state.launchTruncated ? ' · 样本已截断' : '')
+            : '');
+        if (!series.max) {
+            host.innerHTML = '<div class="dist-empty">近 7 天没有活跃打点</div>';
+            return;
+        }
+
+        host.innerHTML = series.buckets.map(function (b, i) {
+            var isToday = i === series.buckets.length - 1;
+            var width = Math.max(2, (b.count / series.max) * 100).toFixed(1);
+            var delta = b.delta == null ? '—' : (b.delta > 0 ? '+' + num(b.delta) : num(b.delta));
+            var cls = b.delta == null ? '' : (b.delta > 0 ? ' up' : (b.delta < 0 ? ' down' : ''));
+            return '<div class="dist-row dau' + (isToday ? ' today' : '') + '">'
+                + '<span class="dist-name">' + CC.esc(b.label) + (isToday ? ' <em>今天</em>' : '') + '</span>'
+                + '<span class="dist-bar"><i style="width:' + width + '%"></i></span>'
+                + '<span class="dist-num">' + num(b.count) + ' 台</span>'
+                + '<span class="dist-delta' + cls + '">' + delta + '</span>'
+                + '</div>';
+        }).join('');
+    }
+
+    /**
+     * 近 30 天活跃设备的版本分布（渗透率）。每台设备只归它最新一条 launch 的版本，
+     * 所以各版本设备数相加 = 活跃设备总数，占比之和 = 100%。
+     */
+    function renderVersionPanel() {
+        var host = $('versionDist');
+        if (!host) return;
+        var rows = state.launches;
+        if (rows == null) {
+            host.innerHTML = '<div class="dist-empty">活跃打点加载中…</div>';
+            setText('versionMeta', '');
+            return;
+        }
+
+        var stats = CC.versionActiveStats(rows, 8);
+        setText('versionMeta', stats.total
+            ? '共 ' + num(stats.versionCount) + ' 个版本 · 活跃设备 ' + num(stats.total) + ' 台'
+                + (state.launchTruncated ? ' · 样本已截断' : '')
+            : '');
+        if (!stats.total) {
+            host.innerHTML = '<div class="dist-empty">近 30 天没有活跃打点</div>';
+            return;
+        }
+
+        var selected = state.filters.versions || [];
+        host.innerHTML = stats.buckets.map(function (b) {
+            var name = b.other ? '其他（' + b.other + ' 个版本）' : b.version;
+            // 「其他」与「未知版本」不是真实版本名，不能当筛选值
+            var pick = (b.other || b.version === '未知版本') ? '' : b.version;
+            var active = pick && selected.length === 1 && selected[0] === pick;
+            var width = Math.max(2, b.ratio * 100).toFixed(1);
+            return '<button type="button" class="dist-row ver' + (active ? ' active' : '') + '"'
+                + (pick ? ' data-ver="' + CC.esc(pick) + '"' : ' disabled')
+                + ' title="' + CC.esc(name) + '">'
+                + '<span class="dist-name">' + CC.esc(name) + '</span>'
+                + '<span class="dist-bar"><i style="width:' + width + '%"></i></span>'
+                + '<span class="dist-num">' + num(b.count) + ' 台</span>'
+                + '<span class="dist-pct">' + (Math.round(b.ratio * 1000) / 10) + '%</span>'
+                + '</button>';
+        }).join('');
+    }
+
+    /** 点行 = 按该应用版本筛选；再点已选中的行 = 取消 */
+    function onVersionRowClick(e) {
+        var row = e.target && e.target.closest ? e.target.closest('.dist-row.ver') : null;
+        if (!row || row.disabled) return;
+        var ver = row.getAttribute('data-ver');
+        if (!ver) return;
+        var current = state.filters.versions || [];
+        var next = (current.length === 1 && current[0] === ver) ? [] : [ver];
+        setFilters({versions: next});
     }
 
     function bindChartHover(svg, trend, series, topNames, gran) {
@@ -1960,6 +2057,8 @@
 
         //Android 版本分布：点一行筛选该版本（再点一次取消）
         $('androidDist').addEventListener('click', onAndroidRowClick);
+        //活跃设备版本分布：点一行筛选该应用版本（再点一次取消）
+        $('versionDist').addEventListener('click', onVersionRowClick);
         $('dirSel').addEventListener('change', function () {
             setFilters({dir: $('dirSel').value}, {debounce: 0});
         });

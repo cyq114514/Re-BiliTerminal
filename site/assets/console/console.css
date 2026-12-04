@@ -665,6 +665,27 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .dist-empty { padding: 14px; font-size: 12px; color: var(--text-3); }
 
+/* 日活序列（不可点击）/ 版本分布：都是 4 列，与 5 列的 Android 面板区分 */
+.dist-row.dau,
+.dist-row.ver { grid-template-columns: minmax(120px, 200px) 1fr 76px 64px; }
+.dist-row.dau { cursor: default; }
+.dist-row.dau:hover { background: transparent; }
+.dist-row.dau .dist-name em {
+    margin-left: 4px;
+    font-style: normal;
+    font-size: 11px;
+    color: var(--accent-text);
+}
+
+.dist-delta {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-align: right;
+    color: var(--text-3);
+}
+.dist-delta.up { color: var(--ok); }
+.dist-delta.down { color: var(--danger); }
+
 .chart-tip {
     position: absolute;
     z-index: 5;
@@ -1423,6 +1444,8 @@ mark { background: rgba(240, 180, 76, .26); color: #ffe2ac; border-radius: 2px; 
     /* 窄屏：设备数列是次要信息，先让位给条形与占比 */
     .dist-row { grid-template-columns: minmax(96px, 1fr) 1fr 48px 44px; }
     .dist-dev { display: none; }
+    .dist-row.dau,
+    .dist-row.ver { grid-template-columns: minmax(96px, 1fr) 1fr 64px 52px; }
 }
 
 @media (max-width: 640px) {
