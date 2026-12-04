@@ -5234,11 +5234,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         volumeKeyHelper = new VolumeKeyHelper(this, new VolumeKeyHelper.Host() {
             @Override
             public void showVolumePercent(int percent) {
+                //实体音量键同样是在改系统媒体音量：用户一按就等于接管，放弃退出时还原静音前音量。
+                //此前只有屏幕上的 changeVolume() 会清标记，实体会被退出还原覆盖掉用户的调整。
+                savedMediaVolumeForMute = -1;
                 flashCenterText("音量：" + percent + "%");
             }
 
             @Override
             public void showVolumePanel() {
+                //同样视为用户接管音量（打开调音面板时不再自动还原）
+                savedMediaVolumeForMute = -1;
                 //必须显式限定外层类：匿名类里未限定的同名调用会解析到自己，
                 //按住音量键 600ms 后就会无限递归直到 StackOverflow（线上 7 例）。
                 PlayerActivity.this.showVolumePanel();

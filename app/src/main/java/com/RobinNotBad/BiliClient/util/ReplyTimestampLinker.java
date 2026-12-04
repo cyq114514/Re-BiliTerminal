@@ -70,16 +70,17 @@ public final class ReplyTimestampLinker {
         return builder;
     }
 
-    /** 把匹配到的片段折算成秒；第一段是分钟（允许 >59，如 90:00） */
+    /** 把匹配到的片段折算成秒；两段时第一段是分钟（允许 >59，如 90:00），三段是时:分:秒 */
     private static int toSeconds(Matcher matcher) {
         try {
             int first = Integer.parseInt(matcher.group(1));
             int second = Integer.parseInt(matcher.group(2));
-            String hour = matcher.group(3);
-            if (hour != null) {
-                //时:分:秒
-                return first * 3600 + second * 60 + Integer.parseInt(hour);
+            String thirdGroup = matcher.group(3);
+            if (thirdGroup != null) {
+                //时:分:秒 —— group3 是秒
+                return first * 3600 + second * 60 + Integer.parseInt(thirdGroup);
             }
+            //分:秒
             return first * 60 + second;
         } catch (Exception e) {
             return -1;

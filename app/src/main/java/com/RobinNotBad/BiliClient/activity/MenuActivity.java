@@ -380,7 +380,9 @@ public class MenuActivity extends BaseActivity {
         if (SharedPreferencesUtil.getBoolean("back_disable", false)) return;
         long now = SystemClock.uptimeMillis();
         if (now - lastBackPressedAt < 2000) {
-            super.onBackPressed();
+            //双击返回退出也必须清整栈：只 super.onBackPressed() 会 finish 菜单本身，
+            //把下面压着的旧浏览页露出来（"退出后回到上一次菜单页"的根因之一）。
+            doExit();
             return;
         }
         lastBackPressedAt = now;
@@ -398,11 +400,16 @@ public class MenuActivity extends BaseActivity {
     }
 
     private void doExit() {
-        InstanceActivity instance = BiliTerminal.getInstanceActivityOnTop();
-        if (instance != null && !instance.isDestroyed()) instance.finish();
-        //主动退出属于正常退出任务，onDestroy 来不及执行（进程被杀），
-        //这里必须先清掉冷启动恢复记录，否则下次打开会回到退出前的页面
+        //先清恢复栈：主动退出来不及执行 onDestroy，不清的话下次冷启动会重建退出前的页面链
         ResumePageUtil.clear();
+        //再清整个任务栈：此前只 finish 一个 InstanceActivity 再 killProcess，任务栈里
+        //残留的旧浏览页会被系统保存，下次从最近任务/桌面图标回来就"回到上一次菜单前的页面"。
+        //finishAffinity() 把本任务所有 Activity 一并结束，配合 killProcess 才是干净退出。
+        try {
+            finishAffinity();
+        } catch (Throwable ignored) {
+            //极端机型上 finishAffinity 可能抛，兜底还是走 killProcess
+        }
         Process.killProcess(Process.myPid());
     }
 
