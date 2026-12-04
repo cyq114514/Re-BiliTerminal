@@ -4669,6 +4669,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     /**
+     * 紧凑横屏且长宽比 ≥ 1.5：只有词典笔/点读笔这类细长屏才收起顶栏电量/时钟。
+     * 手表短边同样 &lt; 300dp，但接近正方形；横屏后时间/电量要保留（OPPO Watch 2/3 反馈）。
+     */
+    private boolean isElongatedCompactLandscapeScreen() {
+        if (!isCompactLandscapeScreen()) return false;
+        return isElongatedCompactLandscape(Math.min(screen_width, screen_height),
+                Math.max(screen_width, screen_height), ToolsUtil.getStableDensityDpi(this));
+    }
+
+    /**
      * 纯函数版矮屏判定：短边像素 + 出厂 dpi → 是否属于「短边 &lt; 300dp」。
      *
      * <p>抽出来是为了让 JVM 单测能直接断言阈值（{@code PlayerCompactLandscapeTest}）：
@@ -4678,6 +4688,27 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     static boolean isCompactLandscape(int shortSidePx, int deviceDpi) {
         if (shortSidePx <= 0 || deviceDpi <= 0) return false;
         return shortSidePx * 160f / deviceDpi < 300f;
+    }
+
+    /**
+     * 紧凑横屏里的「细长屏」：长宽比 ≥ 1.5（词典笔/点读笔）。
+     *
+     * <p>紧凑模式只看短边，手表短边同样不足 300dp；但手表接近正方形
+     * （OPPO Watch 2 402×476 ≈1.18、Watch 3 378×496 ≈1.31），不能按细长屏
+     * 把顶栏时间/电量收起——1.4.4 后大量手表用户反馈横屏后时间消失。
+     *
+     * <p>控件压缩仍对所有紧凑屏生效，这里只决定顶栏状态区是否收起。
+     */
+    static boolean isElongatedCompactLandscape(int shortSidePx, int longSidePx, int deviceDpi) {
+        if (shortSidePx <= 0 || longSidePx <= 0 || deviceDpi <= 0) return false;
+        //入参写反时按长/短边重新归位，避免比例判定悄悄失效
+        if (longSidePx < shortSidePx) {
+            int swap = shortSidePx;
+            shortSidePx = longSidePx;
+            longSidePx = swap;
+        }
+        return isCompactLandscape(shortSidePx, deviceDpi)
+                && longSidePx >= shortSidePx * 1.5f;
     }
 
     /**
@@ -4734,12 +4765,22 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             text_subtitle.setTextSize(11f);
         }
 
-        //2) 只对横屏 + 短边不足 300dp 的细长屏压缩（横屏口径见 isCompactLandscapeScreen）
+        //2) 只对横屏 + 短边不足 300dp 的矮屏压缩（横屏口径见 isCompactLandscapeScreen）
         if (!isCompactLandscapeScreen()) return;
 
-        //顶栏只留标题：电量/时钟在矮屏上是纯高度开销
-        if (battery != null) battery.setVisibility(View.GONE);
-        if (clock != null) clock.setVisibility(View.GONE);
+        //顶栏状态区只在「细长屏」上收起：手表短边同样 <300dp，但接近正方形（长宽比 <1.5），
+        //横屏后时间/电量要保留（OPPO Watch 2/3 反馈：横屏后时间消失）。
+        //控件压缩（标题字号、内边距、按钮/进度条）仍对所有矮屏生效。
+        boolean elongated = isElongatedCompactLandscapeScreen();
+        if (elongated) {
+            if (battery != null) battery.setVisibility(View.GONE);
+            if (clock != null) clock.setVisibility(View.GONE);
+        }
+        Logu.d("player_ui", "横屏矮屏压缩：短边=" + Math.min(screen_width, screen_height)
+                + "px 长边=" + Math.max(screen_width, screen_height)
+                + "px dpi=" + ToolsUtil.getStableDensityDpi(this)
+                + " 细长屏=" + elongated
+                + " 时钟=" + (clock != null && clock.getVisibility() == View.VISIBLE ? "显示" : "隐藏"));
         if (text_title != null) text_title.setTextSize(12f);
         //旧版顶栏没有纵向内边距可压（见上），只在新版卡片上做矮屏压缩
         if (layout_top != null && !legacy_control_layout) {

@@ -6,7 +6,8 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 /**
- * 播放器「横屏矮屏」阈值回归（2026-11-29 反馈：横屏时间/电量消失）。
+ * 播放器「横屏矮屏 / 细长屏」阈值回归（2026-11-29 反馈：横屏时间/电量消失；
+ * 2026-12-05 OPPO Watch 2/3 反馈：横屏后时间消失）。
  *
  * <p>判定必须用<b>物理</b>短边（出厂 dpi 折算），不能用 {@code ToolsUtil.dp2px}：
  * 后者读的是当前 Resources 的 density，「界面缩放」会通过
@@ -48,5 +49,48 @@ public class PlayerCompactLandscapeTest {
     public void invalidInputsAreNotCompact() {
         assertFalse(PlayerActivity.isCompactLandscape(0, 640));
         assertFalse(PlayerActivity.isCompactLandscape(1440, 0));
+    }
+
+    /**
+     * 手表横屏：短边确实不足 300dp（进入紧凑模式），但长宽比接近正方形，
+     * 不属于词典笔那种细长屏——顶栏时间/电量必须保留（OPPO Watch 2/3 反馈）。
+     */
+    @Test
+    public void watchIsCompactButNotElongated() {
+        // OPPO Watch 2：402×476 @326dpi，短边 197dp，长宽比 1.18
+        assertTrue(PlayerActivity.isCompactLandscape(402, 326));
+        assertFalse(PlayerActivity.isElongatedCompactLandscape(402, 476, 326));
+        // 系统密度取 320 时短边 201dp，结论不变
+        assertTrue(PlayerActivity.isCompactLandscape(402, 320));
+        assertFalse(PlayerActivity.isElongatedCompactLandscape(402, 476, 320));
+
+        // OPPO Watch 3：378×496 @326dpi，短边 186dp，长宽比 1.31
+        assertTrue(PlayerActivity.isCompactLandscape(378, 326));
+        assertFalse(PlayerActivity.isElongatedCompactLandscape(378, 496, 326));
+
+        // 方屏手表 384×384 @320dpi：短边 192dp，长宽比 1.0
+        assertTrue(PlayerActivity.isCompactLandscape(384, 320));
+        assertFalse(PlayerActivity.isElongatedCompactLandscape(384, 384, 320));
+    }
+
+    /** 词典笔/点读笔（1280×720）仍是细长屏：电量/时钟维持原有收起行为 */
+    @Test
+    public void dictionaryPenRemainsElongated() {
+        assertTrue(PlayerActivity.isElongatedCompactLandscape(720, 1280, 400));
+    }
+
+    /** 非矮屏不进入紧凑模式，长宽比条件也不生效 */
+    @Test
+    public void normalPhoneIsNeitherCompactNorElongated() {
+        assertFalse(PlayerActivity.isCompactLandscape(1440, 640));
+        assertFalse(PlayerActivity.isElongatedCompactLandscape(1440, 3168, 640));
+    }
+
+    /** 坏数据按"不是细长屏"处理 */
+    @Test
+    public void invalidInputsAreNotElongated() {
+        assertFalse(PlayerActivity.isElongatedCompactLandscape(0, 0, 640));
+        assertFalse(PlayerActivity.isElongatedCompactLandscape(720, 0, 400));
+        assertFalse(PlayerActivity.isElongatedCompactLandscape(720, 1280, 0));
     }
 }
