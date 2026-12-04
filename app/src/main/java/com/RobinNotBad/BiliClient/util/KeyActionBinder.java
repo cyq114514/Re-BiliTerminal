@@ -197,8 +197,15 @@ public final class KeyActionBinder {
                 activity.onBackPressed();
                 return;
             case ACTION_EXIT:
-                //直接关闭软件：先清空返回栈，再让进程退出，避免"退了还留在上一级页面"
-                activity.finishAffinity();
+                //直接关闭软件：先同步清空恢复栈，再结束整个任务栈，最后杀进程。
+                //此前只 finishAffinity + killProcess，ResumePageUtil 的冷启动恢复链没清——
+                //下次冷启动 Splash 会把退出前的页面链重建出来，表现为"退出后又回到上次页面"。
+                //与菜单里的 doExit() 保持同一套干净退出流程。
+                com.RobinNotBad.BiliClient.util.ResumePageUtil.clear();
+                try {
+                    activity.finishAffinity();
+                } catch (Throwable ignored) {
+                }
                 activity.getWindow().getDecorView().postDelayed(() ->
                         android.os.Process.killProcess(android.os.Process.myPid()), 150);
                 return;
