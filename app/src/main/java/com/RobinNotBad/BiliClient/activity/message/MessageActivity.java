@@ -51,9 +51,6 @@ public class MessageActivity extends InstanceActivity {
     private boolean firstResume = true;
     private boolean loadingSessions;
     private boolean loadingUnread;
-    /** 旧版（1.3.9）消息页样式：只影响布局与未读文案，其余逻辑两版共用 */
-    private boolean legacyUi;
-
     /** 新版入口的右上角未读红点（旧版布局不用，保持 1.3.9 的「(n未读)」文案） */
     private TextView replyBadge, likeBadge, atBadge;
     /** 底部「新消息」悬浮胶囊；同一时刻只留一个 */
@@ -67,11 +64,7 @@ public class MessageActivity extends InstanceActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        //旧版消息页样式开关保留（用户反馈）：开启则回到 1.3.9 的四张全宽卡布局与「(n未读)」文案，
-        //关闭为现版的 2×2 入口网格 + 展示模式（14 大列表 / 22 小列表 / 41 小图标）。
-        //入口样式由本开关和展示模式共同决定：旧版布局不参与展示模式重排。
-        legacyUi = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, false);
-        asyncInflate(legacyUi ? R.layout.activity_message_legacy : R.layout.activity_message, (layoutView, resId) -> {
+        asyncInflate(R.layout.activity_message, (layoutView, resId) -> {
             SwipeRefreshLayout swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
             this.swipeRefreshLayout = swipeRefreshLayout;
             //此前禁用下拉刷新，会话/未读只能靠重进页面更新；打开后返回消息页也能手动刷
@@ -83,8 +76,8 @@ public class MessageActivity extends InstanceActivity {
             //必须在绑定点击之前做完：重排只是把同一批入口 View 换父容器，id 不变，
             //后面的 findViewById / 未读数更新走的还是同一套逻辑。
             applyMsgLayoutMode();
-            //新版不再把未读数拼进文字，改成入口右上角的红点 + 数字
-            if (!legacyUi) installUnreadBadges();
+            //未读数改成入口右上角的红点 + 数字
+            installUnreadBadges();
 
             View settingBtn = findViewById(R.id.setting_btn);
             settingBtn.setOnClickListener(view -> {
@@ -198,34 +191,21 @@ public class MessageActivity extends InstanceActivity {
         });
     }
 
-    /** 未读数后缀：只给旧版样式用（1.3.9 的「(n未读)」）；新版把数字放进右上角红点 */
-    private String unreadSuffix(int count) {
-        if (count <= 0) return "";
-        return legacyUi ? ("(" + count + "未读)") : ("(" + count + ")");
-    }
-
     /**
-     * 未读数统一落地：新版写右上角红点（文字不带数字），旧版保留 1.3.9 的「(n未读)」文案。
+     * 未读数统一落地：写右上角红点（文字不带数字）。
      * 三条消息的红点与底部悬浮胶囊、系统通知都从这一次回调里分发，避免各开一套数据路径。
      */
     private void applyUnreadCounts(int reply, int like, int at) {
         TextView replyText = findViewById(R.id.reply_text);
         TextView likeText = findViewById(R.id.like_text);
         TextView atText = findViewById(R.id.at_text);
-        if (legacyUi) {
-            //旧版布局的卡片是全宽的，仍按 1.3.9 写法把数字拼在文字里；此时不再叠红点，避免同一数字出现两次
-            if (replyText != null) replyText.setText("回复我的" + unreadSuffix(reply));
-            if (likeText != null) likeText.setText("收到的赞" + unreadSuffix(like));
-            if (atText != null) atText.setText("@我" + unreadSuffix(at));
-        } else {
-            //有红点时文字只写入口名：数字只在红点里出现一次（半屏宽格子也放得下）
-            if (replyText != null) replyText.setText("回复我的");
-            if (likeText != null) likeText.setText("收到的赞");
-            if (atText != null) atText.setText("@我");
-            setBadgeCount(replyBadge, reply);
-            setBadgeCount(likeBadge, like);
-            setBadgeCount(atBadge, at);
-        }
+        //有红点时文字只写入口名：数字只在红点里出现一次（半屏宽格子也放得下）
+        if (replyText != null) replyText.setText("回复我的");
+        if (likeText != null) likeText.setText("收到的赞");
+        if (atText != null) atText.setText("@我");
+        setBadgeCount(replyBadge, reply);
+        setBadgeCount(likeBadge, like);
+        setBadgeCount(atBadge, at);
         int total = reply + like + at;
         showUnreadBubble(total, reply, like, at);
         maybeNotifyNewMessages(total, reply, like);
@@ -243,11 +223,8 @@ public class MessageActivity extends InstanceActivity {
      *   <li>2 = 41 小图标：并成一行四格，图标在上、10sp 文字在下，高 56dp</li>
      * </ul>
      *
-     * <p>旧版布局（1.3.9）是用户显式选择的原样复刻，不参与这里的重排，
-     * 否则要把它四张全宽卡再拆成一行四格，等于把兼容样式也改了。
      */
     private void applyMsgLayoutMode() {
-        if (legacyUi) return;
         int mode = SharedPreferencesUtil.getInt(SharedPreferencesUtil.REFIX_MSG_LAYOUT_MODE, 0);
         if (mode != 1 && mode != 2) return;
         try {
