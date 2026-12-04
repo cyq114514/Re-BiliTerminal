@@ -32,6 +32,7 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
+import com.RobinNotBad.BiliClient.util.audio.AudioExportManager;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -159,13 +160,17 @@ public class LocalListActivity extends InstanceActivity {
             adapter.setOnLongClickListener(position -> {
                 if (position < 0 || position >= videoList.size()) return;
                 final LocalVideo target = videoList.get(position);
-                //原来靠"4 秒内再长按一次"确认，用户不知道要按第二下，表现为"点好几下没反应"
-                //（2026-11-21 反馈：缓存删除反应慢）。改成标准确认框：一次长按 + 一次点按，
-                //确认后先把行拿掉给即时反馈，文件在后台删。
+                //纯音频条目多给一个「导出为 MP3」：视频缓存没有 mp3 导出语义，仍直接问删除
+                if (!target.audioOnly) {
+                    confirmDeleteLocal(target);
+                    return;
+                }
                 new AdaptiveDialog.Builder(this)
-                        .setTitle("删除缓存")
-                        .setMessage("将删除「" + target.title + "」的本地文件，确定吗？")
-                        .setPositiveButton("删除", (dialog, which) -> deleteLocal(target))
+                        .setTitle(target.title)
+                        .setItems(new String[]{"导出为 MP3", "删除缓存"}, (dialog, which) -> {
+                            if (which == 0) confirmExportMp3(target);
+                            else confirmDeleteLocal(target);
+                        })
                         .setNegativeButton("取消", null)
                         .show();
             });
@@ -397,6 +402,57 @@ public class LocalListActivity extends InstanceActivity {
     }
 
     /** 删除一条缓存：先把行拿掉给即时反馈，文件在后台删；删失败再按磁盘真实内容刷回来 */
+    /** 删除缓存的二次确认（长按菜单里的「删除缓存」复用） */
+    private void confirmDeleteLocal(final LocalVideo target) {
+        //原来靠"4 秒内再长按一次"确认，用户不知道要按第二下，表现为"点好几下没反应"
+        //（2026-11-21 反馈：缓存删除反应慢）。改成标准确认框：一次长按 + 一次点按，
+        //确认后先把行拿掉给即时反馈，文件在后台删。
+        new AdaptiveDialog.Builder(this)
+                .setTitle("删除缓存")
+                .setMessage("将删除「" + target.title + "」的本地文件，确定吗？")
+                .setPositiveButton("删除", (dialog, which) -> deleteLocal(target))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /**
+     * 导出为 mp3（仅纯音频缓存）：重编码 + 写 ID3（标题/封面/歌词），
+     * 输出到公共下载目录 {@code Download/Re-BiliTerminal/Music/}。
+     */
+    private void confirmExportMp3(final LocalVideo target) {
+        if (!AudioExportManager.isAvailable()) {
+            MsgUtil.showMsg("当前设备不支持 mp3 导出（缺少编码库）");
+            return;
+        }
+        if (target.videoFileList == null || target.videoFileList.isEmpty()) {
+            MsgUtil.showMsg("找不到该条目的音频文件");
+            return;
+        }
+        final java.io.File dir = new java.io.File(target.videoFileList.get(0)).getParentFile();
+        if (dir == null) {
+            MsgUtil.showMsg("缓存目录不可用");
+            return;
+        }
+        new AdaptiveDialog.Builder(this)
+                .setTitle("导出为 MP3")
+                .setMessage("将把「" + target.title + "」转成 mp3，并写入封面与歌词标签。\n\n"
+                        + "输出到 Download/Re-BiliTerminal/Music/；转码需要几秒到几十秒，"
+                        + "完成前请勿退出应用。")
+                .setPositiveButton("导出", (dialog, which) -> doExportMp3(target, dir))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void doExportMp3(final LocalVideo target, final java.io.File dir) {
+        MsgUtil.showMsg("正在导出 mp3…");
+        CenterThreadPool.run(() -> {
+            AudioExportManager.Result result = AudioExportManager.export(dir, target.title, "", null);
+            MsgUtil.showMsg(result.ok
+                    ? "导出完成\n" + result.output.getAbsolutePath()
+                    : result.message);
+        });
+    }
+
     private void deleteLocal(final LocalVideo target) {
         final int index = videoList.indexOf(target);
         if (index < 0) return;
