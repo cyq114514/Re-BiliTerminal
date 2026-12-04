@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 合集批量下载入口：与 cell_video_list 同款半透明卡片
+     —— card_bg_new(#4D262626) 半透明底 + card_border_new 描边 + card_round_new 圆角、零投影。
+     放在 cell_collection_info 的 ConstraintLayout 底部，父布局已有 activity_padding_horizontal，
+     本布局不再加水平外边距。 -->
+<com.google.android.material.card.MaterialCardView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/collectionDownloadCard"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    app:cardBackgroundColor="@color/card_bg_new"
+    app:cardCornerRadius="@dimen/card_round_new"
+    app:cardElevation="0dp"
+    app:strokeColor="@color/card_border_new"
+    app:strokeWidth="@dimen/card_stroke_new">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="5dp">
+
+        <ImageView
+            android:id="@+id/collectionDownloadIcon"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="合集批量下载"
+            android:src="@drawable/icon_audio_only_on" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/collectionDownloadTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="合集批量下载（音频）"
+                android:textColor="@color/textwhite"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/collectionDownloadSub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="全部加入下载队列，可后台继续"
+                android:textColor="@color/text_gray"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/collectionDownloadArrow"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:contentDescription="加入下载"
+            android:src="@drawable/arrow_forward"
+            app:tint="@color/text_dim" />
+    </LinearLayout>
+
+</com.google.android.material.card.MaterialCardView>

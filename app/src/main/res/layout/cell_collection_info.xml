@@ -87,4 +87,15 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/playTimes" />
 
+    <!-- 合集批量下载入口（只在本布局里出现，不会影响其它使用该卡片的页面） -->
+    <include
+        android:id="@+id/collectionDownloadEntry"
+        layout="@layout/view_collection_download_card"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/divider" />
+
 </androidx.constraintlayout.widget.ConstraintLayout>
