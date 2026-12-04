@@ -56,8 +56,10 @@ public class MessageActivity extends InstanceActivity {
     /** 底部「新消息」悬浮胶囊；同一时刻只留一个 */
     private View unreadBubble;
     private Handler bubbleHandler;
-    /** 上一次拉到的未读总数：只有「比上次多」才发系统通知，避免每次刷新都提醒 */
+    /** 上一次拉到的未读总数：只有「比上次多」才发系统通知/弹胶囊，避免每次刷新都提醒 */
     private int lastUnreadTotal;
+    /** 是否已收到首次未读回包：首包只建基线不提示，避免每次进消息页都误报（审查 P1） */
+    private boolean unreadBaselineReady;
 
     @SuppressLint({"SetTextI18n", "InflateParams"})
     @Override
@@ -207,8 +209,19 @@ public class MessageActivity extends InstanceActivity {
         setBadgeCount(likeBadge, like);
         setBadgeCount(atBadge, at);
         int total = reply + like + at;
+        //首次回包只建立基线：lastUnreadTotal 是实例字段，新建页面从 0 起，若首包就比较，
+        //只要存在未读就会被当成「增长」，导致每次进消息页都弹通知+胶囊，且与 App 启动检查
+        //(message_last_notified)重复、共用 NOTIFY_ID_MESSAGE 互相覆盖（审查 P1）。
+        if (!unreadBaselineReady) {
+            unreadBaselineReady = true;
+            lastUnreadTotal = total;
+            return;
+        }
+        boolean grew = total > lastUnreadTotal;
+        lastUnreadTotal = total;
+        if (!grew || total <= 0) return;
         showUnreadBubble(total, reply, like, at);
-        maybeNotifyNewMessages(total, reply, like);
+        maybeNotifyNewMessages(reply, like);
     }
 
     // ---------------------------------------------------------------- 消息入口展示模式
@@ -482,14 +495,10 @@ public class MessageActivity extends InstanceActivity {
     // ---------------------------------------------------------------- 系统通知
 
     /**
-     * 未读比上次多时发一条系统通知（#20）。
-     * 只在「增加」时发：下拉刷新/返回消息页都会重拉未读，不比较的话通知会反复弹。
-     * 是否真的发由 {@link NotifyHelper} 再按开关与通知权限把关。
+     * 发一条系统通知（#20）。是否「增长」已由 {@link #applyUnreadCounts} 统一判定，
+     * 首包只建基线不提示（审查 P1）。是否真的发由 {@link NotifyHelper} 再按开关与通知权限把关。
      */
-    private void maybeNotifyNewMessages(int total, int reply, int like) {
-        boolean grew = total > lastUnreadTotal;
-        lastUnreadTotal = total;
-        if (!grew || total <= 0) return;
+    private void maybeNotifyNewMessages(int reply, int like) {
         NotifyHelper.notifyMessage(this, "B 站有新消息",
                 "回复 " + reply + " 条 / 赞 " + like + " 条");
     }
