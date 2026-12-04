@@ -481,23 +481,6 @@ public final class AdaptiveDialog {
         public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             View view = LayoutInflater.from(parent.getContext())
                     .inflate(R.layout.item_dialog_choice, parent, false);
-            //圆屏对话框的列表视口只有 ~91px（窗口高度被内接圆几何反解卡死）：44dp 行高
-            //正好吃掉一整行，用户看不出「下面还有选项」——三态「屏幕形态」选择即如此。
-            //这里把圆屏列表行压到 36dp、radio 收窄到 28dp、正文 12sp，让第二行露出一截，
-            //作为可滚动的视觉提示（UI 巡检 2026-11-28 P2；非圆屏布局不变）。
-            if (ScreenProfile.isRoundUi(view.getContext())) {
-                Context ctx = view.getContext();
-                float density = ctx.getResources().getDisplayMetrics().density;
-                if (view instanceof LinearLayout) {
-                    ((LinearLayout) view).setMinimumHeight(Math.round(36f * density));
-                }
-                MaterialRadioButton radio = view.findViewById(R.id.choice_radio);
-                radio.getLayoutParams().width = Math.round(28f * density);
-                TextView text = view.findViewById(R.id.choice_text);
-                text.setTextSize(12f);
-                int pad = Math.round(4f * density);
-                text.setPadding(text.getPaddingLeft(), pad, text.getPaddingRight(), pad);
-            }
             return new Holder(view);
         }
 

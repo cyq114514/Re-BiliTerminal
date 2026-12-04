@@ -1,7 +1,9 @@
 # 官网 Netlify 部署教程
 
-> 适用：`site/` 目录下的纯静态站点（4 个页面 + 静态资源，无构建步骤）。
-> 免费额度：100GB 流量/月、300 分钟构建/月，对静态站完全够用。
+> 适用：`site/` 目录下的纯静态站点（5 个页面 + 静态资源，无构建步骤）。
+> 免费额度：100GB 流量/月、300 分钟构建/月，对静态站够用；**Netlify 积分紧张，所以
+> 2026-12-05 起主站改为「每 4 个 release 部署一次」（见第 6 节），并新增 GitHub Pages
+> 备用站（见第 9 节）**。
 
 ---
 
@@ -125,18 +127,40 @@ site/
 
 ---
 
-## 6. 日常更新流程（官网只在发版时更新）
+## 6. 日常更新流程（官网只在发版时更新，且每 4 个 release 一次）
 
-官网的发布时机是：**普通 commit / PR 不部署，只有推 `v*` tag 发版才部署**。
+官网的发布时机是：**普通 commit / PR 不部署，只有推 `v*` tag 发版才可能部署；
+而且距上次部署累积满 4 个 release 才会真的部署**（省 Netlify 额度）。
 
 | 场景 | 会不会更新官网 |
 |---|---|
 | push commit 到 `main` / 合并 PR | 否（Netlify 跳过构建） |
-| push tag `v*` 且 CI 发布成功 | 是（CI 的 `deploy-site` job 用 Netlify CLI 部署） |
+| push tag `v*` 且 CI 发布成功，但距上次部署不足 4 个 release | 否（`deploy-site` 闸门跳过，Step Summary 写原因） |
+| push tag `v*` 且距上次部署已累积 4 个 release | 是（CI 的 `deploy-site` job 用 Netlify CLI 部署） |
+| Actions 手动勾选 `deploy_netlify` | 是（强制部署，忽略节奏） |
 | 本地手动 `netlify deploy --prod` | 是（应急用，见本节末尾） |
 
 发版时 CI 的顺序是：`release` job 构建签名 APK → 创建/更新 GitHub Release 与 `update.json`
-→ `deploy-site` job 部署 `site/` + `netlify/functions/`。
+→ `deploy-site` job（按节奏）部署 `site-dist/` + `netlify/functions/`
+→ `pages-deploy` job 部署 GitHub Pages 备用站（每次发版都部署）。
+
+### 部署记录器与强制部署
+
+- 每次部署都会在产物里写一份 `deploy-manifest.json`（`releaseTag` / `pending` / `target` / `deployedAt`），
+  线上可以直接打开 <https://re-biliterminal.netlify.app/deploy-manifest.json> 看上次部署对应哪个版本。
+- 下次发版时闸门读它，算「比它更新的 release 数（含当前）」，`>= 4` 才部署。
+  判断逻辑在 `scripts/site/should-deploy.sh`（纯文本输入，可本地跑）。
+- 读不到 manifest、或记录里的 tag 已被撤销 → **照常部署**（保守，宁可多花一次额度）。
+- 同一个 tag 补发不会重复部署；要同步文案就用手动入口。
+
+### 应急：立刻同步官网文案（不等第 4 个 release）
+
+仓库 → **Actions** → **CI** → **Run workflow** → 勾选 **`deploy_netlify`** → 运行。
+它会取 `releases/latest` 的 tag 直接部署一次，产物同样带新的 `deploy-manifest.json`。
+
+> 另一种旁路（不经 CI）：`netlify deploy --prod --dir=site --functions=netlify/functions`。
+> 注意这条路**不会**更新 `deploy-manifest.json`，闸门下次会认为「上次部署记录仍是旧的」，
+> 可能导致下一次发版提前部署一次（只多花额度，不会漏部署）。
 
 > **版本信息只有一个地址：`/api/update.json`**（Functions 反代）。它在服务端实时回源
 > GitHub 的 `releases/latest`，所以**即使官网文案很久没重新部署、或积分耗尽后再也部署不了，
@@ -171,19 +195,10 @@ site/
    - `NETLIFY_AUTH_TOKEN` = 第 2 步的令牌
    - `NETLIFY_SITE_ID` = 第 3 步的 Site ID
 
-配置完推一个 `v*` tag 验证：Actions 里 `官网部署（tag）` job 变绿，Netlify 的
-**Deploys** 列表出现一条 `release vX.Y.Z` 的生产部署。
-
-### 应急：只改官网文案、不想发版
-
-`site/` 的改动（含 `changelog.html`）默认等下一次 tag 才上线。遇到错别字之类要马上改：
-
-```bash
-netlify deploy --prod --dir=site --functions=netlify/functions
-```
-
-> 需要先 `netlify login` 并在仓库根目录 `netlify link` 过站点。这条命令绕过 CI，
-> 线上会立刻更新，但不会产生新的 APK / Release。
+配置完推一个 `v*` tag 验证：Actions 里 `官网部署（Netlify / 每 4 个 release）` job
+（跳过时仍是绿色，但 Summary 会写「本次跳过」），Netlify 的 **Deploys** 列表出现一条
+`release vX.Y.Z` 的生产部署；接着 `curl https://re-biliterminal.netlify.app/deploy-manifest.json`
+应返回本次 tag。
 
 ---
 
@@ -191,14 +206,17 @@ netlify deploy --prod --dir=site --functions=netlify/functions
 
 | 现象 | 原因 | 解决 |
 |---|---|---|
-| push 了 commit，官网没变化 | 预期行为：官网只在 tag 发版时部署 | 等下次发版；急着改文案用第 6 节的本地 CLI 部署 |
-| Actions 的 `官网部署（tag）` 报缺少 NETLIFY_AUTH_TOKEN | 还没配 GitHub Secrets | 按第 6 节「一次性配置」补齐两条 secret |
+| push 了 commit，官网没变化 | 预期行为：官网只在 tag 发版时部署 | 等下次发版；急着改文案用第 6 节的手动入口 |
+| tag 发版了，官网也没变化 | 预期行为：距上次部署不足 4 个 release | 看该 run 的 Step Summary（会写原因）；要立刻更新就勾 `deploy_netlify` |
+| Actions 的 `官网部署（Netlify / 每 4 个 release）` 报缺少 NETLIFY_AUTH_TOKEN | 还没配 GitHub Secrets | 按第 6 节「一次性配置」补齐两条 secret |
 | `/api/update.json` 返回 404 | `_redirects` 没进发布目录，或发布目录填错 | 确认 Publish directory = `site`；确认 `site/_redirects` 存在且无扩展名 |
+| `/deploy-manifest.json` 返回 404 | 站点还是「每 4 个 release」改造前的旧部署 | 下一次部署会自动写入；急的话勾 `deploy_netlify` 部署一次 |
 | 页面没有样式（纯文字） | 上传的是外层目录，`assets/` 路径对不上 | 重新拖 `site` 文件夹本身 |
 | 打开是 404 页 | Publish directory 填成了 `site/index.html` | 改成 `site` |
 | 版本号一直是旧值 | 浏览器缓存，或代理未生效 | 强制刷新；检查第 3 条 |
-| 国内打开很慢/打不开 | Netlify 节点在境外 | 属正常现象，可另开 GitHub Pages 作为备用线路 |
+| 国内打开很慢/打不开 | Netlify 节点在境外 | 属正常现象，可改用 GitHub Pages 备用站（见第 9 节） |
 | 部署失败提示 build command | 构建命令没留空 | 清空 Build command 后重新部署 |
+| 部署报 `403 Account credit usage exceeded - new deploys are blocked until credits are added` | Netlify 账户额度耗尽（2026-12-05 实测），与流水线无关 | 充值恢复；期间官网靠 GitHub Pages 备用站（第 9 节），主站可能整站 503 |
 
 ---
 
@@ -206,3 +224,40 @@ netlify deploy --prod --dir=site --functions=netlify/functions
 
 站点页 → **Deploys** → 找到上一次成功的部署 → **Publish deploy**。
 秒级生效，不需要重新构建。
+
+> 回滚只影响静态文案；`deploy-manifest.json` 也会跟着回滚，闸门会按回滚后的 tag 重新计算节奏
+> （可能让下一次发版提前部署一次，只多花额度，不会漏部署）。
+
+---
+
+## 9. GitHub Pages 备用站
+
+Netlify 额度不够、或境外线路打不开时的备用官网：<https://cyq114514.github.io/Re-BiliTerminal/>。
+
+| 项 | 说明 |
+|---|---|
+| 部署频率 | **每次 tag 发版都部署**（Pages 不消耗 Netlify 额度，所以不做闸门） |
+| 触发条件 | `pages-deploy` job：`release` 成功 + tag `v*` |
+| 产物 | `site/` + `api/update.json`（当前 Release 的静态快照）+ `.nojekyll` + `robots.txt`(Disallow) |
+| 版本数据 | Pages 没有 Functions，页面读到的就是部署时的快照；主站仍是实时回源 |
+| 搜索收录 | 产物里 `robots.txt` 覆盖为 `Disallow: /`，避免和主站重复收录 |
+
+### 一次性配置（只需做一次）
+
+仓库 → **Settings** → **Pages** → **Build and deployment** → **Source** 选
+**GitHub Actions**（不要选 Deploy from a branch）。
+
+> 没配置时 `pages-deploy` job 会在 `configure-pages` 步骤报
+> `Get Pages site failed`，整条 run 变红——但它**不影响** APK / Release 发布。
+> 这是刻意不做 `continue-on-error` 的：配置缺失要能看见。
+
+### 手动部署（不等发版）
+
+仓库 → **Actions** → **CI** → **Run workflow** → 勾选 **`deploy_pages`** → 运行。
+它取 `releases/latest` 的 tag，用该 Release 的 `update.json` 作快照部署一次。
+
+### 与主站的关系
+
+- App 端的更新检查与崩溃上报仍然打 Netlify 域名（`UpdateManager.OFFICIAL_UPDATE_JSON_URL`、
+  `CrashUploader.PROXY_ENDPOINT`），备用站只解决「网页打不开」这一层。
+- 改 `site/` 内容时两边同时生效（同一份源目录），不需要分别维护。

@@ -11,6 +11,7 @@ import androidx.appcompat.content.res.AppCompatResources;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.widget.BiliCardView;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -54,8 +55,10 @@ public final class UiAlpha {
     };
 
     private static Drawable.ConstantState[] pillStates;
-    /** 一旦有人用过非 0 透明度，之后每次 apply 都要走树：否则别的页面还停留在旧透明度 */
+    /** 一旦有人用过非默认外观，之后每次 apply 都要走树：否则别的页面还停留在旧设置 */
     private static boolean everApplied;
+    /** 默认卡片圆角，与 {@code @dimen/card_round_new}(10dp) 一致 */
+    private static final int DEFAULT_RADIUS_DP = 10;
 
     private UiAlpha() {
     }
@@ -76,15 +79,15 @@ public final class UiAlpha {
     public static void apply(View root) {
         if (root == null) return;
         int percent = percent();
-        if (percent == 0 && !everApplied) return;
-        if (percent > 0) everApplied = true;
+        if (isVisualDefault() && !everApplied) return;
+        if (!isVisualDefault()) everApplied = true;
         applyTree(root, percent);
     }
 
     /** 给树里所有 RecyclerView 装“子项 attach 即应用”的监听（幂等）。 */
     public static void installOnLists(View root) {
-        int percent = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0);
-        if (percent == 0 && !everApplied) return;
+        int percent = percent();
+        if (isVisualDefault() && !everApplied) return;
         if (root instanceof RecyclerView) {
             final RecyclerView list = (RecyclerView) root;
             if (list.getTag(R.id.ui_alpha_list_installed) == null) {
@@ -120,29 +123,65 @@ public final class UiAlpha {
     }
 
     private static void applyTo(View view, int percent) {
+        boolean isCard = view instanceof MaterialCardView;
+        boolean isButton = view instanceof MaterialButton;
+        if (!isCard && !isButton && !isPillBackground(view)) return;
+
         Integer applied = (Integer) view.getTag(R.id.ui_alpha_applied);
-        if (percent == 0) {
+        int radiusDp = cardRadiusDp();
+        int strokePercent = strokePercent();
+        int cardColor = cardColor();
+        boolean glass = glassEnabled();
+
+        if (percent == 0 && strokePercent == 100 && radiusDp == DEFAULT_RADIUS_DP
+                && cardColor == 0 && !glass) {
             if (applied != null) restore(view);
             return;
         }
-        if (applied != null && applied == percent) return;
 
-        if (view instanceof MaterialCardView) {
+        //key 打包四项设置 + 玻璃开关：任一项变化都要重算（基数在 tag 里，重复应用不会累积衰减）
+        int key = (percent << 24) | (strokePercent << 16) | (radiusDp << 8)
+                | (cardColor == 0 ? 0 : 1) | (glass ? 0x40000000 : 0);
+        if (applied != null && applied == key) return;
+
+        if (isCard) {
             MaterialCardView card = (MaterialCardView) view;
             ColorStateList base = (ColorStateList) view.getTag(R.id.ui_alpha_base_color);
             if (base == null) {
                 base = card.getCardBackgroundColor();
                 view.setTag(R.id.ui_alpha_base_color, base);
             }
-            card.setCardBackgroundColor(fade(base.getDefaultColor(), percent));
+            int baseColor = base.getDefaultColor();
+            int target = baseColor;
+            if (cardColor != 0) {
+                //用户选了半透明色就尊重它的 alpha，否则沿用卡片原底色的 alpha（#4D262626 的 30%）
+                int userAlpha = Color.alpha(cardColor);
+                target = (userAlpha == 0xFF ? (baseColor & 0xFF000000) : (userAlpha << 24))
+                        | (cardColor & 0x00FFFFFF);
+            }
+            if (glass) target = blendGlassFill(target);
+            card.setCardBackgroundColor(fade(target, percent));
 
             Integer stroke = (Integer) view.getTag(R.id.ui_alpha_base_stroke);
             if (stroke == null) {
                 stroke = card.getStrokeColor();
                 view.setTag(R.id.ui_alpha_base_stroke, stroke);
             }
-            card.setStrokeColor(fade(stroke, percent));
-        } else if (view instanceof MaterialButton) {
+            int strokeColor = scaleAlpha(stroke, strokePercent);
+            if (glass) strokeColor = blendGlassStroke(strokeColor);
+            card.setStrokeColor(fade(strokeColor, percent));
+
+            //圆角只作用于 MaterialCardView；BiliCardView 的高亮动画自己改 radius，跳过以免互相覆盖
+            if (!(view instanceof BiliCardView)) {
+                //getRadius() 返回 float（px），tag 也用 Float，恢复时才能原样还回去
+                Float baseRadius = (Float) view.getTag(R.id.ui_alpha_base_radius);
+                if (baseRadius == null) {
+                    baseRadius = card.getRadius();
+                    view.setTag(R.id.ui_alpha_base_radius, baseRadius);
+                }
+                card.setRadius(dp(view, radiusDp));
+            }
+        } else if (isButton) {
             MaterialButton button = (MaterialButton) view;
             ColorStateList base = (ColorStateList) view.getTag(R.id.ui_alpha_base_tint);
             if (base == null) {
@@ -154,11 +193,90 @@ public final class UiAlpha {
             } else {
                 fadeBackground(view, percent);
             }
-        } else if (isPillBackground(view)) {
+        } else {
             fadeBackground(view, percent);
         }
 
-        view.setTag(R.id.ui_alpha_applied, percent);
+        view.setTag(R.id.ui_alpha_applied, key);
+    }
+
+    /**
+     * 卡片圆角（dp，0-24，默认 10 = {@code @dimen/card_round_new}）。
+     *
+     * <p>只作用于 MaterialCardView：XML drawable 的 {@code <corners>} 在绘制期就定死了，
+     * 运行时覆盖不到，所以按钮底、输入框框、弹窗背景等资源型圆角不跟随本设置。
+     */
+    private static int cardRadiusDp() {
+        int dp = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_CARD_RADIUS, DEFAULT_RADIUS_DP);
+        if (dp < 0) dp = 0;
+        if (dp > 24) dp = 24;
+        return dp;
+    }
+
+    /** 描边明显度：100 = 当前效果，越小越淡 */
+    private static int strokePercent() {
+        int percent = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_CARD_STROKE, 100);
+        if (percent < 0) percent = 0;
+        if (percent > 100) percent = 100;
+        return percent;
+    }
+
+    /** 卡片底色（ARGB），0 = 跟随默认 */
+    private static int cardColor() {
+        try {
+            return SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_CARD_COLOR, 0);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** 液态玻璃开关：降级实现（更透的底 + 高光描边），默认关闭 */
+    private static boolean glassEnabled() {
+        try {
+            return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 液态玻璃的卡片底：向白提亮 8%，alpha 压到 80%，透出背景的同时带一点高光感。
+     *
+     * <p>这是降级实现——minSdk 19 没有 RenderEffect，项目也不引 RenderScript，
+     * 所以没有实时模糊，只有颜色层面的玻璃感。
+     */
+    private static int blendGlassFill(int color) {
+        int alpha = Math.round(Color.alpha(color) * 0.80f);
+        return Color.argb(alpha, lift(Color.red(color), 8), lift(Color.green(color), 8),
+                lift(Color.blue(color), 8));
+    }
+
+    /** 液态玻璃的高光描边：向白提亮 45%，alpha 至少 24% */
+    private static int blendGlassStroke(int color) {
+        int alpha = Math.max(Color.alpha(color), 0x3D);
+        return Color.argb(alpha, lift(Color.red(color), 45), lift(Color.green(color), 45),
+                lift(Color.blue(color), 45));
+    }
+
+    /** 单通道向白色插值 */
+    private static int lift(int channel, int ratioPercent) {
+        return Math.round(channel + (255 - channel) * ratioPercent / 100f);
+    }
+
+    /** 四项设置 + 玻璃开关是否全为默认：全默认且从未开过时整棵树都不遍历（沿用旧快路径） */
+    private static boolean isVisualDefault() {
+        return percent() == 0 && strokePercent() == 100
+                && cardRadiusDp() == DEFAULT_RADIUS_DP && cardColor() == 0 && !glassEnabled();
+    }
+
+    private static int scaleAlpha(int color, int percent) {
+        if (percent >= 100) return color;
+        int alpha = Math.round(Color.alpha(color) * Math.max(0, percent) / 100f);
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    private static int dp(View view, int dp) {
+        return Math.round(dp * view.getResources().getDisplayMetrics().density);
     }
 
     private static void restore(View view) {
@@ -168,6 +286,8 @@ public final class UiAlpha {
             if (base instanceof ColorStateList) card.setCardBackgroundColor((ColorStateList) base);
             Object stroke = view.getTag(R.id.ui_alpha_base_stroke);
             if (stroke instanceof Integer) card.setStrokeColor((Integer) stroke);
+            Object radius = view.getTag(R.id.ui_alpha_base_radius);
+            if (radius instanceof Float) card.setRadius((Float) radius);
         } else if (view instanceof MaterialButton) {
             Object tint = view.getTag(R.id.ui_alpha_base_tint);
             if (tint instanceof ColorStateList) {

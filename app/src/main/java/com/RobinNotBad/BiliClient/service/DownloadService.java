@@ -1513,6 +1513,74 @@ public class DownloadService extends Service {
         });
     }
 
+    /**
+     * 多分P视频批量入队（选集页「下载全部分P」用）。
+     *
+     * <p>与 {@link #startDownloadBatch} 同一个理由：同步插完再启动 worker，否则 worker 会
+     * 在插完前因队列空退出，剩下的分P要用户手动再点一次。
+     *
+     * <p>跳过两类已存在的分P：库里已有（队列中 / 失败待重试）与本地已下载完成
+     * （目录存在且没有 {@code .DOWNLOADING} 标记）。
+     *
+     * @param downloadType video / video_dash / audio_only
+     */
+    public static void startDownloadBatchMultiP(String parent, List<String> children, List<Long> cids,
+                                                long aid, String cover, int qn, String downloadType) {
+        if (children == null || cids == null || children.isEmpty()) return;
+        CenterThreadPool.run(() -> {
+            Cursor cursor = null;
+            try {
+                SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
+                int added = 0;
+                int skipped = 0;
+                for (int i = 0; i < children.size() && i < cids.size(); i++) {
+                    long cid = cids.get(i);
+                    if (cid <= 0) {
+                        skipped++;
+                        continue;
+                    }
+                    String child = children.get(i);
+                    cursor = database.rawQuery("select aid from download where aid=? and cid=?",
+                            new String[]{String.valueOf(aid), String.valueOf(cid)});
+                    boolean exists = cursor != null && cursor.getCount() > 0;
+                    if (cursor != null) {
+                        cursor.close();
+                        cursor = null;
+                    }
+                    if (exists) {
+                        skipped++;
+                        continue;
+                    }
+                    File path = FileUtil.getVideoDownloadPath(parent, child);
+                    if (path.exists() && !new File(path, ".DOWNLOADING").exists()) {
+                        skipped++;
+                        continue;
+                    }
+                    database.execSQL(
+                            "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
+                            new Object[]{"video_multi", "none", aid, cid, qn, parent, child,
+                                    GlideUtil.url(cover), downloadType, ""});
+                    path.mkdirs();
+                    File sign = new File(path, ".DOWNLOADING");
+                    if (!sign.exists()) sign.createNewFile();
+                    added++;
+                }
+                if (added > 0) {
+                    Logu.d("分P批量加入 " + added + " 条，跳过 " + skipped + " 条");
+                    MsgUtil.showMsg("已加入 " + added + " 个分P"
+                            + (skipped > 0 ? "，跳过 " + skipped + " 个已存在" : ""));
+                    startQuiet(-1);
+                } else {
+                    MsgUtil.showMsg(skipped > 0 ? "全部分P都已下载或已在队列中" : "没有可下载的分P");
+                }
+            } catch (Exception e) {
+                Logu.e("分P批量加入失败: " + e);
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+        });
+    }
+
     /** 静默启动：worker 已在跑时不弹「下载队列已在进行中」 */
     private static void startQuiet(long first) {
         if (started) return;

@@ -145,6 +145,12 @@ public class AboutActivity extends BaseActivity {
                     com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
                             "https://re-biliterminal.netlify.app"));
 
+            //备用官网：GitHub Pages 部署的同一份站点（主站额度耗尽/线路打不开时用）。
+            //国内可达性不稳定，卡片下方已有提示文案（about_website_backup_tip）。
+            findViewById(R.id.website_backup_card).setOnClickListener(v ->
+                    com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
+                            "https://cyq114514.github.io/Re-BiliTerminal/"));
+
             findViewById(R.id.author_words).setOnClickListener(view -> {
                 eggClick_authorWords++;
                 if (eggClick_authorWords == 7) {

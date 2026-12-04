@@ -141,7 +141,8 @@ public class BiliCardView extends MaterialCardView implements ThemeManager.OnThe
         final int toWidth = toHighlight ? highlightStrokeWidth : normalStrokeWidth;
 
         animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(ANIM_DURATION);
+        //跟随「界面动画速度 / 关闭动画」设置；为 0 时直接落终态
+        animator.setDuration(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration((int) ANIM_DURATION));
         animator.addUpdateListener(anim -> {
             float f = anim.getAnimatedFraction();
             setCardBackgroundColor(lerpColor(fromBg, toBg, f));

@@ -52,6 +52,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 音量键之间的百分比数字（用户反馈 2026-11-08：键和滑条挤一行会互相遮挡，拆成两行后补个读数） */
     private TextView volPercent;
     private TextView btnPlayMode;
+    private TextView btnSleepTimer;
     private ImageButton btnPlay;
     private AudioManager audioManager;
     /** 音量键：短按系统音量 ±1 档 + 提示，按住 600ms 弹无极调音（用户反馈 2026-11-07） */
@@ -266,6 +267,20 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             btnPlayMode.setText(AudioQueue.playModeName(AudioQueue.get().getPlayMode()));
         }
 
+        //定时关闭：计时在服务里跑（退出本页仍生效），本页只负责选择与显示剩余
+        btnSleepTimer = findViewById(R.id.btnSleepTimer);
+        if (btnSleepTimer != null) {
+            btnSleepTimer.setOnClickListener(v -> showSleepTimerDialog());
+        }
+
+        //长按标题：把当前这首（仅本地缓存条目）导出成带标签的 mp3
+        if (title != null) {
+            title.setOnLongClickListener(v -> {
+                exportCurrentMp3();
+                return true;
+            });
+        }
+
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -350,6 +365,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         tvDuration.setText(formatTime(duration));
         btnPlay.setImageResource(AudioPlayerService.isPlaying()
                 ? R.drawable.btn_player_pause : R.drawable.btn_player_play);
+        //定时关闭的剩余时间：refreshUi 每秒跑一次，倒计时靠这里刷新
+        //（漏了这一步会导致设了定时后按钮仍显示「定时关闭」，看起来像没生效）
+        updateSleepTimerText();
         if (audioManager != null && volumeBar != null && !volumeBar.isPressed())
             syncVolumeUi();
 
@@ -361,6 +379,114 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
         ensureLyrics(item);
         updateLyric(position);
+        updateSleepTimerText();
+    }
+
+    /**
+     * 导出当前曲为 mp3（仅本地缓存条目有 audio.m4a）。
+     *
+     * <p>在线播放的条目没有本地文件，直接提示而不去先下载——导出是「把缓存转成通用格式」，
+     * 不是第二个下载入口。
+     */
+    private void exportCurrentMp3() {
+        VideoCard item = AudioQueue.get().current();
+        if (item == null) return;
+        if (!com.RobinNotBad.BiliClient.util.audio.AudioExportManager.isAvailable()) {
+            MsgUtil.showMsg("当前设备不支持 mp3 导出（缺少编码库）");
+            return;
+        }
+        if (item.localPath == null || item.localPath.isEmpty()) {
+            MsgUtil.showMsg("只有已缓存的歌曲可以导出 mp3");
+            return;
+        }
+        java.io.File dir = new java.io.File(item.localPath).getParentFile();
+        if (dir == null) {
+            MsgUtil.showMsg("缓存目录不可用");
+            return;
+        }
+        final String upName = item.upName == null ? "" : item.upName;
+        MsgUtil.showMsg("正在导出 mp3…");
+        com.RobinNotBad.BiliClient.util.CenterThreadPool.run(() -> {
+            com.RobinNotBad.BiliClient.util.audio.AudioExportManager.Result result =
+                    com.RobinNotBad.BiliClient.util.audio.AudioExportManager.export(
+                            dir, item.title, upName, null);
+            MsgUtil.showMsg(result.ok
+                    ? "导出完成\n" + result.output.getAbsolutePath()
+                    : result.message);
+        });
+    }
+
+    /**
+     * 定时关闭的时长选择。
+     *
+     * <p>选择结果发给 {@link AudioPlayerService#setSleepTimer}，由服务的 Handler 计时——
+     * 用户退出听歌页回桌面继续听时，定时仍然生效（挂在页面上的话退出就没了）。
+     * 到点只暂停并保留队列，第二天还能接着听。
+     */
+    private void showSleepTimerDialog() {
+        final int[] minutes = {0, 15, 30, 45, 60, 90, 120};
+        final String[] items = {"关闭定时", "15 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟",
+                "120 分钟", "自定义…"};
+        int checked = 0;
+        long left = AudioPlayerService.getSleepRemainingMs();
+        if (left > 0) {
+            //按剩余时间反推档位（±7 分钟容差，避免用户刚设完看到"关闭定时"）
+            int current = (int) Math.round(left / 60000.0);
+            for (int i = 1; i < minutes.length; i++) {
+                if (Math.abs(current - minutes[i]) <= 7) {
+                    checked = i;
+                    break;
+                }
+            }
+        }
+        new AdaptiveDialog.Builder(this)
+                .setTitle("定时关闭")
+                .setSingleChoiceItems(items, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    //最后一项是「自定义…」：预设档位只有 minutes.length 个
+                    if (which >= minutes.length) {
+                        showCustomSleepTimerDialog();
+                        return;
+                    }
+                    AudioPlayerService.setSleepTimer(this, minutes[which]);
+                    handler.postDelayed(this::refreshUi, 200);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 自定义定时（分钟）：1-600，越界只提示不生效 */
+    private void showCustomSleepTimerDialog() {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("分钟（1-600）");
+        new AdaptiveDialog.Builder(this)
+                .setTitle("自定义定时关闭")
+                .setView(input)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    int minutes;
+                    try {
+                        minutes = Integer.parseInt(input.getText().toString().trim());
+                    } catch (Throwable t) {
+                        MsgUtil.showMsg("请输入分钟数");
+                        return;
+                    }
+                    if (minutes < 1 || minutes > 600) {
+                        MsgUtil.showMsg("请输入 1-600 之间的分钟数");
+                        return;
+                    }
+                    AudioPlayerService.setSleepTimer(this, minutes);
+                    handler.postDelayed(this::refreshUi, 200);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 定时按钮文案：未启用显示「定时关闭」，启用后显示剩余（如「定时 42:15」） */
+    private void updateSleepTimerText() {
+        if (btnSleepTimer == null) return;
+        long left = AudioPlayerService.getSleepRemainingMs();
+        btnSleepTimer.setText(left > 0 ? "定时 " + formatTime((int) left) : "定时关闭");
     }
 
     /**

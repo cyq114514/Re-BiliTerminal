@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.activity.video;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.RecyclerView;
@@ -58,18 +59,28 @@ public class MultiPageActivity extends BaseActivity {
             final boolean downloadMode = intent.getIntExtra("download", 0) == 1;
 
             //下载模式下给已下完的分P加前缀（1.4.5）。
-            //列表用的就是这个数组，后面点条目仍按 position 取原始 pagenames，不受前缀影响
+            //列表用的就是这个数组，后面点条目仍按真实下标取原始 pagenames，不受前缀影响
             ArrayList<String> pageNames = new ArrayList<>();
             for (int i = 0; i < videoInfo.pagenames.size(); i++) {
                 String name = videoInfo.pagenames.get(i);
                 pageNames.add(downloadMode && isPageCached(i) ? "【已缓存】" + name : name);
             }
-            pageAdapter = new PageChooseAdapter(this, pageNames);
-            PageChooseAdapter adapter = pageAdapter;
 
-            if (downloadMode) {    //下载模式
+            PageChooseAdapter adapter;
+            if (downloadMode) {
+                //列表第一项放「下载全部分P」入口卡（上游 2026-12-05 需求）；
+                //它占 adapter position 0，但不影响下方分P的「真实下标」口径。
+                View entry = buildDownloadAllEntry();
+                entry.setOnClickListener(view -> confirmDownloadAllPages());
+                pageAdapter = new PageChooseAdapter(this, pageNames, entry);
                 //一键全选：顶栏长按缓存全部；长按单个分P可进入多选，勾选后顶栏长按只缓存勾选项
                 textView.setText("长按分P多选，长按这里缓存（默认全部）");
+            } else {
+                pageAdapter = new PageChooseAdapter(this, pageNames);
+            }
+            adapter = pageAdapter;
+
+            if (downloadMode) {    //下载模式
                 adapter.setOnItemClickListener(position -> {
                     //多选模式下，点击条目切换勾选；无勾选时保持原来的单P下载
                     if (!adapter.getSelectedPositions().isEmpty()) {
@@ -137,6 +148,50 @@ public class MultiPageActivity extends BaseActivity {
 
     }
 
+    /** 「下载全部分P」入口卡：复用音频入口卡布局，图标换成下载 */
+    private View buildDownloadAllEntry() {
+        View card = getLayoutInflater().inflate(R.layout.view_audio_entry_card, null, false);
+        TextView titleView = card.findViewById(R.id.audioEntryTitle);
+        TextView subView = card.findViewById(R.id.audioEntrySub);
+        android.widget.ImageView icon = card.findViewById(R.id.audioEntryIcon);
+        if (titleView != null) titleView.setText("下载全部分P");
+        if (subView != null) subView.setText("选一次清晰度，全部加入下载队列");
+        if (icon != null) {
+            icon.setImageResource(R.drawable.icon_download);
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                icon.setImageTintList(android.content.res.ColorStateList.valueOf(
+                        com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary()));
+            }
+        }
+        return card;
+    }
+
+    /**
+     * 批量下载确认（上游 2026-12-05）：先说清「共 N 个分P」，再进清晰度选择页（batch=1）。
+     * 队列里已有的、本地已下载完成的分P会由 DownloadService.startDownloadBatchMultiP 自动跳过。
+     */
+    private void confirmDownloadAllPages() {
+        if (videoInfo == null || videoInfo.cids == null || videoInfo.cids.isEmpty()) {
+            MsgUtil.showMsg("没有可下载的分P");
+            return;
+        }
+        final int total = videoInfo.cids.size();
+        new AdaptiveDialog.Builder(this)
+                .setTitle("下载全部分P")
+                .setMessage("将把该视频的全部分P加入下载队列：共 " + total + " 个分P。\n\n"
+                        + "下一步选清晰度（队列里已有、或本地已下载完成的分P会自动跳过）。"
+                        + "视频体积取决于清晰度与分P时长，请留意剩余空间；"
+                        + "下载在后台进行，可在「我的 → 下载」查看进度并随时取消。")
+                .setPositiveButton("选择清晰度", (dialog, which) ->
+                        startActivity(new Intent(this, QualityChooserActivity.class)
+                                .putExtra("page", 0)
+                                .putExtra("aid", videoInfo.aid)
+                                .putExtra("bvid", videoInfo.bvid)
+                                .putExtra("batch", 1)))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     /**
      * 该分P是否已经下完：目录存在且没有 .DOWNLOADING 标记。
      */
@@ -150,7 +205,7 @@ public class MultiPageActivity extends BaseActivity {
         }
     }
 
-    /** 分P一键全部缓存（1.4.5）：只补没下过的，已缓存的不重复入队 */
+    /** 分P一键全部缓存（1.4.5 多选功能）：只补没下过的，已缓存的不重复入队 */
     private void confirmCacheAll() {
         if (videoInfo == null || videoInfo.pagenames == null) return;
         int pending = 0;

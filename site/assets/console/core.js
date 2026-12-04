@@ -30,8 +30,12 @@
     var LIST_COLUMNS = 'id,created_at,crash_type,exception_class,message,app_version,'
         + 'android_version,sdk_int,device_model,page,thread_name,install_id';
 
-    /** 统计/趋势扫描列：不含 stacktrace，控制单页体积 */
-    var SCAN_COLUMNS = 'id,created_at,crash_type,exception_class,message,app_version,install_id';
+    /**
+     * 统计/趋势扫描列：不含 stacktrace，控制单页体积。
+     * android_version / sdk_int 供「Android 版本分布」聚合；两列都很短，对响应体影响可忽略。
+     */
+    var SCAN_COLUMNS = 'id,created_at,crash_type,exception_class,message,app_version,'
+        + 'android_version,sdk_int,install_id';
 
     /** 筛选项扫描列：只要维度列，用于动态生成版本/机型/异常类等选项 */
     var FACET_COLUMNS = 'app_version,crash_type,exception_class,device_model,'
@@ -686,7 +690,8 @@
     function buildLaunchQuery(pageIndex, now) {
         var monthStart = startOfLocalDay(now).getTime() - (LAUNCH_WINDOW_DAYS - 1) * 86400e3;
         return buildPath('crash_reports', [
-            'select=install_id,created_at',
+            // app_version 供「活跃设备版本分布」用；launch 行本来就带它（CrashUploader.buildEvent）
+            'select=install_id,created_at,app_version',
             'and=(' + [
                 'crash_type.eq.' + quoteValue(LAUNCH_TYPE),
                 'created_at.gte.' + quoteValue(new Date(monthStart).toISOString())
@@ -717,6 +722,111 @@
             if (ms >= todayStart) today[r.install_id] = 1;
         });
         return {today: Object.keys(today).length, month: Object.keys(month).length};
+    }
+
+    /**
+     * 近 N 天日活跃设备序列（按本地自然日分桶，install_id 去重）。
+     *
+     * <p>分桶边界与 summarizeLaunches 一致（本机 0 点），所以「最后一天」就是「今日活跃」。
+     * 每天都补齐（没有打点的日子是 0），否则条形列表会出现断档、看不出是 0 还是没数据。
+     *
+     * <p>每台设备每天最多一条 launch（LaunchPing 用 USAGE_STATS_LAST_DAY 去重），
+     * 所以日活不会因为「一天启动多次」而虚高。
+     *
+     * @param {Array} rows launch 行（install_id / created_at）
+     * @param {Date} now 当前时间
+     * @param {number} [days] 天数，默认 7（含今天）
+     * @returns {{max:number, buckets:Array<{start:Date, label:string, count:number, delta:number|null}>}}
+     *   delta 是相对前一天的差值，第一天为 null
+     */
+    function dailyActiveSeries(rows, now, days) {
+        var size = days || 7;
+        var todayStart = startOfLocalDay(now).getTime();
+        var byDay = {};
+        var indexes = [];
+
+        for (var i = size - 1; i >= 0; i--) {
+            var start = todayStart - i * 86400e3;
+            byDay[start] = {};
+            indexes.push(start);
+        }
+
+        (rows || []).forEach(function (r) {
+            if (!r || !r.install_id) return;
+            var t = parseDate(r.created_at);
+            if (!t) return;
+            var bucket = startOfLocalDay(t).getTime();
+            if (byDay[bucket]) byDay[bucket][r.install_id] = 1;
+        });
+
+        var max = 0;
+        var buckets = indexes.map(function (start, idx) {
+            var count = Object.keys(byDay[start]).length;
+            if (count > max) max = count;
+            var prev = idx === 0 ? null : Object.keys(byDay[indexes[idx - 1]]).length;
+            return {
+                start: new Date(start),
+                label: pad2(new Date(start).getMonth() + 1) + '-' + pad2(new Date(start).getDate()),
+                count: count,
+                delta: prev == null ? null : count - prev
+            };
+        });
+
+        return {max: max, buckets: buckets};
+    }
+
+    /**
+     * 近 30 天活跃设备的版本分布（版本渗透率）。
+     *
+     * <p>每台设备**只归一个版本**：取它最新一条 launch 的 app_version。
+     * 否则升级过的设备会同时出现在新旧两版里，各版本设备数相加会大于活跃设备总数，
+     * 「渗透率」就失真了。rows 需按 created_at 倒序（buildLaunchQuery 已保证），
+     * 所以「首次出现」即「最新」。
+     *
+     * <p>占比分母是窗口内活跃设备总数，因此各版本占比之和 = 100%，
+     * 「其他」的设备数也可以相加（与 Android 分布不同：那边设备数不可相加）。
+     *
+     * @param {Array} rows launch 行（install_id / app_version，按时间倒序）
+     * @param {number} [limit] 展示条数，其余合并「其他（N 个版本）」，默认 8
+     * @returns {{total:number, versionCount:number, buckets:Array<{version,count,ratio,other?}>}}
+     */
+    function versionActiveStats(rows, limit) {
+        var size = limit || 8;
+        var versionOf = {};
+
+        (rows || []).forEach(function (r) {
+            if (!r || !r.install_id) return;
+            if (versionOf[r.install_id]) return;    // 倒序：先出现的就是最新那条
+            versionOf[r.install_id] = r.app_version || '未知版本';
+        });
+
+        var counts = {};
+        Object.keys(versionOf).forEach(function (id) {
+            var v = versionOf[id];
+            counts[v] = (counts[v] || 0) + 1;
+        });
+
+        var total = Object.keys(versionOf).length;
+        var buckets = Object.keys(counts).map(function (v) {
+            return {version: v, count: counts[v], ratio: total ? counts[v] / total : 0};
+        }).sort(function (a, b) {
+            if (b.count !== a.count) return b.count - a.count;
+            return compareVersion(b.version, a.version);
+        });
+
+        var top = buckets.slice(0, size);
+        var rest = buckets.slice(size);
+        if (rest.length) {
+            var restCount = rest.reduce(function (sum, x) { return sum + x.count; }, 0);
+            top.push({
+                version: '其他',
+                count: restCount,
+                ratio: total ? restCount / total : 0,
+                other: rest.length
+            });
+        }
+        // others 是「其他」里被合并的完整明细，供面板展开显示（buckets 结构保持不变）
+        return {total: total, versionCount: buckets.length, buckets: top, others: rest};
     }
 
     /** 最近一次崩溃（用于统计卡片，不受排序影响） */
@@ -982,6 +1092,75 @@
         return top;
     }
 
+    /**
+     * Android 版本分布：按 sdk_int 聚合崩溃数 / 设备数。
+     *
+     * <p>分组键用 sdk_int 而不是 android_version：后者是 Build.VERSION.RELEASE 字符串，
+     * 同一系统可能上报 "13" 或 "13.0"，直接当键会把一个系统拆成两行；sdk_int 是整数，
+     * 天然唯一。android_version 只取第一个非空值做显示文案。
+     *
+     * <p>sdk_int 为空的历史行归入「未知系统」：按崩溃数参与排序，数量相同时排最后
+     * （不隐藏，避免看起来像丢数据）。
+     *
+     * @param {Array} rows 统计扫描结果（SCAN_COLUMNS，含 sdk_int / android_version）
+     * @param {number} [limit] 展示条数，其余合并成「其他（N 个版本）」，默认 8
+     * @returns {{total:number, versionCount:number, buckets:Array}}
+     *   buckets 每项 {sdk, version, count, devices, ratio, other?}；
+     *   devices 在「其他」里为 null（不同版本的设备数不能相加，宁可显示 —）
+     */
+    function androidVersionStats(rows, limit) {
+        var size = limit || 8;
+        var map = {};
+        var total = 0;
+
+        (rows || []).forEach(function (r) {
+            if (!r) return;
+            var sdk = r.sdk_int == null || r.sdk_int === '' ? null : Number(r.sdk_int);
+            if (sdk != null && isNaN(sdk)) sdk = null;
+            var key = sdk == null ? 'unknown' : String(sdk);
+            var item = map[key];
+            if (!item) {
+                item = map[key] = {sdk: sdk, version: '', count: 0, devices: {}};
+            }
+            item.count++;
+            total++;
+            if (!item.version && r.android_version) item.version = String(r.android_version);
+            if (r.install_id) item.devices[r.install_id] = 1;
+        });
+
+        var buckets = Object.keys(map).map(function (key) {
+            var item = map[key];
+            return {
+                sdk: item.sdk,
+                version: item.version,
+                count: item.count,
+                devices: Object.keys(item.devices).length,
+                ratio: total ? item.count / total : 0
+            };
+        }).sort(function (a, b) {
+            if (b.count !== a.count) return b.count - a.count;
+            if (a.sdk == null) return 1;    // 未知系统排最后
+            if (b.sdk == null) return -1;
+            return b.sdk - a.sdk;           // 数量相同则新系统在前
+        });
+
+        var top = buckets.slice(0, size);
+        var rest = buckets.slice(size);
+        if (rest.length) {
+            var restCount = rest.reduce(function (sum, x) { return sum + x.count; }, 0);
+            top.push({
+                sdk: null,
+                version: '',
+                count: restCount,
+                devices: null,
+                ratio: total ? restCount / total : 0,
+                other: rest.length
+            });
+        }
+        // others 是「其他」里被合并的完整明细，供面板展开显示（buckets 结构保持不变）
+        return {total: total, versionCount: buckets.length, buckets: top, others: rest};
+    }
+
     /* ------------------------------------------------------------------ 文本处理 */
 
     function escapeRegExp(s) {
@@ -1188,6 +1367,9 @@
         bucketLabel: bucketLabel,
         pickGranularity: pickGranularity,
         topVersions: topVersions,
+        androidVersionStats: androidVersionStats,
+        dailyActiveSeries: dailyActiveSeries,
+        versionActiveStats: versionActiveStats,
         highlightHtml: highlightHtml,
         splitStack: splitStack,
         matchedFields: matchedFields,

@@ -481,6 +481,11 @@
             android:label="主题配色"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.CardColorActivity"
+            android:exported="false"
+            android:label="卡片颜色"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.user.VipActivity"
             android:exported="false"
             android:label="我的大会员"

@@ -16,7 +16,6 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.PorterDuff;
-import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.AnimationDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -26,6 +25,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.GestureDetector;
@@ -204,6 +204,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private Timer progressTimer, speedTimer, loadingTimer, onlineTimer, surfaceTimer;
     private Handler mainHandler;
+    /** 定时关闭到期时刻（elapsedRealtime，0 = 未启用）；视频播放归本页所有，到点直接 finish() */
+    private long sleepTimerDeadline = 0;
+    private final Runnable sleepTimerRunnable = () -> {
+        sleepTimerDeadline = 0;
+        MsgUtil.showMsg("定时关闭：退出播放");
+        //与用户手动返回同一路径（finish 里会暂停、回传进度、停 PlaybackService）
+        finish();
+    };
     private String video_url, danmaku_url;
     //MediaSession 的类型被隔离在 MediaSessionHelper 里（API21+ 才加载）：
     //PlayerActivity 自身不能再出现 android.media.session.* 签名，否则 EventBus 反射会在 4.4 上崩
@@ -212,10 +220,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean isPlaying, isPrepared, hasDanmaku,
             isOnlineVideo, isLiveMode, isSeeking, isDanmakuVisible;
     private boolean menu_opened = false;
-    //圆屏左下角 ☰ 的「快捷行」（倍速/±10s/画质）：initUI 圆屏分支程序化创建，
-    //与「更多」面板（right_second）同一条胶囊带、互斥展开，见 toggleQualityQuickRow
-    private HorizontalScrollView qualityQuickRow;
-    private boolean qualityRowOpened = false;
     private boolean isAudioOnlyMode = false;
     private boolean isLocalAudioFile = false; // 标记是否为本地音频文件
 
@@ -1515,6 +1519,82 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      *
      * <p>直播没有时间点，不显示入口；时长未知时也不让跳，避免跳到非法位置。
      */
+    /**
+     * 定时关闭（视频）：到点直接退出播放页。
+     *
+     * <p>视频播放的所有权在本页（持有 ijkPlayer），页面销毁即停播，所以定时也挂本页
+     * mainHandler；进程被回收时一并失效（未引入 AlarmManager/WorkManager）。
+     */
+    private void showSleepTimerDialog() {
+        final int[] minutes = {0, 15, 30, 45, 60, 90, 120};
+        final String[] items = {"关闭定时", "15 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟",
+                "120 分钟", "自定义…"};
+        int checked = 0;
+        long left = sleepTimerDeadline > 0
+                ? sleepTimerDeadline - SystemClock.elapsedRealtime() : 0;
+        if (left > 0) {
+            int current = (int) Math.round(left / 60000.0);
+            for (int i = 1; i < minutes.length; i++) {
+                if (Math.abs(current - minutes[i]) <= 7) {
+                    checked = i;
+                    break;
+                }
+            }
+        }
+        new AdaptiveDialog.Builder(this)
+                .setTitle("定时关闭")
+                .setSingleChoiceItems(items, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    //最后一项是「自定义…」：预设档位只有 minutes.length 个
+                    if (which >= minutes.length) {
+                        showCustomSleepTimerDialog();
+                        return;
+                    }
+                    applySleepTimer(minutes[which]);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 自定义定时（分钟）：1-600，越界只提示不生效 */
+    private void showCustomSleepTimerDialog() {
+        EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("分钟（1-600）");
+        new AdaptiveDialog.Builder(this)
+                .setTitle("自定义定时关闭")
+                .setView(input)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    int minutes;
+                    try {
+                        minutes = Integer.parseInt(input.getText().toString().trim());
+                    } catch (Throwable t) {
+                        MsgUtil.showMsg("请输入分钟数");
+                        return;
+                    }
+                    if (minutes < 1 || minutes > 600) {
+                        MsgUtil.showMsg("请输入 1-600 之间的分钟数");
+                        return;
+                    }
+                    applySleepTimer(minutes);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void applySleepTimer(int minutes) {
+        if (mainHandler != null) mainHandler.removeCallbacks(sleepTimerRunnable);
+        if (minutes <= 0) {
+            sleepTimerDeadline = 0;
+            MsgUtil.showMsg("已取消定时关闭");
+            return;
+        }
+        long delay = minutes * 60_000L;
+        sleepTimerDeadline = SystemClock.elapsedRealtime() + delay;
+        if (mainHandler != null) mainHandler.postDelayed(sleepTimerRunnable, delay);
+        MsgUtil.showMsg("已设置 " + minutes + " 分钟后退出播放");
+    }
+
     private void showJumpTimeDialog() {
         if (isLiveMode || !isPrepared || ijkPlayer == null) {
             MsgUtil.showMsg("当前视频不支持跳转到指定时间");
@@ -1611,20 +1691,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //底部时间/在线人数与 CC 字幕一起贴着屏幕底走：
         //1.3.9 以前底栏是 wrap_content，收起时内部控件 GONE 后高度塌缩，文字自然落到底部；
         //1.4.0 换肤改用 INVISIBLE 保留整卡高度（防止锚点失效），文字就停在卡片上沿。
-        //字幕锚在 bottom_text_bar 上，translationY 不会互相带走，两个 View 必须各自平移同一距离。
-        //delta 用实测布局算，兼容圆屏（底栏 marginBottom 被改成 padding*5）与横屏。
-        float textDelta = 0f;
-        if (!show && layout_control != null && layout_control.getHeight() > 0
-                && bottom_text_bar != null && bottom_text_bar.getBottom() > 0) {
-            //圆屏不贴底：屏幕底缘在安全区外，时间胶囊/CC 字幕落到屏幕底会被圆弧裁掉
-            //（384 表实测首字符被裁，审计 P3）。保持锚点位置——控制栏上方/视频下缘，
-            //该处在圆内，也正是圆屏 v4 定稿的字幕设计位。方屏/横屏维持贴底。
-            if (!screen_round) {
-                textDelta = Math.max(0f, layout_control.getHeight() - bottom_text_bar.getBottom()
-                        - ToolsUtil.dp2px(6f));
-            }
+        //锚点与平移口径统一收在 PlayerBottomTextPolicy：
+        //旧版（1.3.9 XML）没有 bottom_text_bar，锚点回退到进度文字，否则 delta 恒为 0
+        //——那正是旧样式下文字卡在画面中间的原因（与 clampSeekColumnHeight 的回退同一口径）。
+        //1.4.2 口径：圆屏同样贴底（1.4.3 曾为圆屏禁用贴底，随圆屏回退一并撤销）。
+        //translationY 不参与锚点计算：锚点与被锚的 View 必须各自平移同一距离。
+        View bottomTextAnchor = PlayerBottomTextPolicy.stickAnchor(bottom_text_bar, text_progress);
+        float textDelta = show ? 0f : PlayerBottomTextPolicy.stickDelta(
+                layout_control != null ? layout_control.getHeight() : 0,
+                bottomTextAnchor != null ? bottomTextAnchor.getBottom() : 0,
+                ToolsUtil.dp2px(6f), screen_round);
+        if (PlayerBottomTextPolicy.movesItemsIndividually(bottom_text_bar)) {
+            //旧版：进度/在线人数是控制根的直接子 View，没有容器能带着它们一起走
+            moveBottomText(text_progress, textDelta);
+            moveBottomText(text_online, textDelta);
+        } else {
+            //新版：整条文字条容器一起走，进度/人数都装在它里面
+            moveBottomText(bottom_text_bar, textDelta);
         }
-        moveBottomText(bottom_text_bar, textDelta);
         moveBottomText(text_subtitle, textDelta);
     }
 
@@ -1674,9 +1758,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //不再在收起时改 CENTER / 隐藏 text_online，避免下一次呼出控制栏时出现跳位。
         if (menu_opened)
             btn_menu.performClick();
-        //☰ 快捷行同理：控制层收起时一并收起，下次呼出是干净状态
-        if (qualityRowOpened)
-            closeQualityQuickRow();
     };
 
     // ===== 播放器生命周期专用线程 =====
@@ -2263,13 +2344,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
             if (SharedPreferencesUtil.getBoolean("player_ui_showQualityBtn", true) && isOnlineVideo) {
                 btn_quality.setVisibility(View.VISIBLE);
-                //圆屏：左下角 ☰ 改为「快捷行」开关（倍速/±10s/画质都收在行内，
-                //见 initUI 圆屏分支）；其余屏幕维持原画质弹层入口
-                if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)
-                        && !legacy_control_layout)
-                    btn_quality.setOnClickListener(view -> toggleQualityQuickRow());
-                else
-                    btn_quality.setOnClickListener(view -> showQualitySelectorCard());
+                btn_quality.setOnClickListener(view -> showQualitySelectorCard());
             } else {
                 btn_quality.setVisibility(View.GONE);
             }
@@ -2397,43 +2472,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
 
         //圆屏形态统一由 ScreenProfile 判定（API 19 安全、支持自动/强制三态）
-        //长条屏（手机开圆屏适配）：圆表按 26dp 侧列摆没问题，2:1 的屏上侧列会显得很小，
-        //视频也被挤窄；高度充裕时按普通屏的 32dp 走。
         boolean roundLayout = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this);
-        //圆表接近正方形；明显不是正方形（手机横竖屏都算）时按普通屏尺寸走
-        boolean longRound = Math.max(screen_width, screen_height)
-                > Math.min(screen_width, screen_height) * 1.3f;
-        int roundVideoY = 0;
 
         if (roundLayout) {
-            //圆屏视频不再取"圆内最大内接矩形"：那样视频（384 屏上是 335×188）会占满整条中带，
-            //左右按钮列、字幕、底排全部被挤到画面上，用户看到的就是"控件被裁/被遮挡/字幕挤进视频"
-            //（2026-11-27 圆表实测）。改为给控制带让位：左右各留按钮列、上留 39dp 顶栏、
-            //下留到 底排上缘(dp58) 的一整条带；视频 letterbox 在剩余区域里并靠上放置，
-            //于是进度条/底排/字幕全部落在画面之外，左右列不再与画面内容争抢可读性。
+            //1.4.2 口径：取圆内最大内接矩形，视频居中铺满中带
             float video_mul = (float) height / (float) width;
-            int sidePad = ToolsUtil.dp2px(longRound ? 32f : 26f);  //左右控制列
-            int topBand = ToolsUtil.dp2px(39f);      //时钟 + 标题（顶栏实测 0-97px）
-            //长条屏上顶栏随界面缩放一起长高，固定 39dp 会让视频顶部钻到标题卡下面；
-            //改用实测底边。圆表没有缩放问题时仍走 39dp，避免把视频带压小。
-            if (longRound && layout_top != null && layout_top.getBottom() > 0)
-                topBand = layout_top.getBottom() + ToolsUtil.dp2px(2f);
-            int availW = Math.max(ToolsUtil.dp2px(80f), screen_width - sidePad * 2);
-            int availH = Math.max(ToolsUtil.dp2px(60f),
-                    screen_height - topBand - ToolsUtil.dp2px(58f));
-            if (availW * height >= availH * width) {
-                video_height = availH;
-                video_width = (int) (availH / video_mul + 0.5f);
-            } else {
-                video_width = availW;
-                video_height = (int) (availW * video_mul + 0.5f);
-            }
-            Logu.v("video", "圆屏可用带 " + availW + "x" + availH
-                    + (longRound ? "（长条屏，侧列 32dp）" : "（圆表，侧列 26dp）"));
-            //在「顶栏之下、底排之上」这条带里垂直居中。圆表上视频高度本来就占满
-            //可用带，居中与原来的贴顶几乎等价；长条屏上视频受宽度限制、下方大片留黑，
-            //贴顶会像"画面挂在屏幕上方"（1.4.3 反馈），居中后才是正常的播放位置。
-            roundVideoY = topBand + Math.max(0, (availH - video_height) / 2);
+            double sqrt = Math.sqrt(screen_width * screen_width / ((double) (height * height) / (width * width) + 1));
+            video_height = (int) (sqrt * video_mul + 0.5);
+            video_width = (int) (sqrt + 0.5);
         } else {
             int width_case1 = width * screen_height / height;
             int height_case2 = height * screen_width / width;
@@ -2447,16 +2493,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
 
-        final float targetY = roundLayout
-                ? roundVideoY
-                : (screen_height - video_height) / 2f;
+        //1.4.2：方屏与圆屏都按几何居中
+        final float targetY = (screen_height - video_height) / 2f;
 
         runOnUiThread(() -> {
             layout_video.setLayoutParams(new RelativeLayout.LayoutParams(video_width, video_height));
             Logu.v("改变视频区域大小", video_width + "x" + video_height);
             video_origX = (screen_width - video_width) / 2f;
-            //圆屏：放进「顶栏之下、底排之上」的控制带并在带内垂直居中；
-            //方屏/手机维持原来的几何居中
+            //1.4.2：视频几何居中，圆屏不做额外控制带偏移
             video_origY = targetY;
 
             layout_video.postDelayed(() -> {
@@ -3967,86 +4011,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * <p>每次都会按各自基准重新算（新版 28dp、矮屏 24dp；旧版维持 1.3.9 的 34dp），
      * 反复调用（旋转 / 显隐切换 / 重新布局）不会越压越小。
      */
-    /**
-     * 「更多」面板开合。圆屏上左列「更多」的胶囊面板保持原内容（发弹幕/字幕/循环/跳转），
-     * 与左下角 ☰ 的「快捷行」（倍速/±10s/画质）互斥展开，见 {@link #toggleQualityQuickRow()}。
-     */
-    private void toggleQuickMenu() {
-        Logu.w("round", "更多面板 toggle → " + (!menu_opened));
-        menu_opened = !menu_opened;
-        if (menu_opened && qualityRowOpened) closeQualityQuickRow();
-        right_second.setVisibility(menu_opened ? View.VISIBLE : View.GONE);
-        syncRoundTimeBarForMorePanel();
-        if (menu_opened) alignRoundMorePanel();
-        setPlayerToggleIcon(btn_menu,
-                menu_opened ? R.mipmap.moreshow : R.mipmap.morehide,
-                menu_opened);
-        //“更多”不是功能开关，收起态也保持全亮（helper 的 0.5 alpha 只给真正的关闭态）
-        if (btn_menu != null) btn_menu.setAlpha(1f);
-    }
-
-    /**
-     * 圆屏：「更多」面板垫在控制层最底层，而它垂直居中的位置正好压住时间胶囊
-     * （时间条后绘制、盖在面板上，图标芯片半截被遮，2026-11-28 圆表实测）。
-     * 面板开着时把时间条整条 INVISIBLE（不能用 GONE——左右两列和底排都锚在它上面），
-     * 关面板即恢复。仅圆屏新布局生效。
-     */
-    private void syncRoundTimeBarForMorePanel() {
-        if (!screen_round || legacy_control_layout || bottom_text_bar == null) return;
-        bottom_text_bar.setVisibility(menu_opened ? View.INVISIBLE : View.VISIBLE);
-    }
-
-    /**
-     * 圆屏：「更多」胶囊垂直中心对齐「更多」芯片。规则只能居中到控制根，
-     * 而左列整体带 -15dp translationY、芯片实际位置比规则值偏上，
-     * GONE 态又拿不到布局，所以展开可见后再按实测位置平移一次。
-     */
-    private void alignRoundMorePanel() {
-        if (!screen_round || legacy_control_layout) return;
-        right_second.post(() -> {
-            if (btn_menu == null || right_second.getVisibility() != View.VISIBLE) return;
-            int[] pillLoc = new int[2];
-            right_second.getLocationOnScreen(pillLoc);
-            int[] btnLoc = new int[2];
-            btn_menu.getLocationOnScreen(btnLoc);
-            int dy = (btnLoc[1] + btn_menu.getHeight() / 2)
-                    - (pillLoc[1] + right_second.getHeight() / 2);
-            if (dy != 0)
-                right_second.setTranslationY(right_second.getTranslationY() + dy);
-        });
-    }
-
-    /**
-     * 左下角 ☰ 的「快捷行」开合：倍速 / 快进快退 / 画质都收在这一条胶囊里
-     * （initUI 圆屏分支程序化创建）。与「更多」面板互斥：同一条胶囊带只摊一张行，
-     * 展开一边就收起另一边。
-     */
-    private void toggleQualityQuickRow() {
-        Logu.w("round", "☰快捷行 toggle → " + (!qualityRowOpened));
-        if (qualityRowOpened) {
-            closeQualityQuickRow();
-            return;
-        }
-        if (menu_opened) {
-            menu_opened = false;
-            right_second.setVisibility(View.GONE);
-            syncRoundTimeBarForMorePanel();
-            setPlayerToggleIcon(btn_menu, R.mipmap.morehide, false);
-            if (btn_menu != null) btn_menu.setAlpha(1f);
-        }
-        qualityRowOpened = true;
-        if (qualityQuickRow != null) qualityQuickRow.setVisibility(View.VISIBLE);
-    }
-
-    private void closeQualityQuickRow() {
-        qualityRowOpened = false;
-        if (qualityQuickRow != null) qualityQuickRow.setVisibility(View.GONE);
-    }
-
     private void clampSeekColumnHeight() {
-        //圆屏左列只剩倍速/更多两颗（±10s/画质收进 ☰ 快捷行），三行夹取不再适用；
-        //不放行还有一个副作用：±10s 的引用还在，这里会把快捷行里的 30dp 文字钮改回 40dp
-        if (screen_round && !legacy_control_layout) return;
         //锚点：新版是底栏文字条容器 bottom_text_bar；旧版（1.3.9 布局）没有它，
         //回退到进度文字自身——1.3.9 的 clamp 正是以 text_progress.getTop() 为锚点。
         View anchor = bottom_text_bar != null ? bottom_text_bar : text_progress;
@@ -4668,6 +4633,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (mainHandler != null) {
             mainHandler.removeCallbacksAndMessages(null);
         }
+        //定时关闭随页面一起失效：残留的 deadline 会让下次进入时错误回显档位
+        sleepTimerDeadline = 0;
         //视图在"启动阶段即被销毁"的早退分支里可能还没 inflate，判空后再摘回调
         if (layout_control != null) layout_control.removeCallbacks(hidecon);
         if (text_volume != null) text_volume.removeCallbacks(hideVolume);
@@ -4907,6 +4874,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     /**
+     * 紧凑横屏且长宽比 ≥ 1.5：只有词典笔/点读笔这类细长屏才收起顶栏电量/时钟。
+     * 手表短边同样 &lt; 300dp，但接近正方形；横屏后时间/电量要保留（OPPO Watch 2/3 反馈）。
+     */
+    private boolean isElongatedCompactLandscapeScreen() {
+        if (!isCompactLandscapeScreen()) return false;
+        return isElongatedCompactLandscape(Math.min(screen_width, screen_height),
+                Math.max(screen_width, screen_height), ToolsUtil.getStableDensityDpi(this));
+    }
+
+    /**
      * 纯函数版矮屏判定：短边像素 + 出厂 dpi → 是否属于「短边 &lt; 300dp」。
      *
      * <p>抽出来是为了让 JVM 单测能直接断言阈值（{@code PlayerCompactLandscapeTest}）：
@@ -4916,6 +4893,27 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     static boolean isCompactLandscape(int shortSidePx, int deviceDpi) {
         if (shortSidePx <= 0 || deviceDpi <= 0) return false;
         return shortSidePx * 160f / deviceDpi < 300f;
+    }
+
+    /**
+     * 紧凑横屏里的「细长屏」：长宽比 ≥ 1.5（词典笔/点读笔）。
+     *
+     * <p>紧凑模式只看短边，手表短边同样不足 300dp；但手表接近正方形
+     * （OPPO Watch 2 402×476 ≈1.18、Watch 3 378×496 ≈1.31），不能按细长屏
+     * 把顶栏时间/电量收起——1.4.4 后大量手表用户反馈横屏后时间消失。
+     *
+     * <p>控件压缩仍对所有紧凑屏生效，这里只决定顶栏状态区是否收起。
+     */
+    static boolean isElongatedCompactLandscape(int shortSidePx, int longSidePx, int deviceDpi) {
+        if (shortSidePx <= 0 || longSidePx <= 0 || deviceDpi <= 0) return false;
+        //入参写反时按长/短边重新归位，避免比例判定悄悄失效
+        if (longSidePx < shortSidePx) {
+            int swap = shortSidePx;
+            shortSidePx = longSidePx;
+            longSidePx = swap;
+        }
+        return isCompactLandscape(shortSidePx, deviceDpi)
+                && longSidePx >= shortSidePx * 1.5f;
     }
 
     /**
@@ -4972,12 +4970,22 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             text_subtitle.setTextSize(11f);
         }
 
-        //2) 只对横屏 + 短边不足 300dp 的细长屏压缩（横屏口径见 isCompactLandscapeScreen）
+        //2) 只对横屏 + 短边不足 300dp 的矮屏压缩（横屏口径见 isCompactLandscapeScreen）
         if (!isCompactLandscapeScreen()) return;
 
-        //顶栏只留标题：电量/时钟在矮屏上是纯高度开销
-        if (battery != null) battery.setVisibility(View.GONE);
-        if (clock != null) clock.setVisibility(View.GONE);
+        //顶栏状态区只在「细长屏」上收起：手表短边同样 <300dp，但接近正方形（长宽比 <1.5），
+        //横屏后时间/电量要保留（OPPO Watch 2/3 反馈：横屏后时间消失）。
+        //控件压缩（标题字号、内边距、按钮/进度条）仍对所有矮屏生效。
+        boolean elongated = isElongatedCompactLandscapeScreen();
+        if (elongated) {
+            if (battery != null) battery.setVisibility(View.GONE);
+            if (clock != null) clock.setVisibility(View.GONE);
+        }
+        Logu.d("player_ui", "横屏矮屏压缩：短边=" + Math.min(screen_width, screen_height)
+                + "px 长边=" + Math.max(screen_width, screen_height)
+                + "px dpi=" + ToolsUtil.getStableDensityDpi(this)
+                + " 细长屏=" + elongated
+                + " 时钟=" + (clock != null && clock.getVisibility() == View.VISIBLE ? "显示" : "隐藏"));
         if (text_title != null) text_title.setTextSize(12f);
         //旧版顶栏没有纵向内边距可压（见上），只在新版卡片上做矮屏压缩
         if (layout_top != null && !legacy_control_layout) {
@@ -5256,16 +5264,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         if (screen_round) {
             int padding = (int) (screen_width * 0.03);
-            //长条屏（手机开圆屏适配，横竖屏都算）与圆表的差别：圆表 384×384 上 26dp 侧列是合适的，
-            //但同样的 26dp 放到手机上只占屏宽很小一块，图标缩成一个小点；底排两侧
-            //18% 的内缩也会把整行挤小。高度/宽度充裕时按普通屏尺寸走。
-            boolean longRound = Math.max(screen_width, screen_height)
-                    > Math.min(screen_width, screen_height) * 1.3f;
-            int roundSideSizeDp = longRound ? 32 : 26;
-            int roundSideSizePx = ToolsUtil.dp2px(roundSideSizeDp);
-            int roundSideBg = longRound
-                    ? R.drawable.player_round_circle_bg
-                    : R.drawable.player_round_chip_bg;
 
             LinearLayout.LayoutParams progressParams = (LinearLayout.LayoutParams) seekbar_progress.getLayoutParams();
             progressParams.leftMargin = padding * 4;
@@ -5274,28 +5272,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             progressParams.rightMargin = ToolsUtil.dp2px(56f);
             seekbar_progress.setLayoutParams(progressParams);
 
-            //时间/在线人数套实底胶囊（与字幕同款 player_pill_bg）：弹幕带（y116-264）包含
-            //时间条区域（y186-216），裸文字+阴影被弹幕穿过时两段白字叠在一起不可读
-            //（2026-11-27 圆表实测）；胶囊底让弹幕从背后穿过。宽度改 wrap_content 才是胶囊
-            //而不是通栏长条；在线人数需补 alignParentEnd（XML 里靠 match_parent 靠右）
-            text_progress.setBackgroundResource(R.drawable.player_pill_bg);
-            text_progress.setPadding(ToolsUtil.dp2px(10f), 0, ToolsUtil.dp2px(10f), 0);
-            RelativeLayout.LayoutParams progressTextParams =
-                    (RelativeLayout.LayoutParams) text_progress.getLayoutParams();
-            progressTextParams.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-            //左列改竖排（倍速/更多，垂直居中）后与左对齐的时间胶囊在 y186-216 相撞，
-            //胶囊居中让开左列，也顺带与上方字幕对齐
-            progressTextParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-            text_progress.setLayoutParams(progressTextParams);
-
-            text_online.setBackgroundResource(R.drawable.player_pill_bg);
-            text_online.setPadding(ToolsUtil.dp2px(10f), 0, ToolsUtil.dp2px(10f), 0);
-            RelativeLayout.LayoutParams onlineTextParams =
-                    (RelativeLayout.LayoutParams) text_online.getLayoutParams();
-            onlineTextParams.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-            onlineTextParams.addRule(RelativeLayout.ALIGN_PARENT_END);
-            onlineTextParams.setMargins(0, 0, ToolsUtil.dp2px(4f), 0);
-            text_online.setLayoutParams(onlineTextParams);
+            text_online.setPadding(0, 0, padding * 3, 0);
+            text_progress.setPadding(padding * 3, 0, 0, 0);
 
             //「手动跳过」按钮同样要落在可视圆内：它是该档位下唯一的跳过入口，
             //漏掉它就会掉进圆角外的触控死角（其余控件都在这里做过内缩）
@@ -5325,28 +5303,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
             }
 
-            //圆屏底排：圆表屏底弦宽只有 ~130px，5 键必须上移并加宽侧边距才落在圆内；
-            //长条屏底边是直角、宽度也够，不用再让出 18%×2，否则底排会被 fitBottomButtons
-            //缩一圈（1.4.3 反馈"底部按钮显示不全/变小"）。旧版 1.3.9 仍只内缩一个 padding
-            int roundSidePadding = legacy_control_layout
-                    ? padding
-                    : (longRound ? padding : padding * 6);
+            //圆屏底排：屏底弦宽只有 ~130px，5 键必须上移并加宽侧边距才落在圆内。
+            //旧版控制栏（1.3.9 XML）本来就是通栏灰条，只内缩一个 padding。
+            int roundSidePadding = legacy_control_layout ? padding : padding * 6;
             bottom_buttons.setPadding(roundSidePadding, 0, roundSidePadding, padding);
 
             //圆屏上下边缘的弦宽放不下完整卡片：顶/底不铺卡片底，回到浮动控件。
             //底部 5 个键各自套圆形卡底（播放键仍是强调色圆底，在 applyPlayerVisualTheme 里覆盖）；
             //文字补一层柔和阴影，亮画面下才读得清。
             if (bottom_control != null && !legacy_control_layout) {
-                //圆屏不铺卡片底：拆掉卡底/内边距，让整条底栏沉到"视频下缘之下"。
-                //margin 与 changeVideoSize() 的圆屏尺寸算法配套：视频底 ≈ y235，margin 24dp
-                //把卡顶推到 y220、底排压在 y269-322（该处弦宽 283px ≥ 满编 5 键的 268px），
-                //底排/进度条不再压画面；字幕锚在卡上方，落在视频下缘而不是屏幕正中。
-                //旧版（1.3.9）底栏本来就是通栏灰条、贴屏底，不改 margin/背景/内边距。
                 bottom_control.setBackground(null);
                 bottom_control.setPadding(0, 0, 0, 0);
                 ViewGroup.LayoutParams bcLp = bottom_control.getLayoutParams();
                 if (bcLp instanceof RelativeLayout.LayoutParams) {
-                    ((RelativeLayout.LayoutParams) bcLp).setMargins(0, 0, 0, ToolsUtil.dp2px(24f));
+                    ((RelativeLayout.LayoutParams) bcLp).setMargins(0, 0, 0, padding * 5);
                     bottom_control.setLayoutParams(bcLp);
                 }
             }
@@ -5356,7 +5326,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 for (int bottomBtnId : bottomBtnIds) {
                     View bottomBtn = findViewById(bottomBtnId);
                     if (bottomBtn != null)
-                        bottomBtn.setBackgroundResource(roundSideBg);
+                        bottomBtn.setBackgroundResource(R.drawable.player_circle_bg);
                 }
             }
 
@@ -5365,7 +5335,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (!legacy_control_layout) left_control.setPadding(padding * 3, 0, 0, 0);
             right_control.setPadding(0, 0, legacy_control_layout ? padding : padding * 4, 0);
             //右列：圆表缩到 26dp（底排上移后 32dp 整列会压到最下面那颗按钮）；
-            //长条屏高度够，用 32dp，图标才不至于缩成一个小点。
             //旧版右列本身就是 28dp 方键、底排也不上移，按 1.3.9 保持原尺寸
             if (!legacy_control_layout) {
                 int[] roundRightBtnIds = {R.id.danmaku_btn, R.id.rotate_btn, R.id.menu_btn};
@@ -5373,163 +5342,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     View roundBtn = findViewById(roundRightBtnId);
                     if (roundBtn == null) continue;
                     ViewGroup.LayoutParams rp = roundBtn.getLayoutParams();
-                    rp.width = roundSideSizePx;
-                    rp.height = roundSideSizePx;
+                    rp.width = ToolsUtil.dp2px(26f);
+                    rp.height = ToolsUtil.dp2px(26f);
                     roundBtn.setLayoutParams(rp);
-                    //左右列叠在画面两侧（视频内接矩形占满中带，列是躲不开的），
-                    //换 90% 实底 + 白描边，亮画面读得清、黑背景勾得出完整轮廓
-                    roundBtn.setBackgroundResource(roundSideBg);
-                    //图标内衬按按钮大小同比收：26dp 还留 7dp 时内容只剩 12dp，
-                    //圆表上看上去就像"按钮里只有一个小点"（1.4.3 反馈）
-                    int roundIconPad = ToolsUtil.dp2px(roundSideSizeDp * 0.22f);
-                    roundBtn.setPadding(roundIconPad, roundIconPad, roundIconPad, roundIconPad);
                 }
-                //左列的 ±10s 随后会移进 ☰ 快捷行（30dp 文字胶囊），保持 chip 圆角；
-                //倍速圆钮跟侧列同一套圆底
-                int[] roundLeftIds = {R.id.button_seek_back, R.id.button_seek_forward};
-                for (int roundLeftId : roundLeftIds) {
-                    View roundLeft = findViewById(roundLeftId);
-                    if (roundLeft != null)
-                        roundLeft.setBackgroundResource(R.drawable.player_round_chip_bg);
-                }
-                text_speed.setBackgroundResource(roundSideBg);
-
-                //左列重排（仅圆屏，2026-11-28 用户定稿 v3）：倍速圆钮 + 「更多」两颗竖排居中，
-                //与右列 [弹幕/旋转] 两两对齐；±10s/画质收进左下角 ☰ 展开的「快捷行」。
-                //与右列同口径：wrap_content + 垂直居中 + 关裁剪（两颗 26dp 竖排 112px，
-                //「顶栏底~时间条」的 77px 夹带装不下，旧竖排薄片的根因就在这）
-                RelativeLayout.LayoutParams leftControlParams =
-                        (RelativeLayout.LayoutParams) left_control.getLayoutParams();
-                leftControlParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                leftControlParams.addRule(RelativeLayout.CENTER_VERTICAL);
-                leftControlParams.removeRule(RelativeLayout.BELOW);
-                leftControlParams.removeRule(RelativeLayout.ABOVE);
-                left_control.setLayoutParams(leftControlParams);
-                left_control.setClipChildren(false);
-                //倍速圆钮：与侧列同规格（圆底已在上面的循环里铺好）；
-                //留在左列与「更多」同列（点击仍是速度滑条，显示值随 speed_strs 更新照常）
-                ViewGroup.LayoutParams speedParams = text_speed.getLayoutParams();
-                speedParams.width = roundSideSizePx;
-                speedParams.height = roundSideSizePx;
-                text_speed.setLayoutParams(speedParams);
-                text_speed.setGravity(Gravity.CENTER);
-                //26dp 里 9sp 的 "x 1.0" 会折成上下两行（截图里像多出来一颗按钮）；
-                //8sp + 单行 + 去掉字体额外行距才能收进一个圆
-                text_speed.setTextSize(longRound ? 9f : 8f);
-                text_speed.setSingleLine(true);
-                text_speed.setIncludeFontPadding(false);
-                ((LinearLayout.LayoutParams) text_speed.getLayoutParams()).bottomMargin = ToolsUtil.dp2px(4f);
-                //「更多」移到左列（引用不变：开合「更多」面板，图标状态切换照常）；
-                //补 4dp 下边距与右列旋转钮对齐（旋转钮 XML 自带 4dp，缺了它左右列高差 8px 不对称）
-                ViewGroup menuOldRow = (ViewGroup) btn_menu.getParent();
-                if (menuOldRow != null) menuOldRow.removeView(btn_menu);
-                left_control.addView(btn_menu);
-                ((LinearLayout.LayoutParams) btn_menu.getLayoutParams()).bottomMargin = ToolsUtil.dp2px(4f);
-
-                //±10s/画质收进 ☰ 快捷行：镜像 right_second 的胶囊样式（player_pill_bg +
-                //3dp 内衬），两条胶囊都挂控制层根（control_layout，与左列同一 RelativeLayout）。
-                //快捷行水平居中（屏幕中间）、底边锚在时间胶囊容器上缘；「更多」面板保持原内容
-                //（发弹幕/字幕/循环/跳转）、紧贴左列「更多」芯片（见下方 RIGHT_OF）。两条胶囊
-                //互斥展开（见 toggleQuickMenu / toggleQualityQuickRow），宽度统一成「更多」
-                //胶囊的 maxRowWidth（见下方赋值处）；超宽内容在胶囊内部横滑，clipToOutline
-                //让选项贴到胶囊圆角边界就裁掉，不再顶着圆角冲出胶囊
-                HorizontalScrollView quickRow = new HorizontalScrollView(this);
-                quickRow.setBackgroundResource(R.drawable.player_pill_bg);
-                quickRow.setHorizontalScrollBarEnabled(false);
-                clipToOutlineIfSupported(quickRow);
-                quickRow.setVisibility(View.GONE);
-                LinearLayout quickRowContainer = new LinearLayout(this);
-                quickRowContainer.setOrientation(LinearLayout.HORIZONTAL);
-                quickRowContainer.setPadding(ToolsUtil.dp2px(3f), ToolsUtil.dp2px(3f),
-                        ToolsUtil.dp2px(3f), ToolsUtil.dp2px(3f));
-                quickRow.addView(quickRowContainer);
-                ViewGroup ctrlRoot = (ViewGroup) left_control.getParent();
-                RelativeLayout.LayoutParams rowLp = new RelativeLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rowLp.addRule(RelativeLayout.CENTER_HORIZONTAL);
-                rowLp.addRule(RelativeLayout.ABOVE, R.id.bottom_text_bar);
-                if (ctrlRoot != null) ctrlRoot.addView(quickRow, 0, rowLp); //垫底：不盖顶栏与卡片
-                qualityQuickRow = quickRow;
-
-                //±10s 收进快捷行（seekBySeconds 点击不变），30dp 文字胶囊与「画质」同规格；
-                //9sp + 3dp 内衬：三颗芯片总宽要塞进左右两列之间的空档（见下方 post 实测定宽）
-                ViewGroup seekOldRow = (ViewGroup) button_seek_back.getParent();
-                if (seekOldRow != null) seekOldRow.removeView(button_seek_back);
-                quickRowContainer.addView(button_seek_back, 0);
-                seekOldRow = (ViewGroup) button_seek_forward.getParent();
-                if (seekOldRow != null) seekOldRow.removeView(button_seek_forward);
-                quickRowContainer.addView(button_seek_forward, 1);
-                for (TextView pillChip : new TextView[]{button_seek_back, button_seek_forward}) {
-                    LinearLayout.LayoutParams chipParams =
-                            (LinearLayout.LayoutParams) pillChip.getLayoutParams();
-                    chipParams.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-                    chipParams.height = ToolsUtil.dp2px(30f);
-                    chipParams.setMargins(ToolsUtil.dp2px(1f), 0, ToolsUtil.dp2px(1f), 0);
-                    pillChip.setLayoutParams(chipParams);
-                    pillChip.setPadding(ToolsUtil.dp2px(3f), 0, ToolsUtil.dp2px(3f), 0);
-                    pillChip.setTextSize(9f);
-                    pillChip.setGravity(Gravity.CENTER);
-                }
-                //画质入口跟进行内；☰ 被「画质按钮」设置关掉或非在线视频时不加，行为与原来一致
-                if (btn_quality != null && btn_quality.getVisibility() == View.VISIBLE) {
-                    TextView qualityItem = new TextView(this);
-                    qualityItem.setText("画质");
-                    qualityItem.setTextColor(getResources().getColor(R.color.textwhite));
-                    qualityItem.setTextSize(9f);
-                    qualityItem.setGravity(Gravity.CENTER);
-                    qualityItem.setBackgroundResource(R.drawable.player_round_chip_bg);
-                    qualityItem.setPadding(ToolsUtil.dp2px(3f), 0, ToolsUtil.dp2px(3f), 0);
-                    qualityItem.setOnClickListener(view -> showQualitySelectorCard());
-                    LinearLayout.LayoutParams qParams = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ToolsUtil.dp2px(30f));
-                    qParams.setMargins(ToolsUtil.dp2px(1f), 0, ToolsUtil.dp2px(1f), 0);
-                    qualityItem.setLayoutParams(qParams);
-                    quickRowContainer.addView(qualityItem, 2);
-                }
-
-                //两条胶囊统一宽度 = 左右两列之间的空档（布局完成后实测；超过空档就会垫进
-                //列芯片底下）。宽不了的内容各自在胶囊内横滑，clipToOutline 按圆角裁切
-                if (ctrlRoot != null) {
-                    ctrlRoot.post(() -> {
-                        if (qualityQuickRow == null) return;
-                        int[] l = new int[2];
-                        left_control.getLocationOnScreen(l);
-                        int[] r = new int[2];
-                        right_control.getLocationOnScreen(r);
-                        int slot = (r[0] - (l[0] + left_control.getWidth())) - ToolsUtil.dp2px(8f);
-                        if (slot <= 0) return;
-                        ViewGroup.LayoutParams qp = qualityQuickRow.getLayoutParams();
-                        if (qp.width != slot) {
-                            qp.width = slot;
-                            qualityQuickRow.setLayoutParams(qp);
-                        }
-                        ViewGroup.LayoutParams rp = right_second.getLayoutParams();
-                        if (rp.width != slot) {
-                            rp.width = slot;
-                            right_second.setLayoutParams(rp);
-                        }
-                    });
-                }
-
-                //「更多」面板移出右列、挂控制层根：RIGHT_OF 左列 = 胶囊紧贴「更多」芯片；
-                //垂直先用 CENTER_VERTICAL 兜底，展开时再按 menu_btn 实测中心平移
-                //（左列整体带 -15dp translationY，纯规则对不齐芯片，见 alignRoundMorePanel）。
-                //同样按背景圆角裁内容（clipToOutline）
-                ViewGroup oldStrip = (ViewGroup) right_second.getParent();
-                if (oldStrip != null && oldStrip != ctrlRoot) oldStrip.removeView(right_second);
-                RelativeLayout.LayoutParams rsLp = new RelativeLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rsLp.addRule(RelativeLayout.RIGHT_OF, R.id.left_control);
-                rsLp.addRule(RelativeLayout.CENTER_VERTICAL);
-                rsLp.leftMargin = ToolsUtil.dp2px(4f);
-                if (ctrlRoot != null) ctrlRoot.addView(right_second, 0, rsLp);
-                clipToOutlineIfSupported(right_second);
-
-                //两列整体上移 15dp：垂直居中在屏心（y192）时列底 y252 压进度条、列顶离标题太远，
-                //观感"靠下"；上移后列区 y102-222——底让开进度条（y224）、顶不碰标题（y97），
-                //左右列对称且快捷行（随右列）y108-180 完全脱离时间胶囊（y186 起）
-                left_control.setTranslationY(-ToolsUtil.dp2px(15f));
-                right_control.setTranslationY(-ToolsUtil.dp2px(15f));
             }
 
             //右侧按钮列在圆屏上要保证"整列都落在可视圆内"：
@@ -5548,7 +5364,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                 int columnWidth = legacy_control_layout
                         ? ToolsUtil.dp2px(28f) + padding
-                        : roundSideSizePx + padding * 4;
+                        : ToolsUtil.dp2px(26f) + padding * 4;
                 int maxRowWidth = Math.max(screen_width - columnWidth - ToolsUtil.dp2px(8f), ToolsUtil.dp2px(56f));
                 ViewGroup.LayoutParams rowParams = right_second.getLayoutParams();
                 rowParams.width = maxRowWidth;
@@ -5557,25 +5373,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 Logu.e("round", "右侧按钮列圆屏布局调整失败: " + e.getMessage());
             }
 
-            //弹幕区对齐"视频带"：左右与视频同宽（各 roundSideSizePx），下 60dp 让整条弹幕带都落在可视圆内
-            //（旧值 0/padding*3 会让顶部两行弹幕直接飞出圆外被表圈吃掉）；
-            //上留 58dp：顶栏（时钟+标题）圆屏实测到 y109，旧值 32dp 与标题重叠 33px，弹幕会从标题后穿过
             RelativeLayout.LayoutParams danmakuParams = (RelativeLayout.LayoutParams) mDanmakuView.getLayoutParams();
-            danmakuParams.setMargins(roundSideSizePx, ToolsUtil.dp2px(58f),
-                    roundSideSizePx, ToolsUtil.dp2px(60f));
+            danmakuParams.setMargins(0, padding * 3, 0, padding * 3);
             mDanmakuView.setLayoutParams(danmakuParams);
-            //DFM 每帧排版宽度取自 surface 画布（DrawHandler:637 setExtraData → AndroidDisplayer.update
-            //用 canvas.getWidth() 覆盖 notifyDispSizeChanged 的值），恒为全屏宽，view 内缩不生效；
-            //而父容器 root_layout / control_layout 都是 clipChildren=false（activity_player.xml），
-            //弹幕会飞出本 view（280 宽）盖住标题/左右列/时间条/底排（2026-11-27 圆表实测）。
-            //手机上 view=match_parent=画布宽，不触发。这里把弹幕绘制裁进弹幕带。
-            //已知限制：顶部/底部固定弹幕仍按全屏宽居中，会偏右 ~26dp（只裁绘制不改排版）。
-            final View danmakuClipView = (View) mDanmakuView;
-            danmakuClipView.post(() -> {
-                if (danmakuClipView.getWidth() > 0 && danmakuClipView.getHeight() > 0)
-                    danmakuClipView.setClipBounds(new Rect(0, 0,
-                            danmakuClipView.getWidth(), danmakuClipView.getHeight()));
-            });
 
             text_subtitle.setMaxWidth((int) (screen_width * 0.65));
 
@@ -5767,9 +5567,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (button_seek_forward != null)
             button_seek_forward.setOnClickListener(view -> seekBySeconds(1));
 
-        btn_menu.setOnClickListener(view -> toggleQuickMenu());
+        btn_menu.setOnClickListener(view -> {
+            menu_opened = !menu_opened;
+            right_second.setVisibility(menu_opened ? View.VISIBLE : View.GONE);
+            setPlayerToggleIcon(btn_menu,
+                    menu_opened ? R.mipmap.moreshow : R.mipmap.morehide,
+                    menu_opened);
+            //“更多”不是功能开关，收起态也保持全亮（helper 的 0.5 alpha 只给真正的关闭态）
+            btn_menu.setAlpha(1f);
+        });
 
         findViewById(R.id.jump_time_btn).setOnClickListener(view -> showJumpTimeDialog());
+        findViewById(R.id.sleep_timer_btn).setOnClickListener(view -> showSleepTimerDialog());
 
         layout_card_bg.setOnClickListener(view -> {
             layout_card_bg.setVisibility(View.GONE);

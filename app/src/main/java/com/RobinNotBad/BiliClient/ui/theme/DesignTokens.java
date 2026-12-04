@@ -120,6 +120,11 @@ public final class DesignTokens {
     public static int duration(int durationMs) {
         try {
             if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, false)) return 0;
+            //动画速度：50-150%，100 = 当前速度；夹紧越界值，避免脏 SP 让动画变成 0 或几十秒
+            int scale = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100);
+            if (scale < 20) scale = 20;
+            if (scale > 300) scale = 300;
+            if (scale != 100) return Math.max(0, Math.round(durationMs * scale / 100f));
         } catch (Throwable ignored) {
             //SharedPreferences 还没初始化（Application.onCreate 之前）时按"开动画"处理
         }

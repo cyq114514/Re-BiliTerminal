@@ -65,8 +65,11 @@ public class AmbientBackground extends View implements ThemeManager.OnThemeChang
         if (breathing) {
             if (breatheAnim != null && breatheAnim.isRunning()) return;
             setAlpha(1f);
+            //0 时长配 INFINITE 会变成高频闪烁：关闭动画时干脆不挂呼吸
+            int duration = com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(1000);
+            if (duration <= 0) return;
             breatheAnim = ValueAnimator.ofFloat(1f, 0.35f);
-            breatheAnim.setDuration(1000);
+            breatheAnim.setDuration(duration);
             breatheAnim.setRepeatCount(ValueAnimator.INFINITE);
             breatheAnim.setRepeatMode(ValueAnimator.REVERSE);
             breatheAnim.setInterpolator(new AccelerateDecelerateInterpolator());

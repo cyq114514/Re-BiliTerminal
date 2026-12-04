@@ -34,6 +34,8 @@
         facetKey: '',
         gran: 'auto',
         hiddenVersions: {},
+        // 「其他（N 个版本）」行的展开态：重新渲染后保持，不随筛选重置
+        expanded: {android: false, version: false},
         groupSort: 'last',
         groupDir: 'desc',
         seq: 0,
@@ -447,6 +449,8 @@
         }), f.types);
         if (multis.classes) multis.classes.update(alphaSorted(facets.classes, f.classes, false), f.classes);
         if (multis.versions) multis.versions.update(sortedVersions(facets.versions, f.versions), f.versions);
+        // 工具栏的快捷版本选择：与高级筛选里的版本多选共享同一份状态，任一处改动两边同步
+        if (multis.quickVersions) multis.quickVersions.update(sortedVersions(facets.versions, f.versions), f.versions);
         if (multis.excludeVersions) multis.excludeVersions.update(sortedVersions(facets.versions, f.excludeVersions), f.excludeVersions);
         if (multis.models) multis.models.update(facetOptions(facets.models, f.models).sort(function (a, b) {
             return b.count - a.count;
@@ -652,6 +656,7 @@
             state.scanLoaded = true;
             renderHeadStats();
             renderChart();
+            renderAndroidPanel();
             renderTable();
         });
 
@@ -681,6 +686,8 @@
                 state.launches = res.rows;
                 state.launchTruncated = res.truncated;
                 renderHeadStats();
+                renderDauPanel();
+                renderVersionPanel();
             }).catch(function (err) {
                 //失败/中止都留 null，下次 loadAll 再试；绝不能影响崩溃数据本身的显示
                 if (!isAbort(err)) console.warn('活跃打点查询失败：' + (err && err.message ? err.message : err));
@@ -1041,6 +1048,241 @@
                 renderChart();
             });
         });
+    }
+
+    /* -------------------------------------------------------------- Android 版本分布 */
+
+    /** 展示条数：再多就靠点击筛选缩减，不再加行 */
+    var ANDROID_TOP_N = 8;
+
+    /**
+     * 分布行渲染（三个面板共用）。
+     * o.pick    点击后要写进筛选的值（Android / 版本）；为空表示该行不可筛选
+     * o.toggle  展开/收起「其他」的开关名（android / version）
+     * o.dev     设备数列；版本面板没有这一列，传 null 就不渲染
+     */
+    function distRowHtml(o) {
+        var clickable = !!(o.pick || o.toggle);
+        return '<button type="button" class="dist-row' + (o.cls ? ' ' + o.cls : '') + (o.active ? ' active' : '') + '"'
+            + (o.pick ? ' data-pick="' + CC.esc(o.pick) + '"' : '')
+            + (o.toggle ? ' data-toggle="' + o.toggle + '" aria-expanded="' + (o.expanded ? 'true' : 'false') + '"' : '')
+            + (clickable ? '' : ' disabled')
+            + ' title="' + CC.esc(o.name) + '">'
+            + '<span class="dist-name">'
+            + (o.toggle ? '<i class="caret">' + (o.expanded ? '▾' : '▸') + '</i>' : '')
+            + CC.esc(o.name) + '</span>'
+            + '<span class="dist-bar"><i style="width:' + o.width + '%"></i></span>'
+            + '<span class="dist-num">' + o.num + '</span>'
+            + '<span class="dist-pct">' + o.pct + '</span>'
+            + (o.dev == null ? '' : '<span class="dist-dev">' + o.dev + '</span>')
+            + '</button>';
+    }
+
+    /** Android 行的数据模型（sub=true 表示「其他」展开后的明细行） */
+    function androidRowModel(b, selected, sub) {
+        var pick = (b.sdk != null && b.version) ? b.version : '';
+        return {
+            cls: sub ? 'sub' : '',
+            name: b.sdk == null ? '未知系统' : 'Android ' + (b.version || '?') + ' · API ' + b.sdk,
+            width: Math.max(2, b.ratio * 100).toFixed(1),
+            num: num(b.count),
+            pct: (Math.round(b.ratio * 1000) / 10) + '%',
+            dev: b.devices == null ? '—' : num(b.devices) + ' 台',
+            pick: pick,
+            active: pick && selected.length === 1 && selected[0] === pick
+        };
+    }
+
+    /** 应用版本行的数据模型（ver 是 4 列布局的类名，别丢） */
+    function versionRowModel(b, selected, sub) {
+        var pick = (b.other || b.version === '未知版本') ? '' : b.version;
+        return {
+            cls: 'ver' + (sub ? ' sub' : ''),
+            name: b.version,
+            width: Math.max(2, b.ratio * 100).toFixed(1),
+            num: num(b.count) + ' 台',
+            pct: (Math.round(b.ratio * 1000) / 10) + '%',
+            dev: null,
+            pick: pick,
+            active: pick && selected.length === 1 && selected[0] === pick
+        };
+    }
+
+    /** 「其他」展开后的明细区：限高滚动，避免 20+ 个版本把面板撑成长条 */
+    function subRowsHtml(others, selected, kind) {
+        if (!others || !others.length) return '';
+        var rows = others.map(function (b) {
+            return distRowHtml(kind === 'android'
+                ? androidRowModel(b, selected, true)
+                : versionRowModel(b, selected, true));
+        }).join('');
+        return '<div class="dist-sub">' + rows + '</div>';
+    }
+
+    /**
+     * Android 版本分布面板：数据来自统计扫描（state.scanRows），不额外发请求。
+     *
+     * <p>口径必须写清楚：PostgREST 聚合被禁用（PGRST123），这里是「最近 N 条样本」的占比，
+     * 不是全量精确占比 —— 所以 meta 里带上样本量与截断标记，与「独立问题数/设备数」同口径。
+     */
+    function renderAndroidPanel() {
+        var host = $('androidDist');
+        if (!host) return;
+
+        if (!state.scanLoaded) {
+            host.innerHTML = '<div class="dist-empty">统计加载中…</div>';
+            setText('androidMeta', '');
+            return;
+        }
+
+        var rows = state.scanRows || [];
+        var stats = CC.androidVersionStats(rows, ANDROID_TOP_N);
+        setText('androidMeta', stats.total
+            ? '共 ' + num(stats.versionCount) + ' 个版本 · 基于最近 ' + num(rows.length) + ' 条'
+                + (state.scanTruncated ? '（已截断）' : '')
+            : '');
+
+        if (!stats.total) {
+            host.innerHTML = '<div class="dist-empty">当前筛选内没有可统计的记录</div>';
+            return;
+        }
+
+        var selected = state.filters.androidVersions || [];
+        host.innerHTML = stats.buckets.map(function (b) {
+            if (b.other) {
+                return distRowHtml({
+                    cls: 'other',
+                    name: '其他（' + b.other + ' 个版本）',
+                    width: Math.max(2, b.ratio * 100).toFixed(1),
+                    num: num(b.count),
+                    pct: (Math.round(b.ratio * 1000) / 10) + '%',
+                    dev: '—',
+                    toggle: 'android',
+                    expanded: state.expanded.android
+                }) + (state.expanded.android ? subRowsHtml(stats.others, selected, 'android') : '');
+            }
+            return distRowHtml(androidRowModel(b, selected, false));
+        }).join('');
+    }
+
+    /** 点行 = 按该 Android 版本筛选；再点已选中的行 = 取消；「其他」行 = 展开/收起明细 */
+    function onAndroidRowClick(e) {
+        var row = e.target && e.target.closest ? e.target.closest('.dist-row') : null;
+        if (!row) return;
+        var toggle = row.getAttribute('data-toggle');
+        if (toggle) {
+            state.expanded[toggle] = !state.expanded[toggle];
+            renderAndroidPanel();
+            return;
+        }
+        if (row.disabled) return;
+        var av = row.getAttribute('data-pick');
+        if (!av) return;
+        var current = state.filters.androidVersions || [];
+        var next = (current.length === 1 && current[0] === av) ? [] : [av];
+        setFilters({androidVersions: next});
+    }
+
+    /* ------------------------------------------------ 日活趋势 / 版本渗透率（活跃打点） */
+
+    /**
+     * 近 7 天日活跃设备。数据来自 state.launches（30 天窗口的 launch 打点），不新增请求。
+     *
+     * <p>口径：按本机自然日对 install_id 去重。LaunchPing 保证每设备每天最多一条，
+     * 所以「一天启动多次」不会把日活撑大；用户关掉「使用统计」后不再上报，
+     * 面板因此是「未关闭统计且当天启动过的设备」，不是严格的活跃用户。
+     */
+    function renderDauPanel() {
+        var host = $('dauDist');
+        if (!host) return;
+        var rows = state.launches;
+        if (rows == null) {
+            host.innerHTML = '<div class="dist-empty">活跃打点加载中…</div>';
+            setText('dauMeta', '');
+            return;
+        }
+
+        var series = CC.dailyActiveSeries(rows, state.now, 7);
+        setText('dauMeta', series.max
+            ? '峰值 ' + num(series.max) + ' 台' + (state.launchTruncated ? ' · 样本已截断' : '')
+            : '');
+        if (!series.max) {
+            host.innerHTML = '<div class="dist-empty">近 7 天没有活跃打点</div>';
+            return;
+        }
+
+        host.innerHTML = series.buckets.map(function (b, i) {
+            var isToday = i === series.buckets.length - 1;
+            var width = Math.max(2, (b.count / series.max) * 100).toFixed(1);
+            var delta = b.delta == null ? '—' : (b.delta > 0 ? '+' + num(b.delta) : num(b.delta));
+            var cls = b.delta == null ? '' : (b.delta > 0 ? ' up' : (b.delta < 0 ? ' down' : ''));
+            return '<div class="dist-row dau' + (isToday ? ' today' : '') + '">'
+                + '<span class="dist-name">' + CC.esc(b.label) + (isToday ? ' <em>今天</em>' : '') + '</span>'
+                + '<span class="dist-bar"><i style="width:' + width + '%"></i></span>'
+                + '<span class="dist-num">' + num(b.count) + ' 台</span>'
+                + '<span class="dist-delta' + cls + '">' + delta + '</span>'
+                + '</div>';
+        }).join('');
+    }
+
+    /**
+     * 近 30 天活跃设备的版本分布（渗透率）。每台设备只归它最新一条 launch 的版本，
+     * 所以各版本设备数相加 = 活跃设备总数，占比之和 = 100%。
+     */
+    function renderVersionPanel() {
+        var host = $('versionDist');
+        if (!host) return;
+        var rows = state.launches;
+        if (rows == null) {
+            host.innerHTML = '<div class="dist-empty">活跃打点加载中…</div>';
+            setText('versionMeta', '');
+            return;
+        }
+
+        var stats = CC.versionActiveStats(rows, 8);
+        setText('versionMeta', stats.total
+            ? '共 ' + num(stats.versionCount) + ' 个版本 · 活跃设备 ' + num(stats.total) + ' 台'
+                + (state.launchTruncated ? ' · 样本已截断' : '')
+            : '');
+        if (!stats.total) {
+            host.innerHTML = '<div class="dist-empty">近 30 天没有活跃打点</div>';
+            return;
+        }
+
+        var selected = state.filters.versions || [];
+        host.innerHTML = stats.buckets.map(function (b) {
+            if (b.other) {
+                return distRowHtml({
+                    cls: 'ver other',
+                    name: '其他（' + b.other + ' 个版本）',
+                    width: Math.max(2, b.ratio * 100).toFixed(1),
+                    num: num(b.count) + ' 台',
+                    pct: (Math.round(b.ratio * 1000) / 10) + '%',
+                    dev: null,
+                    toggle: 'version',
+                    expanded: state.expanded.version
+                }) + (state.expanded.version ? subRowsHtml(stats.others, selected, 'version') : '');
+            }
+            return distRowHtml(versionRowModel(b, selected, false));
+        }).join('');
+    }
+
+    /** 点行 = 按该应用版本筛选；再点已选中的行 = 取消；「其他」行 = 展开/收起明细 */
+    function onVersionRowClick(e) {
+        var row = e.target && e.target.closest ? e.target.closest('.dist-row') : null;
+        if (!row) return;
+        var toggle = row.getAttribute('data-toggle');
+        if (toggle) {
+            state.expanded[toggle] = !state.expanded[toggle];
+            renderVersionPanel();
+            return;
+        }
+        if (row.disabled) return;
+        var ver = row.getAttribute('data-pick');
+        if (!ver) return;
+        var current = state.filters.versions || [];
+        var next = (current.length === 1 && current[0] === ver) ? [] : [ver];
+        setFilters({versions: next});
     }
 
     function bindChartHover(svg, trend, series, topNames, gran) {
@@ -1891,6 +2133,11 @@
         $('sortSel').addEventListener('change', function () {
             setFilters({sort: $('sortSel').value}, {debounce: 0});
         });
+
+        //Android 版本分布：点一行筛选该版本（再点一次取消）
+        $('androidDist').addEventListener('click', onAndroidRowClick);
+        //活跃设备版本分布：点一行筛选该应用版本（再点一次取消）
+        $('versionDist').addEventListener('click', onVersionRowClick);
         $('dirSel').addEventListener('change', function () {
             setFilters({dir: $('dirSel').value}, {debounce: 0});
         });
@@ -2002,6 +2249,9 @@
             setFilters({classes: values}, {debounce: 200});
         });
         buildMulti('versions', 'versionMs', '全部版本', state.filters.versions, function (values) {
+            setFilters({versions: values}, {debounce: 200});
+        });
+        buildMulti('quickVersions', 'quickVersionMs', '全部版本', state.filters.versions, function (values) {
             setFilters({versions: values}, {debounce: 200});
         });
         buildMulti('excludeVersions', 'excludeVersionMs', '不排除', state.filters.excludeVersions, function (values) {

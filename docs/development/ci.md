@@ -25,6 +25,8 @@ unit-test  JVM 单元测试           JUnit XML + HTML 报告
 ui-prepare 生成 UI 设备矩阵        PR 2 台 / main 2 台 / 定时或手动 4 台
 ui-smoke   多屏幕 UI 冒烟          AVD + 安装 APK + UiSmokeTest + 截图/日志/报告
 release    仅 tag v*              原有发布链（签名/资源冒烟/Release/update.json）
+deploy-site   仅 tag v*（每 4 个 release）  Netlify 主站部署（记录器闸门见 §5.1）
+pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发版都部署）
 ```
 
 | Job | 触发 | 超时 | 关键动作 | 失败意味着 |
@@ -35,6 +37,8 @@ release    仅 tag v*              原有发布链（签名/资源冒烟/Release
 | `ui-prepare` | 非 tag | 5m | 按事件生成 AVD 矩阵（PR 圆屏+小屏；main 标准+方屏；schedule/dispatch 全部） | 矩阵脚本/事件分支错误 |
 | `ui-smoke` | 矩阵非空 | 40m/设备 | 独占 runner+AVD；安装 build artifact；执行 `UiSmokeTest`；上传截图/Logcat/XML/HTML/差异 | UI 失败或模拟器基础设施失败（报告区分） |
 | `release` | 仅 `refs/tags/v*` | 45m | 前置校验（tag/versionCode/secrets）→ 签名注入 → `assembleRelease` → 签名+versionCode 校验 → 资源冒烟 → GitHub Release → `update.json` | 发布链失败；测试/规范失败会阻止发布 |
+| `deploy-site` | tag 发布成功 / 手动勾选 `deploy_netlify` | 20m | 读线上 `deploy-manifest.json` → `scripts/site/should-deploy.sh` 判断 → `scripts/site/assemble.sh` → `netlify deploy --prod` → 回读 manifest 校验 | 到了部署节奏但 Netlify 部署失败（secrets 缺失/额度耗尽） |
+| `pages-deploy` | tag 发布成功 | 15m | `gh release download update.json` → `assemble.sh pages` → `upload-pages-artifact` → `deploy-pages` | Pages 未启用（Settings → Pages）、或产物组装失败 |
 
 `build` 与 `unit-test` **并行**、互不 `needs`：编译失败与测试失败在 Actions 页面上是两条独立结果，
 不会因为其中一个失败而看不到另一个的真实状态。`release` 现为 `needs: [build, checks, unit-test]`：任一日常 job 失败，release 不会执行。
@@ -46,12 +50,15 @@ release    仅 tag v*              原有发布链（签名/资源冒烟/Release
 - `pull_request` → `main`：完整日常 CI；`docs/**`、`**.md`、`site/**` 纯文档变更跳过（避免无意义的 APK 构建）。
 - `schedule`（周日 18:00 UTC）：完整 4 设备 UI 矩阵；独立 concurrency group，不被 main push 取消。
 - `workflow_dispatch`：手动触发；`ui_devices=all/round-watch/small-phone/standard-phone/square-watch` 可只跑指定设备；选 tag ref 时仍会走发布链（原有行为）。
+  另有布尔输入 `deploy_netlify`：勾选后跳过「每 4 个 release」的闸门，直接部署 Netlify 官网（取 `releases/latest` 的 tag），用于错别字等紧急文案修正。
+  以及 `deploy_pages`：手动部署 GitHub Pages 备用站（同样取 `releases/latest` 的 tag）。
 
 ### 2.2 并发、缓存、权限
 
 - `concurrency.group = ci-${{ github.ref }}`：同一 ref 连推时取消旧任务；**tag 发布不取消**（`cancel-in-progress` 对 tag 为 false），避免两条发布链互相覆盖。
 - `actions/setup-java@v4` 的 `cache: gradle` 复用 `~/.gradle/caches`；SDK 由 runner 预装 + `scripts/ci-prepare-sdk.sh` 补齐 platform 33。
-- 顶层 `permissions: contents: read`；只有 tag-only 的 `release` job 单独申请 `contents: write`。
+- 顶层 `permissions: contents: read`；只有 tag-only 的 `release` job 单独申请 `contents: write`，
+  `pages-deploy` 单独申请 `pages: write` + `id-token: write`（其余 job 仍只读）。
 - 普通 PR/main push **不注入任何 secrets**；release secrets 只出现在 `release` job 的 `env` 中。
 
 ### 2.3 产物与日志
@@ -128,6 +135,31 @@ release    仅 tag v*              原有发布链（签名/资源冒烟/Release
 > 对 APK 用户**不是秘密**（`BGM_RB_SECRET` 与旧 Basic 头同级：只挡裸 curl 与随手脚本，真正的闸门是服务端 IP 限速 + 只统计有真实业务请求的 tid）。
 > 2026-11-29 起新通道 `/rbp` 用 `BGM_RB_SECRET` 做 enroll 签名，**尚无任何正式包**携带它——第一个带它的 release 才算切换生效。CI 只保证「普通 PR 不接触 secrets、日志不打印明文」。
 
+### 5.1 官网部署节奏（Netlify 每 4 个 release / Pages 每次发版）
+
+| 站点 | 频率 | 判断依据 |
+|---|---|---|
+| Netlify（主站） | 距上次部署累积满 4 个 release（含当前，即中间隔 3 次） | 线上 `deploy-manifest.json` 里的 `releaseTag` |
+| GitHub Pages（备用站） | 每次 tag 发版都部署 | 不做闸门（Pages 不消耗 Netlify 额度） |
+
+- **记录器**：每次部署成功，产物里写入 `deploy-manifest.json`（`releaseTag` / `pending` / `target` / `deployedAt`）。
+  下次发版先 `curl "$SITE_URL/deploy-manifest.json?v=<run_id>"` 读它，再由 `scripts/site/should-deploy.sh`
+  判断「比它更新的 release 数（含当前）是否 ≥ 4」。
+- **为什么不用 release 总数取模**：撤销/删除 Release 会让总数前移，节奏会整体错位（本项目 2026-11-21 撤销过 v1.4.0）。
+- **保守分支**：读不到 manifest，或记录里的 tag 已不在 release 列表（被撤销）→ 照常部署。宁可多花一次额度，也不让官网停在旧文案。
+- **同 tag 补发**：`LAST_TAG == TAG` 直接跳过，不重复消耗额度；要同步文案就用手动 `deploy_netlify`。
+- **降频不影响版本号**：`/api/update.json` 是 Functions 运行时回源 `releases/latest`（`netlify/functions/update.mjs`），
+  与站点文案新旧无关；页面上的版本号与下载链接永远是最新 Release。
+- **Pages 没有 Functions**：产物里的 `api/update.json` 是部署时从当前 Release 资产复制来的静态快照，
+  所以 `site/assets/site.js` 用相对路径 `api/update.json` 取数据（Netlify 根路径下行为等价，`_redirects` 仍命中函数）。
+- **本地自测闸门**（不联网）：
+
+  ```bash
+  printf 'v1.4.4fix\nv1.4.4\nv1.4.3\nv1.4.2\nv1.4.1\n' > /tmp/tags.txt
+  TAG=v1.4.9 LAST_TAG=v1.4.1 RELEASES_FILE=/tmp/tags.txt ./scripts/site/should-deploy.sh   # should=true pending=4
+  TAG=v1.4.9 LAST_TAG=v1.4.2 RELEASES_FILE=/tmp/tags.txt ./scripts/site/should-deploy.sh   # should=false pending=3
+  ```
+
 ## 6. 维护手册
 
 ### 改 workflow 后
@@ -158,6 +190,8 @@ release    仅 tag v*              原有发布链（签名/资源冒烟/Release
 - **UI 冒烟只跑 JVM/模拟器可覆盖的页面骨架**：IJKPlayer/Surface/Service/真实播放链路仍靠真机回归（见 §4 与 `ui-testing.md`）。
 - **Docker/自托管 runner**：未使用；全部 job 使用 GitHub 托管 `ubuntu-latest`，不要求用户电脑/手机在线。
 - **action pin**：10+ 个 action（含 UI matrix）仍是 major tag（validate-ci WARN），供应链加固留作后续小步改进。
+- **GitHub Pages 备用站不提供 Functions**：`/api/update.json` 反代与崩溃反代（`.netlify/functions/crash`）只在 Netlify。
+  备用站给的是静态页面 + 部署时的版本快照；App 端的更新检查与崩溃上报仍然打 Netlify 域名（失败后已有 GitHub 直连/镜像、Supabase 直连兜底）。
 
 ## 8. 本次交付验证记录（2026-11-21）
 

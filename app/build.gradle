@@ -14,6 +14,15 @@ android {
         buildConfig true
     }
 
+    // LAME（LGPL 3.100）用于「音频导出 mp3」；ABI 跟随各变体的 abiFilters（release 只 v7a，debug 加 x86）。
+    // 不写 ndkVersion：沿用 AGP 8.10 的默认 NDK，避免 CI 因版本未预装而失败。
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
     sourceSets {
         main{
             jniLibs.srcDirs = ['libs']
@@ -38,6 +47,13 @@ android {
 
         multiDexEnabled true
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        // NDK 27 不再提供 API 19 的 sysroot：LAME 只用基础 libc，用 21 编即可（minSdk 仍 19）
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_PLATFORM=android-21"
+            }
+        }
 
         ndk {
             //noinspection ChromeOsAbiSupport

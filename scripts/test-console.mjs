@@ -201,7 +201,7 @@ contains('总数查询只排 launch', decoded(totalPath), 'or(crash_type.is.null
 // ---- 活跃打点（今日 / 近 30 天活跃设备，2026-11-28 恢复）
 const launchPath = decoded(CC.buildLaunchQuery(0, NOW));
 contains('活跃打点只取 launch', launchPath, 'crash_type.eq."launch"');
-contains('活跃打点只取必要列', launchPath.split('&')[0], 'select=install_id,created_at');
+contains('活跃打点只取必要列', launchPath.split('&')[0], 'select=install_id,created_at,app_version');
 contains('活跃打点按时间倒序', launchPath, 'order=created_at.desc');
 contains('活跃打点第 2 页 offset', decoded(CC.buildLaunchQuery(1, NOW)), 'offset=1000');
 contains('活跃打点带 30 天窗口下界', launchPath, 'created_at.gte.');
@@ -244,6 +244,83 @@ eq('按小时分桶 13 个桶', hourTrend.buckets.length, 13);
 eq('趋势 max', hourTrend.max, 1);
 eq('自动粒度 7 天 = 天', CC.pickGranularity(new Date(NOW.getTime() - 7 * 86400e3), NOW, 'auto'), 'day');
 eq('自动粒度 90 天 = 周', CC.pickGranularity(new Date(NOW.getTime() - 90 * 86400e3), NOW, 'auto'), 'week');
+
+console.log('\n== Android 版本分布 ==');
+const avRows = [
+    {sdk_int: 33, android_version: '13', install_id: 'a'},
+    {sdk_int: 33, android_version: '13', install_id: 'b'},
+    {sdk_int: 33, android_version: '13.0', install_id: 'a'},
+    {sdk_int: 34, android_version: '14', install_id: 'c'},
+    {sdk_int: null, android_version: '', install_id: 'd'},
+    {sdk_int: 33}
+];
+const avStats = CC.androidVersionStats(avRows, 8);
+eq('总量按行计', avStats.total, 6);
+eq('同一 sdk 的 "13" 与 "13.0" 合并成一行', avStats.buckets.find((b) => b.sdk === 33).count, 4);
+eq('设备数按 install_id 去重', avStats.buckets.find((b) => b.sdk === 33).devices, 2);
+eq('按数量降序，最大值在最前', avStats.buckets[0].sdk, 33);
+eq('sdk 为空归入「未知系统」并排最后', avStats.buckets[avStats.buckets.length - 1].sdk, null);
+eq('版本总数', avStats.versionCount, 3);
+eq('占比合计为 1', Math.round(avStats.buckets.reduce((s, b) => s + b.ratio, 0) * 1000) / 1000, 1);
+const avTop = CC.androidVersionStats(avRows, 1);
+eq('超出 limit 合并成「其他」一行', avTop.buckets.length, 2);
+eq('「其他」的设备数不可相加，返回 null', avTop.buckets[1].devices, null);
+eq('「其他」计数是剩余行之和', avTop.buckets[1].count, 2);
+eq('Android「其他」明细可展开：others 保留被合并的行', avTop.others.length, 2);
+eq('Android 未超 limit 时 others 为空数组', avStats.others.length, 0);
+eq('空数据 total 为 0 而不是 NaN', CC.androidVersionStats([], 4).total, 0);
+const sameCount = CC.androidVersionStats([{sdk_int: 30}, {sdk_int: 31}], 8);
+eq('数量相同时新系统在上', sameCount.buckets[0].sdk, 31);
+
+console.log('\n== 日活序列与版本渗透率 ==');
+// 分桶按本地自然日对齐，所以用本地时间构造，避免测试机时区影响
+const dauNow = new Date(2026, 10, 27, 15, 30, 0);
+const d1 = new Date(2026, 10, 27, 9, 0, 0).toISOString();
+const d1b = new Date(2026, 10, 27, 21, 0, 0).toISOString();
+const d2 = new Date(2026, 10, 26, 12, 0, 0).toISOString();
+const d3 = new Date(2026, 10, 25, 12, 0, 0).toISOString();
+const dauRows = [
+    {install_id: 'a', created_at: d1, app_version: '1.4.4'},
+    {install_id: 'a', created_at: d1b, app_version: '1.4.4'},
+    {install_id: 'b', created_at: d1, app_version: '1.4.3'},
+    {install_id: 'c', created_at: d2, app_version: '1.4.4'},
+    {install_id: 'd', created_at: d3, app_version: '1.4.2'},
+    {install_id: null, created_at: d1, app_version: '1.4.4'},
+    {install_id: 'e', created_at: new Date(2026, 10, 10, 12, 0, 0).toISOString(), app_version: '1.4.0'}
+];
+const dau = CC.dailyActiveSeries(dauRows, dauNow, 7);
+eq('7 天固定 7 个桶（含没有数据的日子）', dau.buckets.length, 7);
+eq('最后一天是今天', dau.buckets[6].label, '11-27');
+eq('今天按 install_id 去重（同设备两次启动只算一次）', dau.buckets[6].count, 2);
+eq('没有 install_id 的行不计入', dau.buckets[6].count, 2);
+eq('窗口外（11-10）不落进任何桶', dau.buckets.reduce((s, b) => s + b.count, 0), 4);
+eq('峰值取最大值', dau.max, 2);
+eq('第一天 delta 为 null', dau.buckets[0].delta, null);
+eq('相邻两天 delta = 差值', dau.buckets[6].delta - dau.buckets[5].delta, dau.buckets[6].count - dau.buckets[5].count);
+eq('空数据 7 个桶且 max 为 0', CC.dailyActiveSeries([], dauNow, 7).max, 0);
+
+// 倒序输入（buildLaunchQuery 按 created_at.desc）：升级过的设备只归最新版本
+const verRows = [
+    {install_id: 'a', created_at: d1, app_version: '1.4.4'},
+    {install_id: 'a', created_at: d3, app_version: '1.4.2'},
+    {install_id: 'b', created_at: d1, app_version: '1.4.4'},
+    {install_id: 'c', created_at: d2, app_version: '1.4.3'},
+    {install_id: 'd', created_at: d2, app_version: ''},
+    {install_id: null, created_at: d1, app_version: '1.4.4'}
+];
+const ver = CC.versionActiveStats(verRows, 8);
+eq('活跃设备总数按 install_id 去重', ver.total, 4);
+eq('升级过的设备只归最新版本', ver.buckets.find((b) => b.version === '1.4.4').count, 2);
+eq('旧版本不再重复计数', ver.buckets.find((b) => b.version === '1.4.2'), undefined);
+eq('空版本归入「未知版本」', ver.buckets.find((b) => b.version === '未知版本').count, 1);
+eq('占比之和为 1', Math.round(ver.buckets.reduce((s, b) => s + b.ratio, 0) * 1000) / 1000, 1);
+const verTop = CC.versionActiveStats(verRows, 1);
+eq('超出 limit 合并「其他」', verTop.buckets.length, 2);
+eq('「其他」设备数可以相加', verTop.buckets[1].count, 2);
+eq('「其他」明细可展开：others 保留被合并的行', verTop.others.length, 2);
+eq('others 里的行不再带 other 标记', verTop.others.every((b) => b.other === undefined), true);
+eq('未超 limit 时 others 为空数组', ver.others.length, 0);
+eq('空数据 total 为 0', CC.versionActiveStats([], 8).total, 0);
 
 console.log('\n== 文本与转义 ==');
 eq('HTML 转义', CC.highlightHtml('<b>x</b>', ['x']), '&lt;b&gt;<mark>x</mark>&lt;/b&gt;');

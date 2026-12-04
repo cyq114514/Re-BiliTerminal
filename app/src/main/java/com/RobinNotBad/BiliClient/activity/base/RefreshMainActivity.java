@@ -13,7 +13,6 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.listener.OnLoadMoreListener;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
-import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.view.ImageAutoLoadScrollListener;
 
@@ -44,8 +43,6 @@ public class RefreshMainActivity extends InstanceActivity {
         swipeRefreshLayout.setEnabled(false);
         swipeRefreshLayout.setRefreshing(true);
         recyclerView = findViewById(R.id.recyclerView);
-        //圆屏：底部安全余量移进列表，卡片铺进弧区不再有水平裁切线（见 BaseActivity 注释）
-        applyRoundListEdgeToEdge(recyclerView);
         recyclerView.setLayoutManager(getLayoutManager());
         //与 RefreshListActivity 同口径：低配设备滚动减负（默认 ItemAnimator 在动态页每行增删都在跑）
         recyclerView.setItemAnimator(null);
@@ -81,8 +78,8 @@ public class RefreshMainActivity extends InstanceActivity {
         pageTitle = findViewById(R.id.pageName);
         if (refreshButton != null) {
             refreshButton.setOnClickListener(v -> triggerRefresh());
-            //显示口径统一走 resolveShowRefresh()（用户开关 ∧ 非圆屏），关闭后长按顶栏时间仍是刷新入口
-            boolean showRefresh = resolveShowRefresh();
+            //显示开关（1.3.3 反馈：刷新按钮老是误触）；关闭后长按顶栏时间仍是刷新入口
+            boolean showRefresh = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true);
             refreshButton.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
             syncTitleMargin(showRefresh);
         }
@@ -140,30 +137,11 @@ public class RefreshMainActivity extends InstanceActivity {
         swipeRefreshLayout.setOnRefreshListener(listener);
         swipeRefreshLayout.setEnabled(true);
         //注册了刷新回调才露出按钮：没注册的页面点了不会有任何反应；
-        //显隐同时吃「显示主页刷新按钮」开关，避免开关关闭后被这里重新亮回来。
-        //必须与 init 同口径：DynamicActivity 等页面在 onCreate 后段才注册回调，
-        //这里只查开关的话会把 init 阶段已按圆屏隐藏的按钮重新点亮（2026-11-28 实测踩过）
+        //显隐同时吃「显示主页刷新按钮」开关，避免开关关闭后被这里重新亮回来
         if (refreshButton != null) {
-            boolean showRefresh = resolveShowRefresh();
+            boolean showRefresh = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true);
             refreshButton.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
             syncTitleMargin(showRefresh);
-        }
-    }
-
-    /**
-     * 顶栏刷新按钮的最终显示口径：用户开关 ∧ 非圆屏。
-     *
-     * <p>圆屏上顶栏两端的刷新胶囊必出圆，会被 BaseActivity 收进底部常驻「⋮」；
-     * 而刷新已有下拉（SwipeRefresh）与长按顶栏时间两个入口，⋮ 为它常驻不值得
-     * （2026-11-28 反馈「刷新按钮太占空间」）。圆屏直接不显示；方屏/手机不变。
-     */
-    private boolean resolveShowRefresh() {
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true)) return false;
-        try {
-            return !ScreenProfile.isRoundUi(this);
-        } catch (Throwable t) {
-            //形态判定异常时按方屏处理：宁多显示一个按钮，不要丢刷新入口
-            return true;
         }
     }
 
