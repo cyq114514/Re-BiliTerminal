@@ -254,7 +254,7 @@ public class BiliTerminal extends Application {
                         //进入软件即检查动态更新并发系统通知（1.4.4fix #17）：只在比上次通知基线增多时发
                         int lastNotified = SharedPreferencesUtil.getInt("dynamic_last_notified", 0);
                         if (updateNum > lastNotified) {
-                            NotifyHelper.notifyMessage(getApplicationContext(),
+                            NotifyHelper.notifyDynamic(getApplicationContext(),
                                     "B 站有新动态", updateNum + " 条新动态，点此查看");
                             SharedPreferencesUtil.putInt("dynamic_last_notified", updateNum);
                         }

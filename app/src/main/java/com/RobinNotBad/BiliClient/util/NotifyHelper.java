@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity;
 import com.RobinNotBad.BiliClient.activity.message.MessageActivity;
 
 /**
@@ -25,8 +26,12 @@ public final class NotifyHelper {
     /** 消息提醒专用通道（API 26+；低版本忽略通道参数） */
     public static final String CHANNEL_ID = "refix_msg";
     private static final String CHANNEL_NAME = "消息提醒";
-    /** 固定通知 id：同一条提醒覆盖更新，不在通知栏堆一串 */
-    private static final int NOTIFY_ID = 0x52464D58;
+    /**
+     * 通知 id 按类型分开：动态 / 消息 各自覆盖自己的上一条，互不顶掉。
+     * 此前固定一个 id，动态通知会把还没看的消息通知顶走。
+     */
+    private static final int NOTIFY_ID_DYNAMIC = 0x52464D44;   // 'RFMD'
+    private static final int NOTIFY_ID_MESSAGE = 0x52464D58;   // 'RFMX'
 
     private NotifyHelper() {
     }
@@ -47,13 +52,37 @@ public final class NotifyHelper {
     }
 
     /**
-     * 发一条「有新消息」通知；开关关闭、系统里禁用通知或任何异常时静默返回。
+     * 发一条「有新消息」通知，点进来落到消息页。
      *
      * @param title 通知标题
      * @param body  通知正文
      */
     public static void notifyMessage(Context context, String title, String body) {
-        if (context == null) return;
+        notify(context, MessageActivity.class, NOTIFY_ID_MESSAGE, title, body);
+    }
+
+    /**
+     * 发一条「有新动态」通知，点进来落到动态页。
+     *
+     * <p>修复前所有通知都写死跳 {@link MessageActivity}：「新动态」点进去落到消息页，
+     * 用户还得自己再切一次。
+     *
+     * @param title 通知标题
+     * @param body  通知正文
+     */
+    public static void notifyDynamic(Context context, String title, String body) {
+        notify(context, DynamicActivity.class, NOTIFY_ID_DYNAMIC, title, body);
+    }
+
+    /**
+     * 统一的发通知实现；开关关闭、系统里禁用通知或任何异常时静默返回。
+     *
+     * @param target 点击通知要打开的页面
+     * @param notifyId 通知 id（同类型覆盖更新，不堆一串）
+     */
+    private static void notify(Context context, Class<?> target, int notifyId,
+                               String title, String body) {
+        if (context == null || target == null) return;
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_NOTIFY_ENABLE, false)) return;
         try {
             NotificationManagerCompat manager = NotificationManagerCompat.from(context);
@@ -61,16 +90,18 @@ public final class NotifyHelper {
             if (!manager.areNotificationsEnabled()) return;
             ensureChannel(context);
 
-            Intent intent = new Intent(context, MessageActivity.class);
-            //从通知点进来时清掉栈里旧的同名页面，避免叠出一串消息页
+            Intent intent = new Intent(context, target);
+            //从通知点进来时清掉栈里旧的同名页面，避免叠出一串同类页
             intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             //FLAG_IMMUTABLE 是 API 23 才有的常量，低版本只能传 0（minSdk 19）
             if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
-            PendingIntent contentIntent = PendingIntent.getActivity(context, 0, intent, flags);
+            //requestCode 用 notifyId 区分，否则不同目标页会复用同一个 PendingIntent
+            PendingIntent contentIntent = PendingIntent.getActivity(context, notifyId, intent, flags);
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(R.mipmap.icon)
+                    //小图标必须是单色 alpha 图：用 mipmap/icon（彩色启动图）会渲染成白方块
+                    .setSmallIcon(R.drawable.ic_stat_notify)
                     .setContentTitle(title == null ? "B 站有新消息" : title)
                     .setContentText(body == null ? "" : body)
                     .setAutoCancel(true)
@@ -78,7 +109,7 @@ public final class NotifyHelper {
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setWhen(System.currentTimeMillis())
                     .setShowWhen(true);
-            manager.notify(NOTIFY_ID, builder.build());
+            manager.notify(notifyId, builder.build());
         } catch (Throwable ignored) {
             //通知属于附加能力，任何机型兼容问题都不应影响消息页
         }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知栏小图标：必须是单色 alpha 图（Android 5.0+ 会把它当遮罩染成白色）。
+     用 mipmap/icon 这类彩色/带背景的启动图，通知栏会显示成一块白方块。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24.0"
+    android:viewportHeight="24.0">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2C10.34,2 9,3.34 9,5V5.29C6.13,6.13 4,8.76 4,12V17L2,19V20H22V19L20,17V12C20,8.76 17.87,6.13 15,5.29V5C15,3.34 13.66,2 12,2ZM12,22C13.1,22 14,21.1 14,20H10C10,21.1 10.9,22 12,22Z" />
+</vector>
