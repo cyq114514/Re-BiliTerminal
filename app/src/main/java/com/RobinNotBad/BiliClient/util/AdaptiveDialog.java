@@ -78,6 +78,13 @@ public final class AdaptiveDialog {
         private CharSequence title;
         private CharSequence message;
         private boolean cancelable = true;
+        /**
+         * 点窗口外空白是否关闭。默认 false（1.4.4 起的既有行为：小屏/圆屏点空白易误触、
+         * 且常点不到被误认为卡住，统一走底部「关闭/确认」按钮）。
+         * 需要标准「点外部关闭」的调用方可用 {@link #setCanceledOnTouchOutside(boolean)} 覆盖，
+         * 不再是一刀切的硬编码。
+         */
+        private boolean canceledOnTouchOutside = false;
         private String[] items;
         private boolean plainItems;
         private int checkedIndex = -1;
@@ -141,6 +148,15 @@ public final class AdaptiveDialog {
 
         public Builder setCancelable(boolean cancelable) {
             this.cancelable = cancelable;
+            return this;
+        }
+
+        /**
+         * 点窗口外空白是否关闭。默认 false（走底部按钮，防小屏/圆屏误触）。
+         * 只有确实需要「点外部即关」的临时弹窗（如选单）才应显式传 true。
+         */
+        public Builder setCanceledOnTouchOutside(boolean canceledOnTouchOutside) {
+            this.canceledOnTouchOutside = canceledOnTouchOutside;
             return this;
         }
 
@@ -231,10 +247,10 @@ public final class AdaptiveDialog {
             com.RobinNotBad.BiliClient.ui.theme.DialogStyle.apply(dialog);
 
             dialog.setCancelable(cancelable);
-            //1.4.4fix：所有弹窗统一改为「关闭按钮」关闭，不再支持点空白处关闭——
-            //小屏/圆屏上点空白区域既容易误触、又常常点不到（被误认为卡住）。
-            //无按钮的弹窗已在 buildButtons() 自动补一个底部居中的「关闭」。
-            dialog.setCanceledOnTouchOutside(false);
+            //1.4.4fix：默认所有弹窗走「关闭按钮」，不点空白关闭——小屏/圆屏上点空白区域
+            //既容易误触、又常常点不到（被误认为卡住）。无按钮的弹窗已在 buildButtons() 自动补
+            //一个底部居中的「关闭」。需要标准「点外部关闭」的调用方用 setCanceledOnTouchOutside(true) 覆盖。
+            dialog.setCanceledOnTouchOutside(canceledOnTouchOutside && cancelable);
             if (dismissListener != null) dialog.setOnDismissListener(dismissListener);
             if (cancelListener != null) dialog.setOnCancelListener(cancelListener);
 

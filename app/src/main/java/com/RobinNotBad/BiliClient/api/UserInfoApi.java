@@ -267,14 +267,19 @@ public class UserInfoApi {
         result.is_follow_display = is_follow_display;
         result.sex = userSex;
         result.ipLocation = userIpLocation;
-        //互关状态：card 接口只给「我是否关注他」(following)，没有「他是否也关注我」。
-        //补查一次关系接口，attribute==6 即互关；失败/未登录时静默保持 false，不阻断页面加载。
-        fillMutualFollow(result);
+        //互关状态不再在这里顺手查：card/notice/acc-info 已是 3 次请求，再无条件补一次关系
+        //接口会让「批量拉用户」的调用方变成 N+1（账号切换、消息页逐个补名等）。
+        //需要展示「已互关」的页面自行调用 {@link #fillMutualFollow(UserInfo)}。
         return result;
     }
 
-    /** 用 x/relation/relations 查询目标用户与当前登录用户的互关关系（attribute==6 为互关）。 */
-    private static void fillMutualFollow(UserInfo user) {
+    /**
+     * 用 x/relation/relations 查询目标用户与当前登录用户的互关关系（attribute==6 为互关）。
+     *
+     * <p>公开而非包内私有：调用方按需触发，避免 {@link #getUserInfo(long)} 每次都多发一次请求
+     * 造成 N+1。失败/未登录时静默保持 false，不阻断页面加载；可重复调用（幂等）。
+     */
+    public static void fillMutualFollow(UserInfo user) {
         if (user == null || user.mid <= 0) return;
         //未登录查关系必然失败，直接跳过这次多余请求
         if (com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getLong(
