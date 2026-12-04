@@ -27,6 +27,12 @@ public class NotificationBackgroundSettingsActivity extends RefreshListActivity 
                         context.getString(R.string.desc_resume_page), "false"));
                 add(new SettingSection("switch", "后台/熄屏继续播放", "player_background",
                         "退到后台或熄屏时继续播放，并挂出通知栏遥控", "false"));
+                //1.4.5 #7：新消息低遮挡悬浮胶囊，点一下直达对应页面
+                add(new SettingSection("switch", "新消息悬浮气泡", SharedPreferencesUtil.REFIX_MSG_BUBBLE,
+                        "有新消息时在页面下方弹低遮挡胶囊，点一下直达对应页面", "true"));
+                //1.4.5 #17：私信/动态更新发系统通知，进入软件立即检查
+                add(new SettingSection("switch", "系统通知提醒", SharedPreferencesUtil.REFIX_NOTIFY_ENABLE,
+                        "收到私信、动态更新时发系统通知，进入软件立即检查提醒；通知可左滑关闭（需要在系统里允许通知权限）", "false"));
             }
         };
         return sectionList;
