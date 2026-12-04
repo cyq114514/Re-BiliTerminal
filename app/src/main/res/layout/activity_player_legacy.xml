@@ -686,6 +686,23 @@
                 android:textColor="@color/divider_gray"
                 android:textSize="14sp" />
 
+            <!-- 调音面板的确认键（1.4.5）：与新版 activity_player.xml 同 id 同类型，
+                 保证「旧版控制栏样式」用户也能点到「完成」。两套布局 id/类型必须一致，
+                 否则 PlayerLegacyLayoutInflationTest 会失败，且旧样式用户 findViewById 会 NPE -->
+            <TextView
+                android:id="@+id/text_volume_confirm"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/player_panel_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingHorizontal="18dp"
+                android:paddingVertical="6dp"
+                android:text="完成"
+                android:textColor="@color/textwhite"
+                android:textSize="12sp" />
+
         </LinearLayout>
 
 
