@@ -16,7 +16,6 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.PorterDuff;
-import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.AnimationDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -2316,43 +2315,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
 
         //圆屏形态统一由 ScreenProfile 判定（API 19 安全、支持自动/强制三态）
-        //长条屏（手机开圆屏适配）：圆表按 26dp 侧列摆没问题，2:1 的屏上侧列会显得很小，
-        //视频也被挤窄；高度充裕时按普通屏的 32dp 走。
         boolean roundLayout = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this);
-        //圆表接近正方形；明显不是正方形（手机横竖屏都算）时按普通屏尺寸走
-        boolean longRound = Math.max(screen_width, screen_height)
-                > Math.min(screen_width, screen_height) * 1.3f;
-        int roundVideoY = 0;
 
         if (roundLayout) {
-            //圆屏视频不再取"圆内最大内接矩形"：那样视频（384 屏上是 335×188）会占满整条中带，
-            //左右按钮列、字幕、底排全部被挤到画面上，用户看到的就是"控件被裁/被遮挡/字幕挤进视频"
-            //（2026-11-27 圆表实测）。改为给控制带让位：左右各留按钮列、上留 39dp 顶栏、
-            //下留到 底排上缘(dp58) 的一整条带；视频 letterbox 在剩余区域里并靠上放置，
-            //于是进度条/底排/字幕全部落在画面之外，左右列不再与画面内容争抢可读性。
+            //1.4.2 口径：取圆内最大内接矩形，视频居中铺满中带
             float video_mul = (float) height / (float) width;
-            int sidePad = ToolsUtil.dp2px(longRound ? 32f : 26f);  //左右控制列
-            int topBand = ToolsUtil.dp2px(39f);      //时钟 + 标题（顶栏实测 0-97px）
-            //长条屏上顶栏随界面缩放一起长高，固定 39dp 会让视频顶部钻到标题卡下面；
-            //改用实测底边。圆表没有缩放问题时仍走 39dp，避免把视频带压小。
-            if (longRound && layout_top != null && layout_top.getBottom() > 0)
-                topBand = layout_top.getBottom() + ToolsUtil.dp2px(2f);
-            int availW = Math.max(ToolsUtil.dp2px(80f), screen_width - sidePad * 2);
-            int availH = Math.max(ToolsUtil.dp2px(60f),
-                    screen_height - topBand - ToolsUtil.dp2px(58f));
-            if (availW * height >= availH * width) {
-                video_height = availH;
-                video_width = (int) (availH / video_mul + 0.5f);
-            } else {
-                video_width = availW;
-                video_height = (int) (availW * video_mul + 0.5f);
-            }
-            Logu.v("video", "圆屏可用带 " + availW + "x" + availH
-                    + (longRound ? "（长条屏，侧列 32dp）" : "（圆表，侧列 26dp）"));
-            //在「顶栏之下、底排之上」这条带里垂直居中。圆表上视频高度本来就占满
-            //可用带，居中与原来的贴顶几乎等价；长条屏上视频受宽度限制、下方大片留黑，
-            //贴顶会像"画面挂在屏幕上方"（1.4.3 反馈），居中后才是正常的播放位置。
-            roundVideoY = topBand + Math.max(0, (availH - video_height) / 2);
+            double sqrt = Math.sqrt(screen_width * screen_width / ((double) (height * height) / (width * width) + 1));
+            video_height = (int) (sqrt * video_mul + 0.5);
+            video_width = (int) (sqrt + 0.5);
         } else {
             int width_case1 = width * screen_height / height;
             int height_case2 = height * screen_width / width;
@@ -2366,16 +2336,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
 
-        final float targetY = roundLayout
-                ? roundVideoY
-                : (screen_height - video_height) / 2f;
+        //1.4.2：方屏与圆屏都按几何居中
+        final float targetY = (screen_height - video_height) / 2f;
 
         runOnUiThread(() -> {
             layout_video.setLayoutParams(new RelativeLayout.LayoutParams(video_width, video_height));
             Logu.v("改变视频区域大小", video_width + "x" + video_height);
             video_origX = (screen_width - video_width) / 2f;
-            //圆屏：放进「顶栏之下、底排之上」的控制带并在带内垂直居中；
-            //方屏/手机维持原来的几何居中
+            //1.4.2：视频几何居中，圆屏不做额外控制带偏移
             video_origY = targetY;
 
             layout_video.postDelayed(() -> {
@@ -5036,16 +5004,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         if (screen_round) {
             int padding = (int) (screen_width * 0.03);
-            //长条屏（手机开圆屏适配，横竖屏都算）与圆表的差别：圆表 384×384 上 26dp 侧列是合适的，
-            //但同样的 26dp 放到手机上只占屏宽很小一块，图标缩成一个小点；底排两侧
-            //18% 的内缩也会把整行挤小。高度/宽度充裕时按普通屏尺寸走。
-            boolean longRound = Math.max(screen_width, screen_height)
-                    > Math.min(screen_width, screen_height) * 1.3f;
-            int roundSideSizeDp = longRound ? 32 : 26;
-            int roundSideSizePx = ToolsUtil.dp2px(roundSideSizeDp);
-            int roundSideBg = longRound
-                    ? R.drawable.player_round_circle_bg
-                    : R.drawable.player_round_chip_bg;
 
             LinearLayout.LayoutParams progressParams = (LinearLayout.LayoutParams) seekbar_progress.getLayoutParams();
             progressParams.leftMargin = padding * 4;
@@ -5085,28 +5043,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
             }
 
-            //圆屏底排：圆表屏底弦宽只有 ~130px，5 键必须上移并加宽侧边距才落在圆内；
-            //长条屏底边是直角、宽度也够，不用再让出 18%×2，否则底排会被 fitBottomButtons
-            //缩一圈（1.4.3 反馈"底部按钮显示不全/变小"）。旧版 1.3.9 仍只内缩一个 padding
-            int roundSidePadding = legacy_control_layout
-                    ? padding
-                    : (longRound ? padding : padding * 6);
+            //圆屏底排：屏底弦宽只有 ~130px，5 键必须上移并加宽侧边距才落在圆内。
+            //旧版控制栏（1.3.9 XML）本来就是通栏灰条，只内缩一个 padding。
+            int roundSidePadding = legacy_control_layout ? padding : padding * 6;
             bottom_buttons.setPadding(roundSidePadding, 0, roundSidePadding, padding);
 
             //圆屏上下边缘的弦宽放不下完整卡片：顶/底不铺卡片底，回到浮动控件。
             //底部 5 个键各自套圆形卡底（播放键仍是强调色圆底，在 applyPlayerVisualTheme 里覆盖）；
             //文字补一层柔和阴影，亮画面下才读得清。
             if (bottom_control != null && !legacy_control_layout) {
-                //圆屏不铺卡片底：拆掉卡底/内边距，让整条底栏沉到"视频下缘之下"。
-                //margin 与 changeVideoSize() 的圆屏尺寸算法配套：视频底 ≈ y235，margin 24dp
-                //把卡顶推到 y220、底排压在 y269-322（该处弦宽 283px ≥ 满编 5 键的 268px），
-                //底排/进度条不再压画面；字幕锚在卡上方，落在视频下缘而不是屏幕正中。
-                //旧版（1.3.9）底栏本来就是通栏灰条、贴屏底，不改 margin/背景/内边距。
                 bottom_control.setBackground(null);
                 bottom_control.setPadding(0, 0, 0, 0);
                 ViewGroup.LayoutParams bcLp = bottom_control.getLayoutParams();
                 if (bcLp instanceof RelativeLayout.LayoutParams) {
-                    ((RelativeLayout.LayoutParams) bcLp).setMargins(0, 0, 0, ToolsUtil.dp2px(24f));
+                    ((RelativeLayout.LayoutParams) bcLp).setMargins(0, 0, 0, padding * 5);
                     bottom_control.setLayoutParams(bcLp);
                 }
             }
@@ -5116,7 +5066,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 for (int bottomBtnId : bottomBtnIds) {
                     View bottomBtn = findViewById(bottomBtnId);
                     if (bottomBtn != null)
-                        bottomBtn.setBackgroundResource(roundSideBg);
+                        bottomBtn.setBackgroundResource(R.drawable.player_circle_bg);
                 }
             }
 
@@ -5125,7 +5075,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (!legacy_control_layout) left_control.setPadding(padding * 3, 0, 0, 0);
             right_control.setPadding(0, 0, legacy_control_layout ? padding : padding * 4, 0);
             //右列：圆表缩到 26dp（底排上移后 32dp 整列会压到最下面那颗按钮）；
-            //长条屏高度够，用 32dp，图标才不至于缩成一个小点。
             //旧版右列本身就是 28dp 方键、底排也不上移，按 1.3.9 保持原尺寸
             if (!legacy_control_layout) {
                 int[] roundRightBtnIds = {R.id.danmaku_btn, R.id.rotate_btn, R.id.menu_btn};
@@ -5133,24 +5082,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     View roundBtn = findViewById(roundRightBtnId);
                     if (roundBtn == null) continue;
                     ViewGroup.LayoutParams rp = roundBtn.getLayoutParams();
-                    rp.width = roundSideSizePx;
-                    rp.height = roundSideSizePx;
+                    rp.width = ToolsUtil.dp2px(26f);
+                    rp.height = ToolsUtil.dp2px(26f);
                     roundBtn.setLayoutParams(rp);
-                    //左右列叠在画面两侧（视频内接矩形占满中带，列是躲不开的），
-                    //换 90% 实底 + 白描边，亮画面读得清、黑背景勾得出完整轮廓
-                    roundBtn.setBackgroundResource(roundSideBg);
-                    //图标内衬按按钮大小同比收：26dp 还留 7dp 时内容只剩 12dp，
-                    //圆表上看上去就像"按钮里只有一个小点"（1.4.3 反馈）
-                    int roundIconPad = ToolsUtil.dp2px(roundSideSizeDp * 0.22f);
-                    roundBtn.setPadding(roundIconPad, roundIconPad, roundIconPad, roundIconPad);
-                }
-                //左列的 ±10s 随后会移进 ☰ 快捷行（30dp 文字胶囊），保持 chip 圆角；
-                //倍速圆钮跟侧列同一套圆底
-                int[] roundLeftIds = {R.id.button_seek_back, R.id.button_seek_forward};
-                for (int roundLeftId : roundLeftIds) {
-                    View roundLeft = findViewById(roundLeftId);
-                    if (roundLeft != null)
-                        roundLeft.setBackgroundResource(R.drawable.player_round_chip_bg);
                 }
             }
 
@@ -5170,7 +5104,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                 int columnWidth = legacy_control_layout
                         ? ToolsUtil.dp2px(28f) + padding
-                        : roundSideSizePx + padding * 4;
+                        : ToolsUtil.dp2px(26f) + padding * 4;
                 int maxRowWidth = Math.max(screen_width - columnWidth - ToolsUtil.dp2px(8f), ToolsUtil.dp2px(56f));
                 ViewGroup.LayoutParams rowParams = right_second.getLayoutParams();
                 rowParams.width = maxRowWidth;
@@ -5179,25 +5113,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 Logu.e("round", "右侧按钮列圆屏布局调整失败: " + e.getMessage());
             }
 
-            //弹幕区对齐"视频带"：左右与视频同宽（各 roundSideSizePx），下 60dp 让整条弹幕带都落在可视圆内
-            //（旧值 0/padding*3 会让顶部两行弹幕直接飞出圆外被表圈吃掉）；
-            //上留 58dp：顶栏（时钟+标题）圆屏实测到 y109，旧值 32dp 与标题重叠 33px，弹幕会从标题后穿过
             RelativeLayout.LayoutParams danmakuParams = (RelativeLayout.LayoutParams) mDanmakuView.getLayoutParams();
-            danmakuParams.setMargins(roundSideSizePx, ToolsUtil.dp2px(58f),
-                    roundSideSizePx, ToolsUtil.dp2px(60f));
+            danmakuParams.setMargins(0, padding * 3, 0, padding * 3);
             mDanmakuView.setLayoutParams(danmakuParams);
-            //DFM 每帧排版宽度取自 surface 画布（DrawHandler:637 setExtraData → AndroidDisplayer.update
-            //用 canvas.getWidth() 覆盖 notifyDispSizeChanged 的值），恒为全屏宽，view 内缩不生效；
-            //而父容器 root_layout / control_layout 都是 clipChildren=false（activity_player.xml），
-            //弹幕会飞出本 view（280 宽）盖住标题/左右列/时间条/底排（2026-11-27 圆表实测）。
-            //手机上 view=match_parent=画布宽，不触发。这里把弹幕绘制裁进弹幕带。
-            //已知限制：顶部/底部固定弹幕仍按全屏宽居中，会偏右 ~26dp（只裁绘制不改排版）。
-            final View danmakuClipView = (View) mDanmakuView;
-            danmakuClipView.post(() -> {
-                if (danmakuClipView.getWidth() > 0 && danmakuClipView.getHeight() > 0)
-                    danmakuClipView.setClipBounds(new Rect(0, 0,
-                            danmakuClipView.getWidth(), danmakuClipView.getHeight()));
-            });
 
             text_subtitle.setMaxWidth((int) (screen_width * 0.65));
 
