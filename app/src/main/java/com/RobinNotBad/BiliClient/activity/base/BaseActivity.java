@@ -23,6 +23,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
+import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
@@ -92,12 +93,6 @@ public class BaseActivity extends AppCompatActivity {
     private boolean roundUi;
     /** 默认圆屏内缩（px）。roundInsetT 用于没有顶栏的全屏提示页 */
     private int roundInsetH, roundInsetB, roundInsetT;
-    /**
-     * 圆屏列表页已把底部余量移进列表内部（{@link #applyRoundListEdgeToEdge}）。
-     * onStart 会复核一次圆屏内缩（见 {@link #applyRoundContentPadding()} 调用链），
-     * 没有这个标志就会把余量重新打回内容容器，列表贴弧白做。
-     */
-    private boolean roundListEdgeToEdge;
     /** 用户手设了「界面边距」时沿用旧逻辑，不再叠加默认圆屏内缩 */
     private boolean customPaddingApplied;
 
@@ -505,9 +500,7 @@ public class BaseActivity extends AppCompatActivity {
         if (customPaddingApplied || !roundUi || !roundContentInset()) return;
         View top = findViewById(R.id.top);
         boolean hasTopBar = top != null && top.getVisibility() == View.VISIBLE;
-        //列表页已把底部余量移进列表内部：复核时底部保持 0，别把贴弧改回去
-        applyContentPadding(roundInsetH, hasTopBar ? 0 : roundInsetT, roundInsetH,
-                roundListEdgeToEdge ? 0 : roundInsetB);
+        applyContentPadding(roundInsetH, hasTopBar ? 0 : roundInsetT, roundInsetH, roundInsetB);
     }
 
     /**
@@ -546,29 +539,6 @@ public class BaseActivity extends AppCompatActivity {
             return;
         }
         content.setPadding(left, top, right, bottom);
-    }
-
-    /**
-     * 圆屏列表页：把内容容器的底部安全余量挪进列表内部（{@code clipToPadding=false}）。
-     *
-     * <p>底部余量压在 {@code android.R.id.content} 上时，列表可视底边是一条水平直线，
-     * 卡片一到这条线就整体消失，观感像「被一条线裁切」（2026-11-28 圆表实测反馈）。
-     * 余量移进 RecyclerView 后，卡片滚动中自然铺进底部弧区、被圆弧逐行裁掉；
-     * 滚到底时最后一张卡仍能完整滑进安全区。仅滚动内容受影响——顶栏等固定控件
-     * 继续吃容器 inset，{@code ScreenProfile} 的 insetV 口径本身不变。
-     *
-     * <p>只在 roundUi 下生效：方形设备上「界面边距」留出的底边是用户要的留白，不能吃掉。
-     * 必须在 setContentView 之后调（余量在 setContentView 入口处才打到 content 上）。
-     */
-    protected void applyRoundListEdgeToEdge(RecyclerView recyclerView) {
-        if (recyclerView == null || screenProfile == null || !screenProfile.roundUi) return;
-        View content = findViewById(android.R.id.content);
-        if (content == null || content.getPaddingBottom() <= 0) return;
-        recyclerView.setPadding(0, 0, 0, content.getPaddingBottom());
-        recyclerView.setClipToPadding(false);
-        content.setPadding(content.getPaddingLeft(), content.getPaddingTop(),
-                content.getPaddingRight(), 0);
-        roundListEdgeToEdge = true;
     }
 
     @Override
@@ -808,16 +778,17 @@ public class BaseActivity extends AppCompatActivity {
                             pagename.setPadding(0, 0, ToolsUtil.dp2px(5), 0);
 
                             //「回首页」小房子原本锚在 timeText 左侧；圆屏把 timeText 和标题
-                            //都改成居中后，它会压住标题左端的返回箭头。返回箭头已覆盖导航
-                            //（底部「⋮」收纳按钮 2026-11-28 整体移除，不再有收纳出口），
-                            //直接隐藏；非圆屏保持 XML 的原始位置。
+                            //都改成居中后，它会压住标题左端的返回箭头。圆屏上顶栏两端本来就在
+                            //圆弧外，直接收进底部「⋮」；非圆屏保持 XML 的原始位置。
                             View homeBtn = findViewById(R.id.home_btn);
                             if (homeBtn != null && homeBtn.getVisibility() == View.VISIBLE) {
+                                homeBtn.setTag(R.id.round_overflow_hidden, Boolean.TRUE);
                                 homeBtn.setVisibility(View.GONE);
                             }
 
-                            //顶栏左右两端的动作按钮（刷新/听歌…）在圆屏上落在圆弧外，
-                            //再往下挪也放不进 68px 高的顶栏，这里不再逐个把按钮对齐到父容器左右。
+                            //顶栏左右两端的动作按钮（刷新/回首页/批量/听歌…）在圆屏上落在圆弧外，
+                            //再往下挪也放不进 68px 高的顶栏。统一在 setRound 末尾收进圆内「更多」按钮，
+                            //这里不再逐个把按钮对齐到父容器左右。
                             Logu.d("round", "ok");
                         }
                     } catch (Throwable e) {
@@ -831,6 +802,10 @@ public class BaseActivity extends AppCompatActivity {
             //没有顶栏的提示页（Dialog/Tutorial/Catch）在这里补顶部安全边距；
             //有顶栏的页面 hasTopBar=true，不会重复内缩。
             applyRoundContentPadding();
+            refreshRoundTopbarOverflow();
+        } else if (roundOverflowButton != null) {
+            //自己管圆屏布局的全屏页（播放器/看图/短视频）不接管顶栏动作
+            roundOverflowButton.setVisibility(View.GONE);
         }
 
         //卡片/胶囊透明度：onStart 每次返回都复核一次，设置页改完返回立即生效；
@@ -856,6 +831,175 @@ public class BaseActivity extends AppCompatActivity {
                         }
                     });
         }
+    }
+
+    // ---------------------------------------------------------------- 圆屏顶栏「更多」
+
+    /** 圆内「更多」按钮：32dp 视觉 + 48dp 触摸区，落在底部安全带（距底 3dp） */
+    private View roundOverflowButton;
+    private ViewGroup roundOverflowTop;
+    private final ArrayList<View> roundOverflowActions = new ArrayList<>();
+    private final ArrayList<String> roundOverflowLabels = new ArrayList<>();
+    private boolean roundOverflowRefreshScheduled;
+
+    private void ensureRoundOverflowButton() {
+        if (roundOverflowButton != null || !(getWindow().getDecorView() instanceof ViewGroup)) return;
+        final ViewGroup decor = (ViewGroup) getWindow().getDecorView();
+        TextView fab = new TextView(this);
+        fab.setText("⋮");
+        fab.setTextSize(20);
+        fab.setTextColor(0xFFFFFFFF);
+        fab.setGravity(Gravity.CENTER);
+        fab.setContentDescription("更多操作");
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0x66000000);
+        bg.setStroke(ToolsUtil.dp2px(1), 0x40FFFFFF);
+        fab.setBackground(bg);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ToolsUtil.dp2px(32), ToolsUtil.dp2px(32),
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        //18% 底边距（384 下 68px）刚好容下 32dp 按钮 + 3dp 边距，不压列表最后一行
+        lp.bottomMargin = ToolsUtil.dp2px(3);
+        fab.setVisibility(View.GONE);
+        fab.setOnClickListener(v -> showRoundOverflowMenu());
+        decor.addView(fab, lp);
+        roundOverflowButton = fab;
+        //32dp 视觉按钮触摸区补到 48dp（Wear 最小点击目标），视觉不变
+        decor.post(() -> {
+            if (roundOverflowButton == null) return;
+            Rect hit = new Rect();
+            roundOverflowButton.getHitRect(hit);
+            int expand = ToolsUtil.dp2px(8);
+            hit.inset(-expand, -expand);
+            decor.setTouchDelegate(new TouchDelegate(hit, roundOverflowButton));
+        });
+    }
+
+    private void refreshRoundTopbarOverflow() {
+        ViewGroup top = findViewById(R.id.top);
+        if (top == null) {
+            if (roundOverflowButton != null) roundOverflowButton.setVisibility(View.GONE);
+            return;
+        }
+        ensureRoundOverflowButton();
+        if (top != roundOverflowTop) {
+            roundOverflowTop = top;
+            top.addOnLayoutChangeListener((v, left, topEdge, right, bottom,
+                                           oldLeft, oldTop, oldRight, oldBottom) ->
+                    scheduleRoundOverflowRefresh());
+        }
+        scheduleRoundOverflowRefresh();
+    }
+
+    private void scheduleRoundOverflowRefresh() {
+        if (roundOverflowRefreshScheduled) return;
+        final ViewGroup top = roundOverflowTop;
+        if (top == null) return;
+        roundOverflowRefreshScheduled = true;
+        top.post(() -> {
+            roundOverflowRefreshScheduled = false;
+            collectRoundOverflowActions();
+        });
+    }
+
+    /**
+     * 把顶栏里落到圆弧外的可见动作收进「更多」。
+     *
+     * <p>只收 clickable 的子 View，pageName/timeText 按引用排除；已经收过的按钮用 tag 记住，
+     * 避免 onStart 复核时把"自己收走的 GONE"当成"页面隐藏"而丢出菜单。
+     */
+    private void collectRoundOverflowActions() {
+        ViewGroup top = roundOverflowTop;
+        if (top == null) return;
+        TextView pageName = findViewById(R.id.pageName);
+        TextView clock = findViewById(R.id.timeText);
+        View decor = getWindow().getDecorView();
+        int screenW = decor.getWidth();
+        int screenH = decor.getHeight();
+        if (screenW <= 0 || screenH <= 0) return;
+        int cx = screenW / 2;
+        int cy = screenH / 2;
+        int radius = RoundGeometry.radius(screenW, screenH);
+        float tolerance = ToolsUtil.dp2px(2);
+
+        ArrayList<View> actions = new ArrayList<>();
+        ArrayList<String> labels = new ArrayList<>();
+        for (int i = 0; i < top.getChildCount(); i++) {
+            View child = top.getChildAt(i);
+            if (child == pageName || child == clock || child == roundOverflowButton) continue;
+            boolean hiddenByUs = Boolean.TRUE.equals(child.getTag(R.id.round_overflow_hidden));
+            if (child.getVisibility() != View.VISIBLE && !hiddenByUs) continue;
+            if (!child.isClickable()) continue;
+            if (hiddenByUs) {
+                actions.add(child);
+                labels.add(roundOverflowLabel(child, labels.size()));
+                continue;
+            }
+            Rect rect = new Rect();
+            if (!child.getGlobalVisibleRect(rect) || rect.isEmpty()) continue;
+            if (RoundGeometry.maxCornerDepth(rect, cx, cy, radius) > tolerance) {
+                actions.add(child);
+                labels.add(roundOverflowLabel(child, labels.size()));
+            }
+        }
+
+        //页面后来把某个动作放到圆内（或自己隐藏了）时，清掉"我们收走"的标记，不强行改可见性
+        for (View old : roundOverflowActions) {
+            if (!actions.contains(old)) old.setTag(R.id.round_overflow_hidden, null);
+        }
+        for (View action : actions) {
+            action.setTag(R.id.round_overflow_hidden, Boolean.TRUE);
+            if (action.getVisibility() == View.VISIBLE) action.setVisibility(View.GONE);
+        }
+
+        boolean changed = actions.size() != roundOverflowActions.size();
+        if (!changed) {
+            for (int i = 0; i < actions.size(); i++) {
+                if (actions.get(i) != roundOverflowActions.get(i)
+                        || !labels.get(i).equals(roundOverflowLabels.get(i))) {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (changed) {
+            roundOverflowActions.clear();
+            roundOverflowActions.addAll(actions);
+            roundOverflowLabels.clear();
+            roundOverflowLabels.addAll(labels);
+        }
+        if (roundOverflowButton != null) {
+            roundOverflowButton.setVisibility(roundOverflowActions.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private String roundOverflowLabel(View view, int index) {
+        if (view instanceof TextView) {
+            CharSequence text = ((TextView) view).getText();
+            if (!TextUtils.isEmpty(text)) return text.toString();
+        }
+        CharSequence desc = view.getContentDescription();
+        if (!TextUtils.isEmpty(desc)) return desc.toString();
+        return "操作 " + (index + 1);
+    }
+
+    private void showRoundOverflowMenu() {
+        if (roundOverflowActions.isEmpty()) return;
+        final ArrayList<View> actions = new ArrayList<>(roundOverflowActions);
+        //标签现场取：批量按钮会从「批量」变成「取消/删除(n)」，用收集时的旧标签会误导
+        String[] labels = new String[actions.size()];
+        for (int i = 0; i < actions.size(); i++) labels[i] = roundOverflowLabel(actions.get(i), i);
+        AdaptiveDialog.Builder builder = new AdaptiveDialog.Builder(this)
+                .setTitle("页面操作")
+                //与私信长按菜单同一口径：小弹窗不允许点外/返回误取消
+                .setCancelable(false);
+        builder.setItems(labels, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (which >= 0 && which < actions.size()) actions.get(which).performClick();
+                })
+                .setNegativeButton("取消", null);
+        builder.show();
     }
 
     @Override
@@ -927,10 +1071,8 @@ public class BaseActivity extends AppCompatActivity {
         //挂到内容容器上而不是 DecorView：内容容器带着「界面边距」的 padding，提示条才会跟着内缩，
         //不会掉进圆屏设备的下巴里（DecorView 现在没有 padding 了，见 applyContentPadding）
         View host = findViewById(android.R.id.content);
-        //贴弧列表页（applyRoundListEdgeToEdge）把容器底部余量移进了列表，容器 padding 归零后
-        //提示条会重新落进下巴（批次 8 圆屏冒烟实测 downloads 页出圆 7dp）——把该余量作为
-        //Snackbar 的 bottomMargin 传回去，提示条抬回圆内
-        int bottomInset = (roundListEdgeToEdge && screenProfile != null) ? roundInsetB : 0;
+        //贴弧列表随圆屏回退一并移除（1.4.2 口径）：容器 padding 不会被清零，提示条无需补余量
+        int bottomInset = 0;
         MsgUtil.processSnackEvent(event, host != null ? host : getWindow().getDecorView().getRootView(),
                 bottomInset);
         //sticky 事件只应被消费一次：此前 onStart 注册与 onResume 各取一次，换页后还会把

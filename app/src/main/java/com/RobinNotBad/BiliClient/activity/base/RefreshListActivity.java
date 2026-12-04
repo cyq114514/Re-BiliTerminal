@@ -48,8 +48,6 @@ public class RefreshListActivity extends BaseActivity {
             setAmbientBreathing(true);
         }
         recyclerView = findViewById(R.id.recyclerView);
-        //圆屏：底部安全余量移进列表，卡片铺进弧区不再有水平裁切线（见 BaseActivity 注释）
-        applyRoundListEdgeToEdge(recyclerView);
         recyclerView.setHasFixedSize(true);
         //列表是滚动加载内容，默认 item 动画在低配手表上开销明显，关闭
         recyclerView.setItemAnimator(null);

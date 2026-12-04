@@ -81,8 +81,6 @@ public class LocalListActivity extends InstanceActivity {
         setMenuClick();
 
         recyclerView = findViewById(R.id.recyclerView);
-        //圆屏：底部安全余量移进列表，卡片铺进弧区不再有水平裁切线（见 BaseActivity 注释）
-        applyRoundListEdgeToEdge(recyclerView);
 
         swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
         swipeRefreshLayout.setOnRefreshListener(this::refresh);
