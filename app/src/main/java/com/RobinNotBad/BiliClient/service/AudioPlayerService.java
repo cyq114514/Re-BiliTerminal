@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -81,6 +82,9 @@ public class AudioPlayerService extends Service {
     public static final String ACTION_PREV = "com.RobinNotBad.BiliClient.action.AUDIO_PREV";
     public static final String ACTION_STOP = "com.RobinNotBad.BiliClient.action.AUDIO_STOP";
     public static final String ACTION_SEEK = "com.RobinNotBad.BiliClient.action.AUDIO_SEEK";
+    /** 定时关闭：只暂停并保留队列（不 stopPlayback），分钟数放在 {@link #EXTRA_SLEEP_MINUTES}，&lt;=0 表示取消 */
+    public static final String ACTION_SLEEP_TIMER = "com.RobinNotBad.BiliClient.action.AUDIO_SLEEP_TIMER";
+    public static final String EXTRA_SLEEP_MINUTES = "sleep_minutes";
     public static final String EXTRA_POSITION = "position";
 
     private static final String TAG = "audio-diag";
@@ -178,6 +182,16 @@ public class AudioPlayerService extends Service {
     private boolean triedDownload = false;
     /** 起播看门狗（主线程投递，换歌/换线/成功起播时都要撤销） */
     private Runnable startupWatchdog;
+
+    /**
+     * 定时关闭的到期时刻（{@link SystemClock#elapsedRealtime()}，0 = 未启用）。
+     *
+     * <p>静态 + volatile：听歌页与全站悬浮胶囊要在同一进程内读剩余时间，而定时器的宿主必须是服务
+     * ——挂在页面上时用户退出听歌页（回桌面继续听）计时就断了。
+     * 进程被杀时定时一并失效（无 Alarm 兜底，与项目「不引入 AlarmManager/WorkManager」一致）。
+     */
+    private static volatile long sleepDeadlineAt = 0;
+    private final Runnable sleepRunnable = () -> onSleepTimerFired();
 
     //候选地址与缓存
     private final List<String> currentUrls = new ArrayList<>();
@@ -307,6 +321,26 @@ public class AudioPlayerService extends Service {
         sendAction(context, ACTION_STOP);
     }
 
+    /**
+     * 设置定时关闭：{@code minutes <= 0} 取消。
+     *
+     * <p>到点只做「暂停」：不调 {@link #stopPlayback()}，因为后者会先
+     * {@code AudioQueue.clear()} 再落盘，用户的队列和「上次听到哪」会一起丢。
+     */
+    public static void setSleepTimer(Context context, int minutes) {
+        startCompat(context, new Intent(context, AudioPlayerService.class)
+                .setAction(ACTION_SLEEP_TIMER)
+                .putExtra(EXTRA_SLEEP_MINUTES, minutes));
+    }
+
+    /** 距离定时关闭还剩多少毫秒；0 表示未启用。同进程可直接读（服务未起来时返回 0） */
+    public static long getSleepRemainingMs() {
+        long deadline = sleepDeadlineAt;
+        if (deadline <= 0) return 0;
+        long left = deadline - SystemClock.elapsedRealtime();
+        return left > 0 ? left : 0;
+    }
+
     private static void sendAction(Context context, String action) {
         startCompat(context, new Intent(context, AudioPlayerService.class).setAction(action));
     }
@@ -378,6 +412,12 @@ public class AudioPlayerService extends Service {
             stopPlayback();
             return START_NOT_STICKY;
         }
+        //定时关闭必须排在「player==null 就收摊」之前：否则解析中/暂停态点定时会被吞掉
+        if (ACTION_SLEEP_TIMER.equals(action)) {
+            applySleepTimer(intent.getIntExtra(EXTRA_SLEEP_MINUTES, 0));
+            startProgressTimer();
+            return START_NOT_STICKY;
+        }
         if (action == null) {
             startProgressTimer();
             return START_NOT_STICKY;
@@ -440,6 +480,9 @@ public class AudioPlayerService extends Service {
         //先落盘再销毁：此刻 positionMs 还是最后一次轮询到的有效值
         persistProgressNow();
         destroyed = true;
+        //定时关闭随服务一起结束：留着 deadline 会让下次进页面显示一个永远不会触发的倒计时
+        if (mainHandler != null) mainHandler.removeCallbacks(sleepRunnable);
+        sleepDeadlineAt = 0;
         stopProgressTimer();
         releasePlayer();
         unregisterNoisyReceiver();
@@ -1225,6 +1268,38 @@ public class AudioPlayerService extends Service {
         }
         refreshNotification();
         updateMediaSession();
+        notifyState();
+    }
+
+    /**
+     * 应用定时关闭设置。重复设置会先撤掉上一次的投递（单一定时器语义）。
+     */
+    private void applySleepTimer(int minutes) {
+        if (mainHandler == null) return;
+        mainHandler.removeCallbacks(sleepRunnable);
+        if (minutes <= 0) {
+            sleepDeadlineAt = 0;
+            MsgUtil.showMsg("已取消定时关闭");
+            notifyState();
+            return;
+        }
+        long delay = minutes * 60_000L;
+        sleepDeadlineAt = SystemClock.elapsedRealtime() + delay;
+        mainHandler.postDelayed(sleepRunnable, delay);
+        MsgUtil.showMsg("已设置 " + minutes + " 分钟后暂停播放");
+        notifyState();
+    }
+
+    /**
+     * 定时到点：暂停并保留队列与续播位置。
+     *
+     * <p>只调 {@link #toggleInternal()} 的暂停分支——它在 {@code playing == false} 时会开始播放，
+     * 所以必须先判断；解析中（player == null）则什么都不做，避免误起播。
+     */
+    private void onSleepTimerFired() {
+        sleepDeadlineAt = 0;
+        if (playing) toggleInternal();
+        MsgUtil.showMsg("定时关闭：已暂停播放");
         notifyState();
     }
 

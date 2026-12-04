@@ -335,6 +335,21 @@
                 android:textColor="@color/text_gray"
                 android:textSize="13sp" />
 
+            <!-- 定时关闭：到点暂停并保留队列（2026-12-05 需求）；计时宿主是播放服务，退出本页仍生效 -->
+            <TextView
+                android:id="@+id/btnSleepTimer"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="2dp"
+                android:background="?attr/selectableItemBackground"
+                android:contentDescription="定时关闭"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="定时关闭"
+                android:textColor="@color/text_gray"
+                android:textSize="13sp" />
+
             <TextView
                 android:id="@+id/tvQueueInfo"
                 android:layout_width="match_parent"

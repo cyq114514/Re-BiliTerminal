@@ -376,6 +376,16 @@
                         android:scaleType="fitXY"
                         android:src="@drawable/icon_jump_time" />
 
+                    <ImageButton
+                        android:id="@+id/sleep_timer_btn"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:adjustViewBounds="true"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="定时关闭"
+                        android:scaleType="fitXY"
+                        android:src="@drawable/icon_time" />
+
                 </LinearLayout>
 
             </HorizontalScrollView>

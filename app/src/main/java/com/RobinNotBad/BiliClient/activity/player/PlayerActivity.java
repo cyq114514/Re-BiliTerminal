@@ -25,6 +25,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.GestureDetector;
@@ -203,6 +204,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private Timer progressTimer, speedTimer, loadingTimer, onlineTimer, surfaceTimer;
     private Handler mainHandler;
+    /** 定时关闭到期时刻（elapsedRealtime，0 = 未启用）；视频播放归本页所有，到点直接 finish() */
+    private long sleepTimerDeadline = 0;
+    private final Runnable sleepTimerRunnable = () -> {
+        sleepTimerDeadline = 0;
+        MsgUtil.showMsg("定时关闭：退出播放");
+        //与用户手动返回同一路径（finish 里会暂停、回传进度、停 PlaybackService）
+        finish();
+    };
     private String video_url, danmaku_url;
     //MediaSession 的类型被隔离在 MediaSessionHelper 里（API21+ 才加载）：
     //PlayerActivity 自身不能再出现 android.media.session.* 签名，否则 EventBus 反射会在 4.4 上崩
@@ -1458,6 +1467,82 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      *
      * <p>直播没有时间点，不显示入口；时长未知时也不让跳，避免跳到非法位置。
      */
+    /**
+     * 定时关闭（视频）：到点直接退出播放页。
+     *
+     * <p>视频播放的所有权在本页（持有 ijkPlayer），页面销毁即停播，所以定时也挂本页
+     * mainHandler；进程被回收时一并失效（未引入 AlarmManager/WorkManager）。
+     */
+    private void showSleepTimerDialog() {
+        final int[] minutes = {0, 15, 30, 45, 60, 90, 120};
+        final String[] items = {"关闭定时", "15 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟",
+                "120 分钟", "自定义…"};
+        int checked = 0;
+        long left = sleepTimerDeadline > 0
+                ? sleepTimerDeadline - SystemClock.elapsedRealtime() : 0;
+        if (left > 0) {
+            int current = (int) Math.round(left / 60000.0);
+            for (int i = 1; i < minutes.length; i++) {
+                if (Math.abs(current - minutes[i]) <= 7) {
+                    checked = i;
+                    break;
+                }
+            }
+        }
+        new AdaptiveDialog.Builder(this)
+                .setTitle("定时关闭")
+                .setSingleChoiceItems(items, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    //最后一项是「自定义…」：预设档位只有 minutes.length 个
+                    if (which >= minutes.length) {
+                        showCustomSleepTimerDialog();
+                        return;
+                    }
+                    applySleepTimer(minutes[which]);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 自定义定时（分钟）：1-600，越界只提示不生效 */
+    private void showCustomSleepTimerDialog() {
+        EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("分钟（1-600）");
+        new AdaptiveDialog.Builder(this)
+                .setTitle("自定义定时关闭")
+                .setView(input)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    int minutes;
+                    try {
+                        minutes = Integer.parseInt(input.getText().toString().trim());
+                    } catch (Throwable t) {
+                        MsgUtil.showMsg("请输入分钟数");
+                        return;
+                    }
+                    if (minutes < 1 || minutes > 600) {
+                        MsgUtil.showMsg("请输入 1-600 之间的分钟数");
+                        return;
+                    }
+                    applySleepTimer(minutes);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void applySleepTimer(int minutes) {
+        if (mainHandler != null) mainHandler.removeCallbacks(sleepTimerRunnable);
+        if (minutes <= 0) {
+            sleepTimerDeadline = 0;
+            MsgUtil.showMsg("已取消定时关闭");
+            return;
+        }
+        long delay = minutes * 60_000L;
+        sleepTimerDeadline = SystemClock.elapsedRealtime() + delay;
+        if (mainHandler != null) mainHandler.postDelayed(sleepTimerRunnable, delay);
+        MsgUtil.showMsg("已设置 " + minutes + " 分钟后退出播放");
+    }
+
     private void showJumpTimeDialog() {
         if (isLiveMode || !isPrepared || ijkPlayer == null) {
             MsgUtil.showMsg("当前视频不支持跳转到指定时间");
@@ -4430,6 +4515,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (mainHandler != null) {
             mainHandler.removeCallbacksAndMessages(null);
         }
+        //定时关闭随页面一起失效：残留的 deadline 会让下次进入时错误回显档位
+        sleepTimerDeadline = 0;
         //视图在"启动阶段即被销毁"的早退分支里可能还没 inflate，判空后再摘回调
         if (layout_control != null) layout_control.removeCallbacks(hidecon);
         if (text_volume != null) text_volume.removeCallbacks(hideVolume);
@@ -5361,6 +5448,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
 
         findViewById(R.id.jump_time_btn).setOnClickListener(view -> showJumpTimeDialog());
+        findViewById(R.id.sleep_timer_btn).setOnClickListener(view -> showSleepTimerDialog());
 
         layout_card_bg.setOnClickListener(view -> {
             layout_card_bg.setVisibility(View.GONE);

@@ -424,6 +424,19 @@
                         android:scaleType="fitCenter"
                         android:src="@drawable/icon_jump_time" />
 
+                    <!-- 定时关闭：到点退出播放页（2026-12-05 需求） -->
+                    <ImageButton
+                        android:id="@+id/sleep_timer_btn"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:layout_marginHorizontal="2dp"
+                        android:adjustViewBounds="true"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="定时关闭"
+                        android:padding="6dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/icon_time" />
+
                 </LinearLayout>
 
             </HorizontalScrollView>
