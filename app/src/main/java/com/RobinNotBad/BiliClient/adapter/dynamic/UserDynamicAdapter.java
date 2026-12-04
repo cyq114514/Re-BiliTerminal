@@ -215,14 +215,17 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
             StringUtil.setCopy(userDesc, userNotice);
         }
 
-        public void setFollowed(boolean followed) {
+        public void setFollowed(boolean followed, boolean mutualFollow) {
             msgBtn.setVisibility((followed ? View.VISIBLE : View.GONE));
             //颜色走资源：关注=主题粉、已关注=卡片灰。原来是硬编码 ARGB，
             //既对不上 @color/bili_pink，也和 ButtonStyle 的卡片语言不一致
             followBtn.setBackgroundTintList(ColorStateList.valueOf(followed
                     ? ContextCompat.getColor(itemView.getContext(), R.color.btn_followed_bg)
                     : ThemeManager.getPrimary()));
-            followBtn.setText((followed ? "已关注" : "关注"));
+            //三态文案：未关注「关注」/ 已关注「已关注」/ 互关「已互关」，与关注列表页口径一致
+            if (followed && mutualFollow) followBtn.setText("已互关");
+            else if (followed) followBtn.setText("已关注");
+            else followBtn.setText("关注");
         }
 
         @SuppressLint("SetTextI18n")
@@ -340,16 +343,22 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
                 this.followBtn.setChecked(userInfo.followed);
             this.followBtn.setOnClickListener(btn -> {
                 followBtn.setEnabled(false);
-                this.setFollowed(!(userInfo.followed));
+                boolean target = !(userInfo.followed);
+                //乐观更新：新关注时先按「已关注」显示（是否互关等下次进页面拉到的关系为准）；
+                //取关则必然解除互关
+                this.setFollowed(target, target && userInfo.mutualFollow);
                 CenterThreadPool.run(() -> {
                     try {
-                        int result = UserInfoApi.followUser(userInfo.mid, !(userInfo.followed));
+                        int result = UserInfoApi.followUser(userInfo.mid, target);
                         String msg;
                         if (result == 0) {
-                            userInfo.followed = !(userInfo.followed);
+                            userInfo.followed = target;
+                            if (!target) userInfo.mutualFollow = false;
                             msg = "操作成功喵~";
                         } else {
-                            CenterThreadPool.runOnUiThread(() -> this.setFollowed(userInfo.followed));
+                            boolean finalFollowed = userInfo.followed;
+                            boolean finalMutual = userInfo.mutualFollow;
+                            CenterThreadPool.runOnUiThread(() -> this.setFollowed(finalFollowed, finalMutual));
                             if (result == 22015)
                                 msg = "被B站风控系统拦截了\n（无法解决，详见公告）";
                             else
@@ -363,7 +372,7 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
                 });
             });
 
-            this.setFollowed(userInfo.followed);
+            this.setFollowed(userInfo.followed, userInfo.mutualFollow);
 
             this.msgBtn.setOnClickListener(view -> {
                 Intent intent = new Intent(context, PrivateMsgActivity.class);
