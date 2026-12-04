@@ -247,27 +247,53 @@ public final class KeyActionBinder {
         }
     }
 
-    /** 刷新：在当前页面视图树里找到 SwipeRefreshLayout，程序化触发一次下拉刷新。 */
+    /** 刷新：优先走列表基类的公开 triggerRefresh()，退而查找 SwipeRefreshLayout 给出可见反馈。 */
     private static void triggerCurrentRefresh(Activity activity) {
+        //优先级 1：当前页是列表基类，直接调公开方法（不依赖私有方法反射，R8 后不会失效）
+        if (activity instanceof com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity) {
+            ((com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity) activity).triggerRefresh();
+            return;
+        }
+        if (activity instanceof com.RobinNotBad.BiliClient.activity.base.RefreshListActivity) {
+            if (((com.RobinNotBad.BiliClient.activity.base.RefreshListActivity) activity).triggerRefresh()) return;
+        }
+        //优先级 2：页面里嵌了 RefreshListFragment（ViewPager/详情页常见），触发它
+        if (activity instanceof androidx.fragment.app.FragmentActivity) {
+            if (triggerFragmentRefresh((androidx.fragment.app.FragmentActivity) activity)) return;
+        }
+        //优先级 3：兜底——找到 SwipeRefreshLayout 只做一次可见的刷新动画（不再反射私有 doRefresh）
         android.view.View root = activity.getWindow() != null
                 ? activity.getWindow().getDecorView() : null;
         android.view.View srlView = findFirst(root,
                 androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class);
-        if (!(srlView instanceof androidx.swiperefreshlayout.widget.SwipeRefreshLayout)) return;
-        androidx.swiperefreshlayout.widget.SwipeRefreshLayout srl =
-                (androidx.swiperefreshlayout.widget.SwipeRefreshLayout) srlView;
-        //SwipeRefreshLayout 没有公开的"程序化触发刷新"入口：setRefreshing(true) 只走动画、
-        //不会回调 OnRefreshListener。反射调用私有 doRefresh()（内部会回调 listener 真正重新加载），
-        //失败时退化为动画反馈，保证至少有可见响应。
-        try {
-            java.lang.reflect.Method m = androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class
-                    .getDeclaredMethod("doRefresh");
-            m.setAccessible(true);
-            m.invoke(srl);
-        } catch (Throwable t) {
+        if (srlView instanceof androidx.swiperefreshlayout.widget.SwipeRefreshLayout) {
+            androidx.swiperefreshlayout.widget.SwipeRefreshLayout srl =
+                    (androidx.swiperefreshlayout.widget.SwipeRefreshLayout) srlView;
             srl.setRefreshing(true);
             srl.postDelayed(() -> srl.setRefreshing(false), 800);
         }
+    }
+
+    /** 递归查找页面里的 RefreshListFragment 并触发刷新；找到并成功触发返回 true。 */
+    private static boolean triggerFragmentRefresh(androidx.fragment.app.FragmentActivity activity) {
+        return triggerFragmentRefresh(activity.getSupportFragmentManager().getFragments());
+    }
+
+    private static boolean triggerFragmentRefresh(java.util.List<androidx.fragment.app.Fragment> fragments) {
+        if (fragments == null) return false;
+        for (androidx.fragment.app.Fragment fragment : fragments) {
+            if (fragment == null) continue;
+            if (fragment instanceof com.RobinNotBad.BiliClient.activity.base.RefreshListFragment
+                    && ((com.RobinNotBad.BiliClient.activity.base.RefreshListFragment) fragment).triggerRefresh()) {
+                return true;
+            }
+            try {
+                if (triggerFragmentRefresh(fragment.getChildFragmentManager().getFragments())) return true;
+            } catch (Throwable ignored) {
+                //Fragment 未 attach 时取 childFragmentManager 可能抛，忽略
+            }
+        }
+        return false;
     }
 
     @SafeVarargs

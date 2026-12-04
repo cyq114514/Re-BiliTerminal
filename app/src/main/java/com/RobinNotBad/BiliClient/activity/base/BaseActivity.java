@@ -1001,8 +1001,27 @@ public class BaseActivity extends AppCompatActivity {
         onNetworkRestored();
     }
 
-    /** 网络从断开恢复时回调；默认空实现，列表页覆写以自动重新加载。 */
+    /** 网络从断开恢复时回调；列表页覆写以自动重新加载。 */
     protected void onNetworkRestored() {
+        //默认实现：递归查找当前页面里的 RefreshListFragment 并触发刷新。
+        //修复前这里是空实现，NetworkWatcher 发出的事件无人消费，等于空转。
+        refreshListFragments(getSupportFragmentManager().getFragments());
+    }
+
+    private void refreshListFragments(java.util.List<androidx.fragment.app.Fragment> fragments) {
+        if (fragments == null || fragments.isEmpty()) return;
+        for (androidx.fragment.app.Fragment fragment : fragments) {
+            if (fragment == null) continue;
+            if (fragment instanceof RefreshListFragment) {
+                ((RefreshListFragment) fragment).triggerRefresh();
+            }
+            try {
+                //ViewPager 里的子 Fragment 挂在 childFragmentManager 下，需要递归一层才能找到
+                refreshListFragments(fragment.getChildFragmentManager().getFragments());
+            } catch (Throwable ignored) {
+                //Fragment 尚未 attach 时取 childFragmentManager 可能抛，忽略即可
+            }
+        }
     }
 
     protected boolean eventBusEnabled() {
