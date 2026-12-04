@@ -162,6 +162,37 @@
 
             </com.google.android.material.card.MaterialCardView>
 
+            <!-- 备用官网（GitHub Pages）：主站额度/线路不可用时的替代入口 -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/website_backup_card"
+                android:layout_marginTop="4dp"
+                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                android:layout_marginHorizontal="1dp">
+
+                <TextView
+                    android:layout_height="wrap_content"
+                    android:layout_width="match_parent"
+                    android:textSize="11sp"
+                    android:alpha="0.9"
+                    android:padding="3dp"
+                    android:text="@string/about_website_backup"
+                    android:layout_gravity="center"
+                    android:gravity="center" />
+
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- 弱提示：说明 GitHub Pages 在国内的可达性（alpha 0.5 = DESIGN.md 的弱提示档） -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:layout_marginHorizontal="6dp"
+                android:alpha="0.5"
+                android:gravity="center"
+                android:text="@string/about_website_backup_tip"
+                android:textSize="11sp" />
+
             <LinearLayout
                 android:layout_height="wrap_content"
                 android:layout_width="match_parent"
