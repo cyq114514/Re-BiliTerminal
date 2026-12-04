@@ -825,7 +825,8 @@
                 other: rest.length
             });
         }
-        return {total: total, versionCount: buckets.length, buckets: top};
+        // others 是「其他」里被合并的完整明细，供面板展开显示（buckets 结构保持不变）
+        return {total: total, versionCount: buckets.length, buckets: top, others: rest};
     }
 
     /** 最近一次崩溃（用于统计卡片，不受排序影响） */
@@ -1156,7 +1157,8 @@
                 other: rest.length
             });
         }
-        return {total: total, versionCount: buckets.length, buckets: top};
+        // others 是「其他」里被合并的完整明细，供面板展开显示（buckets 结构保持不变）
+        return {total: total, versionCount: buckets.length, buckets: top, others: rest};
     }
 
     /* ------------------------------------------------------------------ 文本处理 */

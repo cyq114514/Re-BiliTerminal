@@ -34,6 +34,8 @@
         facetKey: '',
         gran: 'auto',
         hiddenVersions: {},
+        // 「其他（N 个版本）」行的展开态：重新渲染后保持，不随筛选重置
+        expanded: {android: false, version: false},
         groupSort: 'last',
         groupDir: 'desc',
         seq: 0,
@@ -447,6 +449,8 @@
         }), f.types);
         if (multis.classes) multis.classes.update(alphaSorted(facets.classes, f.classes, false), f.classes);
         if (multis.versions) multis.versions.update(sortedVersions(facets.versions, f.versions), f.versions);
+        // 工具栏的快捷版本选择：与高级筛选里的版本多选共享同一份状态，任一处改动两边同步
+        if (multis.quickVersions) multis.quickVersions.update(sortedVersions(facets.versions, f.versions), f.versions);
         if (multis.excludeVersions) multis.excludeVersions.update(sortedVersions(facets.versions, f.excludeVersions), f.excludeVersions);
         if (multis.models) multis.models.update(facetOptions(facets.models, f.models).sort(function (a, b) {
             return b.count - a.count;
@@ -1052,6 +1056,70 @@
     var ANDROID_TOP_N = 8;
 
     /**
+     * 分布行渲染（三个面板共用）。
+     * o.pick    点击后要写进筛选的值（Android / 版本）；为空表示该行不可筛选
+     * o.toggle  展开/收起「其他」的开关名（android / version）
+     * o.dev     设备数列；版本面板没有这一列，传 null 就不渲染
+     */
+    function distRowHtml(o) {
+        var clickable = !!(o.pick || o.toggle);
+        return '<button type="button" class="dist-row' + (o.cls ? ' ' + o.cls : '') + (o.active ? ' active' : '') + '"'
+            + (o.pick ? ' data-pick="' + CC.esc(o.pick) + '"' : '')
+            + (o.toggle ? ' data-toggle="' + o.toggle + '" aria-expanded="' + (o.expanded ? 'true' : 'false') + '"' : '')
+            + (clickable ? '' : ' disabled')
+            + ' title="' + CC.esc(o.name) + '">'
+            + '<span class="dist-name">'
+            + (o.toggle ? '<i class="caret">' + (o.expanded ? '▾' : '▸') + '</i>' : '')
+            + CC.esc(o.name) + '</span>'
+            + '<span class="dist-bar"><i style="width:' + o.width + '%"></i></span>'
+            + '<span class="dist-num">' + o.num + '</span>'
+            + '<span class="dist-pct">' + o.pct + '</span>'
+            + (o.dev == null ? '' : '<span class="dist-dev">' + o.dev + '</span>')
+            + '</button>';
+    }
+
+    /** Android 行的数据模型（sub=true 表示「其他」展开后的明细行） */
+    function androidRowModel(b, selected, sub) {
+        var pick = (b.sdk != null && b.version) ? b.version : '';
+        return {
+            cls: sub ? 'sub' : '',
+            name: b.sdk == null ? '未知系统' : 'Android ' + (b.version || '?') + ' · API ' + b.sdk,
+            width: Math.max(2, b.ratio * 100).toFixed(1),
+            num: num(b.count),
+            pct: (Math.round(b.ratio * 1000) / 10) + '%',
+            dev: b.devices == null ? '—' : num(b.devices) + ' 台',
+            pick: pick,
+            active: pick && selected.length === 1 && selected[0] === pick
+        };
+    }
+
+    /** 应用版本行的数据模型（ver 是 4 列布局的类名，别丢） */
+    function versionRowModel(b, selected, sub) {
+        var pick = (b.other || b.version === '未知版本') ? '' : b.version;
+        return {
+            cls: 'ver' + (sub ? ' sub' : ''),
+            name: b.version,
+            width: Math.max(2, b.ratio * 100).toFixed(1),
+            num: num(b.count) + ' 台',
+            pct: (Math.round(b.ratio * 1000) / 10) + '%',
+            dev: null,
+            pick: pick,
+            active: pick && selected.length === 1 && selected[0] === pick
+        };
+    }
+
+    /** 「其他」展开后的明细区：限高滚动，避免 20+ 个版本把面板撑成长条 */
+    function subRowsHtml(others, selected, kind) {
+        if (!others || !others.length) return '';
+        var rows = others.map(function (b) {
+            return distRowHtml(kind === 'android'
+                ? androidRowModel(b, selected, true)
+                : versionRowModel(b, selected, true));
+        }).join('');
+        return '<div class="dist-sub">' + rows + '</div>';
+    }
+
+    /**
      * Android 版本分布面板：数据来自统计扫描（state.scanRows），不额外发请求。
      *
      * <p>口径必须写清楚：PostgREST 聚合被禁用（PGRST123），这里是「最近 N 条样本」的占比，
@@ -1081,30 +1149,34 @@
 
         var selected = state.filters.androidVersions || [];
         host.innerHTML = stats.buckets.map(function (b) {
-            var name = b.other
-                ? '其他（' + b.other + ' 个版本）'
-                : (b.sdk == null ? '未知系统' : 'Android ' + (b.version || '?') + ' · API ' + b.sdk);
-            // 只有「已知 sdk 且有 android_version」的行才能作为筛选值（筛选按 android_version 精确匹配）
-            var pick = (!b.other && b.sdk != null && b.version) ? b.version : '';
-            var active = pick && selected.length === 1 && selected[0] === pick;
-            var width = Math.max(2, b.ratio * 100).toFixed(1);
-            return '<button type="button" class="dist-row' + (active ? ' active' : '') + '"'
-                + (pick ? ' data-av="' + CC.esc(pick) + '"' : ' disabled')
-                + ' title="' + CC.esc(name) + '">'
-                + '<span class="dist-name">' + CC.esc(name) + '</span>'
-                + '<span class="dist-bar"><i style="width:' + width + '%"></i></span>'
-                + '<span class="dist-num">' + num(b.count) + '</span>'
-                + '<span class="dist-pct">' + (Math.round(b.ratio * 1000) / 10) + '%</span>'
-                + '<span class="dist-dev">' + (b.devices == null ? '—' : num(b.devices) + ' 台') + '</span>'
-                + '</button>';
+            if (b.other) {
+                return distRowHtml({
+                    cls: 'other',
+                    name: '其他（' + b.other + ' 个版本）',
+                    width: Math.max(2, b.ratio * 100).toFixed(1),
+                    num: num(b.count),
+                    pct: (Math.round(b.ratio * 1000) / 10) + '%',
+                    dev: '—',
+                    toggle: 'android',
+                    expanded: state.expanded.android
+                }) + (state.expanded.android ? subRowsHtml(stats.others, selected, 'android') : '');
+            }
+            return distRowHtml(androidRowModel(b, selected, false));
         }).join('');
     }
 
-    /** 点行 = 按该 Android 版本筛选；再点已选中的行 = 取消 */
+    /** 点行 = 按该 Android 版本筛选；再点已选中的行 = 取消；「其他」行 = 展开/收起明细 */
     function onAndroidRowClick(e) {
         var row = e.target && e.target.closest ? e.target.closest('.dist-row') : null;
-        if (!row || row.disabled) return;
-        var av = row.getAttribute('data-av');
+        if (!row) return;
+        var toggle = row.getAttribute('data-toggle');
+        if (toggle) {
+            state.expanded[toggle] = !state.expanded[toggle];
+            renderAndroidPanel();
+            return;
+        }
+        if (row.disabled) return;
+        var av = row.getAttribute('data-pick');
         if (!av) return;
         var current = state.filters.androidVersions || [];
         var next = (current.length === 1 && current[0] === av) ? [] : [av];
@@ -1179,27 +1251,34 @@
 
         var selected = state.filters.versions || [];
         host.innerHTML = stats.buckets.map(function (b) {
-            var name = b.other ? '其他（' + b.other + ' 个版本）' : b.version;
-            // 「其他」与「未知版本」不是真实版本名，不能当筛选值
-            var pick = (b.other || b.version === '未知版本') ? '' : b.version;
-            var active = pick && selected.length === 1 && selected[0] === pick;
-            var width = Math.max(2, b.ratio * 100).toFixed(1);
-            return '<button type="button" class="dist-row ver' + (active ? ' active' : '') + '"'
-                + (pick ? ' data-ver="' + CC.esc(pick) + '"' : ' disabled')
-                + ' title="' + CC.esc(name) + '">'
-                + '<span class="dist-name">' + CC.esc(name) + '</span>'
-                + '<span class="dist-bar"><i style="width:' + width + '%"></i></span>'
-                + '<span class="dist-num">' + num(b.count) + ' 台</span>'
-                + '<span class="dist-pct">' + (Math.round(b.ratio * 1000) / 10) + '%</span>'
-                + '</button>';
+            if (b.other) {
+                return distRowHtml({
+                    cls: 'ver other',
+                    name: '其他（' + b.other + ' 个版本）',
+                    width: Math.max(2, b.ratio * 100).toFixed(1),
+                    num: num(b.count) + ' 台',
+                    pct: (Math.round(b.ratio * 1000) / 10) + '%',
+                    dev: null,
+                    toggle: 'version',
+                    expanded: state.expanded.version
+                }) + (state.expanded.version ? subRowsHtml(stats.others, selected, 'version') : '');
+            }
+            return distRowHtml(versionRowModel(b, selected, false));
         }).join('');
     }
 
-    /** 点行 = 按该应用版本筛选；再点已选中的行 = 取消 */
+    /** 点行 = 按该应用版本筛选；再点已选中的行 = 取消；「其他」行 = 展开/收起明细 */
     function onVersionRowClick(e) {
-        var row = e.target && e.target.closest ? e.target.closest('.dist-row.ver') : null;
-        if (!row || row.disabled) return;
-        var ver = row.getAttribute('data-ver');
+        var row = e.target && e.target.closest ? e.target.closest('.dist-row') : null;
+        if (!row) return;
+        var toggle = row.getAttribute('data-toggle');
+        if (toggle) {
+            state.expanded[toggle] = !state.expanded[toggle];
+            renderVersionPanel();
+            return;
+        }
+        if (row.disabled) return;
+        var ver = row.getAttribute('data-pick');
         if (!ver) return;
         var current = state.filters.versions || [];
         var next = (current.length === 1 && current[0] === ver) ? [] : [ver];
@@ -2170,6 +2249,9 @@
             setFilters({classes: values}, {debounce: 200});
         });
         buildMulti('versions', 'versionMs', '全部版本', state.filters.versions, function (values) {
+            setFilters({versions: values}, {debounce: 200});
+        });
+        buildMulti('quickVersions', 'quickVersionMs', '全部版本', state.filters.versions, function (values) {
             setFilters({versions: values}, {debounce: 200});
         });
         buildMulti('excludeVersions', 'excludeVersionMs', '不排除', state.filters.excludeVersions, function (values) {

@@ -686,6 +686,30 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .dist-delta.up { color: var(--ok); }
 .dist-delta.down { color: var(--danger); }
 
+/* 「其他（N 个版本）」可展开：箭头 + 明细区（限高滚动，避免 20+ 行把面板撑成长条） */
+.dist-row.other .caret {
+    display: inline-block;
+    width: 10px;
+    font-style: normal;
+    color: var(--text-3);
+}
+.dist-sub {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 240px;
+    overflow-y: auto;
+    margin: 1px 0 4px;
+    padding-left: 12px;
+    border-left: 1px solid var(--border);
+}
+.dist-row.sub { height: 26px; }
+.dist-row.sub .dist-name { font-size: 11.5px; color: var(--text-2); }
+.dist-row.sub .dist-bar { height: 4px; }
+
+/* 工具栏的快捷版本选择：与搜索框同排，限宽避免把导出按钮挤出工具栏 */
+.table-toolbar #quickVersionMs { flex: none; width: 168px; }
+
 .chart-tip {
     position: absolute;
     z-index: 5;

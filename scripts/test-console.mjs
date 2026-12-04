@@ -266,6 +266,8 @@ const avTop = CC.androidVersionStats(avRows, 1);
 eq('超出 limit 合并成「其他」一行', avTop.buckets.length, 2);
 eq('「其他」的设备数不可相加，返回 null', avTop.buckets[1].devices, null);
 eq('「其他」计数是剩余行之和', avTop.buckets[1].count, 2);
+eq('Android「其他」明细可展开：others 保留被合并的行', avTop.others.length, 2);
+eq('Android 未超 limit 时 others 为空数组', avStats.others.length, 0);
 eq('空数据 total 为 0 而不是 NaN', CC.androidVersionStats([], 4).total, 0);
 const sameCount = CC.androidVersionStats([{sdk_int: 30}, {sdk_int: 31}], 8);
 eq('数量相同时新系统在上', sameCount.buckets[0].sdk, 31);
@@ -315,6 +317,9 @@ eq('占比之和为 1', Math.round(ver.buckets.reduce((s, b) => s + b.ratio, 0) 
 const verTop = CC.versionActiveStats(verRows, 1);
 eq('超出 limit 合并「其他」', verTop.buckets.length, 2);
 eq('「其他」设备数可以相加', verTop.buckets[1].count, 2);
+eq('「其他」明细可展开：others 保留被合并的行', verTop.others.length, 2);
+eq('others 里的行不再带 other 标记', verTop.others.every((b) => b.other === undefined), true);
+eq('未超 limit 时 others 为空数组', ver.others.length, 0);
 eq('空数据 total 为 0', CC.versionActiveStats([], 8).total, 0);
 
 console.log('\n== 文本与转义 ==');
