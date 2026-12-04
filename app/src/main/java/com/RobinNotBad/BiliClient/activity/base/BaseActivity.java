@@ -47,6 +47,7 @@ import com.RobinNotBad.BiliClient.activity.user.HistoryActivity;
 import com.RobinNotBad.BiliClient.activity.user.WatchLaterActivity;
 import com.RobinNotBad.BiliClient.api.HistoryApi;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
+import com.RobinNotBad.BiliClient.event.NetworkRestoredEvent;
 import com.RobinNotBad.BiliClient.model.ApiResult;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
@@ -64,6 +65,7 @@ import com.RobinNotBad.BiliClient.util.BackgroundManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CrashReportUtil;
 import com.RobinNotBad.BiliClient.util.CrashTrace;
+import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -578,6 +580,59 @@ public class BaseActivity extends AppCompatActivity {
         super.onPause();
     }
 
+    /**
+     * 联动按键（1.4.5）：先给 {@link KeyActionBinder} 一次机会消费，命中就吃掉，
+     * 不命中走默认分发（音量键、返回键等系统行为不受影响）。
+     */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (event != null && KeyActionBinder.handle(this, event.getKeyCode(), event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    /**
+     * 表冠滚动（重写版）：不再依赖焦点路由到 Rotary* 控件，而是在 Activity 层主动拦截，
+     * 找到当前页面真正还能滚的容器即时跟手滚动，覆盖搜索框/开关抢焦点等所有页面。
+     *
+     * <p>播放器 / 看图页自己用表冠缩放画面（{@link #rotaryHandledByPage()}），这两页让它们
+     * 自己处理，基类不重复滚动。其余页面统一走这里。
+     */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        // 先把事件交给正常分发：播放器/看图页的 onGenericMotionEvent 可能要用表冠缩放
+        boolean handled = super.dispatchGenericMotionEvent(ev);
+        if (!com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)) return handled;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return handled;
+        if (!SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) return handled;
+        // 页面自己消费了（正在缩放画面/图片），不重复滚动
+        if (handled || rotaryHandledByPage()) return true;
+
+        float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
+        if (multiple <= 0f) multiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
+        if (multiple <= 0f) multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
+
+        float axis = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+        int dy = Math.round(-axis
+                * androidx.core.view.ViewConfigurationCompat.getScaledVerticalScrollFactor(
+                        android.view.ViewConfiguration.get(this), this) * 2f * multiple);
+        if (dy == 0) return true;
+        View root = getWindow() != null ? getWindow().getDecorView() : null;
+        View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
+        if (target == null) return true;
+        com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
+        return true;
+    }
+
+    /**
+     * 这些页面把表冠用于缩放（画面/图片），不是滚动，基类要让位。
+     * 用类名判断而不是引用具体类，避免基类依赖播放器/看图模块。
+     */
+    protected boolean rotaryHandledByPage() {
+        String name = getClass().getName();
+        return name.endsWith(".player.PlayerActivity")
+                || name.endsWith(".ImageViewerActivity");
+    }
+
     @Override
     public void onBackPressed() {
         if (!SharedPreferencesUtil.getBoolean("back_disable", false)) super.onBackPressed();
@@ -936,6 +991,18 @@ public class BaseActivity extends AppCompatActivity {
         //sticky 事件只应被消费一次：此前 onStart 注册与 onResume 各取一次，换页后还会把
         //上一页的"下载列表为空"之类提示重新弹出来（番剧详情页实测）
         EventBus.getDefault().removeStickyEvent(event);
+    }
+
+    /** 网络恢复事件：消费一次并让当前页自行刷新（列表页覆写 onNetworkRestored） */
+    @Subscribe(threadMode = ThreadMode.MAIN, sticky = true)
+    public void onEvent(NetworkRestoredEvent event) {
+        if (isDestroyed()) return;
+        EventBus.getDefault().removeStickyEvent(event);
+        onNetworkRestored();
+    }
+
+    /** 网络从断开恢复时回调；默认空实现，列表页覆写以自动重新加载。 */
+    protected void onNetworkRestored() {
     }
 
     protected boolean eventBusEnabled() {

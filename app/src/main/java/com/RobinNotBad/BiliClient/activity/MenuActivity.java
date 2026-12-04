@@ -419,6 +419,29 @@ public class MenuActivity extends BaseActivity {
             //此时必须按普通跳转处理，否则只 finish 菜单 → 任务栈为空 → 用户看到应用直接退出。
             boolean canReturnToExisting = Objects.equals(name, from)
                     && top != null && !top.isDestroyed() && target.isInstance(top);
+
+            //刷新逻辑（1.4.5，偏好设置「进入页面自动刷新」，默认关）：
+            //关掉时，回到浏览类页面要复用还在栈里的旧实例，不 finish 重建——这样列表数据、
+            //滚动位置原样保留，之前看到的结果不会被重新请求刷掉。动态、消息页属于白名单：
+            //它们本就需要实时更新，始终走下面的重建/刷新路径。
+            boolean autoRefresh = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getBoolean(
+                    com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER, true);
+            boolean isLivePage = "dynamic".equals(name) || "message".equals(name);
+            if (!canReturnToExisting && !autoRefresh && !isLivePage
+                    && top != null && !top.isDestroyed()) {
+                //复用旧页：只关菜单，把 from 页重新带到前台。
+                //由于菜单里点的是别的入口，这里无法只靠 instance（它只存一个）判断目标是否还活着；
+                //用 REORDER_TO_FRONT 把目标 Activity 从栈里捞回前台（存在则复用、不存在则新建），
+                //并且绝不 finish 当前旧页，避免它的数据被销毁。
+                Intent reuse = new Intent();
+                reuse.setClass(MenuActivity.this, target);
+                reuse.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                reuse.putExtra("from", name);
+                startActivity(reuse);
+                finish();
+                return;
+            }
+
             if (!canReturnToExisting) {
                 if (top != null && !top.isDestroyed()) top.finish();
 
