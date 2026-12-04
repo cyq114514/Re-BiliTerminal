@@ -79,6 +79,12 @@ public class AboutActivity extends BaseActivity {
                 //应用内检查更新（进入页面自动检查，支持镜像切换）
                 findViewById(R.id.check_update_entry).setOnClickListener(v ->
                         startActivity(new Intent(this, UpdateActivity.class)));
+
+                //版本卡正下方的两个按钮：与上面两个文字入口动作一致，圆屏/小屏不用滚到页面底部
+                findViewById(R.id.update_log_button).setOnClickListener(v ->
+                        startActivity(new Intent(this, UpdateLogActivity.class)));
+                findViewById(R.id.check_update_button).setOnClickListener(v ->
+                        startActivity(new Intent(this, UpdateActivity.class)));
             } catch (PackageManager.NameNotFoundException e) {
                 e.printStackTrace();
             }
@@ -143,33 +149,10 @@ public class AboutActivity extends BaseActivity {
                 });
             }
 
-            //分支维护者（cyq114514，mid 3493117674130401）：不打包静态头像，打开页面时从B站实时拉取，
-            //昵称一并动态刷新；点击与其他开发者一致，进入其空间详情页
-            MaterialCardView cyqCard = findViewById(R.id.cyq_card);
-            ImageView cyqAvatarView = findViewById(R.id.cyqAvatar);
-            TextView cyqNameView = findViewById(R.id.cyqName);
-            cyqCard.setOnClickListener(view -> startActivity(new Intent(this, UserInfoActivity.class)
-                    .putExtra("mid", 3493117674130401L)));
-            CenterThreadPool.run(() -> {
-                try {
-                    UserInfo maintainer = UserInfoApi.getUserInfo(3493117674130401L);
-                    if (maintainer == null || isDestroyed()) return;
-                    runOnUiThread(() -> {
-                        if (isDestroyed()) return;
-                        if (!maintainer.name.isEmpty()) cyqNameView.setText(maintainer.name);
-                        if (!maintainer.avatar.isEmpty()) {
-                            Glide.with(this).load(GlideUtil.url(maintainer.avatar))
-                                    .transition(GlideUtil.getTransitionOptions())
-                                    .placeholder(R.mipmap.akari)
-                                    .apply(RequestOptions.circleCropTransform())
-                                    .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
-                                    .into(cyqAvatarView);
-                        }
-                    });
-                } catch (Exception ignored) {
-                    //拉取失败就保留 XML 里的静态昵称与占位头像，不影响页面其余部分
-                }
-            });
+            //维护者卡片：不打包静态头像，打开页面时从B站实时拉取昵称与头像；
+            //点击进入其空间详情页。cyq114514 与 qcumber100 两张卡片共用同一套绑定逻辑。
+            bindMaintainerCard(R.id.cyq_card, R.id.cyqAvatar, R.id.cyqName, 3493117674130401L);
+            bindMaintainerCard(R.id.qcumber_card, R.id.qcumberAvatar, R.id.qcumberName, 675069750L);
 
             findViewById(R.id.github_repo_card).setOnClickListener(v ->
                     com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
@@ -228,5 +211,44 @@ public class AboutActivity extends BaseActivity {
             scrollView.requestFocus();
         });
 
+    }
+
+    /**
+     * 绑定「维护者卡片」：点击进入其 B 站空间，并在后台实时拉取昵称与头像刷新。
+     * 拉取失败（未登录/网络异常）时保留 XML 中的静态文案与占位头像，不影响页面其余部分。
+     *
+     * @param cardId   卡片根布局 id
+     * @param avatarId 头像 ImageView id
+     * @param nameId   昵称 TextView id
+     * @param uid      维护者的 B 站 mid
+     */
+    private void bindMaintainerCard(int cardId, int avatarId, int nameId, long uid) {
+        MaterialCardView card = findViewById(cardId);
+        ImageView avatarView = findViewById(avatarId);
+        TextView nameView = findViewById(nameId);
+        if (card == null || avatarView == null || nameView == null) return;
+
+        card.setOnClickListener(view -> startActivity(new Intent(this, UserInfoActivity.class)
+                .putExtra("mid", uid)));
+        CenterThreadPool.run(() -> {
+            try {
+                UserInfo maintainer = UserInfoApi.getUserInfo(uid);
+                if (maintainer == null || isDestroyed()) return;
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (!maintainer.name.isEmpty()) nameView.setText(maintainer.name);
+                    if (!maintainer.avatar.isEmpty()) {
+                        Glide.with(this).load(GlideUtil.url(maintainer.avatar))
+                                .transition(GlideUtil.getTransitionOptions())
+                                .placeholder(R.mipmap.akari)
+                                .apply(RequestOptions.circleCropTransform())
+                                .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
+                                .into(avatarView);
+                    }
+                });
+            } catch (Exception ignored) {
+                //保留静态文案与占位头像
+            }
+        });
     }
 }
