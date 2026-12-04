@@ -54,13 +54,6 @@ public class SharedPreferencesUtil {
      * 只换布局与换肤，不影响任何播放/手势逻辑。
      */
     public static final String PLAYER_UI_LEGACY_CONTROL = "player_ui_legacy_control";
-    /**
-     * 消息页使用 1.3.9 的旧版布局（true）。
-     *
-     * <p>默认 false：保持 1.4 的「一张卡 + 2×2 入口网格」。开启后回到 1.3.9 的
-     * 四张全宽入口卡竖排（含 `(n未读)` 旧文案）。只换布局与文案，加载/点击/下拉刷新逻辑不变。
-     */
-    public static final String MSG_UI_LEGACY = "msg_ui_legacy";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";
@@ -127,16 +120,18 @@ public class SharedPreferencesUtil {
     public static final String REFIX_NETWORK_RESTORE_TOAST = "refix_network_restore_toast";
     /** 消息页展示模式：0 = 14 大列表 / 1 = 22 小列表 / 2 = 41 小图标（界面设置） */
     public static final String REFIX_MSG_LAYOUT_MODE = "refix_msg_layout_mode";
+    /** 时间调到标题栏中央（界面设置，默认关：保持时间贴右） */
+    public static final String TIME_CENTER_TITLE = "time_center_title";
+    /** 主菜单列数：2 或 3（界面设置）；默认 3 */
+    public static final String MENU_GRID_COLUMNS = "menu_grid_columns";
+    /** 我的页面下方功能按钮改用圆形网格按钮（界面设置，默认关） */
+    public static final String MYSPACE_ROUND_BUTTONS = "myspace_round_buttons";
+    /** 我的页面圆形按钮下方是否显示名字（界面设置，默认开） */
+    public static final String MYSPACE_SHOW_LABELS = "myspace_show_labels";
     /** 有新消息时在应用内下方弹低遮挡悬浮胶囊（默认开）（通知与后台） */
     public static final String REFIX_MSG_BUBBLE = "refix_msg_bubble";
 
-    // ================= 1.4.5 追加：互动视频 / 刷新逻辑 =================
-    /** 互动视频支持回溯到上一步（实验功能，默认关）（内置播放器设置） */
-    public static final String INTERACTION_BACKTRACK_ENABLE = "interaction_backtrack_enable";
-    /** 互动选项布局：0 = 竖排一行一个 / 1 = 4×1 一行四个（内置播放器设置） */
-    public static final String INTERACTION_CHOICE_LAYOUT = "interaction_choice_layout";
-    /** 互动选项是否启用走马灯（默认开）（内置播放器设置） */
-    public static final String INTERACTION_CHOICE_MARQUEE = "interaction_choice_marquee";
+    // ================= 1.4.5 追加：刷新逻辑 =================
     /** 进入页面自动刷新开关（默认开：每次切页重新加载；动态、消息页不受影响）（偏好设置） */
     public static final String AUTO_REFRESH_ON_ENTER = "auto_refresh_on_enter";
 

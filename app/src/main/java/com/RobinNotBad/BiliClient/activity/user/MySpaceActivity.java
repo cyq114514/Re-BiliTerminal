@@ -40,7 +40,10 @@ public class MySpaceActivity extends InstanceActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        asyncInflate(R.layout.activity_myspace, (layoutView, resId) -> {
+        //界面设置「我的页圆形按钮」：开启时用圆形网格版布局（所有 id 一致，下方逻辑无需改）。
+        int layoutId = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MYSPACE_ROUND_BUTTONS, false)
+                ? R.layout.activity_myspace_round : R.layout.activity_myspace;
+        asyncInflate(layoutId, (layoutView, resId) -> {
             Log.e("debug", "进入个人页");
 
             userAvatar = findViewById(R.id.userAvatar);
@@ -121,6 +124,9 @@ public class MySpaceActivity extends InstanceActivity {
                 }
             });
 
+            //圆形按钮版：按设置控制名字显示，长名字交给 MarqueeTextView 滚动
+            applyRoundLabelVisibility();
+
             loadUserInfo();
 
             View scrollView = findViewById(R.id.scrollView);
@@ -168,4 +174,19 @@ public class MySpaceActivity extends InstanceActivity {
             }
         });
     }
+    /** 圆形按钮版：按界面设置控制每个按钮下方名字是否显示；长名字由 MarqueeTextView 滚动。 */
+    private void applyRoundLabelVisibility() {
+        boolean show = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MYSPACE_SHOW_LABELS, true);
+        MaterialCardView[] cards = {follow, watchLater, favorite, bangumi, history, creative,
+                vip, loginRecord, coinLog, expLog, editSign, logout};
+        for (MaterialCardView card : cards) {
+            if (card == null) continue;
+            View label = card.findViewById(R.id.btn_label);
+            if (label != null) {
+                label.setVisibility(show ? View.VISIBLE : View.GONE);
+                label.setSelected(true); // 让跑马灯自动滚动
+            }
+        }
+    }
+
 }

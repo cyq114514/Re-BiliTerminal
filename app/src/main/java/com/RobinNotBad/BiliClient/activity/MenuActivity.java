@@ -172,8 +172,12 @@ public class MenuActivity extends BaseActivity {
             RotaryRecyclerView menuGrid = findViewById(R.id.menu_grid);
             menuGrid.setVisibility(View.VISIBLE);
             findViewById(R.id.menu_scroll).setVisibility(View.GONE);
-            menuGrid.setLayoutManager(new CustomGridManager(this,
-                    SharedPreferencesUtil.getBoolean("ui_landscape", false) ? 3 : 2));
+            //三列式布局：圆屏/小屏统一 3 列，不再随横竖屏在 2/3 列间切换，
+            //保证菜单项排布一致、可预期（格子尺寸在 cell_menu_grid.xml 里按三列收窄）。
+            //菜单列数可在界面设置里切换（2/3），默认 3；脏值回退 3。
+            int menuColumns = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 3);
+            if (menuColumns != 2 && menuColumns != 3) menuColumns = 3;
+            menuGrid.setLayoutManager(new CustomGridManager(this, menuColumns));
             //菜单是静态内容：关掉默认 item 动画避免 notifyDataSetChanged 时整格交叉淡入，
             //setHasFixedSize 减少不必要的整表布局请求，低配手表上更顺
             menuGrid.setItemAnimator(null);

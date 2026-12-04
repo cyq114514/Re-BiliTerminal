@@ -244,6 +244,10 @@ public class BaseActivity extends AppCompatActivity {
     private AmbientBackground ambientBackground;
     //圆屏适配已经处理过的 pageName 视图：onStart 每次返回都会重调 setRound，用它判重
     private View roundAppliedOn;
+    //时间居中：判重用的 timeText 视图 + 上次应用值。asyncInflate 页面会把 timeText 换成新视图，
+    //视图变了或开关变了都要重设；否则跳过，避免每次 onStart 都触发 requestLayout。
+    private View timeCenterAppliedOn;
+    private Boolean timeCenterAppliedValue;
 
     /**
      * 主题判定的进程内缓存：{@code getActivityInfo} 是 binder IPC（低端机单次 0.3~2ms），
@@ -882,6 +886,10 @@ public class BaseActivity extends AppCompatActivity {
             }
         }
 
+        //时间居中（界面设置）：与圆屏无关，普通页面也能把时间调到标题栏正中央。
+        //放判重门外、每次 onStart 都复核，设置页切换返回即生效；内部自带幂等判重。
+        applyTimeCenter();
+
         if (roundUi && roundContentInset()) {
             //没有顶栏的提示页（Dialog/Tutorial/Catch）在这里补顶部安全边距；
             //有顶栏的页面 hasTopBar=true，不会重复内缩。
@@ -911,6 +919,48 @@ public class BaseActivity extends AppCompatActivity {
                         }
                     });
         }
+    }
+
+    /**
+     * 时间居中（界面设置 {@link SharedPreferencesUtil#TIME_CENTER_TITLE}）：
+     * 普通页面也能把标题栏时间调到正中央，默认关（时间贴右，保持原有观感）。
+     *
+     * <p>圆屏模式的居中由 {@link #setRound()} 判重门内的几何重排独占，这里直接跳过，
+     * 避免两套逻辑互相覆盖。每次 onStart 都会复核，开关切换返回即生效；用 view + 上次值
+     * 双判重，未变化时不碰 LayoutParams，不产生多余 requestLayout。
+     */
+    private void applyTimeCenter() {
+        //圆屏下时间居中由 setRound 的圆屏重排负责，不归本开关管
+        if (screenProfile != null && screenProfile.specialPagesRound) return;
+        TextView clock = findViewById(R.id.timeText);
+        if (clock == null) return;
+        ViewGroup.LayoutParams lp = clock.getLayoutParams();
+        if (!(lp instanceof RelativeLayout.LayoutParams)) return;
+
+        boolean wantCenter = SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.TIME_CENTER_TITLE, false);
+        if (timeCenterAppliedOn == clock && timeCenterAppliedValue == wantCenter) return;
+
+        RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) lp;
+        int marginV = ToolsUtil.dp2px(3);
+        if (wantCenter) {
+            params.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            params.removeRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+            params.removeRule(RelativeLayout.ALIGN_PARENT_END);
+            params.rightMargin = 0;
+            params.topMargin = marginV;
+            params.bottomMargin = marginV;
+        } else {
+            params.removeRule(RelativeLayout.CENTER_HORIZONTAL);
+            params.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+            params.addRule(RelativeLayout.ALIGN_PARENT_END);
+            params.rightMargin = ToolsUtil.dp2px(8);
+            params.topMargin = marginV;
+            params.bottomMargin = marginV;
+        }
+        clock.setLayoutParams(params);
+        timeCenterAppliedOn = clock;
+        timeCenterAppliedValue = wantCenter;
     }
 
     @Override
