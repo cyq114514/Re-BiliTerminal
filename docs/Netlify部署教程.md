@@ -250,6 +250,11 @@ Netlify 额度不够、或境外线路打不开时的备用官网：<https://cyq
 > `Get Pages site failed`，整条 run 变红——但它**不影响** APK / Release 发布。
 > 这是刻意不做 `continue-on-error` 的：配置缺失要能看见。
 
+### 手动部署（不等发版）
+
+仓库 → **Actions** → **CI** → **Run workflow** → 勾选 **`deploy_pages`** → 运行。
+它取 `releases/latest` 的 tag，用该 Release 的 `update.json` 作快照部署一次。
+
 ### 与主站的关系
 
 - App 端的更新检查与崩溃上报仍然打 Netlify 域名（`UpdateManager.OFFICIAL_UPDATE_JSON_URL`、

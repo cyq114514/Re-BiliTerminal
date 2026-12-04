@@ -8,7 +8,8 @@ name: CI
 #       · GitHub Pages（备用站）：每次 release 都部署（不占 Netlify 额度）
 #   - schedule：每周完整 UI 矩阵（圆屏/方屏手表 + 小屏/标准手机），不阻断发版
 #   - workflow_dispatch：手动跑完整 CI；可选 ui_devices 只跑指定 UI 设备；
-#     勾选 deploy_netlify 可强制立刻部署 Netlify 官网（应急改文案用）
+#     勾选 deploy_netlify 可强制立刻部署 Netlify 主站，勾选 deploy_pages 可手动部署
+#     GitHub Pages 备用站（取最新 Release 的 site/ 内容）
 #
 # 降低部署频率不影响版本号：官网 /api/update.json 是 Functions 运行时回源 GitHub 最新
 # Release（netlify/functions/update.mjs），不会因为站点文案很久没重新部署而停在旧版本。
@@ -42,6 +43,11 @@ on:
         options: [all, round-watch, small-phone, standard-phone, square-watch]
       deploy_netlify:
         description: '强制部署 Netlify 官网（忽略「每 4 个 release」的节奏）'
+        required: false
+        default: false
+        type: boolean
+      deploy_pages:
+        description: '部署 GitHub Pages 备用官网（取最新 Release 的 site/ 内容）'
         required: false
         default: false
         type: boolean
@@ -683,7 +689,12 @@ jobs:
   pages-deploy:
     name: 备用官网（GitHub Pages）
     needs: [release]
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'
+    # tag 发版要求 release 成功；手动部署（deploy_pages）时 release 被 skip，用 always() 兜住
+    if: |-
+      always() && (
+        (startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && inputs.deploy_pages)
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -697,10 +708,28 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
+      - name: 解析本次部署对应的 tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name // empty')
+            if [ -z "$TAG" ]; then
+              echo "::error::仓库还没有任何 Release，无法手动部署备用官网"
+              exit 1
+            fi
+            echo "手动部署：取最新 Release $TAG"
+          else
+            TAG="$GITHUB_REF_NAME"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
       - name: 取当前 Release 的 update.json（Pages 无 Functions）
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -Eeuo pipefail
           mkdir -p "$RUNNER_TEMP/update-json"
@@ -709,7 +738,7 @@ jobs:
 
       - name: 组装 Pages 产物（site/ + api/update.json + .nojekyll）
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: ./scripts/site/assemble.sh pages pages-dist --update-json "$RUNNER_TEMP/update-json/update.json"
 
       - name: 配置 Pages

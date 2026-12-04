@@ -51,6 +51,7 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 - `schedule`（周日 18:00 UTC）：完整 4 设备 UI 矩阵；独立 concurrency group，不被 main push 取消。
 - `workflow_dispatch`：手动触发；`ui_devices=all/round-watch/small-phone/standard-phone/square-watch` 可只跑指定设备；选 tag ref 时仍会走发布链（原有行为）。
   另有布尔输入 `deploy_netlify`：勾选后跳过「每 4 个 release」的闸门，直接部署 Netlify 官网（取 `releases/latest` 的 tag），用于错别字等紧急文案修正。
+  以及 `deploy_pages`：手动部署 GitHub Pages 备用站（同样取 `releases/latest` 的 tag）。
 
 ### 2.2 并发、缓存、权限
 
