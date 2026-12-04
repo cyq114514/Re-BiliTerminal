@@ -137,7 +137,7 @@ public class SharedPreferencesUtil {
     public static final String INTERACTION_CHOICE_LAYOUT = "interaction_choice_layout";
     /** 互动选项是否启用走马灯（默认开）（内置播放器设置） */
     public static final String INTERACTION_CHOICE_MARQUEE = "interaction_choice_marquee";
-    /** 进入页面自动刷新开关（默认关：只有主动下拉/点刷新按钮才刷新；动态、消息页不受影响）（偏好设置） */
+    /** 进入页面自动刷新开关（默认开：每次切页重新加载；动态、消息页不受影响）（偏好设置） */
     public static final String AUTO_REFRESH_ON_ENTER = "auto_refresh_on_enter";
 
     public static String cookies = "cookies";

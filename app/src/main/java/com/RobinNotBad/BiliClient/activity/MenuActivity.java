@@ -425,7 +425,7 @@ public class MenuActivity extends BaseActivity {
             //滚动位置原样保留，之前看到的结果不会被重新请求刷掉。动态、消息页属于白名单：
             //它们本就需要实时更新，始终走下面的重建/刷新路径。
             boolean autoRefresh = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getBoolean(
-                    com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER, false);
+                    com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER, true);
             boolean isLivePage = "dynamic".equals(name) || "message".equals(name);
             if (!canReturnToExisting && !autoRefresh && !isLivePage
                     && top != null && !top.isDestroyed()) {

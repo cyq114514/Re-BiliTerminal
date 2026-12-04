@@ -136,10 +136,10 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
             //23 评论时间戳可跳转
             sectionList.add(new SettingSection("switch", "评论时间戳可跳转", SharedPreferencesUtil.REFIX_REPLY_TIMESTAMP_LINK,
                     "评论里的 12:34 这类时间戳高亮显示，点一下进入视频并跳到对应位置", "true"));
-            //刷新逻辑：默认关=只有主动下拉/点刷新按钮才刷新；动态、消息页不受影响
+            //刷新逻辑：默认开=每次从菜单切页都重新加载；动态、消息页不受影响
             sectionList.add(new SettingSection("switch", "进入页面自动刷新", SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER,
-                    "关闭后（默认）从菜单切回浏览页会保留原来的列表和滚动位置，只有下拉或点刷新按钮才重新加载，"
-                            + "避免刚看到的结果被刷掉；动态页、消息页始终自动刷新。开启则每次切页都重新加载", "false"));
+                    "开启时（默认）每次从菜单切页都重新加载列表；关闭则从菜单切回浏览页会保留原来的列表和滚动位置，"
+                            + "只有下拉或点刷新按钮才重新加载；动态页、消息页始终自动刷新", "true"));
         }
         return sectionList;
     }
