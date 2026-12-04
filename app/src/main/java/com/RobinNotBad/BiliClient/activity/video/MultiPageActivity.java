@@ -14,12 +14,15 @@ import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Set;
 
 //分页视频选集
 //2023-07-17
@@ -27,6 +30,7 @@ import java.io.File;
 public class MultiPageActivity extends BaseActivity {
     VideoInfo videoInfo;
     PlayerData playerData;
+    PageChooseAdapter pageAdapter;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -51,12 +55,28 @@ public class MultiPageActivity extends BaseActivity {
             result.onSuccess((videoInfo -> {
             if (!ToolsUtil.isHostAlive(this)) return;
             this.videoInfo = videoInfo;
-            PageChooseAdapter adapter = new PageChooseAdapter(this, videoInfo.pagenames);
+            final boolean downloadMode = intent.getIntExtra("download", 0) == 1;
 
-            if (intent.getIntExtra("download", 0) == 1) {    //下载模式
+            //下载模式下给已下完的分P加前缀（1.4.5）。
+            //列表用的就是这个数组，后面点条目仍按 position 取原始 pagenames，不受前缀影响
+            ArrayList<String> pageNames = new ArrayList<>();
+            for (int i = 0; i < videoInfo.pagenames.size(); i++) {
+                String name = videoInfo.pagenames.get(i);
+                pageNames.add(downloadMode && isPageCached(i) ? "【已缓存】" + name : name);
+            }
+            pageAdapter = new PageChooseAdapter(this, pageNames);
+            PageChooseAdapter adapter = pageAdapter;
+
+            if (downloadMode) {    //下载模式
+                //一键全选：顶栏长按缓存全部；长按单个分P可进入多选，勾选后顶栏长按只缓存勾选项
+                textView.setText("长按分P多选，长按这里缓存（默认全部）");
                 adapter.setOnItemClickListener(position -> {
-                    File rootPath = new File(FileUtil.getVideoDownloadPath(), FileUtil.stringToFile(videoInfo.title));
-                    File downPath = new File(rootPath, FileUtil.stringToFile(videoInfo.pagenames.get(position)));
+                    //多选模式下，点击条目切换勾选；无勾选时保持原来的单P下载
+                    if (!adapter.getSelectedPositions().isEmpty()) {
+                        adapter.toggleSelected(position);
+                        return;
+                    }
+                    File downPath = FileUtil.getVideoDownloadPath(videoInfo.title, videoInfo.pagenames.get(position));
                     if (downPath.exists()) {
                         File file_sign = new File(downPath, ".DOWNLOADING");
                         MsgUtil.showMsg(file_sign.exists() ? "已在下载队列" : "已下载完成");
@@ -69,6 +89,29 @@ public class MultiPageActivity extends BaseActivity {
                                         .putExtra("bvid", videoInfo.bvid)
                         );
                     }
+                });
+                //长按条目勾选/取消；顶部标题在多选时点击可清空勾选
+                adapter.setOnItemLongClickListener(position -> {
+                    boolean selected = adapter.toggleSelected(position);
+                    int n = adapter.getSelectedPositions().size();
+                    MsgUtil.showMsg(selected ? "已勾选 " + n + " 个分P" : (n == 0 ? "已取消多选" : "已取消勾选，剩 " + n + " 个"));
+                });
+                findViewById(R.id.top).setOnClickListener(v -> {
+                    if (!adapter.getSelectedPositions().isEmpty()) {
+                        adapter.clearSelected();
+                        MsgUtil.showMsg("已取消多选");
+                    } else {
+                        finish();
+                    }
+                });
+                findViewById(R.id.top).setOnLongClickListener(v -> {
+                    Set<Integer> selected = adapter.getSelectedPositions();
+                    if (selected.isEmpty()) {
+                        confirmCacheAll();               //无勾选：一键缓存全部
+                    } else {
+                        confirmCacheSelected(selected);  //有勾选：只缓存勾选项
+                    }
+                    return true;
                 });
             } else {        //普通播放模式
                 //上次观看的P（详情页预取 playurl 时由 last_play_cid 带回），列表里高亮提示
@@ -92,6 +135,88 @@ public class MultiPageActivity extends BaseActivity {
             }));
         });
 
+    }
+
+    /**
+     * 该分P是否已经下完：目录存在且没有 .DOWNLOADING 标记。
+     */
+    private boolean isPageCached(int index) {
+        try {
+            File downPath = FileUtil.getVideoDownloadPath(videoInfo.title, videoInfo.pagenames.get(index));
+            if (!downPath.exists()) return false;
+            return !new File(downPath, ".DOWNLOADING").exists();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 分P一键全部缓存（1.4.5）：只补没下过的，已缓存的不重复入队 */
+    private void confirmCacheAll() {
+        if (videoInfo == null || videoInfo.pagenames == null) return;
+        int pending = 0;
+        for (int i = 0; i < videoInfo.pagenames.size(); i++) {
+            if (!isPageCached(i)) pending++;
+        }
+        if (pending == 0) {
+            MsgUtil.showMsg("所有分P都已缓存");
+            return;
+        }
+        final int count = pending;
+        final int qn = bestQn();
+        new AdaptiveDialog.Builder(this)
+                .setTitle("缓存全部")
+                .setMessage("将把 " + count + " 个未缓存的分P加入下载队列，清晰度用当前可用的最高档。")
+                .setPositiveButton("开始缓存", (dialog, which) -> {
+                    for (int i = 0; i < videoInfo.pagenames.size(); i++) {
+                        if (isPageCached(i)) continue;
+                        PlayerApi.startDownloading(videoInfo, i, qn);
+                    }
+                    MsgUtil.showMsg("已加入下载队列\n可在「缓存」页查看进度");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 缓存勾选的分P：跳过已缓存的，只把选中的未缓存项加入队列 */
+    private void confirmCacheSelected(Set<Integer> selected) {
+        if (videoInfo == null || videoInfo.pagenames == null || selected == null || selected.isEmpty()) return;
+        int pending = 0;
+        for (int i : selected) {
+            if (i >= 0 && i < videoInfo.pagenames.size() && !isPageCached(i)) pending++;
+        }
+        if (pending == 0) {
+            MsgUtil.showMsg("选中的分P都已缓存");
+            return;
+        }
+        final int count = pending;
+        final int qn = bestQn();
+        new AdaptiveDialog.Builder(this)
+                .setTitle("缓存选中分P")
+                .setMessage("将把选中的 " + count + " 个未缓存分P加入下载队列。")
+                .setPositiveButton("开始缓存", (dialog, which) -> {
+                    for (int i : selected) {
+                        if (i < 0 || i >= videoInfo.pagenames.size() || isPageCached(i)) continue;
+                        PlayerApi.startDownloading(videoInfo, i, qn);
+                    }
+                    if (pageAdapter != null) pageAdapter.clearSelected();
+                    MsgUtil.showMsg("已加入下载队列\n可在「缓存」页查看进度");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 批量缓存的清晰度：详情页预取的 qn 列表里取最高一档，拿不到就退回 16（360P） */
+    private int bestQn() {
+        int best = 16;
+        try {
+            if (playerData != null && playerData.qnValueList != null) {
+                for (int q : playerData.qnValueList) {
+                    if (q > best) best = q;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return best;
     }
 
 }
