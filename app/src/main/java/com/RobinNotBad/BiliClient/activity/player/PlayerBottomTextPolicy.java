@@ -41,16 +41,16 @@ public final class PlayerBottomTextPolicy {
     /**
      * 贴底位移（px）：把锚点底边推到容器底上方 {@code bottomInsetPx} 处，只向下推。
      *
-     * <p>三种情况返回 0（保持锚点原位）：
+     * <p>两种情况返回 0（保持锚点原位）：
      * <ul>
-     *   <li>圆屏——屏幕底缘在安全区外，贴底会被圆弧裁掉首字符（384 表实测），
-     *       而圆屏 v4 定稿的字幕设计位本来就在控制栏上方；</li>
      *   <li>尚未完成布局（容器高或锚点底边为 0），此时算出来的 delta 没有意义；</li>
      *   <li>锚点已在目标位置以下（差值为负），不能把文字往上拽。</li>
      * </ul>
+     *
+     * <p>1.4.2 口径：圆屏与方屏一样贴底。1.4.3 曾为圆屏单独返回 0（避免圆弧裁字），
+     * 随圆屏回退一并撤销；{@code round} 参数保留以免调用方改签名，目前不参与计算。
      */
     public static float stickDelta(int containerHeight, int anchorBottom, int bottomInsetPx, boolean round) {
-        if (round) return 0f;
         if (containerHeight <= 0 || anchorBottom <= 0) return 0f;
         return Math.max(0f, containerHeight - anchorBottom - bottomInsetPx);
     }

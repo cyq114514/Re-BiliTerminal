@@ -178,20 +178,26 @@ public class PlayerBottomTextStickTest {
                 target, Math.round(bottomInRoot(progress) + delta), 1);
     }
 
-    /** 圆屏不贴底：底缘在安全区外，会把首字符裁掉；两套布局都必须保持锚点原位 */
+    /** 1.4.2 口径：圆屏与方屏一样贴底（1.4.3 曾为圆屏单独禁用，随圆屏回退撤销） */
     @Test
-    public void roundScreenNeverSticksOrMovesText() {
+    public void roundScreenAlsoSticksLike142() {
         inflate(R.layout.activity_player_legacy);
+        hideBottomControl();
         View legacyAnchor = PlayerBottomTextPolicy.stickAnchor(
                 root.findViewById(R.id.bottom_text_bar), root.findViewById(R.id.text_progress));
-        assertEquals("圆屏旧版必须保持锚点原位，delta 归 0",
-                0f, deltaFor(legacyAnchor, true), 0f);
+        float legacyDelta = deltaFor(legacyAnchor, true);
+        assertTrue("圆屏旧版也必须产生贴底位移", legacyDelta > 0f);
+        assertEquals("圆屏旧版贴底后必须落到底边上方 6dp",
+                SIZE - insetPx(), Math.round(bottomInRoot(legacyAnchor) + legacyDelta), 1);
 
         inflate(R.layout.activity_player);
+        hideBottomControl();
         View currentAnchor = PlayerBottomTextPolicy.stickAnchor(
                 root.findViewById(R.id.bottom_text_bar), root.findViewById(R.id.text_progress));
-        assertEquals("圆屏新版同样不贴底",
-                0f, deltaFor(currentAnchor, true), 0f);
+        float currentDelta = deltaFor(currentAnchor, true);
+        assertTrue("圆屏新版同样贴底", currentDelta > 0f);
+        assertEquals("圆屏新版贴底位置与方屏一致",
+                SIZE - insetPx(), Math.round(bottomInRoot(currentAnchor) + currentDelta), 1);
     }
 
     private float deltaFor(View anchor, boolean round) {
