@@ -31,6 +31,16 @@ public class SharedPreferencesUtil {
     public static final String PRIVATE_MSG_WARN_ENABLE = "private_msg_warn_enable";
     /** 卡片/胶囊背景透明度：0=当前效果，100=完全透明 */
     public static final String UI_PANEL_ALPHA = "ui_panel_alpha";
+    /** 卡片圆角（dp），0-24，默认 10（= @dimen/card_round_new）。XML drawable 背景不跟随，只作用于 MaterialCardView */
+    public static final String UI_CARD_RADIUS = "ui_card_radius";
+    /** 卡片描边明显度（0-100），100 = 当前效果，越小越淡 */
+    public static final String UI_CARD_STROKE = "ui_card_stroke";
+    /** 卡片底色（ARGB），0 = 跟随默认 #4D262626 */
+    public static final String UI_CARD_COLOR = "ui_card_color";
+    /** 动画速度（50-150，百分比），100 = 当前速度；小于 100 更慢 */
+    public static final String UI_ANIM_SCALE = "ui_anim_scale";
+    /** 液态玻璃（降级版：更强的半透明 + 高光描边，不含实时模糊），默认关闭 */
+    public static final String UI_LIQUID_GLASS = "ui_liquid_glass";
     /** 右边缘左滑快捷面板（最近观看/历史/稍后再看/搜索） */
     public static final String QUICK_SWIPE_ENABLE = "quick_swipe_enable";
     //启动首页（用户反馈 2026-11-07）：存菜单项的序号，0 = 跟随菜单排序（旧行为）

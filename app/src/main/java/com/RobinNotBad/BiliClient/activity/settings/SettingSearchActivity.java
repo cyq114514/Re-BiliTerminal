@@ -196,7 +196,8 @@ public class SettingSearchActivity extends BaseActivity {
         addPage(list, SettingUIActivity.class, "界面设置");
         add(list, SettingUIActivity.class, "界面设置",
                 "界面大小", "左右留白", "上下留白", "强制屏幕密度", "新版美学设计",
-                "番剧页显示推荐", "圆屏适配", "横屏模式", "背景图", "背景图暗度", "恢复默认界面设置");
+                "番剧页显示推荐", "圆屏适配", "横屏模式", "背景图", "背景图暗度", "恢复默认界面设置",
+                "卡片圆角", "卡片描边", "描边明显度", "动画速度", "界面动画速度", "卡片颜色", "卡片底色");
         addPage(list, SettingPlayerChooseActivity.class, "播放器选择");
         add(list, SettingPlayerChooseActivity.class, "播放器选择",
                 "内置播放器", "凉腕播放器", "小电视播放器", "默认清晰度",

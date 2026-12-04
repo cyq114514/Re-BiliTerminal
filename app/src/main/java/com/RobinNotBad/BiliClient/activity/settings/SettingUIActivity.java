@@ -31,6 +31,8 @@ public class SettingUIActivity extends BaseActivity {
 
     private EditText uiScaleInput, uiPaddingH, uiPaddingV, density_input;
     private EditText panelAlphaInput;
+    private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
+    private SwitchMaterial liquidGlass;
     private EditText bgDimInput;
     private SwitchMaterial bgSwitch;
     private TextView bgImageState;
@@ -82,6 +84,25 @@ public class SettingUIActivity extends BaseActivity {
             panelAlphaInput = findViewById(R.id.ui_panel_alpha_input);
             panelAlphaInput.setText(String.valueOf(
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0)));
+
+            //卡片外观微调（2026-12-05）：圆角 / 描边明显度 / 动画速度
+            cardRadiusInput = findViewById(R.id.ui_card_radius_input);
+            cardRadiusInput.setText(String.valueOf(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_CARD_RADIUS, 10)));
+            cardStrokeInput = findViewById(R.id.ui_card_stroke_input);
+            cardStrokeInput.setText(String.valueOf(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_CARD_STROKE, 100)));
+            animScaleInput = findViewById(R.id.ui_anim_scale_input);
+            animScaleInput.setText(String.valueOf(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100)));
+
+            //液态玻璃（降级版）：默认关闭，即时写 SP，返回其它页面生效
+            liquidGlass = findViewById(R.id.switch_liquid_glass);
+            liquidGlass.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, false));
+            liquidGlass.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, isChecked);
+                MsgUtil.showMsg(isChecked ? "已开启液态玻璃\n返回其他页面后生效" : "已关闭液态玻璃");
+            });
 
             SwitchMaterial newUi = findViewById(R.id.switch_new_ui);
             newUi.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true));
@@ -233,12 +254,18 @@ public class SettingUIActivity extends BaseActivity {
                 intent.setClass(SettingUIActivity.this, ThemeColorActivity.class);
                 startActivity(intent);
             });
+            //卡片底色：独立 HSV 调色器，不复用强调色种子
+            findViewById(R.id.card_color).setOnClickListener(view -> {
+                save();
+                startActivity(new Intent(SettingUIActivity.this, CardColorActivity.class));
+            });
             //开关的激活色来自主题属性 colorControlActivated，运行时改不了，这里逐个补 tint
             //（默认主题下 applySwitch 直接返回，保持原版渲染）
             applySwitchTheme(newUi);
             applySwitchTheme(bangumiRecommend);
             applySwitchTheme(round);
             applySwitchTheme(bgSwitch);
+            applySwitchTheme(liquidGlass);
             findViewById(R.id.reset).setOnClickListener(view ->
                     //一键清空边距/缩放/主题色等全部界面定制：加确认（X-35）
                     new AdaptiveDialog.Builder(SettingUIActivity.this)
@@ -265,6 +292,16 @@ public class SettingUIActivity extends BaseActivity {
                                 //背景图本身不清除（那是用户自己的图片资产），只把暗度恢复默认
                                 SharedPreferencesUtil.putInt(BackgroundManager.KEY_DIM, 30);
                                 if (bgDimInput != null) bgDimInput.setText("30");
+                                //卡片外观四项也回到默认（圆角 10dp / 描边 100 / 动画 100% / 底色跟随默认）
+                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_RADIUS, 10);
+                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_STROKE, 100);
+                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100);
+                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_COLOR, 0);
+                                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, false);
+                                if (cardRadiusInput != null) cardRadiusInput.setText("10");
+                                if (cardStrokeInput != null) cardStrokeInput.setText("100");
+                                if (animScaleInput != null) animScaleInput.setText("100");
+                                if (liquidGlass != null) liquidGlass.setChecked(false);
                                 //主题配色一并恢复：#FE679A 及其派生色与原版完全一致
                                 ThemeManager.resetToDefault();
                                 updateBgImageState();
@@ -392,6 +429,38 @@ public class SettingUIActivity extends BaseActivity {
                 }
             } catch (NumberFormatException e) {
                 Logu.i("ui_alpha", "非法输入已忽略：" + panelAlphaInput.getText().toString());
+            }
+        }
+
+        //卡片外观三项：与上面同一套宽容口径，越界不保存
+        if (cardRadiusInput != null && !cardRadiusInput.getText().toString().isEmpty()) {
+            try {
+                int radius = Integer.parseInt(cardRadiusInput.getText().toString());
+                if (radius >= 0 && radius <= 24) {
+                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_RADIUS, radius);
+                }
+            } catch (NumberFormatException e) {
+                Logu.i("ui_card_radius", "非法输入已忽略：" + cardRadiusInput.getText().toString());
+            }
+        }
+        if (cardStrokeInput != null && !cardStrokeInput.getText().toString().isEmpty()) {
+            try {
+                int stroke = Integer.parseInt(cardStrokeInput.getText().toString());
+                if (stroke >= 0 && stroke <= 100) {
+                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_STROKE, stroke);
+                }
+            } catch (NumberFormatException e) {
+                Logu.i("ui_card_stroke", "非法输入已忽略：" + cardStrokeInput.getText().toString());
+            }
+        }
+        if (animScaleInput != null && !animScaleInput.getText().toString().isEmpty()) {
+            try {
+                int scale = Integer.parseInt(animScaleInput.getText().toString());
+                if (scale >= 50 && scale <= 150) {
+                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_ANIM_SCALE, scale);
+                }
+            } catch (NumberFormatException e) {
+                Logu.i("ui_anim_scale", "非法输入已忽略：" + animScaleInput.getText().toString());
             }
         }
     }

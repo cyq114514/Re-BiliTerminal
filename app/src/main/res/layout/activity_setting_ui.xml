@@ -74,6 +74,14 @@
                 android:layout_marginTop="2dp"
                 android:text="主题配色" />
 
+            <!-- 卡片底色：不复用主题强调色，独立调色器（2026-12-05 需求） -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/card_color"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="卡片颜色" />
+
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -616,6 +624,102 @@
                         android:layout_height="wrap_content"
                         android:layout_marginHorizontal="2dp"
                         android:text="0 = 当前效果，100 = 完全透明。只改卡片和胶囊按钮的背景，文字/图标保持不透明；返回其他页面后生效。"
+                        android:textSize="11sp" />
+
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- 卡片外观微调：圆角 / 描边 / 动画速度（2026-12-05 需求） -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="4dp">
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switch_liquid_glass"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="液态玻璃（降级版）"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="默认关闭。开启后卡片更透、描边带高光，看起来像玻璃片；不含实时模糊（minSdk 19 与低端手表性能约束），返回其他页面生效。"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="卡片圆角（0-24dp）"
+                        android:textSize="14sp" />
+
+                    <EditText
+                        android:id="@+id/ui_card_radius_input"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:minWidth="50dp"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="0 = 直角，24 = 大圆角，默认 10。只改卡片（MaterialCardView）；按钮底、输入框、弹窗这类 XML 背景不跟随。"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="卡片描边明显度（0-100）"
+                        android:textSize="14sp" />
+
+                    <EditText
+                        android:id="@+id/ui_card_stroke_input"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:minWidth="50dp"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="100 = 当前效果，0 = 完全隐藏描边。觉得描边太亮就往下调。"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="界面动画速度（50-150）"
+                        android:textSize="14sp" />
+
+                    <EditText
+                        android:id="@+id/ui_anim_scale_input"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:minWidth="50dp"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="100 = 当前速度，50 = 慢一半，150 = 快 1.5 倍。只作用于走了统一动效时长的组件；「关闭界面动画」开关优先生效。"
                         android:textSize="11sp" />
 
                 </LinearLayout>

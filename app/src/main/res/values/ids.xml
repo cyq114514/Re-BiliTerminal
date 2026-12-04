@@ -10,6 +10,7 @@
     <!-- 卡片/胶囊透明度：保存原始颜色与已应用百分比，设置改小后才能恢复/重算 -->
     <item name="ui_alpha_base_color" type="id" />
     <item name="ui_alpha_base_stroke" type="id" />
+    <item name="ui_alpha_base_radius" type="id" />
     <item name="ui_alpha_base_alpha" type="id" />
     <item name="ui_alpha_base_tint" type="id" />
     <item name="ui_alpha_applied" type="id" />
