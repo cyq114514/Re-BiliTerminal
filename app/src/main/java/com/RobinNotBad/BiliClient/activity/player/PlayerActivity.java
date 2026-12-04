@@ -226,6 +226,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     //无极调音：0~1 的软件增益，和系统音量是乘算关系（系统音量 100% 时，50% 增益就是半音量）
     //只在 ijk 侧出手，不碰系统音量——手表上系统音量往往只有 3~15 档，靠它调不出"35%"这种值
     private float volumeGain = 1f;
+    /** 静音起播（系统音量置零模式）保存的原媒体音量，>=0 表示退出时需要还原；用户一旦主动调音即置 -1 放弃还原 */
+    private int savedMediaVolumeForMute = -1;
     /** 音量键：短按系统音量 ±1 档 + 居中提示，按住 600ms 弹无极调音 */
     private VolumeKeyHelper volumeKeyHelper;
     //切后台回来黑屏：surface 在后台被销毁后播放器停在暂停态，读线程不会自己吐帧，
@@ -245,6 +247,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private long pendingPausedSeekMs = -1;
     private long progress_history;
     private String progress_str;
+    /** 评论时间戳跳转的专属提示；非空时起播后跳到指定位置并显示它，用完清空 */
+    private String pendingProgressHint;
+    /** 调音面板打开时是否由本面板暂停了播放（决定关闭面板时是否恢复） */
+    private boolean pausedByVolumePanel = false;
+    /** 静音起播：起播后提示一次「当前静音播放」 */
+    private boolean muteStartHint = false;
 
     //番剧维度随 Intent 进入，播放中周期上报需要（epid=0 即普通视频）
     private long epid = 0;
@@ -559,11 +567,54 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private long initialEdgeId = 0;
     private InteractionVideoData.InteractionQuestion currentQuestion = null;
     private boolean questionShown = false;
+    /** 互动视频回溯：每次选择前把当前分支压栈，"返回上一步"时弹出并跳回 */
+    private final java.util.ArrayDeque<InteractionBackEntry> interactionBackStack = new java.util.ArrayDeque<>();
+    /** 视频详情页传进来的初始 cid，回溯到最初分支时要用 */
+    private long interactionRootCid = 0;
+
+    /** 互动视频回溯的一步：选择这个选项之前的分支位置 + 隐藏变量快照 */
+    private static class InteractionBackEntry {
+        final long edgeId;
+        final long cid;
+        final String title;
+        final java.util.Map<String, Long> varSnapshot;
+
+        InteractionBackEntry(long edgeId, long cid, String title, java.util.Map<String, Long> varSnapshot) {
+            this.edgeId = edgeId;
+            this.cid = cid;
+            this.title = title;
+            this.varSnapshot = varSnapshot;
+        }
+    }
+
+    /** 给回溯压栈用：把当前隐藏变量的数值拷贝一份（只存 id→value，回溯时按 id 写回） */
+    private java.util.Map<String, Long> captureInteractionVars() {
+        java.util.Map<String, Long> snapshot = new java.util.HashMap<>();
+        if (interactionData != null && interactionData.hiddenVars != null) {
+            for (InteractionVideoData.InteractionHiddenVar var : interactionData.hiddenVars) {
+                if (var == null) continue;
+                String key = var.idV2 != null && !var.idV2.isEmpty() ? var.idV2 : var.id;
+                if (key != null) snapshot.put(key, var.value);
+            }
+        }
+        return snapshot;
+    }
     private LinearLayout interactionChoiceLayout;
     //选项外层套的 ScrollView：选项一多就超出屏高，裸 LinearLayout 会把超出部分直接裁掉
     private ScrollView interactionChoiceScroll;
     //「互动选项自动竖屏」是否正由本功能临时转着竖屏（选完整要还原回横屏）
     private boolean interactionPortraitTemp = false;
+    /** 回溯进行中，防止连点导致重复 retirePlayer / 重建播放器 */
+    private boolean interactionBacktracking = false;
+    /** 互动跳转进行中：选项点击去重，避免上一次取流/重建还没完成就又跳一次；
+     *  连点会让多个异步跳转交错写 cid/video_url，并把两个 native 播放器挂到同一个 Surface 上 */
+    private volatile boolean interactionJumping = false;
+    /** 每次互动跳转（选项 / 回溯）递增；异步回调发现 token 已变就丢弃旧结果 */
+    private volatile int interactionJumpToken = 0;
+
+    private void finishInteractionJump(int token) {
+        if (token == interactionJumpToken) interactionJumping = false;
+    }
 
     @Override
     public void onBackPressed() {
@@ -649,6 +700,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         isOnlineVideo = video_url.contains("http");
 
         progress_history = intent.getIntExtra("progress", 0);
+        //评论时间戳跳转：外部强制指定的起播位置优先，并记录提示文案供起播后显示
+        int forcedProgressMs = intent.getIntExtra("force_progress_ms", -1);
+        if (forcedProgressMs > 0) {
+            progress_history = forcedProgressMs;
+            pendingProgressHint = intent.getStringExtra("progress_hint");
+        }
         Logu.d("history", String.valueOf(progress_history));
 
         //本地缓存视频断点续播：在线视频走服务端历史，本地视频从视频目录的 .video_meta.json 读。
@@ -683,6 +740,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (initialEdgeId > 0) {
             currentEdgeId = initialEdgeId;
         }
+        //互动视频回溯：记录最初的视频 cid（第一个分支），供"返回上一步"回到开头
+        interactionRootCid = cid;
 
         if (intent.hasExtra("qnStrList") && intent.hasExtra("qnValueList")) {
             qnStrList = intent.getStringArrayExtra("qnStrList");
@@ -954,8 +1013,46 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         //无极调音：恢复上次的增益，并把 0~100 的滑条初始位置对上
         volumeGain = Math.max(0f, Math.min(1f, SharedPreferencesUtil.getFloat("player_volume_gain", 100f) / 100f));
+        //静音起播（1.4.5）：详情页「静音播放」/「默认静音」写的一次性标记。
+        //放在恢复增益之后、应用之前，播放器首帧就是静音；用户在播放页拉滑条仍能随时恢复
+        if (SharedPreferencesUtil.getBoolean("player_mute_once", false)) {
+            SharedPreferencesUtil.putBoolean("player_mute_once", false);
+            //静音方式（1.4.4fix #21）：0=软件增益置零（默认，仅本app）、1=系统媒体音量置零
+            int muteMode = SharedPreferencesUtil.getInt("player_mute_mode", 0);
+            if (muteMode == 1) {
+                try {
+                    android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                    if (am != null) {
+                        //静音只作用于本次播放：记下原音量，退出时还原；用户主动调音则放弃还原
+                        savedMediaVolumeForMute = am.getStreamVolume(STREAM_MUSIC);
+                        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0);
+                    }
+                } catch (Throwable ignored) {
+                    savedMediaVolumeForMute = -1;
+                    volumeGain = 0f;   //改系统音量失败则退回软件增益静音
+                }
+            } else {
+                volumeGain = 0f;
+            }
+            muteStartHint = true;   //起播后提示「当前静音播放」
+        }
         if (seekbar_volume != null) seekbar_volume.setProgress(Math.round(volumeGain * 100));
         if (text_newvolume != null) text_newvolume.setText(Math.round(volumeGain * 100) + "%");
+
+        //调音面板确认键（1.4.5）：立即落盘并收起，不用等 4 秒自动隐藏
+        View volumeConfirm = findViewById(R.id.text_volume_confirm);
+        if (volumeConfirm != null) {
+            volumeConfirm.setOnClickListener(v -> {
+                if (layout_volume != null) layout_volume.removeCallbacks(hideVolumePanel);
+                //统一走 hideVolumePanel：落盘 + 恢复因调音而暂停的播放
+                hideVolumePanel.run();
+            });
+        }
+        //百分比可点：直接输入目标音量（可在设置里关掉，避免误触）
+        if (text_newvolume != null
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_VOLUME_KEY_ADJUST, true)) {
+            text_newvolume.setOnClickListener(v -> showVolumeInputDialog());
+        }
 
         //±N 秒按钮：文案跟随「快进快退秒数」设置，显隐跟随「显示快进快退按钮」；直播没有可 seek 的进度条
         updateSeekButtons();
@@ -2249,13 +2346,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             updateAudioOnlyUI();
         }
 
-        if (SharedPreferencesUtil.getBoolean("player_from_last", true) && !isLiveMode) {
+        boolean jumpFromComment = pendingProgressHint != null && !pendingProgressHint.isEmpty();
+        //评论时间戳跳转是用户明确指定的位置，不受「从上次位置播放」开关影响
+        if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
                 ijkPlayer.seekTo(progress_history);
                 seekDanmakuTo(progress_history, "START");
                 Logu.d("进度跳转", String.valueOf(progress_history));
-                runOnUiThread(() -> MsgUtil.showMsg("已从上次的位置播放"));
+                final String hint = pendingProgressHint;
+                runOnUiThread(() -> MsgUtil.showMsg(hint != null ? hint : "已从上次的位置播放"));
+                pendingProgressHint = null;   //只提示一次
             }
+        }
+
+        //静音起播提示（1.4.4fix #21）：告诉用户当前处于静音，避免误以为没声音是故障
+        if (muteStartHint) {
+            muteStartHint = false;
+            runOnUiThread(() -> seekbar_progress.postDelayed(
+                    () -> MsgUtil.showMsg("当前静音播放，可在内置播放器调音恢复"), 900));
         }
 
         loading_info.setVisibility(View.GONE);
@@ -3735,6 +3843,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @SuppressLint("SetTextI18n")
     public void changeVolume(Boolean add_or_cut) {
+        //用户主动调音量即视为接管音量控制：放弃"退出时还原静音前音量"，尊重用户这次的调整
+        savedMediaVolumeForMute = -1;
         int volumeNow = audioManager.getStreamVolume(STREAM_MUSIC);
         int volumeMax = audioManager.getStreamMaxVolume(STREAM_MUSIC);
         int volumeNew = volumeNow + (add_or_cut ? 1 : -1);
@@ -3746,6 +3856,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         flashCenterText("音量：" + show + "%");
         autohideReset();
+    }
+
+    /** 退出播放页时还原静音起播前的系统媒体音量；用户中途主动调过音量则不还原 */
+    private void restoreMutedMediaVolume() {
+        if (savedMediaVolumeForMute < 0) return;
+        int target = savedMediaVolumeForMute;
+        savedMediaVolumeForMute = -1;
+        try {
+            if (audioManager != null)
+                audioManager.setStreamVolume(STREAM_MUSIC, target, 0);
+        } catch (Throwable t) {
+            Logu.e("volume", "还原静音前媒体音量失败：" + t);
+        }
     }
 
     private final Runnable hideVolume = () -> text_volume.setVisibility(View.GONE);
@@ -3800,11 +3923,49 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         layout_volume.removeCallbacks(hideVolumePanel);
         layout_volume.postDelayed(hideVolumePanel, 4000);
         autohideReset();
+        //调音时自动暂停（1.4.5）：一边听声音一边拖滑条，很难判断调得准不准；
+        //开关在「内置播放器设置」里，默认开。已暂停就不要再调一次，避免覆盖 userPaused 语义
+        if (isPlaying
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_VOLUME_PAUSE_VIDEO, true)) {
+            //记录「是调音面板导致的暂停」，关闭面板时才恢复；用户手动暂停的不会被误恢复
+            pausedByVolumePanel = true;
+            playerPause();
+        }
+    }
+
+    /** 直接输入音量数值（1.4.5：「无极调音支持输入数值微调」） */
+    private void showVolumeInputDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("0 ~ 100");
+        input.setText(String.valueOf(Math.round(volumeGain * 100)));
+        new AdaptiveDialog.Builder(this)
+                .setTitle("输入音量")
+                .setMessage("软件增益，0 为静音、100 为原始音量。")
+                .setView(input)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    try {
+                        int percent = Integer.parseInt(input.getText().toString().trim());
+                        volumeGain = Math.max(0, Math.min(100, percent)) / 100f;
+                        applyVolumeGain();
+                        persistVolumeGain();
+                    } catch (Exception e) {
+                        MsgUtil.showMsg("请输入 0～100 的数字");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private final Runnable hideVolumePanel = () -> {
         if (layout_volume != null) layout_volume.setVisibility(View.GONE);
         persistVolumeGain();
+        //调音结束恢复播放：只恢复由调音面板自己暂停的那一次，不碰用户主动暂停
+        if (pausedByVolumePanel) {
+            pausedByVolumePanel = false;
+            if (!isFinishing() && !isDestroyed()) playerResume();
+        }
     };
 
     // ---------------------------------------------------------------- ±N 秒快进/快退
@@ -4423,6 +4584,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onDestroy() {
+        //静音起播（系统音量置零模式）退出时还原原音量，避免永久改掉系统媒体音量
+        restoreMutedMediaVolume();
         //走到这里说明是正常销毁（原生崩溃根本执行不到 onDestroy），哨兵可以收工了
         PlayerSentinel.finish();
         //音量键的长按计时器挂在主线程 Handler 上，页面销毁必须撤掉
@@ -5514,6 +5677,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //也会直接退出播放页，弹幕编辑框打开时误触即丢（X-41）
         text_title.setOnClickListener(view -> finish());
         text_title.setClickable(true);
+        //1.4.5：返回判定区从「标题 + 返回箭头」扩大为整块顶栏，
+        //标题、时间、电量这一片点哪都能退（原来只有标题文字那一条能点，小屏上很难命中）。
+        View playerTopBar = findViewById(R.id.top);
+        if (playerTopBar != null) {
+            playerTopBar.setOnClickListener(view -> finish());
+            playerTopBar.setClickable(true);
+        }
         //固定宽度返回热区：标题宽度=屏宽-clock_layout，1.2.9 加电量百分比后右侧块变宽，
         //标题可点范围跟着缩水；热区钉在左侧 72dp 不随右侧宽度变化。
         //圆屏模式下标题换行居中、左缘没有视觉锚点，隐藏该热区避免出现"看不见的退出区"
@@ -5876,6 +6046,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        //调音面板打开时，音量键改成 1% 微调（1.4.5，
+        //「无极调音支持通过按键进行微调」；开关在内置播放器设置里）
+        if (isVolumePanelVisible()
+                && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            float delta = keyCode == KeyEvent.KEYCODE_VOLUME_UP ? 0.01f : -0.01f;
+            volumeGain = Math.max(0f, Math.min(1f, volumeGain + delta));
+            applyVolumeGain();
+            persistVolumeGain();
+            if (layout_volume != null) {
+                layout_volume.removeCallbacks(hideVolumePanel);
+                layout_volume.postDelayed(hideVolumePanel, 4000);
+            }
+            return true;
+        }
         //音量键（含 D-pad 上下）：短按系统音量 ±1 档 + 居中提示，按住 600ms 弹无极调音
         if (isPrepared && volumeKeyHelper != null && volumeKeyHelper.onKeyDown(keyCode, event))
             return true;
@@ -5897,8 +6081,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (isVolumePanelVisible()
+                && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            return true;
+        }
         if (volumeKeyHelper != null && volumeKeyHelper.onKeyUp(keyCode, event)) return true;
         return super.onKeyUp(keyCode, event);
+    }
+
+    /** 调音面板是否可见、且允许按键微调 */
+    private boolean isVolumePanelVisible() {
+        return layout_volume != null
+                && layout_volume.getVisibility() == View.VISIBLE
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_VOLUME_KEY_ADJUST, true);
     }
 
     /**
@@ -7319,18 +7514,75 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
 
             interactionChoiceLayout.removeAllViews();
-            
+
+            //收集当前可见选项
+            List<InteractionVideoData.InteractionChoice> visibleChoices = new ArrayList<>();
             for (InteractionVideoData.InteractionChoice choice : question.choices) {
                 if (choice.isHidden == 1) continue;
-                
-                if (choice.condition != null && !choice.condition.isEmpty()) {
-                    if (!evaluateCondition(choice.condition)) {
-                        continue;
-                    }
+                if (choice.condition != null && !choice.condition.isEmpty() && !evaluateCondition(choice.condition)) {
+                    continue;
                 }
+                visibleChoices.add(choice);
+            }
 
-                TextView choiceView = createChoiceView(choice);
-                interactionChoiceLayout.addView(choiceView);
+            //布局：0 = 竖排一行一个（默认）；1 = 4×1 一行四个，每行用等权 LinearLayout 均分。
+            //任何一步出错都回退到最稳的竖排，绝不让选项面板把播放页搞崩。
+            int layoutMode = SharedPreferencesUtil.getInt(SharedPreferencesUtil.INTERACTION_CHOICE_LAYOUT, 0);
+            boolean built = false;
+            if (layoutMode == 1) {
+                try {
+                    LinearLayout currentRow = null;
+                    int inRow = 0;
+                    for (int i = 0; i < visibleChoices.size(); i++) {
+                        if (inRow == 0) {
+                            currentRow = new LinearLayout(this);
+                            currentRow.setOrientation(LinearLayout.HORIZONTAL);
+                            currentRow.setGravity(Gravity.CENTER_VERTICAL);
+                            interactionChoiceLayout.addView(currentRow, new LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                        }
+                        TextView choiceView = createChoiceView(visibleChoices.get(i));
+                        choiceView.setSingleLine(true);
+                        android.widget.LinearLayout.LayoutParams lp =
+                                new android.widget.LinearLayout.LayoutParams(0,
+                                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                        lp.setMargins(ToolsUtil.dp2px(2), ToolsUtil.dp2px(3), ToolsUtil.dp2px(2), ToolsUtil.dp2px(3));
+                        choiceView.setLayoutParams(lp);
+                        currentRow.addView(choiceView);
+                        inRow++;
+                        if (inRow == 4) inRow = 0;
+                    }
+                    built = true;
+                } catch (Throwable t) {
+                    Logu.e("互动视频", "4×1 布局失败，回退竖排：" + t);
+                    interactionChoiceLayout.removeAllViews();
+                }
+            }
+            if (!built) {
+                for (InteractionVideoData.InteractionChoice choice : visibleChoices) {
+                    interactionChoiceLayout.addView(createChoiceView(choice));
+                }
+            }
+
+            //回溯按钮：栈里有历史（或至少进过分支）时才显示，实验功能默认关
+            if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.INTERACTION_BACKTRACK_ENABLE, false)
+                    && (!interactionBackStack.isEmpty() || interactionRootCid > 0)) {
+                TextView backView = new TextView(this);
+                backView.setText("↩ 返回上一步");
+                backView.setTextSize(14f);
+                backView.setTextColor(0xFFFFFFFF);
+                backView.setGravity(Gravity.CENTER);
+                backView.setPadding(ToolsUtil.dp2px(16), ToolsUtil.dp2px(10),
+                        ToolsUtil.dp2px(16), ToolsUtil.dp2px(10));
+                backView.setBackgroundResource(R.drawable.background_interaction_choice);
+                android.widget.LinearLayout.LayoutParams backLp = new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+                backLp.gravity = Gravity.CENTER_HORIZONTAL;
+                backLp.topMargin = ToolsUtil.dp2px(6);
+                backView.setLayoutParams(backLp);
+                backView.setOnClickListener(v -> backtrackInteraction());
+                interactionChoiceLayout.addView(backView);
             }
 
             if (interactionChoiceLayout.getChildCount() > 0) {
@@ -7416,6 +7668,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         choiceView.setText(choice.option);
         float fontSize = SharedPreferencesUtil.getFloat("player_interaction_choice_size", 17.0f);
         choiceView.setTextSize(fontSize);
+        //走马灯：选项文字过长放不下时横向滚动，设置里可关；setSelected 必须在 addView 前调用
+        if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.INTERACTION_CHOICE_MARQUEE, true)) {
+            choiceView.setSingleLine(true);
+            choiceView.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+            choiceView.setMarqueeRepeatLimit(-1);
+            choiceView.setSelected(true);
+            choiceView.setHorizontallyScrolling(true);
+        }
         choiceView.setOnClickListener(v -> handleChoiceSelection(choice));
         return choiceView;
     }
@@ -7513,6 +7773,22 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void handleChoiceSelection(InteractionVideoData.InteractionChoice choice) {
+        //上一次跳转的取流/重建还没结束就再点选项：多个异步结果会交错写 cid/video_url，
+        //旧 release 与新建播放器还会争抢单实例 ijkSurface，表现为「选几次后播放错误」
+        if (destroyed || interactionJumping) return;
+        //hideInteractionChoices() 会把 currentQuestion 置空，resumePlaybackIfPaused() 之后再读永远为 null，
+        //所以先把「这道题是否暂停了视频」记下来
+        final boolean pausedForChoice = currentQuestion != null && currentQuestion.pauseVideo == 1 && !isPlaying;
+        final int myToken = ++interactionJumpToken;
+        interactionJumping = true;
+
+        //互动视频回溯：跳转新分支之前，把"当前所在分支"压栈。回溯时弹出它即可回到这里重新选。
+        //只有真的会跳到新的一集/新分支时才记（原地继续的无效），避免栈里堆一堆相同节点。
+        if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.INTERACTION_BACKTRACK_ENABLE, false)
+                && choice.cid > 0 && choice.cid != cid) {
+            interactionBackStack.addLast(new InteractionBackEntry(currentEdgeId, cid, videoTitle, captureInteractionVars()));
+        }
+
         hideInteractionChoices();
 
         if (choice.nativeAction != null && !choice.nativeAction.isEmpty()) {
@@ -7523,22 +7799,31 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             try {
                 long targetEdgeId = choice.id;
                 InteractionVideoData newData = InteractionVideoApi.getEdgeInfo(aid, null, interactionGraphVersion, targetEdgeId);
-                
+
+                //慢网络下旧请求后到：结果作废，不能覆盖 newer 跳转已写好的 cid/video_url
+                if (destroyed || myToken != interactionJumpToken) return;
+
                 if (newData == null) {
+                    finishInteractionJump(myToken);
                     runOnUiThread(() -> MsgUtil.showMsg("获取互动视频数据失败"));
                     return;
                 }
 
                 interactionData = newData;
                 currentEdgeId = newData.edgeId;
-                
+
                 long targetCid = choice.cid;
                 if (targetCid > 0 && targetCid != cid) {
-                    jumpToInteractionPage(targetCid, newData);
+                    jumpToInteractionPage(targetCid, newData, myToken);
                 } else {
-                    resumePlaybackIfPaused();
+                    //同页继续：直接恢复被选项暂停的视频，不再依赖已被清空的 currentQuestion
+                    finishInteractionJump(myToken);
+                    if (pausedForChoice) runOnUiThread(() -> {
+                        if (!destroyed) playerResume();
+                    });
                 }
             } catch (Exception e) {
+                finishInteractionJump(myToken);
                 Logu.e("互动视频", "处理选择失败: " + e.getMessage());
                 runOnUiThread(() -> MsgUtil.showMsg("处理选择失败: " + e.getMessage()));
             }
@@ -7555,9 +7840,94 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
     }
 
-    private void jumpToInteractionPage(long targetCid, InteractionVideoData newData) {
+    /**
+     * 互动视频回溯：回到上一步选择前的分支。没有历史时退回最初的视频节点。
+     * 全程在线程池里请求接口、回主线程跳页，任何异常都只弹提示，不让播放页崩。
+     */
+    /**
+     * 回溯失败/被打断时，把已弹出的历史节点放回栈顶，保证回溯链不丢。
+     * 栈只在主线程读写，故放回动作统一 post 到主线程；entry 为 null（回退到根的视频节点）时无需放回。
+     */
+    private void restoreBackEntryOnUi(InteractionBackEntry entry) {
+        if (entry == null) return;
+        runOnUiThread(() -> {
+            if (!destroyed) interactionBackStack.addLast(entry);
+        });
+    }
+
+    private void backtrackInteraction() {
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.INTERACTION_BACKTRACK_ENABLE, false)) return;
+        if (interactionBacktracking || interactionJumping || destroyed) return;
+        interactionBacktracking = true;
+        interactionJumping = true;
+        final int myToken = ++interactionJumpToken;
+        final InteractionBackEntry entry = interactionBackStack.pollLast();
+        final long targetCid = entry != null ? entry.cid : interactionRootCid;
+        final long targetEdgeId = entry != null ? entry.edgeId : 0L;
+        if (targetCid <= 0) {
+            //异常数据（有历史节点但 cid 无效）：放回，不吞历史
+            restoreBackEntryOnUi(entry);
+            interactionBacktracking = false;
+            finishInteractionJump(myToken);
+            MsgUtil.showMsg("已经是最开始的剧情了");
+            return;
+        }
+        hideInteractionChoices();
         CenterThreadPool.run(() -> {
             try {
+                InteractionVideoData backData = InteractionVideoApi.getEdgeInfo(
+                        aid, null, interactionGraphVersion, targetEdgeId);
+                if (destroyed) return;
+                if (myToken != interactionJumpToken) {
+                    //被更新的跳转打断：放回历史节点，否则这次回退记录被静默吞掉
+                    restoreBackEntryOnUi(entry);
+                    return;
+                }
+                if (backData == null) {
+                    restoreBackEntryOnUi(entry);
+                    interactionBacktracking = false;
+                    finishInteractionJump(myToken);
+                    runOnUiThread(() -> MsgUtil.showMsg("回溯失败：获取剧情数据失败"));
+                    return;
+                }
+                //恢复这一步选择前的隐藏变量，保证回溯后的条件判断和当时一致
+                if (entry != null && entry.varSnapshot != null && backData.hiddenVars != null) {
+                    for (InteractionVideoData.InteractionHiddenVar var : backData.hiddenVars) {
+                        if (var == null) continue;
+                        String key = var.idV2 != null && !var.idV2.isEmpty() ? var.idV2 : var.id;
+                        Long saved = entry.varSnapshot.get(key);
+                        if (saved != null) var.value = saved;
+                    }
+                }
+                runOnUiThread(() -> {
+                    interactionBacktracking = false;
+                    if (destroyed) {
+                        restoreBackEntryOnUi(entry);
+                        return;
+                    }
+                    if (myToken != interactionJumpToken) {
+                        //主线程排队期间又被新跳转抢占：放回历史节点
+                        restoreBackEntryOnUi(entry);
+                        return;
+                    }
+                    jumpToInteractionPage(targetCid, backData, myToken);
+                    MsgUtil.showMsg("已返回上一步");
+                });
+            } catch (Exception e) {
+                restoreBackEntryOnUi(entry);
+                interactionBacktracking = false;
+                finishInteractionJump(myToken);
+                Logu.e("互动视频", "回溯失败: " + e.getMessage());
+                runOnUiThread(() -> MsgUtil.showMsg("回溯失败: " + e.getMessage()));
+            }
+        });
+    }
+
+    private void jumpToInteractionPage(long targetCid, InteractionVideoData newData, int token) {
+        if (destroyed || token != interactionJumpToken) return;
+        CenterThreadPool.run(() -> {
+            try {
+                if (destroyed || token != interactionJumpToken) return;
                 PlayerData playerData = new PlayerData();
                 playerData.aid = aid;
                 playerData.cid = targetCid;
@@ -7575,10 +7945,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
                 }
                 
-                PlayerApi.getVideo(playerData, false);
-                
+                try {
+                    PlayerApi.getVideo(playerData, false);
+                } catch (Exception first) {
+                    //不同剧情 cid 的可用清晰度可能不同：沿用上一段的 qn 可能取到空 durl，
+                    //回退到默认清晰度再试一次（timeStamp 要清掉，否则 getVideo 会 10 分钟内早退）
+                    Logu.w("互动视频", "按当前清晰度取流失败，回退默认清晰度: " + first.getMessage());
+                    playerData.timeStamp = 0;
+                    playerData.qn = NetworkPlaybackQuality.defaultQuality(this);
+                    PlayerApi.getVideo(playerData, false);
+                }
+                if (destroyed || token != interactionJumpToken) return;
+
                 runOnUiThread(() -> {
-                    if (destroyed)
+                    if (destroyed || token != interactionJumpToken)
                         return;
                     
                     //先摘掉播放状态再释放播放器，避免进度定时器在 release 期间读到已释放实例
@@ -7634,14 +8014,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                     //旧实例 release 完成后再重建：ijkSurface 单实例，两个 native 播放器不能同时挂同一 Surface
                     runAfterPlayerReleased(() -> {
-                        if (destroyed) return;
+                        if (destroyed || token != interactionJumpToken) return;
                         ijkPlayer = new IjkMediaPlayer();
 
                         setDisplay();
+                        //新的播放链路已经启动，允许下一次选项点击；token 若已变则交给更新的一次跳转收尾
+                        finishInteractionJump(token);
                     });
-                    
+
                     layout_control.postDelayed(() -> CenterThreadPool.run(() -> {
-                        if (destroyed)
+                        if (destroyed || token != interactionJumpToken)
                             return;
                         
                         runOnUiThread(() -> {
@@ -7668,6 +8050,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }), 60);
                 });
             } catch (Exception e) {
+                finishInteractionJump(token);
                 Logu.e("互动视频", "跳转失败: " + e.getMessage());
                 runOnUiThread(() -> MsgUtil.showMsg("跳转失败: " + e.getMessage()));
             }

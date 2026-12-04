@@ -342,6 +342,8 @@ public class PlayerApi {
         playerData.cidHistory = data.last_play_cid;
         playerData.progress = PlayerProgressRules.adoptLastPlayTime(data.last_play_cid, playerData.cid, data.last_play_time);
         if (playerData.cidHistory == 0) { playerData.cidHistory = playerData.cid; playerData.progress = 0; }
+        //评论时间戳跳转：外部已明确指定起播位置，不能被服务端历史进度覆盖
+        if (playerData.forceProgressMs > 0) playerData.progress = playerData.forceProgressMs;
 
         if (data.accept_description != null && data.accept_quality != null) {
             String[] qnStrList = data.accept_description.toArray(new String[0]);
@@ -367,6 +369,8 @@ public class PlayerApi {
         playerData.videoUrl = playerData.videoUrls.isEmpty() ? data.durl.get(0).url : playerData.videoUrls.get(0);
         playerData.cidHistory = data.last_play_cid; playerData.progress = PlayerProgressRules.adoptLastPlayTime(data.last_play_cid, playerData.cid, data.last_play_time);
         if (playerData.cidHistory == 0) { playerData.cidHistory = playerData.cid; playerData.progress = 0; }
+        //评论时间戳跳转：保留外部指定的起播位置，跳过历史进度
+        if (playerData.forceProgressMs > 0) playerData.progress = playerData.forceProgressMs;
         if (data.accept_description != null && data.accept_quality != null) {
             playerData.qnStrList = data.accept_description.toArray(new String[0]);
             int[] qnValueList = new int[data.accept_quality.size()];
@@ -502,6 +506,8 @@ public class PlayerApi {
             Logu.w("history-last", "番剧未取到本集续播进度，从头播放 epid=" + playerData.epid
                     + " aid=" + playerData.aid + " cid=" + playerData.cid);
         playerData.progress = normalizeProgress(lastProgress, stream.timelength);
+        //评论时间戳跳转：番剧链路同样尊重外部指定的起播位置
+        if (playerData.forceProgressMs > 0) playerData.progress = playerData.forceProgressMs;
         ProgressDiag.log("开播续播", "「" + playerData.title + "」epid=" + playerData.epid
                 + " aid=" + playerData.aid + " cid=" + playerData.cid + " bvid=" + playerData.bvid
                 + " sid=" + playerData.seasonId + " subType=" + playerData.seasonType
@@ -741,6 +747,11 @@ public class PlayerApi {
             case "terminalPlayer":
                 intent.setClass(context, PlayerActivity.class);
                 intent.putExtra("url", playerData.videoUrl).putExtra("danmaku", playerData.danmakuUrl).putExtra("title", playerData.title).putExtra("aid", playerData.aid).putExtra("cid", playerData.cid).putExtra("mid", playerData.mid).putExtra("progress", playerData.progress).putExtra("live_mode", playerData.isLive()).putExtra("durationMs", playerData.durationMs);
+                //评论时间戳跳转：把强制进度与提示文案带进播放器，起播后跳到指定位置并提示成功
+                if (playerData.forceProgressMs > 0) {
+                    intent.putExtra("force_progress_ms", playerData.forceProgressMs);
+                    intent.putExtra("progress_hint", playerData.progressHint);
+                }
                 //第三方源：把白名单请求头一起带进播放器；为空时播放器仍走 B 站默认头，行为不变
                 if (playerData.extraHeaders != null && !playerData.extraHeaders.isEmpty())
                     intent.putExtra("headers", playerData.extraHeaders);
