@@ -604,6 +604,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean interactionPortraitTemp = false;
     /** 回溯进行中，防止连点导致重复 retirePlayer / 重建播放器 */
     private boolean interactionBacktracking = false;
+    /** 互动跳转进行中：选项点击去重，避免上一次取流/重建还没完成就又跳一次；
+     *  连点会让多个异步跳转交错写 cid/video_url，并把两个 native 播放器挂到同一个 Surface 上 */
+    private volatile boolean interactionJumping = false;
+    /** 每次互动跳转（选项 / 回溯）递增；异步回调发现 token 已变就丢弃旧结果 */
+    private volatile int interactionJumpToken = 0;
+
+    private void finishInteractionJump(int token) {
+        if (token == interactionJumpToken) interactionJumping = false;
+    }
 
     @Override
     public void onBackPressed() {
@@ -7740,6 +7749,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void handleChoiceSelection(InteractionVideoData.InteractionChoice choice) {
+        //上一次跳转的取流/重建还没结束就再点选项：多个异步结果会交错写 cid/video_url，
+        //旧 release 与新建播放器还会争抢单实例 ijkSurface，表现为「选几次后播放错误」
+        if (destroyed || interactionJumping) return;
+        //hideInteractionChoices() 会把 currentQuestion 置空，resumePlaybackIfPaused() 之后再读永远为 null，
+        //所以先把「这道题是否暂停了视频」记下来
+        final boolean pausedForChoice = currentQuestion != null && currentQuestion.pauseVideo == 1 && !isPlaying;
+        final int myToken = ++interactionJumpToken;
+        interactionJumping = true;
+
         //互动视频回溯：跳转新分支之前，把"当前所在分支"压栈。回溯时弹出它即可回到这里重新选。
         //只有真的会跳到新的一集/新分支时才记（原地继续的无效），避免栈里堆一堆相同节点。
         if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.INTERACTION_BACKTRACK_ENABLE, true)
@@ -7757,22 +7775,31 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             try {
                 long targetEdgeId = choice.id;
                 InteractionVideoData newData = InteractionVideoApi.getEdgeInfo(aid, null, interactionGraphVersion, targetEdgeId);
-                
+
+                //慢网络下旧请求后到：结果作废，不能覆盖 newer 跳转已写好的 cid/video_url
+                if (destroyed || myToken != interactionJumpToken) return;
+
                 if (newData == null) {
+                    finishInteractionJump(myToken);
                     runOnUiThread(() -> MsgUtil.showMsg("获取互动视频数据失败"));
                     return;
                 }
 
                 interactionData = newData;
                 currentEdgeId = newData.edgeId;
-                
+
                 long targetCid = choice.cid;
                 if (targetCid > 0 && targetCid != cid) {
-                    jumpToInteractionPage(targetCid, newData);
+                    jumpToInteractionPage(targetCid, newData, myToken);
                 } else {
-                    resumePlaybackIfPaused();
+                    //同页继续：直接恢复被选项暂停的视频，不再依赖已被清空的 currentQuestion
+                    finishInteractionJump(myToken);
+                    if (pausedForChoice) runOnUiThread(() -> {
+                        if (!destroyed) playerResume();
+                    });
                 }
             } catch (Exception e) {
+                finishInteractionJump(myToken);
                 Logu.e("互动视频", "处理选择失败: " + e.getMessage());
                 runOnUiThread(() -> MsgUtil.showMsg("处理选择失败: " + e.getMessage()));
             }
@@ -7795,13 +7822,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      */
     private void backtrackInteraction() {
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.INTERACTION_BACKTRACK_ENABLE, true)) return;
-        if (interactionBacktracking) return;
+        if (interactionBacktracking || interactionJumping || destroyed) return;
         interactionBacktracking = true;
+        interactionJumping = true;
+        final int myToken = ++interactionJumpToken;
         final InteractionBackEntry entry = interactionBackStack.pollLast();
         final long targetCid = entry != null ? entry.cid : interactionRootCid;
         final long targetEdgeId = entry != null ? entry.edgeId : 0L;
         if (targetCid <= 0) {
             interactionBacktracking = false;
+            finishInteractionJump(myToken);
             MsgUtil.showMsg("已经是最开始的剧情了");
             return;
         }
@@ -7810,8 +7840,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             try {
                 InteractionVideoData backData = InteractionVideoApi.getEdgeInfo(
                         aid, null, interactionGraphVersion, targetEdgeId);
+                if (destroyed || myToken != interactionJumpToken) return;
                 if (backData == null) {
                     interactionBacktracking = false;
+                    finishInteractionJump(myToken);
                     runOnUiThread(() -> MsgUtil.showMsg("回溯失败：获取剧情数据失败"));
                     return;
                 }
@@ -7827,20 +7859,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 runOnUiThread(() -> {
                     interactionBacktracking = false;
                     if (destroyed) return;
-                    jumpToInteractionPage(targetCid, backData);
+                    jumpToInteractionPage(targetCid, backData, myToken);
                     MsgUtil.showMsg("已返回上一步");
                 });
             } catch (Exception e) {
                 interactionBacktracking = false;
+                finishInteractionJump(myToken);
                 Logu.e("互动视频", "回溯失败: " + e.getMessage());
                 runOnUiThread(() -> MsgUtil.showMsg("回溯失败: " + e.getMessage()));
             }
         });
     }
 
-    private void jumpToInteractionPage(long targetCid, InteractionVideoData newData) {
+    private void jumpToInteractionPage(long targetCid, InteractionVideoData newData, int token) {
+        if (destroyed || token != interactionJumpToken) return;
         CenterThreadPool.run(() -> {
             try {
+                if (destroyed || token != interactionJumpToken) return;
                 PlayerData playerData = new PlayerData();
                 playerData.aid = aid;
                 playerData.cid = targetCid;
@@ -7858,10 +7893,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
                 }
                 
-                PlayerApi.getVideo(playerData, false);
-                
+                try {
+                    PlayerApi.getVideo(playerData, false);
+                } catch (Exception first) {
+                    //不同剧情 cid 的可用清晰度可能不同：沿用上一段的 qn 可能取到空 durl，
+                    //回退到默认清晰度再试一次（timeStamp 要清掉，否则 getVideo 会 10 分钟内早退）
+                    Logu.w("互动视频", "按当前清晰度取流失败，回退默认清晰度: " + first.getMessage());
+                    playerData.timeStamp = 0;
+                    playerData.qn = NetworkPlaybackQuality.defaultQuality(this);
+                    PlayerApi.getVideo(playerData, false);
+                }
+                if (destroyed || token != interactionJumpToken) return;
+
                 runOnUiThread(() -> {
-                    if (destroyed)
+                    if (destroyed || token != interactionJumpToken)
                         return;
                     
                     //先摘掉播放状态再释放播放器，避免进度定时器在 release 期间读到已释放实例
@@ -7917,14 +7962,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                     //旧实例 release 完成后再重建：ijkSurface 单实例，两个 native 播放器不能同时挂同一 Surface
                     runAfterPlayerReleased(() -> {
-                        if (destroyed) return;
+                        if (destroyed || token != interactionJumpToken) return;
                         ijkPlayer = new IjkMediaPlayer();
 
                         setDisplay();
+                        //新的播放链路已经启动，允许下一次选项点击；token 若已变则交给更新的一次跳转收尾
+                        finishInteractionJump(token);
                     });
-                    
+
                     layout_control.postDelayed(() -> CenterThreadPool.run(() -> {
-                        if (destroyed)
+                        if (destroyed || token != interactionJumpToken)
                             return;
                         
                         runOnUiThread(() -> {
@@ -7951,6 +7998,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }), 60);
                 });
             } catch (Exception e) {
+                finishInteractionJump(token);
                 Logu.e("互动视频", "跳转失败: " + e.getMessage());
                 runOnUiThread(() -> MsgUtil.showMsg("跳转失败: " + e.getMessage()));
             }
