@@ -216,6 +216,7 @@ site/
 | 版本号一直是旧值 | 浏览器缓存，或代理未生效 | 强制刷新；检查第 3 条 |
 | 国内打开很慢/打不开 | Netlify 节点在境外 | 属正常现象，可改用 GitHub Pages 备用站（见第 9 节） |
 | 部署失败提示 build command | 构建命令没留空 | 清空 Build command 后重新部署 |
+| 部署报 `403 Account credit usage exceeded - new deploys are blocked until credits are added` | Netlify 账户额度耗尽（2026-12-05 实测），与流水线无关 | 充值恢复；期间官网靠 GitHub Pages 备用站（第 9 节），主站可能整站 503 |
 
 ---
 
