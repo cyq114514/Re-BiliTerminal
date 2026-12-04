@@ -172,9 +172,9 @@ public class MenuActivity extends BaseActivity {
             RotaryRecyclerView menuGrid = findViewById(R.id.menu_grid);
             menuGrid.setVisibility(View.VISIBLE);
             findViewById(R.id.menu_scroll).setVisibility(View.GONE);
-            //三列式布局：圆屏/小屏统一 3 列，不再随横竖屏在 2/3 列间切换，
-            //保证菜单项排布一致、可预期（格子尺寸在 cell_menu_grid.xml 里按三列收窄）。
-            //菜单列数可在界面设置里切换（2/3），默认 3；脏值回退 3。
+            //菜单列数可在界面设置里切换（2/3，默认 3；脏值回退 3），
+            //不再随横竖屏在 2/3 列间跳变，保证排布可预期。
+            //格子宽度 match_parent 由 spanCount 均分，2/3 列均自适应，无需改动 cell_menu_grid.xml。
             int menuColumns = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 3);
             if (menuColumns != 2 && menuColumns != 3) menuColumns = 3;
             menuGrid.setLayoutManager(new CustomGridManager(this, menuColumns));
