@@ -98,15 +98,6 @@ public class AboutActivity extends BaseActivity {
                 add(findViewById(R.id.huanliAvatar));
                 add(findViewById(R.id.jankAvatar));
             }};
-            List<Integer> developerAvaters = new ArrayList<>() {{
-                add(R.mipmap.avatar_robin);
-                add(R.mipmap.avatar_dudu);
-                add(-1);
-                add(R.mipmap.avatar_moye);
-                add(R.mipmap.avatar_silent);
-                add(R.mipmap.avatar_huanli);
-                add(R.mipmap.avatar_jank);
-            }};
             List<MaterialCardView> developerCardList = new ArrayList<>() {{
                 add(findViewById(R.id.robin_card));
                 add(findViewById(R.id.dudu_card));
@@ -126,21 +117,12 @@ public class AboutActivity extends BaseActivity {
                 add((long) 661403494);
             }};
 
+            //开发者头像不再打包进 apk：统一按 uid 到 B 站用户主页实时抓取，失败保留占位。
             for (int i = 0; i < developerAvaterViews.size(); i++) {
                 int finalI = i;
-                if (developerAvaters.get(i) != -1) try {
-                    Glide.with(this).load(developerAvaters.get(i))
-                            .transition(GlideUtil.getTransitionOptions())
-                            .placeholder(R.mipmap.akari)
-                            .apply(RequestOptions.circleCropTransform())
-                            .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
-                            .into(developerAvaterViews.get(i));
-                } catch (Exception ignored) {
-                }
-
-
+                long uid = developerUidList.get(i);
+                bindAvatarByUid(developerAvaterViews.get(i), uid);
                 developerCardList.get(i).setOnClickListener(view -> {
-                    long uid = developerUidList.get(finalI);
                     if (uid == -1) return;
                     Intent intent = new Intent()
                             .setClass(this, UserInfoActivity.class)
@@ -237,18 +219,43 @@ public class AboutActivity extends BaseActivity {
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     if (!maintainer.name.isEmpty()) nameView.setText(maintainer.name);
-                    if (!maintainer.avatar.isEmpty()) {
-                        Glide.with(this).load(GlideUtil.url(maintainer.avatar))
-                                .transition(GlideUtil.getTransitionOptions())
-                                .placeholder(R.mipmap.akari)
-                                .apply(RequestOptions.circleCropTransform())
-                                .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
-                                .into(avatarView);
-                    }
+                    loadAvatarInto(avatarView, maintainer.avatar);
                 });
             } catch (Exception ignored) {
                 //保留静态文案与占位头像
             }
         });
+    }
+
+    /** 按 uid 到 B 站用户主页实时抓取头像，失败时保留 XML 占位图，不影响页面其余部分。 */
+    private void bindAvatarByUid(ImageView avatarView, long uid) {
+        if (avatarView == null || uid == -1) return;
+        CenterThreadPool.run(() -> {
+            try {
+                UserInfo info = UserInfoApi.getUserInfo(uid);
+                if (info == null || isDestroyed() || info.avatar.isEmpty()) return;
+                final String avatarUrl = info.avatar;
+                runOnUiThread(() -> {
+                    if (!isDestroyed()) loadAvatarInto(avatarView, avatarUrl);
+                });
+            } catch (Exception ignored) {
+                //保留占位头像
+            }
+        });
+    }
+
+    /** 用 Glide 加载圆形头像；占位为内置 akari，url 为空时不覆盖占位。 */
+    private void loadAvatarInto(ImageView avatarView, String avatarUrl) {
+        if (avatarView == null || avatarUrl == null || avatarUrl.isEmpty()) return;
+        try {
+            Glide.with(this).load(GlideUtil.url(avatarUrl))
+                    .transition(GlideUtil.getTransitionOptions())
+                    .placeholder(R.mipmap.akari)
+                    .apply(RequestOptions.circleCropTransform())
+                    .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
+                    .into(avatarView);
+        } catch (Exception ignored) {
+            //保留占位头像
+        }
     }
 }
