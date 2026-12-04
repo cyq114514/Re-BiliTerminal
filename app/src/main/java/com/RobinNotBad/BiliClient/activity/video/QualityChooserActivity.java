@@ -13,6 +13,7 @@ import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.api.VipApi;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.VipInfo;
+import com.RobinNotBad.BiliClient.service.DownloadService;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -67,6 +68,8 @@ public class QualityChooserActivity extends BaseActivity {
 
         long aid = getIntent().getLongExtra("aid", 0);
         String bvid = getIntent().getStringExtra("bvid");
+        //批量模式（选集页「下载全部分P」）：选一次清晰度应用到所有分P
+        final boolean batch = getIntent().getIntExtra("batch", 0) == 1;
 
         TerminalContext.getInstance().getVideoInfoByAidOrBvId(aid, bvid).observe(this,
                 result -> result.onSuccess((videoInfo -> {
@@ -92,9 +95,10 @@ public class QualityChooserActivity extends BaseActivity {
                             List<String> qualityList = new ArrayList<>(Arrays.asList(playerData.qnStrList));
 
                             // 强制高分辨率：把 API 没返回的高清晰度补进列表（标 [强制]），
-                            // 点了走 DASH 双流下载并本地合并成 MP4
+                            // 点了走 DASH 双流下载并本地合并成 MP4。
+                            // 批量模式不加：下载 worker 用默认 fnval 取流，拿不到 4K/高码率，点了只会失败
                             forcedQnByPosition.clear();
-                            if (SharedPreferencesUtil.getBoolean("force_high_quality_options", true) && qns != null) {
+                            if (!batch && SharedPreferencesUtil.getBoolean("force_high_quality_options", true) && qns != null) {
                                 Set<Integer> existingQns = new HashSet<>();
                                 for (int qn : qns) existingQns.add(qn);
                                 int offset = 0;
@@ -121,6 +125,13 @@ public class QualityChooserActivity extends BaseActivity {
                                     return;
 
                                 if (isAudioOnlyOption && position == audioOnlyPosition) {
+                                    if (batch) {
+                                        //批量：音频地址由 worker 现取（audio_url 传空），不必逐P预拉 DASH
+                                        DownloadService.startDownloadBatchMultiP(videoInfo.title, videoInfo.pagenames,
+                                                videoInfo.cids, videoInfo.aid, videoInfo.cover, currentQns[0], "audio_only");
+                                        finish();
+                                        return;
+                                    }
                                     // 获取DASH格式数据
                                     CenterThreadPool.run(() -> {
                                         try {
@@ -177,6 +188,12 @@ public class QualityChooserActivity extends BaseActivity {
                                 } else {
                                     // 选择了普通清晰度
                                     int qn = currentQns[position];
+                                    if (batch) {
+                                        DownloadService.startDownloadBatchMultiP(videoInfo.title, videoInfo.pagenames,
+                                                videoInfo.cids, videoInfo.aid, videoInfo.cover, qn, "video");
+                                        finish();
+                                        return;
+                                    }
                                     PlayerApi.startDownloading(videoInfo, page, qn);
                                     finish();
                                 }
