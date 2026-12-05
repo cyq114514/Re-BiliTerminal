@@ -130,7 +130,7 @@ public class SharedPreferencesUtil {
     public static final String REFIX_MSG_LAYOUT_MODE = "refix_msg_layout_mode";
     /** 时间调到标题栏中央（界面设置，默认关：保持时间贴右） */
     public static final String TIME_CENTER_TITLE = "time_center_title";
-    /** 主菜单列数：2 或 3（界面设置）；默认 3 */
+    /** 主菜单列数：2 或 3（界面设置）；默认 2 */
     public static final String MENU_GRID_COLUMNS = "menu_grid_columns";
     /** 我的页面下方功能按钮改用圆形网格按钮（界面设置，默认关） */
     public static final String MYSPACE_ROUND_BUTTONS = "myspace_round_buttons";

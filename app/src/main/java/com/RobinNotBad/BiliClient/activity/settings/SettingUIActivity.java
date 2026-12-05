@@ -244,8 +244,8 @@ public class SettingUIActivity extends BaseActivity {
             final TextView menuColDesc = findViewById(R.id.menu_columns_desc);
             Runnable refreshMenuColDesc = () -> {
                 if (menuColDesc == null) return;
-                int cols = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 3);
-                if (cols != 2 && cols != 3) cols = 3;
+                int cols = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 2);
+                if (cols != 2 && cols != 3) cols = 2;
                 menuColDesc.setText("当前：" + menuColLabels[cols == 2 ? 0 : 1] + "\n重进主菜单生效");
             };
             refreshMenuColDesc.run();
@@ -254,7 +254,7 @@ public class SettingUIActivity extends BaseActivity {
                     new AdaptiveDialog.Builder(SettingUIActivity.this)
                             .setTitle("主菜单列数")
                             .setSingleChoiceItems(menuColLabels,
-                                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 3) == 2 ? 0 : 1,
+                                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 2) == 2 ? 0 : 1,
                                     (dialog, which) -> {
                                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, which == 0 ? 2 : 3);
                                         dialog.dismiss();
