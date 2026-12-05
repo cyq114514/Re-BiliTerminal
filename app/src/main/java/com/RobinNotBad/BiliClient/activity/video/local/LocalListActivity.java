@@ -32,10 +32,12 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.audio.AudioExportManager;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 
 //本地列表
 //2023-08-07
@@ -55,6 +57,12 @@ public class LocalListActivity extends InstanceActivity {
     private TextView emptyTip;
 
     private boolean started;
+
+    //缓存排序：只影响展示顺序，默认下载时间倒序（与扫描出来的自然顺序基本一致）
+    private static final String SORT_TIME = "time";
+    private static final String SORT_NAME = "name";
+    private static final String SORT_SIZE = "size";
+    private String localSort = SORT_TIME;
 
     //本地视频播放（2026-11-15 反馈：内置播放器播放本地视频）：SAF 选任意视频文件，
     //解析真实路径后走 TYPE_LOCAL 播放链，与缓存视频同一套内置播放器；不落缓存列表
@@ -125,12 +133,20 @@ public class LocalListActivity extends InstanceActivity {
             MsgUtil.showMsg("此设备没有视频文件选择器\n可先用文件管理器打开，或从缓存列表播放");
         });
 
+        //排序 chip：跟着缓存列表一起出现，点开选「名称/下载时间/大小」
+        TextView sortBtn = findViewById(R.id.local_sort_btn);
+        if (sortBtn != null) {
+            localSort = SharedPreferencesUtil.getString("local_cache_sort", SORT_TIME);
+            sortBtn.setVisibility(View.VISIBLE);
+            sortBtn.setOnClickListener(v -> showSortDialog());
+        }
+
         //主页面只剩「选择视频」一颗 chip，听歌模式页没有 chip：标题右留白按模式收窄
         View pageTitle = findViewById(R.id.pageName);
         if (pageTitle != null) {
             android.view.ViewGroup.LayoutParams lp = pageTitle.getLayoutParams();
             if (lp instanceof android.view.ViewGroup.MarginLayoutParams) {
-                int endDp = audioOnlyMode ? 0 : 80;
+                int endDp = audioOnlyMode ? 0 : (sortBtn != null ? 132 : 80);
                 ((android.view.ViewGroup.MarginLayoutParams) lp).setMarginEnd(
                         (int) (endDp * getResources().getDisplayMetrics().density + 0.5f));
             }
@@ -194,6 +210,8 @@ public class LocalListActivity extends InstanceActivity {
             if (video.isDirectory()) {
                 LocalVideo localVideo = new LocalVideo();
                 localVideo.title = video.getName();
+                //目录修改时间近似"下载时间"：下载/续传/删除分集都会刷新它，排序用它足够
+                localVideo.lastModified = video.lastModified();
 
                 //作品层封面：B 站多集/单集与新版第三方单集都落在这里
                 File rootCover = new File(video, "cover.png");
@@ -283,6 +301,45 @@ public class LocalListActivity extends InstanceActivity {
             videoList.clear();
             videoList.addAll(audioList);
         }
+        sortLocalList(videoList);
+    }
+
+    /**
+     * 缓存列表排序（对齐 RE 2026-12-03 的「缓存页按字段排序」）。
+     *
+     * <p>只排本地列表的展示顺序，不碰磁盘、不改下载数据库；默认按目录修改时间倒序，
+     * 与扫描出来的自然顺序基本一致，老用户观感不变。
+     */
+    private void sortLocalList(ArrayList<LocalVideo> list) {
+        if (list == null || list.size() < 2) return;
+        Collections.sort(list, (a, b) -> {
+            if (a == null || b == null) return 0;
+            switch (localSort) {
+                case SORT_NAME:
+                    return String.valueOf(a.title).compareToIgnoreCase(String.valueOf(b.title));
+                case SORT_SIZE:
+                    return Long.compare(b.size, a.size);
+                default:
+                    return Long.compare(b.lastModified, a.lastModified);
+            }
+        });
+    }
+
+    /** 「排序」入口：名称 / 下载时间 / 大小 三档，选择后立刻重排并记住 */
+    private void showSortDialog() {
+        String[] labels = {"下载时间（新→旧）", "名称", "大小（大→小）"};
+        int checked = SORT_NAME.equals(localSort) ? 1 : (SORT_SIZE.equals(localSort) ? 2 : 0);
+        new AdaptiveDialog.Builder(this)
+                .setTitle("缓存排序")
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    localSort = which == 1 ? SORT_NAME : (which == 2 ? SORT_SIZE : SORT_TIME);
+                    SharedPreferencesUtil.putString("local_cache_sort", localSort);
+                    sortLocalList(videoList);
+                    if (adapter != null) adapter.notifyDataSetChanged();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 主缓存页 → 二级「听歌模式」页（只列音频）。 */
