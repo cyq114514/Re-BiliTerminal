@@ -140,8 +140,54 @@ public final class ScreenProfile {
         Configuration cfg = res.getConfiguration();
         boolean enabled = SharedPreferencesUtil.getBoolean(KEY_ROUND_ENABLED, false);
         int mode = parseMode(SharedPreferencesUtil.getString(KEY_MODE, MODE_NAME_AUTO));
-        return of(dm.widthPixels, dm.heightPixels, dm.density,
+        //尺寸用物理值：of() 的契约就写着"真实像素，不受应用内 density 覆盖影响"，
+        //而 resources.displayMetrics 在部分 ROM 上会被 updateConfiguration 重算（见 physicalScreenSizePx）
+        int[] size = physicalScreenSizePx(context);
+        return of(size[0], size[1], dm.density,
                 isRoundScreen(cfg), mode, enabled);
+    }
+
+    /**
+     * 物理屏幕尺寸（px），与应用内「界面大小」的密度覆盖解耦。
+     *
+     * <p><b>为什么不能直接用 {@code resources.displayMetrics}</b>：用户在设置里把界面调大/调小时，
+     * {@code setDensity()} 会调 {@code resources.updateConfiguration(configuration, displayMetrics)}。
+     * 有的 ROM 只改密度不重算宽高，有的会重算——重算的那类上 {@code displayMetrics.widthPixels}
+     * 会比真实屏幕更大，按它算出来的圆屏内缩、弹窗宽度都会溢出屏幕
+     * （RE 项目 2026-11 的同类问题：屏宽 × 0.9 算出比屏幕还宽、弹窗右半边被切）。
+     *
+     * <p>做法与 RE 的 {@code ScreenMetrics.physicalScreenSizePx()} 同源：读 {@code getRealMetrics()}
+     * 的物理像素，再与 resources 侧取小值兜住多窗口/系统栏；两者都不可用时回退 resources。
+     * 纯算术部分在 {@link #smallerValid(int, int)}，可 JVM 单测。
+     */
+    public static int[] physicalScreenSizePx(Context context) {
+        if (context == null) return new int[]{0, 0};
+        DisplayMetrics real = new DisplayMetrics();
+        boolean hasReal = false;
+        try {
+            android.view.WindowManager wm =
+                    (android.view.WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null && wm.getDefaultDisplay() != null) {
+                wm.getDefaultDisplay().getRealMetrics(real);
+                hasReal = true;
+            }
+        } catch (Throwable ignored) {
+            //取不到物理尺寸（个别 ROM / 无窗口服务）就退回 resources
+        }
+        DisplayMetrics window = context.getResources().getDisplayMetrics();
+        if (!hasReal) return new int[]{window.widthPixels, window.heightPixels};
+        return new int[]{smallerValid(real.widthPixels, window.widthPixels),
+                smallerValid(real.heightPixels, window.heightPixels)};
+    }
+
+    /**
+     * 两个尺寸来源取小值：resource 侧被重算得更大时以物理值为准；
+     * 多窗口下资源侧更小，以资源值为准。任一无效时用另一个。
+     */
+    static int smallerValid(int physicalPx, int resourcePx) {
+        if (physicalPx <= 0) return Math.max(0, resourcePx);
+        if (resourcePx <= 0) return physicalPx;
+        return Math.min(physicalPx, resourcePx);
     }
 
     /**

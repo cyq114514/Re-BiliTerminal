@@ -17,7 +17,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
-import android.view.Display;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -27,7 +26,6 @@ import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -150,14 +148,12 @@ public class BaseActivity extends AppCompatActivity {
         int paddingH_percent = SharedPreferencesUtil.getInt("paddingH_percent", 0);
         int paddingV_percent = SharedPreferencesUtil.getInt("paddingV_percent", 0);
 
-        WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-        Display display = windowManager.getDefaultDisplay();
-        DisplayMetrics metrics = new DisplayMetrics();
-        if (Build.VERSION.SDK_INT >= 17) display.getRealMetrics(metrics);
-        else display.getMetrics(metrics);
-
-        int scrW = metrics.widthPixels;
-        int scrH = metrics.heightPixels;
+        //尺寸统一走 ScreenProfile 的物理口径：与 ScreenProfile.current() 同源，
+        //避免「根布局按物理尺寸内缩、列表按 resources 尺寸内缩」两套基准
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int[] physical = ScreenProfile.physicalScreenSizePx(this);
+        int scrW = physical[0] > 0 ? physical[0] : metrics.widthPixels;
+        int scrH = physical[1] > 0 ? physical[1] : metrics.heightPixels;
 
         //屏幕形态：全类只在这里判定一次（含 API 版本保护），后续一律读快照，不再各页各拍一个百分比。
         //roundUi（几何按圆处理）与 roundPref（特殊页按圆屏摆）是两个口径，具体含义见 ScreenProfile。
