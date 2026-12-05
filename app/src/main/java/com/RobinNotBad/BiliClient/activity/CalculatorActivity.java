@@ -20,6 +20,8 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.privacy.CalcSettingsActivity;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PrivacyLockUtil;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 /**
@@ -173,37 +175,31 @@ public class CalculatorActivity extends Activity {
     /**
      * 圆屏适配（用户反馈 2026-11-07：手表上按键太小、输入框太大）。
      *
-     * <p>只缩首末两行：圆的最宽处在中段，中间三行保持满宽（按键最大），
-     * 上下两行各向内收一点，避免四个角落的键落进圆外的裁切区。
-     * 显示区字号同时压到 26sp，把省下来的高度让给键盘。
+     * <p>形态判定统一走 {@link ScreenProfile} 的三态：此前直接读 {@code Configuration.isScreenRound()}
+     * 且没有 API 版本兜底以外的手段，结果是「强制圆屏」在方屏上不生效、「强制方屏」在圆表上拦不住，
+     * 同一台设备计算器与其它页面的结论不一致。
+     *
+     * <p>内缩算法与 RE 的 {@code DisguiseRoundPadding} 同源：4×4 键盘铺满全屏，只有整体收进
+     * 圆的内接正方形（四边各约 14.6% 直径），四个角的按键才真的落在圆内、点得到。
+     * 此前只按 10% 屏宽缩首末两行，角键仍有一部分在圆外（真机是否可见取决于行高，未实测）。
      */
     private void applyRoundLayout() {
-        boolean round = false;
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
-                round = getResources().getConfiguration().isScreenRound();
-        } catch (Throwable ignored) {
-        }
-        if (!round) return;
+        ScreenProfile.Profile profile = ScreenProfile.current(this);
+        if (!profile.specialPagesRound) return;
 
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         ViewGroup keypad = findViewById(R.id.calc_keypad);
         if (keypad == null) return;
 
         display.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
         preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
 
-        int rowInset = (int) (dm.widthPixels * 0.10f);
-        if (keypad.getChildCount() > 0)
-            keypad.getChildAt(0).setPadding(rowInset, 0, rowInset, 0);
-        int last = keypad.getChildCount() - 1;
-        if (last > 0)
-            keypad.getChildAt(last).setPadding(rowInset, 0, rowInset, 0);
-
         View root = (View) keypad.getParent();
-        if (root != null)
-            root.setPadding(root.getPaddingLeft(), (int) (dm.heightPixels * 0.03f),
-                    root.getPaddingRight(), (int) (dm.heightPixels * 0.02f));
+        if (root == null) return;
+        int edge = RoundGeometry.inscribedInsetPx(Math.min(profile.widthPx, profile.heightPx));
+        if (edge <= 0) return;
+        //叠加在布局自己的 padding 上：那 4dp 属于外观，不能被覆盖掉
+        root.setPadding(root.getPaddingLeft() + edge, root.getPaddingTop() + edge,
+                root.getPaddingRight() + edge, root.getPaddingBottom() + edge);
     }
 
     private static boolean isOperator(String label) {
