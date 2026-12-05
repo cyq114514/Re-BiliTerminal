@@ -124,6 +124,16 @@ android {
                 }
             }
         }
+        // 云端测试包变体（CI 的 test-apk job 构建）：配置与 release 完全同源（R8 + 资源收缩 +
+        // 同一把 release 签名），仅包名追加 .releasetest 后缀，方便与正式版共存安装对照。
+        // 版本号/版本名随 defaultConfig，不单独改动；debug 变体的 .test 后缀与此不同名，互不覆盖。
+        releasetest {
+            initWith release
+            //依赖的 library 模块（ijkplayer-java 等）没有 releasetest 变体，回退到 release 解析
+            matchingFallbacks = ['release']
+            applicationIdSuffix ".releasetest"
+            signingConfig signingConfigs.release
+        }
         debug {
             buildConfigField "boolean", "BETA", String.valueOf(betaVer > 0)
             //测试包独立包名：与正式版同名共存、不覆盖用户数据，方便对照 UI 改动。

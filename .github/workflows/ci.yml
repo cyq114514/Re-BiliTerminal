@@ -332,21 +332,24 @@ jobs:
           # 只打印键名，值一律抹掉
           sed -E 's/(KEY_PASSWORD|ALIAS_PASSWORD|BGM_PROXY_AUTH|BGM_RB_SECRET|DANDAN_APP_ID|DANDAN_APP_SECRET)=.*/\1=***/' local.properties
 
-      - name: 构建测试包（Release 变体、同签名、versionCode 不变）
-        run: ./gradlew :app:assembleRelease --stacktrace
+      - name: 构建测试包（releasetest 变体：release 同配置、包名 .releasetest 后缀、同签名、versionCode 不变）
+        run: ./gradlew :app:assembleReleasetest --stacktrace
 
       - name: 校验签名
         run: |
           set -Eeuo pipefail
-          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          APK=$(ls app/build/outputs/apk/releasetest/*.apk | head -1)
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" | head -6
+          # 包名与版本核对：测试包包名必须带 .releasetest 后缀，版本沿用 defaultConfig
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
+          "$AAPT2" dump badging "$APK" | head -2
 
       - name: 上传测试包
         uses: actions/upload-artifact@v4
         with:
           name: test-apk-${{ github.run_number }}
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/releasetest/*.apk
           if-no-files-found: error
           retention-days: 7
 
