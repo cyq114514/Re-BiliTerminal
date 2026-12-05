@@ -17,7 +17,6 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
-import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -220,12 +219,16 @@ public class AboutActivity extends BaseActivity {
                 .putExtra("mid", uid)));
         CenterThreadPool.run(() -> {
             try {
-                UserInfo maintainer = UserInfoApi.getUserInfo(uid);
-                if (maintainer == null || isDestroyed()) return;
+                //只取昵称+头像（单次 card 请求）：不需要签名/等级/互关这些字段，
+                //用完整 getUserInfo 会让本页 9 张卡片变成约 27 次请求
+                String[] profile = UserInfoApi.getUserCardProfile(uid);
+                if (profile == null || isDestroyed()) return;
+                String profileName = profile[0];
+                String profileFace = profile[1];
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
-                    if (!maintainer.name.isEmpty()) nameView.setText(maintainer.name);
-                    loadAvatarInto(avatarView, maintainer.avatar);
+                    if (!profileName.isEmpty()) nameView.setText(profileName);
+                    loadAvatarInto(avatarView, profileFace);
                 });
             } catch (Exception ignored) {
                 //保留静态文案与占位头像
@@ -238,9 +241,10 @@ public class AboutActivity extends BaseActivity {
         if (avatarView == null || uid == -1) return;
         CenterThreadPool.run(() -> {
             try {
-                UserInfo info = UserInfoApi.getUserInfo(uid);
-                if (info == null || isDestroyed() || info.avatar.isEmpty()) return;
-                final String avatarUrl = info.avatar;
+                //同样只打 card 一个接口：本页头像有 9 张，完整 getUserInfo 会放大成 27 次请求
+                String[] profile = UserInfoApi.getUserCardProfile(uid);
+                if (profile == null || isDestroyed() || profile[1].isEmpty()) return;
+                final String avatarUrl = profile[1];
                 runOnUiThread(() -> {
                     if (!isDestroyed()) loadAvatarInto(avatarView, avatarUrl);
                 });

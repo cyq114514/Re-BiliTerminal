@@ -274,6 +274,28 @@ public class UserInfoApi {
     }
 
     /**
+     * 只取「昵称 + 头像」的轻量查询，供关于页这类只需展示头像的列表使用。
+     *
+     * <p>为什么不复用 {@link #getUserInfo(long)}：那个方法会依次请求 card → space/notice →
+     * space/wbi/acc/info 三个接口，关于页有 9 个作者/维护者卡片，一次进入就是约 27 次请求，
+     * 且并发 9 路——弱网下既慢又容易被风控。这里只打 card 一个接口，字段也只取需要的两个。
+     *
+     * @return {@code [name, face]}（两项都可能是空串，由调用方各自判空）；接口失败/用户不存在返回 null
+     */
+    public static String[] getUserCardProfile(long mid) throws IOException, JSONException {
+        String url = "https://api.bilibili.com/x/web-interface/card?mid=" + mid;
+        String json = NetWorkUtil.getJson(url).toString();
+        ApiResponse<CardData> resp = GsonUtil.fromJson(json,
+                new com.google.gson.reflect.TypeToken<ApiResponse<CardData>>() {
+                }.getType());
+        if (resp == null || !resp.isSuccess() || resp.data == null || resp.data.card == null) return null;
+        CardDetail card = resp.data.card;
+        String name = card.name == null ? "" : card.name;
+        String face = card.face == null ? "" : card.face;
+        return new String[]{name, face};
+    }
+
+    /**
      * 用 x/relation/relations 查询目标用户与当前登录用户的互关关系（attribute==6 为互关）。
      *
      * <p>公开而非包内私有：调用方按需触发，避免 {@link #getUserInfo(long)} 每次都多发一次请求
