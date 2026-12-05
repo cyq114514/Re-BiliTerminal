@@ -43,6 +43,12 @@ import java.util.TimerTask;
 @SuppressLint("CustomSplashScreen")
 public class SplashActivity extends Activity {
 
+    /**
+     * 「启动首页」设为「主菜单」时 {@link #launchPageKey()} 的返回值（哨兵值）。
+     * 取值刻意带下划线，避免与 {@link MenuActivity#btnNames} 里的任何 key 冲突。
+     */
+    static final String LAUNCH_MENU = "__launch_menu__";
+
     private TextView splashTextView;
     private int splashFrame;
     private Timer splashTimer;
@@ -295,6 +301,18 @@ public class SplashActivity extends Activity {
     private void startMainPage() {
         //「启动首页」显式指定优先（用户反馈 2026-11-07）：设置里选了页面就直接进那一页
         String firstActivity = launchPageKey();
+        if (LAUNCH_MENU.equals(firstActivity)) {
+            //选「主菜单」：直接停在菜单九宫格，不经过任何具体页面
+            final Intent menuIntent = new Intent(SplashActivity.this, MenuActivity.class);
+            interruptSplash();
+            runOnUiThread(() -> {
+                scheduleStartupDialogs();
+                startActivity(menuIntent);
+                applyNoTransition();
+                finish();
+            });
+            return;
+        }
         if (firstActivity == null) {
             firstActivity = firstActivityFromMenuSort();
         }
@@ -344,6 +362,8 @@ public class SplashActivity extends Activity {
      * 「启动首页」设置解析成菜单 key。
      *
      * <p>设置里存的是菜单项序号（0 = 跟随菜单排序），与 {@link MenuActivity#btnNames} 的插入顺序一一对应。
+     * 设置项的选项在末尾追加了一个「主菜单」，其下标恒为 {@code btnNames.size() + 1}，
+     * 返回 {@link #LAUNCH_MENU} 表示直接开菜单页本身。
      *
      * @return null 表示没有指定，仍按菜单排序走
      */
@@ -351,6 +371,9 @@ public class SplashActivity extends Activity {
         //多选项设置按 int 下标存（见 SettingsAdapter.bindMulti），读侧同口径
         int index = SharedPreferencesUtil.getInt(SharedPreferencesUtil.LAUNCH_PAGE, 0);
         if (index <= 0) return null;
+        //「主菜单」选项在 SettingPrefActivity 里追加于所有菜单入口之后：
+        //下标 0 = 跟随菜单排序，1..size() = 各菜单项，size()+1 = 主菜单
+        if (index == MenuActivity.btnNames.size() + 1) return LAUNCH_MENU;
         int i = 1;
         for (String key : MenuActivity.btnNames.keySet()) {
             if (i == index) return key;

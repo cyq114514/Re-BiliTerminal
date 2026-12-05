@@ -81,6 +81,9 @@ public class UserDynamicFragment extends RefreshListFragment {
                     });
                     return;
                 }
+                //互关状态按需补查：getUserInfo 本身不再无条件多发一次关系请求，
+                //只有本页要显示「已互关」按钮，才在这里显式补一次（失败保持 false）
+                UserInfoApi.fillMutualFollow(userInfo);
                 Log.e("debug", "获取到用户信息");
 
                 final ArrayList<Dynamic> fresh = new ArrayList<>();

@@ -18,6 +18,7 @@ import com.RobinNotBad.BiliClient.ui.widget.PhotoViewpager;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.request.target.Target;
@@ -79,7 +80,14 @@ public class ImageViewerActivity extends BaseActivity {
         //看图页在 Manifest 里挂的是 Theme.NoSwipe（parent 是 android:Theme.Black），
         //放在 super 之后等于"基类在旧主题下先崩了"，用户侧表现就是点开图片直接闪退。
         //Manifest 主题保持不变：它仍用于排除氛围背景/自定义底图（读的是清单里的 theme）。
-        setTheme(R.style.Theme_BiliClient);
+        //
+        //右滑退出（1.4.5 / #16）：那是窗口级 windowSwipeToDismiss，不是页面里的手势。
+        //Theme.BiliClient 默认把它打开；Theme.NoSwipe.AppCompat 是同一套 AppCompat 主题
+        //只关掉这一项，所以按开关选主题即可，既不会误伤 ViewPager 的左右翻页/PhotoView 缩放，
+        //也不用在运行时去改 DecorView（窗口属性没有公开的关闭入口）。
+        boolean disableSwipe = SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.REFIX_IMAGE_DISABLE_SWIPE, true);
+        setTheme(disableSwipe ? R.style.Theme_NoSwipe_AppCompat : R.style.Theme_BiliClient);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_image_viewer);
         Intent intent = getIntent();
@@ -188,6 +196,5 @@ public class ImageViewerActivity extends BaseActivity {
             }
         });
     }
-
 
 }

@@ -49,11 +49,7 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 context.getString(R.string.desc_private_msg_unread_badge_enable), "false"));
         sectionList.add(new SettingSection("switch", "文字跑马灯", "marquee_enable", context.getString(R.string.setting_lab_marquee),
                 "true"));
-        //表冠适配从偏好设置并入实验室（2026-11-07 设置页重构）
-        sectionList.add(new SettingSection("switch", "启用表冠适配", "ui_rotatory_enable",
-                context.getString(R.string.setting_lab_ui_rotatory), "false"));
-        sectionList.add(new SettingSection("input_float", "表冠滚动灵敏度（列表）", "ui_rotatory_recycler", "", "0"));
-        sectionList.add(new SettingSection("input_float", "表冠滚动灵敏度（页面）", "ui_rotatory_scroll", "", "0"));
+        //表冠滚动适配（启用开关 + 列表/页面灵敏度）已于 1.4.5 移到「设置 → 界面设置」，与圆屏适配同页。
         //表冠缩放（用户反馈 2026-11-07）：图片页与播放页分别开关，默认关——不改变原有手感
         sectionList.add(new SettingSection("switch", "表冠缩放图片", "ui_rotatory_image_zoom",
                 "在看图页旋转表冠放大/缩小当前图片（1x~6.25x，与双指缩放同一个范围）", "false"));

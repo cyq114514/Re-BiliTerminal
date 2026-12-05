@@ -478,6 +478,11 @@
             android:label="界面设置"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.KeyBindingSettingsActivity"
+            android:exported="false"
+            android:label="联动按键"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.ThemeColorActivity"
             android:exported="false"
             android:label="主题配色"

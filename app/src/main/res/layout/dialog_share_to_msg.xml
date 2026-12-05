@@ -1,16 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  转发到消息面板。
+
+  布局按正常文档流自上而下排列：把手 → 标题 → 会话列表+更多 → 提示 → 附言输入+发送同一行。
+  附言输入框与发送按钮放在同一行：输入框占剩余宽度（weight=1），发送按钮固定在右侧。
+  早前把「发送」做成 elevation 浮层压在顶层会盖住输入框，故改为正常文档流，
+  既不遮挡输入框，也不会被列表盖住。
+  圆屏安全边距与键盘高度避让由 ShareToMsgDialog 对根布局 setPadding 处理。
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@android:color/transparent"
-    android:focusable="true"
-    android:focusableInTouchMode="true"
     android:orientation="vertical"
+    android:background="@android:color/transparent"
     android:paddingStart="16dp"
     android:paddingTop="12dp"
     android:paddingEnd="16dp"
-    android:paddingBottom="16dp">
+    android:paddingBottom="12dp"
+    android:focusable="true"
+    android:focusableInTouchMode="true">
 
     <View
         android:layout_width="36dp"
@@ -72,6 +81,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:clipToPadding="false"
+            android:minHeight="72dp"
             android:overScrollMode="never" />
 
         <LinearLayout
@@ -120,33 +130,42 @@
         android:textColor="@color/meta_text"
         android:textSize="12sp" />
 
-    <EditText
-        android:id="@+id/share_input"
+    <!-- 附言输入 + 发送同一行：输入框占剩余宽度，发送按钮固定在右侧 -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:background="@drawable/bg_share_input"
-        android:hint="说说你的想法吧..."
-        android:inputType="textMultiLine|textCapSentences"
-        android:maxLength="100"
-        android:maxLines="2"
-        android:minLines="1"
-        android:paddingStart="14dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="14dp"
-        android:paddingBottom="10dp"
-        android:textColor="@color/textwhite"
-        android:textColorHint="@color/meta_text"
-        android:textSize="14sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/share_send"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:layout_marginTop="8dp"
-        android:minWidth="88dp"
-        android:text="发送"
-        android:textColor="@color/textwhite"
-        app:backgroundTint="@color/bili_pink" />
+        <EditText
+            android:id="@+id/share_input"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_share_input"
+            android:hint="说说你的想法吧..."
+            android:inputType="textMultiLine|textCapSentences"
+            android:maxLength="100"
+            android:maxLines="2"
+            android:minLines="1"
+            android:paddingStart="14dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="10dp"
+            android:textColor="@color/textwhite"
+            android:textColorHint="@color/meta_text"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/share_send"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:minWidth="88dp"
+            android:stateListAnimator="@null"
+            android:text="发送"
+            android:textColor="@color/textwhite"
+            app:backgroundTint="@color/bili_pink" />
+    </LinearLayout>
 </LinearLayout>

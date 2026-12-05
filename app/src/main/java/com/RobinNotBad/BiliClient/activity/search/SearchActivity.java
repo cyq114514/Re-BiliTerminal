@@ -555,7 +555,7 @@ public class SearchActivity extends InstanceActivity {
     }
 
     /**
-     * 排序弹窗：标题 + 每档一行（强调色圆点 + 文案 + 当前档位对勾）+ 「点空白处取消」。
+     * 排序弹窗：标题 + 每档一行（强调色圆点 + 文案 + 当前档位对勾）+ 底部「关闭」按钮。
      *
      * <p>外壳仍用 {@link AdaptiveDialog}（宽度 92% 屏宽、高度 86% 封顶、超出内部滚动），
      * 只是把内容换成自定义布局；选中即切档，{@link SearchFragment#selectSort} 负责

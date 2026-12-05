@@ -64,13 +64,6 @@ public class SharedPreferencesUtil {
      * 只换布局与换肤，不影响任何播放/手势逻辑。
      */
     public static final String PLAYER_UI_LEGACY_CONTROL = "player_ui_legacy_control";
-    /**
-     * 消息页使用 1.3.9 的旧版布局（true）。
-     *
-     * <p>默认 false：保持 1.4 的「一张卡 + 2×2 入口网格」。开启后回到 1.3.9 的
-     * 四张全宽入口卡竖排（含 `(n未读)` 旧文案）。只换布局与文案，加载/点击/下拉刷新逻辑不变。
-     */
-    public static final String MSG_UI_LEGACY = "msg_ui_legacy";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";
@@ -115,6 +108,40 @@ public class SharedPreferencesUtil {
     public static final String BGM_BASE_MODE = "bgm_base_mode";
     //Bangumi 封面是否走 wsrv.nl 图片代理：国内直连 lain.bgm.tv 常失败，默认开启
     public static final String BGM_IMAGE_PROXY = "bgm_image_proxy";
+
+    // ================= 1.4.5 新增（各设置项放在日志指定的对应设置页面） =================
+    /** 联动按键：软件在前台时把实体按键映射成自定义动作（偏好设置） */
+    public static final String REFIX_KEY_BINDING_ENABLE = "refix_key_binding_enable";
+    /** 按键映射，格式 "键码:动作;键码:动作"（动作见 {@code util/KeyActionBinder}) */
+    public static final String REFIX_KEY_BINDING_MAP = "refix_key_binding_map";
+    /** 图片观看页禁用右滑退出（默认开：右滑返回容易误触）（偏好设置） */
+    public static final String REFIX_IMAGE_DISABLE_SWIPE = "refix_image_disable_swipe";
+    /** 视频详情页默认静音播放（默认关）（内置播放器设置） */
+    public static final String REFIX_DEFAULT_MUTE = "refix_default_mute";
+    /** 无极调音时自动暂停正在播放的视频（默认开）（内置播放器设置） */
+    public static final String REFIX_VOLUME_PAUSE_VIDEO = "refix_volume_pause_video";
+    /** 无极调音支持按键/数值输入微调（默认开）（内置播放器设置） */
+    public static final String REFIX_VOLUME_KEY_ADJUST = "refix_volume_key_adjust";
+    /** 评论里的时间戳高亮并可点击跳转（默认开） */
+    public static final String REFIX_REPLY_TIMESTAMP_LINK = "refix_reply_timestamp_link";
+    /** 网络从断开恢复时弹提示并刷新当前页面（默认开）（偏好设置） */
+    public static final String REFIX_NETWORK_RESTORE_TOAST = "refix_network_restore_toast";
+    /** 消息页展示模式：0 = 14 大列表 / 1 = 22 小列表 / 2 = 41 小图标（界面设置） */
+    public static final String REFIX_MSG_LAYOUT_MODE = "refix_msg_layout_mode";
+    /** 时间调到标题栏中央（界面设置，默认关：保持时间贴右） */
+    public static final String TIME_CENTER_TITLE = "time_center_title";
+    /** 主菜单列数：2 或 3（界面设置）；默认 2 */
+    public static final String MENU_GRID_COLUMNS = "menu_grid_columns";
+    /** 我的页面下方功能按钮改用圆形网格按钮（界面设置，默认关） */
+    public static final String MYSPACE_ROUND_BUTTONS = "myspace_round_buttons";
+    /** 我的页面圆形按钮下方是否显示名字（界面设置，默认开） */
+    public static final String MYSPACE_SHOW_LABELS = "myspace_show_labels";
+    /** 有新消息时在应用内下方弹低遮挡悬浮胶囊（默认开）（通知与后台） */
+    public static final String REFIX_MSG_BUBBLE = "refix_msg_bubble";
+
+    // ================= 1.4.5 追加：刷新逻辑 =================
+    /** 进入页面自动刷新开关（默认开：每次切页重新加载；动态、消息页不受影响）（偏好设置） */
+    public static final String AUTO_REFRESH_ON_ENTER = "auto_refresh_on_enter";
 
     public static String cookies = "cookies";
     public static String mid = "mid";
@@ -177,6 +204,16 @@ public class SharedPreferencesUtil {
         if (sharedPreferences == null) return;
         //noinspection ApplySharedPref
         sharedPreferences.edit().putString(key, value).commit();
+    }
+
+    /**
+     * 同步写整数：写盘完成才返回。用途同 {@link #putStringSync}——
+     * 只给「写完马上杀进程」的路径用（如退出前记录待还原的系统媒体音量）。
+     */
+    public static void putIntSync(String key, int value) {
+        if (sharedPreferences == null) return;
+        //noinspection ApplySharedPref
+        sharedPreferences.edit().putInt(key, value).commit();
     }
 
     public static int getInt(String key, int def) {

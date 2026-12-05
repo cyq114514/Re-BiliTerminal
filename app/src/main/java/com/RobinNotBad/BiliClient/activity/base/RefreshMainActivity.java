@@ -121,6 +121,13 @@ public class RefreshMainActivity extends InstanceActivity {
         refreshListener.onRefresh();
     }
 
+    @Override
+    protected void onNetworkRestored() {
+        //网络恢复：主页列表自动重新加载（修复前事件无人消费，纯空转）
+        triggerRefresh();
+        super.onNetworkRestored();
+    }
+
     public void setAdapter(RecyclerView.Adapter<?> adapter) {
         runOnUiThread(() -> recyclerView.setAdapter(adapter));
     }

@@ -172,8 +172,15 @@ public class MenuActivity extends BaseActivity {
             RotaryRecyclerView menuGrid = findViewById(R.id.menu_grid);
             menuGrid.setVisibility(View.VISIBLE);
             findViewById(R.id.menu_scroll).setVisibility(View.GONE);
-            menuGrid.setLayoutManager(new CustomGridManager(this,
-                    SharedPreferencesUtil.getBoolean("ui_landscape", false) ? 3 : 2));
+            //菜单列数可在界面设置里切换（2/3，默认 2；脏值回退 2），
+            //不再随横竖屏在 2/3 列间跳变，保证排布可预期。
+            //格子宽度 match_parent 由 spanCount 均分，2/3 列均自适应，无需改动 cell_menu_grid.xml。
+            int menuColumns = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 2);
+            if (menuColumns != 2 && menuColumns != 3) menuColumns = 2;
+            menuGrid.setLayoutManager(new CustomGridManager(this, menuColumns));
+            //圆屏 + 3 列时格子很窄，布局里固定的 48dp 图标会被裁切（自查遗留项）；
+            //收窄到 40dp 并保留内边距，方屏或 2 列仍用布局默认值。
+            int menuIconSizeDp = (menuColumns == 3 && com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundUi(this)) ? 40 : 0;
             //菜单是静态内容：关掉默认 item 动画避免 notifyDataSetChanged 时整格交叉淡入，
             //setHasFixedSize 减少不必要的整表布局请求，低配手表上更顺
             menuGrid.setItemAnimator(null);
@@ -188,7 +195,7 @@ public class MenuActivity extends BaseActivity {
                 public boolean onMenuLongClick(String key) {
                     return handleMenuLongClick(key);
                 }
-            });
+            }, menuIconSizeDp);
             menuGrid.setAdapter(menuGridAdapter);
 
             List<MenuGridAdapter.MenuEntry> entries = new ArrayList<>();
@@ -370,7 +377,9 @@ public class MenuActivity extends BaseActivity {
         if (SharedPreferencesUtil.getBoolean("back_disable", false)) return;
         long now = SystemClock.uptimeMillis();
         if (now - lastBackPressedAt < 2000) {
-            super.onBackPressed();
+            //双击返回退出也必须清整栈：只 super.onBackPressed() 会 finish 菜单本身，
+            //把下面压着的旧浏览页露出来（"退出后回到上一次菜单页"的根因之一）。
+            doExit();
             return;
         }
         lastBackPressedAt = now;
@@ -388,11 +397,22 @@ public class MenuActivity extends BaseActivity {
     }
 
     private void doExit() {
-        InstanceActivity instance = BiliTerminal.getInstanceActivityOnTop();
-        if (instance != null && !instance.isDestroyed()) instance.finish();
-        //主动退出属于正常退出任务，onDestroy 来不及执行（进程被杀），
-        //这里必须先清掉冷启动恢复记录，否则下次打开会回到退出前的页面
+        //先还原静音起播留下的系统媒体音量：下面 finishAffinity 后紧接 killProcess，
+        //播放页的 onDestroy 未必来得及跑，不在这里还原就会把整机媒体音量留在 0
+        try {
+            com.RobinNotBad.BiliClient.util.MediaVolumeRestorer.restoreIfPending(this);
+        } catch (Throwable ignored) {
+        }
+        //先清恢复栈：主动退出来不及执行 onDestroy，不清的话下次冷启动会重建退出前的页面链
         ResumePageUtil.clear();
+        //再清整个任务栈：此前只 finish 一个 InstanceActivity 再 killProcess，任务栈里
+        //残留的旧浏览页会被系统保存，下次从最近任务/桌面图标回来就"回到上一次菜单前的页面"。
+        //finishAffinity() 把本任务所有 Activity 一并结束，配合 killProcess 才是干净退出。
+        try {
+            finishAffinity();
+        } catch (Throwable ignored) {
+            //极端机型上 finishAffinity 可能抛，兜底还是走 killProcess
+        }
         Process.killProcess(Process.myPid());
     }
 
@@ -409,6 +429,29 @@ public class MenuActivity extends BaseActivity {
             //此时必须按普通跳转处理，否则只 finish 菜单 → 任务栈为空 → 用户看到应用直接退出。
             boolean canReturnToExisting = Objects.equals(name, from)
                     && top != null && !top.isDestroyed() && target.isInstance(top);
+
+            //刷新逻辑（1.4.5，偏好设置「进入页面自动刷新」，默认开）：
+            //关掉时，回到浏览类页面要复用还在栈里的旧实例，不 finish 重建——这样列表数据、
+            //滚动位置原样保留，之前看到的结果不会被重新请求刷掉。动态、消息页属于白名单：
+            //它们本就需要实时更新，始终走下面的重建/刷新路径。
+            boolean autoRefresh = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getBoolean(
+                    com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER, true);
+            boolean isLivePage = "dynamic".equals(name) || "message".equals(name);
+            if (!canReturnToExisting && !autoRefresh && !isLivePage
+                    && top != null && !top.isDestroyed()) {
+                //复用旧页：只关菜单，把 from 页重新带到前台。
+                //由于菜单里点的是别的入口，这里无法只靠 instance（它只存一个）判断目标是否还活着；
+                //用 REORDER_TO_FRONT 把目标 Activity 从栈里捞回前台（存在则复用、不存在则新建），
+                //并且绝不 finish 当前旧页，避免它的数据被销毁。
+                Intent reuse = new Intent();
+                reuse.setClass(MenuActivity.this, target);
+                reuse.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                reuse.putExtra("from", name);
+                startActivity(reuse);
+                finish();
+                return;
+            }
+
             if (!canReturnToExisting) {
                 if (top != null && !top.isDestroyed()) top.finish();
 

@@ -157,6 +157,8 @@ public class VideoInfoFragment extends BaseFragment {
     private Animation shakeAnimation;
     private Runnable tripleActionRunnable;
     private boolean isTripleInProgress = false;
+    /** 下一次点播放要静音起播（详情页「静音播放」按钮，1.4.5） */
+    private boolean muteNextPlay = false;
 
     public VideoInfoFragment() {
     }
@@ -427,6 +429,13 @@ public class VideoInfoFragment extends BaseFragment {
             if (context != null)
                 startActivity(new Intent(context, SettingPlayerChooseActivity.class));
             return true;
+        });
+
+        //静音播放（1.4.5）：这次起播把音量置 0，播放器里仍可随时拉回
+        MaterialButton mutePlay = rootview.findViewById(R.id.mute_play);
+        mutePlay.setOnClickListener(view1 -> {
+            muteNextPlay = true;
+            playClick();
         });
 
         //点赞
@@ -711,6 +720,7 @@ public class VideoInfoFragment extends BaseFragment {
             }
             return false;
         });
+
     }
 
     /**
@@ -879,6 +889,15 @@ public class VideoInfoFragment extends BaseFragment {
         Glide.get(getAppContext()).clearMemory();
         //在播放前清除内存缓存，因为手表内存太小了，播放完回来经常把Activity全释放掉
         //...经过测试，还是会释放，但会好很多
+
+        //静音起播（1.4.5）：点了「静音播放」，或设置里开了「默认静音」。
+        //必须无条件赋值：playerData 是本页复用的字段（:351 只建一次），若只在条件为真时置 true，
+        //「静音播放 → 返回 → 再点普通播放」会沿用上一次留下的 true，第二次莫名其妙被静音。
+        //标记随 PlayerData 传递而不是 SP，分P页取消/返回时随那个对象一起丢弃。
+        playerData.applyMuteRequest(muteNextPlay,
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_DEFAULT_MUTE, false));
+        muteNextPlay = false;
+
         if (videoInfo.pagenames.size() == 1) PlayerApi.startGettingUrl(playerData);
         else
             startActivity(new Intent(requireContext(), MultiPageActivity.class).putExtra("data", playerData));

@@ -46,9 +46,16 @@ public class MenuGridAdapter extends RecyclerView.Adapter<MenuGridAdapter.MenuHo
 
     private final List<MenuEntry> entries = new ArrayList<>();
     private final OnMenuClickListener listener;
+    /** >0 时覆盖布局里固定的 48dp 图标尺寸（圆屏窄格场景）；0 表示用布局默认值 */
+    private final int iconSizeDp;
 
     public MenuGridAdapter(OnMenuClickListener listener) {
+        this(listener, 0);
+    }
+
+    public MenuGridAdapter(OnMenuClickListener listener, int iconSizeDp) {
         this.listener = listener;
+        this.iconSizeDp = iconSizeDp;
     }
 
     public void setEntries(List<MenuEntry> list) {
@@ -79,6 +86,14 @@ public class MenuGridAdapter extends RecyclerView.Adapter<MenuGridAdapter.MenuHo
     @Override
     public void onBindViewHolder(@NonNull MenuHolder holder, int position) {
         final MenuEntry entry = entries.get(position);
+        //圆屏 + 3 列时格子很窄，布局里固定的 48dp 图标会溢出被裁切；按传入尺寸收窄。
+        if (iconSizeDp > 0) {
+            int px = (int) (iconSizeDp * holder.icon.getResources().getDisplayMetrics().density + 0.5f);
+            ViewGroup.LayoutParams lp = holder.icon.getLayoutParams();
+            lp.width = px;
+            lp.height = px;
+            holder.icon.setLayoutParams(lp);
+        }
         holder.icon.setImageResource(entry.iconRes);
         holder.label.setText(entry.label);
         if (entry.badgeCount > 0) {

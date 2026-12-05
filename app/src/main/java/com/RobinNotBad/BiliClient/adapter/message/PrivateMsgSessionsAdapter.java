@@ -141,16 +141,21 @@ public class PrivateMsgSessionsAdapter
                 displayName = "用户_" + msgContent.talkerUid;
             }
 
-            if (msgContent.unread > 0 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PRIVATE_MSG_UNREAD_BADGE_ENABLE, false)) {
-                SpannableStringBuilder nameStr = new SpannableStringBuilder(displayName);
-                int nameLength = displayName.length();
+            //置顶会话在用户名前加「（置顶）」标识（1.4.4fix #24）
+            String nameWithTop = msgContent.isTop() ? "（置顶）" + displayName : displayName;
+            boolean showUnread = msgContent.unread > 0 && SharedPreferencesUtil.getBoolean(
+                    SharedPreferencesUtil.PRIVATE_MSG_UNREAD_BADGE_ENABLE, false);
+            if (showUnread) {
+                //未读标识放在最前面（用户名与置顶之前），圆角背景 span 覆盖角标文字
+                SpannableStringBuilder nameStr = new SpannableStringBuilder();
                 nameStr.append(BADGE_TEXT);
                 nameStr.setSpan(
                         new RadiusBackgroundSpan(1, cardRoundRadius, BADGE_TEXT_COLOR, badgeBgColor),
-                        nameLength + 1, nameStr.length(), Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
+                        1, nameStr.length(), Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
+                nameStr.append(nameWithTop);
                 holder.nameText.setText(nameStr);
             } else {
-                holder.nameText.setText(displayName);
+                holder.nameText.setText(nameWithTop);
             }
 
             if (avatarUrl != null && !avatarUrl.isEmpty()) {

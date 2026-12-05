@@ -87,7 +87,11 @@ public class MultiPageActivity extends BaseActivity {
                 //无论选哪一P都用所选P重建 PlayerData：旧逻辑在"点回上次看的P"时复用了 cid 仍是P1的旧对象，
                 //导致实际播放的是P1；续播进度由 PlayerApi 按 last_play_cid 配对校验后填入
                 adapter.setOnItemClickListener(position -> {
+                    //保留详情页传来的静音起播意图：这里整体重建 PlayerData，
+                    //不显式带上就会丢掉"点了静音播放"这个选择
+                    boolean muteOnStart = playerData != null && playerData.muteOnStart;
                     playerData = videoInfo.toPlayerData(position);
+                    playerData.muteOnStart = muteOnStart;
                     playerData.timeStamp = 0;
                     PlayerApi.startGettingUrl(playerData);
                 });

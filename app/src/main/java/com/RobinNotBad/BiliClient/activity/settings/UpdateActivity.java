@@ -2,7 +2,9 @@ package com.RobinNotBad.BiliClient.activity.settings;
 
 import android.annotation.SuppressLint;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ProgressBar;
@@ -13,12 +15,14 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.model.UpdateInfo;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.DownloadSpeedMeter;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.LinkUrlUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 
 import java.io.File;
+import java.util.Locale;
 
 /**
  * 检查更新页面：进入即自动检查（也承担设置页/更新弹窗的手动入口）。
@@ -34,6 +38,10 @@ public class UpdateActivity extends BaseActivity {
     private UpdateInfo info;
     private File downloadedApk = null;
     private boolean downloading = false;
+    /** 下载期间的速度计：只在 startDownload 建立基线，回调里按 200ms 喂样本 */
+    private final DownloadSpeedMeter speedMeter = new DownloadSpeedMeter();
+    /** 是否已给窗口加过 KEEP_SCREEN_ON，避免重复 add/clear 与漏清 */
+    private boolean keepScreenOn = false;
 
     @SuppressLint("SetTextI18n")
     @Override
@@ -281,6 +289,12 @@ public class UpdateActivity extends BaseActivity {
         //下载完成后会把校验通过的安装包导出到公共 Download 目录（供 Wear OS 等
         //只能调试安装的设备取源文件），先把存储权限要了；不给也不影响安装
         if (!FileUtil.checkStoragePermission()) FileUtil.requestStoragePermission(this);
+        //下载期间保持屏幕常亮：更新包动辄几十 MB，手表/手机息屏后容易断流或
+        //被系统收紧网络，用户盯着进度条时也不该因超时自动锁屏
+        setKeepScreenOn(true);
+        //本次下载的速度基线：作废上一次的记录，让下载回调的第一包重新建基线
+        //（续传的既有分片由 UpdateManager 第一包带进来，不能拿它跟 0 做差，否则是几十 MB/s 的假峰值）
+        speedMeter.invalidate();
         downloadButton.setVisibility(View.GONE);
         installButton.setVisibility(View.GONE);
         cancelButton.setVisibility(View.VISIBLE);
@@ -292,27 +306,37 @@ public class UpdateActivity extends BaseActivity {
         final UpdateInfo updateInfo = info;
         CenterThreadPool.run(() -> {
             try {
-                File apk = UpdateManager.downloadApk(this, updateInfo, (downloaded, total) -> runOnUiThread(() -> {
-                    if (isDestroyed() || isFinishing() || !downloading) return;
-                    if (total > 0) {
-                        progressBar.setIndeterminate(false);
-                        progressBar.setProgress((int) (downloaded * 100 / total));
-                        progressText.setText(String.format("%.1f MB / %.1f MB",
-                                downloaded / 1048576f, total / 1048576f));
-                    } else {
-                        progressText.setText("已下载 " + String.format("%.1f MB", downloaded / 1048576f));
-                    }
-                }));
+                File apk = UpdateManager.downloadApk(this, updateInfo, (downloaded, total) -> {
+                    //速度在后台线程算（只碰基本类型），界面文案交给主线程
+                    double bytesPerSecond = speedMeter.update(SystemClock.elapsedRealtime(), downloaded);
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing() || !downloading) return;
+                        String speed = DownloadSpeedMeter.formatSpeed(bytesPerSecond);
+                        if (total > 0) {
+                            progressBar.setIndeterminate(false);
+                            progressBar.setProgress((int) (downloaded * 100 / total));
+                            progressText.setText(String.format(Locale.ROOT, "%.1f MB / %.1f MB · %s",
+                                    downloaded / 1048576f, total / 1048576f, speed));
+                        } else {
+                            progressText.setText(String.format(Locale.ROOT, "已下载 %.1f MB · %s",
+                                    downloaded / 1048576f, speed));
+                        }
+                    });
+                });
                 downloadedApk = apk;
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
                     downloading = false;
+                    //下载结束即撤掉常亮：安装阶段用户可能长时间挂在系统安装器上，
+                    //不该继续占着屏幕
+                    setKeepScreenOn(false);
                     showInstallState();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
                     downloading = false;
+                    setKeepScreenOn(false);
                     progressBar.setVisibility(View.GONE);
                     progressText.setVisibility(View.GONE);
                     cancelButton.setVisibility(View.GONE);
@@ -349,9 +373,26 @@ public class UpdateActivity extends BaseActivity {
         }
     }
 
+    /**
+     * 下载期间的屏幕常亮开关。用窗口 flag 而不是 WakeLock：flag 跟随窗口生命周期，
+     * 页面销毁/退到后台时由系统自动撤销，不需要额外权限，也不会像 WakeLock 那样
+     * 因忘记 release 而在后台长期耗电。
+     */
+    private void setKeepScreenOn(boolean on) {
+        if (on == keepScreenOn) return;
+        keepScreenOn = on;
+        try {
+            if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {
+            //窗口已销毁等极端情况：flag 本就无效，忽略即可
+        }
+    }
+
     @Override
     protected void onDestroy() {
         if (downloading) UpdateManager.cancelDownload();
+        setKeepScreenOn(false);
         super.onDestroy();
     }
 }

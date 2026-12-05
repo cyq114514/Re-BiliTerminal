@@ -73,14 +73,18 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
             sectionList.add(new SettingSection("switch", "私信拦截提示", SharedPreferencesUtil.PRIVATE_MSG_WARN_ENABLE,
                     "进入私信页时提示「私信有可能被拦截」。关掉后不再弹出（弹窗里点「不再提醒」也会关闭这一项）", "true"));
             //启动首页（用户反馈 2026-11-07）：选项与菜单入口同源，序号 0 = 跟随菜单排序
+            //末尾追加「主菜单」（1.4.6 需求）：直接停在菜单九宫格本身，而不是某个具体页面。
+            //**必须追加在最后**——选项按下标存取，插在中间会让所有老用户已保存的序号整体错位。
             java.util.ArrayList<String> launchLabels = new java.util.ArrayList<>();
             launchLabels.add("跟随菜单排序");
             for (java.util.Map.Entry<String, android.util.Pair<String, Class<? extends com.RobinNotBad.BiliClient.activity.base.InstanceActivity>>> e
                     : com.RobinNotBad.BiliClient.activity.MenuActivity.btnNames.entrySet()) {
                 launchLabels.add(e.getValue().first);
             }
+            launchLabels.add("主菜单");
             sectionList.add(new SettingSection("choose", "启动首页", SharedPreferencesUtil.LAUNCH_PAGE,
-                    "开屏后直接进入的页面；「跟随菜单排序」保持原行为（进菜单里排第一的入口）。选定后即使没网也会进这个页面",
+                    "开屏后直接进入的页面；「跟随菜单排序」保持原行为（进菜单里排第一的入口），"
+                            + "选「主菜单」则停在菜单九宫格。选定后即使没网也会进这个页面",
                     "0", launchLabels.toArray(new String[0])));
             sectionList.add(new SettingSection("switch", "我的关注列表分组", SharedPreferencesUtil.FOLLOW_GROUP_MODE,
                     context.getString(R.string.desc_follow_group_mode), "false"));
@@ -121,6 +125,25 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
             sectionList.add(new SettingSection("switch", "启动时等待请求完成", "splash_wait_requests",
                     "打开后启动会先等 Cookie 续期/刷新与终端接口返回、并等开屏打字动画播完再进首页，"
                             + "开屏动画能完整看到；弱网最多多等 6 秒。默认关闭（直接沿用系统首帧图标，开屏立刻进入）", "false"));
+
+            //1.4.5 新增功能项（日志要求放「偏好设置」）
+            sectionList.add(new SettingSection("title", "1.4.5 新增", "", "", ""));
+            //15 联动按键：自定义按键映射需弹窗交互，点此打开专门的子页面
+            sectionList.add(new SettingSection("open", "联动按键", KeyBindingSettingsActivity.class.getName(),
+                    "识别实体按键并绑定返回、主菜单、搜索、刷新等动作，并拦截按键原本的作用（仅软件前台生效）", ""));
+            //16 图片页禁用右滑退出
+            sectionList.add(new SettingSection("switch", "图片页禁用右滑退出", SharedPreferencesUtil.REFIX_IMAGE_DISABLE_SWIPE,
+                    "看图时右滑不再直接退出，只能用返回键或左上角返回", "true"));
+            //18 断网恢复提示
+            sectionList.add(new SettingSection("switch", "断网恢复提示", SharedPreferencesUtil.REFIX_NETWORK_RESTORE_TOAST,
+                    "网络断开后重连时弹提示，并自动刷新当前列表页", "true"));
+            //23 评论时间戳可跳转
+            sectionList.add(new SettingSection("switch", "评论时间戳可跳转", SharedPreferencesUtil.REFIX_REPLY_TIMESTAMP_LINK,
+                    "评论里的 12:34 这类时间戳高亮显示，点一下进入视频并跳到对应位置", "true"));
+            //刷新逻辑：默认开=每次从菜单切页都重新加载；动态、消息页不受影响
+            sectionList.add(new SettingSection("switch", "进入页面自动刷新", SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER,
+                    "开启时（默认）每次从菜单切页都重新加载列表；关闭则从菜单切回浏览页会保留原来的列表和滚动位置，"
+                            + "只有下拉或点刷新按钮才重新加载；动态页、消息页始终自动刷新", "true"));
         }
         return sectionList;
     }

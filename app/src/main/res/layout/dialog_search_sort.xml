@@ -47,15 +47,5 @@
         android:layout_height="wrap_content"
         android:orientation="vertical" />
 
-    <TextView
-        android:id="@+id/sort_dismiss_hint"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="16dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="12dp"
-        android:text="@string/search_sort_dismiss_hint"
-        android:textColor="@color/text_gray"
-        android:textSize="12sp" />
+    <!-- 1.4.4fix：不再提示「点空白处取消」——弹窗统一用底部「关闭」按钮收起 -->
 </LinearLayout>
