@@ -6,13 +6,20 @@
   差异：myinfo 名片原样保留；下方 12 个入口改为每行 3 个的圆形图标按钮（复用菜单的
   background_menu_button 圆形描边底），名字用 MarqueeTextView，过长滚动；名字是否显示
   由界面设置「圆形按钮显示名字」控制（MySpaceActivity.applyRoundLabelVisibility）。
+
+  关于 tools:ignore="DuplicateIds"：12 张卡片里的 MarqueeTextView 都叫 @id/btn_label，
+  这是刻意为之——每张卡片的容器 id 唯一，标签只在各自卡片子树内按 card.findViewById 取，
+  从不在整页按 id 查找，所以同名不会互相覆盖。Lint 只看"同一 id 声明多次"就报错，
+  lintVitalRelease 会把 assembleRelease 直接判失败（CI 的 test-apk / release 都跑它）。
+  这里抑制的是这条已知合法重复；其它 id 若哪天也重名，MySpaceRoundLayoutTest 会红。
 -->
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    tools:context=".activity.user.MySpaceActivity">
+    tools:context=".activity.user.MySpaceActivity"
+    tools:ignore="DuplicateIds">
 
     <RelativeLayout
         android:id="@+id/top"
