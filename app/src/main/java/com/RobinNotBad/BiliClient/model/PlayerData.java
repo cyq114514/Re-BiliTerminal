@@ -97,6 +97,20 @@ public class PlayerData implements Parcelable {
         this.type = type;
     }
 
+    /**
+     * 写入本次播放的静音意图，**无条件赋值**。
+     *
+     * <p>详情页每次播放都复用同一个 PlayerData（VideoInfoFragment 只建一次），
+     * 所以不能写成“只在为真时置 true”：那样「静音播放 → 返回 → 再点普通播放」
+     * 会沿用上次留下的 true，第二次莫名其妙被静音。</p>
+     *
+     * @param muteNextPlay 本次是不是点了「静音播放」
+     * @param defaultMute  设置里是不是开了「默认静音」
+     */
+    public void applyMuteRequest(boolean muteNextPlay, boolean defaultMute) {
+        muteOnStart = muteNextPlay || defaultMute;
+    }
+
     protected PlayerData(Parcel in) {
         title = in.readString();
         videoUrl = in.readString();

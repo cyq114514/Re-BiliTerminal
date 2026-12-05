@@ -891,11 +891,11 @@ public class VideoInfoFragment extends BaseFragment {
         //...经过测试，还是会释放，但会好很多
 
         //静音起播（1.4.5）：点了「静音播放」，或设置里开了「默认静音」。
-        //标记随 PlayerData 一起传（不再用一次性 SP）：用户进分P页后取消/返回时，
-        //标记跟着那个 PlayerData 一起丢弃，不会串到下一次无关播放上
-        if (muteNextPlay || SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_DEFAULT_MUTE, false)) {
-            playerData.muteOnStart = true;
-        }
+        //必须无条件赋值：playerData 是本页复用的字段（:351 只建一次），若只在条件为真时置 true，
+        //「静音播放 → 返回 → 再点普通播放」会沿用上一次留下的 true，第二次莫名其妙被静音。
+        //标记随 PlayerData 传递而不是 SP，分P页取消/返回时随那个对象一起丢弃。
+        playerData.applyMuteRequest(muteNextPlay,
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_DEFAULT_MUTE, false));
         muteNextPlay = false;
 
         if (videoInfo.pagenames.size() == 1) PlayerApi.startGettingUrl(playerData);
