@@ -116,8 +116,6 @@ public class SharedPreferencesUtil {
     public static final String REFIX_KEY_BINDING_MAP = "refix_key_binding_map";
     /** 图片观看页禁用右滑退出（默认开：右滑返回容易误触）（偏好设置） */
     public static final String REFIX_IMAGE_DISABLE_SWIPE = "refix_image_disable_swipe";
-    /** 私信/动态更新发系统通知（默认关，需要通知权限）（通知与后台） */
-    public static final String REFIX_NOTIFY_ENABLE = "refix_notify_enable";
     /** 视频详情页默认静音播放（默认关）（内置播放器设置） */
     public static final String REFIX_DEFAULT_MUTE = "refix_default_mute";
     /** 无极调音时自动暂停正在播放的视频（默认开）（内置播放器设置） */

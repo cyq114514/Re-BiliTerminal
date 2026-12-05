@@ -32,7 +32,6 @@ import com.RobinNotBad.BiliClient.util.ExitReasonCollector;
 import com.RobinNotBad.BiliClient.util.FrameMonitor;
 import com.RobinNotBad.BiliClient.util.LaunchPing;
 import com.RobinNotBad.BiliClient.util.Logu;
-import com.RobinNotBad.BiliClient.util.NotifyHelper;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -251,13 +250,6 @@ public class BiliTerminal extends Application {
                         long updateBaseline = SharedPreferencesUtil.getLong("dynamic_update_baseline", 0);
                         int updateNum = DynamicApi.checkDynamicUpdate("all", updateBaseline);
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, updateNum);
-                        //进入软件即检查动态更新并发系统通知（1.4.4fix #17）：只在比上次通知基线增多时发
-                        int lastNotified = SharedPreferencesUtil.getInt("dynamic_last_notified", 0);
-                        if (updateNum > lastNotified) {
-                            NotifyHelper.notifyDynamic(getApplicationContext(),
-                                    "B 站有新动态", updateNum + " 条新动态，点此查看");
-                            SharedPreferencesUtil.putInt("dynamic_last_notified", updateNum);
-                        }
                     } catch (IOException | JSONException e) {
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
                     }
@@ -271,13 +263,6 @@ public class BiliTerminal extends Application {
                         int privateMsgUnread = MessageApi.checkPrivateMsgUnread();
                         int totalUnread = messageUnread + privateMsgUnread;
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, totalUnread);
-                        //进入软件即检查私信/消息并发系统通知（1.4.4fix #17）
-                        int lastNotified = SharedPreferencesUtil.getInt("message_last_notified", 0);
-                        if (totalUnread > lastNotified) {
-                            NotifyHelper.notifyMessage(getApplicationContext(),
-                                    "B 站有新消息", "共 " + totalUnread + " 条未读（含私信），点此查看");
-                            SharedPreferencesUtil.putInt("message_last_notified", totalUnread);
-                        }
                     } catch (Exception e) {
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0);
                     }

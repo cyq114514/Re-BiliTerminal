@@ -32,7 +32,6 @@ import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
-import com.RobinNotBad.BiliClient.util.NotifyHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.google.android.material.card.MaterialCardView;
@@ -56,9 +55,9 @@ public class MessageActivity extends InstanceActivity {
     /** 底部「新消息」悬浮胶囊；同一时刻只留一个 */
     private View unreadBubble;
     private Handler bubbleHandler;
-    /** 上一次拉到的未读总数：只有「比上次多」才发系统通知/弹胶囊，避免每次刷新都提醒 */
+    /** 上一次拉到的未读总数：只有「比上次多」才弹胶囊，避免每次刷新都提醒 */
     private int lastUnreadTotal;
-    /** 是否已收到首次未读回包：首包只建基线不提示，避免每次进消息页都误报（审查 P1） */
+    /** 是否已收到首次未读回包：首包只建基线不提示，避免每次进消息页都误报 */
     private boolean unreadBaselineReady;
 
     @SuppressLint({"SetTextI18n", "InflateParams"})
@@ -195,7 +194,7 @@ public class MessageActivity extends InstanceActivity {
 
     /**
      * 未读数统一落地：写右上角红点（文字不带数字）。
-     * 三条消息的红点与底部悬浮胶囊、系统通知都从这一次回调里分发，避免各开一套数据路径。
+     * 三条消息的红点与底部悬浮胶囊都从这一次回调里分发，避免各开一套数据路径。
      */
     private void applyUnreadCounts(int reply, int like, int at) {
         TextView replyText = findViewById(R.id.reply_text);
@@ -210,8 +209,7 @@ public class MessageActivity extends InstanceActivity {
         setBadgeCount(atBadge, at);
         int total = reply + like + at;
         //首次回包只建立基线：lastUnreadTotal 是实例字段，新建页面从 0 起，若首包就比较，
-        //只要存在未读就会被当成「增长」，导致每次进消息页都弹通知+胶囊，且与 App 启动检查
-        //(message_last_notified)重复、共用 NOTIFY_ID_MESSAGE 互相覆盖（审查 P1）。
+        //只要存在未读就会被当成「增长」，导致每次进消息页都误弹胶囊。
         if (!unreadBaselineReady) {
             unreadBaselineReady = true;
             lastUnreadTotal = total;
@@ -221,7 +219,6 @@ public class MessageActivity extends InstanceActivity {
         lastUnreadTotal = total;
         if (!grew || total <= 0) return;
         showUnreadBubble(total, reply, like, at);
-        maybeNotifyNewMessages(reply, like);
     }
 
     // ---------------------------------------------------------------- 消息入口展示模式
@@ -492,17 +489,6 @@ public class MessageActivity extends InstanceActivity {
         }
     }
 
-    // ---------------------------------------------------------------- 系统通知
-
-    /**
-     * 发一条系统通知（#20）。是否「增长」已由 {@link #applyUnreadCounts} 统一判定，
-     * 首包只建基线不提示（审查 P1）。是否真的发由 {@link NotifyHelper} 再按开关与通知权限把关。
-     */
-    private void maybeNotifyNewMessages(int reply, int like) {
-        NotifyHelper.notifyMessage(this, "B 站有新消息",
-                "回复 " + reply + " 条 / 赞 " + like + " 条");
-    }
-
     @Override
     protected void onDestroy() {
         //Handler 里挂着本页引用，页面销毁要主动摘掉，别让胶囊的延时任务白等 6 秒
@@ -551,17 +537,7 @@ public class MessageActivity extends InstanceActivity {
 
                 final ArrayList<PrivateMsgSession> finalSessions = sessionsList;
                 final HashMap<Long, UserInfo> finalUsers = userMap;
-                //私信未读增长时发系统通知（1.4.4fix #17）：进入消息页拉到会话后比较基线
-                int privateUnread = 0;
-                for (PrivateMsgSession s : sessionsList) if (s != null) privateUnread += s.unread;
-                final int finalPrivateUnread = privateUnread;
                 runOnUiThread(() -> {
-                    int lastPm = SharedPreferencesUtil.getInt("private_msg_last_notified", 0);
-                    if (finalPrivateUnread > lastPm) {
-                        NotifyHelper.notifyMessage(this, "B 站有新私信",
-                                finalPrivateUnread + " 条未读私信，点此查看");
-                        SharedPreferencesUtil.putInt("private_msg_last_notified", finalPrivateUnread);
-                    }
                     loadingSessions = false;
                     if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
                     if (!viewReady || isFinishing() || isDestroyed()) return;
