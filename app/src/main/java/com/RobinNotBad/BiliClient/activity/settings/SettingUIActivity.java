@@ -15,7 +15,6 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
-import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
@@ -259,13 +258,9 @@ public class SettingUIActivity extends BaseActivity {
                 save();
                 startActivity(new Intent(SettingUIActivity.this, CardColorActivity.class));
             });
-            //开关的激活色来自主题属性 colorControlActivated，运行时改不了，这里逐个补 tint
-            //（默认主题下 applySwitch 直接返回，保持原版渲染）
-            applySwitchTheme(newUi);
-            applySwitchTheme(bangumiRecommend);
-            applySwitchTheme(round);
-            applySwitchTheme(bgSwitch);
-            applySwitchTheme(liquidGlass);
+            //开关激活色不在这里补：BaseActivity.setContentView 的 ThemeApplier.apply(content)
+            //已经逐实例上 tint，本页再补一次会走 replaceCheckedColor 的二次重建（滑块 alpha 会被砍半，
+            //同一页出现 50% 与 100% 两种滑块透明度，2026-12-05 反馈）
             findViewById(R.id.reset).setOnClickListener(view ->
                     //一键清空边距/缩放/主题色等全部界面定制：加确认（X-35）
                     new AdaptiveDialog.Builder(SettingUIActivity.this)
@@ -358,12 +353,6 @@ public class SettingUIActivity extends BaseActivity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
-    }
-
-    /** 开关激活色跟随主题色；默认主题下不做任何改动，保持原版渲染 */
-    private void applySwitchTheme(SwitchMaterial switchMaterial) {
-        if (switchMaterial == null) return;
-        ThemeApplier.applySwitch(switchMaterial, ThemeManager.getPrimary());
     }
 
     private void save() {
