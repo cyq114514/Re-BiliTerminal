@@ -70,6 +70,10 @@ public final class KeyActionBinder {
     /**
      * 按键事件总入口：返回 true 表示已消费，调用方不要再走默认分发。
      * 只在「开关打开」且「该键确有映射」时消费；ACTION_UP 也一并吃掉，避免抬起时触发系统默认行为。
+     *
+     * <p>长按必须只触发一次：系统对按住的实体键会持续派发 {@code ACTION_DOWN + repeatCount>0}，
+     * 若照单执行，把键映射成「返回 / 开菜单 / 退出」时会连续返回多层、连开多个菜单页。
+     * 这里把 repeat 事件消费掉但不执行动作，相当于「只认按下第一下」。
      */
     public static boolean handle(Activity activity, int keyCode, KeyEvent event) {
         if (activity == null || event == null) return false;
@@ -77,6 +81,8 @@ public final class KeyActionBinder {
         String action = actionFor(keyCode);
         if (action == null) return false;
         if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+        //长按的重复事件：只消费、不执行，避免连续触发动作
+        if (event.getRepeatCount() > 0) return true;
         perform(activity, action);
         return true;
     }
