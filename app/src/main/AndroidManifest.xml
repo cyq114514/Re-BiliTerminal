@@ -198,6 +198,11 @@
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name=".activity.settings.StorageUsageActivity"
+            android:exported="false"
+            android:label="存储空间"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.PrivacySecuritySettingsActivity"
             android:exported="false"
             android:label="隐私与安全"
