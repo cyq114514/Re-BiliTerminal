@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.view.KeyEvent;
 
-import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.CalculatorActivity;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
