@@ -178,6 +178,9 @@ public class MenuActivity extends BaseActivity {
             int menuColumns = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 3);
             if (menuColumns != 2 && menuColumns != 3) menuColumns = 3;
             menuGrid.setLayoutManager(new CustomGridManager(this, menuColumns));
+            //圆屏 + 3 列时格子很窄，布局里固定的 48dp 图标会被裁切（自查遗留项）；
+            //收窄到 40dp 并保留内边距，方屏或 2 列仍用布局默认值。
+            int menuIconSizeDp = (menuColumns == 3 && com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundUi(this)) ? 40 : 0;
             //菜单是静态内容：关掉默认 item 动画避免 notifyDataSetChanged 时整格交叉淡入，
             //setHasFixedSize 减少不必要的整表布局请求，低配手表上更顺
             menuGrid.setItemAnimator(null);
@@ -192,7 +195,7 @@ public class MenuActivity extends BaseActivity {
                 public boolean onMenuLongClick(String key) {
                     return handleMenuLongClick(key);
                 }
-            });
+            }, menuIconSizeDp);
             menuGrid.setAdapter(menuGridAdapter);
 
             List<MenuGridAdapter.MenuEntry> entries = new ArrayList<>();
