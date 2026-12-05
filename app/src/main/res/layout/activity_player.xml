@@ -437,6 +437,19 @@
                         android:scaleType="fitCenter"
                         android:src="@drawable/icon_time" />
 
+                    <!-- 投屏：搜索同一 Wi-Fi 下的电视并投过去 -->
+                    <ImageButton
+                        android:id="@+id/cast_btn"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:layout_marginHorizontal="2dp"
+                        android:adjustViewBounds="true"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="投屏到电视"
+                        android:padding="6dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/icon_cast" />
+
                 </LinearLayout>
 
             </HorizontalScrollView>

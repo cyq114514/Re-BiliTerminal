@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 顶部投屏悬浮胶囊：投屏中显示，点击进入遥控器；只作入口，不承载播放控制 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/castCapsuleRoot"
+    android:layout_width="wrap_content"
+    android:layout_height="36dp"
+    android:background="@drawable/bg_audio_capsule"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="8dp"
+    android:paddingEnd="8dp"
+    android:visibility="gone">
+
+    <ImageView
+        android:id="@+id/castCapsuleIcon"
+        android:layout_width="12dp"
+        android:layout_height="12dp"
+        android:contentDescription="投屏"
+        android:src="@drawable/icon_cast"
+        app:tint="@color/textwhite" />
+
+    <TextView
+        android:id="@+id/castCapsuleText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:singleLine="true"
+        android:text="投屏中"
+        android:textColor="@color/textwhite"
+        android:textSize="10sp" />
+
+</LinearLayout>

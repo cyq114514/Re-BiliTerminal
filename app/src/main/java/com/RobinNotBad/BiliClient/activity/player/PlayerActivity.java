@@ -58,9 +58,13 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.InteractionDebugActivity;
+import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.adapter.QualitySelectorAdapter;
 import com.RobinNotBad.BiliClient.adapter.ViewPointAdapter;
+import com.RobinNotBad.BiliClient.api.CastApi;
 import com.RobinNotBad.BiliClient.api.ConfInfoApi;
+import com.RobinNotBad.BiliClient.cast.CastDeviceDialog;
+import com.RobinNotBad.BiliClient.cast.CastSession;
 import com.RobinNotBad.BiliClient.helper.MediaSessionHelper;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
@@ -220,6 +224,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean isPlaying, isPrepared, hasDanmaku,
             isOnlineVideo, isLiveMode, isSeeking, isDanmakuVisible;
     private boolean menu_opened = false;
+    /**
+     * 本页是否发起过投屏。
+     *
+     * <p>发起过之后不再写本地进度：手机端是暂停状态，退出播放页时报的位置是"投屏前"的旧位置，
+     * 会把电视上已经看到的进度覆盖回去。投屏期间的观看进度留给后续版本用电视位置上报。
+     */
+    private boolean castStarted = false;
     private boolean isAudioOnlyMode = false;
     private boolean isLocalAudioFile = false; // 标记是否为本地音频文件
 
@@ -700,6 +711,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qnStrList = intent.getStringArrayExtra("qnStrList");
             qnValueList = intent.getIntArrayExtra("qnValueList");
             currentQuality = intent.getIntExtra("currentQuality", NetworkPlaybackQuality.defaultQuality(this));
+        }
+
+        //投屏只支持 B 站在线视频与番剧：直播（FLV/DASH）、本地文件、第三方源都没有可投的片源
+        if (!isOnlineVideo || isLiveMode || isThirdPartyPlayback) {
+            View castButton = findViewById(R.id.cast_btn);
+            if (castButton != null) castButton.setVisibility(View.GONE);
         }
 
         return true;
@@ -1536,6 +1553,76 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /**
+     * 投屏入口：已在投屏就直接回遥控器，否则搜索同一局域网内的电视。
+     *
+     * <p>只支持 B 站在线视频与番剧：直播是 FLV/DASH，电视端吃不下；本地文件电视也拿不到；
+     * 第三方源没有 B 站 cid，取不到 TV 接口的片源。
+     */
+    private void showCastDevices() {
+        if (CastSession.get().isCasting()) {
+            startActivity(new Intent(this, CastRemoteActivity.class));
+            return;
+        }
+        if (!isOnlineVideo || isLiveMode) {
+            MsgUtil.showMsg("直播和本地视频暂不支持投屏");
+            return;
+        }
+        if (isThirdPartyPlayback) {
+            MsgUtil.showMsg("第三方源暂不支持投屏");
+            return;
+        }
+        if (aid == 0 && epid == 0) {
+            MsgUtil.showMsg("当前视频没有可投屏的稿件信息");
+            return;
+        }
+
+        final long castAid = aid, castCid = cid, castEpid = epid;
+        final int castQn = currentQuality;
+        final String castTitle = videoTitle;
+        final long castDuration = video_all;
+        final long castPosition = video_now;
+
+        new CastDeviceDialog(this, device -> {
+            MsgUtil.showMsg("正在准备投屏…");
+            CenterThreadPool.run(() -> {
+                try {
+                    CastApi.CastSource source = CastApi.getCastSource(castAid, castCid, castEpid, castQn);
+                    long duration = source.durationMs > 0 ? source.durationMs : castDuration;
+                    // 分段片源只能播第一段：进度条按第一段时长算，避免拖到电视播不到的位置
+                    if (source.segments > 1 && source.firstSegmentMs > 0)
+                        duration = source.firstSegmentMs;
+                    final long castMediaDuration = duration;
+                    final int segmentCount = source.segments;
+                    final long firstSegmentMs = source.firstSegmentMs;
+                    CastSession.get().start(device, source.url, castTitle, castMediaDuration, castPosition,
+                            new CastSession.ResultCallback() {
+                                @Override
+                                public void onSuccess() {
+                                    castStarted = true;
+                                    if (isPlaying) playerPause();
+                                    if (segmentCount > 1) {
+                                        long minutes = firstSegmentMs / 60000;
+                                        MsgUtil.showMsgLong("该视频分成 " + segmentCount
+                                                + " 段，电视上只会播放第一段"
+                                                + (minutes > 0 ? "（约 " + minutes + " 分钟）" : ""));
+                                    }
+                                    MsgUtil.showMsg("已投屏到 " + device.displayName());
+                                    startActivity(new Intent(PlayerActivity.this, CastRemoteActivity.class));
+                                }
+
+                                @Override
+                                public void onError(String message) {
+                                    MsgUtil.showMsgLong(message);
+                                }
+                            });
+                } catch (Exception e) {
+                    MsgUtil.showMsgLong("投屏失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage()));
+                }
+            });
+        });
     }
 
     private void applySleepTimer(int minutes) {
@@ -2605,6 +2692,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 番剧(epid!=0)走心跳接口，普通视频走 history/report，与 JumpToPlayerActivity 的退出上报口径一致。
      */
     private void maybeReportProgress() {
+        if (castStarted || CastSession.get().isCasting()) return;
         if (!isOnlineVideo || isLiveMode) return;
         if (!canReportProgress()) return;
         if (Math.abs((long) video_now - lastReportedProgressMs) < PROGRESS_REPORT_INTERVAL_MS) return;
@@ -2620,6 +2708,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 表现就是"看完了但观看记录与续播进度没更新"。
      */
     private void reportProgressNow(boolean force) {
+        if (castStarted || CastSession.get().isCasting()) return;
         if (!isOnlineVideo || isLiveMode) return;
         if (!canReportProgress()) return;
         //看完之后再退出/切后台：必须继续报 -1（已看完），否则会把"已看完"覆盖成"看到最后一秒"，
@@ -5472,6 +5561,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         findViewById(R.id.jump_time_btn).setOnClickListener(view -> showJumpTimeDialog());
         findViewById(R.id.sleep_timer_btn).setOnClickListener(view -> showSleepTimerDialog());
+        View castButton = findViewById(R.id.cast_btn);
+        if (castButton != null) castButton.setOnClickListener(view -> showCastDevices());
 
         layout_card_bg.setOnClickListener(view -> {
             layout_card_bg.setVisibility(View.GONE);
