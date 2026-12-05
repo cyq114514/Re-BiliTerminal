@@ -324,7 +324,34 @@ public class ReplyFragment extends RefreshListFragment {
         ReplyAdapter adapter = new ReplyAdapter(requireContext(), replyList, aid, 0, type, sort, mid);
         //从消息跳进来时把目标子评论带过去，让它高亮（-1 时无效果）
         adapter.seekChildRpid = seekChild;
+        //视频评论区：正文里的时间戳点了从该时刻起播；其他内容类型不注入，行为不变
+        if (type == ContentType.Video.getTypeCode() && aid > 0) {
+            adapter.onSeekToTime = this::openPlayerAt;
+        }
         return adapter;
+    }
+
+    /**
+     * 评论里的时间戳点了要往哪走：拉一次视频信息拿到 cid/选集，再从该秒起播。
+     *
+     * <p>不直接复用详情页的播放入口，是因为评论区可能从消息/动态/分享链接直接进入，
+     * 手上只有 oid（aid），没有 cid 与播放列表。
+     */
+    private void openPlayerAt(int seconds) {
+        final long videoAid = aid;
+        CenterThreadPool.run(() -> {
+            try {
+                com.RobinNotBad.BiliClient.model.VideoInfo info =
+                        com.RobinNotBad.BiliClient.api.VideoInfoApi.getVideoInfo(videoAid);
+                if (info == null || info.cids == null || info.cids.isEmpty()) return;
+                com.RobinNotBad.BiliClient.model.PlayerData data = info.toPlayerData(0);
+                data.seekToMs = seconds * 1000L;
+                runOnUiThread(() -> com.RobinNotBad.BiliClient.api.PlayerApi.startGettingUrl(data));
+            } catch (Throwable t) {
+                Logu.e("评论时间戳", t.toString());
+                runOnUiThread(() -> MsgUtil.showMsg("打开播放失败"));
+            }
+        });
     }
 
     @SuppressLint("NotifyDataSetChanged")

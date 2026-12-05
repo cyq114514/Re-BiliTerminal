@@ -42,6 +42,7 @@ import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.ReplyTimestampUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.bumptech.glide.Glide;
@@ -83,6 +84,18 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
      * 会把它排在主评论预览的第一位，但列表长得一模一样，用户仍要自己找。
      */
     public long seekChildRpid = -1;
+    /**
+     * 评论区时间戳点击回调：由视频评论区注入，点了从该时刻起播。
+     *
+     * <p>为 null 时正文原样渲染（动态/专栏等没有播放上下文的评论区行为不变）。
+     * 用 setter 而不是构造参数：宿主拿到播放上下文（aid/内容类型）的时机可能晚于 adapter 创建。
+     */
+    public ReplyTimestampUtil.Listener onSeekToTime;
+
+    public void setOnSeekToTime(ReplyTimestampUtil.Listener listener) {
+        this.onSeekToTime = listener;
+        notifyDataSetChanged();
+    }
     final Context context;
     final ArrayList<Reply> replyList;
     final long oid;
@@ -288,7 +301,10 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 replyHolder.userName.setMaxLines(3);
             }
 
-            replyHolder.message.setText(reply.message);
+            //评论区时间戳可点起播：只在宿主注入了回调时生效（视频评论区），其余场景逐字不变
+            replyHolder.message.setText(onSeekToTime == null
+                    ? reply.message
+                    : ReplyTimestampUtil.decorate(reply.message, onSeekToTime));
             StringUtil.setCopy(replyHolder.message);
             replyHolder.message.setOnTouchListener(StringUtil.CLICKABLE_SPAN_TOUCH_LISTENER);
 

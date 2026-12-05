@@ -90,6 +90,7 @@
 | [变更记录-控制台安卓版本分布-20261205.md](变更记录-控制台安卓版本分布-20261205.md) | 改崩溃控制台统计面板前：样本口径、sdk_int 分组与未验证项 |
 | [变更记录-控制台活跃与版本统计-20261205.md](变更记录-控制台活跃与版本统计-20261205.md) | 改日活 / 版本渗透率面板前：launch 打点口径与样本截断的影响 |
 | [变更记录-控制台其他展开与快捷版本选择-20261205.md](变更记录-控制台其他展开与快捷版本选择-20261205.md) | 改分布面板行渲染 / 工具栏快捷筛选前：展开态与控件同步链路 |
+| [变更记录-参考项目移植-20261205.md](变更记录-参考项目移植-20261205.md) | 对照 RE / Revival / BiliClassic 移植：每项来源、根因、验证证据、未实施项与合并注意 |
 | [audit/ui-full-audit-20261128/UI_FULL_AUDIT.md](audit/ui-full-audit-20261128/UI_FULL_AUDIT.md) | 全项目 UI 巡检底册：页面/布局/Fragment 清单、四形态实测覆盖与问题分级（2026-11-28） |
 | [audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md](audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md) | 圆屏 / 方屏 / 词典笔 / 手机四形态适配报告、屏幕参数与未验证项 |
 | [audit/ui-full-audit-20261128/UI_TEST_RESULTS.md](audit/ui-full-audit-20261128/UI_TEST_RESULTS.md) | 本轮实测记录：AVD 配置、ABI 临时口径、构建/单测/冒烟结果、截图与 Logcat |

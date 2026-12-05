@@ -25,6 +25,13 @@ public class PlayerData implements Parcelable {
     public long cid;
     public long mid;
     public int progress = 0;
+    /**
+     * 「从指定时刻起播」的目标（毫秒，0 = 不指定）。
+     *
+     * <p>来自评论区时间戳这类用户明确点的时间点：优先级高于 [progress]（观看历史），
+     * 也不受「从上次位置播放」开关影响，播放器只取用一次。
+     */
+    public long seekToMs = 0;
     /** 取流响应的 timelength（毫秒），视频真实总时长；0=未取得。弹幕分段数按它算（用户反馈：兜底 1 小时导致 66 分钟后弹幕消失） */
     public long durationMs = 0;
     public long cidHistory = 0;
@@ -123,6 +130,8 @@ public class PlayerData implements Parcelable {
         //详情页预取过 playurl 后 timeStamp 已有值，跳转页的 getVideo 会在 10 分钟内直接早退，
         //不会重新取流；此时 durationMs 若没序列化就是 0，弹幕分段数退回 3600 秒兜底 → 11 段 = 66 分钟
         durationMs = in.readLong();
+        //显式起播位置：与写入侧末尾严格同序（只能继续往后追加）
+        seekToMs = in.readLong();
         // dashData不序列化，下载时会重新获取
     }
 
@@ -177,6 +186,8 @@ public class PlayerData implements Parcelable {
         dest.writeInt(danmakuEpisode);
         //真实时长：与读取侧末尾严格同序（见 PlayerData(Parcel) 的说明）
         dest.writeLong(durationMs);
+        //显式起播位置：最后追加，顺序与读取侧一致
+        dest.writeLong(seekToMs);
         // dashData不序列化，下载时会重新获取
     }
 
