@@ -128,11 +128,30 @@
 
                 <category android:name="android.intent.category.DEFAULT" />
 
-                <data android:scheme="http" />
-                <data android:scheme="https" />
                 <data android:scheme="bilibili" />
 
+                <!-- 网页链接只认 B 站自己的域：此前只写 scheme=http/https，等于对系统宣告
+                     「所有网页都能用本应用打开」，用户在浏览器点任何链接都会看到本应用。 -->
+                <data android:scheme="http" android:host="bilibili.com" />
+                <data android:scheme="https" android:host="bilibili.com" />
+                <data android:scheme="http" android:host="*.bilibili.com" />
+                <data android:scheme="https" android:host="*.bilibili.com" />
+                <data android:scheme="http" android:host="b23.tv" />
+                <data android:scheme="https" android:host="b23.tv" />
+                <data android:scheme="http" android:host="bili2233.com" />
+                <data android:scheme="https" android:host="bili2233.com" />
+                <data android:scheme="http" android:host="b23.wtf" />
+                <data android:scheme="https" android:host="b23.wtf" />
+
                 <category android:name="android.intent.category.BROWSABLE" />
+            </intent-filter>
+            <!-- 从别的应用「分享」过来的纯文本（B 站客户端分享出来的就是「标题 + 链接」） -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

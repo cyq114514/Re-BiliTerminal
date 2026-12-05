@@ -139,6 +139,22 @@ public class LinkUrlUtil {
         });
     }
 
+    /** 分享文本里的第一个链接：B 站客户端分享出来的格式是「标题 + 空格 + 链接」 */
+    private static final Pattern SHARE_URL_PATTERN =
+            Pattern.compile("(https?://|//)[-A-Za-z0-9+&@#/%?=~_|!:,.;]+[-A-Za-z0-9+&@#/%=~_|]");
+
+    /**
+     * 从其他应用「分享」过来的文本里抠出第一个链接；没有链接返回 null。
+     *
+     * <p>只做提取，不判断是不是 B 站域：分享来的短链（b23.tv）与站内链接都由
+     * {@link #handleWebURL(Context, String)} 统一解析。
+     */
+    public static String extractUrl(String text) {
+        if (text == null) return null;
+        Matcher matcher = SHARE_URL_PATTERN.matcher(text.trim());
+        return matcher.find() ? matcher.group() : null;
+    }
+
     private static Pair<String, Integer> parseId(String item) {
         Matcher matcher;
 
