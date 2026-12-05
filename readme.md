@@ -6,7 +6,7 @@
 
 当前版本 **1.4.5**（`versionCode 20261205`）· 基于哔哩终端 2.9.8 · 许可 GPL-3.0
 
-[下载最新版](https://github.com/cyq114514/Re-BiliTerminal/releases/latest)　|　[官网](https://re-biliterminal.netlify.app/)　|　[更新日志](docs/更新日志.md)　|　[Vibe Coding 声明](#vibe-coding-声明)
+[下载最新版](https://github.com/cyq114514/Re-BiliTerminal/releases/latest)　|　[官网](https://re-biliterminal.netlify.app/)　|　[备用官网（GitHub Pages）](https://cyq114514.github.io/Re-BiliTerminal/)　|　[更新日志](docs/更新日志.md)　|　[Vibe Coding 声明](#vibe-coding-声明)
 
 </div>
 
