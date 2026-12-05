@@ -31,6 +31,7 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.message.PrivateMsgActivity;
 import com.RobinNotBad.BiliClient.activity.user.FollowUsersActivity;
 import com.RobinNotBad.BiliClient.activity.user.MedalWallActivity;
+import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteFolderListActivity;
 import com.RobinNotBad.BiliClient.adapter.user.ElectricUserAdapter;
 import com.RobinNotBad.BiliClient.api.ElectricApi;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
@@ -180,7 +181,7 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
         final MaterialCardView exclusiveTip, liveRoom, electricPanel;
         final ImageView userAvatar, officialIcon;
         final TextView uidTv;
-        final MaterialButton followBtn, msgBtn, contractBtn;
+        final MaterialButton followBtn, msgBtn, favBtn, contractBtn;
         final RecyclerView electricUserList;
         final View electricPanelDivider, divider;
 
@@ -205,6 +206,7 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
             userAvatar = itemView.findViewById(R.id.userAvatar);
             followBtn = itemView.findViewById(R.id.followBtn);
             msgBtn = itemView.findViewById(R.id.msgBtn);
+            favBtn = itemView.findViewById(R.id.favBtn);
             contractBtn = itemView.findViewById(R.id.contractBtn);
             uidTv = itemView.findViewById(R.id.uidText);
             electricPanel = itemView.findViewById(R.id.electricPanel);
@@ -336,8 +338,8 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
             } else
                 this.liveRoom.setVisibility(View.GONE);
 
-            if ((userInfo.mid == SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0))
-                    || (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) || (userInfo.mid == 0))
+            long currentMid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
+            if ((userInfo.mid == currentMid) || (currentMid == 0) || (userInfo.mid == 0))
                 this.followBtn.setVisibility(View.GONE);
             else
                 this.followBtn.setChecked(userInfo.followed);
@@ -374,13 +376,25 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
 
             this.setFollowed(userInfo.followed, userInfo.mutualFollow);
 
+            //「收藏夹」只对他人主页显示：自己的收藏入口在「我的」页，避免两套编辑入口
+            if (userInfo.mid == currentMid || userInfo.mid == 0) {
+                this.favBtn.setVisibility(View.GONE);
+            } else {
+                this.favBtn.setVisibility(View.VISIBLE);
+                this.favBtn.setOnClickListener(view -> {
+                    Intent intent = new Intent(view.getContext(), FavoriteFolderListActivity.class);
+                    intent.putExtra("mid", userInfo.mid);
+                    intent.putExtra("readOnly", true);
+                    view.getContext().startActivity(intent);
+                });
+            }
+
             this.msgBtn.setOnClickListener(view -> {
                 Intent intent = new Intent(context, PrivateMsgActivity.class);
                 intent.putExtra("uid", userInfo.mid);
                 context.startActivity(intent);
             });
 
-            long currentMid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
             if (userInfo.mid != currentMid && currentMid != 0 && userInfo.mid != 0 && userInfo.is_follow_display) {
                 this.contractBtn.setVisibility(View.VISIBLE);
                 ConstraintLayout layout = (ConstraintLayout) itemView;

@@ -1,18 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 互动视频选项：压在视频上，底用 player chrome 保证可读；
+     圆角/描边收敛到卡片 token（10dp / 0.5dp），替换旧的 12dp + 2dp 粗描边 -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_pressed="true">
         <shape>
-            <corners android:radius="12dp" />
-            <solid android:color="#E0FF6699" />
-            <stroke android:width="2dp" android:color="#FFFF6699" />
+            <corners android:radius="@dimen/card_round_new" />
+            <solid android:color="#E0FE679A" />
+            <stroke
+                android:width="@dimen/card_stroke_new"
+                android:color="#FFFE679A" />
         </shape>
     </item>
     <item>
         <shape>
-            <corners android:radius="12dp" />
-            <solid android:color="#dd262626" />
-            <stroke android:width="2dp" android:color="#80FFFFFF" />
+            <corners android:radius="@dimen/card_round_new" />
+            <solid android:color="@color/player_chrome_bg" />
+            <stroke
+                android:width="@dimen/card_stroke_new"
+                android:color="@color/card_border_new" />
         </shape>
     </item>
 </selector>
-

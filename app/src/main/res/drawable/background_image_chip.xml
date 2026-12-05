@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 看图页悬浮信息条：压在图片上，用播放器 chrome 的不透明底保证白字可读；
+     圆角/描边仍沿用卡片 token（10dp + 0.5dp），替换旧的 6dp 实底灰卡 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="@color/player_chrome_bg" />
+    <stroke
+        android:width="@dimen/card_stroke_new"
+        android:color="@color/card_border_new" />
+    <corners android:radius="@dimen/card_round_new" />
+</shape>

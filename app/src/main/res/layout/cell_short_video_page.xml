@@ -145,7 +145,7 @@
             <ImageView
                 android:layout_width="26dp"
                 android:layout_height="26dp"
-                android:src="@mipmap/morehide" />
+                android:src="@drawable/icon_more_square" />
 
             <TextView
                 android:layout_width="wrap_content"
@@ -257,7 +257,7 @@
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="音量减"
                     android:scaleType="fitCenter"
-                    android:src="@mipmap/soundcut" />
+                    android:src="@drawable/icon_sound_cut" />
 
                 <!-- 播放/暂停：与播放页底栏同位置（音量减与音量加之间）。此前短视频页只有
                      「双击画面」和暂停时的居中 play 图标，底栏没有常驻播放键，用户反馈"暂停按钮消失了" -->
@@ -281,7 +281,7 @@
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="音量加"
                     android:scaleType="fitCenter"
-                    android:src="@mipmap/soundadd" />
+                    android:src="@drawable/icon_sound_add" />
             </LinearLayout>
         </RelativeLayout>
 

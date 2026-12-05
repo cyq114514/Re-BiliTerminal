@@ -91,21 +91,10 @@ public class BaseActivity extends AppCompatActivity {
 
     /** 当前屏幕形态快照（见 {@link ScreenProfile}）：全类唯一形态数据源，onCreate 算一次 */
     protected ScreenProfile.Profile screenProfile;
-    /** 真正按圆屏几何处理：{@code screenProfile.roundUi} 的本地副本（老代码里用得太多，保留字段减少改动面） */
+    /** 是否按原版圆屏模式摆顶栏：沿用开关即生效，不再要求设备必须是圆屏 */
     private boolean roundUi;
-    /** 默认圆屏内缩（px）。roundInsetT 用于没有顶栏的全屏提示页 */
-    private int roundInsetH, roundInsetB, roundInsetT;
-    /** 用户手设了「界面边距」时沿用旧逻辑，不再叠加默认圆屏内缩 */
+    /** 用户手设了「界面边距」时沿用旧逻辑：圆屏不再叠加自动内缩 */
     private boolean customPaddingApplied;
-
-    /**
-     * 非圆屏设备打开「圆屏适配」时的旧观感缩进（水平 8% 屏宽 / 底部 6% 屏高）。
-     *
-     * <p>圆屏分支已经改成几何反解，这一支是为了不改变已经在手机上开着此开关的用户的观感
-     * 而原样保留的兼容分支，不是新的适配策略。
-     */
-    private static final float LEGACY_INSET_H_RATIO = 0.08f;
-    private static final float LEGACY_INSET_B_RATIO = 0.06f;
 
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
     private View audioCapsule;
@@ -168,51 +157,17 @@ public class BaseActivity extends AppCompatActivity {
                 ScreenProfile.parseMode(SharedPreferencesUtil.getString(
                         ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO)),
                 SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
-        roundUi = screenProfile.roundUi;
-        boolean roundPref = screenProfile.specialPagesRound;
+        roundUi = screenProfile.specialPagesRound;
 
         if (paddingH_percent != 0 || paddingV_percent != 0) {
             Logu.d("debug", "调整边距");
             int paddingH = scrW * paddingH_percent / 100;
             int paddingT = scrH * paddingV_percent / 100;
             int paddingB = paddingT;
-            //圆屏底部 3% 补偿从 padding_percent 分支里挪出独立判断（此前不开「界面边距」就完全失效）
-            if (roundPref)
-                paddingB += scrH * 0.03;
-            //圆屏上「界面边距」只是额外加宽，不能小于几何安全区：
-            //首次引导页打开圆屏开关时会自动写入 5%/3%，若让它覆盖几何值，
-            //384 圆屏上内容宽会被撑到 346px，卡片四角必然出圆（P0 级观感缺陷）
-            if (roundUi && roundContentInset()) {
-                paddingH = Math.max(paddingH, screenProfile.contentInsetH);
-                paddingB = Math.max(paddingB, screenProfile.contentInsetV);
-                roundInsetH = paddingH;
-                roundInsetB = paddingB;
-                roundInsetT = paddingB;
-            }
             window_width = scrW - paddingH * 2;
             window_height = scrH - paddingT - paddingB;
             applyContentPadding(paddingH, paddingT, paddingH, paddingB);
             customPaddingApplied = true;
-        } else if (roundPref && roundContentInset()) {
-            int paddingH;
-            int paddingB;
-            if (roundUi) {
-                //几何反解：内容列宽由「圆内保住 65% 短边的可视带」解出，再留 3dp 抗锯齿余量。
-                //不再用「水平 12% 屏宽」——百分比与圆弧的关系随屏幕形状变化，不是几何量。
-                paddingH = Math.max(1, screenProfile.contentInsetH);
-                paddingB = Math.max(1, screenProfile.contentInsetV);
-                roundInsetH = paddingH;
-                roundInsetB = paddingB;
-                roundInsetT = paddingB;
-            } else {
-                //非圆屏设备开了开关：保持旧观感（兼容分支，不是新的适配策略）
-                paddingH = (int) (scrW * LEGACY_INSET_H_RATIO);
-                paddingB = (int) (scrH * LEGACY_INSET_B_RATIO);
-            }
-            Logu.d("round", screenProfile + " 内容区默认安全边距 " + paddingH + "/" + paddingB);
-            window_width = scrW - paddingH * 2;
-            window_height = scrH - paddingB;
-            applyContentPadding(paddingH, 0, paddingH, paddingB);
         } else {
             window_width = scrW;
             window_height = scrH;
@@ -293,7 +248,6 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     public void setContentView(int layoutResID) {
         super.setContentView(layoutResID);
-        applyRoundContentPadding();
         applyThemeColors();
         installAudioCapsule();
     }
@@ -301,7 +255,6 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     public void setContentView(View view) {
         super.setContentView(view);
-        applyRoundContentPadding();
         applyThemeColors();
         installAudioCapsule();
     }
@@ -309,7 +262,6 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     public void setContentView(View view, ViewGroup.LayoutParams params) {
         super.setContentView(view, params);
-        applyRoundContentPadding();
         applyThemeColors();
         installAudioCapsule();
     }
@@ -496,17 +448,6 @@ public class BaseActivity extends AppCompatActivity {
      */
     public ScreenProfile.Profile getScreenProfile() {
         return screenProfile;
-    }
-
-    /**
-     * 内容真正 inflate 之后再套一次圆屏内缩：没有顶栏的提示页需要补顶部安全边距，
-     * 而 {@code onCreate} 里还没法判断 R.id.top 是否存在。setContentView 的每个入口都会调。
-     */
-    private void applyRoundContentPadding() {
-        if (customPaddingApplied || !roundUi || !roundContentInset()) return;
-        View top = findViewById(R.id.top);
-        boolean hasTopBar = top != null && top.getVisibility() == View.VISIBLE;
-        applyContentPadding(roundInsetH, hasTopBar ? 0 : roundInsetT, roundInsetH, roundInsetB);
     }
 
     /**
@@ -813,9 +754,8 @@ public class BaseActivity extends AppCompatActivity {
                 } else {
                     try {
                         ViewGroup.LayoutParams params = pagename.getLayoutParams();
-                        //圆屏用几何反解出的内容列内缩；非圆屏沿用旧的 18% 内容宽观感（兼容分支）
-                        int paddingH = roundUi ? screenProfile.topBarSidePadding
-                                : (int) (window_width * 0.18);
+                        //顶栏标题左右留白沿用原版 18% 内容宽
+                        int paddingH = (int) (window_width * 0.18);
                         int paddingV = (int) (window_width * 0.03);
                         pagename.setPadding(paddingH, paddingV, paddingH, 0);
                         if (params instanceof RelativeLayout.LayoutParams) {
@@ -862,9 +802,7 @@ public class BaseActivity extends AppCompatActivity {
         applyTimeCenter();
 
         if (roundUi && roundContentInset()) {
-            //没有顶栏的提示页（Dialog/Tutorial/Catch）在这里补顶部安全边距；
-            //有顶栏的页面 hasTopBar=true，不会重复内缩。
-            applyRoundContentPadding();
+            //顶栏动作在圆屏上收进圆内「更多」按钮
             refreshRoundTopbarOverflow();
         } else if (roundOverflowButton != null) {
             //自己管圆屏布局的全屏页（播放器/看图/短视频）不接管顶栏动作

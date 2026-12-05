@@ -50,6 +50,8 @@ public class MessageActivity extends InstanceActivity {
     private boolean firstResume = true;
     private boolean loadingSessions;
     private boolean loadingUnread;
+    /** 会话为空时的统一空态（两套布局同 id） */
+    private View emptyTip;
     /** 旧版消息页样式：只影响布局与未读文案，其余逻辑两版共用 */
     private boolean legacyUi;
     /** 新版入口的右上角未读红点（旧版布局不用，保持 1.3.9 的「(n未读)」文案） */
@@ -135,6 +137,7 @@ public class MessageActivity extends InstanceActivity {
 
             sessionsView = findViewById(R.id.sessions_list);
             sessionsView.setNestedScrollingEnabled(false);
+            emptyTip = findViewById(R.id.emptyTip);
 
             viewReady = true;
             loadUnread();
@@ -570,6 +573,9 @@ public class MessageActivity extends InstanceActivity {
                         sessionsView.setAdapter(sessionsAdapter);
                     } else {
                         sessionsAdapter.submit(finalSessions, finalUsers);
+                    }
+                    if (emptyTip != null) {
+                        emptyTip.setVisibility(finalSessions.isEmpty() ? View.VISIBLE : View.GONE);
                     }
                     SharedPreferencesUtil.putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0);
                 });

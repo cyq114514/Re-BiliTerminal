@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.util.ClickGuard;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 
@@ -40,6 +41,8 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     final Context context;
     final List<VideoCard> videoCardList;
     OnItemLongClickListener longClickListener;
+    /** 搜索结果命中词高亮：只影响标题渲染，其它列表为 null */
+    private String highlightKeyword;
 
     // ==================== 多选模式（仅需要的页面开启，如收藏夹批量管理） ====================
     private boolean selectionMode = false;
@@ -96,6 +99,11 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         this.longClickListener = listener;
     }
 
+    /** 搜索页用：标题里的命中词用主题色标出；null/空串关闭 */
+    public void setHighlightKeyword(String keyword) {
+        this.highlightKeyword = keyword;
+    }
+
     @NonNull
     @Override
     public VideoCardHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -111,7 +119,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         if (videoCard == null)
             return;
 
-        holder.showVideoCard(videoCard, context);
+        holder.showVideoCard(videoCard, context, highlightKeyword);
 
         //多选模式：点按/长按都是切换选中。视觉用透明度区分，不做勾选框——
         //这张卡片布局被推荐/历史/稍后再看共用，动布局回归面太大
@@ -119,6 +127,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
             holder.itemView.setAlpha(selectedAids.contains(videoCard.aid) ? 0.45f : 1f);
             holder.itemView.setOnClickListener(view -> toggleSelected(videoCard.aid));
             holder.itemView.setOnLongClickListener(view -> {
+                PressFeedback.haptic(view);
                 toggleSelected(videoCard.aid);
                 return true;
             });
@@ -212,6 +221,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         }));
 
         holder.itemView.setOnLongClickListener(view -> {
+            PressFeedback.haptic(view);
             if (longClickListener != null) {
                 longClickListener.onItemLongClick(position);
                 return true;

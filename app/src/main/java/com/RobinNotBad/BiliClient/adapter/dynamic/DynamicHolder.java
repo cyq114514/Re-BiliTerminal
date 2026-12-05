@@ -18,6 +18,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import android.graphics.drawable.Drawable;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
@@ -39,6 +40,7 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.bumptech.glide.Glide;
@@ -90,7 +92,10 @@ public class DynamicHolder extends RecyclerView.ViewHolder {
             likeIconOn = ContextCompat.getDrawable(context, R.drawable.icon_reply_like1);
             likeIconOff = ContextCompat.getDrawable(context, R.drawable.icon_reply_like0);
         }
-        return on ? likeIconOn : likeIconOff;
+        if (!on) return likeIconOff;
+        Drawable tinted = DrawableCompat.wrap(likeIconOn.getConstantState().newDrawable().mutate());
+        DrawableCompat.setTint(tinted, ThemeManager.getPrimary());
+        return tinted;
     }
 
     /**复用前清掉“同 URL 跳过加载”的缓存，供 Adapter.onViewRecycled 调用。*/
@@ -104,6 +109,7 @@ public class DynamicHolder extends RecyclerView.ViewHolder {
         this.itemView = itemView;
         this.isChild = isChild;
         this.mActivity = mActivity;
+        PressFeedback.install(itemView);
         if (isChild) {
             username = itemView.findViewById(R.id.child_username);
             content = itemView.findViewById(R.id.child_content);

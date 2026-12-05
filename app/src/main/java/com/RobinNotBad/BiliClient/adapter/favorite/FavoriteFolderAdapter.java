@@ -18,6 +18,7 @@ import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteVideoListActivi
 import com.RobinNotBad.BiliClient.activity.user.favorite.FavouriteOpusListActivity;
 import com.RobinNotBad.BiliClient.model.FavoriteFolder;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.bumptech.glide.Glide;
@@ -34,6 +35,8 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     final Context context;
     final ArrayList<FavoriteFolder> folderList;
     final long mid;
+    /** 只读：看他人公开收藏夹时，不显示创建入口、图文收藏夹和长按编辑 */
+    private final boolean readOnly;
     private OnLongClickListener onLongClickListener;
     private OnCreateClickListener onCreateClickListener;
 
@@ -58,16 +61,43 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     }
 
     public FavoriteFolderAdapter(Context context, ArrayList<FavoriteFolder> folderList, long mid) {
+        this(context, folderList, mid, false);
+    }
+
+    public FavoriteFolderAdapter(Context context, ArrayList<FavoriteFolder> folderList, long mid, boolean readOnly) {
         this.context = context;
         this.folderList = folderList;
         this.mid = mid;
+        this.readOnly = readOnly;
+    }
+
+    private int folderSize() {
+        return folderList != null ? folderList.size() : 0;
+    }
+
+    /** 创建收藏夹入口只在自己的收藏页显示 */
+    private boolean showCreateEntry() {
+        return !readOnly;
+    }
+
+    /** 图文收藏夹接口只返回自己的图文收藏，不能用于他人主页 */
+    private boolean showOpusEntry() {
+        return !readOnly;
+    }
+
+    private int folderStart() {
+        return showCreateEntry() ? 1 : 0;
+    }
+
+    private int opusPosition() {
+        return folderStart() + folderSize();
     }
 
     @Override
     public int getItemViewType(int position) {
-        if (position == 0) {
+        if (showCreateEntry() && position == 0) {
             return TYPE_CREATE;
-        } else if (position == folderList.size() + 1) {
+        } else if (showOpusEntry() && position == opusPosition()) {
             return TYPE_OPUS;
         } else {
             return TYPE_FOLDER;
@@ -79,9 +109,11 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         if (viewType == TYPE_CREATE) {
             View view = LayoutInflater.from(this.context).inflate(R.layout.cell_create_folder_button, parent, false);
+            PressFeedback.install(view);
             return new CreateButtonHolder(view);
         } else {
             View view = LayoutInflater.from(this.context).inflate(R.layout.cell_favorite_folder_list, parent, false);
+            PressFeedback.install(view);
             return new FavoriteHolder(view);
         }
     }
@@ -100,7 +132,7 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
             });
         } else if (holder instanceof FavoriteHolder) {
             FavoriteHolder favoriteHolder = (FavoriteHolder) holder;
-            if (position == folderList.size() + 1) {
+            if (showOpusEntry() && position == opusPosition()) {
                 favoriteHolder.name.setText("图文收藏夹");
                 favoriteHolder.count.setText("");
                 Glide.with(BiliTerminal.context).asDrawable()
@@ -114,8 +146,10 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
                     context.startActivity(intent);
                 });
                 favoriteHolder.itemView.setOnLongClickListener(null);
-            } else if (position > 0 && position <= folderList.size()) {
-                FavoriteFolder folder = folderList.get(position - 1);
+            } else {
+                int folderIndex = position - folderStart();
+                if (folderIndex < 0 || folderIndex >= folderSize()) return;
+                FavoriteFolder folder = folderList.get(folderIndex);
                 if (folder == null)
                     return;
 
@@ -134,11 +168,13 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
                     intent.putExtra("fid", folder.id);
                     intent.putExtra("mid", mid);
                     intent.putExtra("name", folder.name);
+                    //他人的公开夹只能是只读：详情页不出现管理/批量取消/长按删除
+                    intent.putExtra("readOnly", readOnly);
                     context.startActivity(intent);
                 });
-                favoriteHolder.itemView.setOnLongClickListener(view -> {
+                favoriteHolder.itemView.setOnLongClickListener(readOnly ? null : view -> {
                     if (onLongClickListener != null && !folder.isDefault) {
-                        onLongClickListener.onLongClick(position - 1);
+                        onLongClickListener.onLongClick(folderIndex);
                     } else if (folder.isDefault) {
                         com.RobinNotBad.BiliClient.util.MsgUtil.showMsg("默认收藏夹不能编辑");
                     }
@@ -150,7 +186,10 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
 
     @Override
     public int getItemCount() {
-        return folderList != null ? folderList.size() + 2 : 2;
+        int count = folderSize();
+        if (showCreateEntry()) count++;
+        if (showOpusEntry()) count++;
+        return count;
     }
 
     public static class FavoriteHolder extends RecyclerView.ViewHolder {

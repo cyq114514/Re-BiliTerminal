@@ -43,4 +43,12 @@
         android:paddingBottom="12dp"
         android:clipToPadding="false" />
 
+    <TextView
+        android:id="@+id/emptyTip"
+        style="@style/Widget.BiliClient.EmptyTip"
+        android:layout_centerInParent="true"
+        android:layout_marginHorizontal="16dp"
+        android:text="@string/audio_queue_empty"
+        android:visibility="gone" />
+
 </RelativeLayout>

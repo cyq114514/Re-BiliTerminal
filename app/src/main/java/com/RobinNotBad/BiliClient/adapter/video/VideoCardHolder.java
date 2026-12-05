@@ -7,20 +7,24 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.view.View;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 
+import java.util.Locale;
+
 public class VideoCardHolder extends RecyclerView.ViewHolder {
-    TextView title, upName, viewCount;
+    TextView title, upName, viewCount, duration;
+    ProgressBar progressLine;
     ImageView cover;
     String lastCoverUrl;   //包私有：同包 Adapter 在 onViewRecycled 时复位去重标记
 
@@ -29,11 +33,18 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         title = itemView.findViewById(R.id.text_title);
         upName = itemView.findViewById(R.id.text_upname);
         viewCount = itemView.findViewById(R.id.text_viewcount);
+        duration = itemView.findViewById(R.id.text_duration);
+        progressLine = itemView.findViewById(R.id.progress_line);
         cover = itemView.findViewById(R.id.img_cover);
+        PressFeedback.install(itemView);
+    }
+
+    public void showVideoCard(VideoCard videoCard, Context context) {
+        showVideoCard(videoCard, context, null);
     }
 
     @SuppressLint("SetTextI18n")
-    public void showVideoCard(VideoCard videoCard, Context context) {
+    public void showVideoCard(VideoCard videoCard, Context context, String highlightKeyword) {
         String str_upName = videoCard.upName;
         if (str_upName == null || str_upName.isEmpty()) {
             upName.setVisibility(View.GONE);
@@ -53,6 +64,28 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         } else {
             viewCount.setVisibility(View.VISIBLE);
             viewCount.setText(str_viewCount);
+        }
+
+        //时长角标：模型里 0 表示未知（搜索/部分来源解析不到），不显示占位
+        if (duration != null) {
+            if (videoCard.duration > 0) {
+                duration.setVisibility(View.VISIBLE);
+                duration.setText(StringUtil.toTime(videoCard.duration));
+            } else {
+                duration.setVisibility(View.GONE);
+            }
+        }
+        //观看进度线：只有同时有 progress 和 duration 才算得出比例
+        if (progressLine != null) {
+            if (videoCard.progress > 0 && videoCard.duration > 0) {
+                int percent = Math.min(100,
+                        Math.round(videoCard.progress * 100f / videoCard.duration));
+                progressLine.setProgress(percent);
+                progressLine.setVisibility(View.VISIBLE);
+            } else {
+                progressLine.setProgress(0);
+                progressLine.setVisibility(View.GONE);
+            }
         }
 
         try {
@@ -86,36 +119,55 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
             e.printStackTrace();
         }
 
-        switch (videoCard.type) {
+        title.setText(buildTitle(videoCard, highlightKeyword));
+    }
+
+    /** 标题前缀（直播/系列/第三方）与搜索命中词共用一套 span，避免两套 setSpan 互相覆盖 */
+    private CharSequence buildTitle(VideoCard videoCard, String highlightKeyword) {
+        String raw = StringUtil.htmlToString(videoCard.title);
+        String prefix = null;
+        switch (videoCard.type == null ? "" : videoCard.type) {
             case "live":
-                SpannableString sstr_live = new SpannableString("[直播]" + StringUtil.htmlToString(videoCard.title));
-                sstr_live.setSpan(new ForegroundColorSpan(ThemeManager.getPrimary()), 0, 4,
-                        Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
-                title.setText(sstr_live);
+                prefix = "[直播]";
                 break;
             case "series":
-                SpannableString sstr_series = new SpannableString("[系列]" + StringUtil.htmlToString(videoCard.title));
-                sstr_series.setSpan(new ForegroundColorSpan(ThemeManager.getPrimary()), 0, 4,
-                        Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
-                title.setText(sstr_series);
+                prefix = "[系列]";
                 break;
             case "third_source":
                 //第三方源条目：标题前加标记，避免和 B 站结果混淆（用户点进去才知道是外站）
-                SpannableString sstr_third = new SpannableString("[第三方] " + StringUtil.htmlToString(videoCard.title));
-                sstr_third.setSpan(new ForegroundColorSpan(ThemeManager.getPrimary()), 0, 5,
-                        Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
-                title.setText(sstr_third);
+                prefix = "[第三方] ";
                 break;
             case "third_bgm":
                 //Bangumi 条目补漏：B 站没有的番剧，点进去再选站点片源
-                SpannableString sstr_bgm = new SpannableString("[番剧库] " + StringUtil.htmlToString(videoCard.title));
-                sstr_bgm.setSpan(new ForegroundColorSpan(ThemeManager.getPrimary()), 0, 5,
-                        Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
-                title.setText(sstr_bgm);
+                prefix = "[番剧库] ";
                 break;
             default:
-                title.setText(StringUtil.htmlToString(videoCard.title));
+                break;
         }
 
+        boolean hasHighlight = highlightKeyword != null && !highlightKeyword.trim().isEmpty();
+        //普通列表（无前缀、无命中词）直接返回纯文本，不额外构造 Spannable
+        if (prefix == null && !hasHighlight) return raw;
+
+        String full = prefix == null ? raw : prefix + raw;
+        SpannableString span = new SpannableString(full);
+        int primary = ThemeManager.getPrimary();
+        if (prefix != null) {
+            span.setSpan(new ForegroundColorSpan(primary), 0, prefix.length(),
+                    Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
+        }
+        if (hasHighlight) {
+            String lower = full.toLowerCase(Locale.US);
+            String key = highlightKeyword.trim().toLowerCase(Locale.US);
+            int from = 0;
+            while (from <= lower.length() - key.length()) {
+                int index = lower.indexOf(key, from);
+                if (index < 0) break;
+                span.setSpan(new ForegroundColorSpan(primary), index, index + key.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                from = index + key.length();
+            }
+        }
+        return span;
     }
 }

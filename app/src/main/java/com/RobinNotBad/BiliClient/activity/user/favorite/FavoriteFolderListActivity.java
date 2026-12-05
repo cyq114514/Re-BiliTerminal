@@ -21,14 +21,21 @@ public class FavoriteFolderListActivity extends RefreshListActivity {
     private FavoriteFolderAdapter adapter;
     private ArrayList<FavoriteFolder> folderList;
     private long mid;
+    /** 只看他人公开收藏夹：不显示创建/编辑入口，加载时过滤私密夹 */
+    private boolean readOnly;
 
     @SuppressLint("MissingInflatedId")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setPageName("收藏");
 
-        mid = SharedPreferencesUtil.getLong("mid", 0);
+        long currentMid = SharedPreferencesUtil.getLong("mid", 0);
+        mid = getIntent().getLongExtra("mid", currentMid);
+        if (mid <= 0) mid = currentMid;
+        //默认按「是否自己」判断只读；调用方也可以显式传 readOnly
+        readOnly = getIntent().getBooleanExtra("readOnly", mid != currentMid);
+        setPageName(readOnly ? "TA 的收藏" : "收藏");
+
         folderList = new ArrayList<>();
 
         //注册下拉刷新：基类默认禁用且此前未注册，收藏夹数量此前只在创建/编辑回调后才刷新（X-03）
@@ -40,7 +47,7 @@ public class FavoriteFolderListActivity extends RefreshListActivity {
         CenterThreadPool.run(() -> {
             final java.util.List<FavoriteFolder> loaded;
             try {
-                loaded = FavoriteApi.getFavoriteFolders(mid);
+                loaded = FavoriteApi.getFavoriteFolders(mid, readOnly);
             } catch (Exception e) {
                 loadFail(e);
                 return;
@@ -59,13 +66,22 @@ public class FavoriteFolderListActivity extends RefreshListActivity {
         folderList.clear();
         folderList.addAll(loaded);
         if (adapter == null) {
-            adapter = new FavoriteFolderAdapter(this, folderList, mid);
-            adapter.setOnCreateClickListener(this::showCreateDialog);
-            adapter.setOnLongClickListener(this::onFolderLongClick);
+            adapter = new FavoriteFolderAdapter(this, folderList, mid, readOnly);
+            //只读模式不挂创建/编辑回调：他人的收藏夹只能看
+            if (!readOnly) {
+                adapter.setOnCreateClickListener(this::showCreateDialog);
+                adapter.setOnLongClickListener(this::onFolderLongClick);
+            }
             setAdapter(adapter);
         } else {
             //刷新时复用同一个 adapter：数据与通知在同一帧内完成，RecyclerView 不会读到中间态
             adapter.notifyDataSetChanged();
+        }
+        //他人主页没有公开夹时给出明确空态；自己的收藏页仍保留创建入口与图文收藏夹
+        if (readOnly && loaded.isEmpty()) {
+            showEmptyView("TA 没有公开的收藏夹");
+        } else {
+            hideEmptyView();
         }
         setRefreshing(false);
     }

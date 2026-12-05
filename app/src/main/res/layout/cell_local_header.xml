@@ -31,6 +31,11 @@
         android:id="@+id/local_audio_entry"
         layout="@layout/view_audio_entry_card" />
 
+    <!-- 听视频：与听歌模式同款入口卡，挂在它下方；主页面有视频缓存时才显示 -->
+    <include
+        android:id="@+id/local_video_entry"
+        layout="@layout/view_audio_entry_card" />
+
     <!-- 空态放在列表头内部：外部 emptyTip 是 centerVertical，会和固定的下载/听歌入口叠在一起 -->
     <TextView
         android:id="@+id/local_empty"

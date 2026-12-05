@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 统一加载态：2233 插画 + 一句「加载中…」；不做 shimmer/骨架屏，保住品牌插画 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:orientation="vertical">
+
+    <ImageView
+        android:layout_width="160dp"
+        android:layout_height="wrap_content"
+        android:adjustViewBounds="true"
+        android:contentDescription="加载中"
+        android:scaleType="fitCenter"
+        android:src="@mipmap/loading_2233" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/loading_hint"
+        android:textColor="@color/text_gray"
+        android:textSize="13sp" />
+</LinearLayout>

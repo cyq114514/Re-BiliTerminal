@@ -25,6 +25,7 @@ import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.bumptech.glide.Glide;
 
 import java.util.ArrayList;
@@ -41,6 +42,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     OnItemLongClickListener longClickListener;
     OnAudioItemClickListener audioClickListener;
     OnAudioEntryClickListener audioEntryClickListener;
+    OnVideoEntryClickListener videoEntryClickListener;
 
     /**
      * 列表头的「听缓存（音频）」入口：把缓存里的音频按列表顺序灌进听歌队列。
@@ -50,6 +52,11 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
      */
     public interface OnAudioEntryClickListener {
         void onAudioEntryClick();
+    }
+
+    /** 列表头「听视频」入口：把缓存视频按列表顺序灌进本地音频队列 */
+    public interface OnVideoEntryClickListener {
+        void onVideoEntryClick();
     }
 
     /**
@@ -84,14 +91,20 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         this.audioEntryClickListener = listener;
     }
 
+    public void setOnVideoEntryClickListener(OnVideoEntryClickListener listener) {
+        this.videoEntryClickListener = listener;
+    }
+
     @NonNull
     @Override
     public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         if (viewType == 0) {
             View view = LayoutInflater.from(this.context).inflate(R.layout.cell_video_local, parent, false);
+            PressFeedback.install(view);
             return new LocalVideoHolder(view);
         } else {
             View view = LayoutInflater.from(this.context).inflate(R.layout.cell_local_header, parent, false);
+            PressFeedback.install(view);
             return new LocalHeaderHolder(view);
         }
     }
@@ -155,8 +168,8 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
                     return false;
             });
         } else
-            ((LocalHeaderHolder) holder).show(context, audioEntryClickListener, audioOnlyMode,
-                    localVideoList == null || localVideoList.isEmpty());
+            ((LocalHeaderHolder) holder).show(context, audioEntryClickListener, videoEntryClickListener,
+                    audioOnlyMode, localVideoList == null || localVideoList.isEmpty());
     }
 
     @Override
@@ -167,11 +180,15 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     public static class LocalHeaderHolder extends RecyclerView.ViewHolder {
 
         final View audioEntry;
+        final View videoEntry;
         final View downloadCard;
         final TextView audioTitle;
         final TextView audioSub;
+        final TextView videoTitle;
+        final TextView videoSub;
         final TextView localEmpty;
         final ImageView audioIcon;
+        final ImageView videoIcon;
 
         public LocalHeaderHolder(@NonNull View itemView) {
             super(itemView);
@@ -180,14 +197,20 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             itemView.findViewById(R.id.downloadListText).setOnClickListener(v ->
                     v.getContext().startActivity(new Intent(v.getContext(), DownloadListActivity.class)));
             audioEntry = itemView.findViewById(R.id.local_audio_entry);
-            audioTitle = itemView.findViewById(R.id.audioEntryTitle);
-            audioSub = itemView.findViewById(R.id.audioEntrySub);
+            audioTitle = audioEntry.findViewById(R.id.audioEntryTitle);
+            audioSub = audioEntry.findViewById(R.id.audioEntrySub);
+            audioIcon = audioEntry.findViewById(R.id.audioEntryIcon);
+            //两张入口卡内层 id 相同，必须从各自的 include 根往下找，不能用 itemView 全局找
+            videoEntry = itemView.findViewById(R.id.local_video_entry);
+            videoTitle = videoEntry.findViewById(R.id.audioEntryTitle);
+            videoSub = videoEntry.findViewById(R.id.audioEntrySub);
+            videoIcon = videoEntry.findViewById(R.id.audioEntryIcon);
             localEmpty = itemView.findViewById(R.id.local_empty);
-            audioIcon = itemView.findViewById(R.id.audioEntryIcon);
         }
 
-        public void show(Context context, OnAudioEntryClickListener listener, boolean audioOnlyMode,
-                         boolean empty) {
+        public void show(Context context, OnAudioEntryClickListener listener,
+                         OnVideoEntryClickListener videoListener,
+                         boolean audioOnlyMode, boolean empty) {
             if (downloadCard != null)
                 downloadCard.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
             if (localEmpty != null) {
@@ -201,27 +224,44 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
                 audioTitle.setText("听歌模式");
                 audioSub.setText("缓存音频单独列表，点进去连播");
             }
+            //听视频入口与听歌模式同款卡片，放在它下方；只在主页面且有视频缓存时显示
+            boolean showVideo = !audioOnlyMode && !empty;
+            if (videoEntry != null) {
+                videoEntry.setVisibility(showVideo ? View.VISIBLE : View.GONE);
+                if (showVideo) {
+                    videoTitle.setText("听视频");
+                    videoSub.setText("缓存视频直接连播，只出声不看画面");
+                }
+                videoEntry.setOnClickListener(showVideo && videoListener != null
+                        ? v -> videoListener.onVideoEntryClick() : null);
+            }
             //小屏/手表与收藏页同一口径：隐藏副标题、收小图标，避免入口卡占掉太多高度
+            styleEntry(audioSub, audioIcon, context);
+            if (showVideo) styleEntry(videoSub, videoIcon, context);
+            audioEntry.setOnClickListener(v -> {
+                if (listener != null) listener.onAudioEntryClick();
+            });
+        }
+
+        /** 入口卡片的小屏收口：副标题隐藏、图标缩到 24dp、图标跟随主题色 */
+        private void styleEntry(TextView sub, ImageView icon, Context context) {
             float density = context.getResources().getDisplayMetrics().density;
             int screenHeightDp = (int) (context.getResources().getDisplayMetrics().heightPixels / density);
             int screenWidthDp = context.getResources().getConfiguration().screenWidthDp;
             if (screenHeightDp < 420 || screenWidthDp < 360) {
-                audioSub.setVisibility(View.GONE);
-                ViewGroup.LayoutParams lp = audioIcon.getLayoutParams();
+                sub.setVisibility(View.GONE);
+                ViewGroup.LayoutParams lp = icon.getLayoutParams();
                 int side = (int) (24 * density + 0.5f);
                 lp.width = side;
                 lp.height = side;
-                audioIcon.setLayoutParams(lp);
+                icon.setLayoutParams(lp);
             } else {
-                audioSub.setVisibility(View.VISIBLE);
+                sub.setVisibility(View.VISIBLE);
             }
             //图标跟随主题色（API 21+ 才能直接 tint；低版本保持矢量原色）
             if (Build.VERSION.SDK_INT >= 21) {
-                audioIcon.setImageTintList(ColorStateList.valueOf(ThemeManager.getPrimary()));
+                icon.setImageTintList(ColorStateList.valueOf(ThemeManager.getPrimary()));
             }
-            audioEntry.setOnClickListener(v -> {
-                if (listener != null) listener.onAudioEntryClick();
-            });
         }
     }
 

@@ -163,15 +163,15 @@ public class SettingUIActivity extends BaseActivity {
             round.setChecked(SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
             round.setOnCheckedChangeListener((buttonView, isChecked) -> {
                 if (isChecked) {
-                    //圆屏打开时「界面边距」只是额外加宽，不再需要预填 5/3 去"手动凑"安全区
+                    uiPaddingH.setText("5");
+                    uiPaddingV.setText("3");
                     SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true);
                     updateRoundModeDesc(findViewById(R.id.switch_round_desc));
-                    MsgUtil.showMsg("界面将按屏幕形态排版\n可点下方的说明文字切换形态");
+                    MsgUtil.showMsg("界面边距已更改\n可以手动微调喵");
                 } else {
+                    uiPaddingH.setText("0");
+                    uiPaddingV.setText("0");
                     SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false);
-                    //旧版开关打开时会把边距预填成 5/3；关掉时一并清掉，避免留下"关不掉的内缩"
-                    if ("5".equals(uiPaddingH.getText().toString())) uiPaddingH.setText("0");
-                    if ("3".equals(uiPaddingV.getText().toString())) uiPaddingV.setText("0");
                     updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                 }
             });

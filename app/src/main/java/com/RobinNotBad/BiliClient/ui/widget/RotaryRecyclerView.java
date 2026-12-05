@@ -2,7 +2,11 @@ package com.RobinNotBad.BiliClient.ui.widget;
 
 import android.content.Context;
 import android.content.res.TypedArray;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -13,8 +17,6 @@ import android.widget.EditText;
 import androidx.core.view.ViewConfigurationCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.RobinNotBad.BiliClient.ui.widget.recycler.RoundRecyclerInset;
-import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 public class RotaryRecyclerView extends RecyclerView {
@@ -24,18 +26,38 @@ public class RotaryRecyclerView extends RecyclerView {
     //选P浮层写 240dp 限高结果运行时完全失效、浮层高度不可控。构造时从 attrs 手动读出并在 onMeasure 收口
     private int maxHeight = Integer.MAX_VALUE;
 
+    //滚动位置指示器：长列表滑动时右侧出现 2dp 短条，1 秒后淡出（Wear M3 建议的 scroll indicator）
+    private final Paint indicatorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF indicatorRect = new RectF();
+    private long indicatorTouchedAt = 0L;
+    private int indicatorWidthPx;
+    private int indicatorMinHeightPx;
+    private int indicatorMarginPx;
+
     public RotaryRecyclerView(Context context) {
         super(context);
+        initIndicator();
     }
 
     public RotaryRecyclerView(Context context, AttributeSet attrs) {
         super(context, attrs);
         initMaxHeight(attrs);
+        initIndicator();
     }
 
     public RotaryRecyclerView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         initMaxHeight(attrs);
+        initIndicator();
+    }
+
+    private void initIndicator() {
+        float density = getResources().getDisplayMetrics().density;
+        indicatorWidthPx = Math.max(1, Math.round(2f * density));
+        indicatorMinHeightPx = Math.round(24f * density);
+        indicatorMarginPx = Math.round(3f * density);
+        indicatorPaint.setColor(0x66EBE0E2);
+        indicatorPaint.setStyle(Paint.Style.FILL);
     }
 
     private void initMaxHeight(AttributeSet attrs) {
@@ -64,28 +86,60 @@ public class RotaryRecyclerView extends RecyclerView {
     }
 
     @Override
-    protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        initRotaryScroll();
-        //圆屏列表适配：自挂而不是由各页面逐个调用——Fragment 内的列表、后创建的列表
-        //都不会漏（全站 31 个 RecyclerView 布局里绝大多数是本类）。
-        //post 一次是为了拿到真实宽高；未就绪时 onSizeChanged 会补。
-        post(this::applyRoundInset);
+    public void onScrolled(int dx, int dy) {
+        super.onScrolled(dx, dy);
+        indicatorTouchedAt = SystemClock.uptimeMillis();
+        invalidate();
     }
 
     @Override
-    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        super.onSizeChanged(w, h, oldw, oldh);
-        //只在尺寸真的变化时重算（padding 变化不会改变本 View 的尺寸，因此不会自激）。
-        //必须 post：onSizeChanged 在 layout 过程中回调，里面直接 setPadding 会触发
-        //"requestLayout improperly called during layout"，部分 ROM 上这一帧不生效
-        post(this::applyRoundInset);
+    public void onScrollStateChanged(int state) {
+        super.onScrollStateChanged(state);
+        if (state == SCROLL_STATE_DRAGGING || state == SCROLL_STATE_SETTLING) {
+            indicatorTouchedAt = SystemClock.uptimeMillis();
+            invalidate();
+        }
     }
 
-    /** 幂等：已在圆内就什么都不做，见 {@link RoundRecyclerInset} */
-    private void applyRoundInset() {
-        if (isInEditMode()) return;
-        RoundRecyclerInset.apply(this, ScreenProfile.current(getContext()));
+    @Override
+    public void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        int range = computeVerticalScrollRange();
+        int extent = computeVerticalScrollExtent();
+        if (range <= extent || extent <= 0) return;
+
+        long idle = SystemClock.uptimeMillis() - indicatorTouchedAt;
+        int alpha;
+        if (idle < 900) {
+            alpha = 0x66;
+        } else if (idle < 1400) {
+            alpha = Math.round(0x66 * (1f - (idle - 900) / 500f));
+        } else {
+            return;
+        }
+        if (alpha <= 0) return;
+
+        int height = getHeight() - getPaddingTop() - getPaddingBottom();
+        if (height <= 0) return;
+        float thumbHeight = Math.max(indicatorMinHeightPx,
+                height * (float) extent / Math.max(1, range));
+        int offset = computeVerticalScrollOffset();
+        float travel = height - thumbHeight;
+        float top = getPaddingTop() + travel * offset / Math.max(1, range - extent);
+        float right = getWidth() - getPaddingRight() - indicatorMarginPx;
+        float left = right - indicatorWidthPx;
+        indicatorRect.set(left, top, right, top + thumbHeight);
+        indicatorPaint.setAlpha(alpha);
+        float radius = indicatorWidthPx / 2f;
+        canvas.drawRoundRect(indicatorRect, radius, radius, indicatorPaint);
+        //淡出期间继续小步重绘；停住后最后几帧自然收敛到 0
+        if (idle < 1400) postInvalidateDelayed(50);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        initRotaryScroll();
     }
 
     private void initRotaryScroll() {

@@ -310,13 +310,8 @@ public final class AdaptiveDialog {
                 return;
             }
             buttonBar.setVisibility(View.VISIBLE);
-            //圆屏上按钮宽度只剩 ~107px：13sp+8dp 内边距会把「关闭上报」折成两行。
-            //不做竖排（竖排按钮会吃掉正文高度，崩溃说明只剩 1px）；改小字号/内边距，
-            //让四个汉字在一行内放下，正文区域保持原样。
-            //口径统一走 ScreenProfile：此前这里只看开关、不看设备形态，手机上开了开关
-            //弹窗会被收窄而内容区没有，同一台设备两套结论
-            boolean roundScreen = ScreenProfile.isRoundUi(context);
-            //按 neutral(2) → negative(3) → positive(4) 排序，和系统弹窗一致的视觉顺序
+//圆屏上按钮宽度只剩 ~107px：13sp+8dp 内边距会把「关闭上报」折成两行。
+            //不做竖排（竖排按钮会吃掉正文高度）；改小字号/内边距，让四个汉字在一行内放下。
             Collections.sort(buttons, (a, b) -> Integer.compare(a.order, b.order));
 
             for (ButtonSpec spec : buttons) {
@@ -326,13 +321,8 @@ public final class AdaptiveDialog {
                 //弹窗不在 Activity 的内容树里，强调色按钮需要单独应用一次
                 ThemeApplier.apply(button);
                 button.setText(spec.text);
-                if (roundScreen) {
-                    button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
-                    int pad = dp(3);
-                    button.setPadding(pad, 0, pad, 0);
-                }
-                //高度写死：MaterialButton 的 wrap_content 会被 TextButton 样式的 inset 与
-                //padding 叠加压扁，界面放大后文字只剩中间一条（实测 dpi 1.6 时可复现）
+                //高度写死：MaterialButton 的 wrap_content 会被 TextButton 的 inset 与
+                //padding 叠加压扁，界面放大后文字只剩中间一条
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         0, Math.max(dp(48), button.getMinHeight()), 1f);
                 int gap = dp(4);
@@ -366,36 +356,9 @@ public final class AdaptiveDialog {
 
             DisplayMetrics metrics = new DisplayMetrics();
             wm.getDefaultDisplay().getRealMetrics(metrics);
-            //圆屏：窗口本身是透明背景，真正可见的是 root 里让出 padH/padV 之后的卡片。
-            //84%×86% 的窗口对应 322×330 卡片，四角在 384 圆上必然出圆；改成收窄到 72%，
-            //高度按内接圆反算（卡片四角刚好落在圆内），超高内容继续走内部滚动。
-            boolean roundScreen = ScreenProfile.isRoundUi(context);
-            int padH = 0, padV = 0;
-            if (roundScreen) {
-                padH = (int) (metrics.widthPixels * 0.04);
-                padV = (int) (metrics.heightPixels * 0.03);
-                root.setPadding(padH, padV, padH, padV);
-                //圆屏卡片只有 262px 宽：默认 16dp 内边距把按钮区压到 ~83px/个，
-                //四个汉字在 13sp/11sp 下都会折行。卡片内容左右收到 8dp，按钮区回到 ~107px，
-                //「关闭上报/开始下载」这类四字标签能一行放下；标题/正文同时更宽。
-                View card = root.findViewById(R.id.dialog_card);
-                if (card instanceof ViewGroup && ((ViewGroup) card).getChildCount() > 0) {
-                    View inner = ((ViewGroup) card).getChildAt(0);
-                    int innerPadH = dp(8);
-                    inner.setPadding(innerPadH, inner.getPaddingTop(),
-                            innerPadH, inner.getPaddingBottom());
-                }
-            }
-            float widthRatio = roundScreen ? 0.76f : WIDTH_RATIO;
+            float widthRatio = WIDTH_RATIO;
             int maxWidth = (int) (metrics.widthPixels * widthRatio);
             int maxHeight = (int) (metrics.heightPixels * HEIGHT_RATIO);
-            if (roundScreen) {
-                int r = Math.min(metrics.widthPixels, metrics.heightPixels) / 2;
-                int cardW = Math.max(1, maxWidth - padH * 2);
-                double safeHalf = Math.sqrt(Math.max(0d, (double) r * r - (double) (cardW / 2) * (cardW / 2)));
-                int circleMax = (int) (2 * (safeHalf + padV)) - dp(2);
-                maxHeight = Math.min(maxHeight, circleMax);
-            }
             if (maxWidth <= 0 || maxHeight <= 0) return;
 
             boolean listMode = items != null && items.length > 0;

@@ -29,6 +29,7 @@ public class AudioQueueActivity extends BaseActivity implements AudioPlayerServi
     private QueueAdapter adapter;
     private final List<VideoCard> items = new ArrayList<>();
     private RecyclerView recycler;
+    private View emptyTip;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -39,8 +40,10 @@ public class AudioQueueActivity extends BaseActivity implements AudioPlayerServi
         findViewById(R.id.top).setOnClickListener(v -> finish());
 
         recycler = findViewById(R.id.recycler);
+        emptyTip = findViewById(R.id.emptyTip);
         recycler.setLayoutManager(new CustomLinearManager(this));
         items.addAll(AudioQueue.get().getItems());
+        updateEmptyTip();
         adapter = new QueueAdapter();
         recycler.setAdapter(adapter);
         //表冠滚动需要焦点路由到列表（适配审计 P2-8）：队列页换 Rotary 容器后在此聚焦
@@ -62,10 +65,18 @@ public class AudioQueueActivity extends BaseActivity implements AudioPlayerServi
                 items.addAll(AudioQueue.get().getItems());
                 //新页到达不抢滚动位置：仅 onCreate 时定位过当前曲目
                 adapter.notifyDataSetChanged();
+                updateEmptyTip();
                 return;
             }
             adapter.notifyDataSetChanged();
+            updateEmptyTip();
         });
+    }
+
+    private void updateEmptyTip() {
+        if (emptyTip != null) {
+            emptyTip.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void scrollToCurrent() {

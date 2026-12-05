@@ -84,6 +84,7 @@ import com.RobinNotBad.BiliClient.model.Subtitle;
 import com.RobinNotBad.BiliClient.model.SubtitleLink;
 import com.RobinNotBad.BiliClient.model.ViewPoint;
 import com.RobinNotBad.BiliClient.service.PlaybackService;
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
@@ -94,6 +95,7 @@ import com.RobinNotBad.BiliClient.util.MediaVolumeRestorer;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
+import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.ProgressDiag;
 import com.RobinNotBad.BiliClient.util.ProtobufParser;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
@@ -595,7 +597,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return;
         }
         if (layout_speed != null && layout_speed.getVisibility() == View.VISIBLE) {
-            layout_speed.setVisibility(View.GONE);
+            hidePlayerPanel(layout_speed);
             return;
         }
         super.onBackPressed();
@@ -1355,7 +1357,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         long seekOffset = doubleTapSeekSeconds * 1000L;
         long newPosition;
-        if (doubleTapPendingX > layout_control.getWidth() / 2.0f) {
+        boolean forward = doubleTapPendingX > layout_control.getWidth() / 2.0f;
+        if (forward) {
             newPosition = video_now + seekOffset;
             long duration = ijkPlayer.getDuration();
             if (newPosition > duration) newPosition = duration;
@@ -1364,6 +1367,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (newPosition < 0) newPosition = 0;
         }
         seekToPosition(newPosition);
+        PressFeedback.haptic(layout_control);
+        //双击快进/快退此前完全没有视觉确认（用户只能看进度条猜）：复用中间提示，
+        //带目标时间，和长按加速/音量提示同一套位置
+        flashCenterText(getString(R.string.player_double_tap_seek,
+                getString(forward ? R.string.player_seek_forward : R.string.player_seek_backward),
+                doubleTapSeekSeconds, StringUtil.toTime((int) (newPosition / 1000))), 1000);
     }
 
     /** 复位画面：缩放归 1、位置回原始居中；同时清掉"可复位"标记，避免重复复位 */
@@ -2339,7 +2348,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
                 isDanmakuVisible = !isDanmakuVisible;
                 setPlayerToggleIcon(btn_danmaku,
-                        isDanmakuVisible ? R.mipmap.danmakuon : R.mipmap.danmakuoff,
+                        R.drawable.icon_danmaku_toggle,
                         isDanmakuVisible);
                 SharedPreferencesUtil.putBoolean("pref_switch_danmaku", isDanmakuVisible);
             });
@@ -2347,7 +2356,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //按钮图标与真实状态对齐：mDanmakuView 尚未就绪时上面的点击回调会在第一行提前 return，
             //图标会停在 XML 默认的"弹幕关"上，与实际是否显示弹幕不一致
             setPlayerToggleIcon(btn_danmaku,
-                    isDanmakuVisible ? R.mipmap.danmakuon : R.mipmap.danmakuoff,
+                    R.drawable.icon_danmaku_toggle,
                     isDanmakuVisible);
 
             btn_danmaku.setVisibility(View.VISIBLE);
@@ -2361,13 +2370,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         if (!isLiveMode) {
             if (loop_enabled)
-                setPlayerToggleIcon(btn_loop, R.mipmap.loopon, true);
+                setPlayerToggleIcon(btn_loop, R.drawable.icon_loop_one, true);
             else
-                setPlayerToggleIcon(btn_loop, R.mipmap.loopoff, false);
+                setPlayerToggleIcon(btn_loop, R.drawable.icon_loop, false);
             btn_loop.setOnClickListener(view -> {
                 loop_enabled = !loop_enabled;
                 setPlayerToggleIcon(btn_loop,
-                        loop_enabled ? R.mipmap.loopon : R.mipmap.loopoff,
+                        loop_enabled ? R.drawable.icon_loop_one : R.drawable.icon_loop,
                         loop_enabled);
             });
             btn_loop.setVisibility(View.VISIBLE);
@@ -2455,8 +2464,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         text_speed.setVisibility(controlsShown ? View.VISIBLE : View.GONE);
         if (isLiveMode)
             text_speed.setVisibility(View.GONE);
-        text_speed.setOnClickListener(view -> layout_speed.setVisibility(View.VISIBLE));
-        layout_speed.setOnClickListener(view -> layout_speed.setVisibility(View.GONE));
+        text_speed.setOnClickListener(view -> showPlayerPanel(layout_speed));
+        layout_speed.setOnClickListener(view -> hidePlayerPanel(layout_speed));
 
         btn_debug.setOnClickListener(view -> showInteractionDebugDialog());
         updateDebugButtonVisibility();
@@ -2894,7 +2903,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             subtitle_count = loaded.length;
             subtitle_curr_index = 0;
             subtitles = loaded;
-            runOnUiThread(() -> setPlayerToggleIcon(btn_subtitle, R.mipmap.subtitle_on, true));
+            runOnUiThread(() -> setPlayerToggleIcon(btn_subtitle, R.drawable.icon_subtitle, true));
         } catch (Exception e) {
             //措辞准确：这里失败只影响字幕，不代表网络不可用（R4）
             Logu.w("字幕", "加载字幕内容失败：" + e);
@@ -2994,7 +3003,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                         if (subtitleLinks[index].id == -1) {
                             subtitles = null;
-                            setPlayerToggleIcon(btn_subtitle, R.mipmap.subtitle_off, false);
+                            setPlayerToggleIcon(btn_subtitle, R.drawable.icon_subtitle, false);
                         } else
                             CenterThreadPool.run(() -> getSubtitle(subtitleLinks[index].url));
                     });
@@ -3002,8 +3011,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                             .setLayoutManager(new CustomLinearManager(this, LinearLayoutManager.HORIZONTAL, false));
                     subtitleRecycler.setHasFixedSize(true);
                     subtitleRecycler.setAdapter(adapter);
-                    layout_card_bg.setVisibility(View.VISIBLE);
-                    card_subtitle.setVisibility(View.VISIBLE);
+                    showFloatingCard(card_subtitle);
                 });
             }
         } catch (Exception e) {
@@ -3910,7 +3918,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         autohideReset();
     }
 
-    /** 退出播放页时还原静音起播前的系统媒体音量；用户中途主动调过音量则不还原 */
+/** 退出播放页时还原静音起播前的系统媒体音量；用户中途主动调过音量则不还原 */
     private void restoreMutedMediaVolume() {
         if (savedMediaVolumeForMute < 0) return;
         int target = savedMediaVolumeForMute;
@@ -3925,7 +3933,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         MediaVolumeRestorer.clear();
     }
 
-    private final Runnable hideVolume = () -> text_volume.setVisibility(View.GONE);
+    private final Runnable hideVolume = this::hideCenterText;
 
     /** 屏幕中间闪一条提示（复用音量提示那个 TextView，3 秒后自动消失） */
     private void flashCenterText(String text) {
@@ -3935,10 +3943,36 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** 同上，可指定停留时长：长按加速这类"按住期间一直有用"的提示不需要挂 3 秒（用户反馈 2026-11-08） */
     private void flashCenterText(String text, long durationMs) {
         if (text_volume == null) return;
-        text_volume.setVisibility(View.VISIBLE);
-        text_volume.setText(text);
         text_volume.removeCallbacks(hideVolume);
+        text_volume.animate().cancel();
+        text_volume.setText(text);
+        text_volume.setVisibility(View.VISIBLE);
+        int fade = DesignTokens.duration(DesignTokens.DURATION_STATE_MS);
+        if (fade > 0) {
+            text_volume.setAlpha(0f);
+            text_volume.animate().alpha(1f).setDuration(fade).start();
+        } else {
+            text_volume.setAlpha(1f);
+        }
         text_volume.postDelayed(hideVolume, durationMs);
+    }
+
+    /** 中间提示淡出，避免长按加速/双击快进结束时文字硬切消失 */
+    private void hideCenterText() {
+        if (text_volume == null) return;
+        text_volume.animate().cancel();
+        int fade = DesignTokens.duration(DesignTokens.DURATION_EXIT_MS);
+        if (fade <= 0) {
+            text_volume.setAlpha(1f);
+            text_volume.setVisibility(View.GONE);
+            return;
+        }
+        text_volume.animate().alpha(0f).setDuration(fade).withEndAction(() -> {
+            if (text_volume != null) {
+                text_volume.setVisibility(View.GONE);
+                text_volume.setAlpha(1f);
+            }
+        }).start();
     }
 
     // ---------------------------------------------------------------- 无极调音（软件增益）
@@ -3970,10 +4004,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** 长按底部音量按钮打开无极调音；4 秒无操作自动收起并落盘 */
     private void showVolumePanel() {
         if (layout_volume == null) return;
-        if (layout_speed != null) layout_speed.setVisibility(View.GONE);
+        if (layout_speed != null) hidePlayerPanel(layout_speed);
         if (seekbar_volume != null) seekbar_volume.setProgress(Math.round(volumeGain * 100));
         if (text_newvolume != null) text_newvolume.setText(Math.round(volumeGain * 100) + "%");
-        layout_volume.setVisibility(View.VISIBLE);
+        showPlayerPanel(layout_volume);
         layout_volume.removeCallbacks(hideVolumePanel);
         layout_volume.postDelayed(hideVolumePanel, 4000);
         autohideReset();
@@ -4013,7 +4047,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private final Runnable hideVolumePanel = () -> {
-        if (layout_volume != null) layout_volume.setVisibility(View.GONE);
+        hidePlayerPanel(layout_volume);
         persistVolumeGain();
         //调音结束恢复播放：只恢复由调音面板自己暂停的那一次，不碰用户主动暂停
         if (pausedByVolumePanel) {
@@ -5655,7 +5689,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             menu_opened = !menu_opened;
             right_second.setVisibility(menu_opened ? View.VISIBLE : View.GONE);
             setPlayerToggleIcon(btn_menu,
-                    menu_opened ? R.mipmap.moreshow : R.mipmap.morehide,
+                    R.drawable.icon_more_square,
                     menu_opened);
             //“更多”不是功能开关，收起态也保持全亮（helper 的 0.5 alpha 只给真正的关闭态）
             btn_menu.setAlpha(1f);
@@ -5673,8 +5707,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             card_viewpoint_selector.setVisibility(View.GONE);
         });
         btn_danmaku_send.setOnClickListener(view -> {
-            layout_card_bg.setVisibility(View.VISIBLE);
-            card_danmaku_send.setVisibility(View.VISIBLE);
+            showFloatingCard(card_danmaku_send);
         });
         findViewById(R.id.danmaku_send).setOnClickListener(view1 -> {
             EditText editText = findViewById(R.id.danmaku_send_edit);
@@ -5772,16 +5805,102 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     /**
+     * 播放器浮层面板进入：scrim 淡入 + 内部卡片轻微放大。
+     * 只做 alpha/scale，时长走 DesignTokens（关闭界面动画时直接落终态）。
+     */
+    private void showPlayerPanel(View root) {
+        if (root == null) return;
+        View card = root instanceof ViewGroup && ((ViewGroup) root).getChildCount() > 0
+                ? ((ViewGroup) root).getChildAt(0) : root;
+        root.animate().cancel();
+        card.animate().cancel();
+        root.setVisibility(View.VISIBLE);
+        int duration = DesignTokens.duration(DesignTokens.DURATION_ENTER_MS);
+        if (duration <= 0) {
+            root.setAlpha(1f);
+            card.setAlpha(1f);
+            card.setScaleX(1f);
+            card.setScaleY(1f);
+            return;
+        }
+        root.setAlpha(0f);
+        card.setAlpha(0f);
+        card.setScaleX(0.96f);
+        card.setScaleY(0.96f);
+        root.animate().alpha(1f).setDuration(duration)
+                .setInterpolator(DesignTokens.standard()).start();
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(duration)
+                .setInterpolator(DesignTokens.decelerate()).start();
+    }
+
+    /** 与 showPlayerPanel 对称的退出：淡出后置 GONE，下一次进入重新从终态起 */
+    private void hidePlayerPanel(View root) {
+        if (root == null || root.getVisibility() != View.VISIBLE) return;
+        View card = root instanceof ViewGroup && ((ViewGroup) root).getChildCount() > 0
+                ? ((ViewGroup) root).getChildAt(0) : root;
+        root.animate().cancel();
+        card.animate().cancel();
+        int duration = DesignTokens.duration(DesignTokens.DURATION_EXIT_MS);
+        if (duration <= 0) {
+            root.setVisibility(View.GONE);
+            root.setAlpha(1f);
+            card.setAlpha(1f);
+            card.setScaleX(1f);
+            card.setScaleY(1f);
+            return;
+        }
+        root.animate().alpha(0f).setDuration(duration)
+                .setInterpolator(DesignTokens.standard())
+                .withEndAction(() -> {
+                    root.setVisibility(View.GONE);
+                    root.setAlpha(1f);
+                }).start();
+        card.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(duration)
+                .setInterpolator(DesignTokens.standard())
+                .withEndAction(() -> {
+                    card.setAlpha(1f);
+                    card.setScaleX(1f);
+                    card.setScaleY(1f);
+                }).start();
+    }
+
+    /** 播放器底部浮卡片（选集/画质/分段/字幕/弹幕发送）统一的进入动效 */
+    private void showFloatingCard(View card) {
+        if (layout_card_bg == null || card == null) return;
+        layout_card_bg.animate().cancel();
+        card.animate().cancel();
+        layout_card_bg.setVisibility(View.VISIBLE);
+        card.setVisibility(View.VISIBLE);
+        int duration = DesignTokens.duration(DesignTokens.DURATION_ENTER_MS);
+        if (duration <= 0) {
+            layout_card_bg.setAlpha(1f);
+            card.setAlpha(1f);
+            card.setScaleX(1f);
+            card.setScaleY(1f);
+            return;
+        }
+        layout_card_bg.setAlpha(0f);
+        card.setAlpha(0f);
+        card.setScaleX(0.96f);
+        card.setScaleY(0.96f);
+        layout_card_bg.animate().alpha(1f).setDuration(duration)
+                .setInterpolator(DesignTokens.standard()).start();
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(duration)
+                .setInterpolator(DesignTokens.decelerate()).start();
+    }
+
+    /**
      * 播放器开关态图标：开启=主题强调色，关闭=textwhite + alpha 0.5。
      *
-     * <p>旧资源里“开启态”是写死的 B 站蓝；不替换图标形状，用 SRC_IN 统一染成主题色。
+     * <p>旧资源里“开启态”是写死的 B 站蓝；统一换成可着色矢量后用 SRC_IN 染成主题色。
      *
      * <p>旧版控制层不染色、也不降 alpha：1.3.9 的开关态图标是原色满不透明，
      * 染色属于 1.4.0 换肤的一部分，回退时一并回退（图标资源两版相同，清掉滤镜即等价）。
      */
     private void setPlayerToggleIcon(ImageView view, int resId, boolean active) {
         if (view == null) return;
-        view.setImageResource(resId);
+        //矢量图标在 API<24 走 compat 入口；旧实现是 PNG，直接 setImageResource 没有兼容问题
+        ToolsUtil.setVectorIcon(view, resId);
         if (legacy_control_layout) {
             view.clearColorFilter();
             view.setAlpha(1f);
@@ -6945,8 +7064,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             });
             pageSelectorRecycler.setLayoutManager(new CustomLinearManager(this));
             pageSelectorRecycler.setAdapter(adapter);
-            layout_card_bg.setVisibility(View.VISIBLE);
-            card_page_selector.setVisibility(View.VISIBLE);
+            showFloatingCard(card_page_selector);
         });
     }
 
@@ -7128,8 +7246,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qualitySelectorRecycler
                     .setLayoutManager(new CustomLinearManager(this, LinearLayoutManager.HORIZONTAL, false));
             qualitySelectorRecycler.setAdapter(adapter);
-            layout_card_bg.setVisibility(View.VISIBLE);
-            card_quality_selector.setVisibility(View.VISIBLE);
+            showFloatingCard(card_quality_selector);
         });
     }
 
@@ -7250,8 +7367,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 int currentPos = video_now / 1000;
                 viewPointAdapter.updateCurrentPosition(currentPos);
             }
-            layout_card_bg.setVisibility(View.VISIBLE);
-            card_viewpoint_selector.setVisibility(View.VISIBLE);
+            showFloatingCard(card_viewpoint_selector);
         });
     }
 

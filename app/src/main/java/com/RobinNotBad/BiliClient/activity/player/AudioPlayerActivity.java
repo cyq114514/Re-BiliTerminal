@@ -1,9 +1,15 @@
 package com.RobinNotBad.BiliClient.activity.player;
 
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.media.AudioManager;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -11,13 +17,18 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
@@ -28,6 +39,7 @@ import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
 import com.RobinNotBad.BiliClient.util.VolumeKeyHelper;
@@ -61,6 +73,42 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean dragging = false;
     private String lastCover = "";
+
+    //R6 锁屏模式：纯黑覆盖层 + 时间/电量 + 常亮（手表熄屏会断网）+ 上滑解锁
+    private View lockOverlay;
+    private TextView lockClock, lockBattery, lockTitle;
+    private GestureDetector lockGestureDetector;
+    private float lockDownY;
+    private boolean lockScreenActive = false;
+    private boolean lockBatteryRegistered = false;
+    private int lockDriftStep = 0;
+    //「界面边距」会把内容容器整圈 padding 掉：锁屏要纯黑铺满，进入时暂存并清零，退出还原
+    private View lockPaddingTarget;
+    private int lockPadLeft, lockPadTop, lockPadRight, lockPadBottom;
+    private boolean lockPaddingCleared = false;
+
+    //封面播放态：轻微呼吸（scale 1.0↔1.02），暂停即停；不引入旋转/位移
+    private View coverCard;
+    private ObjectAnimator coverBreathe;
+    private boolean coverBreatheRunning = false;
+
+    /** 锁屏页电量：只在锁屏期间注册，和播放器页同一套粘性广播口径，不轮询 */
+    private final BroadcastReceiver lockBatteryReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || !Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) return;
+            int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+            if (level < 0 || scale <= 0) return;
+            int percent = Math.round(level * 100f / scale);
+            int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                    || status == BatteryManager.BATTERY_STATUS_FULL;
+            if (lockBattery != null) {
+                lockBattery.setText(percent + "%" + (charging ? "+" : ""));
+            }
+        }
+    };
 
     //歌词：B站 CC 字幕优先，取不到再走网易云兜底
     private TextView lyricLine;
@@ -148,6 +196,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         setContentView(R.layout.activity_audio_player);
 
         cover = findViewById(R.id.cover);
+        coverCard = findViewById(R.id.coverCard);
         title = findViewById(R.id.title);
         upName = findViewById(R.id.upName);
         tvPosition = findViewById(R.id.tvPosition);
@@ -178,6 +227,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             AudioPlayerService.stopService(this);
             finish();
         });
+        initLockScreen();
         findViewById(R.id.btnPrev).setOnClickListener(v -> AudioPlayerService.previous(this));
         findViewById(R.id.btnNext).setOnClickListener(v -> AudioPlayerService.next(this));
         btnPlay.setOnClickListener(v -> AudioPlayerService.toggle(this));
@@ -365,6 +415,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         tvDuration.setText(formatTime(duration));
         btnPlay.setImageResource(AudioPlayerService.isPlaying()
                 ? R.drawable.btn_player_pause : R.drawable.btn_player_play);
+        if (lockScreenActive && lockTitle != null) lockTitle.setText(item.title);
+        updateCoverPlayingState(AudioPlayerService.isPlaying());
         //定时关闭的剩余时间：refreshUi 每秒跑一次，倒计时靠这里刷新
         //（漏了这一步会导致设了定时后按钮仍显示「定时关闭」，看起来像没生效）
         updateSleepTimerText();
@@ -653,10 +705,263 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             volPercent.setText((max > 0 ? Math.round(now * 100f / max) : 0) + "%");
     }
 
+    // ---------------------------------------------------------------- 锁屏模式（R6）
+
+    private void initLockScreen() {
+        lockOverlay = findViewById(R.id.lockOverlay);
+        lockClock = findViewById(R.id.lockClock);
+        lockBattery = findViewById(R.id.lockBattery);
+        lockTitle = findViewById(R.id.lockTitle);
+        View lockBtn = findViewById(R.id.btnLockScreen);
+        if (lockBtn != null) lockBtn.setOnClickListener(v -> enterLockScreen());
+        if (lockOverlay == null) return;
+
+        lockGestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                //锁屏期间仍要能暂停/播放：手表没有音量键时也能操作
+                AudioPlayerService.toggle(AudioPlayerActivity.this);
+                return true;
+            }
+        });
+
+        lockOverlay.setOnTouchListener((v, event) -> {
+            if (lockGestureDetector != null) lockGestureDetector.onTouchEvent(event);
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    lockDownY = event.getY();
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (lockDownY - event.getY() > dpToPx(72)) {
+                        exitLockScreen();
+                    }
+                    lockDownY = 0;
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    lockDownY = 0;
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        });
+    }
+
+    private void enterLockScreen() {
+        if (lockOverlay == null || lockScreenActive) return;
+        lockScreenActive = true;
+        PressFeedback.haptic(lockOverlay);
+        clearLockPadding();
+        VideoCard item = AudioQueue.get().current();
+        if (lockTitle != null) lockTitle.setText(item == null ? "" : item.title);
+        lockOverlay.setVisibility(View.VISIBLE);
+        int duration = DesignTokens.duration(DesignTokens.DURATION_ENTER_MS);
+        if (duration > 0) {
+            lockOverlay.setAlpha(0f);
+            lockOverlay.animate().alpha(1f).setDuration(duration).start();
+        } else {
+            lockOverlay.setAlpha(1f);
+        }
+        //锁屏期间不需要封面呼吸，停掉并可省一点绘制
+        updateCoverPlayingState(false);
+        startLockKeepAlive();
+    }
+
+    private void exitLockScreen() {
+        if (!lockScreenActive) return;
+        lockScreenActive = false;
+        PressFeedback.haptic(lockOverlay);
+        restoreLockPadding();
+        stopLockKeepAlive();
+        if (lockOverlay != null) {
+            lockOverlay.animate().cancel();
+            int duration = DesignTokens.duration(DesignTokens.DURATION_EXIT_MS);
+            if (duration > 0) {
+                lockOverlay.animate().alpha(0f).setDuration(duration).withEndAction(() -> {
+                    if (lockOverlay != null) {
+                        lockOverlay.setVisibility(View.GONE);
+                        lockOverlay.setAlpha(1f);
+                    }
+                }).start();
+            } else {
+                lockOverlay.setVisibility(View.GONE);
+                lockOverlay.setAlpha(1f);
+            }
+        }
+        if (lockClock != null) {
+            lockClock.setTranslationX(0f);
+            lockClock.setTranslationY(0f);
+        }
+        updateCoverPlayingState(AudioPlayerService.isPlaying());
+    }
+
+    /** 锁屏期间保持屏幕常亮：手表熄屏会断网，在线听歌必须靠它撑着 */
+    private void startLockKeepAlive() {
+        try {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {
+        }
+        if (!lockBatteryRegistered) {
+            try {
+                Intent sticky = registerReceiver(lockBatteryReceiver,
+                        new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                lockBatteryRegistered = true;
+                if (sticky != null) lockBatteryReceiver.onReceive(this, sticky);
+            } catch (Throwable t) {
+                Logu.e("audio", "注册锁屏电量广播失败：" + t);
+            }
+        }
+        startLockDrift();
+    }
+
+    private void stopLockKeepAlive() {
+        try {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {
+        }
+        if (lockBatteryRegistered) {
+            try {
+                unregisterReceiver(lockBatteryReceiver);
+            } catch (Throwable ignored) {
+            }
+            lockBatteryRegistered = false;
+        }
+        handler.removeCallbacks(lockDriftRunnable);
+    }
+
+    /** 锁屏纯黑要铺满整屏：暂存「界面边距」的内容 padding 并清零，退出时原样还原 */
+    private void clearLockPadding() {
+        if (lockPaddingCleared) return;
+        try {
+            lockPaddingTarget = findViewById(android.R.id.content);
+            if (lockPaddingTarget == null) return;
+            lockPadLeft = lockPaddingTarget.getPaddingLeft();
+            lockPadTop = lockPaddingTarget.getPaddingTop();
+            lockPadRight = lockPaddingTarget.getPaddingRight();
+            lockPadBottom = lockPaddingTarget.getPaddingBottom();
+            lockPaddingTarget.setPadding(0, 0, 0, 0);
+            lockPaddingCleared = true;
+        } catch (Throwable t) {
+            Logu.e("audio", "锁屏清零界面边距失败：" + t);
+        }
+    }
+
+    private void restoreLockPadding() {
+        if (!lockPaddingCleared || lockPaddingTarget == null) return;
+        lockPaddingTarget.setPadding(lockPadLeft, lockPadTop, lockPadRight, lockPadBottom);
+        lockPaddingCleared = false;
+        lockPaddingTarget = null;
+    }
+
+    /** AMOLED 防烧屏：时钟每 60 秒在 3dp 范围内轻微漂移，不改变布局 */
+    private final Runnable lockDriftRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!lockScreenActive) return;
+            lockDriftStep = (lockDriftStep + 1) % 4;
+            if (lockClock != null) {
+                int step = dpToPx(3);
+                switch (lockDriftStep) {
+                    case 0:
+                        lockClock.setTranslationX(0f);
+                        lockClock.setTranslationY(0f);
+                        break;
+                    case 1:
+                        lockClock.setTranslationX(step);
+                        lockClock.setTranslationY(0f);
+                        break;
+                    case 2:
+                        lockClock.setTranslationX(0f);
+                        lockClock.setTranslationY(step);
+                        break;
+                    default:
+                        lockClock.setTranslationX(-step);
+                        lockClock.setTranslationY(0f);
+                        break;
+                }
+            }
+            handler.postDelayed(this, 60000);
+        }
+    };
+
+    private void startLockDrift() {
+        handler.removeCallbacks(lockDriftRunnable);
+        handler.postDelayed(lockDriftRunnable, 60000);
+    }
+
+    /** 封面播放态：轻微呼吸（1.0↔1.02），关闭界面动画时完全静止 */
+    private void updateCoverPlayingState(boolean playing) {
+        if (coverCard == null) return;
+        boolean shouldBreathe = playing && !lockScreenActive
+                && !isFinishing() && !isDestroyed()
+                && DesignTokens.duration(1800) > 0;
+        if (!shouldBreathe) {
+            if (coverBreathe != null && coverBreatheRunning) coverBreathe.cancel();
+            coverBreatheRunning = false;
+            coverCard.setScaleX(1f);
+            coverCard.setScaleY(1f);
+            return;
+        }
+        if (coverBreatheRunning) return;
+        if (coverBreathe == null) {
+            PropertyValuesHolder sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.02f);
+            PropertyValuesHolder sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.02f);
+            coverBreathe = ObjectAnimator.ofPropertyValuesHolder(coverCard, sx, sy);
+            coverBreathe.setDuration(DesignTokens.duration(1800));
+            coverBreathe.setRepeatCount(ValueAnimator.INFINITE);
+            coverBreathe.setRepeatMode(ValueAnimator.REVERSE);
+            coverBreathe.setInterpolator(new AccelerateDecelerateInterpolator());
+        }
+        coverBreathe.start();
+        coverBreatheRunning = true;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (lockScreenActive) {
+            exitLockScreen();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        //锁屏状态跨后台保留：回到前台重新挂常亮/电量/漂移
+        if (lockScreenActive) startLockKeepAlive();
+        updateCoverPlayingState(AudioPlayerService.isRunning() && AudioPlayerService.isPlaying());
+    }
+
+    @Override
+    protected void onStop() {
+        if (lockScreenActive) stopLockKeepAlive();
+        if (coverBreathe != null && coverBreatheRunning) {
+            coverBreathe.cancel();
+            coverBreatheRunning = false;
+            if (coverCard != null) {
+                coverCard.setScaleX(1f);
+                coverCard.setScaleY(1f);
+            }
+        }
+        super.onStop();
+    }
+
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(refreshRunnable);
+        handler.removeCallbacks(lockDriftRunnable);
         if (volumeKeyHelper != null) volumeKeyHelper.cancel();
+        if (lockScreenActive) {
+            stopLockKeepAlive();
+            restoreLockPadding();
+        }
+        if (coverBreathe != null) coverBreathe.cancel();
         AudioPlayerService.removeListener(this);
         super.onDestroy();
     }

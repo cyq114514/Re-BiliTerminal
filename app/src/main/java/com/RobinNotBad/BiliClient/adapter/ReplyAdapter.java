@@ -23,6 +23,7 @@ import android.widget.TextView;
 import android.graphics.drawable.Drawable;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
@@ -75,7 +76,12 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             likeIconOn = ContextCompat.getDrawable(context, R.drawable.icon_reply_like1);
             likeIconOff = ContextCompat.getDrawable(context, R.drawable.icon_reply_like0);
         }
-        return on ? likeIconOn : likeIconOff;
+        if (!on) return likeIconOff;
+        //激活态图标矢量 fill 是白色，主题强调色在运行时套（缓存的是原始 drawable，
+        //每次返回一个独立 tinted 副本，换主题后不会残留旧色）
+        Drawable tinted = DrawableCompat.wrap(likeIconOn.getConstantState().newDrawable().mutate());
+        DrawableCompat.setTint(tinted, ThemeManager.getPrimary());
+        return tinted;
     }
 
     public boolean isDetail = false;

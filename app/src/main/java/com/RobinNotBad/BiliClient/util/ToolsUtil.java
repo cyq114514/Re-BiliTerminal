@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Resources;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.util.DisplayMetrics;
@@ -17,6 +18,7 @@ import androidx.vectordrawable.graphics.drawable.VectorDrawableCompat;
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 
 import java.lang.reflect.Field;
 import java.math.BigInteger;
@@ -140,10 +142,38 @@ public class ToolsUtil {
      * 会把镂空处一起填实，渲染成一块实心圆盘（2026-11-21 反馈：sdk21 投币/收藏后的图标）。
      * API 24+ 直接 setImageResource，与原实现完全一致。
      */
+    /**
+     * 互动按钮的激活态图标原本把 {@code @color/bili_pink} 写死在矢量里，
+     * 自定义主题下点赞/投币/收藏会残留旧粉。这里按统一入口运行时着色；
+     * 切回未激活图标时清掉 filter，避免 ImageView 复用时把旧色带到其它状态。
+     */
+    private static boolean isActiveActionIcon(@DrawableRes int resId) {
+        return resId == R.drawable.icon_like_1
+                || resId == R.drawable.icon_coin_1
+                || resId == R.drawable.icon_fav_1
+                || resId == R.drawable.icon_reply_like1;
+    }
+
+    private static boolean isInactiveActionIcon(@DrawableRes int resId) {
+        return resId == R.drawable.icon_like_0
+                || resId == R.drawable.icon_coin_0
+                || resId == R.drawable.icon_fav_0
+                || resId == R.drawable.icon_reply_like0;
+    }
+
+    private static void applyActionIconTint(ImageView view, @DrawableRes int resId) {
+        if (isActiveActionIcon(resId)) {
+            view.setColorFilter(ThemeManager.getPrimary(), PorterDuff.Mode.SRC_IN);
+        } else if (isInactiveActionIcon(resId)) {
+            view.clearColorFilter();
+        }
+    }
+
     public static void setVectorIcon(ImageView view, @DrawableRes int resId) {
         if (view == null) return;
         if (Build.VERSION.SDK_INT >= 24) {
             view.setImageResource(resId);
+            applyActionIconTint(view, resId);
             return;
         }
         //API 19~23 的兜底：VectorDrawableCompat 内部走 Resources.getXml()，如果这个 ID
@@ -155,12 +185,14 @@ public class ToolsUtil {
                     view.getResources(), resId, view.getContext().getTheme());
             if (compat != null) {
                 view.setImageDrawable(compat);
+                applyActionIconTint(view, resId);
                 return;
             }
         } catch (Throwable t) {
             Logu.e("vector", "compat 加载失败，回退 PNG：" + t);
         }
         view.setImageResource(resId);
+        applyActionIconTint(view, resId);
     }
 
     /**
@@ -171,15 +203,20 @@ public class ToolsUtil {
      * {@code cell_menu_grid} 与 {@code cell_episode_card} 里都没有该属性，而 styles.xml 的
      * CardStyle 里保留了（style 不参与这层剥离）。所以布局里写了也等于没写。
      *
-     * <p><b>为什么 API&lt;23 直接放弃</b>：Android 5.x 上加载「selector item 是 &lt;set&gt;」的
+     * <p><b>为什么 API&lt;23 不走 stateListAnimator</b>：Android 5.x 上加载「selector item 是 &lt;set&gt;」的
      * stateListAnimator 会命中 AnimatorSet.clone 共享 Node.mTmpClone 的平台竞态 NPE
      * （1.3.9 的 Android 5.1 SettingMainActivity 闪退，见 notes/platform.md §1）。
-     * 样式侧已在 values-v21 把 CardStyle/ButtonStyle 的 animator 关掉，代码侧同样从 23 起才启用。
+     * 样式侧已在 values-v21 把 CardStyle/ButtonStyle 的 animator 关掉，代码侧从 23 起才启用；
+     * 19~22 退回 {@link PressFeedback} 的触摸缩放（不用平台 AnimatorSet）。
      *
      * @param view 已经可点的卡片根视图
      */
     public static void applyPressScale(View view) {
-        if (view == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        if (view == null) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            PressFeedback.install(view);
+            return;
+        }
         try {
             view.setStateListAnimator(AnimatorInflater.loadStateListAnimator(
                     view.getContext(), R.animator.press_scale));

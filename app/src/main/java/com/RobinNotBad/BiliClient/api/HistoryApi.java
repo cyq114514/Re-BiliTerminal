@@ -22,6 +22,13 @@ import okhttp3.Response;
 
 public class HistoryApi {
 
+    /** 历史接口的 duration 在不同版本上可能是数值秒或 "MM:SS" 文本；解析失败回 0 */
+    private static int durationSeconds(Object raw) {
+        if (raw instanceof Number) return ((Number) raw).intValue();
+        if (raw instanceof String) return SearchApi.parseDurationSeconds((String) raw);
+        return 0;
+    }
+
     public static class HistoryData {
         @SerializedName("list")
         public List<HistoryItem> list;
@@ -38,6 +45,9 @@ public class HistoryApi {
         public String author_name;
         @SerializedName("progress")
         public int progress;
+        /** 视频总时长；接口字段可能是秒数或 "MM:SS" 文本，统一转秒，缺失时 0 */
+        @SerializedName("duration")
+        public Object duration;
         @SerializedName("business")
         public String business;
         @SerializedName("long_title")
@@ -271,6 +281,7 @@ public class HistoryApi {
 
                 VideoCard card = new VideoCard(title, item.author_name, viewStr, item.cover, aid, bvid);
                 card.progress = item.progress;
+                card.duration = durationSeconds(item.duration);
                 if (BUSINESS_PGC.equals(business)) {
                     card.type = "media_bangumi";
                     card.epid = item.history != null ? item.history.epid : 0;

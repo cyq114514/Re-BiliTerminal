@@ -9,6 +9,8 @@
     <color name="low_pink">#99FB8799</color>
     <color name="light_green">#bfb</color>
     <color name="link">#66ccff</color>
+    <!-- 观看进度：功能性状态色（非主题强调色），与缓存页观看进度覆盖层同源 #74A864 -->
+    <color name="progress_green">#74A864</color>
 
     <!-- 新版美学（移植自 Re-WearBili 设计语言，可在设置中关闭） -->
     <color name="bili_pink">#FE679A</color>

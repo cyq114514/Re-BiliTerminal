@@ -332,4 +332,13 @@
 
     </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
 
+    <TextView
+        android:id="@+id/emptyTip"
+        style="@style/Widget.BiliClient.EmptyTip"
+        android:layout_alignParentBottom="true"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginBottom="28dp"
+        android:text="@string/message_empty_sessions"
+        android:visibility="gone" />
+
 </RelativeLayout>

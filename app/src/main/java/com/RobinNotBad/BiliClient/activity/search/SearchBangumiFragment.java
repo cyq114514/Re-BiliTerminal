@@ -77,6 +77,7 @@ public class SearchBangumiFragment extends SearchFragment {
 
         bangumiCardList = new ArrayList<>();
         bangumiCardAdapter = new VideoCardAdapter(requireContext(), bangumiCardList);
+        bangumiCardAdapter.setHighlightKeyword(keyword);
         listAdapter = new BangumiListAdapter(bangumiCardAdapter);
         setAdapter(listAdapter);
 
@@ -403,6 +404,7 @@ public class SearchBangumiFragment extends SearchFragment {
                 //包一层才有末尾的开关行；view 重建后内层 adapter 也是新的，包装必须同步重建
                 this.listAdapter = new BangumiListAdapter(this.bangumiCardAdapter);
             }
+            this.bangumiCardAdapter.setHighlightKeyword(keyword);
             int size_old = this.bangumiCardList.size();
             this.bangumiCardList.clear();
             if (size_old != 0) this.bangumiCardAdapter.notifyItemRangeRemoved(0, size_old);

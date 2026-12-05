@@ -9,7 +9,6 @@ import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.view.View;
-import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -91,22 +90,9 @@ public class LocalListActivity extends InstanceActivity {
         TextView pageName = findViewById(R.id.pageName);
         pageName.setText(audioOnlyMode ? "听歌模式" : "缓存");
 
-        //音频入口统一收进列表头的「听歌模式」二级页；主缓存页不再放顶部「听歌」chip，
-        //避免和二级入口重复，也给标题让出宽度。二级页里才显示「播放全部」。
-        View localAudioBtn = findViewById(R.id.local_audio_btn);
-        localAudioBtn.setVisibility(View.GONE);
         //本地视频播放入口（2026-11-15 反馈）：SAF 挑一个视频文件直接播；听歌模式页不需要
         View localVideoBtn = findViewById(R.id.local_video_btn);
         localVideoBtn.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
-        //听歌 chip 收起后不能继续让「视频」chip 锚在它左边：GONE 锚点会把 chip 甩到屏幕左缘
-        if (localVideoBtn.getLayoutParams() instanceof RelativeLayout.LayoutParams) {
-            RelativeLayout.LayoutParams vlp = (RelativeLayout.LayoutParams) localVideoBtn.getLayoutParams();
-            vlp.removeRule(RelativeLayout.START_OF);
-            vlp.removeRule(RelativeLayout.LEFT_OF);
-            vlp.addRule(RelativeLayout.START_OF, R.id.timeText);
-            vlp.addRule(RelativeLayout.LEFT_OF, R.id.timeText);
-            localVideoBtn.setLayoutParams(vlp);
-        }
         localVideoBtn.setOnClickListener(v -> {
             //先走统一安全入口；无处理者时继续降级，而不是让 ActivityNotFoundException 杀掉进程
             if (PickImageUtil.launchSafe(pickVideoLauncher, "video/*")) return;
@@ -153,8 +139,9 @@ public class LocalListActivity extends InstanceActivity {
                 //二级页列表头「播放全部」：从第一首开始
                 adapter.setOnAudioEntryClickListener(() -> startAudioQueue(0));
             } else {
-                //主缓存页列表头「听歌模式」：进入只列音频的二级页，不再直接起播
+                //主缓存页列表头：「听歌模式」进二级页，「听视频」直接连播缓存视频
                 adapter.setOnAudioEntryClickListener(this::openAudioOnlyPage);
+                adapter.setOnVideoEntryClickListener(this::startVideoAudioQueue);
             }
 
             adapter.setOnLongClickListener(position -> {
@@ -322,6 +309,61 @@ public class LocalListActivity extends InstanceActivity {
             }
         }
         return items;
+    }
+
+    /**
+     * 缓存主列表 → 听视频队列：video.mp4 / audio.m4a 都直读本地文件。
+     *
+     * <p>缓存视频的 video.mp4 是下载时已经把音轨合进去的单文件，MediaPlayer 在没有 Surface
+     * 的音频服务里会只出声；多P 按列表顺序展开成多条，和「听歌模式」的队列口径一致。
+     */
+    private ArrayList<VideoCard> buildVideoAudioItems() {
+        return buildVideoAudioItems(videoList);
+    }
+
+    /**
+     * 缓存主列表 → 听视频队列：video.mp4 / audio.m4a 都直读本地文件。
+     *
+     * <p>缓存视频的 video.mp4 是下载时已经把音轨合进去的单文件，MediaPlayer 在没有 Surface
+     * 的音频服务里会只出声；多P 按列表顺序展开成多条，和「听歌模式」的队列口径一致。
+     */
+    static ArrayList<VideoCard> buildVideoAudioItems(java.util.List<LocalVideo> source) {
+        ArrayList<VideoCard> items = new ArrayList<>();
+        if (source == null) return items;
+        for (LocalVideo localVideo : source) {
+            if (localVideo == null || localVideo.videoFileList == null) continue;
+            for (int i = 0; i < localVideo.videoFileList.size(); i++) {
+                String path = localVideo.videoFileList.get(i);
+                if (path == null || !new File(path).isFile()) continue;
+                VideoCard card = new VideoCard();
+                boolean single = localVideo.videoFileList.size() == 1;
+                String page = localVideo.pageList != null && i < localVideo.pageList.size()
+                        ? localVideo.pageList.get(i) : "";
+                card.title = single || page == null || page.isEmpty()
+                        ? localVideo.title : localVideo.title + " · " + page;
+                card.upName = "本地缓存";
+                card.cover = localVideo.cover;
+                card.localPath = path;
+                items.add(card);
+            }
+        }
+        return items;
+    }
+
+    /** 从第一条缓存视频开始听（只出声，不在视频页显示画面） */
+    private void startVideoAudioQueue() {
+        ArrayList<VideoCard> items = buildVideoAudioItems();
+        if (items.isEmpty()) {
+            MsgUtil.showMsg("还没有可听的缓存视频");
+            return;
+        }
+        //mediaId=-1：本地队列没有下一页，播完最后一首正常回卷到第一首
+        AudioPlayerService.startQueue(this, items, -1, "", "缓存视频", 0, 0);
+        if (AudioQueue.get().current() == null) {
+            MsgUtil.showMsg("这些缓存无法加入播放队列");
+            return;
+        }
+        startActivity(new Intent(this, AudioPlayerActivity.class));
     }
 
     /** 从展开后的第 startIndex 条起播，并打开全屏听歌页 */

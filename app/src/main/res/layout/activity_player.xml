@@ -271,7 +271,7 @@
                         android:background="?android:attr/selectableItemBackground"
                         android:padding="7dp"
                         android:scaleType="fitCenter"
-                        android:src="@mipmap/soundcut" />
+                        android:src="@drawable/icon_sound_cut" />
 
                     <ImageButton
                         android:id="@+id/button_video"
@@ -293,7 +293,7 @@
                         android:background="?android:attr/selectableItemBackground"
                         android:padding="7dp"
                         android:scaleType="fitCenter"
-                        android:src="@mipmap/soundadd" />
+                        android:src="@drawable/icon_sound_add" />
 
                     <ImageButton
                         android:id="@+id/button_page_selector"
@@ -361,7 +361,7 @@
                         android:background="?android:attr/selectableItemBackground"
                         android:padding="6dp"
                         android:scaleType="fitCenter"
-                        android:src="@mipmap/subtitle_off" />
+                        android:src="@drawable/icon_subtitle" />
 
                     <ImageButton
                         android:id="@+id/loop_btn"
@@ -373,7 +373,7 @@
                         android:background="?android:attr/selectableItemBackground"
                         android:padding="6dp"
                         android:scaleType="fitCenter"
-                        android:src="@mipmap/loopoff" />
+                        android:src="@drawable/icon_loop" />
 
                     <ImageButton
                         android:id="@+id/audio_only_btn"
@@ -456,7 +456,7 @@
                     android:background="@drawable/player_circle_bg"
                     android:padding="7dp"
                     android:scaleType="fitCenter"
-                    android:src="@mipmap/danmakuoff" />
+                    android:src="@drawable/icon_danmaku_toggle" />
 
                 <ImageButton
                     android:id="@+id/rotate_btn"
@@ -467,7 +467,7 @@
                     android:background="@drawable/player_circle_bg"
                     android:padding="7dp"
                     android:scaleType="fitCenter"
-                    android:src="@mipmap/rotate" />
+                    android:src="@drawable/icon_rotate" />
 
                 <ImageButton
                     android:id="@+id/menu_btn"
@@ -477,7 +477,7 @@
                     android:background="@drawable/player_circle_bg"
                     android:padding="7dp"
                     android:scaleType="fitCenter"
-                    android:src="@mipmap/morehide" />
+                    android:src="@drawable/icon_more_square" />
             </LinearLayout>
 
         </LinearLayout>

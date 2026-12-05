@@ -37,6 +37,7 @@ public class SearchVideoFragment extends SearchFragment {
 
         videoCardList = new ArrayList<>();
         videoCardAdapter = new VideoCardAdapter(requireContext(), videoCardList);
+        videoCardAdapter.setHighlightKeyword(keyword);
         setAdapter(videoCardAdapter);
 
         setOnRefreshListener(this::refreshInternal);
@@ -116,6 +117,7 @@ public class SearchVideoFragment extends SearchFragment {
             page = 1;
             if (this.videoCardAdapter == null)
                 this.videoCardAdapter = new VideoCardAdapter(this.requireContext(), this.videoCardList);
+            this.videoCardAdapter.setHighlightKeyword(keyword);
             int size_old = this.videoCardList.size();
             this.videoCardList.clear();
             if (size_old != 0) this.videoCardAdapter.notifyItemRangeRemoved(0, size_old);

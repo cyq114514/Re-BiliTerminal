@@ -12,7 +12,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.util.ClickGuard;
-
+import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import java.util.ArrayList;
 import java.util.List;
@@ -80,6 +80,7 @@ public class MenuGridAdapter extends RecyclerView.Adapter<MenuGridAdapter.MenuHo
     public MenuHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.cell_menu_grid, parent, false);
         ToolsUtil.applyPressScale(view);
+        PressFeedback.install(view);
         return new MenuHolder(view);
     }
 
@@ -104,7 +105,10 @@ public class MenuGridAdapter extends RecyclerView.Adapter<MenuGridAdapter.MenuHo
         }
         //菜单双击会触发两次 killAndJump，第二次时目标页已在关闭中（X-01）
         holder.itemView.setOnClickListener(view -> ClickGuard.protect(view, () -> listener.onMenuClick(entry.key)));
-        holder.itemView.setOnLongClickListener(view -> listener.onMenuLongClick(entry.key));
+        holder.itemView.setOnLongClickListener(view -> {
+            PressFeedback.haptic(view);
+            return listener.onMenuLongClick(entry.key);
+        });
     }
 
     @Override

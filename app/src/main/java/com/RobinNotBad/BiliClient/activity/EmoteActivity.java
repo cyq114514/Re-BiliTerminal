@@ -46,7 +46,7 @@ public class EmoteActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_emote);
 
-        ImageView loading = findViewById(R.id.loading);
+        View loading = findViewById(R.id.loading);
         TabLayout tabLayout = findViewById(R.id.tl_tab);
         ViewPager viewPager = findViewById(R.id.viewPager);
         //新版美学下纯黑条会压掉氛围层：改透明跟随页面底色（批次6/一致性）

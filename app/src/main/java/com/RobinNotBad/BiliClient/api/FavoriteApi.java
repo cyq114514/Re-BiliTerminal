@@ -68,7 +68,7 @@ public class FavoriteApi {
         @SerializedName("mid")
         public long mid;
         @SerializedName("attr")
-        public int attr;         // 22 = 私密
+        public int attr;         // 位标志：bit0=私密，bit1=非默认；公开夹常见 0/22/258
         @SerializedName("title")
         public String title;
         @SerializedName("cover")
@@ -234,6 +234,33 @@ public class FavoriteApi {
      * 只返回空表，收藏页因此只剩一张「图文收藏夹」卡片。
      */
     public static ArrayList<FavoriteFolder> getFavoriteFolders(long mid) throws IOException, JSONException {
+        return getFavoriteFolders(mid, false);
+    }
+
+    /**
+     * 收藏夹 attr 的公开位：bit0 为 1 表示私密，0 表示公开。
+     *
+     * <p>不能写成 {@code attr == 0}：公开夹的 attr 还带“非默认/封面类型”等位，
+     * 实测常见 0、22、258，都是公开夹；只按 0 过滤会把除默认夹外的公开夹全部隐藏。
+     */
+    static boolean isPublicFolder(int attr) {
+        return (attr & 1) == 0;
+    }
+
+    /** 收藏夹 attr 的默认位：bit1 为 0 表示默认收藏夹。 */
+    static boolean isDefaultFolder(int attr) {
+        return (attr & 2) == 0;
+    }
+
+    /**
+     * 收藏夹列表。
+     *
+     * @param publicOnly 查看他人主页时传 true：只保留 {@code (attr & 1) == 0} 的公开收藏夹。
+     *                   <p><b>必须由客户端过滤</b>：实测该接口对匿名请求也会返回私密收藏夹
+     *                   （内容接口同样能读到），不能直接展示，否则会把别人的私密收藏暴露出来。
+     *                   自己的收藏页传 false，保留私密夹。
+     */
+    public static ArrayList<FavoriteFolder> getFavoriteFolders(long mid, boolean publicOnly) throws IOException, JSONException {
         ArrayList<FavoriteFolder> folderList = new ArrayList<>();
         int page = 1;
         while (page <= MAX_FOLDER_PAGES) {
@@ -246,6 +273,8 @@ public class FavoriteApi {
 
             for (V3Folder folder : resp.data.list) {
                 if (folder == null) continue;
+                //查看他人时只留公开夹。不能依赖服务端过滤：匿名请求同样会带回私密夹。
+                if (publicOnly && !isPublicFolder(folder.attr)) continue;
                 FavoriteFolder fav = new FavoriteFolder();
                 fav.mediaId = folder.id;
                 fav.id = folder.fid;
@@ -254,8 +283,8 @@ public class FavoriteApi {
                 fav.videoCount = folder.media_count;
                 //v3 不再返回收藏夹容量上限：显示层只显示数量（/上限 的旧样式已废弃）
                 fav.maxCount = 0;
-                //第一条就是默认收藏夹（v3 没有 is_default 字段）：默认收藏夹不允许改名/删除
-                fav.isDefault = folderList.isEmpty();
+                //默认夹由 attr 的 bit1 标记，不再靠“列表第一条”猜；默认收藏夹不允许改名/删除
+                fav.isDefault = isDefaultFolder(folder.attr);
                 folderList.add(fav);
             }
             if (!resp.data.has_more) break;
@@ -317,6 +346,7 @@ public class FavoriteApi {
             VideoCard card = new VideoCard(item.title, upName, viewText, item.cover,
                     item.id, item.bvid == null ? "" : item.bvid);
             if (item.ugc != null) card.cid = item.ugc.first_cid;
+            card.duration = item.duration;
             card.invalid = item.attr != 0;
             videoList.add(card);
         }

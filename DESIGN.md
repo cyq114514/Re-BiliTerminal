@@ -223,3 +223,22 @@
   次要操作（预览/恢复默认）用 `ButtonStyle.Text`（不要带底/描边），主操作只有一个玻璃实底按钮。
 - **输入行**：数字输入右对齐 + 单位 `%` 同行居中；EditText 在自带底的行容器里必须 `background="@null"`，
   不得出现「胶囊/卡片底 + 系统下划线」双底。
+
+## 2026-12-06 视觉补充（图标/卡面信息/锁屏/老设备反馈）
+
+- **播放器与音频页不再用位图开关图标**：统一 24dp 网格 filled vector（`icon_sound_*` / `icon_danmaku_toggle` /
+  `icon_loop*` / `icon_subtitle` / `icon_rotate` / `icon_more_square` / `icon_media_*`）。
+  开/关只靠 `setPlayerToggleIcon()` 的主题色/白 0.5 区分；新图标不得再放 `mipmap-nodpi` 128px PNG。
+- **互动激活态图标（点赞/投币/收藏/评论点赞）不再写死 `bili_pink`**：vector fill 为白，
+  统一由 `ToolsUtil.setVectorIcon()` 在运行时按 `ThemeManager.getPrimary()` 着色；切回未激活态清除 filter。
+- **视频卡封面信息层**：`cell_video_list` 右下角 10sp 时长（阴影字，0 秒隐藏），封面底边 2dp 观看进度线
+  （仅 `progress>0 && duration>0`，功能绿 `progress_green`，不占卡片高度）。
+- **音频页锁屏模式（R6）**：纯黑覆盖层 + 38sp `TextClock` + 电量 + 单行歌名 + 上滑 72dp 解锁；
+  双击覆盖层暂停/播放；`FLAG_KEEP_SCREEN_ON` 只在锁屏期间持有，onStop/解锁立即释放；
+  时钟每 60 秒在 3dp 内漂移防烧屏。不得把它做成系统锁屏或常驻通知。
+- **老设备按压反馈**：API<26 没有可用的 `stateListAnimator`，卡片/列表项由 `PressFeedback`
+  以 0.97 scale 触摸反馈补齐；关闭界面动画时直接落终态。关键操作（长按菜单/锁屏/双击 seek）加轻触感。
+- **长列表滚动指示**：`RotaryRecyclerView` 在可滚动时右侧画 2dp、40% textwhite 短条，1.4 秒淡出；
+  位置取 `getWidth()-getPaddingRight()`，圆屏安全区由父布局 padding 负责。
+- **加载态统一**：`view_loading` / `cell_loading` 用 2233 插画 + 13sp「加载中…」；
+  消息会话与音频队列为空时用 `Widget.BiliClient.EmptyTip`。不引入 shimmer/骨架屏库。

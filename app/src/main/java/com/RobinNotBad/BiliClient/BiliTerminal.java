@@ -34,6 +34,7 @@ import com.RobinNotBad.BiliClient.util.LaunchPing;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 
@@ -95,6 +96,19 @@ public class BiliTerminal extends Application {
         super.onCreate();
         if (context == null) {
             SharedPreferencesUtil.sharedPreferences = getSharedPreferences("default", MODE_PRIVATE);
+
+            //回退到原版圆屏：旧版开关只改开关、不预填边距；升级后若圆屏还开着且边距是 0，
+            //补回原版的 5%/3%，避免升级后内容突然顶到屏幕边缘。只补一次，之后用户手动改 0 不再覆盖。
+            if (SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false)
+                    && !SharedPreferencesUtil.getBoolean("round_legacy_padding_applied", false)) {
+                if (SharedPreferencesUtil.getInt("paddingH_percent", 0) == 0
+                        && SharedPreferencesUtil.getInt("paddingV_percent", 0) == 0) {
+                    SharedPreferencesUtil.putInt("paddingH_percent", 5);
+                    SharedPreferencesUtil.putInt("paddingV_percent", 3);
+                }
+                SharedPreferencesUtil.putBoolean("round_legacy_padding_applied", true);
+            }
+
             context = getFitDisplayContext(this);
 
             //崩溃页 CatchActivity 跑在独立进程 :crash（见 AndroidManifest）。那个进程只需渲染崩溃页：

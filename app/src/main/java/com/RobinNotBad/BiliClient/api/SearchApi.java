@@ -71,6 +71,9 @@ public class SearchApi {
         public String author;
         @SerializedName("play")
         public long play;
+        /** 时长字符串（"12:34" / "1:02:03"）：搜索接口给的是格式化文本，转秒后进卡片角标 */
+        @SerializedName("duration")
+        public String duration;
         @SerializedName("media_id")
         public long media_id;
         @SerializedName("season_id")
@@ -189,6 +192,26 @@ public class SearchApi {
         return resp.data.result != null ? resp.data.result : new com.google.gson.JsonArray();
     }
 
+    /** 搜索接口的时长是 "MM:SS"/"HH:MM:SS" 文本；解析失败返回 0（卡片不显示角标） */
+    static int parseDurationSeconds(String duration) {
+        if (duration == null || duration.trim().isEmpty()) return 0;
+        String[] parts = duration.trim().split(":");
+        if (parts.length > 3) return 0;
+        try {
+            if (parts.length == 3) {
+                return Integer.parseInt(parts[0]) * 3600
+                        + Integer.parseInt(parts[1]) * 60
+                        + Integer.parseInt(parts[2]);
+            }
+            if (parts.length == 2) {
+                return Integer.parseInt(parts[0]) * 60 + Integer.parseInt(parts[1]);
+            }
+            return Integer.parseInt(parts[0]);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     /**
      * 分类搜索（search_type=video）的结果转视频卡片——排序档位下视频 tab 走的这条链路。
      * 行结构与 all/v2 的 video 组同名同义（title/author/pic/aid/bvid/play），复用 SearchVideoItem 解析；
@@ -203,7 +226,10 @@ public class SearchApi {
             if (card == null || !"video".equals(card.type)) continue;
             String title = StringUtil.htmlToString(card.title.replace("<em class=\"keyword\">", "").replace("</em>", ""));
             String cover = card.pic != null && !card.pic.isEmpty() ? "http:" + card.pic : "";
-            videoCardList.add(new VideoCard(title, card.author, StringUtil.toWan(card.play) + "观看", cover, card.aid, card.bvid, "video"));
+            VideoCard videoCard = new VideoCard(title, card.author,
+                    StringUtil.toWan(card.play) + "观看", cover, card.aid, card.bvid, "video");
+            videoCard.duration = parseDurationSeconds(card.duration);
+            videoCardList.add(videoCard);
         }
     }
 
@@ -219,7 +245,10 @@ public class SearchApi {
                     if (card == null || !"video".equals(card.type)) continue;
                     String title = StringUtil.htmlToString(card.title.replace("<em class=\"keyword\">", "").replace("</em>", ""));
                     String cover = card.pic != null && !card.pic.isEmpty() ? "http:" + card.pic : "";
-                    videoCardList.add(new VideoCard(title, card.author, StringUtil.toWan(card.play) + "观看", cover, card.aid, card.bvid, "video"));
+                    VideoCard videoCard = new VideoCard(title, card.author,
+                            StringUtil.toWan(card.play) + "观看", cover, card.aid, card.bvid, "video");
+                    videoCard.duration = parseDurationSeconds(card.duration);
+                    videoCardList.add(videoCard);
                 }
             } else if ("media_bangumi".equals(group.result_type) && first) {
                 for (SearchVideoItem card : group.data) {

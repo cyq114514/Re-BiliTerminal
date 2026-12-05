@@ -13,6 +13,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.model.ShortVideoItem;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
@@ -277,8 +278,8 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
             textLike.setText(item.likeCount > 0 ? ShortVideoItem.formatCount(item.likeCount) : "点赞");
             textFav.setText(item.favoriteCount > 0 ? ShortVideoItem.formatCount(item.favoriteCount) : "收藏");
             textComment.setText(item.replyCount > 0 ? ShortVideoItem.formatCount(item.replyCount) : "评论");
-            iconLike.setImageResource(liked ? R.drawable.icon_like_1 : R.drawable.icon_like_0);
-            iconFav.setImageResource(faved ? R.drawable.icon_fav_1 : R.drawable.icon_fav_0);
+            ToolsUtil.setVectorIcon(iconLike, liked ? R.drawable.icon_like_1 : R.drawable.icon_like_0);
+            ToolsUtil.setVectorIcon(iconFav, faved ? R.drawable.icon_fav_1 : R.drawable.icon_fav_0);
             seekBar.setMax(0);
             seekBar.setProgress(0);
             textTime.setText("00:00 / 00:00");

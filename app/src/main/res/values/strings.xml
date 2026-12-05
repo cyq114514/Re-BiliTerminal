@@ -440,4 +440,15 @@
 
     <!-- 动态详情：图文模式入口 -->
     <string name="dynamic_view_full">以图文模式查看（全文 / 多图）</string>
+
+    <!-- 2026-12-06 视觉补充：统一加载态 / 空态 / 锁屏 / 双击 seek 反馈 -->
+    <string name="loading_hint">加载中…</string>
+    <string name="message_empty_sessions">还没有私信</string>
+    <string name="audio_queue_empty">队列还是空的</string>
+    <string name="audio_lock_entry">锁屏模式</string>
+    <string name="audio_lock_hint">双击暂停/播放 · 上滑解锁</string>
+    <string name="audio_lock_battery_empty">电量 --</string>
+    <string name="player_seek_forward">快进</string>
+    <string name="player_seek_backward">快退</string>
+    <string name="player_double_tap_seek">%1$s %2$d 秒 · %3$s</string>
 </resources>

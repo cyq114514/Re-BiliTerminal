@@ -8,17 +8,21 @@ import android.view.ViewGroup;
 
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.RobinNotBad.BiliClient.util.PressFeedback;
+
 public class BaseHolder extends RecyclerView.ViewHolder {
     private final SparseArray<View> viewArray;
 
     public BaseHolder(ViewGroup viewGroup, int i) {
         super(LayoutInflater.from(viewGroup.getContext()).inflate(i, viewGroup, false));
         this.viewArray = new SparseArray<>();
+        PressFeedback.install(itemView);
     }
 
     public BaseHolder(View view) {
         super(view);
         this.viewArray = new SparseArray<>();
+        PressFeedback.install(itemView);
     }
 
     @SuppressWarnings("unchecked")

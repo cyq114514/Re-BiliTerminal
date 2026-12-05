@@ -37,13 +37,11 @@
 
     </RelativeLayout>
 
-    <ImageView
+    <include
         android:id="@+id/loading"
+        layout="@layout/view_loading"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:visibility="visible"
-        android:src="@mipmap/loading_2233"
-        android:layout_below="@+id/top"
-        android:contentDescription="加载中" />
+        android:layout_below="@+id/top" />
 
 </RelativeLayout>

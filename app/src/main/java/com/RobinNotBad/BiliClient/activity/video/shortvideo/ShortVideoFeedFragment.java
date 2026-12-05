@@ -42,6 +42,7 @@ import com.RobinNotBad.BiliClient.model.ShortVideoItem;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
@@ -175,7 +176,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                     }
                     item.favState = faved ? 1 : 0;
                     holder.faved = faved;
-                    holder.iconFav.setImageResource(faved ? R.drawable.icon_fav_1 : R.drawable.icon_fav_0);
+                    ToolsUtil.setVectorIcon(holder.iconFav, faved ? R.drawable.icon_fav_1 : R.drawable.icon_fav_0);
                     holder.textFav.setText(item.favoriteCount > 0
                             ? ShortVideoItem.formatCount(item.favoriteCount) : "收藏");
                     showActionHint(faved ? "已收藏" : "已取消收藏");
@@ -1303,7 +1304,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 final long finalCount = item.likeCount;
                 handler.post(() -> {
                     holder.liked = target;
-                    holder.iconLike.setImageResource(target ? R.drawable.icon_like_1 : R.drawable.icon_like_0);
+                    ToolsUtil.setVectorIcon(holder.iconLike, target ? R.drawable.icon_like_1 : R.drawable.icon_like_0);
                     holder.textLike.setText(finalCount > 0 ? ShortVideoItem.formatCount(finalCount) : "点赞");
                     showActionHint(target ? "已点赞" : "已取消点赞");
                 });

@@ -43,6 +43,8 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     /** v3 内容接口（x/v3/fav/resource/list）只认 media_id，fid 仅作兜底换算 */
     private long mediaId;
     private String folderName = "";
+    /** 他人公开收藏夹：只读，不出现管理/批量取消/长按删除 */
+    private boolean readOnly;
     private ArrayList<VideoCard> videoList;
     private VideoCardAdapter videoCardAdapter;
 
@@ -70,12 +72,14 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         if (mediaId <= 0) mediaId = FavoriteApi.mediaIdOf(mid, fid);
         folderName = intent.getStringExtra("name");
         if (folderName == null) folderName = "";
+        readOnly = intent.getBooleanExtra("readOnly", false);
 
         setPageName(folderName);
 
         videoList = new ArrayList<>();
         videoCardAdapter = new VideoCardAdapter(this, videoList);
-        bindLongClickDelete();
+        //只读模式不挂长按删除；双击删除的提示也一并消失
+        if (!readOnly) bindLongClickDelete();
         setOnLoadMoreListener(this::continueLoading);
 
         setupSortBar();
@@ -260,8 +264,8 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         sortByPubtime.setOnClickListener(view -> switchOrder(FavoriteApi.ORDER_PUBTIME));
         updateSortColors();
 
-        manageEntries.setVisibility(View.VISIBLE);
-        manageEntries.setOnClickListener(view -> toggleManage());
+        manageEntries.setVisibility(readOnly ? View.GONE : View.VISIBLE);
+        if (!readOnly) manageEntries.setOnClickListener(view -> toggleManage());
     }
 
     /**
@@ -306,6 +310,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
 
     /** 进入/退出多选管理。退出时若有选中项，先确认再批量取消收藏 */
     private void toggleManage() {
+        if (readOnly) return;
         if (!managing) {
             managing = true;
             videoCardAdapter.setSelectionMode(true);
