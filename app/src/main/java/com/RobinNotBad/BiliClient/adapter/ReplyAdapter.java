@@ -599,6 +599,10 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
         CenterThreadPool.run(() -> {
             try {
                 VideoInfo info = VideoInfoApi.getVideoInfo(oid);
+                //已知限制（审查 P2）：B站评论按 aid 拉取，评论对象不携带「属于哪个分P」，
+                //评论区也不持有用户当前观看的分P，因此这里固定跳 P1。要按评论真实分P跳转
+                //需服务端提供归属字段（当前 API 无），强行透传本地分P也只是猜测、并会侵入
+                //播放页→评论页的调用链；故保留 P1 口径并在 PR 中向维护者说明，不做伪精确实现。
                 PlayerData data = info.toPlayerData(0);
                 //用强制进度字段而非 progress：playurl 响应会用 last_play_time 覆盖 progress，
                 //forceProgressMs 会在 PlayerApi 的每个覆盖点被保留下来
