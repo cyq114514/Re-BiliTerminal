@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -18,6 +19,7 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.privacy.CalcSettingsActivity;
+import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PrivacyLockUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -78,6 +80,15 @@ public class CalculatorActivity extends Activity {
             startActivity(new Intent(this, CalcSettingsActivity.class));
             return true;
         });
+    }
+
+    //联动按键（P2）：伪装计算器直接 extends Activity，不走 BaseActivity 的 dispatchKeyEvent，
+    //此前绑定的实体键在这里无效，与「软件处于前台时」的文案不符。补上同一入口；
+    //只有用户明确绑定的键才会被消费，未绑定的键照常交给系统（数字键盘不受影响）。
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && KeyActionBinder.handle(this, event.getKeyCode(), event)) return true;
+        return super.dispatchKeyEvent(event);
     }
 
     /**

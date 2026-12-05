@@ -63,6 +63,7 @@ import com.RobinNotBad.BiliClient.adapter.ViewPointAdapter;
 import com.RobinNotBad.BiliClient.api.ConfInfoApi;
 import com.RobinNotBad.BiliClient.helper.MediaSessionHelper;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.PlayerSeekPolicies;
 import com.RobinNotBad.BiliClient.util.VideoMetaManager;
@@ -5811,6 +5812,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             layout_volume.removeCallbacks(hideVolumePanel);
             hideVolumePanel.run();
         });
+    }
+
+    //联动按键（P2）：播放器直接 extends Activity，不走 BaseActivity 的 dispatchKeyEvent，
+    //此前绑定的实体键在播放页无效，与「软件处于前台时」的文案不符。这里补上同一入口；
+    //只有用户明确绑定的键才会被消费，未绑定的键照常进入下面的音量/快进逻辑。
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && KeyActionBinder.handle(this, event.getKeyCode(), event)) return true;
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
