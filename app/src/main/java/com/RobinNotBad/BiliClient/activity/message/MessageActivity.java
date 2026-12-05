@@ -339,7 +339,7 @@ public class MessageActivity extends InstanceActivity {
             icon.setLayoutParams(new LinearLayout.LayoutParams(ToolsUtil.dp2px(22), ToolsUtil.dp2px(22)));
         TextView text = cell.findViewById(textId);
         if (text != null) {
-            //41 小图标模式：精简为纯图标，不再显示名称
+            //41 小图标模式：精简为纯图标，名称文字整体隐藏（不是移到图标下方）
             text.setVisibility(View.GONE);
         }
         View go = cell.findViewById(goId);

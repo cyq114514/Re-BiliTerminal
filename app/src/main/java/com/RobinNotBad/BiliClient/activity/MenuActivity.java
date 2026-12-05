@@ -430,7 +430,7 @@ public class MenuActivity extends BaseActivity {
             boolean canReturnToExisting = Objects.equals(name, from)
                     && top != null && !top.isDestroyed() && target.isInstance(top);
 
-            //刷新逻辑（1.4.5，偏好设置「进入页面自动刷新」，默认关）：
+            //刷新逻辑（1.4.5，偏好设置「进入页面自动刷新」，默认开）：
             //关掉时，回到浏览类页面要复用还在栈里的旧实例，不 finish 重建——这样列表数据、
             //滚动位置原样保留，之前看到的结果不会被重新请求刷掉。动态、消息页属于白名单：
             //它们本就需要实时更新，始终走下面的重建/刷新路径。
