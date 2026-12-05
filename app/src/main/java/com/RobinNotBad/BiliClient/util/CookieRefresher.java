@@ -212,6 +212,8 @@ public class CookieRefresher {
         SharedPreferencesUtil.putString(SharedPreferencesUtil.refresh_token, "");
         //凭证已不可信：置 false，让依赖该开关的敏感操作给出明确提示而不是发出必然失败的请求
         SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.cookie_refresh, false);
+        //内置 WebView 的 Cookie 是独立存储：凭证失效时一并清掉，避免网页里残留旧会话
+        WebViewCookieSync.clear();
         NetWorkUtil.refreshHeaders();
     }
 }

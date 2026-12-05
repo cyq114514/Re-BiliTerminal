@@ -446,9 +446,17 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     private void ensurePlayer() {
         if (player != null) return;
-        IjkMediaPlayer.loadLibrariesOnce(null);
-        player = new IjkMediaPlayer();
-        applyPlayerOptions(player);
+        try {
+            IjkMediaPlayer.loadLibrariesOnce(null);
+            player = new IjkMediaPlayer();
+            applyPlayerOptions(player);
+        } catch (Throwable t) {
+            //64 位进程 + 安装包里只有 32 位预编译 so 时 dlopen 会抛 UnsatisfiedLinkError
+            //（线上 MEIZU 21 Pro / Android 16）。短视频页没有外部播放器退路：
+            //提示后保持 player 为空，起播入口会直接返回，不让异常把进程打死
+            Logu.e(TAG, "内置播放器初始化失败：" + t);
+            showPlayHint("此设备无法使用内置播放器");
+        }
     }
 
     /**
@@ -892,6 +900,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     private void startPlayback(ShortVideoItem item, int position) {
         ensurePlayer();
+        if (player == null) return;   //ensurePlayer 已提示过（so 加载失败），没有可用的播放器
         if (!surfaceReady) {
             //surface 还没建好（进页面第一帧）：等 surfaceCreated 再挂。重试要封顶，
             //否则页面被系统悄悄销毁时这里会一直 post 自己
@@ -1146,6 +1155,12 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     public void onControlsTouched() {
         handler.removeCallbacks(hideControlsRunnable);
         handler.postDelayed(hideControlsRunnable, AUTO_HIDE_MS);
+    }
+
+    /** 底栏播放/暂停键：与双击画面走同一入口 */
+    @Override
+    public void onTogglePlay() {
+        togglePlay();
     }
 
     private void togglePlay() {

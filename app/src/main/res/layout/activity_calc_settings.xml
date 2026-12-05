@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 计算器的「设置」页：伪装的一部分，配色与计算器本体一致（#FF1B1B1D 深底白字，
-     次级文字用计算器预览行的 #FF8E8E93），不用 Material 组件（桌面别名链路可能
-     非 AppCompat 主题，见 activity_calculator.xml 注释）。
+     次级文字用计算器预览行的 #FF8E8E93）。除开关外不用 Material 组件（桌面别名链路
+     可能非 AppCompat 主题，见 activity_calculator.xml 注释）；开关统一用 SwitchMaterial，
+     与全站设置页同一套 thumb/track 样式（CalcSettingsActivity 已显式 setTheme Theme_BiliClient）。
      对外是「按键震动」与「用户协议」，并写明忘记密码的兜底路径；界面大小调大后
      内容可滚动（ScrollView 包裹，同 AdaptiveDialog 的「弹窗被裁」教训）。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -48,10 +49,11 @@
                     android:textColor="#FFFFFFFF"
                     android:textSize="15sp" />
 
-                <Switch
+                <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/calc_haptic_switch"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
+                    android:layout_height="wrap_content"
+                    android:background="@android:color/transparent" />
             </LinearLayout>
 
             <View

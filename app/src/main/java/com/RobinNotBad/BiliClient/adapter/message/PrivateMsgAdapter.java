@@ -31,6 +31,7 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.bumptech.glide.Glide;
@@ -129,6 +130,11 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                 holder.textContentCard.setCardBackgroundColor(Color.parseColor("#78242424"));
                 holder.textContentCard.setStrokeWidth(1);
             }
+            //holder 复用会切换「自己 / 对方」底色，而 UiAlpha 的幂等缓存不含底色：
+            //不在每次 bind 后重算，首屏新绑定的气泡可能完全没套透明度，复用 holder
+            //又会沿用上一轮的颜色，表现为进入页面时气泡颜色/透明度不一致、滑动后才恢复
+            UiAlpha.refreshCard(holder.textContentCard);
+            if (holder.videoCard != null) UiAlpha.refreshCard(holder.videoCard);
 
             //服务端下发的撤回事件（msg_type=5）：被撤回的原消息行已就地显示「xx撤回了一条
             //消息」，事件行信息重复，整行折叠成 0 高，避免一条撤回出现两行提示

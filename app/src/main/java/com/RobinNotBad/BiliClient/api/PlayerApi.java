@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.api;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.SystemClock;
 
 import androidx.core.content.FileProvider;
@@ -791,9 +792,22 @@ public class PlayerApi {
                 intent.putExtra("name", playerData.title).putExtra("danmaku", playerData.danmakuUrl).putExtra("live_mode", playerData.isLive());
                 if (playerData.isLocal()) {
                     //本地文件必须走 FileProvider 的 content:// 并授予只读：裸文件路径在 scoped storage 下
-                    //对方进程读不了，老系统上也不该依赖对方持有存储权限
-                    intent.setData(getVideoUri(context, playerData.videoUrl));
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    //对方进程读不了，老系统上也不该依赖对方持有存储权限。
+                    //自定义下载目录/外置 SD 可能不在 FileProvider 的映射表里（file_paths.xml 已补 /storage/*）；
+                    //仍未覆盖时不能让一次点击直接闪退：记录后交给外部播放器自己报错，API<24 再用 file:// 兜底
+                    Uri localUri = null;
+                    try {
+                        localUri = getVideoUri(context, playerData.videoUrl);
+                    } catch (IllegalArgumentException e) {
+                        Logu.e("player", "FileProvider 无法映射本地文件：" + playerData.videoUrl + " " + e);
+                        if (Build.VERSION.SDK_INT < 24) {
+                            localUri = Uri.fromFile(new File(playerData.videoUrl));
+                        }
+                    }
+                    if (localUri != null) {
+                        intent.setData(localUri);
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    }
                 } else {
                     intent.setData(Uri.parse(playerData.videoUrl));
                     Map<String, String> headers = new HashMap<>(); headers.put("Cookie", cookieForThirdPartyPlayer()); headers.put("Referer", "https://www.bilibili.com/");

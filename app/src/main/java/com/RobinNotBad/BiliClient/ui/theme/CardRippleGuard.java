@@ -5,6 +5,11 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,6 +34,14 @@ import com.google.android.material.card.MaterialCardView;
  * <p><b>为什么可以摘</b>：新版美学下卡片涟漪色本来就是 {@code @android:color/transparent}，
  * 按下没有可见反馈；旧版只有一层很淡的高亮。手表上按钮点击另有缩放/状态反馈，
  * 摘掉涟漪的观感损失远小于整页 OOM。
+ *
+ * <p><b>不能整块摘 foreground</b>：Material 1.9 的卡片描边不是画在 background 上，而是
+ * {@code foregroundContentDrawable}——foreground 是
+ * {@code LayerDrawable[RippleDrawable, foregroundContentDrawable, 选中图标]}，
+ * {@code setStrokeColor/Width} 只改其中的描边层。此前 guard 直接
+ * {@code card.setForeground(null)}，把描边层一起摘了：手表/低内存设备上所有卡片描边消失，
+ * 收藏夹选中行的强调色高亮也画不出来（2026-12-05 Android 9 手表反馈，一加 13 不触发 guard 故正常）。
+ * 现在只把 LayerDrawable 里的 {@link RippleDrawable} 换成透明层，描边层留在 foreground 上。
  *
  * <p><b>生效范围</b>：仅 {@code ActivityManager.isLowRamDevice()} 或 UI 形态为手表时，
  * 普通手机完全不碰（零遍历、零行为变化）。
@@ -111,21 +124,37 @@ public final class CardRippleGuard {
 
     private static void applyTo(View view) {
         if (!(view instanceof MaterialCardView)) return;
-        if (view.getTag(R.id.card_ripple_guard_applied) != null) return;
-        view.setTag(R.id.card_ripple_guard_applied, Boolean.TRUE);
         MaterialCardView card = (MaterialCardView) view;
+        if (view.getTag(R.id.card_ripple_guard_applied) != null) return;
+        //涟漪层是 Material 在 setClickable(true) 时才建的（foreground 换成带 RippleDrawable 的
+        //LayerDrawable）。不可点时先不打 tag，等它可点后的 onStart/子项 attach 再处理；
+        //若此刻就打 tag，之后才 setOnClickListener 的卡片会带着涟漪层永远漏掉。
+        if (!card.isClickable()) return;
+        view.setTag(R.id.card_ripple_guard_applied, Boolean.TRUE);
         try {
-            //1) 涟漪色设成真透明（0x00000000）：RippleDrawable.tryRippleEnter 会直接返回，
-            //   连 mask shader 都不会建
+            //1) 涟漪色设成真透明：兼容 API<23（那时没有 foreground 层，涟漪是 compat drawable）
             card.setRippleColor(ColorStateList.valueOf(Color.TRANSPARENT));
-            //2) API 23+ 的 foreground 就是那张涟漪层，直接摘掉；旧版卡片走 background 涟漪，
-            //   颜色已透明，不会进入 ripple
+            //2) API 23+ 只摘 LayerDrawable 里的 RippleDrawable 层；描边层必须留下
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                card.setForeground(null);
+                stripRippleLayer(card);
             }
         } catch (Throwable ignored) {
-            //个别 ROM 的 setForeground(null) 可能抛 NPE（Material 内部缓存未清），
-            //此时保留原涟漪也比崩溃好
+            //个别 ROM 上 Material 内部缓存未清时换层可能抛异常，此时保留原涟漪也比崩溃好
+        }
+    }
+
+    /** 把卡片 foreground 里的涟漪层换成透明层，保留描边/选中图标层。 */
+    private static void stripRippleLayer(MaterialCardView card) {
+        Drawable foreground = card.getForeground();
+        if (foreground instanceof InsetDrawable) {
+            foreground = ((InsetDrawable) foreground).getDrawable();
+        }
+        if (!(foreground instanceof LayerDrawable)) return;
+        LayerDrawable layers = (LayerDrawable) foreground;
+        for (int i = 0; i < layers.getNumberOfLayers(); i++) {
+            if (layers.getDrawable(i) instanceof RippleDrawable) {
+                layers.setDrawable(i, new ColorDrawable(Color.TRANSPARENT));
+            }
         }
     }
 }

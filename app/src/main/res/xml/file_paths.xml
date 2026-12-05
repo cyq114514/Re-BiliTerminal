@@ -22,6 +22,15 @@
     <external-path
         name="external_all"
         path="." />
+    <!--可移动存储：external-path 只能映射到 Environment.getExternalStorageDirectory()（主存储），
+        外置 SD 卡是另一条卷，路径形如 /storage/sdcard1（线上 Android 5.1 / XXJ），
+        不在上面的 external-path 里，getUriForFile 会抛
+        "Failed to find configured root that contains ..."。
+        root-path 的基准是文件系统根，storage/ 恰好覆盖 /storage/<任意卷>，
+        比 root-path path="/" 窄，保留 provider exported=false + 单 URI 授权的既有边界-->
+    <root-path
+        name="storage"
+        path="storage/" />
     <files-path
         name="files"
         path="terminal" />

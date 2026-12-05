@@ -90,6 +90,8 @@
 | [变更记录-控制台安卓版本分布-20261205.md](变更记录-控制台安卓版本分布-20261205.md) | 改崩溃控制台统计面板前：样本口径、sdk_int 分组与未验证项 |
 | [变更记录-控制台活跃与版本统计-20261205.md](变更记录-控制台活跃与版本统计-20261205.md) | 改日活 / 版本渗透率面板前：launch 打点口径与样本截断的影响 |
 | [变更记录-控制台其他展开与快捷版本选择-20261205.md](变更记录-控制台其他展开与快捷版本选择-20261205.md) | 改分布面板行渲染 / 工具栏快捷筛选前：展开态与控件同步链路 |
+| [变更记录-Toy内置WebView-20261205.md](变更记录-Toy内置WebView-20261205.md) | 改 Toy 卡片解析 / 内置网页页 / WebView Cookie 同步前：入口规则、设置与安全边界 |
+| [变更记录-播放器贴边与底栏修复-20261205.md](变更记录-播放器贴边与底栏修复-20261205.md) | 本批播放器横屏挖孔贴边、短视频底栏、设置页开关与播放器侧列按钮的根因、验证与回滚 |
 | [audit/ui-full-audit-20261128/UI_FULL_AUDIT.md](audit/ui-full-audit-20261128/UI_FULL_AUDIT.md) | 全项目 UI 巡检底册：页面/布局/Fragment 清单、四形态实测覆盖与问题分级（2026-11-28） |
 | [audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md](audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md) | 圆屏 / 方屏 / 词典笔 / 手机四形态适配报告、屏幕参数与未验证项 |
 | [audit/ui-full-audit-20261128/UI_TEST_RESULTS.md](audit/ui-full-audit-20261128/UI_TEST_RESULTS.md) | 本轮实测记录：AVD 配置、ABI 临时口径、构建/单测/冒烟结果、截图与 Logcat |

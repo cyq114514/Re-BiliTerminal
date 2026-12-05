@@ -84,6 +84,28 @@ public final class UiAlpha {
         applyTree(root, percent);
     }
 
+    /**
+     * 适配器在 bind 期重设卡片底色后调用：丢弃上一轮缓存，按当前底色重新套用全局外观。
+     *
+     * <p>{@link #applyTo} 把第一次见到的卡片底色缓存在 tag 里，幂等 key 只包含设置组合、
+     * 不包含底色。同一个 holder 从「自己 / 对方」或「选中 / 未选中」切换底色时，key 不变，
+     * 缓存仍是旧底色：轻则继续用旧颜色，重则跳过整次 apply，留下未折算透明度的原始底色。
+     * 私信首屏部分气泡颜色/透明度不一致、滑动复用 holder 后才恢复，就是这个原因。
+     *
+     * <p>只对单个卡片视图做一次重算，调用方负责在有底色变化的 bind 末尾调用；
+     * 默认外观下 {@link #apply} 会走快路径，几乎没有开销。
+     */
+    public static void refreshCard(View card) {
+        if (card == null) return;
+        card.setTag(R.id.ui_alpha_applied, null);
+        card.setTag(R.id.ui_alpha_base_color, null);
+        card.setTag(R.id.ui_alpha_base_stroke, null);
+        card.setTag(R.id.ui_alpha_base_radius, null);
+        card.setTag(R.id.ui_alpha_base_tint, null);
+        card.setTag(R.id.ui_alpha_base_alpha, null);
+        apply(card);
+    }
+
     /** 给树里所有 RecyclerView 装“子项 attach 即应用”的监听（幂等）。 */
     public static void installOnLists(View root) {
         int percent = percent();

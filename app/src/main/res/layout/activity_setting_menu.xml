@@ -63,6 +63,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
+                    android:paddingStart="16dp"
                     android:text="显示“番剧”" />
 
             </com.google.android.material.card.MaterialCardView>
@@ -76,6 +77,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
+                    android:paddingStart="16dp"
                     android:text="显示“短视频”" />
 
             </com.google.android.material.card.MaterialCardView>
@@ -89,6 +91,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
+                    android:paddingStart="16dp"
                     android:text="显示“热门”" />
 
             </com.google.android.material.card.MaterialCardView>
@@ -103,6 +106,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
+                    android:paddingStart="16dp"
                     android:text="显示“热搜”" />
 
             </com.google.android.material.card.MaterialCardView>
@@ -117,6 +121,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
+                    android:paddingStart="16dp"
                     android:text="显示“直播”" />
 
             </com.google.android.material.card.MaterialCardView>
@@ -131,6 +136,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
+                    android:paddingStart="16dp"
                     android:text="显示“入站必刷”" />
 
             </com.google.android.material.card.MaterialCardView>
@@ -144,6 +150,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
+                    android:paddingStart="16dp"
                     android:text="显示“全站排行榜”" />
 
             </com.google.android.material.card.MaterialCardView>
@@ -157,6 +164,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
+                    android:paddingStart="16dp"
                     android:text="显示“时间线”" />
 
             </com.google.android.material.card.MaterialCardView>

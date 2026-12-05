@@ -151,8 +151,18 @@ public class PlaybackService extends Service {
     @SuppressLint("UnspecifiedImmutableFlag")
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        //onStartCommand 必须立刻进前台（5 秒规则），先发一帧再处理动作
-        startForeground(NOTIFICATION_ID, refresh());
+        //onStartCommand 必须立刻进前台（5 秒规则），先发一帧再处理动作。
+        //系统关机/重启时 PendingIntent.getService 会抛 DeadSystemException，主线程不能把它抛出去；
+        //退一步用不碰 PendingIntent 的占位通知，至少满足 5 秒规则
+        try {
+            startForeground(NOTIFICATION_ID, refresh());
+        } catch (Throwable t) {
+            Logu.w("playback", "刷新前台通知失败，改用占位通知：" + t);
+            try {
+                startForeground(NOTIFICATION_ID, buildPlaceholder());
+            } catch (Throwable ignored) {
+            }
+        }
 
         if (intent != null && ACTION_TOGGLE.equals(intent.getAction())) {
             PlayerActivity activity = getPlayerActivity();
@@ -180,13 +190,26 @@ public class PlaybackService extends Service {
         updateTimer.schedule(new TimerTask() {
             @Override
             public void run() {
-                PlayerActivity activity = getPlayerActivity();
-                if (activity == null || activity.isFinishing() || activity.serviceGone()) {
-                    stopSelf();
+                try {
+                    PlayerActivity activity = getPlayerActivity();
+                    if (activity == null || activity.isFinishing() || activity.serviceGone()) {
+                        this.cancel();
+                        stopSelf();
+                        return;
+                    }
+                    notifyIfChanged();
+                } catch (Throwable t) {
+                    //系统关机/重启时 system_server 已经死了，refresh() 里的
+                    //PendingIntent.getService 会抛 RuntimeException: android.os.DeadSystemException
+                    //（线上 GLL-AL00 / Android 10）。Timer 线程的未捕获异常会直接杀进程；
+                    //此刻服务已经没有继续存在的意义，停掉更新即可
+                    Logu.w("playback", "刷新后台播放通知失败，停止更新：" + t);
                     this.cancel();
-                    return;
+                    try {
+                        stopSelf();
+                    } catch (Throwable ignored) {
+                    }
                 }
-                notifyIfChanged();
             }
         }, 1000, 1000);
     }

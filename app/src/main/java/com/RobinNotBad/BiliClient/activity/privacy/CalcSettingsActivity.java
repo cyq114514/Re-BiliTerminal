@@ -4,11 +4,11 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.widget.Switch;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.google.android.material.switchmaterial.SwitchMaterial;
 
 /**
  * 计算器的「设置」页：伪装的一部分，同时是忘记密码时的兜底入口。
@@ -34,7 +34,7 @@ public class CalcSettingsActivity extends Activity {
         setTheme(R.style.Theme_BiliClient);
         setContentView(R.layout.activity_calc_settings);
 
-        Switch haptic = findViewById(R.id.calc_haptic_switch);
+        SwitchMaterial haptic = findViewById(R.id.calc_haptic_switch);
         haptic.setChecked(SharedPreferencesUtil.getBoolean(KEY_CALC_HAPTIC, true));
         haptic.setOnCheckedChangeListener((buttonView, isChecked) ->
                 SharedPreferencesUtil.putBoolean(KEY_CALC_HAPTIC, isChecked));

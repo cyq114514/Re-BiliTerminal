@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.activity.video.shortvideo;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
@@ -51,6 +52,9 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
 
         /** 点了操作栏/底栏：重置自动隐藏计时 */
         void onControlsTouched();
+
+        /** 底栏播放/暂停键：与双击画面走同一套播放状态切换 */
+        void onTogglePlay();
     }
 
     private final List<ShortVideoItem> items;
@@ -129,6 +133,7 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
 
         public final View pageRoot, actionColumn, bottomInfo;
         public final ImageView coverImage, playIcon;
+        public final ImageButton btnPlayPause;
         public final ProgressBar buffering;
         public final ImageView iconLike, iconFav;
         public final TextView textLike, textFav, textComment, textAuthor, textTitle, textMeta, textTime;
@@ -144,6 +149,7 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
             pageRoot = itemView.findViewById(R.id.pageRoot);
             coverImage = itemView.findViewById(R.id.coverImage);
             playIcon = itemView.findViewById(R.id.playIcon);
+            btnPlayPause = itemView.findViewById(R.id.btnPlayPause);
             buffering = itemView.findViewById(R.id.buffering);
             actionColumn = itemView.findViewById(R.id.actionColumn);
             bottomInfo = itemView.findViewById(R.id.bottomInfo);
@@ -198,6 +204,14 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
                 volUp.setOnLongClickListener(v -> {
                     showVolumePanel();
                     return true;
+                });
+            }
+
+            //底栏播放/暂停：与双击画面共用 Fragment 的 togglePlay，图标由 setPlaying 统一回写
+            if (btnPlayPause != null) {
+                btnPlayPause.setOnClickListener(v -> {
+                    callback.onControlsTouched();
+                    callback.onTogglePlay();
                 });
             }
 
@@ -268,7 +282,8 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
             seekBar.setMax(0);
             seekBar.setProgress(0);
             textTime.setText("00:00 / 00:00");
-            playIcon.setVisibility(View.GONE);
+            //复用 holder 时同时重置居中 play 图标与底栏播放/暂停键（默认按"正在播放"套）
+            setPlaying(true);
             buffering.setVisibility(View.GONE);
             showCover(true);
             //复用的 holder 会带着上一条的显隐状态，绑定时要按当前状态重新套一遍
@@ -303,6 +318,11 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
 
         public void setPlaying(boolean playing) {
             playIcon.setVisibility(playing ? View.GONE : View.VISIBLE);
+            if (btnPlayPause != null) {
+                btnPlayPause.setImageResource(playing
+                        ? R.drawable.icon_pause_16 : R.drawable.icon_play_16);
+                btnPlayPause.setContentDescription(playing ? "暂停" : "继续播放");
+            }
         }
 
         public void setBuffering(boolean bufferingVisible) {

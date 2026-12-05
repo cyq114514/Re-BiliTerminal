@@ -34,6 +34,9 @@ public class OpusParagraph {
     public static final int TYPE_LINK_CARD = 6;
     public static final int TYPE_HEADING = 8;
 
+    /** 链接卡片：B站 Toy（网页互动内容）卡片，数据在 {@code card.eva3_toy.info}，跳转地址是 {@code jump_uri} */
+    public static final String LINK_CARD_TYPE_EVA3_TOY = "LINK_CARD_TYPE_EVA3_TOY";
+
     //这几个是自定义的
     public static final int TYPE_TEXT_OPUS = 99;
     public static final int TYPE_VIDEO = 100;
@@ -278,6 +281,8 @@ public class OpusParagraph {
         public String title = "";
         public String desc = "";
         public String jumpUrl = "";
+        /** card.type，例如 {@code LINK_CARD_TYPE_EVA3_TOY}；渲染层据此决定点击走内置 WebView */
+        public String linkCardType = "";
 
         /** 跳转地址非空才可点；失效卡片（ITEM_NULL）没有地址，点了什么也不会发生 */
         public boolean clickable() {
@@ -296,7 +301,22 @@ public class OpusParagraph {
         if (card == null) return null;
 
         LinkCard out = new LinkCard();
-        switch (card.optString("type", "")) {
+        out.linkCardType = card.optString("type", "");
+        switch (out.linkCardType) {
+            case LINK_CARD_TYPE_EVA3_TOY: {
+                //B站 Toy（网页互动内容）：封面/标题/UP/游玩数是 info 下的独立字段，跳转地址叫 jump_uri
+                JSONObject toy = card.optJSONObject("eva3_toy");
+                JSONObject info = toy != null ? toy.optJSONObject("info") : null;
+                if (info == null) break;
+                out.title = info.optString("title", "");
+                out.cover = info.optString("poster", "");
+                out.jumpUrl = info.optString("jump_uri", "");
+                JSONObject up = info.optJSONObject("up");
+                out.desc = joinDesc(
+                        up != null ? up.optString("name", "") : "",
+                        info.optString("stat_text", ""));
+                break;
+            }
             case "LINK_CARD_TYPE_OPUS": {
                 JSONObject opus = card.optJSONObject("opus");
                 if (opus == null) break;
