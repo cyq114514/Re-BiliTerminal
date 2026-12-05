@@ -45,6 +45,18 @@ public class OpusParagraph {
 
     public static int FONT_SIZE_BILI_DEFAULT = 17;
 
+    /**
+     * 服务端 {@code font_size} → 相对字号。
+     *
+     * <p>0、负数一律按 1.0 不缩放：实测有动态整段正文下发 {@code font_size: 0}，
+     * 按 0 挂 {@link android.text.style.RelativeSizeSpan} 会让每个字形宽高都算成 0，
+     * 几万字挤成一行、正文高度只剩几像素（用户看到的就是一片空白）。
+     */
+    static float fontSizeScale(int fontSize) {
+        if (fontSize <= 0) return 1.0f;
+        return fontSize * 1.0f / FONT_SIZE_BILI_DEFAULT;
+    }
+
     public int align;
     public int type;
     public Object content;
@@ -211,9 +223,10 @@ public class OpusParagraph {
                     }
 
                     //字体大小，使用的是相对大小，17号的字体在手表上还是太逆天了
-                    int fontSize = word.optInt("font_size", 17);
-                    if (fontSize != FONT_SIZE_BILI_DEFAULT) {
-                        float fontScale = fontSize * 1.0f / FONT_SIZE_BILI_DEFAULT;
+                    //font_size 缺失、0、负数一律按 1.0：服务端会把超长正文整段下发 font_size:0，
+                    //挂上 RelativeSizeSpan(0) 后每个字形宽高都是 0，整段正文高度只剩几像素（表现为空白）
+                    float fontScale = fontSizeScale(word.optInt("font_size", FONT_SIZE_BILI_DEFAULT));
+                    if (fontScale != 1.0f) {
                         stringBuilder.setSpan(new RelativeSizeSpan(fontScale), startPosition, endPosition, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     }
 
