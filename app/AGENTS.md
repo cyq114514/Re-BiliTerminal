@@ -11,9 +11,9 @@
 
 ## 2. 播放页（最高风险）
 
-- `activity/player/PlayerActivity.java` 6,544 行，一个页面承载在线/番剧/直播/本地/第三方/短视频多个入口。改之前先读 `docs/modules/player.md`。
-- **native release 必须走 `PLAYER_OPS` 专用线程**（`PlayerActivity.java:1448` 附近），不能改主线程或随手 `reset()`。
-- 弹幕 prepare/draw 相关调用**必须在主线程**（`:3205` 附近有历史事故注释：后台调用会打断同 lambda 里的 `setDisplay`）。
+- `activity/player/PlayerActivity.java` 7,870 行，一个页面承载在线/番剧/直播/本地/第三方/短视频多个入口。改之前先读 `docs/modules/player.md`。
+- **native release 必须走 `PLAYER_OPS` 专用线程**（`PlayerActivity.java:1820` 附近），不能改主线程或随手 `reset()`。
+- 弹幕 prepare/draw 相关调用**必须在主线程**（`:897` 附近有历史事故注释：后台调用会打断同 lambda 里的 `setDisplay`）。
 - `ijkSurface` 按单实例假设使用；短视频另有一套播放实现（`ShortVideoFeedFragment`），改核心时要同步检查。
 
 ## 3. 网络与隐私

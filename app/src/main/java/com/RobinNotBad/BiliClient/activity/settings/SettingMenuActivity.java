@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.activity.settings;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.CompoundButton;
 
 import com.RobinNotBad.BiliClient.R;
@@ -40,6 +41,15 @@ public class SettingMenuActivity extends BaseActivity {
                 Intent intent = new Intent(SettingMenuActivity.this, SortSettingActivity.class);
                 startActivity(intent);
             });
+
+            //表冠滚动（1.4.5）：滚动容器的焦点要落在这里，否则手表转表冠时事件
+            //会被顶栏/开关抢走，整页滚不动
+            View scroll = findViewById(R.id.setting_scroll);
+            if (scroll != null) {
+                scroll.setFocusable(true);
+                scroll.setFocusableInTouchMode(true);
+                scroll.requestFocus();
+            }
         });
     }
 

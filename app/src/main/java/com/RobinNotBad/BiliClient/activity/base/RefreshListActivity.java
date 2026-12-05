@@ -27,6 +27,8 @@ public class RefreshListActivity extends BaseActivity {
     public RecyclerView recyclerView;
     public TextView emptyView;
     public OnLoadMoreListener listener;
+    /** 已注册的刷新回调；保留引用以便 triggerRefresh()/网络恢复时程序化触发 */
+    private SwipeRefreshLayout.OnRefreshListener refreshListener;
     //加载更多监听器在子类里于后台线程写、滚动监听在主线程读，必须 volatile 保证可见性（与 RefreshListFragment.bottom 保持一致）
     public volatile boolean bottom = false;
     public int page = 1;
@@ -82,8 +84,32 @@ public class RefreshListActivity extends BaseActivity {
     }
 
     public void setOnRefreshListener(SwipeRefreshLayout.OnRefreshListener listener) {
+        this.refreshListener = listener;
         swipeRefreshLayout.setOnRefreshListener(listener);
         swipeRefreshLayout.setEnabled(true);
+    }
+
+    /**
+     * 程序化触发一次刷新：滚动到顶部并回调已注册的刷新监听，等价于一次下拉。
+     *
+     * <p>公开入口，供按键绑定/网络恢复等场景使用；没有注册监听时返回 false，
+     * 调用方可据此决定是否给出提示，避免"点了没反应"。
+     */
+    public boolean triggerRefresh() {
+        if (refreshListener == null) return false;
+        runOnUiThread(() -> {
+            if (recyclerView != null) recyclerView.scrollToPosition(0);
+            swipeRefreshLayout.setRefreshing(true);
+            refreshListener.onRefresh();
+        });
+        return true;
+    }
+
+    @Override
+    protected void onNetworkRestored() {
+        //网络恢复：先让宿主页自己的列表刷新，再交给基类递归处理内嵌的 RefreshListFragment
+        triggerRefresh();
+        super.onNetworkRestored();
     }
 
     public void showEmptyView() {

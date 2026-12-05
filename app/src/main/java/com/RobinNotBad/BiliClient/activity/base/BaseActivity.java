@@ -48,6 +48,7 @@ import com.RobinNotBad.BiliClient.activity.user.HistoryActivity;
 import com.RobinNotBad.BiliClient.activity.user.WatchLaterActivity;
 import com.RobinNotBad.BiliClient.api.HistoryApi;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
+import com.RobinNotBad.BiliClient.event.NetworkRestoredEvent;
 import com.RobinNotBad.BiliClient.model.ApiResult;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
@@ -65,6 +66,7 @@ import com.RobinNotBad.BiliClient.util.BackgroundManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CrashReportUtil;
 import com.RobinNotBad.BiliClient.util.CrashTrace;
+import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -237,6 +239,10 @@ public class BaseActivity extends AppCompatActivity {
     private AmbientBackground ambientBackground;
     //圆屏适配已经处理过的 pageName 视图：onStart 每次返回都会重调 setRound，用它判重
     private View roundAppliedOn;
+    //时间居中：判重用的 timeText 视图 + 上次应用值。asyncInflate 页面会把 timeText 换成新视图，
+    //视图变了或开关变了都要重设；否则跳过，避免每次 onStart 都触发 requestLayout。
+    private View timeCenterAppliedOn;
+    private Boolean timeCenterAppliedValue;
 
     /**
      * 主题判定的进程内缓存：{@code getActivityInfo} 是 binder IPC（低端机单次 0.3~2ms），
@@ -548,6 +554,59 @@ public class BaseActivity extends AppCompatActivity {
         super.onPause();
     }
 
+    /**
+     * 联动按键（1.4.5）：先给 {@link KeyActionBinder} 一次机会消费，命中就吃掉，
+     * 不命中走默认分发（音量键、返回键等系统行为不受影响）。
+     */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (event != null && KeyActionBinder.handle(this, event.getKeyCode(), event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    /**
+     * 表冠滚动（重写版）：不再依赖焦点路由到 Rotary* 控件，而是在 Activity 层主动拦截，
+     * 找到当前页面真正还能滚的容器即时跟手滚动，覆盖搜索框/开关抢焦点等所有页面。
+     *
+     * <p>播放器 / 看图页自己用表冠缩放画面（{@link #rotaryHandledByPage()}），这两页让它们
+     * 自己处理，基类不重复滚动。其余页面统一走这里。
+     */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        // 先把事件交给正常分发：播放器/看图页的 onGenericMotionEvent 可能要用表冠缩放
+        boolean handled = super.dispatchGenericMotionEvent(ev);
+        if (!com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)) return handled;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return handled;
+        if (!SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) return handled;
+        // 页面自己消费了（正在缩放画面/图片），不重复滚动
+        if (handled || rotaryHandledByPage()) return true;
+
+        float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
+        if (multiple <= 0f) multiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
+        if (multiple <= 0f) multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
+
+        float axis = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+        int dy = Math.round(-axis
+                * androidx.core.view.ViewConfigurationCompat.getScaledVerticalScrollFactor(
+                        android.view.ViewConfiguration.get(this), this) * 2f * multiple);
+        if (dy == 0) return true;
+        View root = getWindow() != null ? getWindow().getDecorView() : null;
+        View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
+        if (target == null) return true;
+        com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
+        return true;
+    }
+
+    /**
+     * 这些页面把表冠用于缩放（画面/图片），不是滚动，基类要让位。
+     * 用类名判断而不是引用具体类，避免基类依赖播放器/看图模块。
+     */
+    protected boolean rotaryHandledByPage() {
+        String name = getClass().getName();
+        return name.endsWith(".player.PlayerActivity")
+                || name.endsWith(".ImageViewerActivity");
+    }
+
     @Override
     public void onBackPressed() {
         if (!SharedPreferencesUtil.getBoolean("back_disable", false)) super.onBackPressed();
@@ -798,6 +857,10 @@ public class BaseActivity extends AppCompatActivity {
             }
         }
 
+        //时间居中（界面设置）：与圆屏无关，普通页面也能把时间调到标题栏正中央。
+        //放判重门外、每次 onStart 都复核，设置页切换返回即生效；内部自带幂等判重。
+        applyTimeCenter();
+
         if (roundUi && roundContentInset()) {
             //没有顶栏的提示页（Dialog/Tutorial/Catch）在这里补顶部安全边距；
             //有顶栏的页面 hasTopBar=true，不会重复内缩。
@@ -831,6 +894,48 @@ public class BaseActivity extends AppCompatActivity {
                         }
                     });
         }
+    }
+
+    /**
+     * 时间居中（界面设置 {@link SharedPreferencesUtil#TIME_CENTER_TITLE}）：
+     * 普通页面也能把标题栏时间调到正中央，默认关（时间贴右，保持原有观感）。
+     *
+     * <p>圆屏模式的居中由 {@link #setRound()} 判重门内的几何重排独占，这里直接跳过，
+     * 避免两套逻辑互相覆盖。每次 onStart 都会复核，开关切换返回即生效；用 view + 上次值
+     * 双判重，未变化时不碰 LayoutParams，不产生多余 requestLayout。
+     */
+    private void applyTimeCenter() {
+        //圆屏下时间居中由 setRound 的圆屏重排负责，不归本开关管
+        if (screenProfile != null && screenProfile.specialPagesRound) return;
+        TextView clock = findViewById(R.id.timeText);
+        if (clock == null) return;
+        ViewGroup.LayoutParams lp = clock.getLayoutParams();
+        if (!(lp instanceof RelativeLayout.LayoutParams)) return;
+
+        boolean wantCenter = SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.TIME_CENTER_TITLE, false);
+        if (timeCenterAppliedOn == clock && timeCenterAppliedValue == wantCenter) return;
+
+        RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) lp;
+        int marginV = ToolsUtil.dp2px(3);
+        if (wantCenter) {
+            params.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            params.removeRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+            params.removeRule(RelativeLayout.ALIGN_PARENT_END);
+            params.rightMargin = 0;
+            params.topMargin = marginV;
+            params.bottomMargin = marginV;
+        } else {
+            params.removeRule(RelativeLayout.CENTER_HORIZONTAL);
+            params.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+            params.addRule(RelativeLayout.ALIGN_PARENT_END);
+            params.rightMargin = ToolsUtil.dp2px(8);
+            params.topMargin = marginV;
+            params.bottomMargin = marginV;
+        }
+        clock.setLayoutParams(params);
+        timeCenterAppliedOn = clock;
+        timeCenterAppliedValue = wantCenter;
     }
 
     // ---------------------------------------------------------------- 圆屏顶栏「更多」
@@ -1068,6 +1173,12 @@ public class BaseActivity extends AppCompatActivity {
     @Subscribe(threadMode = ThreadMode.MAIN, sticky = true)
     public void onEvent(SnackEvent event) {
         if (isDestroyed()) return;
+        //P2：Snackbar 开关只决定「是否显示提示条」，不再决定 EventBus 是否注册。
+        //关闭时仍消费 sticky 事件，避免积压后在重新开启时集中弹出旧提示。
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SNACKBAR_ENABLE, true)) {
+            EventBus.getDefault().removeStickyEvent(event);
+            return;
+        }
         //挂到内容容器上而不是 DecorView：内容容器带着「界面边距」的 padding，提示条才会跟着内缩，
         //不会掉进圆屏设备的下巴里（DecorView 现在没有 padding 了，见 applyContentPadding）
         View host = findViewById(android.R.id.content);
@@ -1080,8 +1191,46 @@ public class BaseActivity extends AppCompatActivity {
         EventBus.getDefault().removeStickyEvent(event);
     }
 
+    /** 网络恢复事件：消费一次并让当前页自行刷新（列表页覆写 onNetworkRestored） */
+    @Subscribe(threadMode = ThreadMode.MAIN, sticky = true)
+    public void onEvent(NetworkRestoredEvent event) {
+        if (isDestroyed()) return;
+        EventBus.getDefault().removeStickyEvent(event);
+        onNetworkRestored();
+    }
+
+    /** 网络从断开恢复时回调；列表页覆写以自动重新加载。 */
+    protected void onNetworkRestored() {
+        //默认实现：递归查找当前页面里的 RefreshListFragment 并触发刷新。
+        //修复前这里是空实现，NetworkWatcher 发出的事件无人消费，等于空转。
+        refreshListFragments(getSupportFragmentManager().getFragments());
+    }
+
+    private void refreshListFragments(java.util.List<androidx.fragment.app.Fragment> fragments) {
+        if (fragments == null || fragments.isEmpty()) return;
+        for (androidx.fragment.app.Fragment fragment : fragments) {
+            if (fragment == null) continue;
+            if (fragment instanceof RefreshListFragment) {
+                ((RefreshListFragment) fragment).triggerRefresh();
+            }
+            try {
+                //ViewPager 里的子 Fragment 挂在 childFragmentManager 下，需要递归一层才能找到
+                refreshListFragments(fragment.getChildFragmentManager().getFragments());
+            } catch (Throwable ignored) {
+                //Fragment 尚未 attach 时取 childFragmentManager 可能抛，忽略即可
+            }
+        }
+    }
+
+    /**
+     * 是否注册 EventBus。P2 修复：EventBus 同时承载 NetworkRestoredEvent（断网恢复刷新）、
+     * SnackEvent 等多种事件，不能由 SNACKBAR_ENABLE 单独门控——否则用户关闭 Snackbar 后
+     * 「断网恢复自动刷新」静默失效，但设置页仍显示已开启。Snackbar 显示开关已下沉到
+     * {@link #onEvent(SnackEvent)} 内部，仅控制提示条本身。需要彻底禁用 EventBus 的页面
+     * （如 CrashActivity）仍可覆写为 false。
+     */
     protected boolean eventBusEnabled() {
-        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SNACKBAR_ENABLE, true);
+        return true;
     }
 
     public void setDensity(int targetDensityDpi) {

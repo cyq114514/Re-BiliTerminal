@@ -68,6 +68,8 @@ public class PrivateMsgActivity extends BaseActivity {
     volatile boolean destroyed;
     //图片上传+发送进行中禁止再次触发，防止连点重复发图
     volatile boolean sendingImage;
+    /** 文本消息正在发送：从点发送到服务端回包之前不再接受第二条（1.4.5） */
+    volatile boolean sendingText;
     /**
      * 同一时刻只允许一次 refresh 在飞（用户反馈 2026-11-07：发一条消息连弹好几条）。
      *
@@ -298,7 +300,14 @@ public class PrivateMsgActivity extends BaseActivity {
                 //保留原始文本（含首尾/连续换行），只用 trim 判断是否为空
                 String content = contentEt.getText().toString();
                 if (!content.trim().isEmpty()) {
+                    //「发送成功」之前不允许再发：SendGuard 只挡 3 秒，弱网下服务端回包更慢，
+                    //期间再点就会真发出去两条（1.4.5）
+                    if (sendingText) {
+                        runOnUiThread(() -> MsgUtil.showMsg("上一条还在发送，稍等喵~"));
+                        return;
+                    }
                     if (!SendGuard.tryAcquire("private_msg_" + uid)) return;
+                    sendingText = true;
                     // PiliPlus 格式：content 包裹为 JSON。
                     // 原来手工拼串只转义双引号，正文出现 \n、\t、\\ 时会生成非法 JSON，
                     // 服务端解析失败回"请求错误"——交给 JSONObject 按 JSON 规则转义
@@ -310,6 +319,7 @@ public class PrivateMsgActivity extends BaseActivity {
                             System.currentTimeMillis() / 1000,
                             contentJson);
                     runOnUiThread(() -> {
+                        sendingText = false;
                         if (result.optInt("code", -1) == 0) {
                             //成功才清空；失败保留原文，避免用户辛苦打的字被丢掉
                             contentEt.setText("");
@@ -327,6 +337,7 @@ public class PrivateMsgActivity extends BaseActivity {
                     runOnUiThread(() -> MsgUtil.showMsg("你还木有输入喵~"));
                 }
             } catch (Exception e) {
+                sendingText = false;
                 SendGuard.reset("private_msg_" + uid);
                 runOnUiThread(() -> MsgUtil.showMsg("发送失败：" + e.getMessage()));
             }

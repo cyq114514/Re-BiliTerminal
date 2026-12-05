@@ -15,6 +15,15 @@ public class InstanceActivity extends BaseActivity {
         super.onCreate(savedInstanceState);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        //1.4.5 页面复用：关掉「进入页面自动刷新」后，菜单切页用 REORDER_TO_FRONT 复用旧页，
+        //不会走 onCreate，instance 弱引用就可能还指向上一个页（已 finish）。回到前台时在这里
+        //重新指回当前页，保证菜单「回到旧页」、退出、推荐刷新等拿到的一直是可见的那一页。
+        BiliTerminal.setInstance(this);
+    }
+
     //浏览类页面（菜单入口的各个列表页）统一可恢复
     @Override
     public boolean isRestorablePage() {

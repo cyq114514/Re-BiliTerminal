@@ -30,6 +30,8 @@ public class RefreshListFragment extends BaseFragment {
     public RecyclerView recyclerView;
     public TextView emptyView;
     public OnLoadMoreListener listener;
+    /** 已注册的刷新回调；保留引用以便 triggerRefresh()/网络恢复时程序化触发 */
+    private SwipeRefreshLayout.OnRefreshListener refreshListener;
     //volatile：子类的后台加载循环读、主线程写（如 ReplyFragment 的世代守卫内落库）
     public volatile boolean bottom = false;
     public int page = 1;
@@ -91,8 +93,24 @@ public class RefreshListFragment extends BaseFragment {
     }
 
     public void setOnRefreshListener(SwipeRefreshLayout.OnRefreshListener listener) {
+        this.refreshListener = listener;
         swipeRefreshLayout.setOnRefreshListener(listener);
         swipeRefreshLayout.setEnabled(true);
+    }
+
+    /**
+     * 程序化触发一次刷新：滚动到顶部并回调刷新监听。供按键绑定/网络恢复使用。
+     * 没有注册监听时返回 false。
+     */
+    public boolean triggerRefresh() {
+        if (refreshListener == null) return false;
+        if (getActivity() == null) return false;
+        getActivity().runOnUiThread(() -> {
+            if (recyclerView != null) recyclerView.scrollToPosition(0);
+            swipeRefreshLayout.setRefreshing(true);
+            refreshListener.onRefresh();
+        });
+        return true;
     }
 
     public void setRefreshing(boolean bool) {

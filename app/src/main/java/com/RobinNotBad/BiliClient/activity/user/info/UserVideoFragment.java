@@ -104,6 +104,14 @@ public class UserVideoFragment extends RefreshListFragment {
         //注册下拉刷新：基类默认禁用且此前未注册，失败后只能退出重进；空态/失败态同步补齐（X-26）
         setOnRefreshListener(this::loadVideos);
         loadVideos();
+        //表冠滚动（1.4.5）：这一页有搜索框，焦点常被输入框抢走，手表转表冠时不滚动。
+        //列表自己可获取焦点并把焦点要回来，滚动事件才有落点
+        View list = view.findViewById(R.id.recyclerView);
+        if (list != null) {
+            list.setFocusable(true);
+            list.setFocusableInTouchMode(true);
+            list.requestFocus();
+        }
     }
 
     private void initSearchBar(View view) {

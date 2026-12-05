@@ -257,19 +257,64 @@ public class UserInfoApi {
         }
 
         int is_senior_member = card.is_senior_member;
+        UserInfo result;
         if (card.vip != null && card.vip.status == 1) {
-            UserInfo result = new UserInfo(mid, name, avatar, sign, data.follower, attention, level, data.following, notice, official, officialDesc, card.vip.role, sys_notice, liveroom, is_senior_member);
+            result = new UserInfo(mid, name, avatar, sign, data.follower, attention, level, data.following, notice, official, officialDesc, card.vip.role, sys_notice, liveroom, is_senior_member);
             result.vip_nickname_color = card.vip.nickname_color;
-            result.is_follow_display = is_follow_display;
-            result.sex = userSex;
-            result.ipLocation = userIpLocation;
-            return result;
         } else {
-            UserInfo result = new UserInfo(mid, name, avatar, sign, data.follower, attention, level, data.following, notice, official, officialDesc, sys_notice, liveroom, is_senior_member);
-            result.is_follow_display = is_follow_display;
-            result.sex = userSex;
-            result.ipLocation = userIpLocation;
-            return result;
+            result = new UserInfo(mid, name, avatar, sign, data.follower, attention, level, data.following, notice, official, officialDesc, sys_notice, liveroom, is_senior_member);
+        }
+        result.is_follow_display = is_follow_display;
+        result.sex = userSex;
+        result.ipLocation = userIpLocation;
+        //互关状态不再在这里顺手查：card/notice/acc-info 已是 3 次请求，再无条件补一次关系
+        //接口会让「批量拉用户」的调用方变成 N+1（账号切换、消息页逐个补名等）。
+        //需要展示「已互关」的页面自行调用 {@link #fillMutualFollow(UserInfo)}。
+        return result;
+    }
+
+    /**
+     * 只取「昵称 + 头像」的轻量查询，供关于页这类只需展示头像的列表使用。
+     *
+     * <p>为什么不复用 {@link #getUserInfo(long)}：那个方法会依次请求 card → space/notice →
+     * space/wbi/acc/info 三个接口，关于页有 9 个作者/维护者卡片，一次进入就是约 27 次请求，
+     * 且并发 9 路——弱网下既慢又容易被风控。这里只打 card 一个接口，字段也只取需要的两个。
+     *
+     * @return {@code [name, face]}（两项都可能是空串，由调用方各自判空）；接口失败/用户不存在返回 null
+     */
+    public static String[] getUserCardProfile(long mid) throws IOException, JSONException {
+        String url = "https://api.bilibili.com/x/web-interface/card?mid=" + mid;
+        String json = NetWorkUtil.getJson(url).toString();
+        ApiResponse<CardData> resp = GsonUtil.fromJson(json,
+                new com.google.gson.reflect.TypeToken<ApiResponse<CardData>>() {
+                }.getType());
+        if (resp == null || !resp.isSuccess() || resp.data == null || resp.data.card == null) return null;
+        CardDetail card = resp.data.card;
+        String name = card.name == null ? "" : card.name;
+        String face = card.face == null ? "" : card.face;
+        return new String[]{name, face};
+    }
+
+    /**
+     * 用 x/relation/relations 查询目标用户与当前登录用户的互关关系（attribute==6 为互关）。
+     *
+     * <p>公开而非包内私有：调用方按需触发，避免 {@link #getUserInfo(long)} 每次都多发一次请求
+     * 造成 N+1。失败/未登录时静默保持 false，不阻断页面加载；可重复调用（幂等）。
+     */
+    public static void fillMutualFollow(UserInfo user) {
+        if (user == null || user.mid <= 0) return;
+        //未登录查关系必然失败，直接跳过这次多余请求
+        if (com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getLong(
+                com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.mid, 0) == 0) return;
+        try {
+            String json = NetWorkUtil.getJson(
+                    "https://api.bilibili.com/x/relation/relations?fids=" + user.mid).toString();
+            org.json.JSONObject data = new org.json.JSONObject(json).optJSONObject("data");
+            if (data == null) return;
+            org.json.JSONObject rel = data.optJSONObject(String.valueOf(user.mid));
+            if (rel != null) user.mutualFollow = rel.optInt("attribute", 0) == 6;
+        } catch (Throwable ignored) {
+            //查询失败保持默认 false，与修复前表现一致
         }
     }
 

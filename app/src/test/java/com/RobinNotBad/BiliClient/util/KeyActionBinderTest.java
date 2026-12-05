@@ -1,0 +1,152 @@
+package com.RobinNotBad.BiliClient.util;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.view.KeyEvent;
+
+import androidx.test.core.app.ApplicationProvider;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
+import org.robolectric.annotation.Config;
+
+/**
+ * 联动按键的纯逻辑回归：事件消费策略、映射表解析、按键名。
+ *
+ * <p>重点是 `handle()` 的三条策略，每条都对应一次线上/自查发现的问题：
+ * 1. 长按重复事件只消费不执行——否则把键绑成「返回」会一口气退掉好几层，
+ *    绑成「退出」会反复走一遍清理流程（本轮修的 P1）；
+ * 2. 抬起事件也要吃掉，否则系统会拿 ACTION_UP 走默认行为（音量键仍会调音量）；
+ * 3. 未绑定/开关关闭时一律不消费，把按键还给系统。
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33)
+public class KeyActionBinderTest {
+
+    private static final int KEY = KeyEvent.KEYCODE_HEADSETHOOK;
+
+    private SharedPreferences previousPrefs;
+    private SharedPreferences prefs;
+
+    @Before
+    public void setUp() {
+        previousPrefs = SharedPreferencesUtil.sharedPreferences;
+        prefs = ApplicationProvider.getApplicationContext()
+                .getSharedPreferences("default", Context.MODE_PRIVATE);
+        assertTrue(prefs.edit().clear().commit());
+        SharedPreferencesUtil.sharedPreferences = prefs;
+    }
+
+    @After
+    public void tearDown() {
+        prefs.edit().clear().commit();
+        SharedPreferencesUtil.sharedPreferences = previousPrefs;
+    }
+
+    private void enableBinding(boolean enabled) {
+        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.REFIX_KEY_BINDING_ENABLE, enabled);
+    }
+
+    private static KeyEvent event(int action, int repeat) {
+        return new KeyEvent(0L, 0L, action, KEY, repeat);
+    }
+
+    @Test
+    public void repeatDownIsConsumedButDoesNotFireAgain() {
+        enableBinding(true);
+        KeyActionBinder.bind(KEY, KeyActionBinder.ACTION_MENU);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+
+        //第一次按下：消费并真的触发一次跳转
+        assertTrue(KeyActionBinder.handle(activity, KEY, event(KeyEvent.ACTION_DOWN, 0)));
+        assertNotNull("按下第一下必须触发动作", Shadows.shadowOf(activity).getNextStartedActivity());
+
+        //长按重复：消费（返回 true），但绝不能再触发一次
+        assertTrue(KeyActionBinder.handle(activity, KEY, event(KeyEvent.ACTION_DOWN, 1)));
+        assertNull("长按重复事件不得再触发动作", Shadows.shadowOf(activity).getNextStartedActivity());
+        assertTrue(KeyActionBinder.handle(activity, KEY, event(KeyEvent.ACTION_DOWN, 5)));
+        assertNull("持续长按仍在重复事件里，不得触发", Shadows.shadowOf(activity).getNextStartedActivity());
+    }
+
+    @Test
+    public void upEventIsSwallowed() {
+        enableBinding(true);
+        KeyActionBinder.bind(KEY, KeyActionBinder.ACTION_MENU);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+
+        assertTrue("抬起事件必须消费掉，否则系统会走默认行为",
+                KeyActionBinder.handle(activity, KEY, event(KeyEvent.ACTION_UP, 0)));
+        assertNull("抬起事件不得触发动作", Shadows.shadowOf(activity).getNextStartedActivity());
+    }
+
+    @Test
+    public void unboundKeyIsHandedBackToSystem() {
+        enableBinding(true);
+        KeyActionBinder.bind(KEY, KeyActionBinder.ACTION_MENU);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+
+        assertFalse("没绑定的键必须还给系统",
+                KeyActionBinder.handle(activity, KeyEvent.KEYCODE_F4, event(KeyEvent.ACTION_DOWN, 0)));
+    }
+
+    @Test
+    public void disabledSwitchHandsEveryKeyBack() {
+        enableBinding(false);
+        KeyActionBinder.bind(KEY, KeyActionBinder.ACTION_MENU);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+
+        assertFalse("开关关闭时不得拦截任何按键",
+                KeyActionBinder.handle(activity, KEY, event(KeyEvent.ACTION_DOWN, 0)));
+        assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+    }
+
+    @Test
+    public void dirtyMappingRowsAreSkipped() {
+        enableBinding(true);
+        //第二条键码不是数字（脏数据/旧格式），必须跳过而不是让整张表失效
+        SharedPreferencesUtil.putString(SharedPreferencesUtil.REFIX_KEY_BINDING_MAP,
+                "av:back;" + KEY + ":menu;" + KeyEvent.KEYCODE_F1 + ":top");
+
+        String desc = KeyActionBinder.describeBindings();
+        assertTrue("脏数据应被跳过：" + desc, desc.contains("耳机键 → 打开主菜单"));
+        assertTrue("合法行不应被脏数据连累：" + desc, desc.contains("F1 → 返回顶部"));
+        //只剩两条合法映射：分隔符「；」出现 1 次
+        assertEquals("非法键码行必须丢弃：" + desc, 1, desc.split("；").length - 1);
+    }
+
+    @Test
+    public void describeKeyUsesReadableNames() {
+        assertEquals("音量+", KeyActionBinder.describeKey(KeyEvent.KEYCODE_VOLUME_UP));
+        assertEquals("音量-", KeyActionBinder.describeKey(KeyEvent.KEYCODE_VOLUME_DOWN));
+        assertEquals("耳机键", KeyActionBinder.describeKey(KeyEvent.KEYCODE_HEADSETHOOK));
+        assertEquals("F2", KeyActionBinder.describeKey(KeyEvent.KEYCODE_F2));
+        assertEquals("键码 " + KeyEvent.KEYCODE_POWER,
+                KeyActionBinder.describeKey(KeyEvent.KEYCODE_POWER));
+    }
+
+    @Test
+    public void actionListsStayAlignedAndNeverEmpty() {
+        String[] labels = KeyActionBinder.actionLabels();
+        assertEquals("动作键与动作名必须一一对应", 11, labels.length);
+        for (int i = 0; i < labels.length; i++) {
+            assertNotNull("动作名不能为 null：" + i, labels[i]);
+            assertFalse("动作名不能为空串：" + i, labels[i].isEmpty());
+            assertNotNull("动作键不能为 null：" + i, KeyActionBinder.actionKey(i));
+        }
+        //越界一律退到「返回上一级」，不能返回 null 让设置页崩
+        assertEquals(KeyActionBinder.ACTION_BACK, KeyActionBinder.actionKey(-1));
+        assertEquals(KeyActionBinder.ACTION_BACK, KeyActionBinder.actionKey(labels.length));
+    }
+}

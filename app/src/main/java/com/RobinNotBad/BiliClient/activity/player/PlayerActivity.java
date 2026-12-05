@@ -64,6 +64,7 @@ import com.RobinNotBad.BiliClient.adapter.ViewPointAdapter;
 import com.RobinNotBad.BiliClient.api.ConfInfoApi;
 import com.RobinNotBad.BiliClient.helper.MediaSessionHelper;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.PlayerSeekPolicies;
 import com.RobinNotBad.BiliClient.util.VideoMetaManager;
@@ -89,6 +90,7 @@ import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CookieGenerator;
 import com.RobinNotBad.BiliClient.util.Logu;
+import com.RobinNotBad.BiliClient.util.MediaVolumeRestorer;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
@@ -231,6 +233,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     //无极调音：0~1 的软件增益，和系统音量是乘算关系（系统音量 100% 时，50% 增益就是半音量）
     //只在 ijk 侧出手，不碰系统音量——手表上系统音量往往只有 3~15 档，靠它调不出"35%"这种值
     private float volumeGain = 1f;
+    /** 静音起播（系统音量置零模式）保存的原媒体音量，>=0 表示退出时需要还原；用户一旦主动调音即置 -1 放弃还原 */
+    private int savedMediaVolumeForMute = -1;
     /** 音量键：短按系统音量 ±1 档 + 居中提示，按住 600ms 弹无极调音 */
     private VolumeKeyHelper volumeKeyHelper;
     //切后台回来黑屏：surface 在后台被销毁后播放器停在暂停态，读线程不会自己吐帧，
@@ -250,6 +254,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private long pendingPausedSeekMs = -1;
     private long progress_history;
     private String progress_str;
+    /** 评论时间戳跳转的专属提示；非空时起播后跳到指定位置并显示它，用完清空 */
+    private String pendingProgressHint;
+    /** 调音面板打开时是否由本面板暂停了播放（决定关闭面板时是否恢复） */
+    private boolean pausedByVolumePanel = false;
+    /** 静音起播：起播后提示一次「当前静音播放」 */
+    private boolean muteStartHint = false;
 
     //番剧维度随 Intent 进入，播放中周期上报需要（epid=0 即普通视频）
     private long epid = 0;
@@ -654,6 +664,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         isOnlineVideo = video_url.contains("http");
 
         progress_history = intent.getIntExtra("progress", 0);
+        //评论时间戳跳转：外部强制指定的起播位置优先，并记录提示文案供起播后显示
+        int forcedProgressMs = intent.getIntExtra("force_progress_ms", -1);
+        if (forcedProgressMs > 0) {
+            progress_history = forcedProgressMs;
+            pendingProgressHint = intent.getStringExtra("progress_hint");
+        }
         Logu.d("history", String.valueOf(progress_history));
 
         //本地缓存视频断点续播：在线视频走服务端历史，本地视频从视频目录的 .video_meta.json 读。
@@ -1003,8 +1019,50 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         //无极调音：恢复上次的增益，并把 0~100 的滑条初始位置对上
         volumeGain = Math.max(0f, Math.min(1f, SharedPreferencesUtil.getFloat("player_volume_gain", 100f) / 100f));
+        //静音起播（1.4.5）：详情页「静音播放」/「默认静音」写的一次性标记。
+        //放在恢复增益之后、应用之前，播放器首帧就是静音；用户在播放页拉滑条仍能随时恢复。
+        //标志随本次播放的 Intent 传进来（PlayerData.muteOnStart），不再读写 SP——
+        //SP 方案会在"进分P页后取消"时把标记留到下一次无关播放上
+        if (getIntent().getBooleanExtra("mute_on_start", false)) {
+            //静音方式（1.4.4fix #21）：0=软件增益置零（默认，仅本app）、1=系统媒体音量置零
+            int muteMode = SharedPreferencesUtil.getInt("player_mute_mode", 0);
+            if (muteMode == 1) {
+                try {
+                    android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                    if (am != null) {
+                        //静音只作用于本次播放：记下原音量，退出时还原；用户主动调音则放弃还原。
+                        //同时同步落盘一份：崩溃/被系统回收/退出时 killProcess 都可能跳过 onDestroy，
+                        //由 MediaVolumeRestorer 在下次启动或退出前兜底还原，避免整机媒体音量停在 0
+                        savedMediaVolumeForMute = am.getStreamVolume(STREAM_MUSIC);
+                        MediaVolumeRestorer.remember(savedMediaVolumeForMute);
+                        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0);
+                    }
+                } catch (Throwable ignored) {
+                    savedMediaVolumeForMute = -1;
+                    volumeGain = 0f;   //改系统音量失败则退回软件增益静音
+                }
+            } else {
+                volumeGain = 0f;
+            }
+            muteStartHint = true;   //起播后提示「当前静音播放」
+        }
         if (seekbar_volume != null) seekbar_volume.setProgress(Math.round(volumeGain * 100));
         if (text_newvolume != null) text_newvolume.setText(Math.round(volumeGain * 100) + "%");
+
+        //调音面板确认键（1.4.5）：立即落盘并收起，不用等 4 秒自动隐藏
+        View volumeConfirm = findViewById(R.id.text_volume_confirm);
+        if (volumeConfirm != null) {
+            volumeConfirm.setOnClickListener(v -> {
+                if (layout_volume != null) layout_volume.removeCallbacks(hideVolumePanel);
+                //统一走 hideVolumePanel：落盘 + 恢复因调音而暂停的播放
+                hideVolumePanel.run();
+            });
+        }
+        //百分比可点：直接输入目标音量（可在设置里关掉，避免误触）
+        if (text_newvolume != null
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_VOLUME_KEY_ADJUST, true)) {
+            text_newvolume.setOnClickListener(v -> showVolumeInputDialog());
+        }
 
         //±N 秒按钮：文案跟随「快进快退秒数」设置，显隐跟随「显示快进快退按钮」；直播没有可 seek 的进度条
         updateSeekButtons();
@@ -2369,13 +2427,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             updateAudioOnlyUI();
         }
 
-        if (SharedPreferencesUtil.getBoolean("player_from_last", true) && !isLiveMode) {
+        boolean jumpFromComment = pendingProgressHint != null && !pendingProgressHint.isEmpty();
+        //评论时间戳跳转是用户明确指定的位置，不受「从上次位置播放」开关影响
+        if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
                 ijkPlayer.seekTo(progress_history);
                 seekDanmakuTo(progress_history, "START");
                 Logu.d("进度跳转", String.valueOf(progress_history));
-                runOnUiThread(() -> MsgUtil.showMsg("已从上次的位置播放"));
+                final String hint = pendingProgressHint;
+                runOnUiThread(() -> MsgUtil.showMsg(hint != null ? hint : "已从上次的位置播放"));
+                pendingProgressHint = null;   //只提示一次
             }
+        }
+
+        //静音起播提示（1.4.4fix #21）：告诉用户当前处于静音，避免误以为没声音是故障
+        if (muteStartHint) {
+            muteStartHint = false;
+            runOnUiThread(() -> seekbar_progress.postDelayed(
+                    () -> MsgUtil.showMsg("当前静音播放，可在内置播放器调音恢复"), 900));
         }
 
         loading_info.setVisibility(View.GONE);
@@ -3824,6 +3893,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @SuppressLint("SetTextI18n")
     public void changeVolume(Boolean add_or_cut) {
+        //用户主动调音量即视为接管音量控制：放弃"退出时还原静音前音量"，尊重用户这次的调整。
+        //落盘记录也要一起清，否则下次冷启动会把用户这次的调整又还原掉
+        savedMediaVolumeForMute = -1;
+        MediaVolumeRestorer.clear();
         int volumeNow = audioManager.getStreamVolume(STREAM_MUSIC);
         int volumeMax = audioManager.getStreamMaxVolume(STREAM_MUSIC);
         int volumeNew = volumeNow + (add_or_cut ? 1 : -1);
@@ -3835,6 +3908,21 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         flashCenterText("音量：" + show + "%");
         autohideReset();
+    }
+
+    /** 退出播放页时还原静音起播前的系统媒体音量；用户中途主动调过音量则不还原 */
+    private void restoreMutedMediaVolume() {
+        if (savedMediaVolumeForMute < 0) return;
+        int target = savedMediaVolumeForMute;
+        savedMediaVolumeForMute = -1;
+        try {
+            if (audioManager != null)
+                audioManager.setStreamVolume(STREAM_MUSIC, target, 0);
+        } catch (Throwable t) {
+            Logu.e("volume", "还原静音前媒体音量失败：" + t);
+        }
+        //正常路径已还原：清掉落盘的兜底记录，避免下次冷启动再还原一次（此时用户可能已手动调过音量）
+        MediaVolumeRestorer.clear();
     }
 
     private final Runnable hideVolume = () -> text_volume.setVisibility(View.GONE);
@@ -3889,11 +3977,49 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         layout_volume.removeCallbacks(hideVolumePanel);
         layout_volume.postDelayed(hideVolumePanel, 4000);
         autohideReset();
+        //调音时自动暂停（1.4.5）：一边听声音一边拖滑条，很难判断调得准不准；
+        //开关在「内置播放器设置」里，默认开。已暂停就不要再调一次，避免覆盖 userPaused 语义
+        if (isPlaying
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_VOLUME_PAUSE_VIDEO, true)) {
+            //记录「是调音面板导致的暂停」，关闭面板时才恢复；用户手动暂停的不会被误恢复
+            pausedByVolumePanel = true;
+            playerPause();
+        }
+    }
+
+    /** 直接输入音量数值（1.4.5：「无极调音支持输入数值微调」） */
+    private void showVolumeInputDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("0 ~ 100");
+        input.setText(String.valueOf(Math.round(volumeGain * 100)));
+        new AdaptiveDialog.Builder(this)
+                .setTitle("输入音量")
+                .setMessage("软件增益，0 为静音、100 为原始音量。")
+                .setView(input)
+                .setPositiveButton("确定", (dialog, which) -> {
+                    try {
+                        int percent = Integer.parseInt(input.getText().toString().trim());
+                        volumeGain = Math.max(0, Math.min(100, percent)) / 100f;
+                        applyVolumeGain();
+                        persistVolumeGain();
+                    } catch (Exception e) {
+                        MsgUtil.showMsg("请输入 0～100 的数字");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private final Runnable hideVolumePanel = () -> {
         if (layout_volume != null) layout_volume.setVisibility(View.GONE);
         persistVolumeGain();
+        //调音结束恢复播放：只恢复由调音面板自己暂停的那一次，不碰用户主动暂停
+        if (pausedByVolumePanel) {
+            pausedByVolumePanel = false;
+            if (!isFinishing() && !isDestroyed()) playerResume();
+        }
     };
 
     // ---------------------------------------------------------------- ±N 秒快进/快退
@@ -4459,6 +4585,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onDestroy() {
+        //静音起播（系统音量置零模式）退出时还原原音量，避免永久改掉系统媒体音量
+        restoreMutedMediaVolume();
         //走到这里说明是正常销毁（原生崩溃根本执行不到 onDestroy），哨兵可以收工了
         PlayerSentinel.finish();
         //音量键的长按计时器挂在主线程 Handler 上，页面销毁必须撤掉
@@ -5150,11 +5278,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         volumeKeyHelper = new VolumeKeyHelper(this, new VolumeKeyHelper.Host() {
             @Override
             public void showVolumePercent(int percent) {
+                //实体音量键同样是在改系统媒体音量：用户一按就等于接管，放弃退出时还原静音前音量。
+                //此前只有屏幕上的 changeVolume() 会清标记，实体会被退出还原覆盖掉用户的调整。
+                savedMediaVolumeForMute = -1;
+                MediaVolumeRestorer.clear();
                 flashCenterText("音量：" + percent + "%");
             }
 
             @Override
             public void showVolumePanel() {
+                //调音面板调的是软件增益（volumeGain），并不改动系统媒体音量，
+                //所以打开面板**不算**接管系统音量：静音起播留下的待还原记录必须保留，
+                //否则用户只是看一眼滑条，退出后系统音量就会永远停在 0。
+                //（此前这里也清 -1，属于过度放弃还原。）
                 //必须显式限定外层类：匿名类里未限定的同名调用会解析到自己，
                 //按住音量键 600ms 后就会无限递归直到 StackOverflow（线上 7 例）。
                 PlayerActivity.this.showVolumePanel();
@@ -5385,6 +5521,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //也会直接退出播放页，弹幕编辑框打开时误触即丢（X-41）
         text_title.setOnClickListener(view -> finish());
         text_title.setClickable(true);
+        //1.4.5：返回判定区从「标题 + 返回箭头」扩大为整块顶栏，
+        //标题、时间、电量这一片点哪都能退（原来只有标题文字那一条能点，小屏上很难命中）。
+        View playerTopBar = findViewById(R.id.top);
+        if (playerTopBar != null) {
+            playerTopBar.setOnClickListener(view -> finish());
+            playerTopBar.setClickable(true);
+        }
         //固定宽度返回热区：标题宽度=屏宽-clock_layout，1.2.9 加电量百分比后右侧块变宽，
         //标题可点范围跟着缩水；热区钉在左侧 72dp 不随右侧宽度变化。
         //圆屏模式下标题换行居中、左缘没有视觉锚点，隐藏该热区避免出现"看不见的退出区"
@@ -5754,8 +5897,31 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
     }
 
+    //联动按键（P2）：播放器直接 extends Activity，不走 BaseActivity 的 dispatchKeyEvent，
+    //此前绑定的实体键在播放页无效，与「软件处于前台时」的文案不符。这里补上同一入口；
+    //只有用户明确绑定的键才会被消费，未绑定的键照常进入下面的音量/快进逻辑。
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && KeyActionBinder.handle(this, event.getKeyCode(), event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        //调音面板打开时，音量键改成 1% 微调（1.4.5，
+        //「无极调音支持通过按键进行微调」；开关在内置播放器设置里）
+        if (isVolumePanelVisible()
+                && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            float delta = keyCode == KeyEvent.KEYCODE_VOLUME_UP ? 0.01f : -0.01f;
+            volumeGain = Math.max(0f, Math.min(1f, volumeGain + delta));
+            applyVolumeGain();
+            persistVolumeGain();
+            if (layout_volume != null) {
+                layout_volume.removeCallbacks(hideVolumePanel);
+                layout_volume.postDelayed(hideVolumePanel, 4000);
+            }
+            return true;
+        }
         //音量键（含 D-pad 上下）：短按系统音量 ±1 档 + 居中提示，按住 600ms 弹无极调音
         if (isPrepared && volumeKeyHelper != null && volumeKeyHelper.onKeyDown(keyCode, event))
             return true;
@@ -5777,8 +5943,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (isVolumePanelVisible()
+                && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            return true;
+        }
         if (volumeKeyHelper != null && volumeKeyHelper.onKeyUp(keyCode, event)) return true;
         return super.onKeyUp(keyCode, event);
+    }
+
+    /** 调音面板是否可见、且允许按键微调 */
+    private boolean isVolumePanelVisible() {
+        return layout_volume != null
+                && layout_volume.getVisibility() == View.VISIBLE
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_VOLUME_KEY_ADJUST, true);
     }
 
     /**
@@ -7199,10 +7376,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
 
             interactionChoiceLayout.removeAllViews();
-            
+
             for (InteractionVideoData.InteractionChoice choice : question.choices) {
                 if (choice.isHidden == 1) continue;
-                
+
                 if (choice.condition != null && !choice.condition.isEmpty()) {
                     if (!evaluateCondition(choice.condition)) {
                         continue;
@@ -7403,7 +7580,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             try {
                 long targetEdgeId = choice.id;
                 InteractionVideoData newData = InteractionVideoApi.getEdgeInfo(aid, null, interactionGraphVersion, targetEdgeId);
-                
+
                 if (newData == null) {
                     runOnUiThread(() -> MsgUtil.showMsg("获取互动视频数据失败"));
                     return;
@@ -7411,7 +7588,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                 interactionData = newData;
                 currentEdgeId = newData.edgeId;
-                
+
                 long targetCid = choice.cid;
                 if (targetCid > 0 && targetCid != cid) {
                     jumpToInteractionPage(targetCid, newData);
@@ -7456,7 +7633,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
                 
                 PlayerApi.getVideo(playerData, false);
-                
+
                 runOnUiThread(() -> {
                     if (destroyed)
                         return;
@@ -7519,7 +7696,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                         setDisplay();
                     });
-                    
+
                     layout_control.postDelayed(() -> CenterThreadPool.run(() -> {
                         if (destroyed)
                             return;

@@ -31,10 +31,14 @@ import com.RobinNotBad.BiliClient.activity.ImageViewerActivity;
 import com.RobinNotBad.BiliClient.activity.reply.ReplyInfoActivity;
 import com.RobinNotBad.BiliClient.activity.reply.WriteReplyActivity;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
+import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.api.ReplyApi;
+import com.RobinNotBad.BiliClient.api.VideoInfoApi;
 import com.RobinNotBad.BiliClient.listener.OnItemClickListener;
+import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.Reply;
 import com.RobinNotBad.BiliClient.model.UserInfo;
+import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.RadiusBackgroundSpan;
@@ -42,6 +46,7 @@ import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.ReplyTimestampLinker;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.bumptech.glide.Glide;
@@ -288,7 +293,18 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 replyHolder.userName.setMaxLines(3);
             }
 
+            //评论时间戳（1.4.5）：视频评论里高亮并可点，点一下跳到对应播放位置；
+        //文章/动态评论只高亮（没有"跳到视频位置"的语义）
+        if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_REPLY_TIMESTAMP_LINK, true)) {
+            final boolean videoReply = replyType == ReplyApi.REPLY_TYPE_VIDEO && oid > 0;
+            CharSequence linked = ReplyTimestampLinker.apply(reply.message,
+                    videoReply ? seconds -> jumpToReplyTimestamp(seconds) : null);
+            replyHolder.message.setText(linked);
+            replyHolder.message.setMovementMethod(videoReply
+                    ? android.text.method.LinkMovementMethod.getInstance() : null);
+        } else {
             replyHolder.message.setText(reply.message);
+        }
             StringUtil.setCopy(replyHolder.message);
             replyHolder.message.setOnTouchListener(StringUtil.CLICKABLE_SPAN_TOUCH_LISTENER);
 
@@ -569,6 +585,36 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             replyHolder.lastImageUrl = null;
         }
         super.onViewRecycled(holder);
+    }
+
+    /**
+     * 点评论里的时间戳跳到视频对应位置（1.4.5）。
+     *
+     * <p>评论区只知道 oid（=aid），没有现成的 PlayerData，所以先拉一次视频信息再起播；
+     * 这次请求发生在用户明确点击之后，失败也只影响这一次跳转。
+     */
+    private void jumpToReplyTimestamp(final int seconds) {
+        if (seconds < 0) return;
+        MsgUtil.showMsg("正在打开视频对应位置…");
+        CenterThreadPool.run(() -> {
+            try {
+                VideoInfo info = VideoInfoApi.getVideoInfo(oid);
+                //已知限制（审查 P2）：B站评论按 aid 拉取，评论对象不携带「属于哪个分P」，
+                //评论区也不持有用户当前观看的分P，因此这里固定跳 P1。要按评论真实分P跳转
+                //需服务端提供归属字段（当前 API 无），强行透传本地分P也只是猜测、并会侵入
+                //播放页→评论页的调用链；故保留 P1 口径并在 PR 中向维护者说明，不做伪精确实现。
+                PlayerData data = info.toPlayerData(0);
+                //用强制进度字段而非 progress：playurl 响应会用 last_play_time 覆盖 progress，
+                //forceProgressMs 会在 PlayerApi 的每个覆盖点被保留下来
+                data.forceProgressMs = seconds * 1000;
+                data.progress = data.forceProgressMs;
+                data.progressHint = "已跳转到评论时间点 " + StringUtil.toTime(seconds);
+                PlayerApi.getVideo(data, false);
+                PlayerApi.startGettingUrl(data);
+            } catch (Exception e) {
+                MsgUtil.err(e);
+            }
+        });
     }
 
     /**

@@ -31,6 +31,7 @@ public class SettingUIActivity extends BaseActivity {
 
     private EditText uiScaleInput, uiPaddingH, uiPaddingV, density_input;
     private EditText panelAlphaInput;
+    private EditText rotaryRecyclerInput, rotaryScrollInput;
     private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
     private SwitchMaterial liquidGlass;
     private EditText bgDimInput;
@@ -85,6 +86,19 @@ public class SettingUIActivity extends BaseActivity {
             panelAlphaInput.setText(String.valueOf(
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0)));
 
+            //表冠适配（从实验室并入本页）
+            SwitchMaterial rotarySwitch = findViewById(R.id.switch_rotary);
+            if (rotarySwitch != null) {
+                rotarySwitch.setChecked(SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false));
+                rotarySwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
+                        SharedPreferencesUtil.putBoolean("ui_rotatory_enable", isChecked));
+            }
+            rotaryRecyclerInput = findViewById(R.id.rotary_recycler_input);
+            if (rotaryRecyclerInput != null)
+                rotaryRecyclerInput.setText(String.valueOf(SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f)));
+            rotaryScrollInput = findViewById(R.id.rotary_scroll_input);
+            if (rotaryScrollInput != null)
+                rotaryScrollInput.setText(String.valueOf(SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f)));
             //卡片外观微调（2026-12-05）：圆角 / 描边明显度 / 动画速度
             cardRadiusInput = findViewById(R.id.ui_card_radius_input);
             cardRadiusInput.setText(String.valueOf(
@@ -103,7 +117,6 @@ public class SettingUIActivity extends BaseActivity {
                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, isChecked);
                 MsgUtil.showMsg(isChecked ? "已开启液态玻璃\n返回其他页面后生效" : "已关闭液态玻璃");
             });
-
             SwitchMaterial newUi = findViewById(R.id.switch_new_ui);
             newUi.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true));
             newUi.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -188,16 +201,88 @@ public class SettingUIActivity extends BaseActivity {
                 MsgUtil.showMsg(isChecked ? "顶栏渐隐黑已开启\n返回页面即生效" : "顶栏渐隐黑已关闭\n返回页面即生效");
             });
 
-            //旧版消息页样式（用户反馈 2026-11-27）：布局在 MessageActivity.onCreate 里二选一，
-            //所以改完要重进消息页；默认 false，不改变绝大多数用户的现有观感
-            SwitchMaterial msgLegacy = findViewById(R.id.switch_msg_legacy);
-            msgLegacy.setChecked(SharedPreferencesUtil.getBoolean(
-                    SharedPreferencesUtil.MSG_UI_LEGACY, false));
-            msgLegacy.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, isChecked);
-                MsgUtil.showMsg(isChecked ? "已切回旧版消息页样式\n重进消息页生效"
-                        : "已恢复新版消息页样式\n重进消息页生效");
-            });
+            //时间居中（界面设置）：把标题栏时间调到正中央，默认关（时间贴右）。
+            //BaseActivity.setRound 每次 onStart 都会复核，返回页面即生效。
+            SwitchMaterial timeCenter = findViewById(R.id.switch_time_center);
+            if (timeCenter != null) {
+                timeCenter.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.TIME_CENTER_TITLE, false));
+                timeCenter.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.TIME_CENTER_TITLE, isChecked);
+                    MsgUtil.showMsg(isChecked ? "时间已调到标题栏中央\n返回页面即生效"
+                            : "时间已恢复贴右\n返回页面即生效");
+                });
+            }
+
+            //消息页展示模式（1.4.5）：14 大列表 / 22 小列表 / 41 小图标；重进消息页生效。
+            final String[] msgLayoutLabels = {"14 大列表", "22 小列表", "41 小图标"};
+            final TextView msgLayoutDesc = findViewById(R.id.msg_layout_desc);
+            Runnable refreshMsgLayoutDesc = () -> {
+                if (msgLayoutDesc == null) return;
+                int mode = SharedPreferencesUtil.getInt(SharedPreferencesUtil.REFIX_MSG_LAYOUT_MODE, 0);
+                if (mode < 0 || mode > 2) mode = 0;
+                msgLayoutDesc.setText("当前：" + msgLayoutLabels[mode] + "\n14 大列表 / 22 小列表 / 41 小图标，适配小屏与圆屏；重进消息页生效");
+            };
+            refreshMsgLayoutDesc.run();
+            View msgLayoutCard = findViewById(R.id.msg_layout_card);
+            if (msgLayoutCard != null) msgLayoutCard.setOnClickListener(view ->
+                    new AdaptiveDialog.Builder(SettingUIActivity.this)
+                            .setTitle("消息页展示模式")
+                            .setSingleChoiceItems(msgLayoutLabels,
+                                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.REFIX_MSG_LAYOUT_MODE, 0),
+                                    (dialog, which) -> {
+                                        SharedPreferencesUtil.putInt(SharedPreferencesUtil.REFIX_MSG_LAYOUT_MODE, which);
+                                        dialog.dismiss();
+                                        refreshMsgLayoutDesc.run();
+                                        MsgUtil.showMsg("已切换为" + msgLayoutLabels[which] + "\n重进消息页生效");
+                                    })
+                            .setNegativeButton("取消", null)
+                            .show());
+
+            //主菜单列数（1.4.5-2）：2 列 / 3 列
+            final String[] menuColLabels = {"2 列", "3 列"};
+            final TextView menuColDesc = findViewById(R.id.menu_columns_desc);
+            Runnable refreshMenuColDesc = () -> {
+                if (menuColDesc == null) return;
+                int cols = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 3);
+                if (cols != 2 && cols != 3) cols = 3;
+                menuColDesc.setText("当前：" + menuColLabels[cols == 2 ? 0 : 1] + "\n重进主菜单生效");
+            };
+            refreshMenuColDesc.run();
+            View menuColCard = findViewById(R.id.menu_columns_card);
+            if (menuColCard != null) menuColCard.setOnClickListener(view ->
+                    new AdaptiveDialog.Builder(SettingUIActivity.this)
+                            .setTitle("主菜单列数")
+                            .setSingleChoiceItems(menuColLabels,
+                                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 3) == 2 ? 0 : 1,
+                                    (dialog, which) -> {
+                                        SharedPreferencesUtil.putInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, which == 0 ? 2 : 3);
+                                        dialog.dismiss();
+                                        refreshMenuColDesc.run();
+                                        MsgUtil.showMsg("已切换为" + menuColLabels[which] + "\n重进主菜单生效");
+                                    })
+                            .setNegativeButton("取消", null)
+                            .show());
+
+            //我的页圆形按钮（1.4.5-2）：开关 + 名字显示开关，重进我的页生效
+            SwitchMaterial myspaceRound = findViewById(R.id.switch_myspace_round);
+            if (myspaceRound != null) {
+                myspaceRound.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.MYSPACE_ROUND_BUTTONS, false));
+                myspaceRound.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MYSPACE_ROUND_BUTTONS, isChecked);
+                    MsgUtil.showMsg("已" + (isChecked ? "开启" : "关闭") + "圆形按钮\n重进我的页生效");
+                });
+            }
+            SwitchMaterial myspaceLabel = findViewById(R.id.switch_myspace_label);
+            if (myspaceLabel != null) {
+                myspaceLabel.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.MYSPACE_SHOW_LABELS, true));
+                myspaceLabel.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MYSPACE_SHOW_LABELS, isChecked);
+                    MsgUtil.showMsg("圆形按钮" + (isChecked ? "显示" : "隐藏") + "名字\n重进我的页生效");
+                });
+            }
 
             SwitchMaterial quickSwipe = findViewById(R.id.switch_quick_swipe);
             //默认关闭（与 BaseActivity 的读取口径保持一致）
@@ -432,6 +517,23 @@ public class SettingUIActivity extends BaseActivity {
             }
         }
 
+        //表冠灵敏度：允许 0（走默认值），非法/越界输入忽略
+        if (rotaryRecyclerInput != null && !rotaryRecyclerInput.getText().toString().isEmpty()) {
+            try {
+                float v = Float.parseFloat(rotaryRecyclerInput.getText().toString());
+                if (v >= 0f && v <= 20f) SharedPreferencesUtil.putFloat("ui_rotatory_recycler", v);
+            } catch (NumberFormatException e) {
+                Logu.i("rotary", "非法输入已忽略：" + rotaryRecyclerInput.getText().toString());
+            }
+        }
+        if (rotaryScrollInput != null && !rotaryScrollInput.getText().toString().isEmpty()) {
+            try {
+                float v = Float.parseFloat(rotaryScrollInput.getText().toString());
+                if (v >= 0f && v <= 20f) SharedPreferencesUtil.putFloat("ui_rotatory_scroll", v);
+            } catch (NumberFormatException e) {
+                Logu.i("rotary", "非法输入已忽略：" + rotaryScrollInput.getText().toString());
+            }
+        }
         //卡片外观三项：与上面同一套宽容口径，越界不保存
         if (cardRadiusInput != null && !cardRadiusInput.getText().toString().isEmpty()) {
             try {

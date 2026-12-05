@@ -91,6 +91,18 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
         sectionList.add(new SettingSection("input_float", "软件音量增益（0-100）", "player_volume_gain",
                 "软件增益，100 为原音量。系统音量档位很少的设备（手表/点读笔）用它可以调出 35 这种精确档位；"
                         + "与播放页长按音量按钮打开的滑条是同一个值", "100"));
+        //条目21：静音播放的实现方式——软件增益置零只影响本app；系统音量置零会影响整个系统
+        sectionList.add(new SettingSection("choose", "静音播放方式", "player_mute_mode",
+                "点「静音播放」时把哪里置零：软件增益只静音本应用、可随时用调音滑条恢复；系统音量会把整机媒体音量归零（记得调回来）",
+                "0", new String[]{"无极调音置零（推荐）", "系统音量置零"}));
+        sectionList.add(new SettingSection("switch", "默认静音播放", SharedPreferencesUtil.REFIX_DEFAULT_MUTE,
+                "每次进视频都默认静音起播；播放页仍可随时调音恢复", "false"));
+        //条目10：调音时自动暂停视频，关闭调音面板后恢复
+        sectionList.add(new SettingSection("switch", "调音时暂停视频", SharedPreferencesUtil.REFIX_VOLUME_PAUSE_VIDEO,
+                "打开无极调音面板时自动暂停视频，方便听准音量；关闭面板后自动恢复", "true"));
+        //条目22：调音面板的按键微调与数值输入
+        sectionList.add(new SettingSection("switch", "调音支持按键/数值微调", SharedPreferencesUtil.REFIX_VOLUME_KEY_ADJUST,
+                "调音面板打开时可用音量键 ±1%、点百分比直接输入数值；关闭后只能拖滑条，避免误触", "true"));
         //纯音频播放：原「听视频模式」，按实际效果改名（2026-11-07 设置页重构）
         sectionList.add(new SettingSection("switch", "纯音频播放（听视频）", "player_audio_only",
                 context.getString(R.string.desc_audio_only), "false"));

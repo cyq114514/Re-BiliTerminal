@@ -752,6 +752,23 @@
                     android:textColor="@color/textwhite"
                     android:textSize="13sp" />
 
+                <!-- 调音面板的确认键（1.4.5）：点它立即落盘并收起面板，
+                     不用等 4 秒自动隐藏。用 TextView 而不是 MaterialButton：
+                     播放页是 Theme.NoSwipe（非 MaterialComponents）主题，MaterialButton 会 inflate 失败 -->
+                <TextView
+                    android:id="@+id/text_volume_confirm"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/player_panel_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingHorizontal="18dp"
+                    android:paddingVertical="6dp"
+                    android:text="完成"
+                    android:textColor="@color/textwhite"
+                    android:textSize="12sp" />
+
             </LinearLayout>
 
         </LinearLayout>
