@@ -1157,6 +1157,12 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         handler.postDelayed(hideControlsRunnable, AUTO_HIDE_MS);
     }
 
+    /** 底栏播放/暂停键：与双击画面走同一入口 */
+    @Override
+    public void onTogglePlay() {
+        togglePlay();
+    }
+
     private void togglePlay() {
         if (player == null || !prepared) return;
         if (player.isPlaying()) {

@@ -167,7 +167,6 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
-        android:layout_toStartOf="@+id/actionColumn"
         android:orientation="vertical"
         android:paddingStart="8dp"
         android:paddingEnd="8dp"
@@ -178,6 +177,7 @@
             android:id="@+id/textAuthor"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="56dp"
             android:shadowColor="@color/bgblack"
             android:shadowDx="2.0"
             android:shadowRadius="3.0"
@@ -189,6 +189,7 @@
             android:id="@+id/textMeta"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="56dp"
             android:alpha="0.75"
             android:shadowColor="@color/bgblack"
             android:shadowDx="2.0"
@@ -201,6 +202,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="1dp"
+            android:layout_marginEnd="56dp"
             android:ellipsize="end"
             android:maxLines="2"
             android:shadowColor="@color/bgblack"
@@ -220,18 +222,18 @@
             android:thumb="@drawable/player_selector_progress"
             android:thumbOffset="8dp" />
 
-        <!-- 时间 + 单独的音量键（用户反馈 2026-11-07）：单击减/加一档系统音量，长按弹无极调音 -->
-        <LinearLayout
+        <!-- 时间 + 音量/播放键：时间贴左，三颗控制键在整行里居中（与播放页底栏一致）。
+             此前用 weight 把时间撑满，三个键被挤到最右边，视觉上整行是歪的 -->
+        <RelativeLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_height="wrap_content">
 
             <TextView
                 android:id="@+id/textTime"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:layout_alignParentStart="true"
+                android:layout_centerVertical="true"
                 android:alpha="0.8"
                 android:shadowColor="@color/bgblack"
                 android:shadowDx="2.0"
@@ -240,27 +242,48 @@
                 android:textColor="@color/textwhite"
                 android:textSize="11sp" />
 
-            <ImageButton
-                android:id="@+id/volDown"
-                android:layout_width="26dp"
-                android:layout_height="26dp"
-                android:adjustViewBounds="true"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="音量减"
-                android:scaleType="fitCenter"
-                android:src="@mipmap/soundcut" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_centerInParent="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <ImageButton
-                android:id="@+id/volUp"
-                android:layout_width="26dp"
-                android:layout_height="26dp"
-                android:layout_marginStart="4dp"
-                android:adjustViewBounds="true"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="音量加"
-                android:scaleType="fitCenter"
-                android:src="@mipmap/soundadd" />
-        </LinearLayout>
+                <ImageButton
+                    android:id="@+id/volDown"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:adjustViewBounds="true"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="音量减"
+                    android:scaleType="fitCenter"
+                    android:src="@mipmap/soundcut" />
+
+                <!-- 播放/暂停：与播放页底栏同位置（音量减与音量加之间）。此前短视频页只有
+                     「双击画面」和暂停时的居中 play 图标，底栏没有常驻播放键，用户反馈"暂停按钮消失了" -->
+                <ImageButton
+                    android:id="@+id/btnPlayPause"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_marginStart="4dp"
+                    android:adjustViewBounds="true"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="暂停"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_pause_16" />
+
+                <ImageButton
+                    android:id="@+id/volUp"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_marginStart="4dp"
+                    android:adjustViewBounds="true"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="音量加"
+                    android:scaleType="fitCenter"
+                    android:src="@mipmap/soundadd" />
+            </LinearLayout>
+        </RelativeLayout>
 
     </LinearLayout>
 
