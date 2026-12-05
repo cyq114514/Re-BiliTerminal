@@ -179,8 +179,38 @@ public class SharedPreferencesUtil {
         sharedPreferences.edit().putString(key, value).commit();
     }
 
+    /**
+     * 类型对不上时的原始值：SP 里实际存的是别的类型（历史版本改过同一个 key 的类型）。
+     *
+     * <p>裸调 {@code getInt/getLong/getFloat/getBoolean} 遇到这种情况抛 {@code ClassCastException}，
+     * 直接崩掉调用页；这里取原始值做一次宽松转换，转不了才回默认值。
+     * 与 {@link #getString} 的兜底是同一条策略（1.2.9 横滑调进度崩在类型不匹配上）。
+     */
+    private static Object readRaw(String key) {
+        try {
+            return sharedPreferences.getAll().get(key);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     public static int getInt(String key, int def) {
-        return sharedPreferences != null ? sharedPreferences.getInt(key, def) : def;
+        if (sharedPreferences == null) return def;
+        try {
+            return sharedPreferences.getInt(key, def);
+        } catch (ClassCastException e) {
+            Object raw = readRaw(key);
+            if (raw instanceof Number) return ((Number) raw).intValue();
+            if (raw instanceof Boolean) return ((Boolean) raw) ? 1 : 0;
+            if (raw instanceof String) {
+                try {
+                    return Integer.parseInt(((String) raw).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            Logu.w("sp", "getInt 类型兜底 " + key + " -> " + raw);
+            return def;
+        }
     }
 
     public static void putInt(String key, int value) {
@@ -188,7 +218,22 @@ public class SharedPreferencesUtil {
     }
 
     public static long getLong(String key, long def) {
-        return sharedPreferences != null ? sharedPreferences.getLong(key, def) : def;
+        if (sharedPreferences == null) return def;
+        try {
+            return sharedPreferences.getLong(key, def);
+        } catch (ClassCastException e) {
+            Object raw = readRaw(key);
+            if (raw instanceof Number) return ((Number) raw).longValue();
+            if (raw instanceof Boolean) return ((Boolean) raw) ? 1L : 0L;
+            if (raw instanceof String) {
+                try {
+                    return Long.parseLong(((String) raw).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            Logu.w("sp", "getLong 类型兜底 " + key + " -> " + raw);
+            return def;
+        }
     }
 
     public static void putLong(String key, long value) {
@@ -196,7 +241,25 @@ public class SharedPreferencesUtil {
     }
 
     public static boolean getBoolean(String key, boolean def) {
-        return sharedPreferences != null ? sharedPreferences.getBoolean(key, def) : def;
+        if (sharedPreferences == null) return def;
+        try {
+            return sharedPreferences.getBoolean(key, def);
+        } catch (ClassCastException e) {
+            Object raw = readRaw(key);
+            if (raw instanceof Boolean) return (Boolean) raw;
+            if (raw instanceof Number) return ((Number) raw).intValue() != 0;
+            if (raw instanceof String) {
+                String text = ((String) raw).trim();
+                if ("true".equalsIgnoreCase(text)) return true;
+                if ("false".equalsIgnoreCase(text)) return false;
+                try {
+                    return Integer.parseInt(text) != 0;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            Logu.w("sp", "getBoolean 类型兜底 " + key + " -> " + raw);
+            return def;
+        }
     }
 
     public static void putBoolean(String key, boolean value) {
@@ -208,7 +271,22 @@ public class SharedPreferencesUtil {
     }
 
     public static float getFloat(String key, float def) {
-        return sharedPreferences != null ? sharedPreferences.getFloat(key, def) : def;
+        if (sharedPreferences == null) return def;
+        try {
+            return sharedPreferences.getFloat(key, def);
+        } catch (ClassCastException e) {
+            Object raw = readRaw(key);
+            if (raw instanceof Number) return ((Number) raw).floatValue();
+            if (raw instanceof Boolean) return ((Boolean) raw) ? 1f : 0f;
+            if (raw instanceof String) {
+                try {
+                    return Float.parseFloat(((String) raw).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            Logu.w("sp", "getFloat 类型兜底 " + key + " -> " + raw);
+            return def;
+        }
     }
 
     public static void removeValue(String key) {
