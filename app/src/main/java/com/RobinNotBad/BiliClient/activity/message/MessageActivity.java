@@ -50,6 +50,8 @@ public class MessageActivity extends InstanceActivity {
     private boolean firstResume = true;
     private boolean loadingSessions;
     private boolean loadingUnread;
+    /** 旧版消息页样式：只影响布局与未读文案，其余逻辑两版共用 */
+    private boolean legacyUi;
     /** 新版入口的右上角未读红点（旧版布局不用，保持 1.3.9 的「(n未读)」文案） */
     private TextView replyBadge, likeBadge, atBadge;
     /** 底部「新消息」悬浮胶囊；同一时刻只留一个 */
@@ -65,7 +67,10 @@ public class MessageActivity extends InstanceActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        asyncInflate(R.layout.activity_message, (layoutView, resId) -> {
+        //旧版消息页样式（1.4.6 follow-up）：布局在 activity_message_legacy.xml，开关在「设置 → 界面」；
+        //默认 false，保持新版三模式；改完重进消息页生效
+        legacyUi = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, false);
+        asyncInflate(legacyUi ? R.layout.activity_message_legacy : R.layout.activity_message, (layoutView, resId) -> {
             SwipeRefreshLayout swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
             this.swipeRefreshLayout = swipeRefreshLayout;
             //此前禁用下拉刷新，会话/未读只能靠重进页面更新；打开后返回消息页也能手动刷
@@ -76,9 +81,13 @@ public class MessageActivity extends InstanceActivity {
             //1.4.5：按「消息页展示模式」重排入口卡（只动新版布局，旧版保持 1.3.9 原样）。
             //必须在绑定点击之前做完：重排只是把同一批入口 View 换父容器，id 不变，
             //后面的 findViewById / 未读数更新走的还是同一套逻辑。
-            applyMsgLayoutMode();
-            //未读数改成入口右上角的红点 + 数字
-            installUnreadBadges();
+            //1.4.5：按「消息页展示模式」重排入口卡（只动新版布局，旧版保持 1.3.9 原样）。
+            //旧版不重排也不装红点，未读文案由 applyUnreadCounts 走旧版 suffix。
+            if (!legacyUi) {
+                applyMsgLayoutMode();
+                //未读数改成入口右上角的红点 + 数字
+                installUnreadBadges();
+            }
 
             View settingBtn = findViewById(R.id.setting_btn);
             settingBtn.setOnClickListener(view -> {
@@ -200,6 +209,13 @@ public class MessageActivity extends InstanceActivity {
         TextView replyText = findViewById(R.id.reply_text);
         TextView likeText = findViewById(R.id.like_text);
         TextView atText = findViewById(R.id.at_text);
+        if (legacyUi) {
+            //旧版：未读数直接写回入口文案，保持 1.3.9 的「(n未读)」
+            if (replyText != null) replyText.setText("回复我的" + unreadSuffix(reply));
+            if (likeText != null) likeText.setText("收到的赞" + unreadSuffix(like));
+            if (atText != null) atText.setText("@我" + unreadSuffix(at));
+            return;
+        }
         //有红点时文字只写入口名：数字只在红点里出现一次（半屏宽格子也放得下）
         if (replyText != null) replyText.setText("回复我的");
         if (likeText != null) likeText.setText("收到的赞");
@@ -219,6 +235,12 @@ public class MessageActivity extends InstanceActivity {
         lastUnreadTotal = total;
         if (!grew || total <= 0) return;
         showUnreadBubble(total, reply, like, at);
+    }
+
+    /** 未读数后缀：旧版沿用 1.3.9 的「(n未读)」，新版只写「(n)」 */
+    private String unreadSuffix(int count) {
+        if (count <= 0) return "";
+        return legacyUi ? ("(" + count + "未读)") : ("(" + count + ")");
     }
 
     // ---------------------------------------------------------------- 消息入口展示模式

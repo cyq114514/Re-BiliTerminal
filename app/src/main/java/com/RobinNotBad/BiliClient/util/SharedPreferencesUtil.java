@@ -128,6 +128,15 @@ public class SharedPreferencesUtil {
     public static final String REFIX_NETWORK_RESTORE_TOAST = "refix_network_restore_toast";
     /** 消息页展示模式：0 = 14 大列表 / 1 = 22 小列表 / 2 = 41 小图标（界面设置） */
     public static final String REFIX_MSG_LAYOUT_MODE = "refix_msg_layout_mode";
+    /** 弹窗点外部空白是否关闭（界面设置，默认开：保留旧行为，点外部关闭） */
+    public static final String DIALOG_CANCEL_ON_TOUCH_OUTSIDE = "dialog_cancel_on_touch_outside";
+    /**
+     * 消息页使用 1.3.9 的旧版布局（true）。
+     *
+     * <p>默认 false：保持新版三模式；开启后回到 1.3.9 的四张全宽入口卡竖排
+     * （含 `(n未读)` 旧文案）。只换布局与文案，加载/点击/下拉刷新逻辑不变。
+     */
+    public static final String MSG_UI_LEGACY = "msg_ui_legacy";
     /** 时间调到标题栏中央（界面设置，默认关：保持时间贴右） */
     public static final String TIME_CENTER_TITLE = "time_center_title";
     /** 主菜单列数：2 或 3（界面设置）；默认 2 */

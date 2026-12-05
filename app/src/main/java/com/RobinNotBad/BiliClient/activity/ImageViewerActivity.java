@@ -86,7 +86,7 @@ public class ImageViewerActivity extends BaseActivity {
         //只关掉这一项，所以按开关选主题即可，既不会误伤 ViewPager 的左右翻页/PhotoView 缩放，
         //也不用在运行时去改 DecorView（窗口属性没有公开的关闭入口）。
         boolean disableSwipe = SharedPreferencesUtil.getBoolean(
-                SharedPreferencesUtil.REFIX_IMAGE_DISABLE_SWIPE, true);
+                SharedPreferencesUtil.REFIX_IMAGE_DISABLE_SWIPE, false);
         setTheme(disableSwipe ? R.style.Theme_NoSwipe_AppCompat : R.style.Theme_BiliClient);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_image_viewer);

@@ -234,7 +234,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_gravity="center"
-                        android:text="分支维护者"
+                        android:text="分支发起者"
                         android:textSize="14sp" />
 
                     <com.google.android.material.card.MaterialCardView
@@ -268,7 +268,7 @@
                                 android:layout_marginBottom="1dp"
                                 android:ellipsize="end"
                                 android:singleLine="true"
-                                android:text="cyq114514"
+                                android:text="你滴勋宗"
                                 app:layout_constraintBottom_toTopOf="@+id/cyqDesc"
                                 app:layout_constraintStart_toEndOf="@id/cyqAvatar"
                                 app:layout_constraintTop_toTopOf="@id/cyqAvatar" />
@@ -282,7 +282,7 @@
                                 android:layout_marginBottom="2dp"
                                 android:alpha="0.7"
                                 android:singleLine="true"
-                                android:text="Re：哔哩终端 分支维护者"
+                                android:text="Re：哔哩终端 分支发起者"
                                 android:textSize="11sp"
                                 app:layout_constraintBottom_toBottomOf="@+id/cyqAvatar"
                                 app:layout_constraintEnd_toEndOf="parent"
@@ -299,7 +299,7 @@
                         android:layout_height="wrap_content"
                         android:layout_gravity="center"
                         android:layout_marginTop="8dp"
-                        android:text="联合维护者"
+                        android:text="分支贡献者"
                         android:textSize="14sp" />
 
                     <com.google.android.material.card.MaterialCardView
@@ -347,7 +347,7 @@
                                 android:layout_marginBottom="2dp"
                                 android:alpha="0.7"
                                 android:singleLine="true"
-                                android:text="Re：哔哩终端 联合维护者"
+                                android:text="Re：哔哩终端 分支贡献者"
                                 android:textSize="11sp"
                                 app:layout_constraintBottom_toBottomOf="@+id/qcumberAvatar"
                                 app:layout_constraintEnd_toEndOf="parent"
@@ -357,6 +357,64 @@
                         </androidx.constraintlayout.widget.ConstraintLayout>
 
                     </com.google.android.material.card.MaterialCardView>
+
+                    <!-- 分支贡献者（紫色空灵，UID 591904067）：与 qcumber100 同一套内嵌卡片，头像/昵称实时拉取 -->
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/zise_card"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp">
+
+                        <androidx.constraintlayout.widget.ConstraintLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content">
+
+                            <ImageView
+                                android:id="@+id/ziseAvatar"
+                                android:layout_width="0dp"
+                                android:layout_height="0dp"
+                                android:layout_marginStart="8dp"
+                                android:adjustViewBounds="true"
+                                app:layout_constraintBottom_toBottomOf="parent"
+                                app:layout_constraintDimensionRatio="1:1"
+                                app:layout_constraintHeight_percent="0.7"
+                                app:layout_constraintStart_toStartOf="parent"
+                                app:layout_constraintTop_toTopOf="parent" />
+
+                            <TextView
+                                android:id="@+id/ziseName"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_marginTop="2dp"
+                                android:layout_marginBottom="1dp"
+                                android:ellipsize="end"
+                                android:singleLine="true"
+                                android:text="紫色空灵"
+                                app:layout_constraintBottom_toTopOf="@+id/ziseDesc"
+                                app:layout_constraintStart_toEndOf="@id/ziseAvatar"
+                                app:layout_constraintTop_toTopOf="@id/ziseAvatar" />
+
+                            <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
+                                android:id="@+id/ziseDesc"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_marginTop="1dp"
+                                android:layout_marginBottom="2dp"
+                                android:alpha="0.7"
+                                android:singleLine="true"
+                                android:text="Re：哔哩终端 分支贡献者"
+                                android:textSize="11sp"
+                                app:layout_constraintBottom_toBottomOf="@+id/ziseAvatar"
+                                app:layout_constraintEnd_toEndOf="parent"
+                                app:layout_constraintStart_toEndOf="@id/ziseAvatar"
+                                app:layout_constraintTop_toBottomOf="@+id/ziseName" />
+
+                        </androidx.constraintlayout.widget.ConstraintLayout>
+
+                    </com.google.android.material.card.MaterialCardView>
+
 
                     <TextView
                         android:layout_width="match_parent"

@@ -214,6 +214,18 @@ public class SettingUIActivity extends BaseActivity {
                 });
             }
 
+            //弹窗点外部关闭（1.4.6 follow-up）：默认开，保留旧行为
+            SwitchMaterial dialogOutside = findViewById(R.id.switch_dialog_outside);
+            if (dialogOutside != null) {
+                dialogOutside.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.DIALOG_CANCEL_ON_TOUCH_OUTSIDE, true));
+                dialogOutside.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    SharedPreferencesUtil.putBoolean(
+                            SharedPreferencesUtil.DIALOG_CANCEL_ON_TOUCH_OUTSIDE, isChecked);
+                    MsgUtil.showMsg(isChecked ? "点弹窗外部关闭已开启" : "点弹窗外部关闭已关闭");
+                });
+            }
+
             //消息页展示模式（1.4.5）：14 大列表 / 22 小列表 / 41 小图标；重进消息页生效。
             final String[] msgLayoutLabels = {"14 大列表", "22 小列表", "41 小图标"};
             final TextView msgLayoutDesc = findViewById(R.id.msg_layout_desc);
@@ -238,6 +250,18 @@ public class SettingUIActivity extends BaseActivity {
                                     })
                             .setNegativeButton("取消", null)
                             .show());
+
+            //旧版消息页样式（1.4.6 follow-up）：默认关，关掉后是新版三模式
+            SwitchMaterial msgLegacy = findViewById(R.id.switch_msg_legacy);
+            if (msgLegacy != null) {
+                msgLegacy.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.MSG_UI_LEGACY, false));
+                msgLegacy.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, isChecked);
+                    MsgUtil.showMsg(isChecked ? "已切回旧版消息页样式\n重进消息页生效"
+                            : "已恢复新版消息页样式\n重进消息页生效");
+                });
+            }
 
             //主菜单列数（1.4.5-2）：2 列 / 3 列
             final String[] menuColLabels = {"2 列", "3 列"};

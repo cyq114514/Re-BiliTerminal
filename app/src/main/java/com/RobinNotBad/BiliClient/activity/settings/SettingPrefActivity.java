@@ -133,7 +133,7 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                     "识别实体按键并绑定返回、主菜单、搜索、刷新等动作，并拦截按键原本的作用（仅软件前台生效）", ""));
             //16 图片页禁用右滑退出
             sectionList.add(new SettingSection("switch", "图片页禁用右滑退出", SharedPreferencesUtil.REFIX_IMAGE_DISABLE_SWIPE,
-                    "看图时右滑不再直接退出，只能用返回键或左上角返回", "true"));
+                    "看图时右滑退出（默认允许，保持旧行为）；开启后只能用返回键或左上角返回", "false"));
             //18 断网恢复提示
             sectionList.add(new SettingSection("switch", "断网恢复提示", SharedPreferencesUtil.REFIX_NETWORK_RESTORE_TOAST,
                     "网络断开后重连时弹提示，并自动刷新当前列表页", "true"));

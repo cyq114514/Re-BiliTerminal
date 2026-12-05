@@ -79,12 +79,12 @@ public final class AdaptiveDialog {
         private CharSequence message;
         private boolean cancelable = true;
         /**
-         * 点窗口外空白是否关闭。默认 false（1.4.4 起的既有行为：小屏/圆屏点空白易误触、
-         * 且常点不到被误认为卡住，统一走底部「关闭/确认」按钮）。
-         * 需要标准「点外部关闭」的调用方可用 {@link #setCanceledOnTouchOutside(boolean)} 覆盖，
-         * 不再是一刀切的硬编码。
+         * 点窗口外空白是否关闭。默认读设置（默认 true：保留旧行为，点外部关闭）；
+         * 关闭后走底部「关闭/确认」按钮，避免小屏/圆屏点空白误触。
+         * 需要单次覆盖的调用方仍可用 {@link #setCanceledOnTouchOutside(boolean)}。
          */
-        private boolean canceledOnTouchOutside = false;
+        private boolean canceledOnTouchOutside =
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.DIALOG_CANCEL_ON_TOUCH_OUTSIDE, true);
         private String[] items;
         private boolean plainItems;
         private int checkedIndex = -1;
@@ -152,8 +152,9 @@ public final class AdaptiveDialog {
         }
 
         /**
-         * 点窗口外空白是否关闭。默认 false（走底部按钮，防小屏/圆屏误触）。
-         * 只有确实需要「点外部即关」的临时弹窗（如选单）才应显式传 true。
+         * 点窗口外空白是否关闭。默认读设置（默认 true：保留旧行为，点外部关闭）；
+         * 用户可在「设置 → 界面」关闭，关闭后走底部按钮，防小屏/圆屏误触。
+         * 单次调用可显式传值覆盖。
          */
         public Builder setCanceledOnTouchOutside(boolean canceledOnTouchOutside) {
             this.canceledOnTouchOutside = canceledOnTouchOutside;
@@ -247,9 +248,9 @@ public final class AdaptiveDialog {
             com.RobinNotBad.BiliClient.ui.theme.DialogStyle.apply(dialog);
 
             dialog.setCancelable(cancelable);
-            //1.4.4fix：默认所有弹窗走「关闭按钮」，不点空白关闭——小屏/圆屏上点空白区域
-            //既容易误触、又常常点不到（被误认为卡住）。无按钮的弹窗已在 buildButtons() 自动补
-            //一个底部居中的「关闭」。需要标准「点外部关闭」的调用方用 setCanceledOnTouchOutside(true) 覆盖。
+            //默认值来自「设置 → 界面 → 点击弹窗外部关闭」（默认开，保留旧行为）。
+            //关闭开关后不点空白关闭，改走底部按钮；无按钮的弹窗由 buildButtons() 自动补「关闭」。
+            //单次调用仍可用 setCanceledOnTouchOutside(...) 覆盖。
             dialog.setCanceledOnTouchOutside(canceledOnTouchOutside && cancelable);
             if (dismissListener != null) dialog.setOnDismissListener(dismissListener);
             if (cancelListener != null) dialog.setOnCancelListener(cancelListener);
