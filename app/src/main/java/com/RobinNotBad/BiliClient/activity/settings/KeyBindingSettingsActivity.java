@@ -1,13 +1,10 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
 import android.os.Bundle;
-import android.view.ViewGroup;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
-import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -18,6 +15,10 @@ import com.google.android.material.switchmaterial.SwitchMaterial;
  * 联动按键设置（1.4.5 #15）：把实体按键映射成应用内动作，并拦截按键原本的作用。
  *
  * <p>本页只承载本功能自己的开关与映射列表；入口在「设置 → 偏好设置」。
+ *
+ * <p>布局走 XML 而不是纯代码拼：页面必须有 {@code @id/top} 顶栏，否则
+ * {@link BaseActivity#setTopbarExit()} 拿到 null 直接 return，用户在这页就没有返回按钮、
+ * 只能靠系统返回键。字号/间距同样交给布局里的既有档位，不在 Java 里写 setTextSize。
  */
 public class KeyBindingSettingsActivity extends BaseActivity {
 
@@ -26,61 +27,19 @@ public class KeyBindingSettingsActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        //顶栏返回由 BaseActivity.onStart() 调 setTopbarExit() 挂上（见布局里的 @id/top）
+        setContentView(R.layout.activity_key_binding);
 
-        float d = getResources().getDisplayMetrics().density;
-        int pad = Math.round(12 * d);
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad, pad, pad);
-        scroll.addView(root, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView title = new TextView(this);
-        title.setText("联动按键");
-        title.setTextSize(16);
-        title.setPadding(0, 0, 0, Math.round(8 * d));
-        root.addView(title);
-
-        TextView intro = new TextView(this);
-        intro.setText("软件处于前台时，把实体按键映射成应用内动作，并拦截按键原本的作用（如调节音量）。退出软件后按键恢复系统原义。");
-        intro.setTextSize(12);
-        intro.setAlpha(0.8f);
-        intro.setPadding(0, 0, 0, Math.round(12 * d));
-        root.addView(intro);
-
-        SwitchMaterial enableSwitch = new SwitchMaterial(this);
-        enableSwitch.setText("启用联动按键");
+        SwitchMaterial enableSwitch = findViewById(R.id.key_binding_enable);
         enableSwitch.setChecked(SharedPreferencesUtil.getBoolean(
                 SharedPreferencesUtil.REFIX_KEY_BINDING_ENABLE, false));
         enableSwitch.setOnCheckedChangeListener((b, checked) ->
                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.REFIX_KEY_BINDING_ENABLE, checked));
-        root.addView(enableSwitch, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView bindLabel = new TextView(this);
-        bindLabel.setText("按键映射（点此绑定）");
-        bindLabel.setTextSize(14);
-        bindLabel.setPadding(0, Math.round(14 * d), 0, Math.round(4 * d));
-        root.addView(bindLabel);
-
-        descView = new TextView(this);
-        descView.setTextSize(13);
-        descView.setAlpha(0.85f);
-        descView.setPadding(Math.round(4 * d), 0, Math.round(4 * d), Math.round(8 * d));
+        descView = findViewById(R.id.key_binding_desc);
         refreshDesc();
         descView.setOnClickListener(v -> showBindDialog());
-        root.addView(descView);
-
-        TextView tip = new TextView(this);
-        tip.setText("可选动作：返回上一级、打开主菜单、退出软件、进入伪装模式、搜索、我的、收藏、历史、稍后再看、返回顶部、刷新。");
-        tip.setTextSize(11);
-        tip.setAlpha(0.7f);
-        root.addView(tip);
-
-        setContentView(scroll);
-        ThemeApplier.apply(root);
+        findViewById(R.id.key_binding_bind_label).setOnClickListener(v -> showBindDialog());
     }
 
     private void refreshDesc() {
