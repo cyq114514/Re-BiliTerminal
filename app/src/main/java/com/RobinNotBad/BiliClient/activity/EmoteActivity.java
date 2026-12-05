@@ -75,9 +75,16 @@ public class EmoteActivity extends BaseActivity {
                 if ((loaded == null || loaded.isEmpty()) && !EmoteApi.BUSINESS_REPLY.equals(from)) {
                     loaded = EmoteApi.getEmotes(EmoteApi.BUSINESS_REPLY);
                 }
-                final List<EmotePackage> packages = loaded;
+                final List<EmotePackage> packages = loaded != null ? loaded : java.util.Collections.emptyList();
                 runOnUiThread(() -> {
                     loading.setVisibility(View.GONE);
+                    //接口成功但面板为空（data/packages 缺失）时，旧代码会把 null 交给 PagerAdapter，
+                    //ViewPager.setAdapter 立刻调 getCount() → NPE（线上 3 条，OWW251 / FRM_Watch）。
+                    //这种场景没有可展示的内容，提示后留在原页即可，不必再建空 Pager
+                    if (packages.isEmpty()) {
+                        MsgUtil.showMsg("没有可用的表情包，请稍后再试");
+                        return;
+                    }
                     viewPager.setAdapter(new PagerAdapter(getSupportFragmentManager(), packages, origin -> {
                         origin.setOnListScroll(onScrollListener);
                         return origin;
@@ -160,7 +167,8 @@ public class EmoteActivity extends BaseActivity {
 
         @Override
         public int getCount() {
-            return emotes.size();
+            //兜底：调用方已拦住空面板，这里仍按空安全处理，避免再次把 null 抛给 ViewPager
+            return emotes == null ? 0 : emotes.size();
         }
 
         interface FragmentHandler {
