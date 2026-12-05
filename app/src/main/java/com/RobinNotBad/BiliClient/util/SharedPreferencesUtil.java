@@ -206,6 +206,16 @@ public class SharedPreferencesUtil {
         sharedPreferences.edit().putString(key, value).commit();
     }
 
+    /**
+     * 同步写整数：写盘完成才返回。用途同 {@link #putStringSync}——
+     * 只给「写完马上杀进程」的路径用（如退出前记录待还原的系统媒体音量）。
+     */
+    public static void putIntSync(String key, int value) {
+        if (sharedPreferences == null) return;
+        //noinspection ApplySharedPref
+        sharedPreferences.edit().putInt(key, value).commit();
+    }
+
     public static int getInt(String key, int def) {
         return sharedPreferences != null ? sharedPreferences.getInt(key, def) : def;
     }

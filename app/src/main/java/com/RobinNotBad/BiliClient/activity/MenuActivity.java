@@ -397,6 +397,12 @@ public class MenuActivity extends BaseActivity {
     }
 
     private void doExit() {
+        //先还原静音起播留下的系统媒体音量：下面 finishAffinity 后紧接 killProcess，
+        //播放页的 onDestroy 未必来得及跑，不在这里还原就会把整机媒体音量留在 0
+        try {
+            com.RobinNotBad.BiliClient.util.MediaVolumeRestorer.restoreIfPending(this);
+        } catch (Throwable ignored) {
+        }
         //先清恢复栈：主动退出来不及执行 onDestroy，不清的话下次冷启动会重建退出前的页面链
         ResumePageUtil.clear();
         //再清整个任务栈：此前只 finish 一个 InstanceActivity 再 killProcess，任务栈里

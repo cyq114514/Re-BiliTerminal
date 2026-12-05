@@ -206,6 +206,11 @@ public final class KeyActionBinder {
                 //此前只 finishAffinity + killProcess，ResumePageUtil 的冷启动恢复链没清——
                 //下次冷启动 Splash 会把退出前的页面链重建出来，表现为"退出后又回到上次页面"。
                 //与菜单里的 doExit() 保持同一套干净退出流程。
+                //静音起播的系统音量也要在这里先还原：杀进程不保证走播放页 onDestroy
+                try {
+                    com.RobinNotBad.BiliClient.util.MediaVolumeRestorer.restoreIfPending(activity);
+                } catch (Throwable ignored) {
+                }
                 com.RobinNotBad.BiliClient.util.ResumePageUtil.clear();
                 try {
                     activity.finishAffinity();

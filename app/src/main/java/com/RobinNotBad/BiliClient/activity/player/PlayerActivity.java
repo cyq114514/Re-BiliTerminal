@@ -90,6 +90,7 @@ import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CookieGenerator;
 import com.RobinNotBad.BiliClient.util.Logu;
+import com.RobinNotBad.BiliClient.util.MediaVolumeRestorer;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
@@ -1019,17 +1020,21 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //无极调音：恢复上次的增益，并把 0~100 的滑条初始位置对上
         volumeGain = Math.max(0f, Math.min(1f, SharedPreferencesUtil.getFloat("player_volume_gain", 100f) / 100f));
         //静音起播（1.4.5）：详情页「静音播放」/「默认静音」写的一次性标记。
-        //放在恢复增益之后、应用之前，播放器首帧就是静音；用户在播放页拉滑条仍能随时恢复
-        if (SharedPreferencesUtil.getBoolean("player_mute_once", false)) {
-            SharedPreferencesUtil.putBoolean("player_mute_once", false);
+        //放在恢复增益之后、应用之前，播放器首帧就是静音；用户在播放页拉滑条仍能随时恢复。
+        //标志随本次播放的 Intent 传进来（PlayerData.muteOnStart），不再读写 SP——
+        //SP 方案会在"进分P页后取消"时把标记留到下一次无关播放上
+        if (getIntent().getBooleanExtra("mute_on_start", false)) {
             //静音方式（1.4.4fix #21）：0=软件增益置零（默认，仅本app）、1=系统媒体音量置零
             int muteMode = SharedPreferencesUtil.getInt("player_mute_mode", 0);
             if (muteMode == 1) {
                 try {
                     android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
                     if (am != null) {
-                        //静音只作用于本次播放：记下原音量，退出时还原；用户主动调音则放弃还原
+                        //静音只作用于本次播放：记下原音量，退出时还原；用户主动调音则放弃还原。
+                        //同时同步落盘一份：崩溃/被系统回收/退出时 killProcess 都可能跳过 onDestroy，
+                        //由 MediaVolumeRestorer 在下次启动或退出前兜底还原，避免整机媒体音量停在 0
                         savedMediaVolumeForMute = am.getStreamVolume(STREAM_MUSIC);
+                        MediaVolumeRestorer.remember(savedMediaVolumeForMute);
                         am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0);
                     }
                 } catch (Throwable ignored) {
@@ -3888,8 +3893,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @SuppressLint("SetTextI18n")
     public void changeVolume(Boolean add_or_cut) {
-        //用户主动调音量即视为接管音量控制：放弃"退出时还原静音前音量"，尊重用户这次的调整
+        //用户主动调音量即视为接管音量控制：放弃"退出时还原静音前音量"，尊重用户这次的调整。
+        //落盘记录也要一起清，否则下次冷启动会把用户这次的调整又还原掉
         savedMediaVolumeForMute = -1;
+        MediaVolumeRestorer.clear();
         int volumeNow = audioManager.getStreamVolume(STREAM_MUSIC);
         int volumeMax = audioManager.getStreamMaxVolume(STREAM_MUSIC);
         int volumeNew = volumeNow + (add_or_cut ? 1 : -1);
@@ -3914,6 +3921,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         } catch (Throwable t) {
             Logu.e("volume", "还原静音前媒体音量失败：" + t);
         }
+        //正常路径已还原：清掉落盘的兜底记录，避免下次冷启动再还原一次（此时用户可能已手动调过音量）
+        MediaVolumeRestorer.clear();
     }
 
     private final Runnable hideVolume = () -> text_volume.setVisibility(View.GONE);
@@ -5272,13 +5281,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //实体音量键同样是在改系统媒体音量：用户一按就等于接管，放弃退出时还原静音前音量。
                 //此前只有屏幕上的 changeVolume() 会清标记，实体会被退出还原覆盖掉用户的调整。
                 savedMediaVolumeForMute = -1;
+                MediaVolumeRestorer.clear();
                 flashCenterText("音量：" + percent + "%");
             }
 
             @Override
             public void showVolumePanel() {
-                //同样视为用户接管音量（打开调音面板时不再自动还原）
-                savedMediaVolumeForMute = -1;
+                //调音面板调的是软件增益（volumeGain），并不改动系统媒体音量，
+                //所以打开面板**不算**接管系统音量：静音起播留下的待还原记录必须保留，
+                //否则用户只是看一眼滑条，退出后系统音量就会永远停在 0。
+                //（此前这里也清 -1，属于过度放弃还原。）
                 //必须显式限定外层类：匿名类里未限定的同名调用会解析到自己，
                 //按住音量键 600ms 后就会无限递归直到 StackOverflow（线上 7 例）。
                 PlayerActivity.this.showVolumePanel();

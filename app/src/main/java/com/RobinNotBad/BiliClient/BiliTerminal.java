@@ -109,6 +109,10 @@ public class BiliTerminal extends Application {
             //崩溃捕获始终由 ErrorCatch 承担；上报开关只决定"传不传"，不影响崩溃页
             ErrorCatch.getInstance().init(context);
             CrashReportUtil.registerPreferenceListener(this);
+            //静音起播的兜底还原：上次若在静音状态被崩溃/系统回收/直接杀进程带走，
+            //onDestroy 不会执行，系统媒体音量会停在 0。这里在每次冷启动最早的机会补还原一次
+            //（无待还原记录时是纯读 SP，开销可忽略）
+            com.RobinNotBad.BiliClient.util.MediaVolumeRestorer.restoreIfPending(context);
             //低电量提醒（用户反馈 2026-11-07）：注册一次粘性电量广播，阈值与开关在偏好设置里
             com.RobinNotBad.BiliClient.util.BatteryLowAlert.install(context);
             //断网恢复提示是全应用级的一次性监听，挂在 Application 上

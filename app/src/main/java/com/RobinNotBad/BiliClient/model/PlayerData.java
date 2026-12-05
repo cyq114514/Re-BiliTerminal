@@ -33,6 +33,14 @@ public class PlayerData implements Parcelable {
     public int forceProgressMs = -1;
     /** forceProgressMs 生效时，播放器起播后提示的文案（如"已跳转到评论时间点"）；空串不提示 */
     public String progressHint = "";
+    /**
+     * 本次播放是否静音起播。
+     *
+     * <p>原实现用一次性 SP 标记 {@code player_mute_once} 传递，存在"串场"：详情页点了静音播放、
+     * 进到分P选择页后用户取消/返回，标记仍然留在 SP 里，下一次完全无关的播放会被莫名静音。
+     * 改为随 PlayerData 走 Parcelable，标记只属于这一次播放请求，取消即消失。
+     */
+    public boolean muteOnStart = false;
     /** 取流响应的 timelength（毫秒），视频真实总时长；0=未取得。弹幕分段数按它算（用户反馈：兜底 1 小时导致 66 分钟后弹幕消失） */
     public long durationMs = 0;
     public long cidHistory = 0;
@@ -135,6 +143,8 @@ public class PlayerData implements Parcelable {
         forceProgressMs = in.readInt();
         String rawHint = in.readString();
         progressHint = rawHint != null ? rawHint : "";
+        //静音起播标记：与 writeToParcel 末尾同序（追加字段只能加在最后）
+        muteOnStart = in.readInt() == 1;
         // dashData不序列化，下载时会重新获取
     }
 
@@ -192,6 +202,8 @@ public class PlayerData implements Parcelable {
         //评论时间戳跳转：强制进度与提示文案，与读取侧末尾同序
         dest.writeInt(forceProgressMs);
         dest.writeString(progressHint != null ? progressHint : "");
+        //静音起播标记：与读取侧末尾同序
+        dest.writeInt(muteOnStart ? 1 : 0);
         // dashData不序列化，下载时会重新获取
     }
 

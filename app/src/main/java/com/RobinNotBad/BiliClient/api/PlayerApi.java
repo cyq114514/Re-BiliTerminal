@@ -774,6 +774,8 @@ public class PlayerApi {
                     intent.putParcelableArrayListExtra("clipInfoList",
                             new ArrayList<>(playerData.clipInfoList));
                 if (playerData.qnStrList != null && playerData.qnValueList != null) { intent.putExtra("qnStrList", playerData.qnStrList).putExtra("qnValueList", playerData.qnValueList).putExtra("currentQuality", playerData.qn); }
+                //静音起播：随本次播放请求传递，播放页只认这一个来源（不再读一次性 SP）
+                if (playerData.muteOnStart) intent.putExtra("mute_on_start", true);
                 if (playerData.pagenames != null && playerData.cids != null && playerData.pagenames.size() > 1) {
                     intent.putStringArrayListExtra("pagenames", playerData.pagenames);
                     long[] cidArray = new long[playerData.cids.size()]; for (int i = 0; i < playerData.cids.size(); i++) cidArray[i] = playerData.cids.get(i);

@@ -891,9 +891,10 @@ public class VideoInfoFragment extends BaseFragment {
         //...经过测试，还是会释放，但会好很多
 
         //静音起播（1.4.5）：点了「静音播放」，或设置里开了「默认静音」。
-        //用一次性 SP 标记传给播放器，避免为此在 PlayerData/Parcelable 里加字段
+        //标记随 PlayerData 一起传（不再用一次性 SP）：用户进分P页后取消/返回时，
+        //标记跟着那个 PlayerData 一起丢弃，不会串到下一次无关播放上
         if (muteNextPlay || SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_DEFAULT_MUTE, false)) {
-            SharedPreferencesUtil.putBoolean("player_mute_once", true);
+            playerData.muteOnStart = true;
         }
         muteNextPlay = false;
 
