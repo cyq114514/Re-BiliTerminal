@@ -68,6 +68,7 @@ import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.PlayerSeekPolicies;
+import com.RobinNotBad.BiliClient.util.PlayerViewportPolicy;
 import com.RobinNotBad.BiliClient.util.VideoMetaManager;
 import com.RobinNotBad.BiliClient.api.BangumiApi;
 import com.RobinNotBad.BiliClient.api.DanmakuApi;
@@ -234,6 +235,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean isLocalAudioFile = false; // 标记是否为本地音频文件
 
     private int video_all, video_now_last;
+    //画面区域尺寸缓存：上一次已知有效的源视频宽高 + 上一次真正落盘的布局尺寸
+    //（回前台补算时源尺寸可能报 0；尺寸没变则不重排，避免闪一下）
+    private int lastSourceVideoWidth, lastSourceVideoHeight;
+    private int lastAppliedVideoWidth, lastAppliedVideoHeight;
+    private int lastAppliedScreenWidth, lastAppliedScreenHeight;
     //video_now 由 progressTimer 在后台线程写，退出路径（onPause/onStop/onDestroy，主线程）要读它做兜底上报，
     //必须 volatile，否则主线程可能读到 0 或旧值，上报的位置就是错的
     private volatile int video_now;
@@ -3019,18 +3025,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         if (destroyed || !isPrepared || ijkPlayer == null)
             return;
-        int width = ijkPlayer.getVideoWidth();
-        int height = ijkPlayer.getVideoHeight();
+        int liveWidth = ijkPlayer.getVideoWidth();
+        int liveHeight = ijkPlayer.getVideoHeight();
         Logu.v("screen", screen_width + "x" + screen_height);
-        Logu.v("video", width + "x" + height);
+        Logu.v("video", liveWidth + "x" + liveHeight);
 
-        // 在听视频模式下，视频宽高可能为0，跳过尺寸调整
-        // <=1 同样按未就绪处理：个别弱网流在 prepare 阶段会先给出 1×1，
-        // 若这里照着缩，Surface 又会回到 1px，表现就是黑屏但有声音
-        if (width <= 1 || height <= 1) {
-            Logu.v("视频尺寸", "视频宽高未就绪（" + width + "x" + height + "），保留全屏 Surface");
+        //<=1 按未就绪处理：个别弱网流在 prepare 阶段会先给出 1×1，若照着缩，
+        //Surface 又会回到 1px（表现是黑屏但有声音）；窗口重建期也可能报 0。
+        //此时用上一次已知有效的源尺寸兜底，而不是直接早退把歪掉的旧布局留在屏幕上
+        PlayerViewportPolicy.Size source = PlayerViewportPolicy.resolveSource(
+                liveWidth, liveHeight, lastSourceVideoWidth, lastSourceVideoHeight);
+        if (source == null) {
+            Logu.v("视频尺寸", "视频宽高未就绪且无缓存（" + liveWidth + "x" + liveHeight + "），保留全屏 Surface");
             return;
         }
+        if (PlayerViewportPolicy.isValid(liveWidth, liveHeight)) {
+            lastSourceVideoWidth = liveWidth;
+            lastSourceVideoHeight = liveHeight;
+        }
+        int width = source.width;
+        int height = source.height;
 
         //圆屏形态统一由 ScreenProfile 判定（API 19 安全、支持自动/强制三态）
         boolean roundLayout = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this);
@@ -3066,6 +3080,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         video_origX = (screen_width - video_width) / 2f;
         video_origY = (screen_height - video_height) / 2f;
 
+        //尺寸（含屏幕）都没变就不重排：回前台会主动补一次调用，重复设 layoutParams 会闪一下
+        if (video_width == lastAppliedVideoWidth && video_height == lastAppliedVideoHeight
+                && screen_width == lastAppliedScreenWidth && screen_height == lastAppliedScreenHeight) {
+            Logu.v("视频尺寸", "尺寸未变，跳过重排");
+            //布局已稳定就把遮罩收掉（与下方 params 命中分支同语义）
+            if (layout_video.getWidth() == video_width && layout_video.getHeight() == video_height
+                    && !layout_video.isLayoutRequested()) {
+                videoAspectMask.setVisibility(View.GONE);
+            }
+            return;
+        }
+
         RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) layout_video.getLayoutParams();
         if (params.width != video_width || params.height != video_height) {
             params.width = video_width;
@@ -3076,6 +3102,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 && !layout_video.isLayoutRequested()) {
             videoAspectMask.setVisibility(View.GONE);
         }
+        lastAppliedVideoWidth = video_width;
+        lastAppliedVideoHeight = video_height;
+        lastAppliedScreenWidth = screen_width;
+        lastAppliedScreenHeight = screen_height;
     }
 
     private void progressChange() {
@@ -5122,7 +5152,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //回到前台，后台播放通知没有存在的意义了
         PlaybackService.stop(this);
         scheduleSurfaceRecovery();
+        //回前台补算一次画面尺寸：切后台期间 Surface/窗口可能已重建，而布局还停在
+        //onPrepared 当时算出的结果上（表现是「载入中切后台再回来画面比例奇怪」）。
+        //等窗口重新布局完再算；尺寸没变时 changeVideoSize 内部会直接跳过，不会闪
+        if (!destroyed && isPrepared && !isAudioOnlyMode) {
+            View root = findViewById(R.id.root_layout);
+            if (root != null) {
+                root.removeCallbacks(resumeViewportRunnable);
+                root.postDelayed(resumeViewportRunnable, 300);
+            }
+        }
     }
+
+    private final Runnable resumeViewportRunnable = this::changeVideoSize;
 
     @Override
     protected void onStop() {
