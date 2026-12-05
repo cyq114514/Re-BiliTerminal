@@ -16,6 +16,7 @@ import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
@@ -221,13 +222,8 @@ public class MultiPageActivity extends BaseActivity {
         new AdaptiveDialog.Builder(this)
                 .setTitle("缓存全部")
                 .setMessage("将把 " + count + " 个未缓存的分P加入下载队列，清晰度用当前可用的最高档。")
-                .setPositiveButton("开始缓存", (dialog, which) -> {
-                    for (int i = 0; i < videoInfo.pagenames.size(); i++) {
-                        if (isPageCached(i)) continue;
-                        PlayerApi.startDownloading(videoInfo, i, qn);
-                    }
-                    MsgUtil.showMsg("已加入下载队列\n可在「缓存」页查看进度");
-                })
+                .setPositiveButton("开始缓存", (dialog, which) ->
+                        enqueueUncached(null, qn))
                 .setNegativeButton("取消", null)
                 .show();
     }
@@ -249,15 +245,48 @@ public class MultiPageActivity extends BaseActivity {
                 .setTitle("缓存选中分P")
                 .setMessage("将把选中的 " + count + " 个未缓存分P加入下载队列。")
                 .setPositiveButton("开始缓存", (dialog, which) -> {
-                    for (int i : selected) {
-                        if (i < 0 || i >= videoInfo.pagenames.size() || isPageCached(i)) continue;
-                        PlayerApi.startDownloading(videoInfo, i, qn);
-                    }
+                    enqueueUncached(selected, qn);
                     if (pageAdapter != null) pageAdapter.clearSelected();
-                    MsgUtil.showMsg("已加入下载队列\n可在「缓存」页查看进度");
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /**
+     * 把未缓存的分P批量入队（P2：后台做文件 IO，主线程入队）。
+     *
+     * <p>isPageCached 每个分P都要访问文件系统，批量时逐个在主线程做会卡顿；但入队最终
+     * 走到 {@link PlayerApi#startDownloading}，其中旧模式分支会 startActivity，必须留在主线程。
+     * 因此拆成两段：后台只判断并收集未缓存下标，回到主线程再统一入队。
+     *
+     * @param selected 为 null 时表示全部分P；否则只处理勾选的分P
+     */
+    private void enqueueUncached(final Set<Integer> selected, final int qn) {
+        if (videoInfo == null || videoInfo.pagenames == null) return;
+        CenterThreadPool.run(() -> {
+            final ArrayList<Integer> pendingPages = new ArrayList<>();
+            int total = videoInfo.pagenames.size();
+            if (selected == null) {
+                for (int i = 0; i < total; i++) {
+                    if (!isPageCached(i)) pendingPages.add(i);
+                }
+            } else {
+                for (int i : selected) {
+                    if (i >= 0 && i < total && !isPageCached(i)) pendingPages.add(i);
+                }
+            }
+            CenterThreadPool.runOnUiThread(() -> {
+                if (!ToolsUtil.isHostAlive(this)) return;
+                if (pendingPages.isEmpty()) {
+                    MsgUtil.showMsg("所选分P都已缓存");
+                    return;
+                }
+                for (int i : pendingPages) {
+                    PlayerApi.startDownloading(videoInfo, i, qn);
+                }
+                MsgUtil.showMsg("已加入下载队列\n可在「缓存」页查看进度");
+            });
+        });
     }
 
     /** 批量缓存的清晰度：详情页预取的 qn 列表里取最高一档，拿不到就退回 16（360P） */
