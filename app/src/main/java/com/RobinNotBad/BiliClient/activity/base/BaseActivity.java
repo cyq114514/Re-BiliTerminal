@@ -1173,6 +1173,12 @@ public class BaseActivity extends AppCompatActivity {
     @Subscribe(threadMode = ThreadMode.MAIN, sticky = true)
     public void onEvent(SnackEvent event) {
         if (isDestroyed()) return;
+        //P2：Snackbar 开关只决定「是否显示提示条」，不再决定 EventBus 是否注册。
+        //关闭时仍消费 sticky 事件，避免积压后在重新开启时集中弹出旧提示。
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SNACKBAR_ENABLE, true)) {
+            EventBus.getDefault().removeStickyEvent(event);
+            return;
+        }
         //挂到内容容器上而不是 DecorView：内容容器带着「界面边距」的 padding，提示条才会跟着内缩，
         //不会掉进圆屏设备的下巴里（DecorView 现在没有 padding 了，见 applyContentPadding）
         View host = findViewById(android.R.id.content);
@@ -1216,8 +1222,15 @@ public class BaseActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * 是否注册 EventBus。P2 修复：EventBus 同时承载 NetworkRestoredEvent（断网恢复刷新）、
+     * SnackEvent 等多种事件，不能由 SNACKBAR_ENABLE 单独门控——否则用户关闭 Snackbar 后
+     * 「断网恢复自动刷新」静默失效，但设置页仍显示已开启。Snackbar 显示开关已下沉到
+     * {@link #onEvent(SnackEvent)} 内部，仅控制提示条本身。需要彻底禁用 EventBus 的页面
+     * （如 CrashActivity）仍可覆写为 false。
+     */
     protected boolean eventBusEnabled() {
-        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SNACKBAR_ENABLE, true);
+        return true;
     }
 
     public void setDensity(int targetDensityDpi) {
