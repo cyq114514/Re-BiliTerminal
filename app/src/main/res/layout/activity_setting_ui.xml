@@ -91,7 +91,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingVertical="3dp">
+                    android:padding="10dp">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_new_ui"
@@ -122,7 +122,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingVertical="3dp">
+                    android:padding="10dp">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_bangumi_recommend"
@@ -152,7 +152,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingVertical="3dp">
+                    android:padding="10dp">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_round"
@@ -178,7 +178,8 @@
                  词典笔这类原生横屏设备此前只能被锁竖屏（整屏旋转 90°），无法自助修正 -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -209,7 +210,8 @@
             <!-- 顶栏渐隐黑（2026-11-14 反馈：私信页/下载页页头遮罩效果好，全局化） -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -309,10 +311,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingStart="6dp"
-                    android:paddingEnd="6dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="4dp">
+                    android:padding="10dp">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_bg_image"
