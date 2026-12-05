@@ -81,7 +81,8 @@
         ├─ 筛选项   select=7 个维度列，只套时间范围，最多 3000 行
         ├─ 全表总数 limit=0 + count=exact（只排除 launch）
         ├─ 最近一条 order=created_at.desc&limit=1
-        └─ 详情    id=eq.<id>&select=*
+        ├─ 详情    id=eq.<id>&select=*
+        └─ 活跃打点 crash_type=launch · 30 天窗口 · select=5 列（独立 controller，供活跃统计与两个分布面板）
 ```
 
 - **分页**：服务端 `limit/offset`；总数从响应头 `Content-Range` 读（Supabase 已通过
@@ -112,6 +113,8 @@
 | 受影响设备 | 扫描结果中 `install_id` 去重数（无 `install_id` 的行不计） |
 | 今日活跃设备 | `crash_type = 'launch'` 且 `created_at >= 本机 0 点` 的 `install_id` 去重数。**活跃打点与崩溃共表，这张卡反过来只看 launch**，与当前筛选无关 |
 | 近 30 天活跃设备 | 同上，窗口为「含今天在内的 30 个自然日」（= 29 天前的 0 点到 now），按 `install_id` 去重 |
+| Android 版本分布 | **活跃设备口径**：近 30 天 launch 打点，每台设备只归它最新一条的 `sdk_int`（`android_version` 只做显示），各版本设备数相加 = 活跃设备总数、占比合计 100%；与当前崩溃筛选无关，点行按 `android_version` 筛崩溃列表（见 `core.js:androidActiveStats`） |
+| 活跃设备版本分布 | 同上但按 `app_version` 分组，每台设备只归最新一条的版本；点行按应用版本筛崩溃列表 |
 | 近 7 天 / 近 24h 新增 | 当前筛选扫描结果中 `created_at` 落在窗口内的行数 |
 | 最近一次 | 当前筛选下 `created_at` 最大的那条 |
 | 趋势 | 扫描结果按小时/天/周分桶；粒度自动或手动；版本堆叠取数量前 4 的版本，其余归「其他」 |
@@ -125,7 +128,8 @@
    与真实版本新旧相反。版本号大小只在筛选下拉与聚合视图里按数值比较；事件列表不提供该排序。
 4. **崩溃频率筛选只作用于「问题聚合」视图**：事件列表无法在服务端做 `group by ... having`。
 5. **统计/聚合/设备数是扫描值**：超过 3000 行时是「最近 3000 条」的近似，界面会标 `≥`。
-   活跃设备同理：只拉 30 天窗口内 `select=install_id,created_at`（1000/页、上限 3000），超出标 `≥`；
+   活跃设备同理：只拉 30 天窗口内 `select=install_id,created_at,app_version,android_version,sdk_int`
+   （1000/页、上限 3000），超出标 `≥`；
    该查询有独立 AbortController，切筛选不会重发、点「刷新」才重拉（见 `ui.js` 的 `state.launches`）。
 6. **关键词搜索未做全文索引**：`ilike '%…%'` 在无 trgm 索引时是全表扫描；见 §6。
 

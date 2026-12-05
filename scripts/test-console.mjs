@@ -201,7 +201,7 @@ contains('总数查询只排 launch', decoded(totalPath), 'or(crash_type.is.null
 // ---- 活跃打点（今日 / 近 30 天活跃设备，2026-11-28 恢复）
 const launchPath = decoded(CC.buildLaunchQuery(0, NOW));
 contains('活跃打点只取 launch', launchPath, 'crash_type.eq."launch"');
-contains('活跃打点只取必要列', launchPath.split('&')[0], 'select=install_id,created_at,app_version');
+contains('活跃打点取分布所需列', launchPath.split('&')[0], 'select=install_id,created_at,app_version,android_version,sdk_int');
 contains('活跃打点按时间倒序', launchPath, 'order=created_at.desc');
 contains('活跃打点第 2 页 offset', decoded(CC.buildLaunchQuery(1, NOW)), 'offset=1000');
 contains('活跃打点带 30 天窗口下界', launchPath, 'created_at.gte.');
@@ -245,31 +245,33 @@ eq('趋势 max', hourTrend.max, 1);
 eq('自动粒度 7 天 = 天', CC.pickGranularity(new Date(NOW.getTime() - 7 * 86400e3), NOW, 'auto'), 'day');
 eq('自动粒度 90 天 = 周', CC.pickGranularity(new Date(NOW.getTime() - 90 * 86400e3), NOW, 'auto'), 'week');
 
-console.log('\n== Android 版本分布 ==');
+console.log('\n== Android 版本分布（活跃设备） ==');
+// 倒序输入（buildLaunchQuery 按 created_at.desc）：每台设备只归最新一条 launch 的系统版本
 const avRows = [
-    {sdk_int: 33, android_version: '13', install_id: 'a'},
-    {sdk_int: 33, android_version: '13', install_id: 'b'},
-    {sdk_int: 33, android_version: '13.0', install_id: 'a'},
-    {sdk_int: 34, android_version: '14', install_id: 'c'},
-    {sdk_int: null, android_version: '', install_id: 'd'},
-    {sdk_int: 33}
+    {install_id: 'a', sdk_int: 33, android_version: '13'},
+    {install_id: 'b', sdk_int: 33, android_version: '13.0'},
+    {install_id: 'c', sdk_int: 34, android_version: '14'},
+    {install_id: 'e', sdk_int: 34, android_version: '14'},
+    {install_id: 'f', sdk_int: 33, android_version: '13'},
+    {install_id: 'a', sdk_int: 30, android_version: '11'},   // 旧记录：a 已归 33，不再计 30
+    {install_id: 'd', sdk_int: null, android_version: ''},
+    {install_id: null, sdk_int: 34, android_version: '14'}   // 没有 install_id 不计
 ];
-const avStats = CC.androidVersionStats(avRows, 8);
-eq('总量按行计', avStats.total, 6);
-eq('同一 sdk 的 "13" 与 "13.0" 合并成一行', avStats.buckets.find((b) => b.sdk === 33).count, 4);
-eq('设备数按 install_id 去重', avStats.buckets.find((b) => b.sdk === 33).devices, 2);
-eq('按数量降序，最大值在最前', avStats.buckets[0].sdk, 33);
+const avStats = CC.androidActiveStats(avRows, 8);
+eq('活跃设备总数按 install_id 去重', avStats.total, 6);
+eq('每台设备只归最新一条的系统版本', avStats.buckets.find((b) => b.sdk === 33).count, 3);
+eq('同一 sdk 的 "13" 与 "13.0" 合并成一行', avStats.versionCount, 3);
+eq('没有 install_id 的行不计', avStats.buckets.find((b) => b.sdk === 34).count, 2);
+eq('按设备数降序，最大值在最前', avStats.buckets[0].sdk, 33);
 eq('sdk 为空归入「未知系统」并排最后', avStats.buckets[avStats.buckets.length - 1].sdk, null);
-eq('版本总数', avStats.versionCount, 3);
 eq('占比合计为 1', Math.round(avStats.buckets.reduce((s, b) => s + b.ratio, 0) * 1000) / 1000, 1);
-const avTop = CC.androidVersionStats(avRows, 1);
+const avTop = CC.androidActiveStats(avRows, 1);
 eq('超出 limit 合并成「其他」一行', avTop.buckets.length, 2);
-eq('「其他」的设备数不可相加，返回 null', avTop.buckets[1].devices, null);
-eq('「其他」计数是剩余行之和', avTop.buckets[1].count, 2);
+eq('「其他」设备数可直接相加（每台设备只属一个系统）', avTop.buckets[1].count, 3);
 eq('Android「其他」明细可展开：others 保留被合并的行', avTop.others.length, 2);
 eq('Android 未超 limit 时 others 为空数组', avStats.others.length, 0);
-eq('空数据 total 为 0 而不是 NaN', CC.androidVersionStats([], 4).total, 0);
-const sameCount = CC.androidVersionStats([{sdk_int: 30}, {sdk_int: 31}], 8);
+eq('空数据 total 为 0 而不是 NaN', CC.androidActiveStats([], 4).total, 0);
+const sameCount = CC.androidActiveStats([{install_id: 'a', sdk_int: 30}, {install_id: 'b', sdk_int: 31}], 8);
 eq('数量相同时新系统在上', sameCount.buckets[0].sdk, 31);
 
 console.log('\n== 日活序列与版本渗透率 ==');
