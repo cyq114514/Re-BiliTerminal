@@ -41,7 +41,9 @@ import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
 import com.RobinNotBad.BiliClient.adapter.MenuGridAdapter;
 import com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
+import com.RobinNotBad.BiliClient.api.MessageApi;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -66,6 +68,27 @@ public class MenuActivity extends BaseActivity {
     private MenuGridAdapter menuGridAdapter;
     /** 根菜单双击返回：第一次提示，2 秒内第二次才退出（兼容手表右滑模拟返回键） */
     private long lastBackPressedAt;
+
+    /**
+     * 前台未读轮询：只在菜单页可见时跑，60 秒一次。
+     *
+     * <p>此前未读数只在进程启动时算一次（BiliTerminal.onCreate），应用常驻、熄屏挂着时
+     * 红点永远停在旧值。轮询放在菜单页而不是后台 Service：菜单不可见时没有展示需求，
+     * 不该为此常驻唤醒；账号切换后下一轮自动按新 mid 取数。
+     */
+    private static final long UNREAD_POLL_MS = 60_000L;
+    /** 两次真正请求的最小间隔：onResume 与轮询同时到期时不连发 */
+    private static final long UNREAD_MIN_REFRESH_MS = 5_000L;
+    private final android.os.Handler unreadHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean unreadChecking;
+    private long unreadLastCheck;
+    private final Runnable unreadPoll = new Runnable() {
+        @Override
+        public void run() {
+            refreshUnreadCounts(false);
+            unreadHandler.postDelayed(this, UNREAD_POLL_MS);
+        }
+    };
 
     /**
      * 动态/消息未读数由启动后的后台任务写入 SharedPreferences。
@@ -274,6 +297,48 @@ public class MenuActivity extends BaseActivity {
         UpdateManager.autoCheck(this);
         Log.e("debug", "MenuActivity onResume in: " + (System.currentTimeMillis() - time));
         refreshBadges();
+        //回前台补一次未读数，然后按 60s 轮询；onPause 里会摘掉
+        refreshUnreadCounts(true);
+        unreadHandler.removeCallbacks(unreadPoll);
+        unreadHandler.postDelayed(unreadPoll, UNREAD_POLL_MS);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        unreadHandler.removeCallbacks(unreadPoll);
+    }
+
+    /**
+     * 拉一次消息 + 私信未读。
+     *
+     * @param force true = 忽略最小间隔（回前台时用）
+     */
+    private void refreshUnreadCounts(boolean force) {
+        if (unreadChecking) return;
+        long now = System.currentTimeMillis();
+        if (!force && now - unreadLastCheck < UNREAD_MIN_REFRESH_MS) return;
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, true)) return;
+        if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) return;
+        unreadChecking = true;
+        unreadLastCheck = now;
+        CenterThreadPool.run(() -> {
+            int total;
+            try {
+                total = MessageApi.checkMessageUnread() + MessageApi.checkPrivateMsgUnread();
+            } catch (Exception e) {
+                //失败保持旧值：不能把红点误清零（启动时那次检查就是失败写 0，用户会以为消息读完了）
+                unreadChecking = false;
+                return;
+            }
+            unreadChecking = false;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                //走 SP 写入而不是直接刷 UI：badgePrefListener 已经在监听这个 key，
+                //写一次就能同时更新新旧两版菜单，也顺带通知别的页面（消息页关掉红点等）
+                SharedPreferencesUtil.putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, total);
+            });
+        });
     }
 
     /** 把最新的动态/消息未读数刷到菜单（新版徽章与旧版按钮共用）。 */
