@@ -100,7 +100,9 @@ public final class NotifyHelper {
             PendingIntent contentIntent = PendingIntent.getActivity(context, notifyId, intent, flags);
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-                    //小图标必须是单色 alpha 图：用 mipmap/icon（彩色启动图）会渲染成白方块
+                    //小图标必须是单色 alpha 图：用 mipmap/icon（彩色启动图）会渲染成白方块。
+                    //P2：改用多密度 PNG（drawable-{m,h,xh,xxh,xxxh}dpi），不再用 vector——
+                    //minSdk 19 的 4.4/5.0 通知栏不支持 vector 小图标，会显示成空白
                     .setSmallIcon(R.drawable.ic_stat_notify)
                     .setContentTitle(title == null ? "B 站有新消息" : title)
                     .setContentText(body == null ? "" : body)
