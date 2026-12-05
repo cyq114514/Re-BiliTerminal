@@ -40,6 +40,7 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
@@ -697,6 +698,33 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         return true;
     }
 
+    /**
+     * 横屏时把窗口铺进屏幕短边的挖孔安全区。
+     *
+     * <p>本项目 targetSdk 26，Android 在横屏下默认按挖孔宽度给整个窗口做 letterbox
+     * （一加13 横屏左侧 160px），窗口里的顶栏/底栏再怎么 {@code match_parent} 也只能贴到
+     * 窗口边缘，看起来就是两条横条被整体推离屏幕左缘。这里只在横屏把 cutout mode 改成
+     * {@code SHORT_EDGES}；竖屏保持 {@code DEFAULT}，避免顶栏标题钻到屏幕顶部的挖孔下面。
+     *
+     * <p>API 28 以下没有挖孔 API，直接跳过（真机上挖孔设备也都 ≥28）。
+     */
+    private void applyDisplayCutoutMode(boolean landscape) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            int mode = landscape
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            if (lp.layoutInDisplayCutoutMode == mode) return;
+            lp.layoutInDisplayCutoutMode = mode;
+            getWindow().setAttributes(lp);
+            Logu.d("player_ui", "挖孔模式：" + (landscape ? "shortEdges（横屏）" : "default（竖屏）"));
+        } catch (Throwable t) {
+            //个别 ROM 不认这个属性：保持默认 letterbox，不影响播放
+            Logu.w("player_ui", "设置挖孔模式失败：" + t);
+        }
+    }
+
     @SuppressLint("SimpleDateFormat")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -705,9 +733,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         Logu.v("加载", "加载");
         super.onCreate(savedInstanceState);
 
+        //横屏时允许窗口铺进挖孔安全区：Android 对 targetSdk<28 的应用默认在横屏按挖孔宽度
+        //做 letterbox（一加13 左侧 160px），顶栏/底栏会被整体推离屏幕左缘。竖屏仍保持
+        //DEFAULT，避免顶栏标题钻到屏幕顶部挖孔下面。
         screen_landscape = SharedPreferencesUtil.getBoolean("player_autolandscape", false)
                 || SharedPreferencesUtil.getBoolean("ui_landscape", false);
-        if (SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false)) {
+        boolean softwareRotate = SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false);
+        applyDisplayCutoutMode(screen_landscape && !softwareRotate);
+
+        if (softwareRotate) {
             //软件旋屏（旋屏兼容方案）下画面由 softwareRotate() 自己转，系统方向必须固定竖屏；
             //原来这里会把"自动横屏"掰回竖屏并弹「不支持默认横屏！」，于是开了兼容方案的设备
             //反而永远横不了，只能每次手动点旋转按钮（2026-11-27 反馈）。现在保留 screen_landscape，
@@ -3955,9 +3989,32 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         applySeekButtonHeight(text_speed, buttonHeight, defaultHeight);
         applySeekButtonHeight(button_seek_forward, buttonHeight, defaultHeight);
         //右侧三键跟左列同尺寸：原来右侧固定 32dp，放大界面后左边被夹到 20dp、
-        //右边仍是 32dp，同一条屏上一边大一边小（1.4.3 反馈截图）
-        applyRightColumnSize(buttonHeight);
+        //右边仍是 32dp，同一条屏上一边大一边小（1.4.3 反馈截图）。
+        //但右列锚的是 bottom_control、比左列（above bottom_text_bar）多出一条文字条的高度，
+        //不能直接照抄左列的夹取结果：矮屏上左列被压到 16~20dp 时，右列明明放得下 32dp 也被
+        //一起压小（1.4.6 用户反馈“侧边按钮特别小，1.4.3 还能调缩放救回来”）。
+        //这里先按右列自己的可用高度算上限：左列被夹小后，右列尽量保到 1.4.3 的 32dp；
+        //两列都放得下时仍取左列尺寸，保持 1.4.4 的左右一致。
+        int rightSize = buttonHeight;
+        if (right_control != null && bottom_control != null) {
+            int rightAvailable = bottom_control.getTop() - layout_top.getBottom();
+            if (rightAvailable > 0) {
+                int rightBudget = rightAvailable - ToolsUtil.dp2px(4f);
+                //右列三键 + 两段 4dp 间距；和左列一样留 16dp 下限
+                int rightMax = Math.max(ToolsUtil.dp2px(16f),
+                        (rightBudget - ToolsUtil.dp2px(8f)) / 3);
+                int preferred = buttonHeight < ToolsUtil.dp2px(28f)
+                        ? Math.max(buttonHeight, ToolsUtil.dp2px(32f))
+                        : buttonHeight;
+                rightSize = Math.min(preferred, rightMax);
+            }
+        }
+        applyRightColumnSize(rightSize);
         alignSideColumns();
+        Logu.d("player_ui", "侧列按钮：左=" + buttonHeight + "px 右=" + rightSize
+                + "px，可用高度 左=" + available + "px 右="
+                + (bottom_control != null ? (bottom_control.getTop() - layout_top.getBottom()) : -1)
+                + "px，紧凑=" + compact);
     }
 
     /**
@@ -4199,6 +4256,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         Logu.v("开始旋转屏幕");
+
+        //先切挖孔模式再读窗口尺寸：横屏取消 letterbox 后，可用宽度才是整块屏幕
+        applyDisplayCutoutMode(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE);
 
         DisplayMetrics displayMetrics = new DisplayMetrics();
         getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
