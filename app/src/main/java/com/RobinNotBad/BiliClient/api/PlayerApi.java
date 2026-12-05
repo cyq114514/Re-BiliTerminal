@@ -741,6 +741,8 @@ public class PlayerApi {
             case "terminalPlayer":
                 intent.setClass(context, PlayerActivity.class);
                 intent.putExtra("url", playerData.videoUrl).putExtra("danmaku", playerData.danmakuUrl).putExtra("title", playerData.title).putExtra("aid", playerData.aid).putExtra("cid", playerData.cid).putExtra("mid", playerData.mid).putExtra("progress", playerData.progress).putExtra("live_mode", playerData.isLive()).putExtra("durationMs", playerData.durationMs);
+                //显式起播位置（评论区时间戳）：0 表示不指定，播放器保持原有的观看历史续播逻辑
+                if (playerData.seekToMs > 0) intent.putExtra("seek_to_ms", playerData.seekToMs);
                 //第三方源：把白名单请求头一起带进播放器；为空时播放器仍走 B 站默认头，行为不变
                 if (playerData.extraHeaders != null && !playerData.extraHeaders.isEmpty())
                     intent.putExtra("headers", playerData.extraHeaders);

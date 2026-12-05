@@ -248,6 +248,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** 暂停态跳转的目标位置：部分 ijk 版本对"暂停中 seek"只记住不落地，恢复播放前再补一次 */
     private long pendingPausedSeekMs = -1;
     private long progress_history;
+    /**
+     * 「从指定时刻起播」的目标（毫秒，0 = 没有）。来自评论区时间戳、章节这类用户明确点的时间点，
+     * 与观看历史不是一回事：优先级更高，且只在第一次 onPrepared 用一次。
+     */
+    private long pendingExplicitSeekMs;
+    private boolean explicitSeekRequested;
     private String progress_str;
 
     //番剧维度随 Intent 进入，播放中周期上报需要（epid=0 即普通视频）
@@ -654,6 +660,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         progress_history = intent.getIntExtra("progress", 0);
         Logu.d("history", String.valueOf(progress_history));
+        //显式定位只读一次 Intent：后续 onPrepared（切P/换清晰度）复用同一 Intent，不能再取一遍
+        pendingExplicitSeekMs = intent.getLongExtra("seek_to_ms", 0L);
 
         //本地缓存视频断点续播：在线视频走服务端历史，本地视频从视频目录的 .video_meta.json 读。
         //隐私模式不读不写，保持“不记录观看”语义；开关默认开。
@@ -2320,11 +2328,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         seekbar_progress.setMax(video_all);
         progress_str = StringUtil.toTime(video_all / 1000);
 
+        //显式定位（评论区时间戳 / 章节起播）：优先级最高，压过观看历史与「从上次位置播放」开关，
+        //也不受下面「>5 秒才跳」的过滤——评论区里 0:02 这种短时间戳也是用户明确指的。
+        //只取用一次：切P/换清晰度会再走一次 onPrepared，不清零会把用户反复拽回同一秒
+        if (pendingExplicitSeekMs > 0) {
+            progress_history = pendingExplicitSeekMs;
+            pendingExplicitSeekMs = 0L;
+            explicitSeekRequested = true;
+        }
+
         if (isAudioOnlyMode) {
             updateAudioOnlyUI();
         }
 
-        if (SharedPreferencesUtil.getBoolean("player_from_last", true) && !isLiveMode) {
+        if (explicitSeekRequested) {
+            ijkPlayer.seekTo(progress_history);
+            seekDanmakuTo(progress_history, "START");
+            Logu.d("进度跳转", "显式定位 " + progress_history);
+            //显式定位不弹「已从上次的位置播放」：用户点的是这一秒，不是续播
+            explicitSeekRequested = false;
+        } else if (SharedPreferencesUtil.getBoolean("player_from_last", true) && !isLiveMode) {
             if (progress_history > 5) {
                 ijkPlayer.seekTo(progress_history);
                 seekDanmakuTo(progress_history, "START");
