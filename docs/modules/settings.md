@@ -11,7 +11,7 @@
 | `adapter/SettingsAdapter.java` | `typeMap:40-58`、`getItemViewType:66-69`、`ChooseHolder:208`（`bindMulti:290`）、`InputHolder:332`、`OpenHolder:430-456` | 列表型设置的渲染与写值全部按 **`type` 字符串**分派；`choose` 的存储类型由选项个数决定 |
 | `model/SettingSection.java` | `:3-21`（`id` 的两种语义） | 普通类型 `id` = SP key；`open` 类型 `id` = 目标 Activity 全类名 |
 | `activity/settings/SettingSearchActivity.java` | `EXTRA_SCROLL_TITLE:40`、`AUTO_PAGES:155-167`、`buildIndex:171-189`、`Class.forName:184` | 搜索索引 = 列表页 `buildSections` 自动生成 + 自绘页手写；漏注册只"搜不到"不崩 |
-| `util/SharedPreferencesUtil.java`（176 行） | key 常量 `:10-75`、登录态 `:77-90`、静态实例 `:92`、类型兜底 `:100-120`、`putStringSync:134` | 全项目 SP 入口；类型对不上靠 `getString` 的 CCE 兜底，只是保险丝不是设计 |
+| `util/SharedPreferencesUtil.java`（255 行） | key 常量 `:10-144`、登录态字段 `:145-154`、静态实例 `:161`、类型兜底 `:169-190`、`putStringSync:203`、`putIntSync:213` | 全项目 SP 入口；类型对不上靠 `getString` 的 CCE 兜底，只是保险丝不是设计 |
 | `ui/theme/ThemeManager.java` | `KEY_SEED:40`、`DEFAULT_*:43-52`、派生色 `:70-110`、`setSeed:158`、弱引用监听 `:77` | 种子色 → HCT 派生；默认种子走硬编码快路径 |
 | `ui/theme/ThemeApplier.java` | `apply:61-76`、白名单判定 `:32-45`、开关 tint `:85,216` | 递归换色只认"精确值 + 白名单类型"，不是全局无脑替换 |
 | `activity/base/BaseActivity.java` | Classic 覆盖层 `:85-90`、顶栏渐隐 `:472-473` | 旧 UI 兼容层与 `titlebar_fade` 的挂载点 |
@@ -50,7 +50,7 @@
 
 1. **列表**：目标页的 `buildSections(Context)` 加 `new SettingSection(type, 标题, id/key, 描述, 默认值[, extra])`。
 2. **搜索**：列表型页只需在 `AUTO_PAGES`（`SettingSearchActivity:155-167`）注册过页面即自动入索引；**自绘页（`SettingUIActivity` 等）必须手写 `add(...)` 条目**（`buildIndex:171-189` 之后）。新页面要加一行 `AutoPage`。
-3. **SP key**：新 key 常量进 `SharedPreferencesUtil:10-75`；类型（boolean/int/float/string）一旦落库不可更改。
+3. **SP key**：新 key 常量进 `SharedPreferencesUtil:10-144`；类型（boolean/int/float/string）一旦落库不可更改。
 4. **Manifest**：新建 Activity 必须注册（当前清单中 `.activity.settings.*` 共 30 处）；另需确认 `SettingMainActivity` 有卡片入口，否则用户到不了。
 
 ## 常见坑
