@@ -75,17 +75,17 @@ public class SearchUserFragment extends SearchFragment {
                     } else {
                     //null 响应=接口异常/无结果体：页1给出可重试文案，不再伪装成「啥都木有~」（X-10）
                     setBottom(true);
-                    if (page == 1) showEmptyView("搜索失败，请检查网络后重试");
+                    if (page == 1) showRetryView("搜索失败，点我重试");
                 }
                 } else {
                     //null 响应=接口异常/无结果体：页1给出可重试文案，不再伪装成「啥都木有~」（X-10）
                     setBottom(true);
-                    if (page == 1) showEmptyView("搜索失败，请检查网络后重试");
+                    if (page == 1) showRetryView("搜索失败，点我重试");
                 }
                 setRefreshing(false);
             } catch (Exception e) {
                 if (myGeneration == loadGeneration) loadFail(e);
-                if (myGeneration == loadGeneration && page == 1) showEmptyView("搜索失败，请检查网络后重试");
+                if (myGeneration == loadGeneration && page == 1) showRetryView("搜索失败，点我重试");
             }
         });
     }
