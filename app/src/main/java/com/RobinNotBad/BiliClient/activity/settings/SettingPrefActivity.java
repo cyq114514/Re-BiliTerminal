@@ -73,14 +73,18 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
             sectionList.add(new SettingSection("switch", "私信拦截提示", SharedPreferencesUtil.PRIVATE_MSG_WARN_ENABLE,
                     "进入私信页时提示「私信有可能被拦截」。关掉后不再弹出（弹窗里点「不再提醒」也会关闭这一项）", "true"));
             //启动首页（用户反馈 2026-11-07）：选项与菜单入口同源，序号 0 = 跟随菜单排序
+            //末尾追加「主菜单」（1.4.6 需求）：直接停在菜单九宫格本身，而不是某个具体页面。
+            //**必须追加在最后**——选项按下标存取，插在中间会让所有老用户已保存的序号整体错位。
             java.util.ArrayList<String> launchLabels = new java.util.ArrayList<>();
             launchLabels.add("跟随菜单排序");
             for (java.util.Map.Entry<String, android.util.Pair<String, Class<? extends com.RobinNotBad.BiliClient.activity.base.InstanceActivity>>> e
                     : com.RobinNotBad.BiliClient.activity.MenuActivity.btnNames.entrySet()) {
                 launchLabels.add(e.getValue().first);
             }
+            launchLabels.add("主菜单");
             sectionList.add(new SettingSection("choose", "启动首页", SharedPreferencesUtil.LAUNCH_PAGE,
-                    "开屏后直接进入的页面；「跟随菜单排序」保持原行为（进菜单里排第一的入口）。选定后即使没网也会进这个页面",
+                    "开屏后直接进入的页面；「跟随菜单排序」保持原行为（进菜单里排第一的入口），"
+                            + "选「主菜单」则停在菜单九宫格。选定后即使没网也会进这个页面",
                     "0", launchLabels.toArray(new String[0])));
             sectionList.add(new SettingSection("switch", "我的关注列表分组", SharedPreferencesUtil.FOLLOW_GROUP_MODE,
                     context.getString(R.string.desc_follow_group_mode), "false"));
