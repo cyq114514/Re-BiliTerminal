@@ -17,8 +17,6 @@ import com.RobinNotBad.BiliClient.listener.OnItemLongClickListener;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Set;
 
 //分页视频选集
 //2023-08-29
@@ -33,8 +31,6 @@ public class PageChooseAdapter extends RecyclerView.Adapter<PageChooseAdapter.Ho
     /** 列表第一项的入口卡（下载模式用「下载全部分P」），为 null 时行为与旧版完全一致 */
     private final View headerView;
     private final int headerOffset;
-    /** 多选缓存：被勾选的分P「真实下标」（0-based，与对外回调口径一致，仅下载模式使用） */
-    private final Set<Integer> selectedPositions = new HashSet<>();
 
     OnItemClickListener onItemClickListener;
     OnItemLongClickListener onItemLongClickListener;
@@ -70,29 +66,6 @@ public class PageChooseAdapter extends RecyclerView.Adapter<PageChooseAdapter.Ho
         this.onItemLongClickListener = listener;
     }
 
-    /** 切换某分P的多选勾选状态（入参为真实分P下标），返回切换后是否选中。 */
-    public boolean toggleSelected(int index) {
-        if (selectedPositions.contains(index)) {
-            selectedPositions.remove(index);
-            notifyItemChanged(index + headerOffset);
-            return false;
-        }
-        selectedPositions.add(index);
-        notifyItemChanged(index + headerOffset);
-        return true;
-    }
-
-    /** 返回被勾选分P的真实下标集合。 */
-    public Set<Integer> getSelectedPositions() {
-        return selectedPositions;
-    }
-
-    public void clearSelected() {
-        if (selectedPositions.isEmpty()) return;
-        selectedPositions.clear();
-        notifyDataSetChanged();
-    }
-
     @Override
     public int getItemViewType(int position) {
         return headerOffset == 1 && position == 0 ? 1 : 0;
@@ -115,11 +88,9 @@ public class PageChooseAdapter extends RecyclerView.Adapter<PageChooseAdapter.Ho
         if (index < 0 || index >= nameList.size())
             return;
 
-        //多选勾选态：选中的分P前加 ☑ 并用强调色，未选中的显示原文本
-        boolean selected = selectedPositions.contains(index);
-        holder.folder_name.setText((selected ? "☑ " : "") + nameList.get(index));
+        holder.folder_name.setText(nameList.get(index));
         //历史分P高亮走主题强调色：此前是硬编码旧版粉 0xFFFB7299，自定义主题下永远是旧粉
-        holder.folder_name.setTextColor((selected || index == historyIndex)
+        holder.folder_name.setTextColor(index == historyIndex
                 ? ThemeManager.getPrimary() : defaultTextColor);
 
         //点击时取 ViewHolder 当前位置，不捕获 bind 时的 position：删除后未重绑的 ViewHolder 会带回旧下标
