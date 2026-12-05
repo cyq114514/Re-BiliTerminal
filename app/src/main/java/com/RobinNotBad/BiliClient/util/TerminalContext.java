@@ -10,6 +10,7 @@ import androidx.collection.LruCache;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
+import com.RobinNotBad.BiliClient.activity.WebViewActivity;
 import com.RobinNotBad.BiliClient.activity.article.OpusInfoActivity;
 import com.RobinNotBad.BiliClient.activity.dynamic.DynamicInfoActivity;
 import com.RobinNotBad.BiliClient.activity.live.LiveInfoActivity;
@@ -151,6 +152,15 @@ public class TerminalContext {
         intent.putExtra("id", cvid);
         intent.putExtra("seekReply", seekReply);
         context.startActivity(intent);
+    }
+
+    //内置网页页（Toy 等只能在网页里玩/看的内容）
+    public void enterWebViewPage(Context context, String url) {
+        enterWebViewPage(context, url, null);
+    }
+
+    public void enterWebViewPage(Context context, String url, @Nullable String title) {
+        WebViewActivity.start(context, url, title);
     }
 
     //文章详情页跳转

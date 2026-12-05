@@ -327,6 +327,13 @@
             android:label="文本显示"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.WebViewActivity"
+            android:exported="false"
+            android:label="网页"
+            android:hardwareAccelerated="true"
+            android:screenOrientation="locked"
+            android:theme="@style/Theme.NoSwipe.AppCompat" />
+        <activity
             android:name=".activity.EchoCaveActivity"
             android:exported="false"
             android:label="回声洞"

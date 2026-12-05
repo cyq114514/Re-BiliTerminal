@@ -21,6 +21,7 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
+import com.RobinNotBad.BiliClient.util.WebViewCookieSync;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.request.RequestOptions;
@@ -106,6 +107,8 @@ public class MySpaceActivity extends InstanceActivity {
                     SharedPreferencesUtil.removeValue(SharedPreferencesUtil.csrf);
                     SharedPreferencesUtil.removeValue(SharedPreferencesUtil.refresh_token);
                     SharedPreferencesUtil.removeValue(SharedPreferencesUtil.cookie_refresh);
+                    //内置 WebView 的 Cookie 是独立存储：不清的话 App 已登出、网页里还带着旧会话
+                    WebViewCookieSync.clear();
                     //本地凭证已清空，全局请求头必须一起重建，
                     //否则后续请求还带着已登出的 Cookie 头（残留会话头）
                     NetWorkUtil.refreshHeaders();

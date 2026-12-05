@@ -30,6 +30,7 @@ import com.RobinNotBad.BiliClient.util.LinkUrlUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
+import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.DecodeFormat;
@@ -417,7 +418,14 @@ public class OpusContentAdapter extends RecyclerView.Adapter<OpusContentAdapter.
         }
 
         if (card.clickable()) {
-            holder.itemView.setOnClickListener(view -> LinkUrlUtil.handleWebURL(context, card.jumpUrl));
+            holder.itemView.setOnClickListener(view -> {
+                //Toy 卡片没有原生页面，直接进内置 WebView；其它卡片保持原有跳转
+                if (OpusParagraph.LINK_CARD_TYPE_EVA3_TOY.equals(card.linkCardType)) {
+                    TerminalContext.getInstance().enterWebViewPage(context, card.jumpUrl, card.title);
+                } else {
+                    LinkUrlUtil.handleWebURL(context, card.jumpUrl);
+                }
+            });
         } else {
             holder.itemView.setOnClickListener(null);
             holder.itemView.setClickable(false);

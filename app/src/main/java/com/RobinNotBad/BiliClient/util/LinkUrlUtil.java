@@ -40,6 +40,11 @@ public class LinkUrlUtil {
         try {
             //无协议前缀的链接统一按 https 补全：解析出的 b23.tv 短链随后会带着登录 Cookie 请求，走明文没有必要
             text = (text.startsWith("http://") || text.startsWith("https://") ? text : (text.startsWith("//") ? "https:" + text : "https://" + text));
+            //Toy 是网页互动内容，只能在网页里玩：走内置 WebView，不再交给系统浏览器
+            if (isToyUrl(text)) {
+                TerminalContext.getInstance().enterWebViewPage(context, text);
+                return;
+            }
             // 很傻逼的一系列解析
             URL url = new URL(text);
             String path = url.getPath();
@@ -94,6 +99,31 @@ public class LinkUrlUtil {
             MsgUtil.showMsg("没有可处理此链接的应用！");
         } catch (Throwable th) {
             MsgUtil.err(th);
+        }
+    }
+
+    /**
+     * 是否为 B 站 Toy 网页（{@code https://www.bilibili.com/toy/<slug>/index.html}）。
+     *
+     * <p>Toy 是网页互动内容，必须由网页里的 JS/Canvas 运行，原生页面没有等价实现；
+     * 这类地址由内置 WebView 打开。兼容无协议前缀与 {@code //} 开头的写法。
+     */
+    public static boolean isToyUrl(String text) {
+        if (text == null) return false;
+        String url = text.trim();
+        if (url.isEmpty()) return false;
+        if (url.startsWith("//")) url = "https:" + url;
+        else if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url;
+        try {
+            URL parsed = new URL(url);
+            String host = parsed.getHost();
+            String path = parsed.getPath();
+            return path != null && path.startsWith("/toy/")
+                    && ("www.bilibili.com".equals(host)
+                    || "bilibili.com".equals(host)
+                    || "m.bilibili.com".equals(host));
+        } catch (Exception e) {
+            return false;
         }
     }
 
