@@ -2533,27 +2533,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         //圆屏形态统一由 ScreenProfile 判定（API 19 安全、支持自动/强制三态）
         boolean roundLayout = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this);
-        //1.4.4 口径：圆屏视频不再取「圆内最大内接矩形」，改为给控制带让位——
-        //左右留按钮列、上留标题栏、下留底排，视频在剩余带内垂直居中；
-        //这样进度条/底排/字幕落在画面之外，左右列不再与画面争夺可读性。
+        //A 方案（2026-12-06 华为 Watch 4 反馈「视频偏上、底排悬浮出圆、左列偏上被裁」）：
+        //不再按「标题栏~底排」带状排版。466 圆表上顶栏 + 底栏 + 15% 底边距会把可视带压到
+        //约 200px，16:9 视频只能贴在上半屏；改为「圆内安全矩形 + 几何居中」：
+        //左右仍给按钮列让位，高度取该宽度在圆内可容纳的最大高度（四角不出圆）再留 6% 余量，
+        //视频整屏居中，控制层作为浮层压在画面上（与 1.4.2 同思路，但补了抗圆弧裁切的安全余量）。
         boolean longRound = Math.max(screen_width, screen_height)
                 > Math.min(screen_width, screen_height) * 1.3f;
-        int roundVideoY = 0;
 
         if (roundLayout) {
             float video_mul = (float) height / (float) width;
             int sidePad = ToolsUtil.dp2px(longRound ? 32f : 26f);
-            int topBand = ToolsUtil.dp2px(39f);
-            if (longRound && layout_top != null && layout_top.getBottom() > 0)
-                topBand = layout_top.getBottom() + ToolsUtil.dp2px(2f);
             int availW = Math.max(ToolsUtil.dp2px(80f), screen_width - sidePad * 2);
-            //底排预留必须按底栏卡片实测高度算：固定 58dp 小于卡片实际高度（紧凑 61dp / 普通 70dp），
-            //进度条顶端会探进视频带，恰好压住画面底部的字幕（1.4.4fix 反馈「进度挡字幕」）。
-            int controlsBand = bottom_control != null && bottom_control.getHeight() > 0
-                    ? bottom_control.getHeight() + ToolsUtil.dp2px(6f)
-                    : ToolsUtil.dp2px(72f);
-            int availH = Math.max(ToolsUtil.dp2px(60f),
-                    screen_height - topBand - controlsBand);
+            int safeBandH = com.RobinNotBad.BiliClient.util.RoundGeometry
+                    .maxHeightForWidth(screen_width, screen_height, availW);
+            int availH = safeBandH > 0
+                    ? Math.round(safeBandH * 0.94f)
+                    : Math.min(screen_width, screen_height) - ToolsUtil.dp2px(52f);
+            availH = Math.max(ToolsUtil.dp2px(60f), availH);
             if (availW * height >= availH * width) {
                 video_height = availH;
                 video_width = (int) (availH / video_mul + 0.5f);
@@ -2561,7 +2558,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 video_width = availW;
                 video_height = (int) (availW * video_mul + 0.5f);
             }
-            roundVideoY = topBand + Math.max(0, (availH - video_height) / 2);
         } else {
             int width_case1 = width * screen_height / height;
             int height_case2 = height * screen_width / width;
@@ -2575,14 +2571,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
 
-        //圆屏：视频在「标题栏之下、底排之上」的带内垂直居中；方屏：几何居中
-        final float targetY = roundLayout ? roundVideoY : (screen_height - video_height) / 2f;
+        //圆屏与方屏统一几何居中（圆屏的安全余量已在上面按圆几何算进 video_height）
+        final float targetY = (screen_height - video_height) / 2f;
 
         runOnUiThread(() -> {
             layout_video.setLayoutParams(new RelativeLayout.LayoutParams(video_width, video_height));
             Logu.v("改变视频区域大小", video_width + "x" + video_height);
             video_origX = (screen_width - video_width) / 2f;
-            //方屏仍按几何居中；圆屏用上面算好的「标题栏之下、底排之上」带内位置
+            //圆屏与方屏都用上面的几何居中位置
             video_origY = targetY;
 
             layout_video.postDelayed(() -> {
@@ -5235,6 +5231,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         int availPx = screen_width - insetPx;
         if (availPx <= 0) return;
 
+        //圆屏兜底：按钮行不能超过它在屏幕底部的圆弦宽，否则最外侧按钮会落到表圈外
+        //（466 圆表在底栏下沿的弦宽约 320px，比整屏宽少一大截）。
+        //底边取底栏卡片下沿，越靠下弦宽越窄，用这条线判断足够保守。
+        if (screen_round) {
+            int bottomEdge = screen_height;
+            if (bottom_control != null) {
+                ViewGroup.LayoutParams clp = bottom_control.getLayoutParams();
+                if (clp instanceof ViewGroup.MarginLayoutParams)
+                    bottomEdge -= ((ViewGroup.MarginLayoutParams) clp).bottomMargin;
+            }
+            int radius = Math.min(screen_width, screen_height) / 2;
+            int dy = Math.max(0, bottomEdge - screen_height / 2);
+            int chord = 2 * (int) Math.sqrt(Math.max(0, radius * radius - dy * dy))
+                    - ToolsUtil.dp2px(12f);
+            if (chord > 0) availPx = Math.min(availPx, chord);
+        }
+
         int needPx = 0, count = 0;
         for (int i = 0; i < row.getChildCount(); i++) {
             View child = row.getChildAt(i);
@@ -5477,6 +5490,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //旧版左列是贴边胶囊组（1.3.9 无左侧内缩），右列只缩一个 padding
             if (!legacy_control_layout) left_control.setPadding(padding * 3, 0, 0, 0);
             right_control.setPadding(0, 0, legacy_control_layout ? padding : padding * 4, 0);
+
+            //左列改为「自适应高度 + 垂直居中」：原来它锚在 top 与 bottom_text_bar 之间，
+            //圆屏底栏上移后该区间中心比屏幕中心高约 80px（466 表按底栏 15% 底边距估算），
+            //第一颗按钮左上角会出圆被表圈裁掉；与右列共用屏幕中心后回到圆盘最宽的中段。
+            //旧版（1.3.9）左列是贴边胶囊组，保持原锚点不动。
+            if (!legacy_control_layout) {
+                try {
+                    RelativeLayout.LayoutParams lcParams =
+                            (RelativeLayout.LayoutParams) left_control.getLayoutParams();
+                    lcParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    lcParams.addRule(RelativeLayout.CENTER_VERTICAL);
+                    lcParams.removeRule(RelativeLayout.BELOW);
+                    lcParams.removeRule(RelativeLayout.ABOVE);
+                    left_control.setLayoutParams(lcParams);
+                } catch (Throwable e) {
+                    Logu.e("round", "左侧按钮列圆屏布局调整失败: " + e.getMessage());
+                }
+            }
             //右列：圆表缩到 26dp（底排上移后 32dp 整列会压到最下面那颗按钮）；
             //旧版右列本身就是 28dp 方键、底排也不上移，按 1.3.9 保持原尺寸
             if (!legacy_control_layout) {
