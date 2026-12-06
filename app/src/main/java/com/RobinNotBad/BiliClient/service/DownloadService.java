@@ -1464,53 +1464,80 @@ public class DownloadService extends Service {
     }
 
     /**
-     * 批量加入音频下载（收藏夹「下载全部」用）。
+     * 批量加入下载（收藏夹「下载全部」用）。
      *
      * <p>不能逐条调 {@link #startDownload}：那是异步插库，worker 可能在全部插完前
      * 就因为队列空而退出，后面的条目要等用户手动再点一次下载。这里同步插完这一页再启动。
      *
-     * @param items 一页或已加载的条目，内部按 aid+cid 去重（已存在的跳过）
-     * @param qn    清晰度，音频下载用 16 即可
+     * @param items        一页或已加载的条目，内部按 aid+cid 去重（已存在的跳过）
+     * @param qn           清晰度；音频下载用 16 即可
+     * @param downloadType video / audio_only
      */
-    public static void startDownloadBatch(List<VideoCard> items, int qn) {
+    public static void startDownloadBatch(List<VideoCard> items, int qn, String downloadType) {
         if (items == null || items.isEmpty()) return;
-        CenterThreadPool.run(() -> {
-            Cursor cursor = null;
-            try {
-                SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
-                int added = 0;
-                for (VideoCard item : items) {
-                    if (item == null || item.aid <= 0 || item.cid <= 0 || item.invalid) continue;
-                    cursor = database.rawQuery("select aid from download where aid=? and cid=?",
-                            new String[]{String.valueOf(item.aid), String.valueOf(item.cid)});
-                    boolean exists = cursor != null && cursor.getCount() > 0;
-                    if (cursor != null) {
-                        cursor.close();
-                        cursor = null;
-                    }
-                    if (exists) continue;
+        CenterThreadPool.run(() -> startDownloadBatchSync(items, qn, downloadType, 0));
+    }
 
-                    database.execSQL(
-                            "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
-                            new Object[]{"video_single", "none", item.aid, item.cid, qn, item.title, "",
-                                    GlideUtil.url(item.cover), "audio_only", null});
+    /** 兼容旧调用：收藏夹「下载全部（音频）」 */
+    public static void startDownloadBatch(List<VideoCard> items, int qn) {
+        startDownloadBatch(items, qn, "audio_only");
+    }
 
-                    File path = FileUtil.getVideoDownloadPath(item.title, null);
-                    path.mkdirs();
-                    File sign = new File(path, ".DOWNLOADING");
-                    if (!sign.exists()) sign.createNewFile();
-                    added++;
+    /**
+     * 同步版批量入队：插完这一页并启动 worker，返回本次新增条数。
+     *
+     * <p><b>必须在后台线程调用</b>（会直接读写 download.db）。收藏夹整夹缓存要按条数截断，
+     * 所以需要拿回每页真正新增了多少，而不是笼统地「点了就全塞」。
+     *
+     * <p>跳过三类：库里已有（队列中 / 失败待重试）、本地已经缓存过、无效条目
+     * （aid/cid 非法或已失效）。本地判断必须看具体产物文件——音频是 {@code audio.m4a}、
+     * 视频是 {@code video.mp4}，只看目录是否存在会把「先缓存音频、再缓存视频」误判成已缓存。
+     *
+     * @param maxAdd 本次最多新增多少条，&lt;=0 表示不限
+     */
+    public static int startDownloadBatchSync(List<VideoCard> items, int qn, String downloadType, int maxAdd) {
+        if (items == null || items.isEmpty()) return 0;
+        Cursor cursor = null;
+        int added = 0;
+        try {
+            SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
+            String doneName = "audio_only".equals(downloadType) ? "audio.m4a" : "video.mp4";
+            for (VideoCard item : items) {
+                if (maxAdd > 0 && added >= maxAdd) break;
+                if (item == null || item.aid <= 0 || item.cid <= 0 || item.invalid) continue;
+                cursor = database.rawQuery("select aid from download where aid=? and cid=?",
+                        new String[]{String.valueOf(item.aid), String.valueOf(item.cid)});
+                boolean exists = cursor != null && cursor.getCount() > 0;
+                if (cursor != null) {
+                    cursor.close();
+                    cursor = null;
                 }
-                if (added > 0) {
-                    Logu.d("批量加入 " + added + " 条音频下载");
-                    startQuiet(-1);
-                }
-            } catch (Exception e) {
-                Logu.e("批量加入下载失败: " + e);
-            } finally {
-                if (cursor != null) cursor.close();
+                if (exists) continue;
+
+                File path = FileUtil.getVideoDownloadPath(item.title, null);
+                //本地已有同类型产物：不重复占空间（换清晰度重下请走单条下载）
+                if (new File(path, doneName).exists()) continue;
+
+                database.execSQL(
+                        "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
+                        new Object[]{"video_single", "none", item.aid, item.cid, qn, item.title, "",
+                                GlideUtil.url(item.cover), downloadType, null});
+
+                path.mkdirs();
+                File sign = new File(path, ".DOWNLOADING");
+                if (!sign.exists()) sign.createNewFile();
+                added++;
             }
-        });
+            if (added > 0) {
+                Logu.d("批量加入 " + added + " 条下载（" + downloadType + "）");
+                startQuiet(-1);
+            }
+        } catch (Exception e) {
+            Logu.e("批量加入下载失败: " + e);
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return added;
     }
 
     /**
