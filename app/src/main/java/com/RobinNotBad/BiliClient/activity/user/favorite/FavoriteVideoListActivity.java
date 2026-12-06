@@ -107,8 +107,8 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         //不再用自绘背景，保证与列表里的视频卡片视觉完全一致
         header.addView(buildAudioEntryCard("听全部（纯音频）", "按当前列表顺序连续播放",
                 view -> startAudioQueue()));
-        header.addView(buildAudioEntryCard("下载全部（音频）", "整夹加入下载队列，可后台继续",
-                view -> confirmDownloadAll()));
+        header.addView(buildAudioEntryCard("下载全部", "整夹缓存，可选视频或音频",
+                view -> chooseDownloadAll()));
         header.addView(sortBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -153,8 +153,11 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         return card;
     }
 
-    /** 「下载全部」：先弹确认（体积提示），再逐页把整夹加入音频下载队列 */
-    private void confirmDownloadAll() {
+    /** 视频整夹缓存单次上限：一次把几百条视频塞进队列会瞬间吃掉几十 GB */
+    private static final int VIDEO_BATCH_LIMIT = 50;
+
+    /** 「下载全部」第一步：选缓存类型与清晰度 */
+    private void chooseDownloadAll() {
         int loaded = 0;
         for (VideoCard card : videoList) {
             if (card != null && card.aid > 0 && card.cid > 0 && !card.invalid) loaded++;
@@ -163,35 +166,68 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
             MsgUtil.showMsg("当前列表没有可下载的稿件");
             return;
         }
+        //视频走 durl 单文件（download_type=video），1080P 高码率/4K 需要 DASH，不在一键缓存范围内
+        final String[] types = {"video", "video", "video", "video", "audio_only"};
+        final int[] qns = {80, 64, 32, 16, 16};
+        final String[] labels = {"视频 1080P（最清晰）", "视频 720P（推荐）",
+                "视频 480P（省空间）", "视频 360P（最省空间）", "仅音频（最省空间）"};
         new AdaptiveDialog.Builder(this)
-                .setTitle("下载全部（音频）")
-                .setMessage("将把整个收藏夹的音频加入下载队列：已加载 " + loaded
-                        + " 条，剩余在后台自动拉取。\n\n"
-                        + "按每首约 6MB 估算，100 首约 600MB，请留意剩余空间。"
-                        + "下载在后台进行，可在「我的 → 下载」查看进度，可随时取消。")
-                .setPositiveButton("下载", (dialog, which) -> downloadAll())
+                .setTitle("下载全部")
+                .setMessage("将把整个收藏夹加入下载队列：已加载 " + loaded
+                        + " 条，剩余在后台自动拉取。已缓存过的条目会自动跳过。")
+                .setItems(labels, (dialog, which) -> {
+                    dialog.dismiss();
+                    confirmDownloadAll(types[which], qns[which]);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 第二步：按类型给出体积/范围提示，确认后整夹入队 */
+    private void confirmDownloadAll(String downloadType, int qn) {
+        boolean video = !"audio_only".equals(downloadType);
+        String message;
+        if (video) {
+            message = "将缓存整个收藏夹的视频，本次最多 " + VIDEO_BATCH_LIMIT + " 条。\n\n"
+                    + "按每条约 150MB 估算，最多约 " + (VIDEO_BATCH_LIMIT * 150 / 1024) + "GB，请留意剩余空间。\n"
+                    + "多P视频只缓存第一P；已缓存的条目会自动跳过，重复点击可继续往后加。\n"
+                    + "清晰度受账号权限限制，实际取流可能降档。下载在后台进行，"
+                    + "可在「我的 → 下载」查看进度，可随时取消。";
+        } else {
+            message = "将把整个收藏夹的音频加入下载队列：已加载的与剩余页都会处理。\n\n"
+                    + "按每首约 6MB 估算，100 首约 600MB，请留意剩余空间。\n"
+                    + "已缓存的条目会自动跳过；下载在后台进行，可在「我的 → 下载」查看进度，可随时取消。";
+        }
+        new AdaptiveDialog.Builder(this)
+                .setTitle(video ? "下载全部（视频）" : "下载全部（音频）")
+                .setMessage(message)
+                .setPositiveButton("开始下载", (dialog, which) ->
+                        downloadAll(downloadType, qn, video ? VIDEO_BATCH_LIMIT : 0))
                 .setNegativeButton("取消", null)
                 .show();
     }
 
     /**
-     * 逐页把整夹加入音频下载队列。
+     * 逐页把整夹加入下载队列。
      *
-     * <p>每页同步插库（{@link DownloadService#startDownloadBatch}）后启动一次 worker，
+     * <p>每页同步插库（{@link DownloadService#startDownloadBatchSync}）后由服务启动 worker，
      * 不用逐条 {@code startDownload}——那样 worker 可能在插完前就因队列空退出。
-     * 已存在的条目由 aid+cid 去重，重复点「下载全部」不会重复下载。
+     * 库里已有与本地已缓存的条目会被跳过；视频按 {@code maxAdd} 截断，用完后再点一次
+     * 「下载全部」会从断点继续（前面的条目全部命中去重）。
+     *
+     * @param maxAdd 本次最多新增多少条，&lt;=0 不限（音频保持整夹口径）
      */
-    private void downloadAll() {
+    private void downloadAll(String downloadType, int qn, int maxAdd) {
         final List<VideoCard> initial = new ArrayList<>(videoList);
         final long media = mediaId > 0 ? mediaId : FavoriteApi.mediaIdOf(mid, fid);
         final String orderValue = order;
         MsgUtil.showMsg("正在加入下载队列…");
         CenterThreadPool.run(() -> {
-            DownloadService.startDownloadBatch(initial, 16);
+            int added = DownloadService.startDownloadBatchSync(initial, qn, downloadType, maxAdd);
             int page = Math.max(1,
                     (int) Math.ceil(initial.size() / (double) FavoriteApi.FOLDER_PAGE_SIZE));
-            int added = initial.size();
             for (int guard = 0; guard < 100; guard++) {
+                if (maxAdd > 0 && added >= maxAdd) break;
                 AudioQueueApi.Page result;
                 try {
                     result = AudioQueueApi.loadPage(media, page, orderValue);
@@ -199,14 +235,14 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
                     break;
                 }
                 if (!result.items.isEmpty()) {
-                    DownloadService.startDownloadBatch(result.items, 16);
-                    added += result.items.size();
+                    int remain = maxAdd > 0 ? maxAdd - added : 0;
+                    added += DownloadService.startDownloadBatchSync(result.items, qn, downloadType, remain);
                 }
                 if (!result.hasMore) break;
                 page++;
             }
             final int total = added;
-            MsgUtil.showMsg("已加入约 " + total + " 条音频下载");
+            MsgUtil.showMsg(total > 0 ? "已加入 " + total + " 条下载" : "没有新增条目（可能都已缓存）");
         });
     }
 

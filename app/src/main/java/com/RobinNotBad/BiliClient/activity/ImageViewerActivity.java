@@ -97,17 +97,26 @@ public class ImageViewerActivity extends BaseActivity {
         TextView textView = findViewById(R.id.text_page);
 
         ImageButton download = findViewById(R.id.btn_download);
-        //圆屏适配（适配审计 P2-24）：下载键/页码贴屏幕底角 8dp，圆表上正落在四角裁切区，
-        //按 8% 屏宽 / 6% 屏高内缩（本页 NoSwipe 不吃 BaseActivity 内容边距，需自己处理）
+        //圆屏适配（2026-12-06 反馈：圆表上图片下载键点不到，1.4.5 起又回到左下角 8%W/6%H 内缩）：
+        //下载键改放圆屏「下巴」正中。圆表左下角那块几何上仍在圆外，按钮画得出来、点不到；
+        //水平中线处的圆弧一直延伸到屏幕底边，居中 + 底部 10dp 呼吸位才完整落在圆内。
+        //本页是 NoSwipe/沉浸式，不吃 BaseActivity 的内容内缩，只能在这里自己摆。
         if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)) {
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-            int cornerInset = (int) (dm.widthPixels * 0.08);
-            int bottomInset = (int) (dm.heightPixels * 0.06);
+            int edgeBottom = Math.max(1, Math.round(dm.density * 10f));
             android.widget.RelativeLayout.LayoutParams dl = (android.widget.RelativeLayout.LayoutParams) download.getLayoutParams();
-            dl.setMargins(cornerInset, 0, 0, bottomInset);
+            dl.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
+            dl.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_LEFT);
+            dl.addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL);
+            dl.leftMargin = 0;
+            dl.rightMargin = 0;
+            dl.bottomMargin = edgeBottom;
             download.setLayoutParams(dl);
+            //页码只做原来的角部内缩，位置口径不动（本次只挪下载键）
             View pageText = findViewById(R.id.text_page);
             if (pageText != null) {
+                int cornerInset = (int) (dm.widthPixels * 0.08);
+                int bottomInset = (int) (dm.heightPixels * 0.06);
                 android.widget.RelativeLayout.LayoutParams pl = (android.widget.RelativeLayout.LayoutParams) pageText.getLayoutParams();
                 pl.setMargins(0, 0, cornerInset, bottomInset);
                 pageText.setLayoutParams(pl);

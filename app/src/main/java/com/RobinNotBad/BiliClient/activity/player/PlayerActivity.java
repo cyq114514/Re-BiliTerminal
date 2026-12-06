@@ -2533,13 +2533,35 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         //圆屏形态统一由 ScreenProfile 判定（API 19 安全、支持自动/强制三态）
         boolean roundLayout = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this);
+        //1.4.4 口径：圆屏视频不再取「圆内最大内接矩形」，改为给控制带让位——
+        //左右留按钮列、上留标题栏、下留底排，视频在剩余带内垂直居中；
+        //这样进度条/底排/字幕落在画面之外，左右列不再与画面争夺可读性。
+        boolean longRound = Math.max(screen_width, screen_height)
+                > Math.min(screen_width, screen_height) * 1.3f;
+        int roundVideoY = 0;
 
         if (roundLayout) {
-            //1.4.2 口径：取圆内最大内接矩形，视频居中铺满中带
             float video_mul = (float) height / (float) width;
-            double sqrt = Math.sqrt(screen_width * screen_width / ((double) (height * height) / (width * width) + 1));
-            video_height = (int) (sqrt * video_mul + 0.5);
-            video_width = (int) (sqrt + 0.5);
+            int sidePad = ToolsUtil.dp2px(longRound ? 32f : 26f);
+            int topBand = ToolsUtil.dp2px(39f);
+            if (longRound && layout_top != null && layout_top.getBottom() > 0)
+                topBand = layout_top.getBottom() + ToolsUtil.dp2px(2f);
+            int availW = Math.max(ToolsUtil.dp2px(80f), screen_width - sidePad * 2);
+            //底排预留必须按底栏卡片实测高度算：固定 58dp 小于卡片实际高度（紧凑 61dp / 普通 70dp），
+            //进度条顶端会探进视频带，恰好压住画面底部的字幕（1.4.4fix 反馈「进度挡字幕」）。
+            int controlsBand = bottom_control != null && bottom_control.getHeight() > 0
+                    ? bottom_control.getHeight() + ToolsUtil.dp2px(6f)
+                    : ToolsUtil.dp2px(72f);
+            int availH = Math.max(ToolsUtil.dp2px(60f),
+                    screen_height - topBand - controlsBand);
+            if (availW * height >= availH * width) {
+                video_height = availH;
+                video_width = (int) (availH / video_mul + 0.5f);
+            } else {
+                video_width = availW;
+                video_height = (int) (availW * video_mul + 0.5f);
+            }
+            roundVideoY = topBand + Math.max(0, (availH - video_height) / 2);
         } else {
             int width_case1 = width * screen_height / height;
             int height_case2 = height * screen_width / width;
@@ -2553,20 +2575,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
 
-        //1.4.2：方屏与圆屏都按几何居中
-        final float targetY = (screen_height - video_height) / 2f;
+        //圆屏：视频在「标题栏之下、底排之上」的带内垂直居中；方屏：几何居中
+        final float targetY = roundLayout ? roundVideoY : (screen_height - video_height) / 2f;
 
         runOnUiThread(() -> {
             layout_video.setLayoutParams(new RelativeLayout.LayoutParams(video_width, video_height));
             Logu.v("改变视频区域大小", video_width + "x" + video_height);
             video_origX = (screen_width - video_width) / 2f;
-            //1.4.2：视频几何居中，圆屏不做额外控制带偏移
+            //方屏仍按几何居中；圆屏用上面算好的「标题栏之下、底排之上」带内位置
             video_origY = targetY;
 
             layout_video.postDelayed(() -> {
                 layout_video.setX(video_origX);
                 layout_video.setY(video_origY);
-                Logu.v("改变视频位置", ((screen_width - video_width) / 2) + "," + ((screen_height - video_height) / 2));
+                Logu.v("改变视频位置", video_origX + "," + video_origY);
             }, 60); // 别问为什么，问就是必须这么写，要等上面的绘制完成
         });
     }
@@ -5090,7 +5112,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         //顶栏状态区只在「细长屏」上收起：手表短边同样 <300dp，但接近正方形（长宽比 <1.5），
         //横屏后时间/电量要保留（OPPO Watch 2/3 反馈：横屏后时间消失）。
-        //控件压缩（标题字号、内边距、按钮/进度条）仍对所有矮屏生效。
+        //控件压缩（标题字号、内边距、进度条）对所有矮屏生效；底栏按钮不参与（见下方底栏压缩注释）。
         boolean elongated = isElongatedCompactLandscapeScreen();
         if (elongated) {
             if (battery != null) battery.setVisibility(View.GONE);
@@ -5108,13 +5130,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     layout_top.getPaddingRight(), ToolsUtil.dp2px(3f));
         }
 
-        //底栏压缩：进度条 20→14dp、按钮 38→30dp、卡片内边距减半
+        //底栏压缩：只压进度条 20→14dp 与卡片内边距。
+        //底栏按钮不再跟着缩（1.4.6 用户反馈：横屏后底部四键比右侧三键小一圈，图标尤其糊）——
+        //紧凑屏缺的是垂直空间，缩按钮只能在垂直方向省 8dp，却把按钮从 38dp 压到 30dp，
+        //放到 24dp 的宽度下限时再叠上 7dp 图标内边距，图标只剩 10dp。
+        //水平放不下本来就由 fitBottomButtons() 按实测宽度兜底，这里不必预缩。
         if (seekbar_progress != null) setViewHeight(seekbar_progress, ToolsUtil.dp2px(14f));
         if (bottom_control != null) {
             bottom_control.setPadding(bottom_control.getPaddingLeft(), ToolsUtil.dp2px(1f),
                     bottom_control.getPaddingRight(), ToolsUtil.dp2px(2f));
         }
-        if (bottom_buttons != null) resizeBottomButtons(ToolsUtil.dp2px(30f), ToolsUtil.dp2px(5f));
 
         //CC 字幕：宽度按短边收、最多三行，避免在极窄区域里逐字折行后压到控制层
         if (!screen_round && text_subtitle != null) {
@@ -5498,15 +5523,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             text_subtitle.setMaxWidth((int) (screen_width * 0.65));
 
             //圆屏顶部同样不铺卡片（卡片四角会出圆）：改回浮动文字 + 1px 阴影，
-            //横向只留 8dp 安全边距，标题限宽 70% 后居中，避免长标题被圆边裁掉。
+            //横向按 6 倍 padding（≈18% 屏宽）内缩，标题限宽 64% 后居中，避免长标题被圆边裁掉。
             //旧版顶栏本来就没有悬浮卡底（1.3.9 是通栏渐变），阴影/限宽都是为了
             //配合新卡片的圆角，回退时按 1.3.9 只保留 7 倍侧边内缩。
             if (legacy_control_layout) {
                 layout_top.setPadding(padding * 7, padding, padding * 7, 0);
             } else {
                 layout_top.setBackground(null);
-                layout_top.setPadding(padding * 4, padding, padding * 4, padding / 2);
-                text_title.setMaxWidth((int) (screen_width * 0.70));
+                layout_top.setPadding(padding * 6, padding, padding * 6, padding / 2);
+                text_title.setMaxWidth((int) (screen_width * 0.64));
                 text_title.setShadowLayer(3f, 0f, 1f, 0xCC000000);
                 View roundClock = findViewById(R.id.player_clock);
                 if (roundClock instanceof TextView)
