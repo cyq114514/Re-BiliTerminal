@@ -2582,13 +2582,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             layout_video.setLayoutParams(new RelativeLayout.LayoutParams(video_width, video_height));
             Logu.v("改变视频区域大小", video_width + "x" + video_height);
             video_origX = (screen_width - video_width) / 2f;
-            //1.4.2：视频几何居中，圆屏不做额外控制带偏移
+            //方屏仍按几何居中；圆屏用上面算好的「标题栏之下、底排之上」带内位置
             video_origY = targetY;
 
             layout_video.postDelayed(() -> {
                 layout_video.setX(video_origX);
                 layout_video.setY(video_origY);
-                Logu.v("改变视频位置", ((screen_width - video_width) / 2) + "," + ((screen_height - video_height) / 2));
+                Logu.v("改变视频位置", video_origX + "," + video_origY);
             }, 60); // 别问为什么，问就是必须这么写，要等上面的绘制完成
         });
     }
@@ -5523,7 +5523,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             text_subtitle.setMaxWidth((int) (screen_width * 0.65));
 
             //圆屏顶部同样不铺卡片（卡片四角会出圆）：改回浮动文字 + 1px 阴影，
-            //横向只留 8dp 安全边距，标题限宽 70% 后居中，避免长标题被圆边裁掉。
+            //横向按 6 倍 padding（≈18% 屏宽）内缩，标题限宽 64% 后居中，避免长标题被圆边裁掉。
             //旧版顶栏本来就没有悬浮卡底（1.3.9 是通栏渐变），阴影/限宽都是为了
             //配合新卡片的圆角，回退时按 1.3.9 只保留 7 倍侧边内缩。
             if (legacy_control_layout) {
