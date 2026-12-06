@@ -78,12 +78,6 @@ public class AboutActivity extends BaseActivity {
                 //应用内检查更新（进入页面自动检查，支持镜像切换）
                 findViewById(R.id.check_update_entry).setOnClickListener(v ->
                         startActivity(new Intent(this, UpdateActivity.class)));
-
-                //版本卡正下方的两个按钮：与上面两个文字入口动作一致，圆屏/小屏不用滚到页面底部
-                findViewById(R.id.update_log_button).setOnClickListener(v ->
-                        startActivity(new Intent(this, UpdateLogActivity.class)));
-                findViewById(R.id.check_update_button).setOnClickListener(v ->
-                        startActivity(new Intent(this, UpdateActivity.class)));
             } catch (PackageManager.NameNotFoundException e) {
                 e.printStackTrace();
             }

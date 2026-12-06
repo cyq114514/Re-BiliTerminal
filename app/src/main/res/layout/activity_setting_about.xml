@@ -124,35 +124,6 @@
 
             </LinearLayout>
 
-            <!-- 更新入口放在版本信息正下方：关于页很长，原来的入口在页面底部，
-                 圆屏/小屏要滚很久才看得到。两个按钮各占一半宽；检查更新用强调色实底 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/update_log_button"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="2dp"
-                    android:maxLines="1"
-                    android:text="更新日志" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/check_update_button"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="2dp"
-                    android:maxLines="1"
-                    android:text="检查更新"
-                    app:backgroundTint="@color/bili_pink" />
-
-            </LinearLayout>
-
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/github_repo_card"
                 android:layout_marginTop="4dp"
