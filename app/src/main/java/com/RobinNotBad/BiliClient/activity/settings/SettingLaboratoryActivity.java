@@ -96,6 +96,12 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 "打开后，接口出错时会弹出可滚动、可复制的详情页（接口名、请求参数、B站返回码、原始返回片段），"
                         + "不再只弹一句短提示。排查加载不出来、读得到数量但列表是空的问题时打开，把详情页内容发给维护者即可。",
                 "false"));
+        //加载阶段可视化：播放时在底部贴一张卡片，实时显示加载链路走到哪一步、每步耗时。
+        //排查「一直卡在载入视频中」时打开，就能直接看到卡在解析地址/设置数据源/提交准备等环节。
+        sectionList.add(new SettingSection("switch", "加载阶段可视化", SharedPreferencesUtil.PLAYER_LOAD_TRACE,
+                "打开后，播放视频时会在屏幕底部显示一条加载轨迹，实时标出当前卡在哪个环节、"
+                        + "以及从进入播放页到首帧每一步各花了多久。排查「一直卡在载入视频中」时打开；"
+                        + "只在本机显示，不上传。默认关闭。", "false"));
         //Logu 级别开关：原「允许Logu.v/d/i」是日志黑话，改名（2026-11-07 设置页重构）
         sectionList.add(new SettingSection("switch", "调试日志：详细级", "dev_logv", context.getString(R.string.setting_lab_logv),
                 "false"));

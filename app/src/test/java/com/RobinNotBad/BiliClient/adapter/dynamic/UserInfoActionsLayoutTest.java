@@ -20,7 +20,7 @@ import org.robolectric.annotation.GraphicsMode;
 /**
  * 用户主页操作按钮行布局回归。
  *
- * <p>关注 / 私信 / 收藏夹是三条 0dp 宽的约束链元素，私信与收藏夹都可能按状态 GONE。
+ * <p>关注独占一行，私信与收藏夹另起一行平分宽度；三者都是 0dp 宽，私信与收藏夹都可能按状态 GONE。
  * 这里钉住：任一种显隐组合下，仍在显示的按钮都拿得到宽度，不会因为 GONE 元素把链断成 0。
  */
 @RunWith(RobolectricTestRunner.class)
@@ -31,7 +31,7 @@ public class UserInfoActionsLayoutTest {
     private static final int SCREEN_DP = 320;
 
     @Test
-    public void threeButtonsShareWidth() {
+    public void allButtonsKeepWidth() {
         View root = inflate();
         show(root, true, true, true);
         measure(root);

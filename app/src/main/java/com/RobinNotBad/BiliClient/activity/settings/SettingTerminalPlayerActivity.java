@@ -97,6 +97,10 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 "0", new String[]{"无极调音置零（推荐）", "系统音量置零"}));
         sectionList.add(new SettingSection("switch", "默认静音播放", SharedPreferencesUtil.REFIX_DEFAULT_MUTE,
                 "每次进视频都默认静音起播；播放页仍可随时调音恢复", "false"));
+        //静音播放入口样式：三选一（≥3 项按 int 下标存，默认 0 与播放并排）
+        sectionList.add(new SettingSection("choose", "静音播放入口", SharedPreferencesUtil.REFIX_MUTE_ENTRY_STYLE,
+                "视频详情页「静音播放」按钮的位置：默认与播放并排；自定义移到播放按钮下方单独一行；关闭则不显示入口（仍可用默认静音或播放页调音）",
+                "0", new String[]{"默认（并排）", "自定义（播放下方）", "关闭入口"}));
         //条目10：调音时自动暂停视频，关闭调音面板后恢复
         sectionList.add(new SettingSection("switch", "调音时暂停视频", SharedPreferencesUtil.REFIX_VOLUME_PAUSE_VIDEO,
                 "打开无极调音面板时自动暂停视频，方便听准音量；关闭面板后自动恢复", "true"));

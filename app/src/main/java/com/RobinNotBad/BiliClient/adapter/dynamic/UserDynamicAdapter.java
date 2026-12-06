@@ -427,7 +427,7 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
                 ConstraintLayout layout = (ConstraintLayout) itemView;
                 ConstraintSet constraintSet = new ConstraintSet();
                 constraintSet.clone(layout);
-                constraintSet.connect(R.id.divider, ConstraintSet.TOP, R.id.followBtn, ConstraintSet.BOTTOM);
+                constraintSet.connect(R.id.divider, ConstraintSet.TOP, R.id.favBtn, ConstraintSet.BOTTOM);
                 constraintSet.applyTo(layout);
             }
 

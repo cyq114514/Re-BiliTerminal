@@ -58,7 +58,13 @@ public class PrivateMsgActivity extends BaseActivity {
     //hint 跑马灯覆盖层（2026-11-14 反馈）：未输入且未聚焦时展示长文案滚动
     MarqueeTextView hintMarquee;
     ImageButton sendBtn;
-    View picBtn;
+
+    /** 给可能存在的功能按钮绑定点击（新版/旧版布局二选一，另一套容器为 GONE） */
+    private void bindAuxClick(int id, View.OnClickListener listener) {
+        View v = findViewById(id);
+        if (v != null) v.setOnClickListener(listener);
+    }
+
     View layout_input;
     PrivateMsgAdapter adapter;
     long uid;
@@ -149,30 +155,38 @@ public class PrivateMsgActivity extends BaseActivity {
                 (android.graphics.drawable.GradientDrawable) sendBtn.getBackground().mutate();
         sendBg.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary());
         sendBtn.setBackground(sendBg);
-        picBtn = findViewById(R.id.pic_btn);
         //动画目标用外层 box：2×2 功能面板展开时滚动，面板跟输入行一起藏、一起回
         layout_input = findViewById(R.id.layout_input_box);
 
+        //输入功能面板：新版（表情/图片/换行同一行，无收起按钮）为默认；
+        //设置「旧版私信输入布局」开启后恢复 2×2 带收起按钮。两套互斥，点 ➕ 都能展开/收起。
+        View layoutExtra = findViewById(R.id.layout_extra);
+        boolean legacy = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PRIVATE_MSG_LEGACY_LAYOUT, false);
+        View extraNew = findViewById(R.id.layout_extra_new);
+        View extraLegacy = findViewById(R.id.layout_extra_legacy);
+        if (extraNew != null) extraNew.setVisibility(legacy ? View.GONE : View.VISIBLE);
+        if (extraLegacy != null) extraLegacy.setVisibility(legacy ? View.VISIBLE : View.GONE);
+        findViewById(R.id.more_btn).setOnClickListener(v ->
+                layoutExtra.setVisibility(layoutExtra.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        View collapseBtn = findViewById(R.id.collapse_btn);
+        if (collapseBtn != null) collapseBtn.setOnClickListener(v -> layoutExtra.setVisibility(View.GONE));
+
         //手动换行：在光标处插入 \n 并后移光标；不改 Enter 键的默认行为（仍是换行，不是发送）
-        TextView newlineBtn = findViewById(R.id.newline_btn);
-        newlineBtn.setOnClickListener(view -> {
+        View.OnClickListener newlineClick = view -> {
             int start = contentEt.getSelectionStart();
             if (start < 0) start = contentEt.getText().length();
             contentEt.getText().insert(start, "\n");
-        });
-
-        //2×2 功能面板（1.3.2 反馈）：默认收起只留 ➕，用时展开、不用点「收起」
-        View layoutExtra = findViewById(R.id.layout_extra);
-        findViewById(R.id.more_btn).setOnClickListener(v ->
-                layoutExtra.setVisibility(layoutExtra.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
-        findViewById(R.id.collapse_btn).setOnClickListener(v -> layoutExtra.setVisibility(View.GONE));
-
+        };
         //表情面板入口：business=im 拉不到时 EmoteActivity 内部会回落到 reply 面板
-        findViewById(R.id.emote_btn).setOnClickListener(view -> {
+        View.OnClickListener emoteClick = view -> {
             Intent emoteIntent = new Intent(this, EmoteActivity.class);
             emoteIntent.putExtra("from", "im");
             emoteLauncher.launch(emoteIntent);
-        });
+        };
+        bindAuxClick(R.id.emote_new_btn, emoteClick);
+        bindAuxClick(R.id.emote_btn, emoteClick);
+        bindAuxClick(R.id.newline_new_btn, newlineClick);
+        bindAuxClick(R.id.newline_btn, newlineClick);
 
         Intent intent = getIntent();
         uid = intent.getLongExtra("uid", 114514);
@@ -287,11 +301,13 @@ public class PrivateMsgActivity extends BaseActivity {
             }
         });
 
-        picBtn.setOnClickListener(view -> {
+        View.OnClickListener picClick = view -> {
             if (sendingImage) MsgUtil.showMsg("正在发送图片，稍等喵~");
             //没有系统文件选择器的手表/精简 ROM 上 GetContent 会直接抛，统一走安全入口
             else PickImageUtil.launchSafe(pickImageLauncher);
-        });
+        };
+        bindAuxClick(R.id.pic_new_btn, picClick);
+        bindAuxClick(R.id.pic_btn, picClick);
 
         //文本发送此前无防抖，连点重复发两条（图片路径有 sendingImage 守卫，文本没有）（E-02）。
         //现在统一走 SendGuard：3 秒内同一会话只放行一次，重复点击会明确提示「请勿频繁点击」

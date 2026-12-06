@@ -100,8 +100,16 @@ public class SharedPreferencesUtil {
     public static final String UPDATE_CHECK_ON_START = "update_check_on_start";
     //接口出错时是否展示可复制的完整详情（接口名、参数、B站返回码与原始返回片段），默认关闭
     public static final String API_ERROR_DETAIL = "dev_api_error_detail";
+    //加载阶段可视化（实验室）：播放时在底部显示当前卡在哪个阶段及各步耗时，默认关闭
+    public static final String PLAYER_LOAD_TRACE = "player_load_trace";
     //听歌快速加载：预取下一首 + 音频落盘缓存（切歌/拖动进度条直接命中本地），默认开启
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
+    //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套
+    public static final String AUDIO_PLAYBACK_SPEED = "audio_playback_speed";
+    //私信输入区旧版样式：默认新版（图片/表情/换行同一行，无收起按钮）；开启后恢复 2x2 带收起按钮
+    public static final String PRIVATE_MSG_LEGACY_LAYOUT = "private_msg_legacy_layout";
+    //标题栏「长按呼出菜单」：开启后非圆屏视频详情页隐藏回首页小房子，长按标题栏弹菜单
+    public static final String HOME_LONG_PRESS_MENU = "home_long_press_menu";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次
     public static final String AUDIO_FAST_LOAD_ASKED = "audio_fast_load_asked";
     //Bangumi 接口源：auto（镜像优先自动降级）/direct（官方）/bgmapi/kazumi（镜像）
@@ -118,12 +126,16 @@ public class SharedPreferencesUtil {
     public static final String REFIX_IMAGE_DISABLE_SWIPE = "refix_image_disable_swipe";
     /** 视频详情页默认静音播放（默认关）（内置播放器设置） */
     public static final String REFIX_DEFAULT_MUTE = "refix_default_mute";
+    /** 视频详情页「静音播放」入口样式：0 = 默认（与播放并排）/ 1 = 自定义（移到播放按钮下方单独一行）/ 2 = 关闭入口（内置播放器设置） */
+    public static final String REFIX_MUTE_ENTRY_STYLE = "refix_mute_entry_style";
     /** 无极调音时自动暂停正在播放的视频（默认开）（内置播放器设置） */
     public static final String REFIX_VOLUME_PAUSE_VIDEO = "refix_volume_pause_video";
     /** 无极调音支持按键/数值输入微调（默认开）（内置播放器设置） */
     public static final String REFIX_VOLUME_KEY_ADJUST = "refix_volume_key_adjust";
     /** 评论里的时间戳高亮并可点击跳转（默认开） */
     public static final String REFIX_REPLY_TIMESTAMP_LINK = "refix_reply_timestamp_link";
+    /** 评论区：长按评论弹操作菜单并隐藏旁边的操作按钮，菜单「复制」才打开复制页（默认关，保留旧行为） */
+    public static final String REPLY_LONG_CLICK_MENU = "reply_long_click_menu";
     /** 网络从断开恢复时弹提示并刷新当前页面（默认开）（偏好设置） */
     public static final String REFIX_NETWORK_RESTORE_TOAST = "refix_network_restore_toast";
     /** 消息页展示模式：0 = 14 大列表 / 1 = 22 小列表 / 2 = 41 小图标（界面设置） */

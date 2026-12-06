@@ -179,6 +179,7 @@
     <string name="desc_no_medal">开启此选项后，将不会在评论区显示用户的粉丝铭牌</string>
     <string name="desc_privacy_mode">开启后，浏览视频详情和播放视频时不会记录到B站历史记录中。\n仍可享受登录账号的高清画质，但视频详情页不会显示你的点赞/投币/收藏状态。</string>
     <string name="desc_reply_marquee_name">开启此选项后，评论区的用户名称将会以跑马灯的形式展现，而不是换行</string>
+    <string name="desc_reply_long_click_menu">开启后：长按评论弹出操作菜单（复制/回复/点赞/删除/置顶），不再直接弹出文字复制页；菜单里的「复制」才会打开复制页。同时隐藏评论旁的踩/删除/置顶/回复按钮，只留点赞按钮方便看点赞数</string>
     <string name="desc_live_by_guest">开启此选项后，进入直播间时将会使用游客身份\n\n注意：开启后的漏弹幕情况将会更加严重</string>
     <string name="desc_dynamic_update_check_enable">启动应用时检查是否有新动态并显示在菜单中</string>
     <string name="desc_message_update_check_enable">启动应用时检查是否有新消息并显示在菜单中\n菜单中的未读消息数量只统计未读私信数和回复我的数、艾特我的数</string>
@@ -222,6 +223,7 @@
     <string name="btn_login_refuse">但是我拒绝</string>
     <string name="btn_emote">表情</string>
     <string name="btn_image">图片</string>
+    <string name="btn_newline">换行</string>
     <string name="btn_send">发送</string>
     <string name="btn_setup_init">Re：哔哩终端，启动！</string>
     <string name="btn_login_tip">你还木有登录哦！点击这里登录</string>
@@ -445,6 +447,7 @@
     <string name="loading_hint">加载中…</string>
     <string name="message_empty_sessions">还没有私信</string>
     <string name="audio_queue_empty">队列还是空的</string>
+    <!--音乐播放器顶栏两个胶囊按钮：按功能命名，避免「队列/停止」这类笼统叫法 -->
     <string name="audio_lock_entry">锁屏模式</string>
     <string name="audio_lock_hint">双击暂停/播放 · 上滑解锁</string>
     <string name="audio_lock_battery_empty">电量 --</string>

@@ -65,6 +65,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private TextView volPercent;
     private TextView btnPlayMode;
     private TextView btnSleepTimer;
+    /** 顶栏倍速按钮文字：点开显示当前倍速，圆屏菜单标签走 contentDescription */
+    private TextView speedText;
     private ImageButton btnPlay;
     private AudioManager audioManager;
     /** 音量键：短按系统音量 ±1 档 + 提示，按住 600ms 弹无极调音（用户反馈 2026-11-07） */
@@ -227,6 +229,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             AudioPlayerService.stopService(this);
             finish();
         });
+        //倍速：顶栏胶囊 + 圆屏「页面操作」入口共用同一点击，弹倍速选择；档位与视频播放器同源
+        speedText = findViewById(R.id.speedText);
+        updateSpeedText();
+        View speedBtn = findViewById(R.id.speedBtn);
+        if (speedBtn != null) speedBtn.setOnClickListener(v -> showSpeedDialog());
         initLockScreen();
         findViewById(R.id.btnPrev).setOnClickListener(v -> AudioPlayerService.previous(this));
         findViewById(R.id.btnNext).setOnClickListener(v -> AudioPlayerService.next(this));
@@ -466,6 +473,41 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                     ? "导出完成\n" + result.output.getAbsolutePath()
                     : result.message);
         });
+    }
+
+    /** 倍速档位：音乐用常用 5 档，0.25~3.0 均合法但面板只给高频值 */
+    private static final float[] SPEED_VALUES = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+
+    private void updateSpeedText() {
+        if (speedText == null) return;
+        speedText.setText(formatSpeed(AudioPlayerService.getSpeed()));
+    }
+
+    private static String formatSpeed(float speed) {
+        return (Math.round(speed * 100) == 100) ? "1.0x" : String.format(Locale.US, "%.2fx", speed);
+    }
+
+    /** 倍速选择：单选对话框，选完立即套到当前实例并写偏好（换歌按偏好重套，不会丢） */
+    private void showSpeedDialog() {
+        final String[] labels = new String[SPEED_VALUES.length];
+        for (int i = 0; i < SPEED_VALUES.length; i++) labels[i] = formatSpeed(SPEED_VALUES[i]);
+        float cur = AudioPlayerService.getSpeed();
+        int checked = 0;
+        for (int i = 0; i < SPEED_VALUES.length; i++) {
+            if (Math.abs(SPEED_VALUES[i] - cur) < 0.01f) { checked = i; break; }
+        }
+        new AdaptiveDialog.Builder(this)
+                .setTitle("播放倍速")
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (which >= 0 && which < SPEED_VALUES.length) {
+                        AudioPlayerService.setSpeed(this, SPEED_VALUES[which]);
+                        updateSpeedText();
+                        MsgUtil.showMsg("倍速已设为 " + formatSpeed(SPEED_VALUES[which]));
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /**

@@ -31,6 +31,7 @@
         <!--顶栏胶囊按钮（新版美学）：图标+文字的圆角 chip，accent 色在 Java 里跟主题走-->
         <LinearLayout
             android:id="@+id/queueBtn"
+            android:contentDescription="队列"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_centerVertical="true"
@@ -64,13 +65,14 @@
             服务只能靠通知栏关闭，顶部悬浮胶囊也因此关不掉-->
         <LinearLayout
             android:id="@+id/stopBtn"
+            android:contentDescription="停止"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_centerVertical="true"
             android:layout_marginVertical="3dp"
-            android:layout_marginEnd="10dp"
-            android:layout_toStartOf="@id/timeText"
-            android:layout_toLeftOf="@id/timeText"
+            android:layout_marginEnd="8dp"
+            android:layout_toStartOf="@id/speedBtn"
+            android:layout_toLeftOf="@id/speedBtn"
             android:background="@drawable/background_audio_chip"
             android:foreground="?attr/selectableItemBackgroundBorderless"
             android:gravity="center_vertical"
@@ -90,6 +92,41 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
                 android:text="停止"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!--倍速：点击弹出倍速选择；圆屏「更多」会把它收进「页面操作」菜单，
+            标签取 contentDescription=倍速，不落到「操作 N」兜底 -->
+        <LinearLayout
+            android:id="@+id/speedBtn"
+            android:contentDescription="倍速"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_centerVertical="true"
+            android:layout_marginVertical="3dp"
+            android:layout_marginEnd="10dp"
+            android:layout_toStartOf="@id/timeText"
+            android:layout_toLeftOf="@id/timeText"
+            android:background="@drawable/background_audio_chip"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp">
+
+            <ImageView
+                android:id="@+id/speedIcon"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/icon_jump_time" />
+
+            <TextView
+                android:id="@+id/speedText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:text="倍速"
                 android:textSize="13sp" />
         </LinearLayout>
 

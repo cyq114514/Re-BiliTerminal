@@ -28,6 +28,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.CopyTextActivity;
 import com.RobinNotBad.BiliClient.activity.ImageViewerActivity;
 import com.RobinNotBad.BiliClient.activity.reply.ReplyInfoActivity;
 import com.RobinNotBad.BiliClient.activity.reply.WriteReplyActivity;
@@ -311,7 +312,13 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
         } else {
             replyHolder.message.setText(reply.message);
         }
-            StringUtil.setCopy(replyHolder.message);
+            //长按评论：开关开启时弹操作菜单（并在菜单「复制」里呼出复制页），关闭时保留旧的长按复制
+            if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REPLY_LONG_CLICK_MENU, false)) {
+                replyHolder.message.setOnLongClickListener(
+                        view -> showReplyActionMenu(replyHolder, reply, position, realPosition));
+            } else {
+                StringUtil.setCopy(replyHolder.message);
+            }
             replyHolder.message.setOnTouchListener(StringUtil.CLICKABLE_SPAN_TOUCH_LISTENER);
 
             replyHolder.likeCount.setText(toWan(reply.likeCount));
@@ -580,7 +587,65 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                     intent.putExtra("parentSender", "");
                 context.startActivity(intent);
             });
+
+            //「长按评论弹操作菜单」开启时隐藏评论旁的操作按钮（踩/删除/置顶/回复），
+            //但保留点赞按钮——点赞数要能看到，且菜单里也留着点赞项。监听器仍保留，菜单用
+            //performClick 复用它们。关闭时这些按钮的显隐由上面各自分支/布局默认值恢复。
+            if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REPLY_LONG_CLICK_MENU, false)) {
+                replyHolder.dislikeBtn.setVisibility(View.GONE);
+                replyHolder.item_reply_delete.setVisibility(View.GONE);
+                replyHolder.item_reply_top.setVisibility(View.GONE);
+                replyHolder.replyBtn.setVisibility(View.GONE);
+            }
         }
+    }
+
+    /**
+     * 长按评论弹出的操作菜单（「长按评论弹操作菜单」开关开启时使用）。
+     *
+     * <p>为什么不用自定义的删除/置顶逻辑：这些按钮在 onBind 里已挂好经过验证的监听器
+     * （点赞含未登录提示与折叠计数、删除含二次长按与错误码映射、置顶含权限与确认框）。
+     * 菜单只做「转发点击」——performClick 复用它们，避免复制一份逻辑产生行为漂移。
+     * 菜单在用户运行时点击时才弹，此时 onBind 已执行完、监听器均就位。
+     *
+     * <p>「复制」特意打开 {@link CopyTextActivity}（本应用自带的文字复制页）而非调用系统文本选择，
+     * 因为长按事件已被本菜单拦截，这样既保留原复制入口又不与菜单抢长按手势。
+     */
+    private boolean showReplyActionMenu(ReplyHolder holder, Reply reply, int position, int realPosition) {
+        final ArrayList<String> actions = new ArrayList<>();
+        actions.add("复制");
+        actions.add("回复");
+        actions.add(reply.liked ? "取消点赞" : "点赞");
+        final boolean canDelete = isManager || reply.sender.mid == SharedPreferencesUtil.getLong("mid", 0);
+        if (canDelete) actions.add("删除");
+        final boolean canTop = isManager && reply.parent == 0;
+        if (canTop) actions.add(reply.isTop ? "取消置顶" : "置顶");
+
+        new AdaptiveDialog.Builder(context)
+                .setTitle("评论操作")
+                .setItems(actions.toArray(new String[0]), (dialog, which) -> {
+                    String action = actions.get(which);
+                    if (action.equals("复制")) {
+                        Intent intent = new Intent(context, CopyTextActivity.class);
+                        //reply.message 是 CharSequence（时间戳高亮后是 Spannable），直接 putExtra
+                        //塞不进去，复制页拿到 null 会 finish()，表现为「点了复制没反应」。必须转 String。
+                        intent.putExtra("content", String.valueOf(reply.message));
+                        context.startActivity(intent);
+                    } else if (action.equals("回复")) {
+                        holder.replyBtn.performClick();
+                    } else if (action.equals("点赞") || action.equals("取消点赞")) {
+                        holder.likeCount.performClick();
+                    } else if (action.equals("删除")) {
+                        //删除按钮是「再次长按确认」：连点两次 performLongClick 命中 6 秒窗口内确认，复用既有删除逻辑
+                        holder.item_reply_delete.performLongClick();
+                        holder.item_reply_delete.performLongClick();
+                    } else if (action.equals("置顶") || action.equals("取消置顶")) {
+                        holder.item_reply_top.performClick();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+        return true;
     }
 
     @Override

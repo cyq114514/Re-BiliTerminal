@@ -90,6 +90,7 @@ import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CookieGenerator;
+import com.RobinNotBad.BiliClient.util.LoadStageTracker;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MediaVolumeRestorer;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -205,6 +206,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private SeekBar seekbar_speed, seekbar_volume;
     private TextView text_progress, text_online, text_volume, loading_text0, loading_text1, text_speed, text_newspeed,
             text_newvolume, button_seek_back, button_seek_forward;
+    /** 加载阶段可视化卡片（实验室开关，默认隐藏）：显示当前卡在哪个环节及各步耗时 */
+    private View loading_trace;
+    private TextView loading_trace_text;
     public TextView text_title, text_subtitle, text_audio_title, text_audio_subtitle;
 
     private Timer progressTimer, speedTimer, loadingTimer, onlineTimer, surfaceTimer;
@@ -837,6 +841,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         requestAudioFocusForPlayback();
         registerNoisyReceiver();
         mainHandler = new Handler(Looper.getMainLooper());
+        startLoadTrace();
 
         setVideoGestures();
         autohideReset();
@@ -999,6 +1004,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         loading_text0 = findViewById(R.id.loading_text0);
         loading_text1 = findViewById(R.id.loading_text1);
+        loading_trace = findViewById(R.id.loading_trace);
+        loading_trace_text = findViewById(R.id.loading_trace_text);
         text_title = findViewById(R.id.text_title);
         text_volume = findViewById(R.id.showsound);
         layout_video = findViewById(R.id.videoArea);
@@ -2492,6 +2499,63 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         btn_control.setOnClickListener(view -> controlVideo());
         btn_subtitle.setOnClickListener(view -> CenterThreadPool.run(() -> downSubtitle(true)));
     }
+
+    /**
+     * 加载阶段可视化（实验室开关 {@code player_load_trace}）：
+     * 用 mainHandler 循环刷新底部卡片，把 {@link LoadStageTracker} 的阶段轨迹 + 实时进度、
+     * 缓冲速度、播放器/弹幕状态画出来，直到视频真正开始播放且弹幕出现为止，全程可读进度。
+     * 主线程 Handler、无额外线程；页面销毁走 cancelAllTimers() 里的 removeCallbacksAndMessages 自动停。
+     */
+    private void startLoadTrace() {
+        if (loading_trace == null || loading_trace_text == null) return;
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_LOAD_TRACE, false)) return;
+        loading_trace.setVisibility(View.VISIBLE);
+        View hideBtn = findViewById(R.id.loading_trace_hide);
+        if (hideBtn != null) hideBtn.setOnClickListener(v -> {
+            loading_trace.setVisibility(View.GONE);
+            if (mainHandler != null) mainHandler.removeCallbacks(traceRefresh);
+        });
+        traceRefresh.run();
+    }
+
+    /** 加载可视化刷新任务：每 500ms 读一次进度，播放+弹幕都正常后打终态标记并停刷（保留卡片供查看）。 */
+    private final Runnable traceRefresh = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || loading_trace == null || loading_trace_text == null) return;
+            if (loading_trace.getVisibility() != View.VISIBLE) return; //用户点了隐藏
+            boolean done = false;
+            try {
+                StringBuilder sb = new StringBuilder(LoadStageTracker.get().format());
+                sb.append("\n———— 实时 ————");
+                sb.append("\n进度 ").append(StringUtil.toTime(video_now))
+                        .append(" / ").append(StringUtil.toTime(video_all));
+                if (isOnlineVideo && ijkPlayer != null) {
+                    sb.append("  网速 ").append(String.format(Locale.CHINA, "%.0f",
+                            ijkPlayer.getTcpSpeed() / 1024f)).append(" KB/s");
+                }
+                sb.append("\n播放器 ").append(playerError ? "出错" : (isPrepared ? "已就绪" : "准备中"))
+                        .append(" · 播放 ").append(isPlaying ? "中" : "未开始")
+                        .append("\n弹幕 ").append(!hasDanmaku ? "本视频无弹幕"
+                                : (mDanmakuView != null && mDanmakuView.isPrepared() && isDanmakuVisible
+                                    ? "已出现" : "加载中"));
+
+                //「视频正常播放 + 弹幕出现」判定：无弹幕视频把弹幕条件视为已满足。
+                boolean videoOK = isPrepared && isPlaying && video_now > 0;
+                boolean danmakuOK = !hasDanmaku
+                        || (mDanmakuView != null && mDanmakuView.isPrepared() && isDanmakuVisible);
+                if (videoOK && danmakuOK) {
+                    done = true;
+                    LoadStageTracker.get().stage("播放与弹幕正常");
+                    sb.append("\n✅ 起播完成");
+                }
+                loading_trace_text.setText(sb.toString());
+            } catch (Throwable t) {
+                Logu.e("加载可视化", t.toString());
+            }
+            if (!done && mainHandler != null) mainHandler.postDelayed(this, 500);
+        }
+    };
 
     private void showLoadingSpeed() {
         //缓冲可以反复开始，先取消上一个定时器，避免攒出一堆读播放器的任务

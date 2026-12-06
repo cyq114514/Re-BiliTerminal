@@ -310,6 +310,41 @@ public class AudioPlayerService extends Service {
         }
     }
 
+    /**
+     * 音乐倍速：把倍速写偏好并立刻套到当前播放实例（面板选择时调用）。
+     * 下一次 onPrepared 会按偏好重套，所以换歌不会丢。
+     *
+     * <p>范围夹在 0.25~3.0，与视频播放器 speed_values 口径一致；ijk 的 setSpeed 是
+     * 实例级属性，必须套到 currentPlayer 而非早已 release 的旧实例。
+     */
+    public static void setSpeed(Context context, float speed) {
+        float s = clampSpeed(speed);
+        SharedPreferencesUtil.putFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, s);
+        AudioPlayerService svc = sInstance;
+        if (svc == null) return;
+        applySpeedTo(svc.currentPlayer, s);
+    }
+
+    /** 读取当前倍速偏好（默认 1.0），供播放页展示。 */
+    public static float getSpeed() {
+        return SharedPreferencesUtil.getFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f);
+    }
+
+    /** 倍速夹取到 0.25~3.0，越界值收敛到边界；NaN 按 1.0 处理 */
+    public static float clampSpeed(float speed) {
+        if (Float.isNaN(speed)) return 1.0f;
+        return Math.max(0.25f, Math.min(3.0f, speed));
+    }
+
+    private static void applySpeedTo(IjkMediaPlayer player, float speed) {
+        if (player == null) return;
+        try {
+            player.setSpeed(speed);
+        } catch (Throwable t) {
+            Logu.e(TAG, "设置倍速失败: " + t);
+        }
+    }
+
     public static void seekTo(Context context, int positionMs) {
         Intent intent = new Intent(context, AudioPlayerService.class)
                 .setAction(ACTION_SEEK)
@@ -894,6 +929,13 @@ public class AudioPlayerService extends Service {
                     if (gain < 0.999f) mediaPlayer.setVolume(gain, gain);
                 } catch (Throwable t) {
                     Logu.e(TAG, "套用音量增益失败: " + t);
+                }
+                //倍速：ijk setSpeed 是实例级属性，换歌重建实例必须每次重套（与音量增益同一口径）
+                try {
+                    float speed = SharedPreferencesUtil.getFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f);
+                    applySpeedTo(thisPlayer, speed);
+                } catch (Throwable t) {
+                    Logu.e(TAG, "套用倍速失败: " + t);
                 }
                 try {
                     mediaPlayer.start();

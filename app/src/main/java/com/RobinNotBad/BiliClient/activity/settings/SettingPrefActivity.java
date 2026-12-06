@@ -61,6 +61,10 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
             sectionList.add(new SettingSection("switch", "长按复制", "copy_enable", context.getString(R.string.desc_copy_enable), "true"));
             sectionList.add(new SettingSection("switch", "显示主页刷新按钮", SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE,
                     "关闭后主页顶栏不再显示刷新按钮；长按顶栏右上角的时间仍可刷新", "true"));
+            //长按标题栏呼出菜单（非圆屏）：隐藏视频详情页的回首页小房子，改为长按标题栏弹菜单；
+            //圆屏下小房子本就收进底部「⋮」，不受影响。
+            sectionList.add(new SettingSection("switch", "长按标题栏呼出菜单", SharedPreferencesUtil.HOME_LONG_PRESS_MENU,
+                    "开启后：非圆屏视频详情页隐藏回首页小房子，改为长按标题栏弹出「回到首页」菜单；圆屏不受影响", "false"));
             sectionList.add(new SettingSection("switch", "显示视频摘要/笔记入口", SharedPreferencesUtil.VIDEO_SUMMARY_NOTE_ENABLE,
                     "关闭后视频详情页不再显示「视频摘要」和「笔记」两个按钮", "true"));
             sectionList.add(new SettingSection("switch", "创作中心", "creative_enable", context.getString(R.string.desc_creative_enable),
@@ -72,6 +76,10 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                     context.getString(R.string.desc_private_msg_auto_read_enable), "true"));
             sectionList.add(new SettingSection("switch", "私信拦截提示", SharedPreferencesUtil.PRIVATE_MSG_WARN_ENABLE,
                     "进入私信页时提示「私信有可能被拦截」。关掉后不再弹出（弹窗里点「不再提醒」也会关闭这一项）", "true"));
+            //私信输入布局：默认新版（表情/图片/换行同一行，无收起按钮，点➕即可收起）；
+            //开启后恢复旧版 2×2（含收起按钮）。仅影响私信输入区，不改全局。
+            sectionList.add(new SettingSection("switch", "旧版私信输入布局", SharedPreferencesUtil.PRIVATE_MSG_LEGACY_LAYOUT,
+                    "开启后私信输入区恢复旧版 2×2 布局（图片/表情一行、换行/收起一行）；默认新版把图片/表情/换行放在同一行并去掉冗余的收起按钮（点➕仍可收起）", "false"));
             //启动首页（用户反馈 2026-11-07）：选项与菜单入口同源，序号 0 = 跟随菜单排序
             //末尾追加「主菜单」（1.4.6 需求）：直接停在菜单九宫格本身，而不是某个具体页面。
             //**必须追加在最后**——选项按下标存取，插在中间会让所有老用户已保存的序号整体错位。

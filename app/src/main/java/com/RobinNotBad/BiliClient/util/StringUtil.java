@@ -33,6 +33,7 @@ import android.util.Pair;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.TextView;
 
 import androidx.annotation.DrawableRes;
@@ -208,6 +209,23 @@ public class StringUtil {
         ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
         ClipData mClipData = ClipData.newPlainText("Label", str);
         cm.setPrimaryClip(mClipData);
+    }
+
+    /**
+     * 在 EditText 光标处插入文本（写评论/发动态的「换行」按钮用）。
+     * 光标在末尾时用 append 的等价语义，中间时插到 selectionStart 并把光标移到插入内容之后；
+     * 有选区时替换选区。抽成工具方法供两个页面复用，也便于 JVM 单测。
+     */
+    public static void insertAtCursor(EditText editText, String text) {
+        if (editText == null || text == null) return;
+        int start = editText.getSelectionStart();
+        int end = editText.getSelectionEnd();
+        if (start < 0 || end < 0) {
+            editText.append(text);
+            return;
+        }
+        editText.getText().replace(Math.min(start, end), Math.max(start, end), text);
+        editText.setSelection(Math.min(start, end) + text.length());
     }
 
     public static void setLink(SpannableStringBuilder spannableString) {
