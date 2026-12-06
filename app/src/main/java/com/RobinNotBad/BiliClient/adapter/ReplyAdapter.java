@@ -590,12 +590,16 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
 
             //「长按评论弹操作菜单」开启时隐藏评论旁的操作按钮（踩/删除/置顶/回复），
             //但保留点赞按钮——点赞数要能看到，且菜单里也留着点赞项。监听器仍保留，菜单用
-            //performClick 复用它们。关闭时这些按钮的显隐由上面各自分支/布局默认值恢复。
+            //performClick 复用它们。关闭时 delete/top 由上面各自的权限分支恢复，
+            //dislike/reply 走下方 else 显式恢复（holder 复用不重新 inflate，布局默认值靠不住）。
             if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REPLY_LONG_CLICK_MENU, false)) {
                 replyHolder.dislikeBtn.setVisibility(View.GONE);
                 replyHolder.item_reply_delete.setVisibility(View.GONE);
                 replyHolder.item_reply_top.setVisibility(View.GONE);
                 replyHolder.replyBtn.setVisibility(View.GONE);
+            } else {
+                replyHolder.dislikeBtn.setVisibility(View.VISIBLE);
+                replyHolder.replyBtn.setVisibility(View.VISIBLE);
             }
         }
     }

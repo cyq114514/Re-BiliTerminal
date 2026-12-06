@@ -447,7 +447,7 @@
     <string name="loading_hint">加载中…</string>
     <string name="message_empty_sessions">还没有私信</string>
     <string name="audio_queue_empty">队列还是空的</string>
-    <!--音乐播放器顶栏两个胶囊按钮：按功能命名，避免「队列/停止」这类笼统叫法 -->
+    <!--音乐播放器顶栏两个胶囊按钮：按功能命名为「队列/停止」，与布局 contentDescription 一致 -->
     <string name="audio_lock_entry">锁屏模式</string>
     <string name="audio_lock_hint">双击暂停/播放 · 上滑解锁</string>
     <string name="audio_lock_battery_empty">电量 --</string>
