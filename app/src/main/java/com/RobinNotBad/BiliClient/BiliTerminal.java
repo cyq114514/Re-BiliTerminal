@@ -98,13 +98,15 @@ public class BiliTerminal extends Application {
             SharedPreferencesUtil.sharedPreferences = getSharedPreferences("default", MODE_PRIVATE);
 
             //回退到原版圆屏：旧版开关只改开关、不预填边距；升级后若圆屏还开着且边距是 0，
-            //补回原版的 5%/3%，避免升级后内容突然顶到屏幕边缘。只补一次，之后用户手动改 0 不再覆盖。
+            //补回 15%/15%——正方形阅读区四角全部落在圆内所需的最小整数边距（384 圆表上内容区
+            //270x270px、外接圆半径约 191px < 屏幕半径 192px）；原版 5%/3% 会把内容撑到 346px 出圆。
+            //只补一次，之后用户手动改 0 不再覆盖。
             if (SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false)
                     && !SharedPreferencesUtil.getBoolean("round_legacy_padding_applied", false)) {
                 if (SharedPreferencesUtil.getInt("paddingH_percent", 0) == 0
                         && SharedPreferencesUtil.getInt("paddingV_percent", 0) == 0) {
-                    SharedPreferencesUtil.putInt("paddingH_percent", 5);
-                    SharedPreferencesUtil.putInt("paddingV_percent", 3);
+                    SharedPreferencesUtil.putInt("paddingH_percent", 15);
+                    SharedPreferencesUtil.putInt("paddingV_percent", 15);
                 }
                 SharedPreferencesUtil.putBoolean("round_legacy_padding_applied", true);
             }

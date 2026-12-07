@@ -1079,43 +1079,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         text_subtitle = findViewById(R.id.text_subtitle);
         text_audio_title = findViewById(R.id.audio_title);
         text_audio_subtitle = findViewById(R.id.audio_subtitle);
-
-        //设置项：把弹幕开关/旋转键收进「更多」（默认关）。放在 findview() 末尾——
-        //此时两键字段已绑定、点击监听尚未在 initUI 里挂上，重挂父容器不影响监听器。
-        relocateToggleButtonsToMore();
-    }
-
-    /**
-     * 把右侧常驻的「弹幕开关 / 旋转屏幕」两键收进「更多」展开行（设置项
-     * {@link SharedPreferencesUtil#PLAYER_TOGGLE_BUTTONS_IN_MORE}）。
-     *
-     * <p>只做 View 的重新挂载：id 不变，findview() 里绑定的字段引用、initUI() 里的点击/显隐、
-     * 圆屏尺寸调整（findViewById）全部继续生效，不改任何业务逻辑。默认关闭，保持两键常驻右侧的旧行为。
-     */
-    private void relocateToggleButtonsToMore() {
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_TOGGLE_BUTTONS_IN_MORE, false)) return;
-        LinearLayout moreContainer = findViewById(R.id.right_second_container);
-        if (moreContainer == null || btn_danmaku == null || btn_rotate == null) return;
-
-        //从右侧主列（两键原来的父容器）摘下
-        if (btn_danmaku.getParent() instanceof ViewGroup)
-            ((ViewGroup) btn_danmaku.getParent()).removeView(btn_danmaku);
-        if (btn_rotate.getParent() instanceof ViewGroup)
-            ((ViewGroup) btn_rotate.getParent()).removeView(btn_rotate);
-
-        //收进更多行时统一成该行其它按钮的尺寸/间距（30dp + 水平 2dp），但保留圆形背景：
-        //这两颗是状态开关（弹幕开/关、横竖屏），圆形底 + 着色图标比纯图标更易辨识当前状态。
-        int side = ToolsUtil.dp2px(30f);
-        int margin = ToolsUtil.dp2px(2f);
-        for (ImageButton btn : new ImageButton[]{btn_rotate, btn_danmaku}) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(side, side);
-            lp.setMargins(margin, 0, margin, 0);
-            btn.setLayoutParams(lp);
-            btn.setPadding(ToolsUtil.dp2px(6f), ToolsUtil.dp2px(6f),
-                    ToolsUtil.dp2px(6f), ToolsUtil.dp2px(6f));
-            //依次插到最前，最终顺序：弹幕、旋转、发弹幕…
-            moreContainer.addView(btn, 0);
-        }
     }
 
     @SuppressLint("ClickableViewAccessibility")

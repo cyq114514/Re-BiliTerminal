@@ -102,8 +102,6 @@ public class SharedPreferencesUtil {
     public static final String API_ERROR_DETAIL = "dev_api_error_detail";
     //加载阶段可视化（实验室）：播放时在底部显示当前卡在哪个阶段及各步耗时，默认关闭
     public static final String PLAYER_LOAD_TRACE = "player_load_trace";
-    //播放器右侧「弹幕开关 / 旋转屏幕」两键收进「更多」展开行：默认关闭（保留两键常驻右侧的旧行为）
-    public static final String PLAYER_TOGGLE_BUTTONS_IN_MORE = "player_toggle_buttons_in_more";
     //听歌快速加载：预取下一首 + 音频落盘缓存（切歌/拖动进度条直接命中本地），默认开启
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
     //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套
@@ -112,13 +110,6 @@ public class SharedPreferencesUtil {
     public static final String PRIVATE_MSG_LEGACY_LAYOUT = "private_msg_legacy_layout";
     //标题栏「长按呼出菜单」：开启后非圆屏视频详情页隐藏回首页小房子，长按标题栏弹菜单
     public static final String HOME_LONG_PRESS_MENU = "home_long_press_menu";
-    //圆屏适配开启时普通页四边可调留白（dp）：顶/底默认各 24dp，左/右默认各 0dp。
-    //实际留白 = max(用户设定值, 几何安全区 contentInsetH/V)：几何下限保证卡片四角不出圆，
-    //用户调大则内容更靠内。无顶栏弹窗页（Dialog/Tutorial/Catch）空白行对其无效，仍按几何安全区内缩。
-    public static final String ROUND_BLANK_TOP_DP = "round_blank_top_dp";
-    public static final String ROUND_BLANK_BOTTOM_DP = "round_blank_bottom_dp";
-    public static final String ROUND_BLANK_LEFT_DP = "round_blank_left_dp";
-    public static final String ROUND_BLANK_RIGHT_DP = "round_blank_right_dp";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次
     public static final String AUDIO_FAST_LOAD_ASKED = "audio_fast_load_asked";
     //Bangumi 接口源：auto（镜像优先自动降级）/direct（官方）/bgmapi/kazumi（镜像）

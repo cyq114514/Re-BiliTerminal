@@ -30,8 +30,6 @@ import com.google.android.material.switchmaterial.SwitchMaterial;
 public class SettingUIActivity extends BaseActivity {
 
     private EditText uiScaleInput, uiPaddingH, uiPaddingV, density_input;
-    //圆屏空白行高度输入（内缩关闭时生效）
-    private EditText roundBlankTop, roundBlankBottom, roundBlankLeft, roundBlankRight;
     private EditText panelAlphaInput;
     private EditText rotaryRecyclerInput, rotaryScrollInput;
     private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
@@ -177,17 +175,6 @@ public class SettingUIActivity extends BaseActivity {
                     updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                 }
             });
-            //圆屏四边留白：普通页在圆屏适配开启时按此值在顶/底/左/右插入留白（含几何下限，保证不出圆）；无顶栏弹窗页不受此影响
-            View roundBlankRow = findViewById(R.id.round_blank_row);
-            roundBlankTop = findViewById(R.id.round_blank_top);
-            roundBlankBottom = findViewById(R.id.round_blank_bottom);
-            roundBlankLeft = findViewById(R.id.round_blank_left);
-            roundBlankRight = findViewById(R.id.round_blank_right);
-            roundBlankTop.setText(String.valueOf(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 24)));
-            roundBlankBottom.setText(String.valueOf(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 24)));
-            roundBlankLeft.setText(String.valueOf(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_LEFT_DP, 0)));
-            roundBlankRight.setText(String.valueOf(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_RIGHT_DP, 0)));
-            if (roundBlankRow != null) roundBlankRow.setVisibility(View.VISIBLE);
             //三态布局策略：点说明文字弹选择（复用现有说明位，不新增控件，避免与视觉体系改造抢布局文件）
             TextView roundDesc = findViewById(R.id.switch_round_desc);
             if (roundDesc != null) {
@@ -399,25 +386,14 @@ public class SettingUIActivity extends BaseActivity {
                                 SharedPreferencesUtil.putFloat("dpi", 1.0f);
                                 SharedPreferencesUtil.putInt("density", -1);
                                 SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false);
-                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 24);
-                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 24);
-                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_LEFT_DP, 0);
-                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_RIGHT_DP, 0);
                                 SharedPreferencesUtil.putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO);
                                 updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                                 uiScaleInput.setText("1.0");
                                 uiPaddingH.setText("0");
                                 uiPaddingV.setText("0");
-                                roundBlankTop.setText("24");
-                                roundBlankBottom.setText("24");
-                                roundBlankLeft.setText("0");
-                                roundBlankRight.setText("0");
                                 getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
                                 density_input.setText(displayMetrics.densityDpi + "(默认)");
                                 round.setChecked(false);
-                                //空白行恢复默认显示（无内缩开关）
-                                View resetBlankRow = findViewById(R.id.round_blank_row);
-                                if (resetBlankRow != null) resetBlankRow.setVisibility(View.VISIBLE);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true);
                                 newUi.setChecked(true);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.BANGUMI_SHOW_RECOMMEND, true);
@@ -532,40 +508,6 @@ public class SettingUIActivity extends BaseActivity {
                 Logu.i("paddingV", uiPaddingV.getText().toString());
             } catch (NumberFormatException e) {
                 Logu.i("paddingV", "非法输入已忽略：" + uiPaddingV.getText().toString());
-            }
-        }
-
-        //圆屏空白行高度：0~96dp 夹取，非法输入忽略（与同页其它输入框同一套宽容口径）
-        if (roundBlankTop != null && !roundBlankTop.getText().toString().isEmpty()) {
-            try {
-                int v = Integer.parseInt(roundBlankTop.getText().toString());
-                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, Math.max(0, Math.min(96, v)));
-            } catch (NumberFormatException e) {
-                Logu.i("round_blank_top", "非法输入已忽略：" + roundBlankTop.getText().toString());
-            }
-        }
-        if (roundBlankBottom != null && !roundBlankBottom.getText().toString().isEmpty()) {
-            try {
-                int v = Integer.parseInt(roundBlankBottom.getText().toString());
-                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, Math.max(0, Math.min(96, v)));
-            } catch (NumberFormatException e) {
-                Logu.i("round_blank_bottom", "非法输入已忽略：" + roundBlankBottom.getText().toString());
-            }
-        }
-        if (roundBlankLeft != null && !roundBlankLeft.getText().toString().isEmpty()) {
-            try {
-                int v = Integer.parseInt(roundBlankLeft.getText().toString());
-                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_LEFT_DP, Math.max(0, Math.min(96, v)));
-            } catch (NumberFormatException e) {
-                Logu.i("round_blank_left", "非法输入已忽略：" + roundBlankLeft.getText().toString());
-            }
-        }
-        if (roundBlankRight != null && !roundBlankRight.getText().toString().isEmpty()) {
-            try {
-                int v = Integer.parseInt(roundBlankRight.getText().toString());
-                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_RIGHT_DP, Math.max(0, Math.min(96, v)));
-            } catch (NumberFormatException e) {
-                Logu.i("round_blank_right", "非法输入已忽略：" + roundBlankRight.getText().toString());
             }
         }
 
