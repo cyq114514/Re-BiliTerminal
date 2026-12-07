@@ -58,6 +58,27 @@ public class LoadStageTrackerTest {
     }
 
     @Test
+    public void tPlusUsesNonZeroWallClockStart() {
+        //生产环境是真实毫秒时间戳（startMs>0），此前 8 例都从 0 起跑，恒走 T+=0 的假分支。
+        //这里从非 0 起点验证 format() 的 T+ 绝对值真正减去会话起点。
+        FakeClock clock = new FakeClock();
+        clock.now = 10_000L;             // 会话起点不是 0
+        LoadStageTracker t = new LoadStageTracker(clock);
+        t.reset("进入播放页");           // T+0
+        clock.advance(120);
+        t.stage("解析播放地址");          // T+120ms
+        clock.advance(830);
+        t.stage("地址已就绪");            // T+950ms
+
+        String out = t.format();
+        assertTrue("T+ 应减去非零起点，而非恒为 0：" + out,
+                out.contains("1. T+0ms 进入播放页"));
+        assertTrue(out.contains("2. T+120ms 解析播放地址 (+120ms)"));
+        assertTrue(out.contains("3. T+950ms 地址已就绪 (+830ms)"));
+        assertTrue(out.contains("当前：地址已就绪"));
+    }
+
+    @Test
     public void currentElapsedGrowsWhileStuck() {
         FakeClock clock = new FakeClock();
         LoadStageTracker t = new LoadStageTracker(clock);

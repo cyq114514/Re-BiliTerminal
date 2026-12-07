@@ -475,9 +475,6 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         });
     }
 
-    /** 倍速档位：音乐用常用 5 档，0.25~3.0 均合法但面板只给高频值 */
-    private static final float[] SPEED_VALUES = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
-
     private void updateSpeedText() {
         if (speedText == null) return;
         speedText.setText(formatSpeed(AudioPlayerService.getSpeed()));
@@ -489,21 +486,20 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     /** 倍速选择：单选对话框，选完立即套到当前实例并写偏好（换歌按偏好重套，不会丢） */
     private void showSpeedDialog() {
-        final String[] labels = new String[SPEED_VALUES.length];
-        for (int i = 0; i < SPEED_VALUES.length; i++) labels[i] = formatSpeed(SPEED_VALUES[i]);
+        //历史偏好可能是面板 5 档之外的值（0.5/2.5/3.0），动态插入该值保证高亮档与按钮显示一致。
         float cur = AudioPlayerService.getSpeed();
-        int checked = 0;
-        for (int i = 0; i < SPEED_VALUES.length; i++) {
-            if (Math.abs(SPEED_VALUES[i] - cur) < 0.01f) { checked = i; break; }
-        }
+        final float[] values = AudioPlayerService.speedValuesWithCurrent(cur);
+        final String[] labels = new String[values.length];
+        for (int i = 0; i < values.length; i++) labels[i] = formatSpeed(values[i]);
+        int checked = AudioPlayerService.speedCheckedIndex(values, cur);
         new AdaptiveDialog.Builder(this)
                 .setTitle("播放倍速")
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
                     dialog.dismiss();
-                    if (which >= 0 && which < SPEED_VALUES.length) {
-                        AudioPlayerService.setSpeed(this, SPEED_VALUES[which]);
+                    if (which >= 0 && which < values.length) {
+                        AudioPlayerService.setSpeed(this, values[which]);
                         updateSpeedText();
-                        MsgUtil.showMsg("倍速已设为 " + formatSpeed(SPEED_VALUES[which]));
+                        MsgUtil.showMsg("倍速已设为 " + formatSpeed(values[which]));
                     }
                 })
                 .setNegativeButton("取消", null)

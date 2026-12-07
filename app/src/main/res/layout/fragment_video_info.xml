@@ -193,7 +193,6 @@
         <!-- 播放 / 静音播放：正常播放占更大比例，静音只留次要按钮宽度。
              静音入口样式由「静音播放入口」设置切换：0=本行并排（默认）、1=下方单独一行、2=关闭。 -->
         <LinearLayout
-            android:id="@+id/play_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"

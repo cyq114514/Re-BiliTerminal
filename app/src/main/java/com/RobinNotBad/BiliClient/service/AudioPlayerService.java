@@ -336,6 +336,42 @@ public class AudioPlayerService extends Service {
         return Math.max(0.25f, Math.min(3.0f, speed));
     }
 
+    /** 倍速面板常用档位（音频播放页口径），与视频播放器档位一致。 */
+    public static final float[] SPEED_PRESETS = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+
+    /**
+     * 构造倍速面板档位：历史偏好若落在常用档之外（如 0.5/2.5/3.0），把当前值作为一项
+     * 按升序插入，避免单选高亮落在别的档、而倍速按钮却显示当前值——两者对不上。
+     * 精确命中常用档时仍返回固定 5 档，正常操作路径不受影响。
+     */
+    public static float[] speedValuesWithCurrent(float cur) {
+        float safe = clampSpeed(cur);
+        for (float preset : SPEED_PRESETS) {
+            if (Math.abs(preset - safe) < 0.01f) return SPEED_PRESETS.clone();
+        }
+        float[] values = new float[SPEED_PRESETS.length + 1];
+        int at = 0;
+        boolean inserted = false;
+        for (float preset : SPEED_PRESETS) {
+            if (!inserted && safe < preset) {
+                values[at++] = safe;
+                inserted = true;
+            }
+            values[at++] = preset;
+        }
+        if (!inserted) values[at] = safe;
+        return values;
+    }
+
+    /** 当前倍速在给定档位数组中的下标（供单选高亮），找不到时回落到 0。 */
+    public static int speedCheckedIndex(float[] values, float cur) {
+        float safe = clampSpeed(cur); //与 speedValuesWithCurrent 同一口径，超界历史值也能命中插入档
+        for (int i = 0; i < values.length; i++) {
+            if (Math.abs(values[i] - safe) < 0.01f) return i;
+        }
+        return 0;
+    }
+
     private static void applySpeedTo(IjkMediaPlayer player, float speed) {
         if (player == null) return;
         try {

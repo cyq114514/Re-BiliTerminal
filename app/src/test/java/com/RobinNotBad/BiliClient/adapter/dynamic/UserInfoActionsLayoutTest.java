@@ -40,6 +40,24 @@ public class UserInfoActionsLayoutTest {
     }
 
     @Test
+    public void followOwnsItsRowAndMessageSharesRowWithFavorites() {
+        //本轮改动的核心几何：关注独占一行，私信与收藏夹另起一行平分宽度。
+        //只断言 measuredWidth>0 钉不住这个关系——三按钮挤回一行时宽度照样>0。
+        View root = inflate();
+        show(root, true, true, true);
+        measure(root);
+
+        int followTop = root.findViewById(R.id.followBtn).getTop();
+        int msgTop = root.findViewById(R.id.msgBtn).getTop();
+        int favTop = root.findViewById(R.id.favBtn).getTop();
+
+        assertTrue("关注必须独占一行，顶部应高于私信：" + followTop + " vs " + msgTop,
+                followTop < msgTop);
+        assertTrue("私信与收藏夹必须同行，顶部应一致：" + msgTop + " vs " + favTop,
+                Math.abs(msgTop - favTop) <= 1);
+    }
+
+    @Test
     public void followAndFavoritesSurviveHiddenMessage() {
         View root = inflate();
         show(root, true, false, true);

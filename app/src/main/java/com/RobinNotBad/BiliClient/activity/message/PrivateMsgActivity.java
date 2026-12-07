@@ -36,6 +36,7 @@ import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.StringUtil;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -171,12 +172,9 @@ public class PrivateMsgActivity extends BaseActivity {
         View collapseBtn = findViewById(R.id.collapse_btn);
         if (collapseBtn != null) collapseBtn.setOnClickListener(v -> layoutExtra.setVisibility(View.GONE));
 
-        //手动换行：在光标处插入 \n 并后移光标；不改 Enter 键的默认行为（仍是换行，不是发送）
-        View.OnClickListener newlineClick = view -> {
-            int start = contentEt.getSelectionStart();
-            if (start < 0) start = contentEt.getText().length();
-            contentEt.getText().insert(start, "\n");
-        };
+        //手动换行：复用 StringUtil.insertAtCursor（与写评论/发动态同一口径，
+        //有选区时替换选区），不改 Enter 键的默认行为（仍是换行，不是发送）
+        View.OnClickListener newlineClick = view -> StringUtil.insertAtCursor(contentEt, "\n");
         //表情面板入口：business=im 拉不到时 EmoteActivity 内部会回落到 reply 面板
         View.OnClickListener emoteClick = view -> {
             Intent emoteIntent = new Intent(this, EmoteActivity.class);
