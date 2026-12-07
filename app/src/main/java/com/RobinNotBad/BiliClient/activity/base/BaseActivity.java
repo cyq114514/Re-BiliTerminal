@@ -162,7 +162,10 @@ public class BaseActivity extends AppCompatActivity {
                 SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
         roundUi = screenProfile.specialPagesRound;
         //内容安全内缩只看几何口径 roundUi（4b0a588 恢复）：顶栏口径 specialPagesRound 管不到内容区。
-        boolean roundGeometry = screenProfile.roundUi;
+        //实验室开关 ROUND_CONTENT_SAFE_INSET 默认开启；关闭后 roundGeometry 恒 false，
+        //下面两个内缩分支都不进，逐字回到 4b0a588 之后的旧行为（内容贴边）。
+        boolean roundGeometry = screenProfile.roundUi
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET, true);
 
         if (paddingH_percent != 0 || paddingV_percent != 0) {
             Logu.d("debug", "调整边距");
@@ -481,6 +484,8 @@ public class BaseActivity extends AppCompatActivity {
      * 而 {@code onCreate} 里还没法判断 R.id.top 是否存在。setContentView 的每个入口都会调。
      */
     private void applyRoundContentPadding() {
+        //实验室开关关闭时彻底不做内缩：等同 3260f1e 之前（该方法尚不存在）的旧行为
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET, true)) return;
         if (customPaddingApplied || screenProfile == null || !screenProfile.roundUi || !roundContentInset()) return;
         View top = findViewById(R.id.top);
         boolean hasTopBar = top != null && top.getVisibility() == View.VISIBLE;

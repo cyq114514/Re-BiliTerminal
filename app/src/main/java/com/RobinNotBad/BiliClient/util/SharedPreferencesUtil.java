@@ -112,6 +112,9 @@ public class SharedPreferencesUtil {
     public static final String PRIVATE_MSG_LEGACY_LAYOUT = "private_msg_legacy_layout";
     //标题栏「长按呼出菜单」：开启后非圆屏视频详情页隐藏回首页小房子，长按标题栏弹菜单
     public static final String HOME_LONG_PRESS_MENU = "home_long_press_menu";
+    //圆屏「内容安全内缩」修复（默认开启）：关闭后回到 4b0a588 之前的旧行为——内容贴边、不做几何反解内缩。
+    //仅为对比排查保留，正常应开启（否则圆屏内容卡片会出圆、列表贴边）
+    public static final String ROUND_CONTENT_SAFE_INSET = "round_content_safe_inset";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次
     public static final String AUDIO_FAST_LOAD_ASKED = "audio_fast_load_asked";
     //Bangumi 接口源：auto（镜像优先自动降级）/direct（官方）/bgmapi/kazumi（镜像）
