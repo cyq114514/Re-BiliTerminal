@@ -172,16 +172,7 @@
                         android:text="@string/desc_setting_ui_round"
                         android:textSize="11sp" />
 
-                    <!-- 内缩开关：默认开（几何安全内缩）；关后改用下方可调的顶部/底部空白行 -->
-                    <com.google.android.material.switchmaterial.SwitchMaterial
-                        android:id="@+id/switch_round_inset"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:background="@android:color/transparent"
-                        android:text="内容安全内缩"
-                        android:textSize="13sp" />
-
-                    <!-- 内缩关闭时生效：设置顶部/底部空白行高度 -->
+                    <!-- 圆屏适配开启时生效：普通页顶部/底部空白行高度（无顶栏弹窗页不受影响） -->
                     <LinearLayout
                         android:id="@+id/round_blank_row"
                         android:layout_width="match_parent"

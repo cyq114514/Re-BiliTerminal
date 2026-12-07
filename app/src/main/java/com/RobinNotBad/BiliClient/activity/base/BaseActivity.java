@@ -95,8 +95,8 @@ public class BaseActivity extends AppCompatActivity {
     private boolean roundUi;
     /** 用户手设了「界面边距」时沿用旧逻辑：圆屏不再叠加自动内缩 */
     private boolean customPaddingApplied;
-    /** 几何口径下圆屏内容区默认安全内缩（px）。roundInsetT 用于没有顶栏的全屏提示页。
-     *  4b0a588 视觉批次误删后由本轮恢复：{@link ScreenProfile.Profile#roundUi} 才决定内容安全区。 */
+    /** 无顶栏弹窗式页面（Dialog/Tutorial/Catch）的圆屏几何安全内缩（px）。
+     *  普通页面已改回贴边 + 顶部/底部空白行，只有弹窗页仍需几何内缩才能留在圆内。 */
     private int roundInsetH, roundInsetB, roundInsetT;
 
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
@@ -161,29 +161,27 @@ public class BaseActivity extends AppCompatActivity {
                         ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO)),
                 SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
         roundUi = screenProfile.specialPagesRound;
-        //内容安全内缩只看几何口径 roundUi（4b0a588 恢复）：顶栏口径 specialPagesRound 管不到内容区。
-        //内缩开关默认开启（走几何安全内缩）；关闭后在圆屏上改用可调的顶部/底部空白行，
-        //保证内容完整显示——两条路互斥，且都只在圆屏几何口径生效时起作用。
+        //圆屏几何口径：普通页在顶部/底部插入可调空白行（回到修改前的贴边观感，保证内容完整）；
+        //无顶栏的弹窗式页面（Dialog/Tutorial/Catch）空白行对其无效——内容左右贴到圆边会出圆，
+        //仍按几何安全区内缩，见 applyRoundContentPadding()。顶栏口径 specialPagesRound 管不到内容区。
         boolean roundGeometry = screenProfile.roundUi;
-        boolean insetOn = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET, true);
         //空白行高度由界面设置页的 dp 输入换算成 px（默认各 24dp）
         int blankTopPx = Math.round(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 24) * metrics.density);
         int blankBottomPx = Math.round(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 24) * metrics.density);
+        //弹窗页几何内缩量：只在无顶栏页由 applyRoundContentPadding 使用；普通页用空白行，不用这三个值。
+        if (roundGeometry && roundContentInset()) {
+            roundInsetH = Math.max(1, screenProfile.contentInsetH);
+            roundInsetB = Math.max(1, screenProfile.contentInsetV);
+            roundInsetT = roundInsetB;
+        }
 
         if (paddingH_percent != 0 || paddingV_percent != 0) {
             Logu.d("debug", "调整边距");
             int paddingH = scrW * paddingH_percent / 100;
             int paddingT = scrH * paddingV_percent / 100;
             int paddingB = paddingT;
-            if (roundGeometry && insetOn && roundContentInset()) {
-                //内缩开：首次引导写入 5%/3% 时不能覆盖几何安全区，否则 384 圆表内容撑到 346px、卡片出圆
-                paddingH = Math.max(paddingH, screenProfile.contentInsetH);
-                paddingB = Math.max(paddingB, screenProfile.contentInsetV);
-                roundInsetH = paddingH;
-                roundInsetB = paddingB;
-                roundInsetT = paddingB;
-            } else if (roundGeometry && !insetOn) {
-                //圆屏 + 内缩关：顶部/底部用可调空白行，取较大值保证不比现有边距更小
+            if (roundGeometry) {
+                //圆屏普通页：顶部/底部叠加可调空白行，取较大值保证不比手设边距更小
                 paddingT = Math.max(paddingT, blankTopPx);
                 paddingB = Math.max(paddingB, blankBottomPx);
             }
@@ -191,18 +189,8 @@ public class BaseActivity extends AppCompatActivity {
             window_height = scrH - paddingT - paddingB;
             applyContentPadding(paddingH, paddingT, paddingH, paddingB);
             customPaddingApplied = true;
-        } else if (roundGeometry && insetOn && roundContentInset()) {
-            //没设界面边距也要几何反解内缩（4b0a588 把这一支删了才导致圆屏内容贴边出圆）
-            int paddingH = Math.max(1, screenProfile.contentInsetH);
-            int paddingB = Math.max(1, screenProfile.contentInsetV);
-            roundInsetH = paddingH;
-            roundInsetB = paddingB;
-            roundInsetT = paddingB;
-            window_width = scrW - paddingH * 2;
-            window_height = scrH - paddingB;
-            applyContentPadding(paddingH, 0, paddingH, paddingB);
-        } else if (roundGeometry && !insetOn) {
-            //圆屏 + 内缩关 + 无界面边距：只加顶部/底部可调空白行，保证内容完整显示
+        } else if (roundGeometry) {
+            //圆屏普通页：贴边 + 顶部/底部可调空白行，保证内容完整显示
             window_width = scrW;
             window_height = scrH - blankTopPx - blankBottomPx;
             applyContentPadding(0, blankTopPx, 0, blankBottomPx);
@@ -492,16 +480,20 @@ public class BaseActivity extends AppCompatActivity {
     }
 
     /**
-     * 内容真正 inflate 之后再套一次圆屏内缩：没有顶栏的提示页需要补顶部安全边距，
-     * 而 {@code onCreate} 里还没法判断 R.id.top 是否存在。setContentView 的每个入口都会调。
+     * 内容真正 inflate 之后再给「弹窗式页面」补圆屏几何内缩。
+     *
+     * <p>普通页面在 onCreate 里走贴边 + 顶部/底部空白行；但无顶栏的提示页
+     * （Dialog/Tutorial/Catch）没有顶栏可定位，空白行只加上下、左右仍贴到圆边会出圆，
+     * 必须按几何安全区四边内缩。这里靠 R.id.top 是否存在来识别弹窗页，
+     * 而 onCreate 时还没法判断，故从 setContentView 的每个入口与 onStart 调用。
      */
     private void applyRoundContentPadding() {
-        //实验室开关关闭时彻底不做内缩：等同 3260f1e 之前（该方法尚不存在）的旧行为
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET, true)) return;
-        if (customPaddingApplied || screenProfile == null || !screenProfile.roundUi || !roundContentInset()) return;
+        if (screenProfile == null || !screenProfile.roundUi || !roundContentInset()) return;
         View top = findViewById(R.id.top);
         boolean hasTopBar = top != null && top.getVisibility() == View.VISIBLE;
-        applyContentPadding(roundInsetH, hasTopBar ? 0 : roundInsetT, roundInsetH, roundInsetB);
+        if (hasTopBar) return; //普通页在 onCreate 里已加空白行，这里不叠加几何内缩
+        //无顶栏弹窗页：空白行无效，四边按几何安全区内缩，保证内容完整落在圆内
+        applyContentPadding(roundInsetH, roundInsetT, roundInsetH, roundInsetB);
     }
 
     /**
@@ -856,8 +848,8 @@ public class BaseActivity extends AppCompatActivity {
         applyTimeCenter();
 
         if (roundUi && roundContentInset()) {
-            //没有顶栏的提示页（Dialog/Tutorial/Catch）在这里补顶部安全边距；
-            //有顶栏的页面 hasTopBar=true，不会重复内缩。
+            //没有顶栏的弹窗页（Dialog/Tutorial/Catch）在这里补几何安全内缩；
+            //有顶栏的普通页已用空白行，applyRoundContentPadding 内部会跳过。
             applyRoundContentPadding();
             //顶栏动作在圆屏上收进圆内「更多」按钮
             refreshRoundTopbarOverflow();

@@ -112,10 +112,8 @@ public class SharedPreferencesUtil {
     public static final String PRIVATE_MSG_LEGACY_LAYOUT = "private_msg_legacy_layout";
     //标题栏「长按呼出菜单」：开启后非圆屏视频详情页隐藏回首页小房子，长按标题栏弹菜单
     public static final String HOME_LONG_PRESS_MENU = "home_long_press_menu";
-    //圆屏「内容安全内缩」修复（默认开启）：关闭后回到 4b0a588 之前的旧行为——内容贴边、不做几何反解内缩。
-    //仅为对比排查保留，正常应开启（否则圆屏内容卡片会出圆、列表贴边）
-    public static final String ROUND_CONTENT_SAFE_INSET = "round_content_safe_inset";
-    //圆屏适配开 + 内缩关时的顶部/底部空白行高度（dp），保证内容完整显示；默认各 24dp
+    //圆屏适配开启时普通页顶部/底部空白行高度（dp），保证内容完整显示；默认各 24dp。
+    //普通页走贴边 + 空白行；无顶栏弹窗页（Dialog/Tutorial/Catch）仍按几何安全区内缩，空白行对其无效。
     public static final String ROUND_BLANK_TOP_DP = "round_blank_top_dp";
     public static final String ROUND_BLANK_BOTTOM_DP = "round_blank_bottom_dp";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次

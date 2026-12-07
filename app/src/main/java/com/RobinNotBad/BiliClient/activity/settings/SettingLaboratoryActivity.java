@@ -49,8 +49,8 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 context.getString(R.string.desc_private_msg_unread_badge_enable), "false"));
         sectionList.add(new SettingSection("switch", "文字跑马灯", "marquee_enable", context.getString(R.string.setting_lab_marquee),
                 "true"));
-        //圆屏内容安全内缩开关已移到「设置 → 界面设置」圆屏适配卡片下方（与空白行调节同处），
-        //便于与圆屏适配、顶部/底部空白行一起配置；key 仍是 ROUND_CONTENT_SAFE_INSET，老用户配置不丢失
+        //圆屏内容安全内缩开关已撤销：普通页改为贴边 + 顶部/底部空白行（在「设置 → 界面设置」圆屏适配卡片调节）；
+        //无顶栏弹窗页仍按几何安全区内缩，空白行对其无效。
         //表冠滚动适配（启用开关 + 列表/页面灵敏度）已于 1.4.5 移到「设置 → 界面设置」，与圆屏适配同页。
         //表冠缩放（用户反馈 2026-11-07）：图片页与播放页分别开关，默认关——不改变原有手感
         sectionList.add(new SettingSection("switch", "表冠缩放图片", "ui_rotatory_image_zoom",
