@@ -172,7 +172,7 @@
                         android:text="@string/desc_setting_ui_round"
                         android:textSize="11sp" />
 
-                    <!-- 圆屏适配开启时生效：普通页顶部/底部空白行高度（无顶栏弹窗页不受影响） -->
+                    <!-- 圆屏适配开启时生效：普通页四边留白（含几何下限保证不出圆；无顶栏弹窗页不受影响） -->
                     <LinearLayout
                         android:id="@+id/round_blank_row"
                         android:layout_width="match_parent"
@@ -181,10 +181,16 @@
                         android:gravity="center_vertical"
                         android:layout_marginTop="2dp">
 
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical">
+
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="顶部空白"
+                            android:text="顶部留白"
                             android:textSize="11sp" />
 
                         <EditText
@@ -195,12 +201,25 @@
                             android:inputType="number"
                             android:minHeight="40dp"
                             android:textSize="13sp" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="dp"
+                                android:textSize="11sp" />
+
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="2dp">
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="底部空白"
-                            android:layout_marginStart="8dp"
+                            android:text="底部留白"
                             android:textSize="11sp" />
 
                         <EditText
@@ -211,12 +230,71 @@
                             android:inputType="number"
                             android:minHeight="40dp"
                             android:textSize="13sp" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="dp"
+                                android:textSize="11sp" />
+
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="2dp">
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="dp"
+                            android:text="左侧留白"
                             android:textSize="11sp" />
+
+                        <EditText
+                            android:id="@+id/round_blank_left"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:inputType="number"
+                            android:minHeight="40dp"
+                            android:textSize="13sp" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="dp"
+                                android:textSize="11sp" />
+
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical"
+                            android:layout_marginTop="2dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="右侧留白"
+                            android:textSize="11sp" />
+
+                        <EditText
+                            android:id="@+id/round_blank_right"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:inputType="number"
+                            android:minHeight="40dp"
+                            android:textSize="13sp" />
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="dp"
+                                android:textSize="11sp" />
+
+                        </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

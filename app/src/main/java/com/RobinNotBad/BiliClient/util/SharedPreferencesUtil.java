@@ -112,10 +112,13 @@ public class SharedPreferencesUtil {
     public static final String PRIVATE_MSG_LEGACY_LAYOUT = "private_msg_legacy_layout";
     //标题栏「长按呼出菜单」：开启后非圆屏视频详情页隐藏回首页小房子，长按标题栏弹菜单
     public static final String HOME_LONG_PRESS_MENU = "home_long_press_menu";
-    //圆屏适配开启时普通页顶部/底部空白行高度（dp），保证内容完整显示；默认各 24dp。
-    //普通页走贴边 + 空白行；无顶栏弹窗页（Dialog/Tutorial/Catch）仍按几何安全区内缩，空白行对其无效。
+    //圆屏适配开启时普通页四边可调留白（dp）：顶/底默认各 24dp，左/右默认各 0dp。
+    //实际留白 = max(用户设定值, 几何安全区 contentInsetH/V)：几何下限保证卡片四角不出圆，
+    //用户调大则内容更靠内。无顶栏弹窗页（Dialog/Tutorial/Catch）空白行对其无效，仍按几何安全区内缩。
     public static final String ROUND_BLANK_TOP_DP = "round_blank_top_dp";
     public static final String ROUND_BLANK_BOTTOM_DP = "round_blank_bottom_dp";
+    public static final String ROUND_BLANK_LEFT_DP = "round_blank_left_dp";
+    public static final String ROUND_BLANK_RIGHT_DP = "round_blank_right_dp";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次
     public static final String AUDIO_FAST_LOAD_ASKED = "audio_fast_load_asked";
     //Bangumi 接口源：auto（镜像优先自动降级）/direct（官方）/bgmapi/kazumi（镜像）

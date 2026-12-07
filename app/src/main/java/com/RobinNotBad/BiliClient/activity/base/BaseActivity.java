@@ -161,19 +161,31 @@ public class BaseActivity extends AppCompatActivity {
                         ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO)),
                 SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
         roundUi = screenProfile.specialPagesRound;
-        //圆屏几何口径：普通页在顶部/底部插入可调空白行（回到修改前的贴边观感，保证内容完整）；
-        //无顶栏的弹窗式页面（Dialog/Tutorial/Catch）空白行对其无效——内容左右贴到圆边会出圆，
+        //圆屏几何口径：普通页四边使用可调留白（顶/底/左/右各可在界面设置页调节）；
+        //无顶栏的弹窗式页面（Dialog/Tutorial/Catch）留白对其无效——内容左右贴到圆边会出圆，
         //仍按几何安全区内缩，见 applyRoundContentPadding()。顶栏口径 specialPagesRound 管不到内容区。
         boolean roundGeometry = screenProfile.roundUi;
-        //空白行高度由界面设置页的 dp 输入换算成 px（默认各 24dp）
+        //可调留白由界面设置页的 dp 输入换算成 px：顶/底默认各 24dp，左/右默认各 0dp。
         int blankTopPx = Math.round(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 24) * metrics.density);
         int blankBottomPx = Math.round(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 24) * metrics.density);
-        //弹窗页几何内缩量：只在无顶栏页由 applyRoundContentPadding 使用；普通页用空白行，不用这三个值。
+        int blankLeftPx = Math.round(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_LEFT_DP, 0) * metrics.density);
+        int blankRightPx = Math.round(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_RIGHT_DP, 0) * metrics.density);
+        //几何安全内缩量（所有圆屏页共用）：普通页作为留白下限，弹窗页由 applyRoundContentPadding 全量使用。
+        //下限不可省：圆屏冒烟钉死 paddingLeft>=contentInsetH、可用宽<=contentWidth，
+        //少一像素卡片四角就出圆；用户留白只能在此之上往里加。
+        int geoInsetH = 0, geoInsetV = 0;
         if (roundGeometry && roundContentInset()) {
             roundInsetH = Math.max(1, screenProfile.contentInsetH);
             roundInsetB = Math.max(1, screenProfile.contentInsetV);
             roundInsetT = roundInsetB;
+            geoInsetH = roundInsetH;
+            geoInsetV = roundInsetB;
         }
+        //圆屏普通页四边最终留白 = max(用户设定, 几何下限)
+        int padL = Math.max(blankLeftPx, geoInsetH);
+        int padR = Math.max(blankRightPx, geoInsetH);
+        int padT = Math.max(blankTopPx, geoInsetV);
+        int padB = Math.max(blankBottomPx, geoInsetV);
 
         if (paddingH_percent != 0 || paddingV_percent != 0) {
             Logu.d("debug", "调整边距");
@@ -181,19 +193,20 @@ public class BaseActivity extends AppCompatActivity {
             int paddingT = scrH * paddingV_percent / 100;
             int paddingB = paddingT;
             if (roundGeometry) {
-                //圆屏普通页：顶部/底部叠加可调空白行，取较大值保证不比手设边距更小
-                paddingT = Math.max(paddingT, blankTopPx);
-                paddingB = Math.max(paddingB, blankBottomPx);
+                //圆屏普通页：手设边距与四边留白取较大值，保证不比任何一者更小
+                paddingH = Math.max(paddingH, Math.max(padL, padR));
+                paddingT = Math.max(paddingT, padT);
+                paddingB = Math.max(paddingB, padB);
             }
             window_width = scrW - paddingH * 2;
             window_height = scrH - paddingT - paddingB;
             applyContentPadding(paddingH, paddingT, paddingH, paddingB);
             customPaddingApplied = true;
         } else if (roundGeometry) {
-            //圆屏普通页：贴边 + 顶部/底部可调空白行，保证内容完整显示
-            window_width = scrW;
-            window_height = scrH - blankTopPx - blankBottomPx;
-            applyContentPadding(0, blankTopPx, 0, blankBottomPx);
+            //圆屏普通页：左右/上下按四边留白（含几何下限），保证内容完整显示且四角不出圆
+            window_width = scrW - padL - padR;
+            window_height = scrH - padT - padB;
+            applyContentPadding(padL, padT, padR, padB);
         } else {
             window_width = scrW;
             window_height = scrH;
@@ -482,8 +495,8 @@ public class BaseActivity extends AppCompatActivity {
     /**
      * 内容真正 inflate 之后再给「弹窗式页面」补圆屏几何内缩。
      *
-     * <p>普通页面在 onCreate 里走贴边 + 顶部/底部空白行；但无顶栏的提示页
-     * （Dialog/Tutorial/Catch）没有顶栏可定位，空白行只加上下、左右仍贴到圆边会出圆，
+     * <p>普通页面在 onCreate 里走四边可调留白（含几何下限）；但无顶栏的提示页
+     * （Dialog/Tutorial/Catch）没有顶栏可定位，留白只按默认值摆、左右仍可能贴到圆边出圆，
      * 必须按几何安全区四边内缩。这里靠 R.id.top 是否存在来识别弹窗页，
      * 而 onCreate 时还没法判断，故从 setContentView 的每个入口与 onStart 调用。
      */
