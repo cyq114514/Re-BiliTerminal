@@ -49,12 +49,8 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 context.getString(R.string.desc_private_msg_unread_badge_enable), "false"));
         sectionList.add(new SettingSection("switch", "文字跑马灯", "marquee_enable", context.getString(R.string.setting_lab_marquee),
                 "true"));
-        //圆屏内容安全内缩：默认开启（保证圆屏内容不出圆、不贴边）。
-        //关闭后回到旧行为——内容不再按圆屏安全区反解内缩，仅用于对比排查，重启应用生效
-        sectionList.add(new SettingSection("switch", "圆屏内容安全内缩", SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET,
-                "开启后圆屏设备会按屏幕圆形安全区自动内缩页面内容，避免卡片、列表贴到圆边外。"
-                        + "关闭后恢复旧行为（内容贴边，不做几何内缩），仅用于对比排查；重启应用生效。正常请保持开启。",
-                "true"));
+        //圆屏内容安全内缩开关已移到「设置 → 界面设置」圆屏适配卡片下方（与空白行调节同处），
+        //便于与圆屏适配、顶部/底部空白行一起配置；key 仍是 ROUND_CONTENT_SAFE_INSET，老用户配置不丢失
         //表冠滚动适配（启用开关 + 列表/页面灵敏度）已于 1.4.5 移到「设置 → 界面设置」，与圆屏适配同页。
         //表冠缩放（用户反馈 2026-11-07）：图片页与播放页分别开关，默认关——不改变原有手感
         sectionList.add(new SettingSection("switch", "表冠缩放图片", "ui_rotatory_image_zoom",

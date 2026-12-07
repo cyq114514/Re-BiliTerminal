@@ -30,6 +30,8 @@ import com.google.android.material.switchmaterial.SwitchMaterial;
 public class SettingUIActivity extends BaseActivity {
 
     private EditText uiScaleInput, uiPaddingH, uiPaddingV, density_input;
+    //圆屏空白行高度输入（内缩关闭时生效）
+    private EditText roundBlankTop, roundBlankBottom;
     private EditText panelAlphaInput;
     private EditText rotaryRecyclerInput, rotaryScrollInput;
     private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
@@ -174,6 +176,23 @@ public class SettingUIActivity extends BaseActivity {
                     SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false);
                     updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                 }
+            });
+            //内容安全内缩开关（从实验室移来，与圆屏适配/空白行同处一张卡片）
+            SwitchMaterial roundInset = findViewById(R.id.switch_round_inset);
+            View roundBlankRow = findViewById(R.id.round_blank_row);
+            roundBlankTop = findViewById(R.id.round_blank_top);
+            roundBlankBottom = findViewById(R.id.round_blank_bottom);
+            boolean insetOn = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET, true);
+            roundInset.setChecked(insetOn);
+            roundBlankTop.setText(String.valueOf(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 24)));
+            roundBlankBottom.setText(String.valueOf(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 24)));
+            //内缩开时隐藏空白行区域（不生效），关时显示供调节
+            if (roundBlankRow != null) roundBlankRow.setVisibility(insetOn ? View.GONE : View.VISIBLE);
+            roundInset.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET, isChecked);
+                if (roundBlankRow != null) roundBlankRow.setVisibility(isChecked ? View.GONE : View.VISIBLE);
+                MsgUtil.showMsg(isChecked ? "已开启内容安全内缩\n返回页面生效"
+                        : "已关闭内缩，改用顶部/底部空白行\n可自行调节高度，返回页面生效");
             });
             //三态布局策略：点说明文字弹选择（复用现有说明位，不新增控件，避免与视觉体系改造抢布局文件）
             TextView roundDesc = findViewById(R.id.switch_round_desc);
@@ -386,14 +405,24 @@ public class SettingUIActivity extends BaseActivity {
                                 SharedPreferencesUtil.putFloat("dpi", 1.0f);
                                 SharedPreferencesUtil.putInt("density", -1);
                                 SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false);
+                                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET, true);
+                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 24);
+                                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 24);
                                 SharedPreferencesUtil.putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO);
                                 updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                                 uiScaleInput.setText("1.0");
                                 uiPaddingH.setText("0");
                                 uiPaddingV.setText("0");
+                                roundBlankTop.setText("24");
+                                roundBlankBottom.setText("24");
                                 getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
                                 density_input.setText(displayMetrics.densityDpi + "(默认)");
                                 round.setChecked(false);
+                                //内缩开关回默认开、空白行区域随之隐藏（用 findViewById 避免作用域问题）
+                                SwitchMaterial resetInset = findViewById(R.id.switch_round_inset);
+                                if (resetInset != null) resetInset.setChecked(true);
+                                View resetBlankRow = findViewById(R.id.round_blank_row);
+                                if (resetBlankRow != null) resetBlankRow.setVisibility(View.GONE);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true);
                                 newUi.setChecked(true);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.BANGUMI_SHOW_RECOMMEND, true);
@@ -508,6 +537,24 @@ public class SettingUIActivity extends BaseActivity {
                 Logu.i("paddingV", uiPaddingV.getText().toString());
             } catch (NumberFormatException e) {
                 Logu.i("paddingV", "非法输入已忽略：" + uiPaddingV.getText().toString());
+            }
+        }
+
+        //圆屏空白行高度：0~96dp 夹取，非法输入忽略（与同页其它输入框同一套宽容口径）
+        if (roundBlankTop != null && !roundBlankTop.getText().toString().isEmpty()) {
+            try {
+                int v = Integer.parseInt(roundBlankTop.getText().toString());
+                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, Math.max(0, Math.min(96, v)));
+            } catch (NumberFormatException e) {
+                Logu.i("round_blank_top", "非法输入已忽略：" + roundBlankTop.getText().toString());
+            }
+        }
+        if (roundBlankBottom != null && !roundBlankBottom.getText().toString().isEmpty()) {
+            try {
+                int v = Integer.parseInt(roundBlankBottom.getText().toString());
+                SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, Math.max(0, Math.min(96, v)));
+            } catch (NumberFormatException e) {
+                Logu.i("round_blank_bottom", "非法输入已忽略：" + roundBlankBottom.getText().toString());
             }
         }
 

@@ -115,6 +115,9 @@ public class SharedPreferencesUtil {
     //圆屏「内容安全内缩」修复（默认开启）：关闭后回到 4b0a588 之前的旧行为——内容贴边、不做几何反解内缩。
     //仅为对比排查保留，正常应开启（否则圆屏内容卡片会出圆、列表贴边）
     public static final String ROUND_CONTENT_SAFE_INSET = "round_content_safe_inset";
+    //圆屏适配开 + 内缩关时的顶部/底部空白行高度（dp），保证内容完整显示；默认各 24dp
+    public static final String ROUND_BLANK_TOP_DP = "round_blank_top_dp";
+    public static final String ROUND_BLANK_BOTTOM_DP = "round_blank_bottom_dp";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次
     public static final String AUDIO_FAST_LOAD_ASKED = "audio_fast_load_asked";
     //Bangumi 接口源：auto（镜像优先自动降级）/direct（官方）/bgmapi/kazumi（镜像）

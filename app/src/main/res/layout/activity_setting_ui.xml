@@ -171,6 +171,62 @@
                         android:alpha="0.9"
                         android:text="@string/desc_setting_ui_round"
                         android:textSize="11sp" />
+
+                    <!-- 内缩开关：默认开（几何安全内缩）；关后改用下方可调的顶部/底部空白行 -->
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switch_round_inset"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@android:color/transparent"
+                        android:text="内容安全内缩"
+                        android:textSize="13sp" />
+
+                    <!-- 内缩关闭时生效：设置顶部/底部空白行高度 -->
+                    <LinearLayout
+                        android:id="@+id/round_blank_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:layout_marginTop="2dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="顶部空白"
+                            android:textSize="11sp" />
+
+                        <EditText
+                            android:id="@+id/round_blank_top"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:inputType="number"
+                            android:minHeight="40dp"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="底部空白"
+                            android:layout_marginStart="8dp"
+                            android:textSize="11sp" />
+
+                        <EditText
+                            android:id="@+id/round_blank_bottom"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:inputType="number"
+                            android:minHeight="40dp"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="dp"
+                            android:textSize="11sp" />
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
             <!-- 表冠适配（1.4.5）：从「实验室」并入这里，与圆屏适配放在同一页 -->

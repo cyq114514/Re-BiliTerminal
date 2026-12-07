@@ -70,4 +70,26 @@ public class RoundContentInsetSwitchTest {
         assertEquals("SP key 名一旦改动老用户配置将丢失",
                 "round_content_safe_inset", SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET);
     }
+
+    @Test
+    public void blankRowDefaultsAndPersistence() {
+        //内缩关闭时的顶部/底部空白行：默认各 24dp，且可独立持久化
+        assertEquals("顶部空白默认 24dp", 24,
+                SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 24));
+        assertEquals("底部空白默认 24dp", 24,
+                SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 24));
+
+        SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 40);
+        SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 0);
+        assertEquals("顶部空白可持久化", 40,
+                SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 24));
+        assertEquals("底部空白可设为 0（不插入空白）", 0,
+                SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 24));
+    }
+
+    @Test
+    public void blankRowKeyNamesStable() {
+        assertEquals("round_blank_top_dp", SharedPreferencesUtil.ROUND_BLANK_TOP_DP);
+        assertEquals("round_blank_bottom_dp", SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP);
+    }
 }

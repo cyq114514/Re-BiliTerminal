@@ -162,29 +162,36 @@ public class BaseActivity extends AppCompatActivity {
                 SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
         roundUi = screenProfile.specialPagesRound;
         //内容安全内缩只看几何口径 roundUi（4b0a588 恢复）：顶栏口径 specialPagesRound 管不到内容区。
-        //实验室开关 ROUND_CONTENT_SAFE_INSET 默认开启；关闭后 roundGeometry 恒 false，
-        //下面两个内缩分支都不进，逐字回到 4b0a588 之后的旧行为（内容贴边）。
-        boolean roundGeometry = screenProfile.roundUi
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET, true);
+        //内缩开关默认开启（走几何安全内缩）；关闭后在圆屏上改用可调的顶部/底部空白行，
+        //保证内容完整显示——两条路互斥，且都只在圆屏几何口径生效时起作用。
+        boolean roundGeometry = screenProfile.roundUi;
+        boolean insetOn = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.ROUND_CONTENT_SAFE_INSET, true);
+        //空白行高度由界面设置页的 dp 输入换算成 px（默认各 24dp）
+        int blankTopPx = Math.round(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_TOP_DP, 24) * metrics.density);
+        int blankBottomPx = Math.round(SharedPreferencesUtil.getInt(SharedPreferencesUtil.ROUND_BLANK_BOTTOM_DP, 24) * metrics.density);
 
         if (paddingH_percent != 0 || paddingV_percent != 0) {
             Logu.d("debug", "调整边距");
             int paddingH = scrW * paddingH_percent / 100;
             int paddingT = scrH * paddingV_percent / 100;
             int paddingB = paddingT;
-            //首次引导写入 5%/3% 时不能覆盖几何安全区，否则 384 圆表内容撑到 346px、卡片出圆
-            if (roundGeometry && roundContentInset()) {
+            if (roundGeometry && insetOn && roundContentInset()) {
+                //内缩开：首次引导写入 5%/3% 时不能覆盖几何安全区，否则 384 圆表内容撑到 346px、卡片出圆
                 paddingH = Math.max(paddingH, screenProfile.contentInsetH);
                 paddingB = Math.max(paddingB, screenProfile.contentInsetV);
                 roundInsetH = paddingH;
                 roundInsetB = paddingB;
                 roundInsetT = paddingB;
+            } else if (roundGeometry && !insetOn) {
+                //圆屏 + 内缩关：顶部/底部用可调空白行，取较大值保证不比现有边距更小
+                paddingT = Math.max(paddingT, blankTopPx);
+                paddingB = Math.max(paddingB, blankBottomPx);
             }
             window_width = scrW - paddingH * 2;
             window_height = scrH - paddingT - paddingB;
             applyContentPadding(paddingH, paddingT, paddingH, paddingB);
             customPaddingApplied = true;
-        } else if (roundGeometry && roundContentInset()) {
+        } else if (roundGeometry && insetOn && roundContentInset()) {
             //没设界面边距也要几何反解内缩（4b0a588 把这一支删了才导致圆屏内容贴边出圆）
             int paddingH = Math.max(1, screenProfile.contentInsetH);
             int paddingB = Math.max(1, screenProfile.contentInsetV);
@@ -194,6 +201,11 @@ public class BaseActivity extends AppCompatActivity {
             window_width = scrW - paddingH * 2;
             window_height = scrH - paddingB;
             applyContentPadding(paddingH, 0, paddingH, paddingB);
+        } else if (roundGeometry && !insetOn) {
+            //圆屏 + 内缩关 + 无界面边距：只加顶部/底部可调空白行，保证内容完整显示
+            window_width = scrW;
+            window_height = scrH - blankTopPx - blankBottomPx;
+            applyContentPadding(0, blankTopPx, 0, blankBottomPx);
         } else {
             window_width = scrW;
             window_height = scrH;
