@@ -102,6 +102,8 @@ public class SharedPreferencesUtil {
     public static final String API_ERROR_DETAIL = "dev_api_error_detail";
     //加载阶段可视化（实验室）：播放时在底部显示当前卡在哪个阶段及各步耗时，默认关闭
     public static final String PLAYER_LOAD_TRACE = "player_load_trace";
+    //播放器右侧「弹幕开关 / 旋转屏幕」两键收进「更多」展开行：默认关闭（保留两键常驻右侧的旧行为）
+    public static final String PLAYER_TOGGLE_BUTTONS_IN_MORE = "player_toggle_buttons_in_more";
     //听歌快速加载：预取下一首 + 音频落盘缓存（切歌/拖动进度条直接命中本地），默认开启
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
     //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套

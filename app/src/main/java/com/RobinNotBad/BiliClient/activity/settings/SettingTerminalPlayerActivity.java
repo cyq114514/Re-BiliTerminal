@@ -181,6 +181,11 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
         sectionList.add(new SettingSection("title", "播放页按钮", "", "", ""));
         sectionList.add(new SettingSection("switch", "显示旋转按钮", "player_ui_showRotateBtn", "", "true"));
         sectionList.add(new SettingSection("switch", "显示弹幕按钮", "player_ui_showDanmakuBtn", "", "true"));
+        //把弹幕开关与旋转键收进「更多」展开行，右侧只留常驻的播放/更多入口（默认关）
+        sectionList.add(new SettingSection("switch", "弹幕与旋转键收进更多",
+                SharedPreferencesUtil.PLAYER_TOGGLE_BUTTONS_IN_MORE,
+                "开启后播放页右侧的弹幕开关、旋转屏幕两键不再常驻，改到「更多」里点开使用；关闭为现版常驻右侧。切换后重进播放页生效",
+                "false"));
         sectionList.add(new SettingSection("switch", "显示清晰度按钮", "player_ui_showQualityBtn",
                 "", "true"));
         sectionList.add(new SettingSection("switch", "显示分P按钮", "player_ui_showPageBtn",
