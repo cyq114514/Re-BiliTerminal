@@ -325,9 +325,20 @@ public class AudioPlayerService extends Service {
         applySpeedTo(svc.currentPlayer, s);
     }
 
-    /** 读取当前倍速偏好（默认 1.0），供播放页展示。 */
+    /**
+     * 读取当前倍速偏好（默认 1.0），供播放页展示与 onPrepared 套用。
+     *
+     * <p>历史越界值（外部注入/旧版本写入的 5.0 等）必须在这里就夹取：否则按钮显示 5.00x、
+     * 对话框高亮 3.0 档、实际播放 5.0，三处口径分裂。读到越界值时顺手回写夹取后的值，
+     * 一次性把脏数据纠正过来；正常值不写盘。
+     */
     public static float getSpeed() {
-        return SharedPreferencesUtil.getFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f);
+        float raw = SharedPreferencesUtil.getFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f);
+        float safe = clampSpeed(raw);
+        if (Float.compare(raw, safe) != 0) {
+            SharedPreferencesUtil.putFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, safe);
+        }
+        return safe;
     }
 
     /** 倍速夹取到 0.25~3.0，越界值收敛到边界；NaN 按 1.0 处理 */
@@ -966,9 +977,10 @@ public class AudioPlayerService extends Service {
                 } catch (Throwable t) {
                     Logu.e(TAG, "套用音量增益失败: " + t);
                 }
-                //倍速：ijk setSpeed 是实例级属性，换歌重建实例必须每次重套（与音量增益同一口径）
+                //倍速：ijk setSpeed 是实例级属性，换歌重建实例必须每次重套（与音量增益同一口径）。
+                //走 getSpeed() 而非直接读原始 SP，保证越界历史值先夹取，播放档位与按钮/对话框一致。
                 try {
-                    float speed = SharedPreferencesUtil.getFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f);
+                    float speed = getSpeed();
                     applySpeedTo(thisPlayer, speed);
                 } catch (Throwable t) {
                     Logu.e(TAG, "套用倍速失败: " + t);

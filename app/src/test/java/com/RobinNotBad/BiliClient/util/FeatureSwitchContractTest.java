@@ -139,18 +139,23 @@ public class FeatureSwitchContractTest {
 
     private static String readSource(String relPath) {
         String full = "src/main/java/com/RobinNotBad/BiliClient/" + relPath;
-        String[] candidates = {full, "app/" + full};
-        for (String candidate : candidates) {
-            File file = new File(candidate);
-            if (file.isFile()) {
+        //从 user.dir 逐级向上找仓库根（根下同时存在 app/src/main/java 与 settings.gradle）。
+        //不再假定工作目录恰好是仓库根：CI 换 shell、Gradle 改 workingDir 或改成子目录调用都能命中。
+        File dir = new File(System.getProperty("user.dir", ".")).getAbsoluteFile();
+        for (int up = 0; up < 6 && dir != null; up++) {
+            File direct = new File(dir, full);
+            File underApp = new File(dir, "app/" + full);
+            File found = direct.isFile() ? direct : (underApp.isFile() ? underApp : null);
+            if (found != null) {
                 try {
-                    return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                    return new String(Files.readAllBytes(found.toPath()), StandardCharsets.UTF_8);
                 } catch (Exception e) {
-                    fail("读取源码失败：" + candidate + " -> " + e);
+                    fail("读取源码失败：" + found + " -> " + e);
                 }
             }
+            dir = dir.getParentFile();
         }
-        fail("找不到源码文件：" + relPath + "，工作目录是 " + new File(".").getAbsolutePath());
+        fail("找不到源码文件：" + relPath + "，user.dir=" + System.getProperty("user.dir"));
         return "";
     }
 }
