@@ -274,14 +274,17 @@ public class PrivateMsgActivity extends BaseActivity {
                         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                             super.onScrolled(recyclerView, dx, dy);
                             //原来的 canScrollVertically(0) 只要下方还有消息就为真，导致轻微滑动也
-                            //隐藏输入框、且 IDLE 短暂即被下一次滚动打断——"滑半天不弹"的根因。
-                            //改为只有明显向上翻历史(dy>=6)才收起，看新消息/轻微移动时不收；
-                            //同时取消待显示定时器，避免刚收起又被上一次 IDLE 的定时器弹回。
-                            if (animVisible && dy >= 6) {
+                            //隐藏输入框。测28改成只看 dy>=6（其实是手指上滑/看新消息），结果用户
+                            //反馈"向下滚动时输入框不隐藏"——手指下滑看历史时 dy<0 根本不触发。
+                            //测29改为**任一方向、任意幅度的纵向滚动都收起**（阈值 6 在圆屏慢速
+                            //拖动时单帧 dy 常只有 2~3，正是"滑了却不收"的残留原因）；且无论当前
+                            //是否已收起，先撤掉待显示定时器，避免刚收起又被上一次 IDLE 排的定时器弹回。
+                            if (dy != 0) {
                                 if (animTimer != null) { animTimer.cancel(); animTimer = null; }
-                                animVisible = false;
-                                if (layout_input != null)
+                                if (animVisible && layout_input != null) {
+                                    animVisible = false;
                                     layout_input.startAnimation(getViewAnimation(layout_input, false, false));
+                                }
                             }
                         }
                     });

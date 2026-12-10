@@ -17,7 +17,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:padding="12dp"
-            android:text="设置可导出为文件保存，或从备份文件恢复。默认导出不含登录 Cookie。"
+            android:text="设置导出到 0/bilibili/备份，可在文件管理器中直接找到；也可从备份文件恢复。默认导出不含登录 Cookie。"
             android:textSize="12sp" />
 
         <com.google.android.material.card.MaterialCardView

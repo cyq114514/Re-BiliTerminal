@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
 import android.app.AlertDialog;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
@@ -12,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.SettingsBackupUtil;
@@ -21,14 +23,20 @@ import java.io.File;
 /**
  * 设置导入/导出页。
  *
- * <p>导出：把默认 SharedPreferences 写成一个 JSON 文件到应用私有目录，路径显示在页面上；
- * 可选「附带 Cookie」（需先确认强烈不建议的警告）。导入：沿用「发送图片」的文件选择器安全入口
- * （{@link PickImageUtil}），恢复设置后询问是否删除源文件。
+ * <p>导出：把默认 SharedPreferences 写成一个 JSON 文件到公开目录 {@code 0/bilibili/备份}，
+ * 路径显示在页面上（测29：旧版写应用私有目录，用户"点了导出却找不到文件"）；首次导出会申请
+ * 存储权限，授权后自动续做。可选「附带 Cookie」（需先确认强烈不建议的警告）。
+ * 导入：沿用「发送图片」的文件选择器安全入口（{@link PickImageUtil}），恢复设置后询问是否删除源文件。
  */
 public class SettingBackupActivity extends BaseActivity {
 
+    /** 导出所需的存储权限请求码，与 FileUtil.requestStoragePermission 一致。 */
+    private static final int REQ_STORAGE = 100;
+
     private TextView info;
     private Uri pendingImportUri;
+    /** 等待存储权限结果的导出意图；null 表示不是因权限中断的导出。 */
+    private Boolean pendingExportCookie;
 
     //沿用发图的选择方式（GetContent），仅 mime 用 */*；无选择器时 PickImageUtil 会安全提示。
     private final ActivityResultLauncher<String> pickFileLauncher =
@@ -60,19 +68,45 @@ public class SettingBackupActivity extends BaseActivity {
     }
 
     private void refreshInfo() {
-        File f = new File(getFilesDir(), "backup/" + SettingsBackupUtil.EXPORT_FILE_NAME);
+        File f = SettingsBackupUtil.getExportFile();
         if (f.exists())
             info.setText("已存在备份文件：\n" + f.getAbsolutePath() + "\n大小：" + f.length() + " 字节");
         else
-            info.setText("尚无备份文件。导出后将保存在应用私有目录。");
+            info.setText("尚无备份文件。导出后将保存在：\n" + SettingsBackupUtil.getExportDir().getAbsolutePath());
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_STORAGE) return;
+        //同时申请了 WRITE/READ 两项，必须全部授予才继续，否则 doExport 会再次弹权限框形成循环
+        boolean granted = grantResults.length > 0;
+        for (int result : grantResults) {
+            if (result != PackageManager.PERMISSION_GRANTED) {
+                granted = false;
+                break;
+            }
+        }
+        if (pendingExportCookie == null) return;
+        boolean includeCookie = pendingExportCookie;
+        pendingExportCookie = null;
+        if (granted) doExport(includeCookie);
+        else MsgUtil.showMsg("需要存储权限才能导出到 0/bilibili/备份");
     }
 
     private void doExport(boolean includeCookie) {
+        //公开外部存储需要 WRITE/READ_EXTERNAL_STORAGE（targetSdk 26，含运行时权限）。
+        //没有权限就先申请，把意图存下来，授权回调里续做，避免"点了没反应"。
+        if (!FileUtil.checkStoragePermission()) {
+            pendingExportCookie = includeCookie;
+            FileUtil.requestStoragePermission(this);
+            return;
+        }
         CenterThreadPool.run(() -> {
             File f = SettingsBackupUtil.exportToFile(this, includeCookie);
             runOnUiThread(() -> {
                 if (f == null) {
-                    MsgUtil.showMsg("导出失败");
+                    MsgUtil.showMsg("导出失败，请检查存储权限或空间");
                 } else {
                     MsgUtil.showMsg("已导出到：\n" + f.getAbsolutePath());
                     refreshInfo();

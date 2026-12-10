@@ -57,6 +57,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             //点击打开页面：id 字段存目标 Activity 全类名（如 SearchSortActivity 的入口），
             //渲染成整卡可点的名称+描述行
             put("open", 5);
+            //纯文本说明行（如 qookie 主题设置顶部简介）：无数据读写，只展示一段文字
+            put("text", 6);
 
         }
     };
@@ -81,6 +83,9 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             case 5:
                 return new OpenHolder(
                         LayoutInflater.from(this.context).inflate(R.layout.cell_setting_open, parent, false));
+            case 6:
+                return new TextHolder(
+                        LayoutInflater.from(this.context).inflate(R.layout.cell_setting_text, parent, false));
             case 2:
             case 3:
             case 4:
@@ -121,6 +126,10 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             case 5:
                 OpenHolder openHolder = (OpenHolder) holder;
                 openHolder.bind(settingSection);
+                break;
+            case 6:
+                TextHolder textHolder = (TextHolder) holder;
+                textHolder.bind(settingSection);
                 break;
             case 2:
             case 3:
@@ -505,12 +514,31 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             itemView.setOnClickListener(view -> {
                 try {
                     Class<?> target = Class.forName(settingSection.id);
-                    view.getContext().startActivity(new Intent(view.getContext(), target));
+                    Intent intent = new Intent(view.getContext(), target);
+                    //可选：extra 传 Long mid 时一并带上，用于「点击卡片进用户主页」这类入口。
+                    //不传时行为与历史 open 项完全一致。
+                    if (settingSection.extra instanceof Long)
+                        intent.putExtra("mid", (Long) settingSection.extra);
+                    view.getContext().startActivity(intent);
                 } catch (Exception e) {
                     Logu.e("open 设置项目标类不存在: " + settingSection.id);
                     MsgUtil.showMsg("无法打开「" + settingSection.name + "」");
                 }
             });
+        }
+    }
+
+    /** 纯文本说明行：展示 {@link SettingSection#desc}，无点击、无数据读写。 */
+    public static class TextHolder extends RecyclerView.ViewHolder {
+        final TextView text;
+
+        public TextHolder(@NonNull View itemView) {
+            super(itemView);
+            text = itemView.findViewById(R.id.setting_text_desc);
+        }
+
+        public void bind(SettingSection settingSection) {
+            text.setText(settingSection.desc == null ? "" : settingSection.desc);
         }
     }
 

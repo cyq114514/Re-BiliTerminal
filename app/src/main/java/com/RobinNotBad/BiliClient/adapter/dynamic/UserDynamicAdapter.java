@@ -218,13 +218,13 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
         }
 
         public void setFollowed(boolean followed, boolean mutualFollow) {
-            //用户反馈（关注前两个按钮靠很近、没对齐，关注后才正常）：msgBtn 原来未关注时用
-            //GONE，而 favBtn 的约束是 Start_toEndOf(msgBtn)——GONE 的 view 在 ConstraintLayout
-            //里宽度塌成 0，favBtn 被拉到贴着 followBtn，看起来"靠很近又没对齐"。
-            //改用 INVISIBLE 保持占位，收藏夹始终稳定落在右半边，关注与否都不错位。
-            msgBtn.setVisibility((followed ? View.VISIBLE : View.INVISIBLE));
+            //用户反馈（关注前两个按钮靠很近、没对齐，关注后才正常）：msgBtn 原来未关注时
+            //用 GONE/INVISIBLE 隐藏，而 favBtn 的约束是 Start_toEndOf(msgBtn)，未关注时
+            //收藏夹被拉到贴着关注按钮，看起来"靠很近又没对齐"。
+            //测29按用户要求改为**私信常显**：未关注也能私信，两个按钮常驻关注按钮下方；
+            //自身/未登录主页的显隐在 bind() 按 mid 决定，不在这里随关注态变。
             //颜色统一走主题强调色（用户反馈"都没有跟随主题色变色"）：关注未关注用主题色，
-            //已关注用卡片灰；私信/收藏夹固定主题色。原先后两个写死 @color/bili_pink 不跟随主题。
+            //已关注用卡片灰；私信/收藏夹跟随当前主题强调色。原先后两个写死 @color/bili_pink 不跟随主题。
             int primary = ThemeManager.getPrimary();
             followBtn.setBackgroundTintList(ColorStateList.valueOf(followed
                     ? ContextCompat.getColor(itemView.getContext(), R.color.btn_followed_bg)
@@ -383,6 +383,14 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
 
             this.setFollowed(userInfo.followed, userInfo.mutualFollow);
 
+            //测29：私信与收藏夹常驻关注按钮下方。未关注也能私信，所以私信不再随关注态隐藏；
+            //只有「自己主页 / 未登录」才隐藏（无法给自己发私信，收藏入口在「我的」页）。
+            //holder 复用必须每次显式重设显隐，否则从上一个用户带过来的 GONE 会残留。
+            if (userInfo.mid == currentMid || currentMid == 0 || userInfo.mid == 0) {
+                this.msgBtn.setVisibility(View.GONE);
+            } else {
+                this.msgBtn.setVisibility(View.VISIBLE);
+            }
             //「收藏夹」只对他人主页显示：自己的收藏入口在「我的」页，避免两套编辑入口
             if (userInfo.mid == currentMid || userInfo.mid == 0) {
                 this.favBtn.setVisibility(View.GONE);

@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.util;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Environment;
 
 import org.json.JSONObject;
 
@@ -19,8 +20,9 @@ import java.util.Map;
 /**
  * 设置导入/导出工具。
  *
- * <p>把应用默认 SharedPreferences（"default"）序列化为一个 JSON 文件，可导出到应用私有目录
- * （不依赖系统文件选择器，精简 ROM/手表可用）；导入从用户选择的 Uri 读取，恢复后可选择删除源文件。
+ * <p>把应用默认 SharedPreferences（"default"）序列化为一个 JSON 文件，导出到公开外部存储
+ * {@code 0/bilibili/备份}（用户能在任何文件管理器里直接找到，测29：原来写应用私有目录导致
+ * "点了导出却找不到文件"）；导入从用户选择的 Uri 读取，恢复后可选择删除源文件。
  * 出于安全，Cookie 相关键默认排除，只有显式 includeCookie=true 才写入（调用方须先弹强烈警告）。
  */
 public final class SettingsBackupUtil {
@@ -29,6 +31,22 @@ public final class SettingsBackupUtil {
 
     /** 导出文件名。 */
     public static final String EXPORT_FILE_NAME = "settings_backup.json";
+
+    /**
+     * 导出目录（相对外部存储根）：{@code 0/bilibili/备份}。
+     * 用户反馈"导出没反应"的根因是旧版写进 {@code getFilesDir()/backup}，文件管理器看不到。
+     */
+    public static final String EXPORT_SUB_DIR = "bilibili/备份";
+
+    /** 导出目录：外部存储根/bilibili/备份。调用前由 Activity 申请存储权限。 */
+    public static File getExportDir() {
+        return new File(Environment.getExternalStorageDirectory(), EXPORT_SUB_DIR);
+    }
+
+    /** 导出文件。 */
+    public static File getExportFile() {
+        return new File(getExportDir(), EXPORT_FILE_NAME);
+    }
 
     /** 敏感键：默认导出时排除，includeCookie=true 才包含。 */
     private static final String[] SENSITIVE_KEYS = {
@@ -52,8 +70,15 @@ public final class SettingsBackupUtil {
                 else if (v instanceof Float) root.put(key, v);
                 else root.put(key, String.valueOf(v));
             }
-            File dir = new File(context.getFilesDir(), "backup");
-            if (!dir.exists() && !dir.mkdirs()) return null;
+            File dir = getExportDir();
+            if (!dir.exists() && !dir.mkdirs()) {
+                Logu.e("设置导出失败", "无法创建目录 " + dir.getAbsolutePath());
+                return null;
+            }
+            if (!dir.isDirectory() || !dir.canWrite()) {
+                Logu.e("设置导出失败", "目录不可写 " + dir.getAbsolutePath());
+                return null;
+            }
             File out = new File(dir, EXPORT_FILE_NAME);
             Writer w = new OutputStreamWriter(new FileOutputStream(out), StandardCharsets.UTF_8);
             try {
