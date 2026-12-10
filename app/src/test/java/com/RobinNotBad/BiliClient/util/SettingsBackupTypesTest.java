@@ -112,6 +112,36 @@ public class SettingsBackupTypesTest {
     }
 
     @Test
+    public void defaultExportExcludesAllCredentialKeysButKeepsThemWhenAsked() throws Exception {
+        //审查 P1：UI 承诺"默认导出不含登录 Cookie"。以下键全是凭据/账号身份/设备指纹，
+        //默认导出必须全部排除；只有显式 includeCookie=true 才写入供换机迁移。
+        //本清单独立于实现的 SENSITIVE_KEYS 硬编码，防止实现被误删某个键时测试仍通过。
+        String[] credentialKeys = {
+                "cookies", "mid", "csrf", "access_key", "refresh_token", "cookie_refresh",
+                "account_list", "current_account_mid", "bili_ticket", "bili_ticket_expires",
+                "privacy_lock_password_hash", "rb_token", "rb_tid", "rb_device",
+                "home_app_recommend_access_key", "home_app_recommend_sign", "wbi_mixin_key",
+                "_uuid", "buvid3", "buvid4", "buvid_fp", "b_lsid", "b_nut", "app_buvid"
+        };
+        SharedPreferences.Editor ed = sp.edit();
+        for (String k : credentialKeys) ed.putString(k, "SHOULD_NOT_EXPORT_" + k);
+        ed.putString("theme_seed_color", "KEEP_ME").commit();
+
+        File def = SettingsBackupUtil.exportToFile(ctx, false);
+        assertNotNull("默认导出应成功", def);
+        String defJson = new String(Files.readAllBytes(def.toPath()), StandardCharsets.UTF_8);
+        assertTrue("普通设置项应被导出", defJson.contains("KEEP_ME"));
+        for (String k : credentialKeys)
+            assertFalse("默认导出不应包含凭据键 " + k, defJson.contains("SHOULD_NOT_EXPORT_" + k));
+
+        File full = SettingsBackupUtil.exportToFile(ctx, true);
+        assertNotNull("含 Cookie 导出应成功", full);
+        String fullJson = new String(Files.readAllBytes(full.toPath()), StandardCharsets.UTF_8);
+        for (String k : credentialKeys)
+            assertTrue("含 Cookie 导出应保留凭据键 " + k, fullJson.contains("SHOULD_NOT_EXPORT_" + k));
+    }
+
+    @Test
     public void validKeyRegistryCoversRealSettings() throws Exception {
         //钉死：当前版本真实设置键都在白名单内，避免新增设置项后导入被误跳过
         org.json.JSONObject root = new org.json.JSONObject();

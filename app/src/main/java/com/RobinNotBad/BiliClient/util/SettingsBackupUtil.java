@@ -57,12 +57,39 @@ public final class SettingsBackupUtil {
         return new File(getExportDir(), EXPORT_FILE_NAME);
     }
 
-    /** 敏感键：默认导出时排除，includeCookie=true 才包含。 */
+    /**
+     * 敏感键：默认导出（includeCookie=false）一律排除，只有 includeCookie=true 才写入。
+     *
+     * <p>口径是「登录凭据 / 账号身份 / 设备指纹 Cookie / 隐私锁密码 / 接口签名密钥」，
+     * 不只排除 cookies 这一个键：UI 承诺"默认导出不含登录 Cookie"
+     * （{@code activity_setting_backup.xml}），而 account_list 嵌套了每个账号的完整
+     * 凭据（cookies/refresh_token/access_key/csrf）、bili_ticket 是风控票据、
+     * privacy_lock_password_hash 是密码哈希——漏掉任何一个都让承诺落空（审查 P1）。
+     * 本清单只影响默认导出；includeCookie=true 路径仍会写出全部键，供用户换机迁移。
+     *
+     * <p>维护约束：新增凭据类 SP 键必须同步加入本清单，由
+     * {@code SettingsBackupTypesTest.defaultExportExcludesAllCredentialKeys} 钉死。
+     */
     private static final String[] SENSITIVE_KEYS = {
-            "cookies", "mid", "csrf", "access_key", "refresh_token", "cookie_refresh"
+            // 登录 Cookie / Token（原有）
+            "cookies", "mid", "csrf", "access_key", "refresh_token", "cookie_refresh",
+            // 多账号快照：AccountInfo.toJson() 内含 cookies/refresh_token/access_key/csrf
+            "account_list", "current_account_mid",
+            // B 站风控登录票据
+            "bili_ticket", "bili_ticket_expires",
+            // 隐私锁密码哈希
+            "privacy_lock_password_hash",
+            // 番剧反代凭据
+            "rb_token", "rb_tid", "rb_device",
+            // 推荐接口签名凭据
+            "home_app_recommend_access_key", "home_app_recommend_sign",
+            // WBI 签名缓存密钥
+            "wbi_mixin_key",
+            // 设备指纹（本质是随请求发送的 Cookie 字段；换设备也不应沿用）
+            "_uuid", "buvid3", "buvid4", "buvid_fp", "b_lsid", "b_nut", "app_buvid"
     };
 
-    /** 导出到应用私有目录，返回文件；失败返回 null。 */
+    /** 导出到公开目录 {@code 0/bilibili/备份}，返回文件；失败返回 null。 */
     public static File exportToFile(Context context, boolean includeCookie) {
         try {
             SharedPreferences sp = SharedPreferencesUtil.getSharedPreferences();
