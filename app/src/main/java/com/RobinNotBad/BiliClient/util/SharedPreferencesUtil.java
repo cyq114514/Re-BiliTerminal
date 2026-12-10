@@ -276,8 +276,37 @@ public class SharedPreferencesUtil {
         sharedPreferences.edit().putInt(key, value).commit();
     }
 
+    /** 读取 SP 原始值；只在类型兜底分支调用（正常路径不触发，避免每次 get 都解析整份 XML）。 */
+    private static Object rawValue(String key) {
+        if (sharedPreferences == null) return null;
+        try {
+            return sharedPreferences.getAll().get(key);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /*
+     * 数值/布尔读取的类型兜底（测30）：
+     * 设置导入导出走 org.json，JSON 数字解析回来只有 Integer/Double 两种，
+     * 原来 putLong 的小值（如 0L）和 putFloat 的整数值（如 1.0f 的 dpi）会被存成 Integer。
+     * 此后 getLong/getFloat 裸读直接 ClassCastException——dpi 在 Application 启动阶段
+     * 就被 getFitDisplayContext() 读取，表现就是"导入设置后再也打不开软件"。
+     * 与上面 getString 的兜底同思路：原地按 Number 转换保住用户值，绝不因类型错乱崩溃。
+     */
     public static int getInt(String key, int def) {
-        return sharedPreferences != null ? sharedPreferences.getInt(key, def) : def;
+        if (sharedPreferences == null) return def;
+        try {
+            return sharedPreferences.getInt(key, def);
+        } catch (ClassCastException e) {
+            Object v = rawValue(key);
+            if (v instanceof Number) {
+                int converted = ((Number) v).intValue();
+                Logu.w("sp", "getInt 类型兜底 " + key + ": " + converted);
+                return converted;
+            }
+            return def;
+        }
     }
 
     public static void putInt(String key, int value) {
@@ -285,7 +314,18 @@ public class SharedPreferencesUtil {
     }
 
     public static long getLong(String key, long def) {
-        return sharedPreferences != null ? sharedPreferences.getLong(key, def) : def;
+        if (sharedPreferences == null) return def;
+        try {
+            return sharedPreferences.getLong(key, def);
+        } catch (ClassCastException e) {
+            Object v = rawValue(key);
+            if (v instanceof Number) {
+                long converted = ((Number) v).longValue();
+                Logu.w("sp", "getLong 类型兜底 " + key + ": " + converted);
+                return converted;
+            }
+            return def;
+        }
     }
 
     public static void putLong(String key, long value) {
@@ -293,7 +333,19 @@ public class SharedPreferencesUtil {
     }
 
     public static boolean getBoolean(String key, boolean def) {
-        return sharedPreferences != null ? sharedPreferences.getBoolean(key, def) : def;
+        if (sharedPreferences == null) return def;
+        try {
+            return sharedPreferences.getBoolean(key, def);
+        } catch (ClassCastException e) {
+            Object v = rawValue(key);
+            if (v instanceof Boolean) return (Boolean) v;
+            if (v instanceof String) {
+                boolean converted = Boolean.parseBoolean((String) v);
+                Logu.w("sp", "getBoolean 类型兜底 " + key + ": " + converted);
+                return converted;
+            }
+            return def;
+        }
     }
 
     public static void putBoolean(String key, boolean value) {
@@ -305,7 +357,18 @@ public class SharedPreferencesUtil {
     }
 
     public static float getFloat(String key, float def) {
-        return sharedPreferences != null ? sharedPreferences.getFloat(key, def) : def;
+        if (sharedPreferences == null) return def;
+        try {
+            return sharedPreferences.getFloat(key, def);
+        } catch (ClassCastException e) {
+            Object v = rawValue(key);
+            if (v instanceof Number) {
+                float converted = ((Number) v).floatValue();
+                Logu.w("sp", "getFloat 类型兜底 " + key + ": " + converted);
+                return converted;
+            }
+            return def;
+        }
     }
 
     public static void removeValue(String key) {

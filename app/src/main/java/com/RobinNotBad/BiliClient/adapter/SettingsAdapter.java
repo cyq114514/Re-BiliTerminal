@@ -10,6 +10,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.RadioButton;
 import android.widget.TextView;
 
@@ -17,9 +18,12 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.api.UserInfoApi;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
@@ -28,6 +32,7 @@ import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.google.android.material.radiobutton.MaterialRadioButton;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -494,17 +499,55 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
      * 用 toast 提示而不是静默吞掉。
      */
     public static class OpenHolder extends RecyclerView.ViewHolder {
+        /** mid → 头像 URL：RecyclerView 复用时避免反复打 card 接口。 */
+        private static final Map<Long, String> AVATAR_CACHE = new HashMap<>();
         final TextView name;
         final TextView desc;
+        final ImageView avatar;
 
         public OpenHolder(@NonNull View itemView) {
             super(itemView);
             name = itemView.findViewById(R.id.setting_open_name);
             desc = itemView.findViewById(R.id.setting_open_desc);
+            avatar = itemView.findViewById(R.id.setting_open_avatar);
+        }
+
+        /** 左侧可选头像：仅 avatarMid>0 显示，走 card 接口取头像并缓存，失败保留 akari 占位。 */
+        private void bindAvatar(long mid) {
+            if (avatar == null) return;
+            avatar.setVisibility(View.VISIBLE);
+            String cached = AVATAR_CACHE.get(mid);
+            if (cached != null && !cached.isEmpty()) {
+                GlideUtil.requestRound(avatar, cached, R.mipmap.akari);
+                return;
+            }
+            avatar.setImageResource(R.mipmap.akari);
+            WeakReference<ImageView> ref = new WeakReference<>(avatar);
+            CenterThreadPool.run(() -> {
+                String url = "";
+                try {
+                    String[] profile = UserInfoApi.getUserCardProfile(mid);
+                    if (profile != null && profile.length > 1 && profile[1] != null)
+                        url = profile[1];
+                } catch (Throwable ignored) {
+                    //离线/未登录时保留占位头像，不影响卡片其余部分
+                }
+                if (url.isEmpty()) return;
+                AVATAR_CACHE.put(mid, url);
+                final String finalUrl = url;
+                avatar.post(() -> {
+                    ImageView view = ref.get();
+                    if (view != null) GlideUtil.requestRound(view, finalUrl, R.mipmap.akari);
+                });
+            });
         }
 
         public void bind(SettingSection settingSection) {
             name.setText(settingSection.name);
+            if (avatar != null) {
+                if (settingSection.avatarMid > 0) bindAvatar(settingSection.avatarMid);
+                else avatar.setVisibility(View.GONE);
+            }
             if (settingSection.desc == null || settingSection.desc.isEmpty())
                 desc.setVisibility(View.GONE);
             else {

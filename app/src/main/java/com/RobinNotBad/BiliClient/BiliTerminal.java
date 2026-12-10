@@ -35,6 +35,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.SettingsBackupUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 
@@ -96,6 +97,12 @@ public class BiliTerminal extends Application {
         super.onCreate();
         if (context == null) {
             SharedPreferencesUtil.sharedPreferences = getSharedPreferences("default", MODE_PRIVATE);
+
+            //测30：修复「导入设置后再也打不开」。org.json 解析数字只给 Integer/Double，
+            //导入可能把 Float/Long 键写成 Integer；下面 getFitDisplayContext() 启动即读
+            //getFloat("dpi")，类型错配直接 ClassCastException 崩在 Application。
+            //必须在任何 getFloat/getLong 之前做类型自愈（含修复已损坏的旧安装）。
+            SettingsBackupUtil.repairTypes(SharedPreferencesUtil.sharedPreferences);
 
             //圆屏边距迁移：
             //① 新装/从未初始化（applied=false）且边距仍是 0：补 15%/15%——正方形阅读区四角

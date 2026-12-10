@@ -1,5 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">测29-哔哩终端</string>
+    <string name="app_name">测30-哔哩终端</string>
+    <string name="setting_open_avatar_desc">用户头像</string>
     <string name="search_sort_button">排序</string>
     <string name="search_bgm_switch_on">番剧库补漏 · 开</string>
     <string name="search_bgm_switch_off">番剧库补漏 · 关</string>
@@ -220,6 +221,7 @@
     <string name="hint_copy_empty">啥都木有</string>
 
     <string name="btn_login_confirm">登录</string>
+    <string name="btn_login_paste">粘贴并登录</string>
     <string name="btn_login_refuse">但是我拒绝</string>
     <string name="btn_emote">表情</string>
     <string name="btn_image">图片</string>

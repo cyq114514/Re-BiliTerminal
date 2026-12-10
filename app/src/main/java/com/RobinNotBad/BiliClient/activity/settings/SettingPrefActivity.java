@@ -134,8 +134,6 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                     "打开后启动会先等 Cookie 续期/刷新与终端接口返回、并等开屏打字动画播完再进首页，"
                             + "开屏动画能完整看到；弱网最多多等 6 秒。默认关闭（直接沿用系统首帧图标，开屏立刻进入）", "false"));
 
-            //1.4.5 新增功能项（日志要求放「偏好设置」）
-            sectionList.add(new SettingSection("title", "1.4.5 新增", "", "", ""));
             //15 联动按键：自定义按键映射需弹窗交互，点此打开专门的子页面
             sectionList.add(new SettingSection("open", "联动按键", KeyBindingSettingsActivity.class.getName(),
                     "识别实体按键并绑定返回、主菜单、搜索、刷新等动作，并拦截按键原本的作用（仅软件前台生效）", ""));
