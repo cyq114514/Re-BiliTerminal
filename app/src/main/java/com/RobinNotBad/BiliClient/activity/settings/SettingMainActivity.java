@@ -95,6 +95,11 @@ public class SettingMainActivity extends InstanceActivity {
                 startActivity(intent);
             });
 
+            //qookie 主题设置（一级设置项，位于界面设置下方）
+            MaterialCardView qookieThemeSetting = findViewById(R.id.qookieThemeSetting);
+            if (qookieThemeSetting != null) qookieThemeSetting.setOnClickListener(view ->
+                    startActivity(new Intent(this, SettingQookieThemeActivity.class)));
+
             // 菜单设置
             MaterialCardView menuSetting = findViewById(R.id.menuSetting);
             menuSetting.setOnClickListener(view -> startActivity(new Intent(this, SettingMenuActivity.class)));

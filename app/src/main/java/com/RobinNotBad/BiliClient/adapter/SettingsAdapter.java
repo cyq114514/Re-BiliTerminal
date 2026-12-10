@@ -22,6 +22,7 @@ import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.google.android.material.radiobutton.MaterialRadioButton;
@@ -47,6 +48,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             //必须登记进 typeMap —— getItemViewType 直接对 get() 的结果拆箱，
             //未登记的类型会返回 null 并在这里 NPE
             put("switch_warn", 0);
+            //qookie 主题全局开关：开启需圆屏/圆屏适配，并联动 PLAYER_UI_STYLE
+            put("switch_qookie_global", 0);
             put("choose", 1);
             put("input_int", 2);
             put("input_float", 3);
@@ -165,6 +168,30 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             switchMaterial.setChecked(SharedPreferencesUtil.getBoolean(settingSection.id,
                     Boolean.parseBoolean(settingSection.defaultValue)));
             switchMaterial.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                //qookie 主题全局开关：开启需满足「圆屏设备 或 已开圆屏适配」，
+                //并联动播放器样式（开=2 qookie，关=0 新版）。逻辑从界面设置页迁来。
+                if ("switch_qookie_global".equals(settingSection.type)) {
+                    if (isChecked) {
+                        boolean roundDevice = ScreenProfile.isRoundScreen(switchMaterial.getContext());
+                        boolean roundAdapt = SharedPreferencesUtil.getBoolean(
+                                ScreenProfile.KEY_ROUND_ENABLED, false);
+                        if (!roundDevice && !roundAdapt) {
+                            //数据未落库，按存储值重新 bind 把开关拨回去
+                            bind(settingSection);
+                            MsgUtil.showMsg("qookie 主题仅支持圆屏设备\n请打开「圆屏适配」后再试");
+                            return;
+                        }
+                        SharedPreferencesUtil.putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 2);
+                        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true);
+                        MsgUtil.showMsg("已启用 qookie 主题\n重进播放页生效");
+                    } else {
+                        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false);
+                        if (SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 0) == 2)
+                            SharedPreferencesUtil.putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 0);
+                        MsgUtil.showMsg("已关闭 qookie 主题\n重进播放页生效");
+                    }
+                    return;
+                }
                 if (warn == null) {
                     SharedPreferencesUtil.putBoolean(settingSection.id, isChecked);
                     //重新打开「启动时检查更新」：清掉此前的「忽略此版本」并重置节流，
@@ -297,14 +324,30 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             ViewGroup group = (ViewGroup) chocola.getParent();
             //动态按钮已由 bind() 统一清理（含两选项与 extra 异常两条路径），此处不再重复
 
-            int current;
+            //可选：展示文本(strings)与真实存储值(choiceValues)一一对应。用于「随心按钮功能」这类
+            //「只有部分功能可供选择、但存储下标必须保持历史值不变」的场景。为 null 时保持
+            //历史行为：展示下标即存储值。
+            final int[] values = settingSection.choiceValues;
+            final boolean mapped = values != null && values.length == strings.length;
+
+            int defaultValue;
             try {
-                current = Integer.parseInt(settingSection.defaultValue);
+                defaultValue = Integer.parseInt(settingSection.defaultValue);
             } catch (NumberFormatException e) {
-                current = 0;
+                defaultValue = 0;
             }
-            current = SharedPreferencesUtil.getInt(settingSection.id, current);
-            if (current < 0 || current >= strings.length) current = 0;
+            int stored = SharedPreferencesUtil.getInt(settingSection.id, defaultValue);
+            //存储值 -> 展示下标
+            int current;
+            if (mapped) {
+                current = 0;
+                for (int i = 0; i < values.length; i++) {
+                    if (values[i] == stored) { current = i; break; }
+                }
+            } else {
+                current = stored;
+                if (current < 0 || current >= strings.length) current = 0;
+            }
 
             chocola.setOnCheckedChangeListener(null);
             vanilla.setOnCheckedChangeListener(null);
@@ -314,24 +357,32 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             vanilla.setChecked(current == 1);
 
             chocola.setOnCheckedChangeListener((v, checked) -> {
-                if (checked) SharedPreferencesUtil.putInt(settingSection.id, 0);
+                if (checked) SharedPreferencesUtil.putInt(settingSection.id, valueAt(values, 0));
             });
             vanilla.setOnCheckedChangeListener((v, checked) -> {
-                if (checked) SharedPreferencesUtil.putInt(settingSection.id, 1);
+                if (checked) SharedPreferencesUtil.putInt(settingSection.id, valueAt(values, 1));
             });
 
             for (int i = 2; i < strings.length; i++) {
                 MaterialRadioButton btn = new MaterialRadioButton(group.getContext());
+                //RadioGroup 靠子 View 的 id 做互斥；动态按钮若 NO_ID 不参与互斥，
+                //会出现"新加的项和原来的 chocola/vanilla 同时选中"，返回重进重新 bind 才恢复。
+                btn.setId(View.generateViewId());
                 btn.setText(strings[i]);
                 btn.setTextColor(desc.getCurrentTextColor());
                 btn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, chocola.getTextSize());
                 btn.setChecked(i == current);
                 final int index = i;
                 btn.setOnCheckedChangeListener((v, checked) -> {
-                    if (checked) SharedPreferencesUtil.putInt(settingSection.id, index);
+                    if (checked) SharedPreferencesUtil.putInt(settingSection.id, valueAt(values, index));
                 });
                 group.addView(btn);
             }
+        }
+
+        /** 展示下标 -> 实际存储值（无映射时下标即值）。 */
+        private static int valueAt(int[] values, int index) {
+            return values != null && index < values.length ? values[index] : index;
         }
     }
 

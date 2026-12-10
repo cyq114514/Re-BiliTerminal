@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">Re：哔哩终端</string>
+    <string name="app_name">测27-哔哩终端</string>
     <string name="search_sort_button">排序</string>
     <string name="search_bgm_switch_on">番剧库补漏 · 开</string>
     <string name="search_bgm_switch_off">番剧库补漏 · 关</string>
@@ -454,4 +454,6 @@
     <string name="player_seek_forward">快进</string>
     <string name="player_seek_backward">快退</string>
     <string name="player_double_tap_seek">%1$s %2$d 秒 · %3$s</string>
+    <!-- qookie 主题全局开关上方简介（测试招募文案） -->
+    <string name="desc_qookie_global_intro">目前，此主题处于测试阶段，不确定会有什么bug，但诚恳地邀请圆屏用户进行测试、反馈（反馈给@qcumber100的动态里！！）</string>
 </resources>

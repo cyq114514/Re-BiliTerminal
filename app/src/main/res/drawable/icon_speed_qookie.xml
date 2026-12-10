@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp"
+    android:height="18dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 双倍速：两个向右三角（快进语义），浅色适配圆形按钮 -->
+    <path
+        android:fillColor="#ebe0e2"
+        android:pathData="M4,5l7,7l-7,7z" />
+    <path
+        android:fillColor="#ebe0e2"
+        android:pathData="M13,5l7,7l-7,7z" />
+</vector>

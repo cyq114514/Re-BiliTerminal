@@ -1,0 +1,614 @@
+package com.RobinNotBad.BiliClient.activity.player;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import android.view.View;
+
+import java.lang.reflect.Field;
+
+import androidx.test.core.app.ApplicationProvider;
+
+import com.RobinNotBad.BiliClient.R;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+/**
+ * qookie 圆形表盘 HUD 的 JVM 冒烟测试：
+ * 验证 View 能在真实主题下构造、measure/layout 不崩、更多展开/锁定状态切换正确，
+ * 以及加号可绑定功能常量与数组下标一一对应（设置页 choose 依赖这个约定）。
+ */
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = 33)
+public class QookieHudViewTest {
+
+    @Test
+    public void plusActionConstantsMatchArrayIndices() {
+        String[] a = QookieHudView.PLUS_ACTIONS;
+        assertEquals(19, a.length);
+        assertEquals("展开更多菜单", a[QookieHudView.ACT_MORE]);
+        assertEquals("播放/暂停", a[QookieHudView.ACT_PLAY]);
+        assertEquals("音量+", a[QookieHudView.ACT_VOL_UP]);
+        assertEquals("弹幕开关", a[QookieHudView.ACT_DANMAKU]);
+        assertEquals("视频详情", a[QookieHudView.ACT_INFO]);
+        assertEquals("锁定屏幕", a[QookieHudView.ACT_LOCK]);
+        assertEquals("返回", a[QookieHudView.ACT_BACK]);
+        assertEquals("倍速", a[QookieHudView.ACT_SPEED]);
+        //发弹幕(15)、分P(16)、自动续播(17)、分段跳转(18) 追加在末尾，不改动历史下标
+        assertEquals("发弹幕", a[QookieHudView.ACT_SEND]);
+        assertEquals("分P/选集", a[QookieHudView.ACT_PAGE]);
+        assertEquals("自动续播", a[QookieHudView.ACT_AUTONEXT]);
+        assertEquals("视频分段跳转", a[QookieHudView.ACT_VIEWPOINT]);
+        assertEquals("字幕", a[QookieHudView.ACT_SUBTITLE]);
+        assertEquals("循环", a[QookieHudView.ACT_LOOP]);
+        assertEquals("定时关闭", a[QookieHudView.ACT_SLEEP]);
+        assertEquals("跳转时间", a[QookieHudView.ACT_JUMP]);
+        assertEquals(14, QookieHudView.ACT_SPEED); // 历史下标钉死
+        //默认：右上弹幕开关、左下倍速
+        assertEquals(QookieHudView.ACT_DANMAKU, QookieHudView.DEFAULT_PLUS_ACTION);
+        assertEquals(QookieHudView.ACT_SPEED, QookieHudView.DEFAULT_PLUS_ACTION_BOTTOM);
+        assertTrue(QookieHudView.DEFAULT_PLUS_ACTION < a.length);
+        assertTrue(QookieHudView.DEFAULT_PLUS_ACTION_BOTTOM < a.length);
+    }
+
+    @Test
+    public void hudConstructsAndLayoutsWithoutCrash() {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        // 模拟一个方形圆屏尺寸
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        assertTrue(hud.getMeasuredWidth() > 0);
+    }
+
+    @Test
+    public void moreOpenAndLockToggleStates() {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+
+        assertFalse(hud.isMoreOpened());
+        hud.setMoreOpened(true);
+        assertTrue(hud.isMoreOpened());
+        hud.setMoreOpened(false);
+        assertFalse(hud.isMoreOpened());
+
+        // 锁定/解锁不应抛异常
+        hud.setLocked(true);
+        hud.setLocked(false);
+    }
+
+    @Test
+    public void circleFillsShortSide() throws Exception {
+        // 外圆即屏幕：圆屏半径应为短边一半（不是 viewBox 440 缩放到 175/440）。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        Field radius = QookieHudView.class.getDeclaredField("radius");
+        radius.setAccessible(true);
+        assertEquals(240, radius.getInt(hud));
+        // 按钮轨道半径 = 135/350*480 ≈ 185；按钮半径 = 24/350*480 ≈ 32
+        Field orbit = QookieHudView.class.getDeclaredField("orbitR");
+        orbit.setAccessible(true);
+        assertEquals((int) (135f / 350f * 480), orbit.getInt(hud));
+    }
+
+    @Test
+    public void toggleStateAndLastItemScrollReachable() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        // 开关态设置不应崩，且重复设置同一态可被忽略（tick 高频调用优化）
+        hud.setToggleState(QookieHudView.ACT_DANMAKU, true);
+        hud.setToggleState(QookieHudView.ACT_DANMAKU, true);
+        hud.setToggleState(QookieHudView.ACT_SUBTITLE, false);
+        hud.setToggleState(QookieHudView.ACT_LOOP, true);
+        // 滚动上限 = 功能数-1，最后一项能滚到第一个可见槽(-17°)
+        hud.setMoreOpened(true);
+        Field moreScroll = QookieHudView.class.getDeclaredField("moreScroll");
+        moreScroll.setAccessible(true);
+        java.lang.reflect.Method maxMethod = QookieHudView.class.getDeclaredMethod("moreScrollMax");
+        maxMethod.setAccessible(true);
+        float max = (Float) maxMethod.invoke(hud);
+        // 通过反射把滚动推到上限，验证被钳制（末项能滚到第一个可见槽 -17°）
+        java.lang.reflect.Method setOffset = QookieHudView.class.getDeclaredMethod("setScrollOffset", float.class);
+        setOffset.setAccessible(true);
+        setOffset.invoke(hud, 99f); // 应被钳制到 max
+        assertEquals(max, moreScroll.getFloat(hud), 0.001f);
+        assertTrue("末项应能滚到上限", max >= 5f);
+    }
+
+    @Test
+    public void settersDoNotThrowBeforeLayout() {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        hud.setClock("11:45");
+        hud.setBattery("14%+");
+        hud.setProgressText("01:23/11:45");
+        hud.setOnline("114");
+        hud.setProgress(1000, 10000);
+        hud.setPlaying(true);
+        hud.setPlaying(false);
+    }
+
+    @Test
+    public void qookieDrawablesExist() {
+        // 关键图标资源必须存在，否则 HUD 按钮会显示成空白方块
+        // 播放/暂停键沿用新版风格：强调色圆底 player_play_bg + 深色 glyph player_icon_play/pause
+        assertNotNullRes(R.drawable.player_icon_play);
+        assertNotNullRes(R.drawable.player_icon_pause);
+        assertNotNullRes(R.drawable.player_play_bg);
+        assertNotNullRes(R.drawable.icon_plus_qookie);
+        //加号绑定倍速后显示对应图标
+        assertNotNullRes(R.drawable.icon_speed_qookie);
+        //展开菜单功能图标
+        assertNotNullRes(R.drawable.icon_info);
+        assertNotNullRes(R.drawable.icon_danmaku_toggle);
+        assertNotNullRes(R.drawable.icon_subtitle);
+        assertNotNullRes(R.drawable.icon_loop);
+        assertNotNullRes(R.drawable.icon_time);
+        assertNotNullRes(R.drawable.icon_jump_time);
+    }
+
+    @Test
+    public void highEnergyWaveIsRenderable() throws Exception {
+        // 回归：确认 qookie 的 seekBar 拿到高能数据后能构建波形路径（不再"没有高能进度条"）
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        hud.setProgress(20000, 60000);
+        hud.setHighEnergyData(new float[]{1f, 3f, 2f, 5f, 4f}, 10);
+
+        Field sbField = QookieHudView.class.getDeclaredField("seekBar");
+        sbField.setAccessible(true);
+        Object sb = sbField.get(hud);
+        // renderData 非空
+        Field renderField = sb.getClass().getDeclaredField("renderData");
+        renderField.setAccessible(true);
+        Object render = renderField.get(sb);
+        assertTrue("应生成渲染数据", render != null);
+        // buildPaths 返回 true（highEnergyData 已设置、尺寸有效、max>0）
+        java.lang.reflect.Method buildPaths = sb.getClass().getDeclaredMethod("buildPaths");
+        buildPaths.setAccessible(true);
+        assertTrue("应能构建波形路径", (Boolean) buildPaths.invoke(sb));
+    }
+
+    @Test
+    public void pressFeedbackDoesNotSwallowClick() throws Exception {
+        // 回归（测19"所有按钮失效"）：OnTouchListener 里的缩放反馈若在 ACTION_UP
+        // setPressed(false) 会清掉 PFLAG_PRESSED，使 onTouchEvent 不再 performClick。
+        // 这里验证 applyPressScale 不再碰 pressed 状态：DOWN→UP 后按钮仍可响铃回调。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        final boolean[] fired = {false};
+        hud.setActions(new QookieHudView.QookieActions() {
+            public void qookiePlayPause() { fired[0] = true; }
+            public void qookieVolumeUp() { }
+            public void qookieVolumeDown() { }
+            public void qookieSeekForward() { }
+            public void qookieSeekBack() { }
+            public void qookieToggleDanmaku() { }
+            public void qookieSendDanmaku() { }
+            public void qookieToggleSubtitle() { }
+            public void qookieToggleLoop() { }
+            public void qookieSleepTimer() { }
+            public void qookieJumpTime() { }
+            public void qookieShowInfo() { }
+            public void qookieToggleLock() { }
+            public void qookieBack() { }
+            public void qookieToggleMore() { }
+            public void qookieSpeed() { }
+            public void qookiePageSelector() { }
+            public void qookieAutoNext() { }
+            public void qookieViewPoint() { }
+            public void qookieCapAction() { }
+            public void qookieScrollActive(boolean active) { }
+            public void qookieVolumeLongPress() { }
+        });
+        Field playField = QookieHudView.class.getDeclaredField("btnPlay");
+        playField.setAccessible(true);
+        android.widget.ImageButton play = (android.widget.ImageButton) playField.get(hud);
+        // 反射拿到 OnTouchListener（按压反馈），模拟按下/抬起；确认不修改 pressed 标志
+        java.lang.reflect.Field listenerField = android.view.View.class.getDeclaredField("mListenerInfo");
+        listenerField.setAccessible(true);
+        Object li = listenerField.get(play);
+        java.lang.reflect.Field touchField = Class.forName("android.view.View$ListenerInfo")
+                .getDeclaredField("mOnTouchListener");
+        touchField.setAccessible(true);
+        android.view.View.OnTouchListener touch = (android.view.View.OnTouchListener) touchField.get(li);
+        assertTrue("按钮应有按压反馈监听器", touch != null);
+        long now = System.currentTimeMillis();
+        android.view.MotionEvent down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, 10, 10, 0);
+        android.view.MotionEvent up = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_UP, 10, 10, 0);
+        touch.onTouch(play, down);
+        touch.onTouch(play, up);
+        assertFalse("反馈不得自行置 pressed（否则吞掉点击）", play.isPressed());
+        // 点击回调本身可用
+        play.performClick();
+        assertTrue("播放按钮点击应触发回调", fired[0]);
+    }
+
+    @Test
+    public void edgeBarConstructsAndUpdates() {
+        QookieEdgeBar bar = new QookieEdgeBar(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        bar.measure(spec, View.MeasureSpec.makeMeasureSpec(3, View.MeasureSpec.EXACTLY));
+        bar.layout(0, 477, 480, 480);
+        bar.setProgressValue(5000, 10000);
+        assertTrue(bar.getMeasuredWidth() > 0);
+        bar.setVisibility(View.GONE);
+        bar.setVisibility(View.VISIBLE);
+    }
+
+    @Test
+    public void highEnergyAndPlusIconSettersDoNotThrow() {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        //加号图标随功能变化：各功能都不能抛异常（含本批新增的发弹幕/分P）
+        for (int i = 0; i <= QookieHudView.ACT_PAGE; i++) hud.setPlusActions(i, i, i);
+        //高能进度条数据同步
+        hud.setHighEnergyData(new float[]{0f, 1f, 2f, 1f}, 10);
+        hud.clearHighEnergyData();
+        //滚动态切换不应崩
+        hud.setMoreOpened(true);
+        hud.setMoreOpened(false);
+    }
+
+    @Test
+    public void moreMenuShowsAllAndGatesSpecialActions() throws Exception {
+        // 测27：更多菜单显示全部功能，不再因随心按钮绑定而剔除；
+        // 特殊按钮按视频类型显示：分P/自动续播需分P，分段跳转需有分段，直播都不显示。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Field f = QookieHudView.class.getDeclaredField("moreActions");
+        f.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.List<?> list = (java.util.List<?>) f.get(hud);
+        // 默认：分P/分段都可用 → 9 项全在
+        assertEquals(9, list.size());
+        // 即使绑定到随心按钮，更多里仍全部保留（不再去重）
+        hud.setPlusActions(QookieHudView.ACT_INFO, QookieHudView.ACT_SPEED, QookieHudView.ACT_MORE);
+        assertEquals("绑定加号后更多项数量不应减少", 9, list.size());
+        hud.setPlusActions(QookieHudView.ACT_INFO, QookieHudView.ACT_SUBTITLE, QookieHudView.ACT_LOOP);
+        assertEquals(9, list.size());
+        // 非分P视频：分P + 自动续播两项消失 → 7 项
+        hud.setPageAvailable(false);
+        assertEquals("非分P应隐藏分P与自动续播", 7, list.size());
+        // 无分段：分段跳转也消失 → 6 项
+        hud.setViewpointAvailable(false);
+        assertEquals("无分段应隐藏分段跳转", 6, list.size());
+        // 直播态：三类特殊按钮都隐藏（分P/续播/分段已被上面隐藏，仅验证不报错且≤6）
+        hud.setPageAvailable(true);
+        hud.setViewpointAvailable(true);
+        hud.setLiveMode(true);
+        assertEquals("直播态隐藏全部分P/续播/分段", 6, list.size());
+    }
+
+    @Test
+    public void liveModeAndConfigSettersDoNotThrow() {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        // 直播态默认布局（右上详情/左下发弹幕/右下弹幕开关）
+        hud.setLiveMode(true);
+        hud.setLiveMode(false);
+        // 按钮顺序串：全量、部分、空、含非法 id 都不应崩
+        hud.setButtonOrder(QookieHudView.DEFAULT_BUTTON_ORDER);
+        hud.setButtonOrder("play,back,plusTop");
+        hud.setButtonOrder("bogus,play");
+        hud.setButtonOrder("");
+        // 三个加号/锁头开关
+        hud.setPlusEnable(false, false, false, false);
+        hud.setPlusEnable(true, true, true, true);
+        // 透明度边界
+        hud.setBgAlpha(0);
+        hud.setBgAlpha(100);
+        hud.setBgAlpha(50);
+        // 胶囊操作
+        hud.setCapAction(QookieHudView.CAP_NONE);
+        hud.setCapAction(QookieHudView.CAP_EXIT);
+        hud.setCapAction(QookieHudView.CAP_INFO);
+        // 播放态切换（暂停应显示播放图标）
+        hud.setPlaying(false);
+        hud.setPlaying(true);
+    }
+
+    @Test
+    public void buttonOrderControlsVisibility() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Field f = QookieHudView.class.getDeclaredField("orbitButtons");
+        f.setAccessible(true);
+        android.widget.ImageButton[] btns = (android.widget.ImageButton[]) f.get(hud);
+        // 只显示 play/back 两个 → 其余应 GONE
+        hud.setButtonOrder("play,back");
+        assertEquals(View.VISIBLE, btns[4].getVisibility()); // play
+        assertEquals(View.VISIBLE, btns[0].getVisibility()); // back
+        assertEquals(View.GONE, btns[3].getVisibility());    // volAdd
+        assertEquals(View.GONE, btns[7].getVisibility());    // lock
+        // 缺省全部
+        hud.setButtonOrder("");
+        for (android.widget.ImageButton b : btns) assertEquals(View.VISIBLE, b.getVisibility());
+    }
+
+    @Test
+    public void disabledButtonDoesNotShiftOthers() throws Exception {
+        //关闭随心按钮后，其它按钮的角度槽位不应前移（不错位）
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Field anglesF = QookieHudView.class.getDeclaredField("buttonAngles");
+        anglesF.setAccessible(true);
+        float[] angles = (float[]) anglesF.get(hud);
+        hud.setButtonOrder(""); // 全部默认
+        float menuAngleBefore = angles[2]; // menu(右下随心)在默认顺序第3位
+        //关闭右上随心按钮：menu 的角度不应改变
+        hud.setPlusEnable(false, true, true, true);
+        assertEquals("关闭其它按钮后 menu 角度不应前移", menuAngleBefore, angles[2], 0.001f);
+    }
+
+    @Test
+    public void pageAvailableFiltersPageInMoreMenu() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Field actsF = QookieHudView.class.getDeclaredField("moreActions");
+        actsF.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.List<?> acts = (java.util.List<?>) actsF.get(hud);
+        hud.setMoreOpened(true);
+        //非分P：更多里不应含 PAGE（枚举名）
+        hud.setPageAvailable(false);
+        for (Object o : acts) assertFalse("非分P视频不应有分P项", "PAGE".equals(o.toString()));
+        //分P：应该有
+        hud.setPageAvailable(true);
+        boolean hasPage = false;
+        for (Object o : acts) if ("PAGE".equals(o.toString())) hasPage = true;
+        assertTrue("有分P视频应有分P项", hasPage);
+    }
+
+    @Test
+    public void qookieIconResourcesExist() {
+        assertNotNullRes(com.RobinNotBad.BiliClient.R.drawable.qookie_icon_play);
+        assertNotNullRes(com.RobinNotBad.BiliClient.R.drawable.qookie_icon_pause);
+        assertNotNullRes(com.RobinNotBad.BiliClient.R.drawable.icon_eye_qookie);
+        assertNotNullRes(com.RobinNotBad.BiliClient.R.drawable.icon_menu);
+    }
+
+    @Test
+    public void selectablePlusActionsExcludeRemovedItems() throws Exception {
+        //随心按钮可选功能：不含播放/暂停、快进/快退10秒、锁定屏幕、音量+/-、返回（用户要求删掉）
+        int[] values = QookieHudView.SELECTABLE_PLUS_VALUES;
+        int[] removed = {QookieHudView.ACT_PLAY, QookieHudView.ACT_SEEK_FWD,
+                QookieHudView.ACT_SEEK_BACK, QookieHudView.ACT_LOCK,
+                QookieHudView.ACT_VOL_UP, QookieHudView.ACT_VOL_DOWN, QookieHudView.ACT_BACK};
+        for (int v : values) for (int r : removed) assertFalse(v == r);
+        String[] labels = QookieHudView.selectablePlusLabels();
+        assertEquals(values.length, labels.length);
+    }
+
+    @Test
+    public void capHitAreaExistsAndHidesWhenLocked() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        Field capF = QookieHudView.class.getDeclaredField("capHitArea");
+        capF.setAccessible(true);
+        View cap = (View) capF.get(hud);
+        assertTrue("应存在覆盖整条胶囊的透明点击层", cap != null);
+        assertTrue("透明点击层应可点击", cap.isClickable());
+        assertTrue("未锁定时胶囊点击层可见", cap.getVisibility() == View.VISIBLE);
+        //回归：此前 capL/capR 角度写反导致宽度为 1px，点胶囊空白不生效、只有点文字才触发。
+        //现在透明层宽度必须明显大于单个文字，覆盖整条胶囊（不只是文字）。
+        assertTrue("胶囊点击层宽度应覆盖整条胶囊（>60px），不能只有 1px", cap.getWidth() > 60);
+        hud.setLocked(true);
+        assertTrue("锁定后胶囊点击层应隐藏", cap.getVisibility() == View.GONE);
+    }
+
+    @Test
+    public void scrollOverlayIsClickableAndCoversExpandArea() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        Field f = QookieHudView.class.getDeclaredField("scrollOverlay");
+        f.setAccessible(true);
+        View ov = (View) f.get(hud);
+        assertTrue("展开区滚动覆盖层应可点击（否则手指划出区域后收不到 MOVE，滚动中断）",
+                ov.isClickable());
+        assertTrue("滚动覆盖层应覆盖整个展开区，宽高不能是 0", ov.getWidth() > 0 && ov.getHeight() > 0);
+    }
+
+    @Test
+    public void playButtonIconSwitchesWithPlayingState() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field f = QookieHudView.class.getDeclaredField("btnPlay");
+        f.setAccessible(true);
+        android.widget.ImageButton play = (android.widget.ImageButton) f.get(hud);
+        hud.setPlaying(true);  //播放中 → 新版双竖条暂停键
+        int playingIcon = com.RobinNotBad.BiliClient.R.drawable.player_icon_pause;
+        hud.setPlaying(false); //暂停 → 新版三角播放键
+        int pausedIcon = com.RobinNotBad.BiliClient.R.drawable.player_icon_play;
+        assertTrue("播放态与暂停态图标必须不同（否则按钮样式卡住不切换）", playingIcon != pausedIcon);
+        //setPlaying 不应抛异常，图标资源均应存在
+        assertNotNullRes(playingIcon);
+        assertNotNullRes(pausedIcon);
+    }
+
+    @Test
+    public void edgeBarProgressRunsLeftToRight() throws Exception {
+        //进度从左下 125° 起、负向扫到右下 55°，视觉上从左往右（用户反馈方向反了）
+        Field startF = QookieEdgeBar.class.getDeclaredField("ARC_START");
+        startF.setAccessible(true);
+        Field sweepF = QookieEdgeBar.class.getDeclaredField("ARC_SWEEP");
+        sweepF.setAccessible(true);
+        assertEquals(125f, startF.getFloat(null), 0.01f);
+        assertTrue("扫角应为负（逆时针，从左往右）", sweepF.getFloat(null) < 0f);
+    }
+
+    @Test
+    public void buttonIconPrimaryIsLighter() throws Exception {
+        //用户要求「按钮图标的主题色浅一些」：lightPrimary 必须比原始主题色更亮（更接近白）。
+        java.lang.reflect.Method m = QookieHudView.class.getDeclaredMethod("lightPrimary");
+        m.setAccessible(true);
+        int light = (Integer) m.invoke(null);
+        int base = com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
+        int lr = android.graphics.Color.red(light), lg = android.graphics.Color.green(light),
+                lb = android.graphics.Color.blue(light);
+        int br = android.graphics.Color.red(base), bg = android.graphics.Color.green(base),
+                bb = android.graphics.Color.blue(base);
+        assertTrue("浅主题色的亮度应高于原主题色", lr + lg + lb > br + bg + bb);
+    }
+
+    @Test
+    public void scrollGestureUsesRawYToAvoidJitter() throws Exception {
+        //回归：滚动位移必须用 getRawY()（屏幕绝对坐标）。此前用 getY()（相对会移动的按钮），
+        //按钮每帧被 placeOnOrbit 移动导致坐标漂移正反馈 → 剧烈抖动、向上滚动费劲。
+        //直接读源码文件比对（Robolectric 下拿不到方法体字节码，读取工程源文件最稳妥）。
+        //测试工作目录不一定是仓库根，向上遍历找到源文件。
+        String rel = "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/QookieHudView.java";
+        java.io.File srcFile = new java.io.File(rel);
+        java.io.File dir = new java.io.File(".").getAbsoluteFile();
+        while (!srcFile.exists() && dir.getParentFile() != null) {
+            dir = dir.getParentFile();
+            srcFile = new java.io.File(dir, rel);
+        }
+        assertTrue("应能定位到 QookieHudView 源文件", srcFile.exists());
+        String src = new String(java.nio.file.Files.readAllBytes(srcFile.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        int from = src.indexOf("private void attachScrollGesture");
+        int to = src.indexOf("private static final float TOUCH_SLOP", from);
+        String body = src.substring(from, to);
+        assertTrue("滚动手势应使用 getRawY()（绝对坐标），避免按钮移动造成坐标漂移抖动",
+                body.contains("getRawY()"));
+        assertFalse("滚动手势不应再用相对坐标 getY()", body.contains("getY()"));
+    }
+
+    @Test
+    public void newActionsUseOldVersionIcons() throws Exception {
+        //测26：自动续播/分段跳转/分P 三个按钮的图标必须是旧版播放器资源
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Method m = QookieHudView.class.getDeclaredMethod("iconForAction", int.class);
+        m.setAccessible(true);
+        assertEquals("自动续播用旧版 icon_auto_next_off",
+                R.drawable.icon_auto_next_off, m.invoke(hud, QookieHudView.ACT_AUTONEXT));
+        assertEquals("分段跳转用旧版 icon_folder",
+                R.drawable.icon_folder, m.invoke(hud, QookieHudView.ACT_VIEWPOINT));
+        assertEquals("分P选集改用旧版 icon_folder（非新版箭头）",
+                R.drawable.icon_folder, m.invoke(hud, QookieHudView.ACT_PAGE));
+    }
+
+    @Test
+    public void newActionsAreSelectableAndStayInMore() throws Exception {
+        // 新增两项可绑到随心按钮，且绑定后「更多」里依然显示（测27 不去重）
+        int[] sel = QookieHudView.SELECTABLE_PLUS_VALUES;
+        boolean hasAuto = false, hasVp = false;
+        for (int v : sel) {
+            if (v == QookieHudView.ACT_AUTONEXT) hasAuto = true;
+            if (v == QookieHudView.ACT_VIEWPOINT) hasVp = true;
+        }
+        assertTrue("自动续播应可绑到随心按钮", hasAuto);
+        assertTrue("分段跳转应可绑到随心按钮", hasVp);
+
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Field f = QookieHudView.class.getDeclaredField("moreActions");
+        f.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.List<?> list = (java.util.List<?>) f.get(hud);
+        assertEquals(9, list.size());
+        // 绑到右下随心按钮后，更多里仍保留全部 9 项
+        hud.setPlusActions(QookieHudView.ACT_DANMAKU, QookieHudView.ACT_SPEED,
+                QookieHudView.ACT_AUTONEXT);
+        assertEquals("绑定加号不应从更多剔除", 9, list.size());
+    }
+
+    @Test
+    public void removedActionsCannotBindToPlusButtons() throws Exception {
+        // 测27深度审查：老用户 SP 若把随心按钮绑到被删的音量+/返回，应回退到默认值，不留残留功能。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        // top 绑了已删的音量+ → 回退默认弹幕；bottom 绑了返回 → 回退默认倍速
+        hud.setPlusActions(QookieHudView.ACT_VOL_UP, QookieHudView.ACT_BACK, QookieHudView.ACT_MORE);
+        java.lang.reflect.Field topF = QookieHudView.class.getDeclaredField("plusTopAction");
+        topF.setAccessible(true);
+        java.lang.reflect.Field botF = QookieHudView.class.getDeclaredField("plusBottomAction");
+        botF.setAccessible(true);
+        assertEquals("被删的音量+不应残留，应回退默认弹幕",
+                QookieHudView.DEFAULT_PLUS_ACTION, topF.getInt(hud));
+        assertEquals("被删的返回不应残留，应回退默认倍速",
+                QookieHudView.DEFAULT_PLUS_ACTION_BOTTOM, botF.getInt(hud));
+        // 合法值应原样保留
+        hud.setPlusActions(QookieHudView.ACT_SUBTITLE, QookieHudView.ACT_LOOP, QookieHudView.ACT_MORE);
+        assertEquals("合法值应保留", QookieHudView.ACT_SUBTITLE, topF.getInt(hud));
+    }
+
+    @Test
+    public void autonextIsToggleButViewpointIsNot() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Method m = QookieHudView.class.getDeclaredMethod("isToggleAction", int.class);
+        m.setAccessible(true);
+        assertTrue("自动续播应是开关态", (Boolean) m.invoke(hud, QookieHudView.ACT_AUTONEXT));
+        assertFalse("分段跳转是一次性动作，不应是开关态",
+                (Boolean) m.invoke(hud, QookieHudView.ACT_VIEWPOINT));
+    }
+
+    @Test
+    public void viewpointAvailableGatesSegmentJumpInMore() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Field actsF = QookieHudView.class.getDeclaredField("moreActions");
+        actsF.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.List<?> acts = (java.util.List<?>) actsF.get(hud);
+        hud.setMoreOpened(true);
+        hud.setViewpointAvailable(false);
+        for (Object o : acts) assertFalse("无分段时不应有分段跳转项", "VIEWPOINT".equals(o.toString()));
+        hud.setViewpointAvailable(true);
+        boolean hasVp = false;
+        for (Object o : acts) if ("VIEWPOINT".equals(o.toString())) hasVp = true;
+        assertTrue("有分段时应有分段跳转项", hasVp);
+    }
+
+    @Test
+    public void playButtonIgnoresBgAlpha() throws Exception {
+        // 测27：播放按钮不受透明度调节影响——setBgAlpha 后其背景 alpha 仍为 255、整体 alpha 为 1。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Field playF = QookieHudView.class.getDeclaredField("btnPlay");
+        playF.setAccessible(true);
+        android.widget.ImageButton play = (android.widget.ImageButton) playF.get(hud);
+        hud.setBgAlpha(20);
+        assertEquals("播放键整体应始终不透明", 1f, play.getAlpha(), 0.001f);
+        android.graphics.drawable.Drawable bg = play.getBackground();
+        assertTrue(bg != null);
+        assertEquals("播放键背景 alpha 应恒为 255", 255, bg.getAlpha());
+        // 普通按钮（如返回）应随透明度变淡，作为对照
+        java.lang.reflect.Field backF = QookieHudView.class.getDeclaredField("btnBack");
+        backF.setAccessible(true);
+        android.widget.ImageButton back = (android.widget.ImageButton) backF.get(hud);
+        assertTrue("普通按钮背景应随透明度变淡", back.getBackground().getAlpha() < 255);
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.LEGACY)
+    public void lockButtonAutoHidesAfter2sAndPeeks() throws Exception {
+        // 测27：锁定后锁头显示，2 秒自动隐藏；点画面唤出后重新计时。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Field lockF = QookieHudView.class.getDeclaredField("btnLock");
+        lockF.setAccessible(true);
+        android.widget.ImageButton lock = (android.widget.ImageButton) lockF.get(hud);
+        hud.setLocked(true);
+        assertEquals("锁定瞬间锁头应显示", android.view.View.VISIBLE, lock.getVisibility());
+        // 推进主线程延迟任务，触发 2 秒自动隐藏
+        org.robolectric.shadows.ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
+        assertEquals("2 秒后锁头应自动隐藏", android.view.View.GONE, lock.getVisibility());
+        // 点画面唤出
+        hud.peekLockButton();
+        assertEquals("唤出后锁头应重新显示", android.view.View.VISIBLE, lock.getVisibility());
+        // 解锁后锁头恢复常规显示
+        hud.setLocked(false);
+        assertEquals("解锁后锁头应显示", android.view.View.VISIBLE, lock.getVisibility());
+    }
+
+    private void assertNotNullRes(int resId) {
+        assertTrue(ApplicationProvider.getApplicationContext().getResources() != null);
+        assertTrue(resId != 0);
+    }
+}

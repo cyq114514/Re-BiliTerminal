@@ -173,6 +173,7 @@
                         android:textSize="11sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
+
             <!-- 表冠适配（1.4.5）：从「实验室」并入这里，与圆屏适配放在同一页 -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"

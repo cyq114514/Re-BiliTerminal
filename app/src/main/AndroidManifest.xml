@@ -267,6 +267,17 @@
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name=".activity.settings.SettingQookieThemeActivity"
+            android:exported="false"
+            android:label="qookie 主题设置"
+            android:screenOrientation="locked"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".activity.settings.QookieButtonReferenceActivity"
+            android:exported="false"
+            android:label="按钮名称对照表"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.SortSettingActivity"
             android:exported="false"
             android:label="菜单排序设置"

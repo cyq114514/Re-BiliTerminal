@@ -182,6 +182,8 @@ public class SettingUIActivity extends BaseActivity {
                 roundDesc.setOnClickListener(view -> showRoundModeDialog());
             }
 
+            //qookie 主题全局开关与入口已迁至一级设置项「qookie 主题设置」，本页不再重复。
+
             //横屏模式（2026-11-28 UI 巡检新增）：ui_landscape 早已被 BaseActivity / PlayerActivity
             //读取，但一直没有设置入口；词典笔这类原生横屏设备被锁竖屏时无法自助修正。
             //方向在页面 onCreate 时锁定，所以改完要重进页面（与本页其它开关同一口径）

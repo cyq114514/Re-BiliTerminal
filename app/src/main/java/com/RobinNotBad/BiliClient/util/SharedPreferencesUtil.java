@@ -64,6 +64,38 @@ public class SharedPreferencesUtil {
      * 只换布局与换肤，不影响任何播放/手势逻辑。
      */
     public static final String PLAYER_UI_LEGACY_CONTROL = "player_ui_legacy_control";
+    /**
+     * 播放页控制层样式三选一（qookie 图纸圆形表盘 HUD）。
+     * 0=新版悬浮底卡(activity_player)，1=旧版1.3.9(activity_player_legacy)，2=qookie 圆形表盘。
+     * 读取时以本键为准；为兼容旧版本，仅当本键从未设置过时才回退到 PLAYER_UI_LEGACY_CONTROL。
+     */
+    public static final String PLAYER_UI_STYLE = "player_ui_style";
+    /** qookie 圆盘左上加号(-38°)绑定的功能下标，见 QookieHudView.PLUS_ACTIONS */
+    public static final String PLAYER_QOOKIE_PLUS_TOP = "player_qookie_plus_top";
+    /** qookie 圆盘左下加号(142°)绑定的功能下标，见 QookieHudView.PLUS_ACTIONS */
+    public static final String PLAYER_QOOKIE_PLUS_BOTTOM = "player_qookie_plus_bottom";
+    /** qookie 圆盘右下加号(原"更多"38°)绑定的功能下标，默认=展开更多菜单 */
+    public static final String PLAYER_QOOKIE_PLUS_RIGHT = "player_qookie_plus_right";
+    // ---- qookie 随心按钮（三个加号）分别开关 ----
+    public static final String PLAYER_QOOKIE_PLUS_TOP_ENABLE = "player_qookie_plus_top_enable";
+    public static final String PLAYER_QOOKIE_PLUS_BOTTOM_ENABLE = "player_qookie_plus_bottom_enable";
+    public static final String PLAYER_QOOKIE_PLUS_RIGHT_ENABLE = "player_qookie_plus_right_enable";
+    /** qookie 左侧锁定按钮(180°)是否显示 */
+    public static final String PLAYER_QOOKIE_LOCK_ENABLE = "player_qookie_lock_enable";
+    /** qookie 顶部胶囊点击操作：0=无，1=退出，2=视频详细信息 */
+    public static final String PLAYER_QOOKIE_CAP_ACTION = "player_qookie_cap_action";
+    /** qookie 按钮背景透明度 0~100（默认 100） */
+    public static final String PLAYER_QOOKIE_BG_ALPHA = "player_qookie_bg_alpha";
+    /**
+     * qookie 圆周按钮显示顺序串（逗号分隔的按钮 id）。空/缺省=全部按钮按默认顺序显示。
+     * 不写在串里的按钮隐藏（"不落下按钮"=缺省时包含全部）。见 QookieHudView.BUTTON_IDS。
+     */
+    public static final String PLAYER_QOOKIE_BUTTON_ORDER = "player_qookie_button_order";
+    /**
+     * qookie 主题全局开关（界面设置页）：开启后自动把 PLAYER_UI_STYLE 设为 2(qookie)。
+     * 前置条件：设备被识别为圆屏，或已打开「圆屏适配」；不满足时开关会被回滚。
+     */
+    public static final String PLAYER_QOOKIE_GLOBAL_ENABLE = "player_qookie_global_enable";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";

@@ -57,6 +57,9 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 "1.0"));
         sectionList.add(new SettingSection("switch", "单视频循环播放", "player_loop",
                 "当前视频播完后自动从头再放（原「洗脑循环」）", "false"));
+        sectionList.add(new SettingSection("switch", "默认开启自动续播", "player_auto_next_default",
+                "进入分P视频时默认打开自动连播（播完自动跳下一P）；播放页/qookie 更多里的「自动续播」开关仍可随时切换。"
+                        + "qookie 样式下该项也可绑到随心按钮或放进「更多」菜单", "false"));
         sectionList.add(new SettingSection("switch", "记住倍速", "player_speed_remember",
                 "手动调整倍速后，之后的视频（含换P/换清晰度）自动应用", "false"));
         sectionList.add(new SettingSection("switch", "默认横屏", "player_autolandscape", "", "false"));
@@ -177,6 +180,10 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 context.getString(R.string.desc_subtitle_ai_allowed), "false"));
         sectionList.add(new SettingSection("input_float", "字幕校准（秒）", "player_subtitle_delta",
                 "将字幕提前/退后一段时间，从而与视频对齐", "0.3"));
+        sectionList.add(new SettingSection("input_float", "字幕字号（sp）", "player_subtitle_text_size",
+                "CC 字幕文字大小，单位 sp；默认 11，重进播放页生效", "11"));
+        sectionList.add(new SettingSection("input_int", "字幕竖直偏移（dp）", "player_subtitle_offset_y",
+                "字幕相对默认位置的竖直偏移，单位 dp；正数上移、负数下移，重进播放页生效", "0"));
 
         sectionList.add(new SettingSection("title", "播放页按钮", "", "", ""));
         sectionList.add(new SettingSection("switch", "显示旋转按钮", "player_ui_showRotateBtn", "", "true"));
@@ -185,13 +192,14 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 "", "true"));
         sectionList.add(new SettingSection("switch", "显示分P按钮", "player_ui_showPageBtn",
                 "", "true"));
-        //控制栏样式一键回退（1.4.0 换肤后的反馈：悬浮底卡 + 圆形图标底看着"丑"）：
-        //开=回到 1.3.9 的通栏底栏与方形按钮，关=保持 1.4 新版。布局在 onCreate 里二选一，
-        //所以改完要重进播放页；默认 false，不改变绝大多数用户的现有观感。
-        sectionList.add(new SettingSection("switch", "旧版播放器控制栏样式",
-                SharedPreferencesUtil.PLAYER_UI_LEGACY_CONTROL,
-                "开启后播放页控制区回到 1.3.9 的布局：通栏灰条底栏、方形按钮图标、无强调色圆底；关闭为现版悬浮底卡 + 圆形图标底。切换后重进播放页生效",
-                "false"));
+        //控制层样式三选一：0=新版悬浮底卡、1=旧版1.3.9、2=qookie 圆形表盘 HUD。
+        //由原「旧版播放器控制栏样式」开关升级而来（旧开关仅作迁移兼容，读侧以本键为准）。
+        //布局在 onCreate 里三选一，所以改完要重进播放页。
+        sectionList.add(new SettingSection("choose", "播放器控制栏样式", SharedPreferencesUtil.PLAYER_UI_STYLE,
+                "新版=悬浮底卡+圆形图标底；旧版=1.3.9 通栏灰条+方形按钮；qookie样式（测试）=圆形表盘 HUD（顶部弧形时间胶囊、圆周按钮、右侧弓形展开更多）。切换后重进播放页生效",
+                "0", new String[]{"新版", "旧版(1.3.9)", "qookie样式（测试）"}));
+
+        //qookie 主题设置已提升为一级设置项（位于界面设置下方），内置播放器页不再保留入口。
 
         sectionList.add(new SettingSection("title", "互动视频", "", "", ""));
         sectionList.add(new SettingSection("input_float", "互动选项字体大小", "player_interaction_choice_size", "", "17.0"));
