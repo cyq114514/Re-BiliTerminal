@@ -179,8 +179,9 @@ public class QookieHudView extends FrameLayout {
             R.drawable.icon_subtitle, R.drawable.icon_loop, R.drawable.icon_time,
             R.drawable.icon_jump_time, R.drawable.icon_folder,
             R.drawable.icon_auto_next_off, R.drawable.icon_folder,
-            //测28新增：弹幕开关/旋转/清晰度，图标沿用旧的矢量资源
-            R.drawable.icon_danmaku_toggle, R.drawable.icon_rotate, R.drawable.icon_menu};
+            //测28新增：弹幕开关/旋转沿用旧矢量；测31清晰度改用专用 HD 图标
+            //（原来是 icon_menu 三横线，和右下角「更多」按钮图标完全撞车）
+            R.drawable.icon_danmaku_toggle, R.drawable.icon_rotate, R.drawable.icon_quality_hd};
     private float moreScroll = 0f;
     private float moreScrollMax() { return (float) Math.max(0, moreActions.size() - 1); }
     private float scrollDownY = -1f;

@@ -130,13 +130,18 @@ public class SettingBackupActivity extends BaseActivity {
         if (uri == null) return;
         CenterThreadPool.run(() -> {
             String json = SettingsBackupUtil.readUri(this, uri);
-            final int count = json == null ? -1 : SettingsBackupUtil.importFromJson(json);
+            final int[] skipped = new int[1];
+            final int count = json == null ? -1 : SettingsBackupUtil.importFromJson(json, skipped);
             runOnUiThread(() -> {
                 if (count < 0) {
                     MsgUtil.showMsg("导入失败：文件格式不正确");
                     return;
                 }
-                MsgUtil.showMsg("已导入 " + count + " 项设置，重启应用后完全生效");
+                //测31：无对应项的键（旧版废弃/陌生键）已跳过，明确告知用户
+                String tip = "已导入 " + count + " 项设置";
+                if (skipped[0] > 0) tip += "，跳过 " + skipped[0] + " 项无对应设置";
+                tip += "，重启应用后完全生效";
+                MsgUtil.showMsg(tip);
                 askDeleteSource(uri);
             });
         });

@@ -635,7 +635,7 @@ public class QookieHudViewTest {
 
     @Test
     public void newMoreActionsUseExpectedIcons() throws Exception {
-        // 测28：旋转用 icon_rotate、清晰度用 icon_menu，弹幕开关用矢量 toggle
+        // 测31：旋转用 icon_rotate、清晰度改用专用 icon_quality_hd（测28 的 icon_menu 与「更多」撞图），弹幕开关用矢量 toggle
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
         java.lang.reflect.Method iconOf = QookieHudView.class.getDeclaredMethod("moreActionIcon",
                 Class.forName("com.RobinNotBad.BiliClient.activity.player.QookieHudView$MoreAction"));
@@ -645,7 +645,7 @@ public class QookieHudViewTest {
         Object quality = ma.getField("QUALITY").get(null);
         Object danmaku = ma.getField("DANMAKU").get(null);
         assertEquals(R.drawable.icon_rotate, iconOf.invoke(hud, rotate));
-        assertEquals(R.drawable.icon_menu, iconOf.invoke(hud, quality));
+        assertEquals(R.drawable.icon_quality_hd, iconOf.invoke(hud, quality));
         assertEquals(R.drawable.icon_danmaku_toggle, iconOf.invoke(hud, danmaku));
     }
 

@@ -86,4 +86,43 @@ public class SettingsBackupTypesTest {
         sp.edit().putInt("current_account_mid", 0).commit();
         assertEquals(0L, SharedPreferencesUtil.getLong("current_account_mid", -1L));
     }
+
+    @Test
+    public void importSkipsKeysWithNoCounterpart() throws Exception {
+        //混合备份：有效键 + 当前版本已删除的废弃键 + 陌生键 + 动态前缀键
+        org.json.JSONObject root = new org.json.JSONObject();
+        root.put("dpi", 1.0f);                       //有效
+        root.put("snackbar_enable", true);           //有效
+        root.put("current_account_mid", 123L);       //有效（定义在别的类常量里）
+        root.put("bangumi_follow_12345", true);      //有效（动态前缀）
+        root.put("obsolete_setting_from_v1", "x");   //废弃键：无对应项
+        root.put("some_foreign_app_key", 42);        //陌生键：无对应项
+        String json = root.toString();
+
+        int[] skipped = new int[1];
+        int imported = SettingsBackupUtil.importFromJson(json, skipped);
+
+        assertEquals(2, skipped[0]);                  //两个无对应项被跳过
+        assertEquals(4, imported);                    //4 个有效键导入
+        assertTrue(sp.contains("dpi"));
+        assertTrue(sp.contains("current_account_mid"));
+        assertTrue(sp.contains("bangumi_follow_12345"));
+        assertFalse("废弃键不应写入", sp.contains("obsolete_setting_from_v1"));
+        assertFalse("陌生键不应写入", sp.contains("some_foreign_app_key"));
+    }
+
+    @Test
+    public void validKeyRegistryCoversRealSettings() throws Exception {
+        //钉死：当前版本真实设置键都在白名单内，避免新增设置项后导入被误跳过
+        org.json.JSONObject root = new org.json.JSONObject();
+        String[] realKeys = {"dpi", "player_qookie_global_enable", "player_qookie_more_order",
+                "private_msg_warn_enable", "audio_playback_speed", "ui_splashtext",
+                "search_category_sort", "play_sentinel_start", "privacy_lock_enable",
+                "theme_seed_color", "update_last_auto_check_ms", "seat_nonexistent"};
+        for (String k : realKeys) root.put(k, 1);
+        int[] skipped = new int[1];
+        SettingsBackupUtil.importFromJson(root.toString(), skipped);
+        //只有最后一个伪造键被跳过，其余 11 个真实键全部导入
+        assertEquals("仅伪造键应被跳过，实际 " + skipped[0], 1, skipped[0]);
+    }
 }
