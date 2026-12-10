@@ -2,9 +2,12 @@ package com.RobinNotBad.BiliClient.activity.player;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.view.View;
+import android.widget.TextView;
 
 import java.lang.reflect.Field;
 
@@ -647,6 +650,69 @@ public class QookieHudViewTest {
         assertEquals(R.drawable.icon_rotate, iconOf.invoke(hud, rotate));
         assertEquals(R.drawable.icon_quality_hd, iconOf.invoke(hud, quality));
         assertEquals(R.drawable.icon_danmaku_toggle, iconOf.invoke(hud, danmaku));
+    }
+
+    @Test
+    public void draggingSeekUpdatesProgressTextToFingerPosition() throws Exception {
+        // 测32：拖动进度条时下方文字实时显示手指落点（"落点/总时长"），不再等松手。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        hud.setProgressText("00:30/11:45"); // 外部先推来"当前/总"，HUD 缓存分母 11:45
+        Field sbField = QookieHudView.class.getDeclaredField("seekBar");
+        sbField.setAccessible(true);
+        android.widget.SeekBar sb = (android.widget.SeekBar) sbField.get(hud);
+        sb.setMax(10000);
+
+        // 直接反射拿 listener 字段（AppCompatSeekBar 存于 mOnSeekBarChangeListener），
+        // 模拟用户按下 + 拖到 5000ms（5 秒）
+        java.lang.reflect.Field lf = findField(sb.getClass(), "mOnSeekBarChangeListener");
+        assertNotNull("seekBar 应有拖动监听", lf);
+        lf.setAccessible(true);
+        Object listener = lf.get(sb);
+        assertNotNull(listener);
+
+        java.lang.reflect.Method onStart = listener.getClass().getMethod(
+                "onStartTrackingTouch", android.widget.SeekBar.class);
+        java.lang.reflect.Method onChange = listener.getClass().getMethod(
+                "onProgressChanged", android.widget.SeekBar.class, int.class, boolean.class);
+        onStart.invoke(listener, sb);
+        onChange.invoke(listener, sb, 5000, true);
+
+        Field tpField = QookieHudView.class.getDeclaredField("textProgress");
+        tpField.setAccessible(true);
+        TextView tp = (TextView) tpField.get(hud);
+        assertEquals("00:05/11:45", tp.getText().toString());
+
+        // 拖动中外部 tick 推来的当前位置不得覆盖落点
+        hud.setProgressText("00:01/11:45");
+        assertEquals("00:05/11:45", tp.getText().toString());
+    }
+
+    @Test
+    public void plainTrackFallbackExistsWithoutHighEnergyData() throws Exception {
+        // 测32：无高能数据时 HighEnergyProgressBar 仍具备兜底横线 paint（不再只剩圆形 thumb）。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field sbField = QookieHudView.class.getDeclaredField("seekBar");
+        sbField.setAccessible(true);
+        Object sb = sbField.get(hud);
+        java.lang.reflect.Field track = findField(sb.getClass(), "plainTrackPaint");
+        java.lang.reflect.Field fill = findField(sb.getClass(), "plainFillPaint");
+        assertNotNull("应存在底段横线 paint", track);
+        assertNotNull("应存在已播放段横线 paint", fill);
+        track.setAccessible(true);
+        fill.setAccessible(true);
+        assertNotNull(track.get(sb));
+        assertNotNull(fill.get(sb));
+        // 清掉高能数据后 renderData 为空，兜底横线负责画线条
+        java.lang.reflect.Field render = findField(sb.getClass(), "renderData");
+        render.setAccessible(true);
+        assertNull("清除后不应有波形数据", render.get(sb));
+    }
+
+    private static java.lang.reflect.Field findField(Class<?> c, String name) {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            try { return k.getDeclaredField(name); } catch (NoSuchFieldException ignored) { }
+        }
+        return null;
     }
 
     private void assertNotNullRes(int resId) {

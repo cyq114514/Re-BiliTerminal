@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
+import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
 import java.util.ArrayList;
@@ -194,6 +195,10 @@ public class QookieHudView extends FrameLayout {
     private TextView textProgress, textOnline;
     /** 覆盖整条顶部胶囊弧的透明点击层：让点胶囊空白处（不只是时间/电量文字）也算点击。 */
     private View capHitArea;
+    /** 用户正在拖动进度条：此时下方文字显示手指落点，播放 tick 不覆盖文字与 thumb。 */
+    private boolean userSeeking = false;
+    /** 缓存总时长文本（从 setProgressText 的 "当前/总" 中提取），供拖动落点复用同一格式。 */
+    private String seekTotalText = "00:00";
 
     private int plusTopAction = DEFAULT_PLUS_ACTION;
     private int plusBottomAction = DEFAULT_PLUS_ACTION_BOTTOM;
@@ -354,9 +359,19 @@ public class QookieHudView extends FrameLayout {
         seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#33FFFFFF")));
         seekBar.setSecondaryProgressTintList(ColorStateList.valueOf(Color.parseColor("#66FFFFFF")));
         seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) { }
-            @Override public void onStartTrackingTouch(android.widget.SeekBar s) { }
+            @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) {
+                //仅在用户拖动时刷新：下方文字实时显示手指落点（"落点时间/总时长"），
+                //不再等松手才跳。播放 tick 触发的 fromUser=false 不处理，避免抖动。
+                if (fromUser) {
+                    textProgress.setText(StringUtil.toTime(p / 1000) + "/" + seekTotalText);
+                    requestLayout();
+                }
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar s) {
+                userSeeking = true;
+            }
             @Override public void onStopTrackingTouch(android.widget.SeekBar s) {
+                userSeeking = false;
                 if (seekListener != null) seekListener.onSeek(s.getProgress());
             }
         });
@@ -1176,11 +1191,24 @@ public class QookieHudView extends FrameLayout {
     }
     public void setClock(String s) { textClock.setText(s); requestLayout(); }
     public void setBattery(String s) { textBattery.setText(s); requestLayout(); }
-    public void setProgressText(String s) { textProgress.setText(s); requestLayout(); }
+    public void setProgressText(String s) {
+        if (s == null) return;
+        //缓存分母（总时长）：拖动时用它把落点拼成"落点/总时长"。
+        //格式由 PlayerActivity 统一为 "当前/总"，取最后一个 '/' 之后的部分。
+        int slash = s.lastIndexOf('/');
+        if (slash >= 0 && slash < s.length() - 1) seekTotalText = s.substring(slash + 1);
+        //拖动中播放 tick 仍会推送当前播放位置：此时不能覆盖手指落点文字
+        if (userSeeking) return;
+        textProgress.setText(s);
+        requestLayout();
+    }
     public void setOnline(String s) { textOnline.setText(s); requestLayout(); }
 
     public void setProgress(int progressMs, int maxMs) {
         if (seekBar.getMax() != maxMs) seekBar.setMax(Math.max(maxMs, 1));
+        //拖动中播放 tick 的 setProgress 会每帧把 thumb 拉回播放位置，造成"拖不动"：
+        //跳过，让 thumb 停留在手指落点；松手后 seek 完成，下一帧 tick 自然续上。
+        if (userSeeking) return;
         seekBar.setProgress(progressMs);
     }
     public void setHighEnergyData(float[] data, int stepSec) { seekBar.setHighEnergyData(data, stepSec); }
