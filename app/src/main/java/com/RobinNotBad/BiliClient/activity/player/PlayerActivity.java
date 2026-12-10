@@ -1797,6 +1797,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
                 @Override public void qookieAutoNext() { toggleAutoNext(); }
                 @Override public void qookieViewPoint() { showViewPointSelectorCard(); }
+                @Override public void qookieRotate() {
+                    if (btn_rotate != null) btn_rotate.performClick();
+                }
+                @Override public void qookieQuality() {
+                    if (btn_quality != null && btn_quality.getVisibility() == View.VISIBLE)
+                        btn_quality.performClick();
+                    else MsgUtil.showMsg("直播无清晰度选项");
+                }
                 @Override public void qookieCapAction() {
                     int cap = SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
                             QookieHudView.CAP_NONE);
@@ -1832,6 +1840,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //按钮显示顺序串（空=全部默认）
             qookieHud.setButtonOrder(SharedPreferencesUtil.getString(
                     SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER, ""));
+            //「更多」菜单顺序与显隐（更多菜单设置页配置）：把各功能独立 show key 为 false 的
+            //组装成隐藏串传给 HUD（设置页与 HUD 解耦，默认值全开）。
+            StringBuilder moreHidden = new StringBuilder();
+            for (String id : com.RobinNotBad.BiliClient.activity.settings.SettingQookieMoreActivity.MORE_IDS_FOR_HOST) {
+                if (!SharedPreferencesUtil.getBoolean(
+                        com.RobinNotBad.BiliClient.activity.settings.SettingQookieMoreActivity.showKey(id), true)) {
+                    if (moreHidden.length() > 0) moreHidden.append(",");
+                    moreHidden.append(id);
+                }
+            }
+            qookieHud.setMoreConfig(
+                    SharedPreferencesUtil.getString(SharedPreferencesUtil.PLAYER_QOOKIE_MORE_ORDER, ""),
+                    moreHidden.toString());
             //顶部胶囊操作 + 背景透明度
             qookieHud.setCapAction(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION, QookieHudView.CAP_NONE));
@@ -2117,11 +2138,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (!qookie_layout) moveBottomText(text_subtitle, textDelta);
 
         //互动视频「显示/隐藏选项」开关：控制栏显示(showcon)与隐藏(hidecon)两条路径都经过
-        //fadeControls，只要有互动题就保持按钮可见，并置顶避免被 qookie 盘/底栏盖住。
-        //按钮加在 root_layout 而非 control_layout，本就不随淡出消失；这里再显式兜底一次。
+        //fadeControls，只要有互动题就保持按钮可见。按钮加在 root_layout 而非 control_layout，
+        //本就不随淡出消失；这里只兜底可见性，不再 bringToFront——它已插在 layout_control 之前，
+        //图层低于 qookie 圆盘，强制置顶会盖住圆盘底部正中的播放键（用户反馈"挡住播放按钮"）。
         if (questionShown && interactionToggleBtn != null) {
             interactionToggleBtn.setVisibility(View.VISIBLE);
-            interactionToggleBtn.bringToFront();
         }
     }
 
@@ -2702,17 +2723,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
                 }
                 isDanmakuVisible = !isDanmakuVisible;
-                setPlayerToggleIcon(btn_danmaku,
-                        R.drawable.icon_danmaku_toggle,
-                        isDanmakuVisible);
+                applyDanmakuButtonIcon();
                 SharedPreferencesUtil.putBoolean("pref_switch_danmaku", isDanmakuVisible);
             });
             btn_danmaku.performClick();
             //按钮图标与真实状态对齐：mDanmakuView 尚未就绪时上面的点击回调会在第一行提前 return，
             //图标会停在 XML 默认的"弹幕关"上，与实际是否显示弹幕不一致
-            setPlayerToggleIcon(btn_danmaku,
-                    R.drawable.icon_danmaku_toggle,
-                    isDanmakuVisible);
+            applyDanmakuButtonIcon();
 
             btn_danmaku.setVisibility(View.VISIBLE);
         } else {
@@ -6441,6 +6458,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         view.setAlpha(active ? 1f : 0.5f);
     }
 
+    /**
+     * 弹幕开关按钮图标（用户反馈 1.4.9 起旧播放器"点一下变成新UI按钮且不会变色"）。
+     *
+     * <p>根因：旧版控制层原本用 mipmap 的 danmakuoff/danmakuon 两张图区分开关，
+     * 后来统一走 {@link #setPlayerToggleIcon} 被换成了新版矢量 icon_danmaku_toggle，
+     * 而 legacy 分支又 clearColorFilter 不染色——新图标靠颜色区分开关，清色后完全看不出
+     * 开没开。修复：旧版用回旧版两张图（形状/笔画不同，一眼可辨），新版仍用矢量+主题色。
+     */
+    private void applyDanmakuButtonIcon() {
+        if (btn_danmaku == null) return;
+        if (legacy_control_layout) {
+            btn_danmaku.setImageResource(isDanmakuVisible
+                    ? R.mipmap.danmakuon : R.mipmap.danmakuoff);
+            btn_danmaku.clearColorFilter();
+            btn_danmaku.setAlpha(1f);
+        } else {
+            setPlayerToggleIcon(btn_danmaku, R.drawable.icon_danmaku_toggle, isDanmakuVisible);
+        }
+    }
+
     private void initSeekbars() {
         seekbar_progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @SuppressLint("SetTextI18n")
@@ -8182,17 +8219,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 RelativeLayout.LayoutParams.WRAP_CONTENT,
                 RelativeLayout.LayoutParams.WRAP_CONTENT);
         btnParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-        if (qookie_layout) {
-            //qookie 圆盘播放键固定在底部正中(90°槽位)；显隐按钮若也居中会盖住它。
-            //改靠左下角——圆盘左下方没有按钮、且仍在选项 ScrollView(bottomMargin 48dp)
-            //之下方的空白带里，既不挡播放键也不被选项盖住。
-            btnParams.addRule(RelativeLayout.ALIGN_PARENT_START);
-            btnParams.setMargins(ToolsUtil.dp2px(12f), 0, 0, ToolsUtil.dp2px(8f));
-        } else {
-            btnParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-            btnParams.setMargins(0, 0, 0, ToolsUtil.dp2px(8f));
-        }
-        interactionToggleBtn.setLayoutParams(btnParams);
+        btnParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        btnParams.setMargins(0, 0, 0, ToolsUtil.dp2px(8f));
         interactionToggleBtn.setVisibility(View.GONE);
         interactionToggleBtn.setOnClickListener(v -> {
             interactionChoicesHiddenByUser = !interactionChoicesHiddenByUser;
@@ -8223,8 +8251,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         interactionChoiceLayout = grid;
         interactionChoiceScroll = scroll;
-        //先加按钮、再加选项容器：选项容器贴底在上层，按钮 margin 更小独占最底部，互不重叠
-        rootLayout.addView(interactionToggleBtn);
+        //图层顺序（用户反馈"显示按钮挡住播放按钮"后的最终方案）：
+        //① toggle 按钮插到 layout_control 之前——图层低于 qookie 圆盘 HUD 与其它控制，
+        //   贴在底部正中也不会盖住圆盘 90° 槽位的播放键；点击时因为该区域圆盘无子 View，
+        //   事件仍穿透到按钮。② 选项容器 scroll 追加到末尾（最高层），选项本身可正常点。
+        if (qookie_layout) {
+            //qookie：插到 control_layout 之前（低图层），不挡圆盘底部正中播放键。
+            int ctrlIndex = rootLayout.indexOfChild(findViewById(R.id.control_layout));
+            if (ctrlIndex >= 0) rootLayout.addView(interactionToggleBtn, ctrlIndex);
+            else rootLayout.addView(interactionToggleBtn, 0);
+        } else {
+            //其它播放器样式：保持末尾（高位），避免被矩形控制栏盖住。
+            rootLayout.addView(interactionToggleBtn);
+        }
         rootLayout.addView(scroll);
     }
 

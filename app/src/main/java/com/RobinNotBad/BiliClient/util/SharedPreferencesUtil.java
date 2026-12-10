@@ -92,6 +92,13 @@ public class SharedPreferencesUtil {
      */
     public static final String PLAYER_QOOKIE_BUTTON_ORDER = "player_qookie_button_order";
     /**
+     * qookie「更多」菜单功能顺序串（逗号分隔的功能 id，见 QookieHudView.MoreAction id）。
+     * 空/缺省=全部功能按默认顺序显示；不写在串里的功能排到末尾。
+     */
+    public static final String PLAYER_QOOKIE_MORE_ORDER = "player_qookie_more_order";
+    /** qookie「更多」菜单被隐藏的功能 id 串（逗号分隔）；与顺序串配合实现"开关显示哪些按钮"。 */
+    public static final String PLAYER_QOOKIE_MORE_HIDDEN = "player_qookie_more_hidden";
+    /**
      * qookie 主题全局开关（界面设置页）：开启后自动把 PLAYER_UI_STYLE 设为 2(qookie)。
      * 前置条件：设备被识别为圆屏，或已打开「圆屏适配」；不满足时开关会被回滚。
      */

@@ -27,7 +27,9 @@ import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * qookie 播放器样式 —— 圆形表盘 HUD（对应图纸 11-播放器 / 14-播放器）。
@@ -131,6 +133,10 @@ public class QookieHudView extends FrameLayout {
         void qookieAutoNext();
         /** 视频分段跳转面板（复用播放器既有分段选择卡片）。 */
         void qookieViewPoint();
+        /** 旋转屏幕（复用播放器旋转按钮）。 */
+        void qookieRotate();
+        /** 清晰度选择（复用播放器清晰度按钮）。 */
+        void qookieQuality();
         /** 顶部胶囊点击操作（由配置决定具体动作）。 */
         void qookieCapAction();
         /** 展开区滚动开始/结束：用于暂停/恢复控制栏自动隐藏。 */
@@ -172,7 +178,9 @@ public class QookieHudView extends FrameLayout {
     private static final int[] MORE_ICONS = {R.drawable.icon_info, R.drawable.send,
             R.drawable.icon_subtitle, R.drawable.icon_loop, R.drawable.icon_time,
             R.drawable.icon_jump_time, R.drawable.icon_folder,
-            R.drawable.icon_auto_next_off, R.drawable.icon_folder};
+            R.drawable.icon_auto_next_off, R.drawable.icon_folder,
+            //测28新增：弹幕开关/旋转/清晰度，图标沿用旧的矢量资源
+            R.drawable.icon_danmaku_toggle, R.drawable.icon_rotate, R.drawable.icon_menu};
     private float moreScroll = 0f;
     private float moreScrollMax() { return (float) Math.max(0, moreActions.size() - 1); }
     private float scrollDownY = -1f;
@@ -198,6 +206,9 @@ public class QookieHudView extends FrameLayout {
     private int capAction = CAP_NONE;
     private int bgAlpha = 100; // 0~100
     private String buttonOrder = ""; // 空=全部按钮默认顺序
+    /** 「更多」菜单顺序串（逗号分隔 id）与隐藏集合，来自设置页配置。 */
+    private String moreOrder = "";
+    private final Set<String> moreHidden = new HashSet<>();
 
     private final boolean[] toggleStates = new boolean[PLUS_ACTIONS.length];
     private boolean isToggleAction(int action) {
@@ -216,6 +227,7 @@ public class QookieHudView extends FrameLayout {
             case PAGE: return ACT_PAGE;
             case AUTONEXT: return ACT_AUTONEXT;
             case VIEWPOINT: return ACT_VIEWPOINT;
+            case DANMAKU: return ACT_DANMAKU;
             default: return -1;
         }
     }
@@ -372,7 +384,59 @@ public class QookieHudView extends FrameLayout {
         }
     }
 
-    private enum MoreAction { INFO, SEND, SUBTITLE, LOOP, SLEEP, JUMP, PAGE, AUTONEXT, VIEWPOINT }
+    private enum MoreAction { INFO, SEND, SUBTITLE, LOOP, SLEEP, JUMP, PAGE, AUTONEXT, VIEWPOINT,
+        DANMAKU, ROTATE, QUALITY }
+
+    /** 「更多」菜单功能：id（顺序串/隐藏串用）、中文名、默认是否启用。顺序即默认显示顺序。 */
+    public static final String[] MORE_IDS = {"info", "send", "danmaku", "subtitle", "loop",
+            "sleep", "jump", "rotate", "quality", "page", "autonext", "viewpoint"};
+    public static final String[] MORE_NAMES = {"视频详情", "发弹幕", "弹幕开关", "字幕", "循环播放",
+            "定时关闭", "跳转时间", "旋转屏幕", "清晰度", "分P/选集", "自动续播", "分段时间跳转"};
+    /** 每个功能是"开关态"还是"一次性动作"（设置页分组展示用）。 */
+    public static final boolean[] MORE_IS_TOGGLE = {false, false, true, true, true,
+            false, false, false, false, false, true, false};
+
+    /** MoreAction → 配置 id 下标。 */
+    private static int moreIdIndex(MoreAction ma) {
+        switch (ma) {
+            case INFO: return 0;
+            case SEND: return 1;
+            case DANMAKU: return 2;
+            case SUBTITLE: return 3;
+            case LOOP: return 4;
+            case SLEEP: return 5;
+            case JUMP: return 6;
+            case ROTATE: return 7;
+            case QUALITY: return 8;
+            case PAGE: return 9;
+            case AUTONEXT: return 10;
+            case VIEWPOINT: return 11;
+            default: return -1;
+        }
+    }
+    private static MoreAction moreActionById(String id) {
+        for (int i = 0; i < MORE_IDS.length; i++) if (MORE_IDS[i].equals(id)) {
+            return moreActionByIndex(i);
+        }
+        return null;
+    }
+    private static MoreAction moreActionByIndex(int i) {
+        switch (i) {
+            case 0: return MoreAction.INFO;
+            case 1: return MoreAction.SEND;
+            case 2: return MoreAction.DANMAKU;
+            case 3: return MoreAction.SUBTITLE;
+            case 4: return MoreAction.LOOP;
+            case 5: return MoreAction.SLEEP;
+            case 6: return MoreAction.JUMP;
+            case 7: return MoreAction.ROTATE;
+            case 8: return MoreAction.QUALITY;
+            case 9: return MoreAction.PAGE;
+            case 10: return MoreAction.AUTONEXT;
+            case 11: return MoreAction.VIEWPOINT;
+            default: return null;
+        }
+    }
     private interface ActionRef { void run(QookieActions a); }
     private void call(ActionRef ref) { if (actions != null) ref.run(actions); }
     private boolean suppressPlayClick = false;
@@ -584,11 +648,26 @@ public class QookieHudView extends FrameLayout {
      * 直播态下这三类都不显示。
      */
     private void rebuildMoreActions() {
-        List<MoreAction> all = Arrays.asList(MoreAction.INFO, MoreAction.SEND, MoreAction.SUBTITLE,
-                MoreAction.LOOP, MoreAction.SLEEP, MoreAction.JUMP, MoreAction.PAGE,
-                MoreAction.AUTONEXT, MoreAction.VIEWPOINT);
+        //默认顺序（MoreAction 枚举声明的 12 项顺序）；再按用户配置的顺序串重排。
+        List<MoreAction> all = new ArrayList<>(Arrays.asList(MoreAction.INFO, MoreAction.SEND,
+                MoreAction.SUBTITLE, MoreAction.LOOP, MoreAction.SLEEP, MoreAction.JUMP,
+                MoreAction.PAGE, MoreAction.AUTONEXT, MoreAction.VIEWPOINT,
+                MoreAction.DANMAKU, MoreAction.ROTATE, MoreAction.QUALITY));
+        if (!moreOrder.isEmpty()) {
+            List<MoreAction> ordered = new ArrayList<>();
+            for (String part : moreOrder.split(",")) {
+                MoreAction ma = moreActionById(part.trim());
+                if (ma != null && !ordered.contains(ma)) ordered.add(ma);
+            }
+            //顺序串里没列出的功能补到末尾（不丢失功能，只调前后）
+            for (MoreAction ma : all) if (!ordered.contains(ma)) ordered.add(ma);
+            all = ordered;
+        }
         moreActions.clear();
         for (MoreAction ma : all) {
+            //用户在「更多菜单设置」里隐藏的功能：不显示
+            int idx = moreIdIndex(ma);
+            if (idx >= 0 && moreHidden.contains(MORE_IDS[idx])) continue;
             //分P / 自动续播：非分P视频或直播不显示
             if ((ma == MoreAction.PAGE || ma == MoreAction.AUTONEXT)
                     && (!pageAvailable || liveMode)) continue;
@@ -597,6 +676,18 @@ public class QookieHudView extends FrameLayout {
             moreActions.add(ma);
         }
         if (moreScroll > moreScrollMax()) moreScroll = moreScrollMax();
+    }
+
+    /** 「更多」菜单配置：顺序串（逗号分隔 id）+ 隐藏串（逗号分隔 id）。空=默认。 */
+    public void setMoreConfig(String order, String hidden) {
+        this.moreOrder = order == null ? "" : order.trim();
+        this.moreHidden.clear();
+        if (hidden != null) for (String part : hidden.split(",")) {
+            String id = part.trim();
+            if (!id.isEmpty()) moreHidden.add(id);
+        }
+        rebuildMoreActions();
+        refreshMoreSlots();
     }
     private int moreActionIcon(MoreAction ma) {
         switch (ma) {
@@ -610,6 +701,9 @@ public class QookieHudView extends FrameLayout {
             //新增两项用旧版播放器图标：自动续播=icon_auto_next_off，分段跳转=icon_folder
             case AUTONEXT: return MORE_ICONS[7];
             case VIEWPOINT: return MORE_ICONS[8];
+            case DANMAKU: return MORE_ICONS[9];
+            case ROTATE: return MORE_ICONS[10];
+            case QUALITY: return MORE_ICONS[11];
             default: return R.drawable.icon_plus_qookie;
         }
     }
@@ -763,6 +857,9 @@ public class QookieHudView extends FrameLayout {
             case PAGE: call(QookieActions::qookiePageSelector); break;
             case AUTONEXT: call(QookieActions::qookieAutoNext); break;
             case VIEWPOINT: call(QookieActions::qookieViewPoint); break;
+            case DANMAKU: call(QookieActions::qookieToggleDanmaku); break;
+            case ROTATE: call(QookieActions::qookieRotate); break;
+            case QUALITY: call(QookieActions::qookieQuality); break;
         }
     }
 

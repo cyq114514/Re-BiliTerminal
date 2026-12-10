@@ -209,6 +209,8 @@ public class QookieHudViewTest {
             public void qookiePageSelector() { }
             public void qookieAutoNext() { }
             public void qookieViewPoint() { }
+            public void qookieRotate() { }
+            public void qookieQuality() { }
             public void qookieCapAction() { }
             public void qookieScrollActive(boolean active) { }
             public void qookieVolumeLongPress() { }
@@ -270,24 +272,24 @@ public class QookieHudViewTest {
         f.setAccessible(true);
         @SuppressWarnings("unchecked")
         java.util.List<?> list = (java.util.List<?>) f.get(hud);
-        // 默认：分P/分段都可用 → 9 项全在
-        assertEquals(9, list.size());
+        // 默认：分P/分段都可用 → 12 项全在（原 9 项 + 旋转/清晰度/弹幕开关 3 项）
+        assertEquals(12, list.size());
         // 即使绑定到随心按钮，更多里仍全部保留（不再去重）
         hud.setPlusActions(QookieHudView.ACT_INFO, QookieHudView.ACT_SPEED, QookieHudView.ACT_MORE);
-        assertEquals("绑定加号后更多项数量不应减少", 9, list.size());
+        assertEquals("绑定加号后更多项数量不应减少", 12, list.size());
         hud.setPlusActions(QookieHudView.ACT_INFO, QookieHudView.ACT_SUBTITLE, QookieHudView.ACT_LOOP);
-        assertEquals(9, list.size());
-        // 非分P视频：分P + 自动续播两项消失 → 7 项
+        assertEquals(12, list.size());
+        // 非分P视频：分P + 自动续播两项消失 → 10 项
         hud.setPageAvailable(false);
-        assertEquals("非分P应隐藏分P与自动续播", 7, list.size());
-        // 无分段：分段跳转也消失 → 6 项
+        assertEquals("非分P应隐藏分P与自动续播", 10, list.size());
+        // 无分段：分段跳转也消失 → 9 项
         hud.setViewpointAvailable(false);
-        assertEquals("无分段应隐藏分段跳转", 6, list.size());
-        // 直播态：三类特殊按钮都隐藏（分P/续播/分段已被上面隐藏，仅验证不报错且≤6）
+        assertEquals("无分段应隐藏分段跳转", 9, list.size());
+        // 直播态：三类特殊按钮都隐藏（分P/续播/分段已被上面隐藏）
         hud.setPageAvailable(true);
         hud.setViewpointAvailable(true);
         hud.setLiveMode(true);
-        assertEquals("直播态隐藏全部分P/续播/分段", 6, list.size());
+        assertEquals("直播态隐藏全部分P/续播/分段", 9, list.size());
     }
 
     @Test
@@ -515,11 +517,11 @@ public class QookieHudViewTest {
         f.setAccessible(true);
         @SuppressWarnings("unchecked")
         java.util.List<?> list = (java.util.List<?>) f.get(hud);
-        assertEquals(9, list.size());
-        // 绑到右下随心按钮后，更多里仍保留全部 9 项
+        assertEquals(12, list.size());
+        // 绑到右下随心按钮后，更多里仍保留全部 12 项
         hud.setPlusActions(QookieHudView.ACT_DANMAKU, QookieHudView.ACT_SPEED,
                 QookieHudView.ACT_AUTONEXT);
-        assertEquals("绑定加号不应从更多剔除", 9, list.size());
+        assertEquals("绑定加号不应从更多剔除", 12, list.size());
     }
 
     @Test
@@ -605,6 +607,46 @@ public class QookieHudViewTest {
         // 解锁后锁头恢复常规显示
         hud.setLocked(false);
         assertEquals("解锁后锁头应显示", android.view.View.VISIBLE, lock.getVisibility());
+    }
+
+    @Test
+    public void moreMenuHasRotateDanmakuQualityAndHonorsConfig() throws Exception {
+        // 测28：旋转/弹幕开关/清晰度三项已在「更多」里（默认全开），共 12 项
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Field f = QookieHudView.class.getDeclaredField("moreActions");
+        f.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.List<?> list = (java.util.List<?>) f.get(hud);
+        assertEquals(12, list.size());
+        // MORE_IDS/NAMES 映射自洽
+        assertEquals(QookieHudView.MORE_IDS.length, QookieHudView.MORE_NAMES.length);
+        assertEquals(12, QookieHudView.MORE_IDS.length);
+        // 隐藏配置：隐藏 rotate + quality 后应减 2 项
+        hud.setMoreConfig("", "rotate,quality");
+        assertEquals("隐藏两项后应剩 10 项", 10, list.size());
+        // 顺序配置：把 jump 提到最前，验证第一项确为 jump 对应的功能
+        hud.setMoreConfig("jump,info", "");
+        java.lang.Object first = list.get(0);
+        assertEquals("顺序串应把 jump 提到第一位", "JUMP", first.toString());
+        // 恢复默认
+        hud.setMoreConfig("", "");
+        assertEquals(12, list.size());
+    }
+
+    @Test
+    public void newMoreActionsUseExpectedIcons() throws Exception {
+        // 测28：旋转用 icon_rotate、清晰度用 icon_menu，弹幕开关用矢量 toggle
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        java.lang.reflect.Method iconOf = QookieHudView.class.getDeclaredMethod("moreActionIcon",
+                Class.forName("com.RobinNotBad.BiliClient.activity.player.QookieHudView$MoreAction"));
+        iconOf.setAccessible(true);
+        Class<?> ma = Class.forName("com.RobinNotBad.BiliClient.activity.player.QookieHudView$MoreAction");
+        Object rotate = ma.getField("ROTATE").get(null);
+        Object quality = ma.getField("QUALITY").get(null);
+        Object danmaku = ma.getField("DANMAKU").get(null);
+        assertEquals(R.drawable.icon_rotate, iconOf.invoke(hud, rotate));
+        assertEquals(R.drawable.icon_menu, iconOf.invoke(hud, quality));
+        assertEquals(R.drawable.icon_danmaku_toggle, iconOf.invoke(hud, danmaku));
     }
 
     private void assertNotNullRes(int resId) {

@@ -140,6 +140,11 @@ public class SettingMainActivity extends InstanceActivity {
             findViewById(R.id.privacySecuritySetting).setOnClickListener(view ->
                     startActivity(new Intent(this, PrivacySecuritySettingsActivity.class)));
 
+            //设置导入 / 导出（测28）
+            MaterialCardView backupSetting = findViewById(R.id.backupSetting);
+            if (backupSetting != null) backupSetting.setOnClickListener(view ->
+                    startActivity(new Intent(this, SettingBackupActivity.class)));
+
             //通知与后台
             findViewById(R.id.notificationBackgroundSetting).setOnClickListener(view ->
                     startActivity(new Intent(this, NotificationBackgroundSettingsActivity.class)));

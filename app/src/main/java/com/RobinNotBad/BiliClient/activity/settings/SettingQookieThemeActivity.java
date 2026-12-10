@@ -37,7 +37,7 @@ public class SettingQookieThemeActivity extends RefreshListActivity {
 
         list.add(new SettingSection("title", "随心按钮", "", "", ""));
         list.add(new SettingSection("divider",
-                "可绑定功能含「自动续播」「视频分段跳转」（旧版图标）；「更多」里显示全部功能，其中分P/自动续播仅在分P视频显示、分段跳转仅在有分段的视频显示。",
+                "可绑定功能含「自动续播」「视频分段跳转」（旧版图标）；「更多」菜单里显示哪些按钮及其顺序，请到下方「更多菜单设置」调整。",
                 "", "", ""));
         SettingSection top = new SettingSection("choose", "右上随心按钮功能", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP,
                 "右上角加号点击后执行的功能；默认弹幕开关",
@@ -64,11 +64,18 @@ public class SettingQookieThemeActivity extends RefreshListActivity {
                 "关闭后圆盘左侧锁头按钮不再显示", "true"));
 
         list.add(new SettingSection("title", "布局与外观", "", "", ""));
-        list.add(new SettingSection("input_string", "按钮显示顺序", SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER,
+        //测28：原「按钮显示顺序」改名，避免与「更多菜单设置」混淆（它控制的是圆周按钮）。
+        list.add(new SettingSection("input_string", "圆周按钮显示顺序", SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER,
                 "英文 id 逗号分隔，决定圆周按钮的显示与顺序；留空=全部按钮按默认顺序显示。点下方「按钮名称对照表」查看全部 id",
                 ""));
         list.add(new SettingSection("open", "按钮名称对照表", QookieButtonReferenceActivity.class.getName(),
                 "列出全部圆周按钮 id / 名称 / 默认功能，填顺序串前先看这里", ""));
+        //测28：新增「更多菜单设置」入口——开关显示哪些更多按钮 + 拖动调顺序（逻辑同「菜单设置」）
+        list.add(new SettingSection("open", "更多菜单设置", SettingQookieMoreActivity.class.getName(),
+                "控制展开「更多」时显示哪些按钮（旋转/弹幕/清晰度/分P 等）及其排列顺序", ""));
+        list.add(new SettingSection("divider",
+                "新增的「旋转屏幕」「弹幕开关」「清晰度」也已在「更多」里，默认全部开启，可在更多菜单设置中单独关闭。",
+                "", "", ""));
         list.add(new SettingSection("choose", "点击顶部胶囊操作", SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
                 "点击顶部时间/电量胶囊时执行：无动作 / 退出播放页 / 弹出视频详细信息",
                 String.valueOf(QookieHudView.CAP_NONE), new String[]{"无", "退出", "视频详细信息"}));

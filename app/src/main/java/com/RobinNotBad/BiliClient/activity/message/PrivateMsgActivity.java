@@ -250,17 +250,22 @@ public class PrivateMsgActivity extends BaseActivity {
                                     }
                                     break;
                                 case RecyclerView.SCROLL_STATE_IDLE:
-                                    if (!animVisible) {
-                                        if (animTimer != null) animTimer.cancel();
-                                        animTimer = new Timer();
-                                        animTimer.schedule(new TimerTask() {
-                                            @Override
-                                            public void run() {
-                                                runOnUiThread(() -> layout_input.startAnimation(getViewAnimation(layout_input, true, true)));
-                                                layout_input.postDelayed(() -> animVisible = true, 200);
-                                            }
-                                        }, 500);
-                                    }
+                                    //用户反馈"滑半天输入框也不弹"：原来只有 !animVisible 时才安排显示，
+                                    //且定时器可能被反复新建堆积。改为每次停滚都先取消旧定时器再重新安排，
+                                    //250ms 即弹出，保证只要停止滑动就一定能恢复输入框。
+                                    if (animTimer != null) { animTimer.cancel(); animTimer = null; }
+                                    animTimer = new Timer();
+                                    animTimer.schedule(new TimerTask() {
+                                        @Override
+                                        public void run() {
+                                            runOnUiThread(() -> {
+                                                if (!animVisible && layout_input != null) {
+                                                    layout_input.startAnimation(getViewAnimation(layout_input, true, true));
+                                                    animVisible = true;
+                                                }
+                                            });
+                                        }
+                                    }, 250);
                                     break;
                             }
                         }
@@ -268,9 +273,15 @@ public class PrivateMsgActivity extends BaseActivity {
                         @Override
                         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                             super.onScrolled(recyclerView, dx, dy);
-                            if (animVisible && recyclerView.canScrollVertically(0) && dy != 0) {
+                            //原来的 canScrollVertically(0) 只要下方还有消息就为真，导致轻微滑动也
+                            //隐藏输入框、且 IDLE 短暂即被下一次滚动打断——"滑半天不弹"的根因。
+                            //改为只有明显向上翻历史(dy>=6)才收起，看新消息/轻微移动时不收；
+                            //同时取消待显示定时器，避免刚收起又被上一次 IDLE 的定时器弹回。
+                            if (animVisible && dy >= 6) {
+                                if (animTimer != null) { animTimer.cancel(); animTimer = null; }
                                 animVisible = false;
-                                layout_input.startAnimation(getViewAnimation(layout_input, false, false));
+                                if (layout_input != null)
+                                    layout_input.startAnimation(getViewAnimation(layout_input, false, false));
                             }
                         }
                     });

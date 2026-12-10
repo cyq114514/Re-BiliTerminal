@@ -67,6 +67,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private TextView btnSleepTimer;
     /** 顶栏倍速按钮文字：点开显示当前倍速，圆屏菜单标签走 contentDescription */
     private TextView speedText;
+    /** 主页面倍速入口文字（与单曲循环并排），点击弹倍速选择 */
+    private TextView speedMainText;
     private ImageButton btnPlay;
     private AudioManager audioManager;
     /** 音量键：短按系统音量 ±1 档 + 提示，按住 600ms 弹无极调音（用户反馈 2026-11-07） */
@@ -231,9 +233,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         });
         //倍速：顶栏胶囊 + 圆屏「页面操作」入口共用同一点击，弹倍速选择；档位与视频播放器同源
         speedText = findViewById(R.id.speedText);
+        //测28：主页面也放入口（`btnSpeedMain`），与单曲循环等控制在一起；点击同样弹倍速选择。
+        speedMainText = findViewById(R.id.btnSpeedMain);
         updateSpeedText();
         View speedBtn = findViewById(R.id.speedBtn);
         if (speedBtn != null) speedBtn.setOnClickListener(v -> showSpeedDialog());
+        if (speedMainText != null) speedMainText.setOnClickListener(v -> showSpeedDialog());
         initLockScreen();
         findViewById(R.id.btnPrev).setOnClickListener(v -> AudioPlayerService.previous(this));
         findViewById(R.id.btnNext).setOnClickListener(v -> AudioPlayerService.next(this));
@@ -476,8 +481,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     }
 
     private void updateSpeedText() {
-        if (speedText == null) return;
-        speedText.setText(formatSpeed(AudioPlayerService.getSpeed()));
+        String s = formatSpeed(AudioPlayerService.getSpeed());
+        if (speedText != null) speedText.setText(s);
+        if (speedMainText != null) speedMainText.setText("倍速 " + s);
     }
 
     private static String formatSpeed(float speed) {

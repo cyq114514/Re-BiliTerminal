@@ -218,12 +218,19 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
         }
 
         public void setFollowed(boolean followed, boolean mutualFollow) {
-            msgBtn.setVisibility((followed ? View.VISIBLE : View.GONE));
-            //颜色走资源：关注=主题粉、已关注=卡片灰。原来是硬编码 ARGB，
-            //既对不上 @color/bili_pink，也和 ButtonStyle 的卡片语言不一致
+            //用户反馈（关注前两个按钮靠很近、没对齐，关注后才正常）：msgBtn 原来未关注时用
+            //GONE，而 favBtn 的约束是 Start_toEndOf(msgBtn)——GONE 的 view 在 ConstraintLayout
+            //里宽度塌成 0，favBtn 被拉到贴着 followBtn，看起来"靠很近又没对齐"。
+            //改用 INVISIBLE 保持占位，收藏夹始终稳定落在右半边，关注与否都不错位。
+            msgBtn.setVisibility((followed ? View.VISIBLE : View.INVISIBLE));
+            //颜色统一走主题强调色（用户反馈"都没有跟随主题色变色"）：关注未关注用主题色，
+            //已关注用卡片灰；私信/收藏夹固定主题色。原先后两个写死 @color/bili_pink 不跟随主题。
+            int primary = ThemeManager.getPrimary();
             followBtn.setBackgroundTintList(ColorStateList.valueOf(followed
                     ? ContextCompat.getColor(itemView.getContext(), R.color.btn_followed_bg)
-                    : ThemeManager.getPrimary()));
+                    : primary));
+            msgBtn.setBackgroundTintList(ColorStateList.valueOf(primary));
+            favBtn.setBackgroundTintList(ColorStateList.valueOf(primary));
             //三态文案：未关注「关注」/ 已关注「已关注」/ 互关「已互关」，与关注列表页口径一致
             if (followed && mutualFollow) followBtn.setText("已互关");
             else if (followed) followBtn.setText("已关注");
