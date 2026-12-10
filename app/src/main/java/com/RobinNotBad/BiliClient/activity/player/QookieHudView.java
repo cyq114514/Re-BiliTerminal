@@ -619,7 +619,6 @@ public class QookieHudView extends FrameLayout {
         }
         // 先把所有圆周按钮隐藏
         for (ImageButton b : orbitButtons) if (b != null) b.setVisibility(View.GONE);
-        //
         // 关键（本批）：槽位严格按「顺序串中的位置」分配，关闭的按钮仍占住自己的槽位，
         // 只是隐藏（visibility=GONE），不再让后续按钮前移补位——避免「关闭随心按钮后按钮篡位」。
         // 未列出的按钮保持默认角度且隐藏，同样不影响已列出按钮的角度。
