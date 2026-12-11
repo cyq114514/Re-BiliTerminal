@@ -13,10 +13,12 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.InflateException;
 import android.view.View;
+import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -36,6 +38,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.WebViewCookieSync;
 
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 
 /**
@@ -60,6 +63,8 @@ public class WebViewActivity extends BaseActivity {
             "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36";
 
     private WebView webView;
+    private boolean initialPageReady;
+    private boolean resumed;
     private ProgressBar progressBar;
     private TextView errorView;
     /** 调用方指定的标题；为空时用网页标题 */
@@ -139,6 +144,8 @@ public class WebViewActivity extends BaseActivity {
             return;
         }
 
+        long started = SystemClock.uptimeMillis();
+        Logu.d("webview", "开始加载系统 WebView");
         try {
             setContentView(R.layout.activity_webview);
         } catch (InflateException e) {
@@ -148,6 +155,7 @@ public class WebViewActivity extends BaseActivity {
             return;
         }
 
+        Logu.d("webview", "系统 WebView 加载耗时 " + (SystemClock.uptimeMillis() - started) + "ms");
         setPageName(fixedTitle != null && !fixedTitle.isEmpty() ? fixedTitle : "网页");
 
         View top = findViewById(R.id.top);
@@ -170,11 +178,11 @@ public class WebViewActivity extends BaseActivity {
             showUnavailable(null);
             return;
         }
-        initWebView(url);
+        initWebView();
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private void initWebView(String url) {
+    private void initWebView() {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -203,8 +211,6 @@ public class WebViewActivity extends BaseActivity {
         }
 
         webView.setBackgroundColor(Color.BLACK);
-        //登录态先于页面加载写入：Toy 首屏就会请求账号相关接口
-        WebViewCookieSync.sync(webView);
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -288,7 +294,31 @@ public class WebViewActivity extends BaseActivity {
             }
         });
 
-        webView.loadUrl(url);
+        // 登录态就绪后才发出首个网页请求。排队期间页面仍可返回。
+        WeakReference<WebViewActivity> owner = new WeakReference<>(this);
+        WebViewCookieSync.sync(manager -> {
+            WebViewActivity activity = owner.get();
+            if (activity != null) activity.onCookiesReady(manager);
+        });
+    }
+
+    private void onCookiesReady(@Nullable CookieManager manager) {
+        if (webView == null || isFinishing() || isDestroyed()) return;
+        if (manager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                manager.setAcceptThirdPartyCookies(webView, true);
+            } catch (RuntimeException | LinkageError e) {
+                Logu.e("webview", "设置网页 Cookie 策略失败：" + e.getClass().getSimpleName());
+            }
+        }
+        initialPageReady = true;
+        openInitialPageIfReady();
+    }
+
+    private void openInitialPageIfReady() {
+        if (!resumed || !initialPageReady || webView == null || isFinishing()) return;
+        initialPageReady = false;
+        webView.loadUrl(originalUrl);
     }
 
     private void loadFromPopup(WebView popup, String target) {
@@ -487,6 +517,7 @@ public class WebViewActivity extends BaseActivity {
 
     @Override
     protected void onPause() {
+        resumed = false;
         if (webView != null) webView.onPause();
         super.onPause();
     }
@@ -494,7 +525,9 @@ public class WebViewActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         if (webView != null) webView.onResume();
+        openInitialPageIfReady();
     }
 
     @Override
