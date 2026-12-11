@@ -110,7 +110,7 @@ static float cornerDepthForSize(float width, float height,
 |---|---|
 | `onCreate` | 用 `ScreenProfile.current(this)` 得到快照，存为 `screenProfile` 字段；一次算好内容内缩 |
 | `setContentView(*)`（三个重载） | `applyRoundContentPadding()`：有顶栏 → 顶边距 0；无顶栏 → 补顶边距 |
-| `onStart` → `setRound()` | 顶栏重排、动作收纳进「⋮」；全部读 `screenProfile`，不再二次读 SP |
+| `onStart` → `setRound()` | 顶栏重排（时钟/标题居中、隐藏小房子）；全部读 `screenProfile`，不再二次读 SP |
 | `roundContentInset()` | 页面级豁免口（播放器/短视频/看图/计算器），语义不变 |
 
 **禁止**：任何新页面再出现 `SharedPreferencesUtil.getBoolean("player_ui_round", ...)` 或 `getConfiguration().isScreenRound()` 的直接调用。
@@ -161,7 +161,7 @@ ThemeApplier.apply(View) / applySwitch(...)
 
 | # | 请求 | 用途 | 阻塞与否 |
 |---|---|---|---|
-| 1 | 若后续引入 `Surface` / `SurfaceVariant` / `OutlineVariant` 语义 Token，请提供 `static int` 形式的公开读取方法 | 圆屏「⋮」溢出按钮与圆屏专属卡片将来要跟随语义色，而不是继续用现有硬编码 `0x66000000` | 不阻塞，当前沿用既有实现 |
+| 1 | 若后续引入 `Surface` / `SurfaceVariant` / `OutlineVariant` 语义 Token，请提供 `static int` 形式的公开读取方法 | 圆屏专属卡片将来要跟随语义色，而不是继续用现有硬编码 `0x66000000` | 不阻塞，当前沿用既有实现 |
 | 2 | 若 `ThemeManager` 改为可变快照（非 `static final` 常量），请保留上述 §6 的方法签名 | 圆屏代码已固定调用这几个方法 | 不阻塞 |
 | 3 | 新增 Chip / SegmentedButton / BottomSheet 时，**不要**在组件内部加「圆屏专属宽度/圆角」分支 | 圆屏只通过 padding 与可用列宽适配；组件内部再写一套圆屏分支会与 `ScreenProfile` 口径打架 | 不阻塞，但会要求返工 |
 | 4 | 若你要改 `activity_setting_ui.xml` 的 `switch_round` / `switch_round_desc` 行，请先告知 | 这一行由 Agent A 接管（三态模式选择） | **阻塞项**：谁先改谁改，另一人不得覆盖 |
@@ -171,3 +171,4 @@ ThemeApplier.apply(View) / applySwitch(...)
 | 日期 | 变更 |
 |---|---|
 | 2026-11-27 | 建立 v1，冻结 `ScreenProfile` / `RoundGeometry` / `RoundRecyclerInset` 三个对外接口 |
+| 2026-12-12 | 移除底部「⋮」溢出按钮及顶栏动作收纳机制：圆屏顶栏动作留在原位，小房子仍隐藏；`round_overflow_hidden` id 一并删除 |

@@ -74,7 +74,7 @@ public class VideoInfoActivity extends BaseActivity {
         //顶栏放一个房子图标（默认 gone，此布局被多个页面共用），点击跳菜单页；
         //不清理返回栈，从菜单按返回还能回到这个详情页。
         //「长按标题栏呼出菜单」开关（非圆屏）：隐藏小房子，改为长按标题栏弹菜单。
-        //圆屏下小房子本就被收进底部「⋮」，不受此开关影响，保持圆屏口径不变。
+        //圆屏下小房子本就隐藏，不受此开关影响，保持圆屏口径不变。
         View homeBtn = findViewById(R.id.home_btn);
         boolean longPressMenu = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.HOME_LONG_PRESS_MENU, false)
                 && !ScreenProfile.isRoundLayoutEnabled(this);
