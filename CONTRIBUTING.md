@@ -37,7 +37,7 @@ git diff --check
 - 一个 PR 只做一件事；不夹带格式化、重命名、无关改动。
 - PR 使用仓库自带的 [PR 模板](.github/pull_request_template.md)，如实填写验证结果与未验证项。
 - 推送/开 PR 后**等待真实 CI 结果**再描述状态：哪些 job 通过、失败在哪一步以 Actions 页面为准；失败按 [`docs/development/ci.md`](docs/development/ci.md) 的分类定位并附日志；不要用 `continue-on-error`、删除/跳过测试让检查变绿。
-- 分支：`feature/*`、`fix/*`、`chore/*`；不要直接向 `main` 推送未经检查的改动。
+- 分支：`feature/*`、`fix/*`、`chore/*`。小型改动（简单 Bug、局部 UI、文档、低风险配置）可在验证通过后直接推 `main`；大型改动（新功能、核心重构、大范围 UI/交互、架构或依赖变更）先开分支再提 PR。判定标准见 [`AGENTS.md`](AGENTS.md) §8；拿不准时走 PR。
 
 ## 5. 红线（会被拒绝的改动）
 

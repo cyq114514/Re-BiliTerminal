@@ -263,6 +263,33 @@ ALIAS_PASSWORD=******
 > `./gradlew :app:assembleDebug -Pandroid.aapt2FromMavenOverride=/path/to/arm64/aapt2`；
 > 官方 x86_64 环境与 CI 不需要这个参数。
 
+## 项目结构
+
+```text
+app/                 主体：UI（activity/adapter）+ 网络（api）+ 播放与下载（service）+ 资源（res）
+  src/main/java/com/RobinNotBad/BiliClient/
+  src/main/res/      布局与资源（颜色/字号/圆角 token 见 DESIGN.md）
+  src/test/          JVM 单元测试（JUnit4 + Robolectric，无需设备）
+  src/androidTest/   云端多屏幕 UI 冒烟（圆屏/方屏手表、小屏/标准手机）
+  libs/              预编译 .so（不可重建，勿清理）
+ijkplayer-java/      播放器 Java 封装（第三方，原样保留）
+DanmakuFlameMaster/  弹幕引擎（第三方，已打少量本地补丁）
+brotlij/             Brotli JNI（第三方，原样保留）
+docs/                架构、模块、开发流程与历史记录（索引见 docs/README.md）
+scripts/             环境/仓库/文档/CI 只读自检脚本
+site/ netlify/ supabase/   官网静态页、Netlify Functions、控制台索引迁移
+```
+
+逐包职责与模块归属见 [`AGENTS.md`](AGENTS.md) 的「目录地图」与 [`docs/architecture/module-map.md`](docs/architecture/module-map.md)。
+
+## 开发与文档
+
+- 贡献流程、Issue/PR 与红线：[`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Agent/自动化协作规范（验证、提交、推送、汇报）：[`AGENTS.md`](AGENTS.md)
+- 文档总索引（按任务查，不必通读）：[`docs/README.md`](docs/README.md)
+- 界面规范（颜色/字号/圆角/间距/按钮）：[`DESIGN.md`](DESIGN.md)
+- 本机构建环境与命令：[`docs/development/environment.md`](docs/development/environment.md)、[`docs/development/commands.md`](docs/development/commands.md)
+
 ## 技术栈
 
 - **语言 / 界面**：Java + XML（`minSdk 19`，无 Kotlin、无 Compose）
