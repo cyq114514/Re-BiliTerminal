@@ -64,6 +64,24 @@
                 android:padding="8dp"
                 android:textSize="13sp" />
 
+            <!-- 换行按钮：在光标处插入换行符，供没有换行键的软键盘/手表输入使用 -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/newline"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginHorizontal="8dp"
+                    android:gravity="center_vertical"
+                    android:text="@string/btn_newline"
+                    android:textAlignment="textEnd"
+                    android:textSize="13sp"
+                    android:visibility="visible"
+                    tools:ignore="RtlCompat" />
+            </com.google.android.material.card.MaterialCardView>
+
             <HorizontalScrollView
                 android:id="@+id/picsPreview"
                 android:layout_width="match_parent"

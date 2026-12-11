@@ -190,7 +190,8 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/tags" />
 
-        <!-- 播放 / 静音播放（1.4.5）：正常播放占更大比例，静音只留次要按钮宽度 -->
+        <!-- 播放 / 静音播放：正常播放占更大比例，静音只留次要按钮宽度。
+             静音入口样式由「静音播放入口」设置切换：0=本行并排（默认）、1=下方单独一行、2=关闭。 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -216,6 +217,16 @@
                 android:maxLines="1"
                 android:text="静音播放" />
         </LinearLayout>
+
+        <!-- 自定义样式：静音播放入口移到播放按钮下方单独一行（默认隐藏，由设置切换） -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/mute_play_below"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:maxLines="1"
+            android:text="静音播放"
+            android:visibility="gone" />
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/like_coin_fav"

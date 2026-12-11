@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- qookie 播放键 glyph：沿用旧版 btn_player_play 的三角轮廓（去掉自带灰底圆，纯白色实心由 tint 着色） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@color/textwhite"
+        android:pathData="M8,5v14l11,-7z" />
+</vector>

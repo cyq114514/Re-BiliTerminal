@@ -5,6 +5,7 @@ import static com.RobinNotBad.BiliClient.util.NetWorkUtil.USER_AGENT_WEB;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -85,11 +86,13 @@ import com.RobinNotBad.BiliClient.model.SubtitleLink;
 import com.RobinNotBad.BiliClient.model.ViewPoint;
 import com.RobinNotBad.BiliClient.service.PlaybackService;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+import com.RobinNotBad.BiliClient.ui.theme.StateLayer;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CookieGenerator;
+import com.RobinNotBad.BiliClient.util.LoadStageTracker;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MediaVolumeRestorer;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -205,6 +208,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private SeekBar seekbar_speed, seekbar_volume;
     private TextView text_progress, text_online, text_volume, loading_text0, loading_text1, text_speed, text_newspeed,
             text_newvolume, button_seek_back, button_seek_forward;
+    /** 加载阶段可视化卡片（实验室开关，默认隐藏）：显示当前卡在哪个环节及各步耗时 */
+    private View loading_trace;
+    private TextView loading_trace_text;
     public TextView text_title, text_subtitle, text_audio_title, text_audio_subtitle;
 
     private Timer progressTimer, speedTimer, loadingTimer, onlineTimer, surfaceTimer;
@@ -555,6 +561,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private boolean screen_landscape, screen_round;
 
+    /** qookie 圆形表盘 HUD：仅 PLAYER_UI_STYLE==2 时创建并覆盖到控制层上 */
+    private boolean qookie_layout;
+    private QookieHudView qookieHud;
+    /** qookie 控制栏收起时贴屏幕下边缘的极细进度条（独立于 HUD 淡入淡出） */
+    private QookieEdgeBar qookieEdgeBar;
+    /** qookie 弹窗类动作（倍速/定时/跳转/详情）当前打开的面板或 Dialog，用于再次点击关闭 */
+    private View qookieOpenPanel;
+    private Dialog qookieOpenDialog;
+
     public String online_number = "0";
 
     private long aid, cid;
@@ -576,9 +591,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private long initialEdgeId = 0;
     private InteractionVideoData.InteractionQuestion currentQuestion = null;
     private boolean questionShown = false;
-    private LinearLayout interactionChoiceLayout;
-    //选项外层套的 ScrollView：选项一多就超出屏高，裸 LinearLayout 会把超出部分直接裁掉
+    //互动选项 2×2 网格（用户要求：限制在屏幕下半部分、两列排布）
+    private android.widget.GridLayout interactionChoiceLayout;
+    //选项外层套的 ScrollView：选项一多就在下半屏内滚动，不会顶出屏幕
     private ScrollView interactionChoiceScroll;
+    //底部「隐藏/显示选项」按钮：点一下收起/展开选项，避免遮挡视频
+    private TextView interactionToggleBtn;
+    private boolean interactionChoicesHiddenByUser = false;
     //「互动选项自动竖屏」是否正由本功能临时转着竖屏（选完整要还原回横屏）
     private boolean interactionPortraitTemp = false;
 
@@ -770,11 +789,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         }
 
-        //控制层布局二选一：默认 1.4 新版（悬浮底卡 + 圆形图标底），设置里可一键切回 1.3.9 的旧按钮。
-        //只换 XML 不复制逻辑：两套布局的 id 集合一致（旧版仅缺 bottom_text_bar，Java 侧已判空），
-        //findview()/initUI() 不需要任何分支。
-        legacy_control_layout = SharedPreferencesUtil.getBoolean(
-                SharedPreferencesUtil.PLAYER_UI_LEGACY_CONTROL, false);
+        //控制层布局三选一：0=新版悬浮底卡、1=旧版 1.3.9、2=qookie 圆形表盘 HUD。
+        //qookie 沿用新版 XML（id 集合最全），在其 control_layout 上覆盖一层自绘 HUD 并隐藏原矩形控件，
+        //因此 findview()/initUI() 完全不用改；旧样式迁移：仅当新键从未设置过时读旧 boolean。
+        int uiStyle = SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, -1);
+        if (uiStyle < 0) {
+            //新键未设置过：从旧开关迁移（开→旧版 1，关→新版 0），并落盘固定，避免以后反复迁移。
+            uiStyle = SharedPreferencesUtil.getBoolean(
+                    SharedPreferencesUtil.PLAYER_UI_LEGACY_CONTROL, false) ? 1 : 0;
+            SharedPreferencesUtil.putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, uiStyle);
+        }
+        if (uiStyle < 0 || uiStyle > 2) uiStyle = 0;
+        legacy_control_layout = (uiStyle == 1);
+        qookie_layout = (uiStyle == 2);
         setContentView(legacy_control_layout ? R.layout.activity_player_legacy : R.layout.activity_player);
         //哨兵打点收敛到「能区分崩溃阶段」的最小集合：每调用一次 stage 就是一次 commit（同步落盘），
         //原来 8 次打点在低端机上光 fsync 就要几十毫秒，这里把相邻的快速步骤合并
@@ -787,6 +814,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         initUI();
         PlayerSentinel.stage("UI初始化完成");
+
+        if (qookie_layout) initQookieHud();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_MEDIA_SESSION_ENABLE, false)) {
             initMediaSession();
@@ -814,6 +843,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //原先的 BatteryManager.getIntProperty 只有 API21+ 可用，minSdk19 设备会直接隐藏电量
 
         loop_enabled = SharedPreferencesUtil.getBoolean("player_loop", false);
+        //自动续播初始值从设置读取（qookie 更多/随心按钮里的开关也用这个值）
+        auto_next_enabled = SharedPreferencesUtil.getBoolean("player_auto_next_default", false);
         // 从设置读取听视频模式的默认值
         isAudioOnlyMode = SharedPreferencesUtil.getBoolean("player_audio_only", false);
         // 从Intent读取是否为仅音频模式（用于播放本地音频文件）
@@ -837,6 +868,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         requestAudioFocusForPlayback();
         registerNoisyReceiver();
         mainHandler = new Handler(Looper.getMainLooper());
+        startLoadTrace();
 
         setVideoGestures();
         autohideReset();
@@ -999,6 +1031,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         loading_text0 = findViewById(R.id.loading_text0);
         loading_text1 = findViewById(R.id.loading_text1);
+        loading_trace = findViewById(R.id.loading_trace);
+        loading_trace_text = findViewById(R.id.loading_trace_text);
         text_title = findViewById(R.id.text_title);
         text_volume = findViewById(R.id.showsound);
         layout_video = findViewById(R.id.videoArea);
@@ -1337,6 +1371,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         doubleTapPending = false;
         if (System.currentTimeMillis() - doubleTapPendingAt > 800L) return; // 按住太久，不算双击
         if (ijkPlayer == null || !isPrepared || isLiveMode) return;
+        if (qookieLocked) return; // qookie 锁定态：双击快进/暂停一律不生效，只响应点屏幕唤出锁头
         if (gesture_moved || gesture_scaled) return; // 拖过/缩过：这一划让位给快速缩放
 
         doubleTapSeekTimestamp = System.currentTimeMillis();
@@ -1389,6 +1424,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void clickUI() {
+        //qookie 锁定态：锁头 2 秒后自动隐藏，点画面临时唤出以解锁；
+        //此时不切换控制栏显隐、不触发双击快进/暂停。
+        if (qookieLocked && qookieHud != null) {
+            qookieHud.peekLockButton();
+            return;
+        }
         long now_timestamp = System.currentTimeMillis();
         if (now_timestamp - timestamp_click < 300) {
             boolean canReset = SharedPreferencesUtil.getBoolean("player_scale", true)
@@ -1585,7 +1626,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * <p>视频播放的所有权在本页（持有 ijkPlayer），页面销毁即停播，所以定时也挂本页
      * mainHandler；进程被回收时一并失效（未引入 AlarmManager/WorkManager）。
      */
-    private void showSleepTimerDialog() {
+    private Dialog showSleepTimerDialog() {
         final int[] minutes = {0, 15, 30, 45, 60, 90, 120};
         final String[] items = {"关闭定时", "15 分钟", "30 分钟", "45 分钟", "60 分钟", "90 分钟",
                 "120 分钟", "自定义…"};
@@ -1601,7 +1642,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
             }
         }
-        new AdaptiveDialog.Builder(this)
+        return new AdaptiveDialog.Builder(this)
                 .setTitle("定时关闭")
                 .setSingleChoiceItems(items, checked, (dialog, which) -> {
                     dialog.dismiss();
@@ -1655,15 +1696,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         MsgUtil.showMsg("已设置 " + minutes + " 分钟后退出播放");
     }
 
-    private void showJumpTimeDialog() {
+    private Dialog showJumpTimeDialog() {
         if (isLiveMode || !isPrepared || ijkPlayer == null) {
             MsgUtil.showMsg("当前视频不支持跳转到指定时间");
-            return;
+            return null;
         }
         long duration = currentDurationMs();
         if (duration <= 0) {
             MsgUtil.showMsg("还没获取到视频时长，稍后再试");
-            return;
+            return null;
         }
         EditText input = new EditText(this);
         input.setHint(PlayerSeekPolicies.jumpHint(duration));
@@ -1688,8 +1729,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     showCenterText("已跳转到 " + StringUtil.toTime((int) (targetMs / 1000)));
                 })
                 .setNegativeButton("取消", null);
-        builder.show();
+        Dialog d = builder.show();
         autohideReset();
+        return d;
     }
 
     private boolean isDoubleTapCenter(float x, float y) {
@@ -1703,6 +1745,303 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 && y >= centerTop && y <= centerTop + centerHeight;
     }
 
+    // ======================== qookie 圆形表盘 HUD ========================
+    /**
+     * 创建 qookie HUD 覆盖到 control_layout 上，并把原矩形控件隐藏。
+     * 只做一次，布局尺寸由 HUD 自己按短边计算。所有点击回调到本类复用既有方法。
+     */
+    private void initQookieHud() {
+        if (layout_control == null || qookieHud != null) return;
+        try {
+            qookieHud = new QookieHudView(this);
+            //control_layout 是 RelativeLayout，用 addView 直接铺满
+            RelativeLayout.LayoutParams rlp = new RelativeLayout.LayoutParams(
+                    RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT);
+            layout_control.addView(qookieHud, rlp);
+
+            //收起态沿圆屏下边缘的极细弧形进度条：铺满容器以便按圆屏几何画弧，
+            //独立于 HUD 淡入淡出，初始隐藏（控制栏默认展开）
+            qookieEdgeBar = new QookieEdgeBar(this);
+            RelativeLayout.LayoutParams ebp = new RelativeLayout.LayoutParams(
+                    RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT);
+            layout_control.addView(qookieEdgeBar, ebp);
+            qookieEdgeBar.setVisibility(View.GONE);
+
+            qookieHud.setActions(new QookieHudView.QookieActions() {
+                @Override public void qookiePlayPause() { controlVideo(); }
+                @Override public void qookieVolumeUp() { changeVolume(true); }
+                @Override public void qookieVolumeDown() { changeVolume(false); }
+                @Override public void qookieSeekForward() { seekBySeconds(1); }
+                @Override public void qookieSeekBack() { seekBySeconds(-1); }
+                @Override public void qookieToggleDanmaku() {
+                    if (btn_danmaku != null) btn_danmaku.performClick();
+                }
+                @Override public void qookieSendDanmaku() {
+                    if (btn_danmaku_send != null) btn_danmaku_send.performClick();
+                }
+                @Override public void qookieToggleSubtitle() {
+                    if (btn_subtitle != null) btn_subtitle.performClick();
+                }
+                @Override public void qookieToggleLoop() {
+                    if (btn_loop != null) btn_loop.performClick();
+                }
+                @Override public void qookieSleepTimer() { qookieTogglePopup(POPUP_SLEEP); }
+                @Override public void qookieJumpTime() { qookieTogglePopup(POPUP_JUMP); }
+                @Override public void qookieShowInfo() { qookieTogglePopup(POPUP_INFO); }
+                @Override public void qookieToggleLock() { toggleQookieLock(); }
+                @Override public void qookieBack() { onBackPressed(); }
+                @Override public void qookieToggleMore() { toggleQookieMore(); }
+                @Override public void qookieSpeed() { qookieTogglePopup(POPUP_SPEED); }
+                @Override public void qookiePageSelector() {
+                    if (btn_page_selector != null) btn_page_selector.performClick();
+                    else MsgUtil.showMsg("当前视频无分P");
+                }
+                @Override public void qookieAutoNext() { toggleAutoNext(); }
+                @Override public void qookieViewPoint() { showViewPointSelectorCard(); }
+                @Override public void qookieRotate() {
+                    if (btn_rotate != null) btn_rotate.performClick();
+                }
+                @Override public void qookieQuality() {
+                    if (btn_quality != null && btn_quality.getVisibility() == View.VISIBLE)
+                        btn_quality.performClick();
+                    else MsgUtil.showMsg("直播无清晰度选项");
+                }
+                @Override public void qookieCapAction() {
+                    int cap = SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
+                            QookieHudView.CAP_NONE);
+                    if (cap == QookieHudView.CAP_EXIT) onBackPressed();
+                    else if (cap == QookieHudView.CAP_INFO) qookieTogglePopup(POPUP_INFO);
+                }
+                @Override public void qookieScrollActive(boolean active) {
+                    //滚动展开区期间暂停控制栏自动隐藏，松手后恢复计时，避免「滚着滚着消失」
+                    if (layout_control == null) return;
+                    if (active) layout_control.removeCallbacks(hidecon);
+                    else autohideReset();
+                }
+                @Override public void qookieVolumeLongPress() {
+                    //长按音量键呼出无极调音（面板置顶在 showPlayerPanel 里统一处理）
+                    showVolumePanel();
+                }
+            });
+
+            //随心按钮（三个加号）功能绑定 + 直播态默认布局
+            qookieHud.setPlusActions(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP,
+                            QookieHudView.DEFAULT_PLUS_ACTION),
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM,
+                            QookieHudView.DEFAULT_PLUS_ACTION_BOTTOM),
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT,
+                            QookieHudView.DEFAULT_PLUS_ACTION_RIGHT));
+            //三个加号/锁头分别开关（默认全开）
+            qookieHud.setPlusEnable(
+                    SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP_ENABLE, true),
+                    SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM_ENABLE, true),
+                    SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT_ENABLE, true),
+                    SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_LOCK_ENABLE, true));
+            //按钮显示顺序串（空=全部默认）
+            qookieHud.setButtonOrder(SharedPreferencesUtil.getString(
+                    SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER, ""));
+            //「更多」菜单顺序与显隐（更多菜单设置页配置）：把各功能独立 show key 为 false 的
+            //组装成隐藏串传给 HUD（设置页与 HUD 解耦，默认值全开）。
+            StringBuilder moreHidden = new StringBuilder();
+            for (String id : com.RobinNotBad.BiliClient.activity.settings.SettingQookieMoreActivity.MORE_IDS_FOR_HOST) {
+                if (!SharedPreferencesUtil.getBoolean(
+                        com.RobinNotBad.BiliClient.activity.settings.SettingQookieMoreActivity.showKey(id), true)) {
+                    if (moreHidden.length() > 0) moreHidden.append(",");
+                    moreHidden.append(id);
+                }
+            }
+            qookieHud.setMoreConfig(
+                    SharedPreferencesUtil.getString(SharedPreferencesUtil.PLAYER_QOOKIE_MORE_ORDER, ""),
+                    moreHidden.toString());
+            //顶部胶囊操作 + 背景透明度
+            qookieHud.setCapAction(SharedPreferencesUtil.getInt(
+                    SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION, QookieHudView.CAP_NONE));
+            qookieHud.setBgAlpha(SharedPreferencesUtil.getInt(
+                    SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA, 100));
+            //直播态：右上详情/左下发弹幕/右下弹幕开关
+            qookieHud.setLiveMode(isLiveMode);
+            //分段跳转：分段数据异步加载，加载成功后由 loadViewPoints 置 true
+            qookieHud.setViewpointAvailable(false);
+
+            //进度拖动：进度条单位是 ms，直接用 seekToPosition
+            qookieHud.setSeekListener(progressMs -> {
+                seekToPosition(progressMs);
+                autohideReset();
+            });
+
+            //隐藏原矩形控件：顶栏/左列/右列/底栏/返回热区/进度文字条
+            int[] hideIds = {R.id.top, R.id.back_hot, R.id.left_control, R.id.right_control,
+                    R.id.bottom_control, R.id.bottom_text_bar};
+            for (int id : hideIds) {
+                View v = findViewById(id);
+                if (v != null) v.setVisibility(View.GONE);
+            }
+            //字幕在 XML 里锚在 bottom_text_bar 之上；qookie 把该锚点 GONE 后 layout_above
+            //失效，字幕会弹到屏幕顶部。改为贴底居中 + 留白，让字幕显示在圆盘下方区域。
+            if (text_subtitle != null && text_subtitle.getLayoutParams()
+                    instanceof android.widget.RelativeLayout.LayoutParams) {
+                android.widget.RelativeLayout.LayoutParams lp =
+                        (android.widget.RelativeLayout.LayoutParams) text_subtitle.getLayoutParams();
+                lp.removeRule(android.widget.RelativeLayout.ABOVE);
+                lp.addRule(android.widget.RelativeLayout.ALIGN_PARENT_BOTTOM);
+                lp.addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL);
+                lp.bottomMargin = ToolsUtil.dp2px(96f);
+                text_subtitle.setLayoutParams(lp);
+            }
+            //应用用户自定义字幕字号/竖直偏移（在基准 96dp 之上叠加）
+            applySubtitleStyle();
+            //初始播放状态和时钟显隐。
+            qookieHud.setPlaying(isPlaying);
+            qookieHud.setClockShown(SharedPreferencesUtil.getBoolean("player_show_clock", true));
+            qookieHud.setProgressText(progress_str != null ? progress_str : "");
+            qookieHud.setOnline(online_number != null ? online_number : "");
+            syncQookieToggleStates();
+        } catch (Throwable t) {
+            //HUD 初始化失败不能拖垮播放页：退化成新版控制栏并恢复被隐藏的控件
+            qookieHud = null;
+            qookie_layout = false;
+            for (int id : new int[]{R.id.top, R.id.left_control, R.id.right_control,
+                    R.id.bottom_control, R.id.bottom_text_bar}) {
+                View v = findViewById(id);
+                if (v != null) v.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    /** 把当前进度/时长/人数/播放态同步到 qookie HUD（在播放 tick 里调用）。 */
+    private void syncQookieProgress() {
+        if (qookieHud == null) return;
+        try {
+            qookieHud.setProgress(video_now, Math.max(video_all, 1));
+            qookieHud.setPlaying(isPlaying);
+            String total = progress_str != null ? progress_str : StringUtil.toTime(video_all / 1000);
+            qookieHud.setProgressText(StringUtil.toTime(video_now / 1000) + "/" + total);
+            qookieHud.setOnline(online_number != null ? online_number : "0");
+            syncQookieToggleStates();
+            if (qookieEdgeBar != null) qookieEdgeBar.setProgressValue(video_now, Math.max(video_all, 1));
+        } catch (Throwable ignored) { }
+    }
+
+    /** 把弹幕/字幕/循环的开关态同步到 qookie HUD：开=主题色，关=白色。 */
+    private void syncQookieToggleStates() {
+        if (qookieHud == null) return;
+        qookieHud.setToggleState(QookieHudView.ACT_DANMAKU, isDanmakuVisible);
+        qookieHud.setToggleState(QookieHudView.ACT_SUBTITLE, subtitles != null && subtitles.length > 0);
+        qookieHud.setToggleState(QookieHudView.ACT_LOOP, loop_enabled);
+        qookieHud.setToggleState(QookieHudView.ACT_AUTONEXT, auto_next_enabled);
+    }
+
+    //qookie 弹窗类动作类型：再次点击同一个即关闭（只打开不关闭会卡住控制盘）
+    private static final int POPUP_SPEED = 1, POPUP_SLEEP = 2, POPUP_JUMP = 3, POPUP_INFO = 4;
+
+    /**
+     * qookie 弹窗/面板统一 toggle：已打开同类则关闭，否则关掉旧弹窗再开新的。
+     * 倍速走 showPlayerPanel/hidePlayerPanel（View），定时/跳转/详情走 AdaptiveDialog（Dialog）。
+     */
+    private void qookieTogglePopup(int kind) {
+        //同类已开 → 关掉
+        if (kind == POPUP_SPEED) {
+            if (qookieOpenPanel != null && qookieOpenPanel.getVisibility() == View.VISIBLE) {
+                hidePlayerPanel(qookieOpenPanel);
+                qookieOpenPanel = null;
+                return;
+            }
+        } else {
+            if (qookieOpenDialog != null && qookieOpenDialog.isShowing()) {
+                qookieOpenDialog.dismiss();
+                qookieOpenDialog = null;
+                return;
+            }
+        }
+        //不同类已开 → 先关旧的
+        closeQookiePopup();
+
+        switch (kind) {
+            case POPUP_SPEED:
+                if (isLiveMode) { MsgUtil.showMsg("直播不支持倍速"); return; }
+                if (layout_speed != null) {
+                    qookieOpenPanel = layout_speed;
+                    showPlayerPanel(layout_speed);
+                }
+                break;
+            case POPUP_SLEEP:
+                qookieOpenDialog = showSleepTimerDialog();
+                break;
+            case POPUP_JUMP:
+                qookieOpenDialog = showJumpTimeDialog();
+                break;
+            case POPUP_INFO:
+                qookieOpenDialog = showQookieVideoInfo();
+                break;
+        }
+        autohideReset();
+    }
+
+    /** 关掉当前由 qookie 打开的任意弹窗（不区分类型）。 */
+    private void closeQookiePopup() {
+        if (qookieOpenPanel != null) {
+            if (qookieOpenPanel.getVisibility() == View.VISIBLE) hidePlayerPanel(qookieOpenPanel);
+            qookieOpenPanel = null;
+        }
+        if (qookieOpenDialog != null) {
+            if (qookieOpenDialog.isShowing()) qookieOpenDialog.dismiss();
+            qookieOpenDialog = null;
+        }
+    }
+
+    /** 弓形「更多」展开/收起（qookie 专用，与矩形菜单互不影响）。 */
+    private void toggleQookieMore() {
+        if (qookieHud == null) return;
+        qookieHud.setMoreOpened(!qookieHud.isMoreOpened());
+        autohideReset();
+    }
+
+    /** 锁定/解锁 qookie 控制层：锁定后只留锁头可点（点它解锁），其余隐藏防误触。 */
+    private boolean qookieLocked = false;
+    private void toggleQookieLock() {
+        qookieLocked = !qookieLocked;
+        if (qookieHud != null) {
+            qookieHud.setLocked(qookieLocked);
+            //锁定态锁头要一直可见，不能被自动隐藏；解锁后恢复常规自动隐藏节奏
+            qookieHud.animate().cancel();
+            qookieHud.setAlpha(1f);
+            qookieHud.setVisibility(View.VISIBLE);
+        }
+        if (qookieEdgeBar != null) qookieEdgeBar.setVisibility(qookieLocked ? View.VISIBLE : View.GONE);
+        MsgUtil.showMsg(qookieLocked ? "已锁定控制盘\n点屏幕唤出锁头解锁" : "已解除锁定");
+        if (!qookieLocked) autohideReset();
+    }
+
+    /** 视频详细信息弹窗（文本汇总）。 */
+    private Dialog showQookieVideoInfo() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("标题：").append(videoTitle != null ? videoTitle : "-").append("\n");
+        sb.append("UP主 MID：").append(mid).append("\n");
+        sb.append("BV号：").append(bvid != null && !bvid.isEmpty() ? bvid : "-").append("\n");
+        sb.append("AV号：").append(aid).append("\n");
+        sb.append("CID：").append(cid).append("\n");
+        if (epid != 0) sb.append("EP号：").append(epid).append("\n");
+        sb.append("时长：").append(progress_str != null ? progress_str : "-").append("\n");
+        //currentQuality 是 qn 值（如 64/32），不是数组下标——按 qnValueList 反查下标再取文案，
+        //直接 qnStrList[currentQuality] 会数组越界崩溃。
+        String qualityName = "-";
+        if (qnStrList != null && qnValueList != null && qnStrList.length == qnValueList.length) {
+            for (int i = 0; i < qnValueList.length; i++) {
+                if (qnValueList[i] == currentQuality) { qualityName = qnStrList[i]; break; }
+            }
+        }
+        sb.append("清晰度：").append(qualityName).append("\n");
+        sb.append("画质值(qn)：").append(currentQuality);
+        Dialog d = new AdaptiveDialog.Builder(this)
+                .setTitle("视频详细信息")
+                .setMessage(sb.toString())
+                .setPositiveButton("关闭", null)
+                .show();
+        autohideReset();
+        return d;
+    }
+
     //控制栏显隐统一走 150ms 透明度过渡（ViewPropertyAnimator 硬件合成）：
     //此前是硬切换 GONE/VISIBLE，观感生硬；取消挂起动画再切，快速连点不串
     private static final long CONTROL_FADE_MS = 150;
@@ -1714,6 +2053,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void fadeControls(boolean show) {
         controlsShown = show;
+        //qookie 圆盘：整层 HUD 跟随控制栏显隐（锁定态除外）；原矩形控件已在 initQookieHud 里隐藏
+        //收起时显示屏幕下边缘极细进度条（锁定态也显示），展开时隐藏
+        if (qookieEdgeBar != null)
+            qookieEdgeBar.setVisibility((!show || qookieLocked) ? View.VISIBLE : View.GONE);
+        if (qookieHud != null && !qookieLocked) {
+            qookieHud.animate().cancel();
+            if (show) {
+                if (qookieHud.getVisibility() != View.VISIBLE) {
+                    qookieHud.setAlpha(0f);
+                    qookieHud.setVisibility(View.VISIBLE);
+                }
+                qookieHud.animate().alpha(1f).setDuration(CONTROL_FADE_MS);
+            } else {
+                qookieHud.animate().alpha(0f).setDuration(CONTROL_FADE_MS)
+                        .withEndAction(() -> qookieHud.setVisibility(View.GONE));
+            }
+        }
         //左侧纵列（±N 秒 + 倍速）跟控制栏一起显隐：点一下画面出来、再点收回，
         //不再常驻挡在画面上（原来是独立于控制栏的常驻元素）。
         //顶/底改成悬浮卡片后，卡片底必须和内容一起淡出：直接淡 bottom_control，
@@ -1726,9 +2082,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //返回热区现在是 top 的兄弟，必须手动跟控制层一起显隐：
         //否则控制栏收起后，左上角还留着一块透明可点区域，点画面唤不出控制栏、反而直接退出。
         View backHot = findViewById(R.id.back_hot);
-        if (backHot != null)
+        if (backHot != null && !qookie_layout)
             backHot.setVisibility(show && !screen_round ? View.VISIBLE : View.GONE);
         for (View control : controls) {
+            //qookie 模式：原矩形控件必须始终保持隐藏，不能随 showcon 被重新点亮盖住 HUD
+            if (qookie_layout) continue;
             if (control == null) continue;
             control.animate().cancel();
             if (show) {
@@ -1769,7 +2127,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //新版：整条文字条容器一起走，进度/人数都装在它里面
             moveBottomText(bottom_text_bar, textDelta);
         }
-        moveBottomText(text_subtitle, textDelta);
+        //qookie 模式：字幕已改为独立贴底，锚点 bottom_text_bar 被 GONE，
+        //这里的 textDelta 基于失效锚点会算出错误大值，跳过平移以免字幕被推走。
+        if (!qookie_layout) moveBottomText(text_subtitle, textDelta);
+
+        //互动视频「显示/隐藏选项」开关：控制栏显示(showcon)与隐藏(hidecon)两条路径都经过
+        //fadeControls，只要有互动题就保持按钮可见。按钮加在 root_layout 而非 control_layout，
+        //本就不随淡出消失；这里只兜底可见性，不再 bringToFront——它已插在 layout_control 之前，
+        //图层低于 qookie 圆盘，强制置顶会盖住圆盘底部正中的播放键（用户反馈"挡住播放按钮"）。
+        if (questionShown && interactionToggleBtn != null) {
+            interactionToggleBtn.setVisibility(View.VISIBLE);
+        }
     }
 
     /** 底部文字条 / CC 字幕的贴底平移：0 = 回到控制栏上方，与卡片淡出同一时长 */
@@ -1801,9 +2169,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      *  电池图形已删（用户反馈 2026-11-07：时间/图形/数字叠在一起） */
     @SuppressLint("SetTextI18n")
     private void updateBatteryUi(int percent, boolean charging) {
+        String txt = percent + "%" + (charging ? "+" : "");
         if (batteryText != null) {
-            batteryText.setText(percent + "%" + (charging ? "+" : ""));
+            batteryText.setText(txt);
         }
+        if (qookieHud != null) qookieHud.setBattery(txt);
     }
 
     private final Runnable progressbarEnable = () -> seekbar_progress.setEnabled(true);
@@ -2347,17 +2717,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
                 }
                 isDanmakuVisible = !isDanmakuVisible;
-                setPlayerToggleIcon(btn_danmaku,
-                        R.drawable.icon_danmaku_toggle,
-                        isDanmakuVisible);
+                applyDanmakuButtonIcon();
                 SharedPreferencesUtil.putBoolean("pref_switch_danmaku", isDanmakuVisible);
             });
             btn_danmaku.performClick();
             //按钮图标与真实状态对齐：mDanmakuView 尚未就绪时上面的点击回调会在第一行提前 return，
             //图标会停在 XML 默认的"弹幕关"上，与实际是否显示弹幕不一致
-            setPlayerToggleIcon(btn_danmaku,
-                    R.drawable.icon_danmaku_toggle,
-                    isDanmakuVisible);
+            applyDanmakuButtonIcon();
 
             btn_danmaku.setVisibility(View.VISIBLE);
         } else {
@@ -2419,6 +2785,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             btn_auto_next.setVisibility(View.GONE);
             btn_quality.setVisibility(View.GONE);
         }
+
+        //qookie「更多」菜单里的分P项：非分P视频不显示（与底部选集按钮口径一致）
+        if (qookieHud != null) qookieHud.setPageAvailable(!isLiveMode && hasMultiplePages());
 
         //底排的「选P / 画质」显隐是在这里才定的，initUI 那次 fit 还看不到它们；
         //先按当前模式恢复基准尺寸再重算一次，避免实际只有 4 个键却按 5 个缩一圈
@@ -2492,6 +2861,63 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         btn_control.setOnClickListener(view -> controlVideo());
         btn_subtitle.setOnClickListener(view -> CenterThreadPool.run(() -> downSubtitle(true)));
     }
+
+    /**
+     * 加载阶段可视化（实验室开关 {@code player_load_trace}）：
+     * 用 mainHandler 循环刷新底部卡片，把 {@link LoadStageTracker} 的阶段轨迹 + 实时进度、
+     * 缓冲速度、播放器/弹幕状态画出来，直到视频真正开始播放且弹幕出现为止，全程可读进度。
+     * 主线程 Handler、无额外线程；页面销毁走 cancelAllTimers() 里的 removeCallbacksAndMessages 自动停。
+     */
+    private void startLoadTrace() {
+        if (loading_trace == null || loading_trace_text == null) return;
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_LOAD_TRACE, false)) return;
+        loading_trace.setVisibility(View.VISIBLE);
+        View hideBtn = findViewById(R.id.loading_trace_hide);
+        if (hideBtn != null) hideBtn.setOnClickListener(v -> {
+            loading_trace.setVisibility(View.GONE);
+            if (mainHandler != null) mainHandler.removeCallbacks(traceRefresh);
+        });
+        traceRefresh.run();
+    }
+
+    /** 加载可视化刷新任务：每 500ms 读一次进度，播放+弹幕都正常后打终态标记并停刷（保留卡片供查看）。 */
+    private final Runnable traceRefresh = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || loading_trace == null || loading_trace_text == null) return;
+            if (loading_trace.getVisibility() != View.VISIBLE) return; //用户点了隐藏
+            boolean done = false;
+            try {
+                StringBuilder sb = new StringBuilder(LoadStageTracker.get().format());
+                sb.append("\n———— 实时 ————");
+                sb.append("\n进度 ").append(StringUtil.toTime(video_now))
+                        .append(" / ").append(StringUtil.toTime(video_all));
+                if (isOnlineVideo && ijkPlayer != null) {
+                    sb.append("  网速 ").append(String.format(Locale.CHINA, "%.0f",
+                            ijkPlayer.getTcpSpeed() / 1024f)).append(" KB/s");
+                }
+                sb.append("\n播放器 ").append(playerError ? "出错" : (isPrepared ? "已就绪" : "准备中"))
+                        .append(" · 播放 ").append(isPlaying ? "中" : "未开始")
+                        .append("\n弹幕 ").append(!hasDanmaku ? "本视频无弹幕"
+                                : (mDanmakuView != null && mDanmakuView.isPrepared() && isDanmakuVisible
+                                    ? "已出现" : "加载中"));
+
+                //「视频正常播放 + 弹幕出现」判定：无弹幕视频把弹幕条件视为已满足。
+                boolean videoOK = isPrepared && isPlaying && video_now > 0;
+                boolean danmakuOK = !hasDanmaku
+                        || (mDanmakuView != null && mDanmakuView.isPrepared() && isDanmakuVisible);
+                if (videoOK && danmakuOK) {
+                    done = true;
+                    LoadStageTracker.get().stage("播放与弹幕正常");
+                    sb.append("\n✅ 起播完成");
+                }
+                loading_trace_text.setText(sb.toString());
+            } catch (Throwable t) {
+                Logu.e("加载可视化", t.toString());
+            }
+            if (!done && mainHandler != null) mainHandler.postDelayed(this, 500);
+        }
+    };
 
     private void showLoadingSpeed() {
         //缓冲可以反复开始，先取消上一个定时器，避免攒出一堆读播放器的任务
@@ -2621,6 +3047,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                                 seekbar_progress.setProgress(video_now);
                                 // progressBar上有一个onProgressChange的监听器，文字更改在那里
                             }
+                            syncQookieProgress();
                         });
                         if (subtitles != null)
                             showSubtitle(curr_sec + subtitle_delta);
@@ -2891,6 +3318,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                                 text_online.setText(online_number + "人在看");
                             else
                                 text_online.setText("");
+                            //qookie HUD 的人数文本独立维护，拉取后立即同步（不依赖播放 tick）
+                            if (qookieHud != null)
+                                qookieHud.setOnline(online_number != null && !online_number.isEmpty()
+                                        ? online_number : "0");
                         });
                     } catch (Exception e) {
                         //在看人数只是装饰信息，拉不到就隐藏，不弹「网络错误」（R4）
@@ -4397,6 +4828,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         if (btn_control != null)
             btn_control.setImageResource(playIconRes(false));
+        //qookie 播放键必须随播放态即时切换：此前只靠进度 tick 的 syncQookieProgress
+        //同步，而暂停后进度不再变化 → setPlaying(false) 永不触发 → 图标卡在旧状态。
+        //与旧版按钮同一入口同步，暂停时显示三角播放键。
+        if (qookieHud != null) qookieHud.setPlaying(false);
         if (hasMediaSession()) {
             updateMediaSessionPlaybackState();
         }
@@ -4425,6 +4860,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         if (btn_control != null)
             btn_control.setImageResource(playIconRes(true));
+        //qookie 播放键随播放态即时切换（与旧版按钮同入口）
+        if (qookieHud != null) qookieHud.setPlaying(true);
         if (hasMediaSession()) {
             updateMediaSessionPlaybackState();
         }
@@ -5102,6 +5539,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             text_subtitle.setMaxLines(Integer.MAX_VALUE);
             text_subtitle.setTextSize(11f);
         }
+        //字幕字号/竖直偏移由设置项驱动（在默认 size 之后覆盖）；非矮屏也要应用，故放在早退前。
+        applySubtitleStyle();
 
         //2) 只对横屏 + 短边不足 300dp 的矮屏压缩（横屏口径见 isCompactLandscapeScreen）
         if (!isCompactLandscapeScreen()) return;
@@ -5144,6 +5583,45 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             text_subtitle.setMaxLines(3);
             text_subtitle.setEllipsize(TextUtils.TruncateAt.END);
             text_subtitle.setTextSize(10f);
+        }
+        //矮屏压缩把 size 改成了 10f，用户自定义字号需再次覆盖
+        applySubtitleStyle();
+    }
+
+    /**
+     * 应用字幕字号与竖直偏移（设置项驱动）。
+     * - 字号：input_float「player_subtitle_text_size」，单位 sp，钳制在 6~40 防呆；
+     * - 竖直偏移：input_int「player_subtitle_offset_y」，单位 dp，正数上移、负数下移，
+     *   钳制在 -300~300 防呆。
+     *
+     * <p>竖直偏移一律用 {@code bottomMargin} 表达（不改锚点）——因为控制栏淡出会用
+     * {@code translationY} 平移字幕，两套位移必须走不同通道才不会互相覆盖：
+     * qookie 字幕贴底，基准 bottomMargin=96dp；新版/旧版字幕锚在 bottom_text_bar 之上，
+     * 基准 bottomMargin=2dp。bottomMargin 越大字幕越靠上，故「正数上移」= margin 增大，
+     * 即 {@code base + offsetPx}。
+     *
+     * <p>测26 修复：原实现写的是 {@code base - offsetPx}，导致正数反而下移、与设置项
+     * 文案「正数上移」相反（用户反馈「字幕竖直坐标反了」）。此处翻正为 +，真正上移。
+     */
+    private void applySubtitleStyle() {
+        if (text_subtitle == null) return;
+        float size = SharedPreferencesUtil.getFloat("player_subtitle_text_size", 11f);
+        if (size < 6f) size = 6f;
+        if (size > 40f) size = 40f;
+        text_subtitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, size);
+
+        int offsetDp = SharedPreferencesUtil.getInt("player_subtitle_offset_y", 0);
+        if (offsetDp < -300) offsetDp = -300;
+        if (offsetDp > 300) offsetDp = 300;
+        int offsetPx = ToolsUtil.dp2px(offsetDp);
+        if (text_subtitle.getLayoutParams() instanceof android.widget.RelativeLayout.LayoutParams) {
+            android.widget.RelativeLayout.LayoutParams lp =
+                    (android.widget.RelativeLayout.LayoutParams) text_subtitle.getLayoutParams();
+            int base = qookie_layout ? ToolsUtil.dp2px(96f) : ToolsUtil.dp2px(2f);
+            int margin = base + offsetPx;
+            if (margin < 0) margin = 0;
+            lp.bottomMargin = margin;
+            text_subtitle.setLayoutParams(lp);
         }
     }
 
@@ -5866,6 +6344,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      */
     private void showPlayerPanel(View root) {
         if (root == null) return;
+        //面板必须盖在 qookie HUD / 边缘进度条之上：这三个 View 都是运行时 addView 到
+        //control_layout 末尾的，Z 序高于 XML 里的倍速/音量面板，会导致「进度条图层跑到
+        //调节倍速窗口之上」。显示面板时置顶一次即可（hide 后下次再 show 仍会置顶）。
+        if (qookie_layout && root.getParent() instanceof ViewGroup)
+            ((ViewGroup) root.getParent()).bringChildToFront(root);
         View card = root instanceof ViewGroup && ((ViewGroup) root).getChildCount() > 0
                 ? ((ViewGroup) root).getChildAt(0) : root;
         root.animate().cancel();
@@ -5969,6 +6452,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         view.setAlpha(active ? 1f : 0.5f);
     }
 
+    /**
+     * 弹幕开关按钮图标（用户反馈 1.4.9 起旧播放器"点一下变成新UI按钮且不会变色"）。
+     *
+     * <p>根因：旧版控制层原本用 mipmap 的 danmakuoff/danmakuon 两张图区分开关，
+     * 后来统一走 {@link #setPlayerToggleIcon} 被换成了新版矢量 icon_danmaku_toggle，
+     * 而 legacy 分支又 clearColorFilter 不染色——新图标靠颜色区分开关，清色后完全看不出
+     * 开没开。修复：旧版用回旧版两张图（形状/笔画不同，一眼可辨），新版仍用矢量+主题色。
+     */
+    private void applyDanmakuButtonIcon() {
+        if (btn_danmaku == null) return;
+        if (legacy_control_layout) {
+            btn_danmaku.setImageResource(isDanmakuVisible
+                    ? R.mipmap.danmakuon : R.mipmap.danmakuoff);
+            btn_danmaku.clearColorFilter();
+            btn_danmaku.setAlpha(1f);
+        } else {
+            setPlayerToggleIcon(btn_danmaku, R.drawable.icon_danmaku_toggle, isDanmakuVisible);
+        }
+    }
+
     private void initSeekbars() {
         seekbar_progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @SuppressLint("SetTextI18n")
@@ -5977,6 +6480,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 runOnUiThread(() -> {
                     if (!isLiveMode)
                         text_progress.setText(StringUtil.toTime(position / 1000) + "/" + progress_str);
+                    if (qookieHud != null && fromUser) {
+                        qookieHud.setProgressText(StringUtil.toTime(position / 1000) + "/" + progress_str);
+                    }
                 });
             }
 
@@ -6141,6 +6647,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      */
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
+        if (event.getAction() == MotionEvent.ACTION_SCROLL
+                && event.getSource() == android.view.InputDevice.SOURCE_ROTARY_ENCODER) {
+            //qookie 更多菜单展开时：表冠优先滚动右侧更多列表，绝不缩放视频（用户要求）
+            if (qookie_layout && qookieHud != null && qookieHud.isMoreOpened()) {
+                float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
+                if (axis != 0f && qookieHud.onCrownScroll(axis)) return true;
+            }
+        }
         if (event.getAction() == MotionEvent.ACTION_SCROLL
                 && event.getSource() == android.view.InputDevice.SOURCE_ROTARY_ENCODER
                 && SharedPreferencesUtil.getBoolean("ui_rotatory_video_zoom", false)
@@ -6978,6 +7492,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //本方法在 DFM 线程上被调用，碰 View 必须回主线程
             runOnUiThread(() -> {
                 if (seekbar_progress != null) seekbar_progress.clearHighEnergyData();
+                if (qookieHud != null) qookieHud.clearHighEnergyData();
+                if (qookieEdgeBar != null) qookieEdgeBar.clearHighEnergyData();
             });
             Logu.d("高能进度条", "功能已禁用");
             return;
@@ -7029,6 +7545,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         runOnUiThread(() -> {
             if (destroyed || seekbar_progress == null) return;
             seekbar_progress.setHighEnergyData(result, stepSec);
+            if (qookieHud != null) qookieHud.setHighEnergyData(result, stepSec);
+            if (qookieEdgeBar != null) qookieEdgeBar.setHighEnergyData(result, stepSec);
         });
     }
 
@@ -7088,6 +7606,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         runOnUiThread(() -> {
             if (destroyed || seekbar_progress == null) return;
             seekbar_progress.setHighEnergyData(result, stepSec);
+            if (qookieHud != null) qookieHud.setHighEnergyData(result, stepSec);
+            if (qookieEdgeBar != null) qookieEdgeBar.setHighEnergyData(result, stepSec);
         });
     }
 
@@ -7095,6 +7615,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         Logu.d("高能进度条", reason);
         runOnUiThread(() -> {
             if (seekbar_progress != null) seekbar_progress.clearHighEnergyData();
+            if (qookieHud != null) qookieHud.clearHighEnergyData();
+            if (qookieEdgeBar != null) qookieEdgeBar.clearHighEnergyData();
         });
     }
 
@@ -7386,6 +7908,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                             btn_viewpoint.setOnClickListener(view -> showViewPointSelectorCard());
                             Logu.d("视频分段", "成功加载 " + viewPoints.size() + " 个分段");
                         }
+                        if (!destroyed && qookieHud != null) qookieHud.setViewpointAvailable(true);
                     });
                 } else {
                     Logu.d("视频分段", "未获取到分段数据");
@@ -7468,6 +7991,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     interactionData = null;
                     currentEdgeId = 0;
                     runOnUiThread(() -> {
+                        setInteractionChoicesVisible(false);
                         questionShown = false;
                         currentQuestion = null;
                         updateDebugButtonVisibility();
@@ -7479,6 +8003,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 interactionData = null;
                 currentEdgeId = 0;
                 runOnUiThread(() -> {
+                    setInteractionChoicesVisible(false);
                     questionShown = false;
                     currentQuestion = null;
                     updateDebugButtonVisibility();
@@ -7533,6 +8058,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         runOnUiThread(() -> {
             questionShown = true;
             currentQuestion = question;
+            //新题默认展开选项（不继承上一题的手动收起状态）
+            interactionChoicesHiddenByUser = false;
 
             if (question.pauseVideo == 1 && isPlaying) {
                 ijkPlayer.pause();
@@ -7559,6 +8086,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
 
                 TextView choiceView = createChoiceView(choice);
+                //2×2 网格：每项占一列、等宽；外边距收窄避免两列挤出屏幕
+                android.widget.GridLayout.LayoutParams gp = new android.widget.GridLayout.LayoutParams();
+                gp.width = 0;
+                gp.height = android.widget.GridLayout.LayoutParams.WRAP_CONTENT;
+                gp.columnSpec = android.widget.GridLayout.spec(
+                        android.widget.GridLayout.UNDEFINED, 1f); // 权重均分、每列等宽
+                gp.setMargins(ToolsUtil.dp2px(4f), ToolsUtil.dp2px(5f),
+                        ToolsUtil.dp2px(4f), ToolsUtil.dp2px(5f));
+                choiceView.setLayoutParams(gp);
                 interactionChoiceLayout.addView(choiceView);
             }
 
@@ -7570,9 +8106,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void setInteractionChoicesVisible(boolean visible) {
-        int visibility = visible ? View.VISIBLE : View.GONE;
-        if (interactionChoiceScroll != null) interactionChoiceScroll.setVisibility(visibility);
-        else if (interactionChoiceLayout != null) interactionChoiceLayout.setVisibility(visibility);
+        questionShown = visible;
+        if (!visible) interactionChoicesHiddenByUser = false;
+        applyInteractionChoicesVisibility();
     }
 
     /**
@@ -7586,10 +8122,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         View root = findViewById(R.id.root_layout);
         int width = root != null ? root.getWidth() : 0;
         if (width <= 0) width = getResources().getDisplayMetrics().widthPixels;
-        int maxHeight = Math.round(getResources().getDisplayMetrics().heightPixels * 0.55f);
+        //2×2 排布后选项更矮：容器上限压到半屏高，确保整块选项严格落在屏幕下半部分。
+        //底部还留 48dp 给显隐按钮，可用高度再扣掉这部分，保证不重叠、不出屏。
+        int bottomReserve = ToolsUtil.dp2px(56);
+        int maxHeight = Math.max(ToolsUtil.dp2px(120),
+                getResources().getDisplayMetrics().heightPixels / 2 - bottomReserve);
         try {
+            //GridLayout 需要确定的宽度才能把 2 列算准，这里给 EXACTLY 屏宽。
             interactionChoiceLayout.measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             int contentHeight = interactionChoiceLayout.getMeasuredHeight();
             ViewGroup.LayoutParams lp = interactionChoiceScroll.getLayoutParams();
@@ -7645,6 +8186,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         choiceView.setText(choice.option);
         float fontSize = SharedPreferencesUtil.getFloat("player_interaction_choice_size", 17.0f);
         choiceView.setTextSize(fontSize);
+        //2×2 两列排布：cell XML 的 28dp 横向 padding 在半屏列宽里过宽，收窄防文字被挤没。
+        choiceView.setPadding(ToolsUtil.dp2px(10f), ToolsUtil.dp2px(14f),
+                ToolsUtil.dp2px(10f), ToolsUtil.dp2px(14f));
+        choiceView.setMaxLines(3);
+        choiceView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         choiceView.setOnClickListener(v -> handleChoiceSelection(choice));
         return choiceView;
     }
@@ -7652,7 +8198,34 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void createInteractionChoiceLayout() {
         RelativeLayout rootLayout = findViewById(R.id.root_layout);
 
-        //外层 ScrollView：选项一多就往外滚，容器本身仍然贴着底部、按内容或 55% 屏高定高
+        //底部「隐藏/显示选项」开关：贴在屏幕最底部、独立于选项容器，收起选项后仍可见可点。
+        //放在 ScrollView 之下（后 addView 层级更高），bottomMargin=8dp 不贴屏幕物理边缘。
+        interactionToggleBtn = new TextView(this);
+        interactionToggleBtn.setId(View.generateViewId());
+        interactionToggleBtn.setText("隐藏选项");
+        interactionToggleBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        interactionToggleBtn.setTextColor(ThemeManager.getOnSurface());
+        interactionToggleBtn.setGravity(android.view.Gravity.CENTER);
+        int padH = ToolsUtil.dp2px(18f), padV = ToolsUtil.dp2px(8f);
+        interactionToggleBtn.setPadding(padH, padV, padH, padV);
+        interactionToggleBtn.setBackground(StateLayer.pill(
+                ContextCompat.getColor(this, R.color.player_chrome_bg), ThemeManager.getOutlineVariant(),
+                getResources().getDimensionPixelSize(R.dimen.card_stroke_new),
+                getResources().getDimension(R.dimen.card_round_new), ThemeManager.getOnSurface()));
+        RelativeLayout.LayoutParams btnParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT);
+        btnParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        btnParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        btnParams.setMargins(0, 0, 0, ToolsUtil.dp2px(8f));
+        interactionToggleBtn.setVisibility(View.GONE);
+        interactionToggleBtn.setOnClickListener(v -> {
+            interactionChoicesHiddenByUser = !interactionChoicesHiddenByUser;
+            applyInteractionChoicesVisibility();
+        });
+
+        //外层 ScrollView：选项 2×2 排布，超过下半屏容量时在容器内滚动，绝不顶出屏幕。
+        //贴底、bottomMargin 给底部开关按钮留位（48dp），高度由 clamp 限制为最多半个屏高。
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setFillViewport(false);
@@ -7661,19 +8234,46 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 RelativeLayout.LayoutParams.WRAP_CONTENT
         );
         params.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-        params.setMargins(0, 0, 0, 100);
+        params.setMargins(0, 0, 0, ToolsUtil.dp2px(48f)); // 48dp 让开底部显隐按钮
         scroll.setLayoutParams(params);
         scroll.setVisibility(View.GONE);
 
-        interactionChoiceLayout = new LinearLayout(this);
-        interactionChoiceLayout.setOrientation(LinearLayout.VERTICAL);
-        interactionChoiceLayout.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        scroll.addView(interactionChoiceLayout, new android.widget.FrameLayout.LayoutParams(
+        //2 列 GridLayout：每个选项等宽 (columnWeight=1)，整体水平居中。
+        android.widget.GridLayout grid = new android.widget.GridLayout(this);
+        grid.setColumnCount(2);
+        grid.setUseDefaultMargins(false);
+        scroll.addView(grid, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
 
+        interactionChoiceLayout = grid;
         interactionChoiceScroll = scroll;
+        //图层顺序（用户反馈"显示按钮挡住播放按钮"后的最终方案）：
+        //① toggle 按钮插到 layout_control 之前——图层低于 qookie 圆盘 HUD 与其它控制，
+        //   贴在底部正中也不会盖住圆盘 90° 槽位的播放键；点击时因为该区域圆盘无子 View，
+        //   事件仍穿透到按钮。② 选项容器 scroll 追加到末尾（最高层），选项本身可正常点。
+        if (qookie_layout) {
+            //qookie：插到 control_layout 之前（低图层），不挡圆盘底部正中播放键。
+            int ctrlIndex = rootLayout.indexOfChild(findViewById(R.id.control_layout));
+            if (ctrlIndex >= 0) rootLayout.addView(interactionToggleBtn, ctrlIndex);
+            else rootLayout.addView(interactionToggleBtn, 0);
+        } else {
+            //其它播放器样式：保持末尾（高位），避免被矩形控制栏盖住。
+            rootLayout.addView(interactionToggleBtn);
+        }
         rootLayout.addView(scroll);
+    }
+
+    /** 按「用户是否手动收起」决定选项容器与底部开关按钮的显示。 */
+    private void applyInteractionChoicesVisibility() {
+        if (interactionChoiceScroll != null) {
+            interactionChoiceScroll.setVisibility(
+                    questionShown && !interactionChoicesHiddenByUser ? View.VISIBLE : View.GONE);
+        }
+        if (interactionToggleBtn != null) {
+            interactionToggleBtn.setVisibility(questionShown ? View.VISIBLE : View.GONE);
+            interactionToggleBtn.setText(interactionChoicesHiddenByUser ? "显示选项" : "隐藏选项");
+        }
     }
 
     private boolean evaluateCondition(String condition) {

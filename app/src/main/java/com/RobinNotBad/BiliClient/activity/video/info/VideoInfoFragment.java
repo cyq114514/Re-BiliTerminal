@@ -431,12 +431,21 @@ public class VideoInfoFragment extends BaseFragment {
             return true;
         });
 
-        //静音播放（1.4.5）：这次起播把音量置 0，播放器里仍可随时拉回
-        MaterialButton mutePlay = rootview.findViewById(R.id.mute_play);
-        mutePlay.setOnClickListener(view1 -> {
+        //静音播放（1.4.5）：这次起播把音量置 0，播放器里仍可随时拉回。
+        //入口样式由「静音播放入口」设置切换：0=与播放并排（默认）、1=移到播放按钮下方、2=关闭入口。
+        //两个位置的按钮共用同一段点击逻辑，切换样式只改显隐，不复制行为。
+        View.OnClickListener mutePlayClick = view1 -> {
             muteNextPlay = true;
             playClick();
-        });
+        };
+        MaterialButton mutePlay = rootview.findViewById(R.id.mute_play);
+        MaterialButton mutePlayBelow = rootview.findViewById(R.id.mute_play_below);
+        mutePlay.setOnClickListener(mutePlayClick);
+        mutePlayBelow.setOnClickListener(mutePlayClick);
+        int muteEntryStyle = SharedPreferencesUtil.getInt(SharedPreferencesUtil.REFIX_MUTE_ENTRY_STYLE, 0);
+        //默认样式：并排按钮显示、下方按钮隐藏；自定义：反之；关闭：两者都隐藏
+        mutePlay.setVisibility(muteEntryStyle == 0 ? View.VISIBLE : View.GONE);
+        mutePlayBelow.setVisibility(muteEntryStyle == 1 ? View.VISIBLE : View.GONE);
 
         //点赞
         rootview.findViewById(R.id.layout_like).setOnClickListener(view1 -> CenterThreadPool.run(() -> {

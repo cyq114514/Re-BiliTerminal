@@ -17,6 +17,10 @@ public final class AppAuthStore {
     private AppAuthStore() {
     }
 
+    static boolean isAccountCredentialKey(String key) {
+        return key.startsWith(KEY_ACCESS) || key.startsWith(KEY_REFRESH);
+    }
+
     public static String getAccessKey(long mid) {
         if (mid <= 0) return "";
         return SharedPreferencesUtil.getString(KEY_ACCESS + mid, "");

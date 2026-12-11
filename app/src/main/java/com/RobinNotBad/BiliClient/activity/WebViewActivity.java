@@ -71,10 +71,25 @@ public class WebViewActivity extends BaseActivity {
         start(context, url, null);
     }
 
+    /**
+     * 系统 WebView 是否可用。仅做包级探测，真正的膨胀失败由 onCreate 的 showUnavailable 兜底；
+     * 这里拦截是为了避免"进入一个没有返回出口的页面"卡死用户。
+     */
+    private static boolean isWebViewUsable(Context context) {
+        return CaptchaWebViewActivity.isWebViewAvailable();
+    }
+
     public static void start(Context context, String url, @Nullable String title) {
         if (context == null || url == null) return;
         String target = normalize(url);
         if (target.isEmpty()) return;
+        //系统无 WebView 时不要进入本页：一旦进入，&lt;WebView&gt; 膨胀失败或空页面在
+        //「禁用返回键」开关下会卡死（用户反馈：进去了出不来，只能强制关软件）。
+        //在入口直接拦截并提示，页面都不会打开，自然不存在"出不来"。
+        if (!isWebViewUsable(context)) {
+            MsgUtil.showMsg("当前系统未安装 WebView 组件，无法打开网页\n请在系统设置中启用 Android System WebView");
+            return;
+        }
         Intent intent = new Intent(context, WebViewActivity.class);
         intent.putExtra(EXTRA_URL, target);
         if (title != null && !title.isEmpty()) intent.putExtra(EXTRA_TITLE, title);
@@ -457,8 +472,14 @@ public class WebViewActivity extends BaseActivity {
     @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
-            //先退网页历史，再退页面；BaseActivity 的「禁用返回键」开关仍作用于最后一级
+            //先退网页历史，再退页面
             webView.goBack();
+            return;
+        }
+        //无 WebView 的指引页（webView==null）：绕过全局「禁用返回键」开关直接退出，
+        //否则用户会被困在这个页面（用户反馈"进去了出不来"）。
+        if (webView == null) {
+            finish();
             return;
         }
         super.onBackPressed();
@@ -517,6 +538,16 @@ public class WebViewActivity extends BaseActivity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.topMargin = pad;
         root.addView(settings, params);
+
+        //返回出口：本页没有常规顶栏返回键，且全局「禁用返回键」开关会让系统返回失效，
+        //用户曾因此在无 WebView 的页面上卡死只能强关软件。这里显式 finish() 兜底。
+        Button back = new Button(this);
+        back.setText("返回");
+        back.setOnClickListener(v -> finish());
+        LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        backParams.topMargin = pad / 2;
+        root.addView(back, backParams);
 
         setContentView(root);
     }

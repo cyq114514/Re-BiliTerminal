@@ -310,6 +310,88 @@ public class AudioPlayerService extends Service {
         }
     }
 
+    /**
+     * 音乐倍速：把倍速写偏好并立刻套到当前播放实例（面板选择时调用）。
+     * 下一次 onPrepared 会按偏好重套，所以换歌不会丢。
+     *
+     * <p>范围夹在 0.25~3.0，与视频播放器 speed_values 口径一致；ijk 的 setSpeed 是
+     * 实例级属性，必须套到 currentPlayer 而非早已 release 的旧实例。
+     */
+    public static void setSpeed(Context context, float speed) {
+        float s = clampSpeed(speed);
+        SharedPreferencesUtil.putFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, s);
+        AudioPlayerService svc = sInstance;
+        if (svc == null) return;
+        applySpeedTo(svc.currentPlayer, s);
+    }
+
+    /**
+     * 读取当前倍速偏好（默认 1.0），供播放页展示与 onPrepared 套用。
+     *
+     * <p>历史越界值（外部注入/旧版本写入的 5.0 等）必须在这里就夹取：否则按钮显示 5.00x、
+     * 对话框高亮 3.0 档、实际播放 5.0，三处口径分裂。读到越界值时顺手回写夹取后的值，
+     * 一次性把脏数据纠正过来；正常值不写盘。
+     */
+    public static float getSpeed() {
+        float raw = SharedPreferencesUtil.getFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f);
+        float safe = clampSpeed(raw);
+        if (Float.compare(raw, safe) != 0) {
+            SharedPreferencesUtil.putFloat(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, safe);
+        }
+        return safe;
+    }
+
+    /** 倍速夹取到 0.25~3.0，越界值收敛到边界；NaN 按 1.0 处理 */
+    public static float clampSpeed(float speed) {
+        if (Float.isNaN(speed)) return 1.0f;
+        return Math.max(0.25f, Math.min(3.0f, speed));
+    }
+
+    /** 倍速面板常用档位（音频播放页口径），与视频播放器档位一致。 */
+    public static final float[] SPEED_PRESETS = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+
+    /**
+     * 构造倍速面板档位：历史偏好若落在常用档之外（如 0.5/2.5/3.0），把当前值作为一项
+     * 按升序插入，避免单选高亮落在别的档、而倍速按钮却显示当前值——两者对不上。
+     * 精确命中常用档时仍返回固定 5 档，正常操作路径不受影响。
+     */
+    public static float[] speedValuesWithCurrent(float cur) {
+        float safe = clampSpeed(cur);
+        for (float preset : SPEED_PRESETS) {
+            if (Math.abs(preset - safe) < 0.01f) return SPEED_PRESETS.clone();
+        }
+        float[] values = new float[SPEED_PRESETS.length + 1];
+        int at = 0;
+        boolean inserted = false;
+        for (float preset : SPEED_PRESETS) {
+            if (!inserted && safe < preset) {
+                values[at++] = safe;
+                inserted = true;
+            }
+            values[at++] = preset;
+        }
+        if (!inserted) values[at] = safe;
+        return values;
+    }
+
+    /** 当前倍速在给定档位数组中的下标（供单选高亮），找不到时回落到 0。 */
+    public static int speedCheckedIndex(float[] values, float cur) {
+        float safe = clampSpeed(cur); //与 speedValuesWithCurrent 同一口径，超界历史值也能命中插入档
+        for (int i = 0; i < values.length; i++) {
+            if (Math.abs(values[i] - safe) < 0.01f) return i;
+        }
+        return 0;
+    }
+
+    private static void applySpeedTo(IjkMediaPlayer player, float speed) {
+        if (player == null) return;
+        try {
+            player.setSpeed(speed);
+        } catch (Throwable t) {
+            Logu.e(TAG, "设置倍速失败: " + t);
+        }
+    }
+
     public static void seekTo(Context context, int positionMs) {
         Intent intent = new Intent(context, AudioPlayerService.class)
                 .setAction(ACTION_SEEK)
@@ -894,6 +976,14 @@ public class AudioPlayerService extends Service {
                     if (gain < 0.999f) mediaPlayer.setVolume(gain, gain);
                 } catch (Throwable t) {
                     Logu.e(TAG, "套用音量增益失败: " + t);
+                }
+                //倍速：ijk setSpeed 是实例级属性，换歌重建实例必须每次重套（与音量增益同一口径）。
+                //走 getSpeed() 而非直接读原始 SP，保证越界历史值先夹取，播放档位与按钮/对话框一致。
+                try {
+                    float speed = getSpeed();
+                    applySpeedTo(thisPlayer, speed);
+                } catch (Throwable t) {
+                    Logu.e(TAG, "套用倍速失败: " + t);
                 }
                 try {
                     mediaPlayer.start();

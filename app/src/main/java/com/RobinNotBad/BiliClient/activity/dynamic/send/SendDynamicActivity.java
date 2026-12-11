@@ -38,6 +38,7 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.bumptech.glide.Glide;
@@ -280,6 +281,10 @@ public class SendDynamicActivity extends BaseActivity {
 
             findViewById(R.id.emote).setOnClickListener(view ->
                     emoteLauncher.launch(new Intent(this, EmoteActivity.class).putExtra("from", EmoteApi.BUSINESS_DYNAMIC)));
+
+            //换行按钮：在光标处插入换行符，供没有换行键的软键盘/手表输入使用
+            findViewById(R.id.newline).setOnClickListener(view ->
+                    StringUtil.insertAtCursor(editText, "\n"));
         });
     }
 

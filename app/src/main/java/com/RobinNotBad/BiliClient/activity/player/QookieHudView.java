@@ -1,0 +1,1205 @@
+package com.RobinNotBad.BiliClient.activity.player;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.util.AttributeSet;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.TextView;
+
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
+
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
+import com.RobinNotBad.BiliClient.ui.widget.TextClock;
+import com.RobinNotBad.BiliClient.util.StringUtil;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * qookie 播放器样式 —— 圆形表盘 HUD（对应图纸 11-播放器 / 14-播放器）。
+ *
+ * <p>严格按图纸比例：圆心(220,220)、圆屏 R=175、按钮轨道 ORBIT=135、按钮半径 BTN_R=24。
+ * 圆屏外圆就是屏幕边界——缩放基准取圆屏直径 2R=350（不是 viewBox 440），本 View 不绘制外圆。
+ *
+ * <p>所有点击通过 {@link QookieActions} 回调给 {@link PlayerActivity} 复用既有播放逻辑，
+ * 本 View 只负责「画」与「布局」，不持有播放器状态。
+ *
+ * <p>本批新增：三个「随心按钮」（右上/左下/右下加号，右下默认=菜单）可分别开关与绑定功能；
+ * 圆周按钮顺序与显隐可由顺序串配置；「更多」菜单显示全部功能（不再因随心按钮已绑定而剔除），
+ * 其中分P/自动续播仅在分P视频显示、分段跳转仅在有分段的视频显示；
+ * 直播态默认布局（右上详情/左下发弹幕/右下弹幕开关）；顶部时间胶囊可点（无/退出/详情）；
+ * 按钮背景透明度可调（播放键免疫、始终不透明）；长按播放键呼出定时关闭；
+ * 锁定后锁头 2 秒自动隐藏，点画面可临时唤出解锁；展开区整片可丝滑滚动且滚动时暂停自动隐藏。
+ */
+public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeChangedListener {
+
+    // ---------- 图纸基准 ----------
+    private static final float DR = 175f;       // 圆屏半径 R（外圆即屏幕边界，不绘制）
+    private static final float DSIDE = 2 * DR;  // 缩放基准=圆屏直径 350
+    private static final float DORBIT = 135f;   // 按钮轨道 ORBIT = R-40
+    private static final float DBTN = 24f;      // 按钮半径 BTN_R
+    private static final float DCAP = 38f;      // 顶部时间胶囊厚度
+    private static final float DBAR = 78f;      // 进度条半宽
+
+    // ---------- 随心按钮/圆周按钮可绑定功能（下标即 SP 存储值） ----------
+    // 关键：0~16 为历史既有下标，绝不重排（老用户已存映射必须保持有效）。
+    // 本批新增「自动续播(17)」「视频分段跳转(18)」只追加在末尾。
+    public static final String[] PLUS_ACTIONS = {
+            "展开更多菜单", "播放/暂停", "音量+", "音量-", "快进10秒", "快退10秒",
+            "弹幕开关", "字幕", "循环", "定时关闭", "跳转时间", "视频详情", "锁定屏幕", "返回",
+            "倍速", "发弹幕", "分P/选集", "自动续播", "视频分段跳转"
+    };
+    public static final int ACT_MORE = 0, ACT_PLAY = 1, ACT_VOL_UP = 2, ACT_VOL_DOWN = 3,
+            ACT_SEEK_FWD = 4, ACT_SEEK_BACK = 5, ACT_DANMAKU = 6, ACT_SUBTITLE = 7,
+            ACT_LOOP = 8, ACT_SLEEP = 9, ACT_JUMP = 10, ACT_INFO = 11, ACT_LOCK = 12, ACT_BACK = 13,
+            ACT_SPEED = 14, ACT_SEND = 15, ACT_PAGE = 16, ACT_AUTONEXT = 17, ACT_VIEWPOINT = 18;
+
+    /**
+     * 「随心按钮」可选择绑定的功能值：从 {@link #PLUS_ACTIONS} 中剔除
+     * 播放/暂停(1)、音量+(2)、音量-(3)、快进10秒(4)、快退10秒(5)、锁定屏幕(12)、返回(13)。
+     * 注意：这里只过滤「可供用户选择」的项，绝不改动 PLUS_ACTIONS 的下标——
+     * 下标即 SP 存储值，老用户已保存的下标必须保持有效。
+     */
+    public static final int[] SELECTABLE_PLUS_VALUES = {
+            ACT_MORE, ACT_DANMAKU, ACT_SUBTITLE, ACT_LOOP, ACT_SLEEP, ACT_JUMP,
+            ACT_INFO, ACT_SPEED, ACT_SEND, ACT_PAGE, ACT_AUTONEXT, ACT_VIEWPOINT
+    };
+    public static String[] selectablePlusLabels() {
+        String[] out = new String[SELECTABLE_PLUS_VALUES.length];
+        for (int i = 0; i < SELECTABLE_PLUS_VALUES.length; i++)
+            out[i] = PLUS_ACTIONS[SELECTABLE_PLUS_VALUES[i]];
+        return out;
+    }
+
+    public static final int DEFAULT_PLUS_ACTION = ACT_DANMAKU;       // 右上默认弹幕开关
+    public static final int DEFAULT_PLUS_ACTION_BOTTOM = ACT_SPEED;   // 左下默认倍速
+    public static final int DEFAULT_PLUS_ACTION_RIGHT = ACT_MORE;     // 右下默认菜单
+
+    /** 圆周按钮 id（顺序串使用），与角度槽位一一对应。 */
+    public static final String[] BUTTON_IDS = {
+            "back", "plusTop", "menu", "volAdd", "play", "volCut", "plusBottom", "lock"
+    };
+    /** 每个按钮的中文名（对照表用）。 */
+    public static final String[] BUTTON_NAMES = {
+            "返回", "右上随心按钮", "右下随心按钮(菜单)", "音量+", "播放/暂停", "音量-", "左下随心按钮", "锁定"
+    };
+    /** 图纸角度槽位（顺序串第 i 个按钮落到第 i 个角度）。 */
+    private static final float[] BUTTON_SLOT_ANGLES = {-142f, -38f, 38f, 64f, 90f, 116f, 142f, 180f};
+    /** 默认顺序串（缺省时全部按钮按默认顺序显示）。 */
+    public static final String DEFAULT_BUTTON_ORDER = "back,plusTop,menu,volAdd,play,volCut,plusBottom,lock";
+
+    /** 直播态三个加号默认功能：右上详情、左下发弹幕、右下弹幕开关。 */
+    private static final int LIVE_TOP = ACT_INFO, LIVE_BOTTOM = ACT_SEND, LIVE_RIGHT = ACT_DANMAKU;
+
+    /** 顶部胶囊点击：0=无，1=退出，2=视频详情。 */
+    public static final int CAP_NONE = 0, CAP_EXIT = 1, CAP_INFO = 2;
+
+    /** 动作回调宿主（PlayerActivity 实现）。 */
+    public interface QookieActions {
+        void qookiePlayPause();
+        void qookieVolumeUp();
+        void qookieVolumeDown();
+        void qookieSeekForward();
+        void qookieSeekBack();
+        void qookieToggleDanmaku();
+        void qookieSendDanmaku();
+        void qookieToggleSubtitle();
+        void qookieToggleLoop();
+        void qookieSleepTimer();
+        void qookieJumpTime();
+        void qookieShowInfo();
+        void qookieToggleLock();
+        void qookieBack();
+        void qookieToggleMore();
+        void qookieSpeed();
+        void qookiePageSelector();
+        /** 自动续播开关（复用播放器既有 toggleAutoNext）。 */
+        void qookieAutoNext();
+        /** 视频分段跳转面板（复用播放器既有分段选择卡片）。 */
+        void qookieViewPoint();
+        /** 旋转屏幕（复用播放器旋转按钮）。 */
+        void qookieRotate();
+        /** 清晰度选择（复用播放器清晰度按钮）。 */
+        void qookieQuality();
+        /** 顶部胶囊点击操作（由配置决定具体动作）。 */
+        void qookieCapAction();
+        /** 展开区滚动开始/结束：用于暂停/恢复控制栏自动隐藏。 */
+        void qookieScrollActive(boolean active);
+        /** 长按音量键呼出无极调音面板（与旧版播放键一致）。 */
+        void qookieVolumeLongPress();
+    }
+
+    private QookieActions actions;
+    private boolean moreOpened = false;
+    private boolean isLocked = false;
+    private boolean liveMode = false;
+
+    // 绘图
+    private final Paint arcFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint arcStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int cx, cy, radius, orbitR, btnR;
+
+    // 圆周按钮
+    private ImageButton btnBack, btnPlusTop, btnVolCut, btnPlay, btnVolAdd, btnMenu,
+            btnPlusBottom, btnLock;
+    /** 全部圆周按钮按 id 索引，便于顺序串/显隐配置（与 BUTTON_IDS 对应）。 */
+    private final ImageButton[] orbitButtons = new ImageButton[BUTTON_IDS.length];
+
+    // 「更多」展开弧槽：5 槽（2 缓冲 + 3 可见），端点 -38°/46°，可见 -17°/4°/25°
+    private static final int[] MORE_SLOT_ANGLES = {-38, -17, 4, 25, 46};
+    private static final int MORE_VISIBLE = 3;
+    private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
+    private static final float SLOT_STEP_DEG = 21f;
+    private static final float SLOT_VISIBLE_EDGE = 30f;
+    private ImageButton[] moreSlots;
+    private final float[] slotAngles = new float[MORE_SLOT_COUNT];
+    /** 槽位当前绑定的功能缓存：滚动逐帧只在「功能真的变了」时才重设图标/背景，
+     * 避免每帧 setImageResource + setBackgroundResource 造成图标抖动、抽搐。 */
+    private final int[] slotBoundIdx = new int[MORE_SLOT_COUNT];
+    private final MoreAction[] slotBoundAction = new MoreAction[MORE_SLOT_COUNT];
+    /** 更多菜单当前实际功能项（显示全部功能，仅按分P/分段/直播态门控）。 */
+    private final List<MoreAction> moreActions = new ArrayList<>();
+    private static final int[] MORE_ICONS = {R.drawable.icon_info, R.drawable.send,
+            R.drawable.icon_subtitle, R.drawable.icon_loop, R.drawable.icon_time,
+            R.drawable.icon_jump_time, R.drawable.icon_folder,
+            R.drawable.icon_auto_next_off, R.drawable.icon_folder,
+            //测28新增：弹幕开关/旋转沿用旧矢量；测31清晰度改用专用 HD 图标
+            //（原来是 icon_menu 三横线，和右下角「更多」按钮图标完全撞车）
+            R.drawable.icon_danmaku_toggle, R.drawable.icon_rotate, R.drawable.icon_quality_hd};
+    private float moreScroll = 0f;
+    private float moreScrollMax() { return (float) Math.max(0, moreActions.size() - 1); }
+    private float scrollDownY = -1f;
+    private boolean scrollMoved = false;
+    /** 覆盖整个展开弧区的透明滚动层：空白处也能滚，不打断。 */
+    private View scrollOverlay;
+
+    private TextView textClock, textBattery;
+    private boolean clockShown = true;
+    private HighEnergyProgressBar seekBar;
+    private TextView textProgress, textOnline;
+    /** 覆盖整条顶部胶囊弧的透明点击层：让点胶囊空白处（不只是时间/电量文字）也算点击。 */
+    private View capHitArea;
+    /** 用户正在拖动进度条：此时下方文字显示手指落点，播放 tick 不覆盖文字与 thumb。 */
+    private boolean userSeeking = false;
+    /** 缓存总时长文本（从 setProgressText 的 "当前/总" 中提取），供拖动落点复用同一格式。 */
+    private String seekTotalText = "00:00";
+
+    private int plusTopAction = DEFAULT_PLUS_ACTION;
+    private int plusBottomAction = DEFAULT_PLUS_ACTION_BOTTOM;
+    private int plusRightAction = DEFAULT_PLUS_ACTION_RIGHT;
+    private boolean plusTopEnable = true, plusBottomEnable = true, plusRightEnable = true;
+    private boolean lockBtnEnable = true;
+    /** 当前视频是否有分P：非分P视频在「更多」里隐藏分P项。由宿主按选集按钮可见性传入。 */
+    private boolean pageAvailable = true;
+    /** 当前视频是否有分段：无分段视频隐藏分段跳转项。由宿主按分段数据是否加载成功传入。 */
+    private boolean viewpointAvailable = true;
+    private int capAction = CAP_NONE;
+    private int bgAlpha = 100; // 0~100
+    private String buttonOrder = ""; // 空=全部按钮默认顺序
+    /** 「更多」菜单顺序串（逗号分隔 id）与隐藏集合，来自设置页配置。 */
+    private String moreOrder = "";
+    private final Set<String> moreHidden = new HashSet<>();
+
+    private final boolean[] toggleStates = new boolean[PLUS_ACTIONS.length];
+    private boolean isToggleAction(int action) {
+        //自动续播是真正的开关（需同步开/关态）；分段跳转是一次性动作（弹出面板），非开关。
+        return action == ACT_DANMAKU || action == ACT_SUBTITLE || action == ACT_LOOP
+                || action == ACT_AUTONEXT;
+    }
+    private int moreActionToPlus(MoreAction ma) {
+        switch (ma) {
+            case SUBTITLE: return ACT_SUBTITLE;
+            case LOOP: return ACT_LOOP;
+            case INFO: return ACT_INFO;
+            case SEND: return ACT_SEND;
+            case SLEEP: return ACT_SLEEP;
+            case JUMP: return ACT_JUMP;
+            case PAGE: return ACT_PAGE;
+            case AUTONEXT: return ACT_AUTONEXT;
+            case VIEWPOINT: return ACT_VIEWPOINT;
+            case DANMAKU: return ACT_DANMAKU;
+            default: return -1;
+        }
+    }
+
+    public QookieHudView(Context context) { super(context); init(); }
+    public QookieHudView(Context context, AttributeSet attrs) { super(context, attrs); init(); }
+    public QookieHudView(Context context, AttributeSet attrs, int defStyleAttr) {
+        super(context, attrs, defStyleAttr); init();
+    }
+
+    private void init() {
+        setClipChildren(false);
+        setWillNotDraw(false);
+
+        arcFillPaint.setStyle(Paint.Style.FILL);
+        arcStrokePaint.setStyle(Paint.Style.STROKE);
+        arcStrokePaint.setStrokeWidth(DesignTokens.STROKE_HAIRLINE_DP * getResources().getDisplayMetrics().density);
+        arcStrokePaint.setStrokeJoin(Paint.Join.ROUND);
+
+        btnBack = makeButton(R.drawable.arrow_back);
+        btnPlusTop = makeButton(R.drawable.icon_plus_qookie);
+        btnVolCut = makeButton(R.drawable.icon_sound_cut);
+        //播放键沿用新版播放器的圆形实底和播放/暂停图标。
+        btnPlay = makeButton(R.drawable.player_icon_pause);
+        btnVolAdd = makeButton(R.drawable.icon_sound_add);
+        btnMenu = makeButton(R.drawable.icon_menu); // 右下按钮（默认菜单）：三横线图标
+        btnPlusBottom = makeButton(R.drawable.icon_plus_qookie);
+
+        btnBack.setOnClickListener(v -> call(QookieActions::qookieBack));
+        //长按音量键呼出无极调音（与旧版播放键长按定时一致），返回 true 消费，避免松手再触发音量±
+        btnVolCut.setOnLongClickListener(v -> { call(QookieActions::qookieVolumeLongPress); return true; });
+        btnVolAdd.setOnLongClickListener(v -> { call(QookieActions::qookieVolumeLongPress); return true; });
+        btnVolCut.setOnClickListener(v -> call(QookieActions::qookieVolumeDown));
+        btnPlay.setOnClickListener(v -> {
+            if (suppressPlayClick) { suppressPlayClick = false; return; }
+            call(QookieActions::qookiePlayPause);
+        });
+        // 长按播放键 → 定时关闭（返回 true 消费，避免松手再次触发单击）
+        btnPlay.setOnLongClickListener(v -> {
+            suppressPlayClick = true;
+            call(QookieActions::qookieSleepTimer);
+            return true;
+        });
+        btnVolAdd.setOnClickListener(v -> call(QookieActions::qookieVolumeUp));
+        //随心按钮点击必须走「当前生效功能」：直播态用 LIVE_* 覆盖，普通态用用户配置。
+        //此前 onClick 固定用 plusXxxAction，导致直播态图标变了、点击仍是普通视频功能。
+        btnMenu.setOnClickListener(v -> performPlus(effectiveRightAction()));
+        btnPlusTop.setOnClickListener(v -> performPlus(effectiveTopAction()));
+        btnPlusBottom.setOnClickListener(v -> performPlus(effectiveBottomAction()));
+
+        btnLock = new ImageButton(getContext());
+        //锁定按钮：纯锁头图标，无圆形按钮背景（用户要求：就是一个锁头图标）
+        //注意：不要用 setBackgroundResource(circle)+mutate(alpha=0) 再配合 SRC_IN 滤镜——
+        //ImageButton 的 colorFilter 会连背景一起染色，且 alpha=0 的背景参与 SRC_IN 计算会
+        //把图标几乎吃光，只剩一个小点。这里背景用纯透明色，图标用 tint 单独着色。
+        btnLock.setBackgroundColor(Color.TRANSPARENT);
+        btnLock.setImageResource(R.drawable.icon_lock);
+        btnLock.setScaleType(ImageButton.ScaleType.FIT_CENTER);
+        btnLock.setPadding(dp(5), dp(5), dp(5), dp(5)); //留白，锁头图标居中不贴边
+        btnLock.setOnClickListener(v -> call(QookieActions::qookieToggleLock));
+
+        orbitButtons[0] = btnBack; orbitButtons[1] = btnPlusTop; orbitButtons[2] = btnMenu;
+        orbitButtons[3] = btnVolAdd; orbitButtons[4] = btnPlay; orbitButtons[5] = btnVolCut;
+        orbitButtons[6] = btnPlusBottom; orbitButtons[7] = btnLock;
+
+        // 「更多」弧槽：轻点执行功能；滚动交给覆盖整区的 scrollOverlay
+        moreSlots = new ImageButton[MORE_SLOT_COUNT];
+        for (int i = 0; i < MORE_SLOT_COUNT; i++) {
+            ImageButton b = makeButton(MORE_ICONS[0]);
+            b.setVisibility(View.GONE);
+            b.setTag(i);
+            attachScrollGesture(b); // 弧槽按钮本身也能滚动（覆盖 makeButton 的按压监听，内部已含缩放反馈）
+            b.setOnClickListener(v -> {
+                int idx = (int) v.getTag();
+                if (idx >= 0 && idx < moreActions.size()) triggerMore(moreActions.get(idx));
+            });
+            moreSlots[i] = b;
+        }
+
+        // 覆盖整个展开弧区的透明滚动层：手势挂这里，空白处也能滚
+        scrollOverlay = new View(getContext());
+        scrollOverlay.setBackgroundColor(Color.TRANSPARENT);
+        scrollOverlay.setClickable(true); // 关键：可点击才会成为 touch target，手指划出区域仍能收到 MOVE/UP
+        attachScrollGesture(scrollOverlay);
+        scrollOverlay.setVisibility(View.GONE);
+
+        textClock = new TextClock(getContext());
+        styleText(textClock, 16, true);
+        textBattery = makeText(16, true); // 时间/电量字号统一
+        textProgress = makeText(12, true);
+        textOnline = makeText(13, true);
+        //观看人数：强制完整显示并居中，不单行截断
+        textOnline.setSingleLine(false);
+        textOnline.setMaxLines(2);
+        textOnline.setEllipsize(null);
+        Drawable eye = ContextCompat.getDrawable(getContext(), R.drawable.icon_eye_qookie);
+        if (eye != null) {
+            int es = dp(13f);
+            eye.setBounds(0, 0, es, es);
+            textOnline.setCompoundDrawables(eye, null, null, null);
+            textOnline.setCompoundDrawablePadding(dp(4f));
+        }
+        // 顶部整条时间胶囊可点：文字本身 + 覆盖整条弧的透明层，
+        // 这样点胶囊空白（不只是时间/电量文字）也算点击。
+        View.OnClickListener capClick = v -> call(QookieActions::qookieCapAction);
+        textClock.setOnClickListener(capClick);
+        textBattery.setOnClickListener(capClick);
+        capHitArea = new View(getContext());
+        capHitArea.setBackgroundColor(Color.TRANSPARENT);
+        capHitArea.setOnClickListener(capClick);
+
+        seekBar = new HighEnergyProgressBar(getContext());
+        seekBar.setMax(100000);
+        seekBar.setPadding(dp(6f), dp(2f), dp(6f), dp(4f));
+        seekBar.setThumb(ContextCompat.getDrawable(getContext(), R.drawable.player_progress_thumb));
+        seekBar.setThumbOffset(dp(7));
+        if (Build.VERSION.SDK_INT >= 21) {
+            seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(
+                    ContextCompat.getColor(getContext(), R.color.text_transparent)));
+            seekBar.setSecondaryProgressTintList(ColorStateList.valueOf(
+                    ContextCompat.getColor(getContext(), R.color.text_hint)));
+        }
+        seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) {
+                //仅在用户拖动时刷新：下方文字实时显示手指落点（"落点时间/总时长"），
+                //不再等松手才跳。播放 tick 触发的 fromUser=false 不处理，避免抖动。
+                if (fromUser) {
+                    textProgress.setText(StringUtil.toTime(p / 1000) + "/" + seekTotalText);
+                    requestLayout();
+                }
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar s) {
+                userSeeking = true;
+            }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar s) {
+                userSeeking = false;
+                if (seekListener != null) seekListener.onSeek(s.getProgress());
+            }
+        });
+
+        // 层级：滚动层与展开槽底层，圆周按钮上层，文本/进度最上层
+        addView(scrollOverlay);
+        for (ImageButton b : moreSlots) addView(b);
+        addView(btnBack); addView(btnPlusTop); addView(btnVolCut); addView(btnPlay);
+        addView(btnVolAdd); addView(btnMenu); addView(btnPlusBottom); addView(btnLock);
+        addView(textClock); addView(textBattery); addView(textProgress); addView(textOnline);
+        addView(seekBar);
+        addView(capHitArea); // 透明层最上层，覆盖胶囊弧整块区域接收点击
+
+        rebuildMoreActions();
+        applyButtonOrder();
+        onThemeChanged();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ThemeManager.addListener(this);
+        onThemeChanged();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        ThemeManager.removeListener(this);
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void onThemeChanged() {
+        arcFillPaint.setColor(ContextCompat.getColor(getContext(), R.color.player_chrome_bg));
+        arcStrokePaint.setColor(ThemeManager.getOutlineVariant());
+        if (Build.VERSION.SDK_INT >= 21) {
+            seekBar.setProgressTintList(ColorStateList.valueOf(ThemeManager.getPrimary()));
+        }
+        refreshAllButtonVisuals();
+        invalidate();
+    }
+
+    /** 按当前绑定/开关态刷新全部圆周按钮视觉。 */
+    private void refreshAllButtonVisuals() {
+        for (int i = 0; i < orbitButtons.length; i++) {
+            ImageButton b = orbitButtons[i];
+            if (b == null) continue;
+            applyButtonVisual(b, actionOfOrbitIndex(i));
+        }
+        Arrays.fill(slotBoundIdx, Integer.MIN_VALUE);
+        refreshMoreSlots();
+    }
+
+    private enum MoreAction { INFO, SEND, SUBTITLE, LOOP, SLEEP, JUMP, PAGE, AUTONEXT, VIEWPOINT,
+        DANMAKU, ROTATE, QUALITY }
+
+    /** 「更多」菜单功能：id（顺序串/隐藏串用）、中文名、默认是否启用。顺序即默认显示顺序。 */
+    public static final String[] MORE_IDS = {"info", "send", "danmaku", "subtitle", "loop",
+            "sleep", "jump", "rotate", "quality", "page", "autonext", "viewpoint"};
+    public static final String[] MORE_NAMES = {"视频详情", "发弹幕", "弹幕开关", "字幕", "循环播放",
+            "定时关闭", "跳转时间", "旋转屏幕", "清晰度", "分P/选集", "自动续播", "分段时间跳转"};
+    /** 每个功能是"开关态"还是"一次性动作"（设置页分组展示用）。 */
+    public static final boolean[] MORE_IS_TOGGLE = {false, false, true, true, true,
+            false, false, false, false, false, true, false};
+
+    /** MoreAction → 配置 id 下标。 */
+    private static int moreIdIndex(MoreAction ma) {
+        switch (ma) {
+            case INFO: return 0;
+            case SEND: return 1;
+            case DANMAKU: return 2;
+            case SUBTITLE: return 3;
+            case LOOP: return 4;
+            case SLEEP: return 5;
+            case JUMP: return 6;
+            case ROTATE: return 7;
+            case QUALITY: return 8;
+            case PAGE: return 9;
+            case AUTONEXT: return 10;
+            case VIEWPOINT: return 11;
+            default: return -1;
+        }
+    }
+    private static MoreAction moreActionById(String id) {
+        for (int i = 0; i < MORE_IDS.length; i++) if (MORE_IDS[i].equals(id)) {
+            return moreActionByIndex(i);
+        }
+        return null;
+    }
+    private static MoreAction moreActionByIndex(int i) {
+        switch (i) {
+            case 0: return MoreAction.INFO;
+            case 1: return MoreAction.SEND;
+            case 2: return MoreAction.DANMAKU;
+            case 3: return MoreAction.SUBTITLE;
+            case 4: return MoreAction.LOOP;
+            case 5: return MoreAction.SLEEP;
+            case 6: return MoreAction.JUMP;
+            case 7: return MoreAction.ROTATE;
+            case 8: return MoreAction.QUALITY;
+            case 9: return MoreAction.PAGE;
+            case 10: return MoreAction.AUTONEXT;
+            case 11: return MoreAction.VIEWPOINT;
+            default: return null;
+        }
+    }
+    private interface ActionRef { void run(QookieActions a); }
+    private void call(ActionRef ref) { if (actions != null) ref.run(actions); }
+    private boolean suppressPlayClick = false;
+
+    private ImageButton makeButton(int iconRes) {
+        ImageButton b = new ImageButton(getContext());
+        b.setBackgroundResource(R.drawable.player_circle_bg);
+        b.setImageResource(iconRes);
+        b.setScaleType(ImageButton.ScaleType.FIT_CENTER);
+        b.setPadding(dp(6), dp(6), dp(6), dp(6));
+        attachPressFeedback(b);
+        return b;
+    }
+
+    /** 按压反馈：只做缩放动画，绝不动 setPressed（否则吞点击）。 */
+    private void attachPressFeedback(View v) {
+        v.setOnTouchListener((view, event) -> {
+            applyPressScale(view, event.getActionMasked());
+            return false;
+        });
+    }
+    private void applyPressScale(View view, int action) {
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                view.animate().scaleX(0.88f).scaleY(0.88f).setDuration(90).start();
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                view.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+                break;
+        }
+    }
+
+    private TextView makeText(int px, boolean bold) {
+        TextView t = new TextView(getContext());
+        styleText(t, px, bold);
+        return t;
+    }
+
+    private void styleText(TextView t, int px, boolean bold) {
+        t.setTextColor(ThemeManager.getOnSurface());
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
+        t.setGravity(Gravity.CENTER);
+        if (bold) t.setTypeface(t.getTypeface(), Typeface.BOLD);
+        t.setSingleLine(true);
+        t.setShadowLayer(2f, 0f, 1f, ContextCompat.getColor(getContext(), R.color.bgblack));
+    }
+    private int dp(float v) { return DesignTokens.dp(getContext(), v); }
+
+    public void setActions(QookieActions actions) { this.actions = actions; }
+
+    /** 随心按钮功能绑定（右下=菜单）。 */
+    public void setPlusActions(int top, int bottom, int right) {
+        //旧值校正：被删掉的可选功能（音量+/-、返回、播放/快进/快退/锁定）不再允许绑到随心按钮。
+        //老用户 SP 若存了这些下标，统一回退到该位置的默认值，避免"删了还能用"的残留。
+        this.plusTopAction = sanitizePlusAction(top, DEFAULT_PLUS_ACTION);
+        this.plusBottomAction = sanitizePlusAction(bottom, DEFAULT_PLUS_ACTION_BOTTOM);
+        this.plusRightAction = sanitizePlusAction(right, DEFAULT_PLUS_ACTION_RIGHT);
+        syncPlusIcons();
+        rebuildMoreActions();
+        refreshMoreSlots();
+    }
+    private static int sanitizePlusAction(int value, int fallback) {
+        for (int v : SELECTABLE_PLUS_VALUES) if (v == value) return value;
+        return fallback;
+    }
+    /** 兼容旧调用（只有 top/bottom）。 */
+    public void setPlusActions(int top, int bottom) { setPlusActions(top, bottom, DEFAULT_PLUS_ACTION_RIGHT); }
+
+    /** 三个随心按钮分别开关 + 锁定按钮开关。 */
+    public void setPlusEnable(boolean top, boolean bottom, boolean right, boolean lock) {
+        this.plusTopEnable = top;
+        this.plusBottomEnable = bottom;
+        this.plusRightEnable = right;
+        this.lockBtnEnable = lock;
+        applyButtonOrder();
+        rebuildMoreActions();
+        refreshMoreSlots();
+    }
+
+    /** 直播态：覆盖三个加号为 右上详情/左下发弹幕/右下弹幕开关，更多菜单同步过滤。 */
+    public void setLiveMode(boolean live) {
+        this.liveMode = live;
+        syncPlusIcons();
+        rebuildMoreActions();
+        refreshMoreSlots();
+    }
+
+    /** 顶部胶囊点击操作。 */
+    public void setCapAction(int action) { this.capAction = action; }
+
+    /** 设置当前视频是否有分P；非分P时「更多」里不显示分P项。 */
+    public void setPageAvailable(boolean available) {
+        if (this.pageAvailable == available) return;
+        this.pageAvailable = available;
+        rebuildMoreActions();
+        refreshMoreSlots();
+    }
+
+    /** 设置当前视频是否有分段信息；无分段时「更多」与随心按钮里不显示分段跳转项。 */
+    public void setViewpointAvailable(boolean available) {
+        if (this.viewpointAvailable == available) return;
+        this.viewpointAvailable = available;
+        rebuildMoreActions();
+        refreshMoreSlots();
+    }
+
+    /** 按钮背景透明度 0~100。 */
+    public void setBgAlpha(int alpha) {
+        this.bgAlpha = Math.min(100, Math.max(0, alpha));
+        refreshAllButtonVisuals();
+    }
+
+    /** 圆周按钮显示顺序串（逗号分隔 id），空=全部默认。 */
+    public void setButtonOrder(String order) {
+        this.buttonOrder = order == null ? "" : order.trim();
+        applyButtonOrder();
+    }
+
+    /** 三个随心按钮当前真正生效的功能：直播态用 LIVE_* 覆盖，普通态用用户配置。 */
+    private int effectiveTopAction() { return liveMode ? LIVE_TOP : plusTopAction; }
+    private int effectiveBottomAction() { return liveMode ? LIVE_BOTTOM : plusBottomAction; }
+    private int effectiveRightAction() { return liveMode ? LIVE_RIGHT : plusRightAction; }
+
+    /** 圆周按钮索引 → 当前绑定功能（加号取生效功能，其余为固定动作）。 */
+    private int actionOfOrbitIndex(int i) {
+        switch (i) {
+            case 1: return effectiveTopAction();
+            case 2: return effectiveRightAction();
+            case 6: return effectiveBottomAction();
+            case 0: return ACT_BACK;
+            case 3: return ACT_VOL_UP;
+            case 4: return ACT_PLAY;
+            case 5: return ACT_VOL_DOWN;
+            case 7: return ACT_LOCK;
+            default: return -1;
+        }
+    }
+
+    /** 按当前功能/直播态刷新三个随心按钮图标。 */
+    private void syncPlusIcons() {
+        int top = effectiveTopAction();
+        int bottom = effectiveBottomAction();
+        int right = effectiveRightAction();
+        btnPlusTop.setImageResource(iconForAction(top));
+        btnPlusBottom.setImageResource(iconForAction(bottom));
+        btnMenu.setImageResource(iconForAction(right));
+        applyButtonVisual(btnPlusTop, top);
+        applyButtonVisual(btnPlusBottom, bottom);
+        applyButtonVisual(btnMenu, right);
+    }
+
+    /**
+     * 按按钮顺序串 + 各按钮开关，决定每个按钮是否显示、落在哪个角度槽位。
+     * 三个加号/锁定按钮有独立开关；未在顺序串里的按钮隐藏；缺省顺序串=全部。
+     */
+    private void applyButtonOrder() {
+        List<String> order;
+        if (buttonOrder.isEmpty()) {
+            order = Arrays.asList(BUTTON_IDS);
+        } else {
+            order = new ArrayList<>();
+            for (String s : buttonOrder.split(",")) {
+                String id = s.trim();
+                if (!id.isEmpty()) order.add(id);
+            }
+        }
+        // 先把所有圆周按钮隐藏
+        for (ImageButton b : orbitButtons) if (b != null) b.setVisibility(View.GONE);
+        // 关键（本批）：槽位严格按「顺序串中的位置」分配，关闭的按钮仍占住自己的槽位，
+        // 只是隐藏（visibility=GONE），不再让后续按钮前移补位——避免「关闭随心按钮后按钮篡位」。
+        // 未列出的按钮保持默认角度且隐藏，同样不影响已列出按钮的角度。
+        int slot = 0;
+        for (String id : order) {
+            if (slot >= BUTTON_SLOT_ANGLES.length) break;
+            int idx = indexOfButton(id);
+            if (idx < 0) continue;
+            ImageButton b = orbitButtons[idx];
+            buttonAngles[idx] = BUTTON_SLOT_ANGLES[slot]; // 槽位只由 order 位置决定，与显隐无关
+            b.setVisibility(isButtonEnabled(idx) ? View.VISIBLE : View.GONE);
+            slot++;                                       // 无论显隐都占一个槽位
+        }
+        // 顺序串里没列出的按钮：隐藏，角度保持默认，不参与占位
+        for (int i = 0; i < orbitButtons.length; i++) {
+            if (orbitButtons[i] != null && !order.contains(BUTTON_IDS[i])) {
+                orbitButtons[i].setVisibility(View.GONE);
+            }
+        }
+        refreshAllButtonVisuals();
+        requestLayout();
+        invalidate();
+    }
+    private final float[] buttonAngles = new float[]{-142, -38, 38, 64, 90, 116, 142, 180};
+    private int indexOfButton(String id) {
+        for (int i = 0; i < BUTTON_IDS.length; i++) if (BUTTON_IDS[i].equals(id)) return i;
+        return -1;
+    }
+    private boolean isButtonEnabled(int idx) {
+        switch (idx) {
+            case 1: return plusTopEnable;
+            case 2: return plusRightEnable;
+            case 6: return plusBottomEnable;
+            case 7: return lockBtnEnable;
+            default: return true; // back/volAdd/play/volCut 始终显示
+        }
+    }
+
+    /**
+     * 重建「更多」功能列表：显示所有功能（不再因随心按钮已绑定而剔除）。
+     * 特殊按钮按视频类型显示：分P/自动续播仅在分P视频显示，分段跳转仅在有分段的视频显示；
+     * 直播态下这三类都不显示。
+     */
+    private void rebuildMoreActions() {
+        //默认顺序（MoreAction 枚举声明的 12 项顺序）；再按用户配置的顺序串重排。
+        List<MoreAction> all = new ArrayList<>(Arrays.asList(MoreAction.INFO, MoreAction.SEND,
+                MoreAction.SUBTITLE, MoreAction.LOOP, MoreAction.SLEEP, MoreAction.JUMP,
+                MoreAction.PAGE, MoreAction.AUTONEXT, MoreAction.VIEWPOINT,
+                MoreAction.DANMAKU, MoreAction.ROTATE, MoreAction.QUALITY));
+        if (!moreOrder.isEmpty()) {
+            List<MoreAction> ordered = new ArrayList<>();
+            for (String part : moreOrder.split(",")) {
+                MoreAction ma = moreActionById(part.trim());
+                if (ma != null && !ordered.contains(ma)) ordered.add(ma);
+            }
+            //顺序串里没列出的功能补到末尾（不丢失功能，只调前后）
+            for (MoreAction ma : all) if (!ordered.contains(ma)) ordered.add(ma);
+            all = ordered;
+        }
+        moreActions.clear();
+        for (MoreAction ma : all) {
+            //用户在「更多菜单设置」里隐藏的功能：不显示
+            int idx = moreIdIndex(ma);
+            if (idx >= 0 && moreHidden.contains(MORE_IDS[idx])) continue;
+            //分P / 自动续播：非分P视频或直播不显示
+            if ((ma == MoreAction.PAGE || ma == MoreAction.AUTONEXT)
+                    && (!pageAvailable || liveMode)) continue;
+            //分段跳转：无分段 / 直播不显示
+            if (ma == MoreAction.VIEWPOINT && (!viewpointAvailable || liveMode)) continue;
+            moreActions.add(ma);
+        }
+        if (moreScroll > moreScrollMax()) moreScroll = moreScrollMax();
+    }
+
+    /** 「更多」菜单配置：顺序串（逗号分隔 id）+ 隐藏串（逗号分隔 id）。空=默认。 */
+    public void setMoreConfig(String order, String hidden) {
+        this.moreOrder = order == null ? "" : order.trim();
+        this.moreHidden.clear();
+        if (hidden != null) for (String part : hidden.split(",")) {
+            String id = part.trim();
+            if (!id.isEmpty()) moreHidden.add(id);
+        }
+        rebuildMoreActions();
+        refreshMoreSlots();
+    }
+    private int moreActionIcon(MoreAction ma) {
+        switch (ma) {
+            case INFO: return MORE_ICONS[0];
+            case SEND: return MORE_ICONS[1];
+            case SUBTITLE: return MORE_ICONS[2];
+            case LOOP: return MORE_ICONS[3];
+            case SLEEP: return MORE_ICONS[4];
+            case JUMP: return MORE_ICONS[5];
+            case PAGE: return MORE_ICONS[6];
+            //新增两项用旧版播放器图标：自动续播=icon_auto_next_off，分段跳转=icon_folder
+            case AUTONEXT: return MORE_ICONS[7];
+            case VIEWPOINT: return MORE_ICONS[8];
+            case DANMAKU: return MORE_ICONS[9];
+            case ROTATE: return MORE_ICONS[10];
+            case QUALITY: return MORE_ICONS[11];
+            default: return R.drawable.icon_plus_qookie;
+        }
+    }
+
+    public void setToggleState(int action, boolean active) {
+        if (action < 0 || action >= toggleStates.length) return;
+        if (toggleStates[action] == active) return;
+        toggleStates[action] = active;
+        refreshAllButtonVisuals();
+    }
+
+    private void applyButtonVisual(ImageButton b, int action) {
+        if (b == null) return;
+        int foreground = ThemeManager.getOnSurface();
+        int muted = ColorUtils.setAlphaComponent(foreground, 128);
+        if (b == btnLock) {
+            b.setColorFilter(isLocked ? ThemeManager.getPrimary() : muted, PorterDuff.Mode.SRC_IN);
+            return;
+        }
+
+        boolean play = b == btnPlay;
+        boolean toggle = isToggleAction(action);
+        if (play || (toggle && toggleStates[action])) {
+            b.setBackgroundResource(R.drawable.player_play_bg);
+            GradientDrawable background = (GradientDrawable) b.getBackground().mutate();
+            background.setColor(ThemeManager.getPrimary());
+            background.setAlpha(play ? 255 : Math.round(255 * bgAlpha / 100f));
+            if (play && ThemeManager.isDefault()) {
+                b.clearColorFilter();
+            } else {
+                b.setColorFilter(ThemeManager.getOnPrimary(), PorterDuff.Mode.SRC_IN);
+            }
+        } else {
+            b.setBackgroundResource(R.drawable.player_circle_bg);
+            b.getBackground().mutate().setAlpha(Math.round(255 * bgAlpha / 100f));
+            b.setColorFilter(toggle ? muted : foreground, PorterDuff.Mode.SRC_IN);
+        }
+    }
+
+    private int iconForAction(int action) {
+        switch (action) {
+            //「展开更多菜单」用三横线图标（用户反馈：随心按钮默认=菜单时应显示三横线，不是加号）
+            case ACT_MORE: return R.drawable.icon_menu;
+            case ACT_PLAY: return R.drawable.qookie_icon_play;
+            case ACT_VOL_UP: return R.drawable.icon_sound_add;
+            case ACT_VOL_DOWN: return R.drawable.icon_sound_cut;
+            case ACT_SEEK_FWD: return R.drawable.arrow_forward;
+            case ACT_SEEK_BACK: return R.drawable.arrow_back;
+            case ACT_DANMAKU: return R.drawable.icon_danmaku_toggle;
+            case ACT_SEND: return R.drawable.send;
+            case ACT_SUBTITLE: return R.drawable.icon_subtitle;
+            case ACT_LOOP: return R.drawable.icon_loop;
+            case ACT_SLEEP: return R.drawable.icon_time;
+            case ACT_JUMP: return R.drawable.icon_jump_time;
+            case ACT_INFO: return R.drawable.icon_info;
+            case ACT_LOCK: return R.drawable.icon_lock;
+            case ACT_BACK: return R.drawable.arrow_back;
+            case ACT_SPEED: return R.drawable.icon_speed_qookie;
+            //分P选集图标改用旧版播放器资源 icon_folder（旧版 button_page_selector 用的就是它）
+            case ACT_PAGE: return R.drawable.icon_folder;
+            //新增两项用旧版图标：自动续播=icon_auto_next_off，分段跳转=icon_folder
+            case ACT_AUTONEXT: return R.drawable.icon_auto_next_off;
+            case ACT_VIEWPOINT: return R.drawable.icon_folder;
+            default: return R.drawable.icon_plus_qookie;
+        }
+    }
+
+    public interface SeekListener { void onSeek(int progressMs); }
+    private SeekListener seekListener;
+    public void setSeekListener(SeekListener l) { this.seekListener = l; }
+
+    private void performPlus(int action) {
+        switch (action) {
+            case ACT_PLAY: call(QookieActions::qookiePlayPause); break;
+            case ACT_VOL_UP: call(QookieActions::qookieVolumeUp); break;
+            case ACT_VOL_DOWN: call(QookieActions::qookieVolumeDown); break;
+            case ACT_SEEK_FWD: call(QookieActions::qookieSeekForward); break;
+            case ACT_SEEK_BACK: call(QookieActions::qookieSeekBack); break;
+            case ACT_DANMAKU: call(QookieActions::qookieToggleDanmaku); break;
+            case ACT_SEND: call(QookieActions::qookieSendDanmaku); break;
+            case ACT_SUBTITLE: call(QookieActions::qookieToggleSubtitle); break;
+            case ACT_LOOP: call(QookieActions::qookieToggleLoop); break;
+            case ACT_SLEEP: call(QookieActions::qookieSleepTimer); break;
+            case ACT_JUMP: call(QookieActions::qookieJumpTime); break;
+            case ACT_INFO: call(QookieActions::qookieShowInfo); break;
+            case ACT_LOCK: call(QookieActions::qookieToggleLock); break;
+            case ACT_BACK: call(QookieActions::qookieBack); break;
+            case ACT_SPEED: call(QookieActions::qookieSpeed); break;
+            case ACT_PAGE: call(QookieActions::qookiePageSelector); break;
+            case ACT_AUTONEXT: call(QookieActions::qookieAutoNext); break;
+            case ACT_VIEWPOINT: call(QookieActions::qookieViewPoint); break;
+            case ACT_MORE:
+            default: call(QookieActions::qookieToggleMore); break;
+        }
+    }
+    private void triggerMore(MoreAction ma) {
+        switch (ma) {
+            case INFO: call(QookieActions::qookieShowInfo); break;
+            case SEND: call(QookieActions::qookieSendDanmaku); break;
+            case SUBTITLE: call(QookieActions::qookieToggleSubtitle); break;
+            case LOOP: call(QookieActions::qookieToggleLoop); break;
+            case SLEEP: call(QookieActions::qookieSleepTimer); break;
+            case JUMP: call(QookieActions::qookieJumpTime); break;
+            case PAGE: call(QookieActions::qookiePageSelector); break;
+            case AUTONEXT: call(QookieActions::qookieAutoNext); break;
+            case VIEWPOINT: call(QookieActions::qookieViewPoint); break;
+            case DANMAKU: call(QookieActions::qookieToggleDanmaku); break;
+            case ROTATE: call(QookieActions::qookieRotate); break;
+            case QUALITY: call(QookieActions::qookieQuality); break;
+        }
+    }
+
+    /**
+     * 展开区滚动手势：像素级跟手、松手即停（不吸附）；滚动期间通知宿主暂停自动隐藏。
+     * 同时挂在覆盖层 scrollOverlay（整片展开区、含按钮与轨道边缘空白）与弧槽按钮上。
+     *
+     * <p>要点（本批修复「滚动抖动/抽搐」与「划出区域仍滚动」）：
+     * - 位移一律用 getRawY()（屏幕绝对坐标）：槽位按钮每帧被 placeOnOrbit 移动，
+     *   getY() 是相对按钮自身的坐标，按钮一动坐标基准就漂移，形成
+     *   「手指动→按钮动→坐标漂移→过度补偿」的正反馈环——这正是剧烈抖动、
+     *   以及向上滚动时按钮位移抵消手指位移而「很费劲」的根因；
+     * - 滚动过程中绝不做按压缩放动画（此前 DOWN 里 applyPressScale 让覆盖层/按钮缩放，
+     *   叠加逐帧 setImageResource 重排，视觉上就是抖动、抽搐）；
+     * - scrollOverlay 设为 clickable，DOWN 会成为 touch target，手指划出区域后 MOVE/UP
+     *   仍持续送达同一个监听，滚动不中断；
+     * - DOWN 返回 false 放行轻点点击；真正滑动才返回 true 吞掉点击。
+     */
+    private void attachScrollGesture(View target) {
+        target.setOnTouchListener((v, event) -> {
+            if (!moreOpened) return false;
+            int a = event.getActionMasked();
+            switch (a) {
+                case MotionEvent.ACTION_DOWN:
+                    scrollDownY = event.getRawY();
+                    scrollMoved = false;
+                    // 关键：滚动手势不做任何缩放动画，避免抖动；按压反馈只保留给非滚动的轻点场景
+                    return false;          // 放行，让按钮/覆盖层成为 touch target 并最终 click
+                case MotionEvent.ACTION_MOVE:
+                    if (scrollDownY < 0f) { scrollDownY = event.getRawY(); return false; }
+                    float dy = event.getRawY() - scrollDownY;
+                    if (!scrollMoved && Math.abs(dy) < TOUCH_SLOP) return false;
+                    if (!scrollMoved) {
+                        scrollMoved = true;
+                        // 一旦确认为滚动，清掉可能残留的按压缩放，防止缩放动画与滚动叠加抖动
+                        v.animate().cancel();
+                        v.setScaleX(1f); v.setScaleY(1f);
+                        call(host -> host.qookieScrollActive(true)); // 开始滚动：暂停自动隐藏
+                    }
+                    float pxPerSlot = Math.max(1f, (float) (orbitR * Math.toRadians(SLOT_STEP_DEG)));
+                    float delta = -dy / pxPerSlot;
+                    setScrollOffset(moreScroll + delta);
+                    scrollDownY = event.getRawY();  // 逐帧以当前位置为基准，跟手无跳动
+                    return true;                 // 已消费滑动，不触发点击
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    boolean wasMoved = scrollMoved;
+                    scrollDownY = -1f;
+                    scrollMoved = false;
+                    if (wasMoved) {
+                        //取消滚动自动吸附：松手即停在当前位置，不再弹到整数槽。
+                        call(host -> host.qookieScrollActive(false)); // 恢复自动隐藏
+                        return true;   // 吞掉这次 click，避免滑动误触功能
+                    }
+                    return false;      // 轻点：放行给 OnClick
+            }
+            return false;
+        });
+    }
+    private static final float TOUCH_SLOP = 6f;
+
+    private void setScrollOffset(float value) {
+        moreScroll = Math.min(moreScrollMax(), Math.max(0f, value));
+        refreshMoreSlots();
+    }
+
+    private void refreshMoreSlots() {
+        int base = (int) Math.floor(moreScroll);
+        float frac = moreScroll - base;
+        for (int i = 0; i < MORE_SLOT_COUNT; i++) {
+            int idx = base + i - 1;
+            ImageButton b = moreSlots[i];
+            float angle = (float) MORE_SLOT_ANGLES[i] - frac * SLOT_STEP_DEG;
+            slotAngles[i] = angle;
+            if (idx >= 0 && idx < moreActions.size() && moreOpened && !isLocked) {
+                MoreAction ma = moreActions.get(idx);
+                //仅当这一槽绑定的功能真的变化时才重设图标/背景：逐帧 setImageResource +
+                //setBackgroundResource 是图标抖动、抽搐的根因；滚动时只更新角度与透明度，
+                //图标保持静止才丝滑跟手。
+                if (slotBoundIdx[i] != idx || slotBoundAction[i] != ma) {
+                    b.setImageResource(moreActionIcon(ma));
+                    b.setTag(idx);
+                    int plus = moreActionToPlus(ma);
+                    applyButtonVisual(b, plus >= 0 ? plus : -1);
+                    slotBoundIdx[i] = idx;
+                    slotBoundAction[i] = ma;
+                }
+                float alpha = 1f;
+                if (angle < -SLOT_VISIBLE_EDGE)
+                    alpha = Math.max(0f, 1f - (-SLOT_VISIBLE_EDGE - angle) / 8f);
+                else if (angle > SLOT_VISIBLE_EDGE)
+                    alpha = Math.max(0f, 1f - (angle - SLOT_VISIBLE_EDGE) / 16f);
+                b.setAlpha(alpha);
+                b.setVisibility(alpha <= 0.01f ? View.INVISIBLE : View.VISIBLE);
+            } else {
+                b.setVisibility(View.GONE);
+                slotBoundIdx[i] = Integer.MIN_VALUE;
+                slotBoundAction[i] = null;
+            }
+        }
+        requestLayout();
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int w = MeasureSpec.getSize(widthMeasureSpec);
+        int h = MeasureSpec.getSize(heightMeasureSpec);
+        int side = Math.min(w, h);
+        float scale = side / DSIDE;
+        radius = side / 2;
+        orbitR = (int) (DORBIT * scale);
+        btnR = (int) (DBTN * scale);
+        cx = w / 2;
+        cy = h / 2;
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        float scale = radius / DR;
+        int d = btnR * 2;
+        // 圆周按钮：按配置角度槽位布局
+        for (int i = 0; i < orbitButtons.length; i++) {
+            ImageButton btn = orbitButtons[i];
+            if (btn == null) continue;
+            //锁定按钮：与其它按钮同尺寸(d)，锁头图标靠 padding 收缩显示，
+            //此前 30*scale 偏小+背景滤镜问题导致"就剩一个小点"
+            placeOnOrbit(btn, buttonAngles[i], d, d);
+        }
+        // 更多弧槽
+        for (int i = 0; i < MORE_SLOT_COUNT; i++)
+            placeOnOrbit(moreSlots[i], slotAngles[i], d, d);
+        // 展开区滚动覆盖层：覆盖整段展开弧(-38°~38° 及轨道内外缘)的外接矩形。
+        // 覆盖到轨道内缘(圆心方向)与外缘(半径外扩一个按钮)，让「按钮之间」「按钮与轨道
+        // 边缘之间」的空白都能滚。它是最底层子 View，圆周/弧槽按钮在其上层，不挡点击；
+        // 且 setClickable(true) 使其成为 touch target，手指划出区域后 MOVE/UP 仍送达。
+        double lo = Math.toRadians(-52), hi = Math.toRadians(60);
+        int rIn = orbitR - btnR * 2, rOut = orbitR + btnR * 2;
+        int ovL = (int) (cx + rIn * Math.cos(hi)) - btnR;
+        int ovR = (int) (cx + rOut) + btnR;
+        int ovT = (int) (cy + rOut * Math.sin(lo)) - btnR;
+        int ovB = (int) (cy + rOut * Math.sin(hi)) + btnR;
+        placeRect(scrollOverlay, ovL, ovT, Math.max(btnR, ovR - ovL), Math.max(btnR, ovB - ovT));
+        // 顶部胶囊时间/电量：水平对齐（同一 topY + 相同基线偏移），字号统一
+        int topY = cy - orbitR;
+        measureText(textClock); measureText(textBattery);
+        int capBaseline = topY + (int) (6 * scale);
+        placeAt(textClock, cx - (int) (30 * scale) - textClock.getMeasuredWidth() / 2,
+                capBaseline - textClock.getMeasuredHeight() / 2);
+        placeAt(textBattery, cx + (int) (46 * scale) - textBattery.getMeasuredWidth() / 2,
+                capBaseline - textBattery.getMeasuredHeight() / 2);
+        // 顶部胶囊透明点击层：覆盖弧段（-116°~-64°）外接矩形，厚度 DCAP*scale，
+        // 让整条胶囊（含文字间空白）都可点击，而不只是时间/电量文字。
+        int capThick = (int) (DCAP * scale);
+        //注意：-116° 在左（cos 为负）、-64° 在右（cos 为正），不可写反，
+        //否则 capR<capL 宽度被钳成 1px，点胶囊空白处不生效、只有点文字才触发。
+        int capL = (int) (cx + orbitR * Math.cos(Math.toRadians(-116))) - capThick / 2;
+        int capR = (int) (cx + orbitR * Math.cos(Math.toRadians(-64))) + capThick / 2;
+        int capT = (int) (cy + orbitR * Math.sin(Math.toRadians(-90))) - capThick;
+        int capB = (int) (cy + orbitR * Math.sin(Math.toRadians(-90))) + capThick;
+        placeRect(capHitArea, capL, capT, Math.max(1, capR - capL), Math.max(1, capB - capT));
+        // 进度条 + 时间码 + 人数
+        int barW = (int) (DBAR * 2 * scale);
+        int barH = (int) (20 * scale);
+        int barY = cy + (int) (50 * scale);
+        placeRect(seekBar, cx - barW / 2, barY - barH / 2, barW, barH);
+        measureText(textProgress); measureText(textOnline);
+        placeAt(textProgress, cx - textProgress.getMeasuredWidth() / 2,
+                cy + (int) (74 * scale) - textProgress.getMeasuredHeight() / 2);
+        placeAt(textOnline, cx - textOnline.getMeasuredWidth() / 2,
+                cy + (int) (94 * scale) - textOnline.getMeasuredHeight() / 2);
+    }
+    private void measureText(TextView t) { t.measure(0, 0); }
+    private void placeOnOrbit(View v, int deg, int w, int h) { placeOnOrbit(v, (float) deg, w, h); }
+    private void placeOnOrbit(View v, float deg, int w, int h) {
+        double rad = Math.toRadians(deg);
+        int x = (int) (cx + orbitR * Math.cos(rad));
+        int y = (int) (cy + orbitR * Math.sin(rad));
+        placeRect(v, x - w / 2, y - h / 2, w, h);
+    }
+    private void placeAt(View v, int x, int y) {
+        placeRect(v, x, y, v.getMeasuredWidth(), v.getMeasuredHeight());
+    }
+    private void placeRect(View v, int x, int y, int w, int h) {
+        v.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+        v.layout(x, y, x + w, y + h);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        //锁定态：控制盘只剩锁头，胶囊底纹与展开轨道边缘都不能残留，否则锁屏后仍能看到弧线。
+        if (isLocked) return;
+        float scale = radius / DR;
+        drawArcCap(canvas, cx, cy, orbitR, DCAP * scale, -116, -64, arcFillPaint, true);
+        //展开轨道描边必须同时满足「已展开 且 未锁定」：只判 moreOpened 会在锁屏后留下弧边。
+        if (moreOpened && !isLocked) {
+            drawArcCap(canvas, cx, cy, orbitR, btnR * 2f, -38, 38, arcStrokePaint, false);
+        }
+    }
+
+    private static void drawArcCap(Canvas c, int cx, int cy, float rMid, float thick,
+                                   double a1, double a2, Paint paint, boolean fill) {
+        float ro = rMid + thick / 2f, ri = rMid - thick / 2f;
+        Path p = new Path();
+        for (double a = a1; a < a2; a += 2) {
+            double rad = Math.toRadians(a);
+            float x = (float) (cx + ro * Math.cos(rad));
+            float y = (float) (cy + ro * Math.sin(rad));
+            if (a == a1) p.moveTo(x, y); else p.lineTo(x, y);
+        }
+        p.lineTo((float) (cx + ro * Math.cos(Math.toRadians(a2))),
+                (float) (cy + ro * Math.sin(Math.toRadians(a2))));
+        double u2x = Math.cos(Math.toRadians(a2)), u2y = Math.sin(Math.toRadians(a2));
+        double t2x = -u2y, t2y = u2x;
+        double c2x = cx + rMid * u2x, c2y = cy + rMid * u2y;
+        for (int k = 1; k <= 12; k++) {
+            double th = Math.PI * k / 12;
+            float x = (float) (c2x + thick / 2 * (Math.cos(th) * u2x + Math.sin(th) * t2x));
+            float y = (float) (c2y + thick / 2 * (Math.cos(th) * u2y + Math.sin(th) * t2y));
+            p.lineTo(x, y);
+        }
+        for (double a = a2; a > a1; a -= 2) {
+            double rad = Math.toRadians(a);
+            p.lineTo((float) (cx + ri * Math.cos(rad)), (float) (cy + ri * Math.sin(rad)));
+        }
+        p.lineTo((float) (cx + ri * Math.cos(Math.toRadians(a1))),
+                (float) (cy + ri * Math.sin(Math.toRadians(a1))));
+        double u1x = Math.cos(Math.toRadians(a1)), u1y = Math.sin(Math.toRadians(a1));
+        double t1x = -u1y, t1y = u1x;
+        double c1x = cx + rMid * u1x, c1y = cy + rMid * u1y;
+        for (int k = 1; k <= 12; k++) {
+            double th = Math.PI + Math.PI * k / 12;
+            float x = (float) (c1x + thick / 2 * (Math.cos(th) * u1x + Math.sin(th) * t1x));
+            float y = (float) (c1y + thick / 2 * (Math.cos(th) * u1y + Math.sin(th) * t1y));
+            p.lineTo(x, y);
+        }
+        p.close();
+        c.drawPath(p, paint);
+    }
+
+    public void setMoreOpened(boolean opened) {
+        this.moreOpened = opened;
+        if (opened) {
+            moreScroll = 0f;
+        }
+        scrollOverlay.setVisibility(opened && !isLocked ? View.VISIBLE : View.GONE);
+        refreshMoreSlots();
+        invalidate();
+    }
+    public boolean isMoreOpened() { return moreOpened; }
+
+    /** 表冠（旋转编码器）滚动更多展开区：一格对应一个槽位；返回 true 表示已消费。 */
+    public boolean onCrownScroll(float axisValue) {
+        if (!moreOpened || isLocked) return false;
+        //AXIS_SCROLL 正值/负值对应上下；把一格映射成约一个槽位的滚动量
+        setScrollOffset(moreScroll - axisValue);
+        call(host -> host.qookieScrollActive(true));
+        removeCallbacks(crownIdle);
+        postDelayed(crownIdle, 400);
+        return true;
+    }
+    private final Runnable crownIdle = () -> call(host -> host.qookieScrollActive(false));
+
+    /** 锁定 2 秒后自动隐藏锁头：锁定态只短暂提示解锁入口，随后不再挡画面。 */
+    private static final long LOCK_HINT_MS = 2000L;
+    private final Runnable hideLockHint = () -> {
+        if (isLocked && btnLock != null) btnLock.setVisibility(View.GONE);
+    };
+    /** 锁定态下点画面临时唤出锁头，重新计时 2 秒后再次隐藏。 */
+    public void peekLockButton() {
+        if (!isLocked || btnLock == null || !lockBtnEnable) return;
+        removeCallbacks(hideLockHint);
+        btnLock.setVisibility(View.VISIBLE);
+        postDelayed(hideLockHint, LOCK_HINT_MS);
+    }
+
+    public void setLocked(boolean locked) {
+        this.isLocked = locked;
+        removeCallbacks(hideLockHint);
+        int hidden = locked ? View.GONE : View.VISIBLE;
+        if (locked) {
+            for (ImageButton b : orbitButtons) {
+                if (b == null || b == btnLock) continue;
+                b.setVisibility(View.GONE);
+            }
+        } else {
+            // 解锁后严格按「顺序串 + 各按钮开关」恢复，不能一律 VISIBLE（会覆盖顺序串配置）
+            applyButtonOrder();
+        }
+        seekBar.setVisibility(hidden);
+        textClock.setVisibility(!locked && clockShown ? View.VISIBLE : View.GONE);
+        textBattery.setVisibility(hidden);
+        if (capHitArea != null) capHitArea.setVisibility(hidden);
+        textProgress.setVisibility(hidden);
+        textOnline.setVisibility(hidden);
+        scrollOverlay.setVisibility((!locked && moreOpened) ? View.VISIBLE : View.GONE);
+        refreshMoreSlots();
+        if (locked) for (ImageButton b : moreSlots) b.setVisibility(View.GONE);
+        if (locked) {
+            //锁头先显示 2 秒作为解锁提示，随后自动隐藏；期间点画面可重新唤出
+            btnLock.setVisibility(lockBtnEnable ? View.VISIBLE : View.GONE);
+            if (lockBtnEnable) postDelayed(hideLockHint, LOCK_HINT_MS);
+        } else {
+            btnLock.setVisibility(lockBtnEnable ? View.VISIBLE : View.GONE);
+        }
+        applyButtonVisual(btnLock, ACT_LOCK);
+        invalidate();
+    }
+    public void setClockShown(boolean shown) {
+        clockShown = shown;
+        textClock.setVisibility(!isLocked && shown ? View.VISIBLE : View.GONE);
+    }
+    public void setBattery(String s) { textBattery.setText(s); requestLayout(); }
+    public void setProgressText(String s) {
+        if (s == null) return;
+        //缓存分母（总时长）：拖动时用它把落点拼成"落点/总时长"。
+        //格式由 PlayerActivity 统一为 "当前/总"，取最后一个 '/' 之后的部分。
+        int slash = s.lastIndexOf('/');
+        if (slash >= 0 && slash < s.length() - 1) seekTotalText = s.substring(slash + 1);
+        //拖动中播放 tick 仍会推送当前播放位置：此时不能覆盖手指落点文字
+        if (userSeeking) return;
+        textProgress.setText(s);
+        requestLayout();
+    }
+    public void setOnline(String s) { textOnline.setText(s); requestLayout(); }
+
+    public void setProgress(int progressMs, int maxMs) {
+        if (seekBar.getMax() != maxMs) seekBar.setMax(Math.max(maxMs, 1));
+        //拖动中播放 tick 的 setProgress 会每帧把 thumb 拉回播放位置，造成"拖不动"：
+        //跳过，让 thumb 停留在手指落点；松手后 seek 完成，下一帧 tick 自然续上。
+        if (userSeeking) return;
+        seekBar.setProgress(progressMs);
+    }
+    public void setHighEnergyData(float[] data, int stepSec) { seekBar.setHighEnergyData(data, stepSec); }
+    public void clearHighEnergyData() { seekBar.clearHighEnergyData(); }
+
+    public void setPlaying(boolean playing) {
+        //新版播放器样式：新版深色 glyph player_icon_pause/play，强调色圆底 player_play_bg
+        btnPlay.setImageResource(playing ? R.drawable.player_icon_pause : R.drawable.player_icon_play);
+        applyButtonVisual(btnPlay, ACT_PLAY);
+    }
+}

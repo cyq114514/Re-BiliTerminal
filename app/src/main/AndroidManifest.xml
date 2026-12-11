@@ -267,6 +267,40 @@
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name=".activity.settings.SettingQookieThemeActivity"
+            android:exported="false"
+            android:label="qookie 主题设置"
+            android:screenOrientation="locked"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".activity.settings.SettingQookiePlayerActivity"
+            android:exported="false"
+            android:label="播放器设置"
+            android:screenOrientation="locked"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".activity.settings.QookieButtonReferenceActivity"
+            android:exported="false"
+            android:label="按钮名称对照表"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.settings.SettingQookieMoreActivity"
+            android:exported="false"
+            android:label="更多菜单设置"
+            android:screenOrientation="locked"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".activity.settings.QookieMoreSortActivity"
+            android:exported="false"
+            android:label="更多按钮排序"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.settings.SettingBackupActivity"
+            android:exported="false"
+            android:label="设置导入导出"
+            android:screenOrientation="locked"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".activity.settings.SortSettingActivity"
             android:exported="false"
             android:label="菜单排序设置"

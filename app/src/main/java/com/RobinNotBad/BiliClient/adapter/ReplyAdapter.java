@@ -28,6 +28,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.CopyTextActivity;
 import com.RobinNotBad.BiliClient.activity.ImageViewerActivity;
 import com.RobinNotBad.BiliClient.activity.reply.ReplyInfoActivity;
 import com.RobinNotBad.BiliClient.activity.reply.WriteReplyActivity;
@@ -311,7 +312,17 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
         } else {
             replyHolder.message.setText(reply.message);
         }
-            StringUtil.setCopy(replyHolder.message);
+            //长按评论：开关开启时弹操作菜单（并在菜单「复制」里呼出复制页），关闭时保留旧的长按复制。
+            //holder 会复用，上一行绑定挂过的监听不会自动消失；必须先清干净再按当前开关挂，
+            //否则「关掉菜单 + copy_enable=false」时 StringUtil.setCopy 直接 return，旧菜单监听残留，
+            //复用后长按仍弹菜单（审核 #2）。
+            replyHolder.message.setOnLongClickListener(null);
+            if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REPLY_LONG_CLICK_MENU, false)) {
+                replyHolder.message.setOnLongClickListener(
+                        view -> showReplyActionMenu(replyHolder, reply));
+            } else {
+                StringUtil.setCopy(replyHolder.message);
+            }
             replyHolder.message.setOnTouchListener(StringUtil.CLICKABLE_SPAN_TOUCH_LISTENER);
 
             replyHolder.likeCount.setText(toWan(reply.likeCount));
@@ -501,38 +512,9 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                     public boolean onLongClick(View view) {
                         long currentTime = System.currentTimeMillis();
                         if (longClickPosition == realPosition && currentTime - longClickTime < 6000) {
-                            CenterThreadPool.run(() -> {
-                                try {
-                                    int result = ReplyApi.deleteReply(oid, reply.rpid, replyType);
-                                    if (result == 0) {
-                                        ((Activity) context).runOnUiThread(() -> {
-                                            //列表数据的修改与 notify 必须同在主线程，后台先删会让布局读到中间状态
-                                            replyList.remove(realPosition);
-                                            notifyItemRemoved(position);
-                                            notifyItemRangeChanged(position, replyList.size() + 1 - position);
-                                            longClickPosition = -1;
-                                            MsgUtil.showMsg("删除成功~");
-                                            if (realPosition == 0 && isDetail) {
-                                                ((Activity) context).finish();
-                                            }
-                                        });
-                                    } else {
-                                        String msg = "操作失败：" + result;
-                                        switch (result) {
-                                            case -404:
-                                                msg = "没有这条评论！";
-                                                break;
-                                            case -403:
-                                                msg = "权限不足！";
-                                                break;
-                                        }
-                                        String finalMsg = msg;
-                                        ((Activity) context).runOnUiThread(() -> MsgUtil.showMsg(finalMsg));
-                                    }
-                                } catch (Exception e) {
-                                    ((Activity) context).runOnUiThread(() -> MsgUtil.err(e));
-                                }
-                            });
+                            //两次长按都命中后，才走真正的删除（与菜单「删除」共用同一段执行逻辑）
+                            longClickPosition = -1;
+                            performDeleteReply(reply.rpid);
                         } else {
                             longClickPosition = realPosition;
                             longClickTime = currentTime;
@@ -580,6 +562,124 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                     intent.putExtra("parentSender", "");
                 context.startActivity(intent);
             });
+
+            //「长按评论弹操作菜单」开启时隐藏评论旁的操作按钮（踩/删除/置顶/回复），
+            //但保留点赞按钮——点赞数要能看到，且菜单里也留着点赞项。监听器仍保留，菜单用
+            //performClick 复用它们。关闭时 delete/top 由上面各自的权限分支恢复，
+            //dislike/reply 走下方 else 显式恢复（holder 复用不重新 inflate，布局默认值靠不住）。
+            if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REPLY_LONG_CLICK_MENU, false)) {
+                replyHolder.dislikeBtn.setVisibility(View.GONE);
+                replyHolder.item_reply_delete.setVisibility(View.GONE);
+                replyHolder.item_reply_top.setVisibility(View.GONE);
+                replyHolder.replyBtn.setVisibility(View.GONE);
+            } else {
+                replyHolder.dislikeBtn.setVisibility(View.VISIBLE);
+                replyHolder.replyBtn.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    /**
+     * 长按评论弹出的操作菜单（「长按评论弹操作菜单」开关开启时使用）。
+     *
+     * <p>删除/置顶走各自的确认对话框后再调用经过验证的执行逻辑
+     * （点赞直接 performClick 复用 onBind 挂好的监听器，含未登录提示与折叠计数；
+     * 删除复用 {@link #performDeleteReply}，置顶复用 {@link #setReplyTop}），
+     * 避免复制一份逻辑产生行为漂移。菜单在用户运行时点击时才弹，此时 onBind 已执行完。
+     *
+     * <p>「复制」特意打开 {@link CopyTextActivity}（本应用自带的文字复制页）而非调用系统文本选择，
+     * 因为长按事件已被本菜单拦截，这样既保留原复制入口又不与菜单抢长按手势。
+     */
+    private boolean showReplyActionMenu(ReplyHolder holder, Reply reply) {
+        final ArrayList<String> actions = new ArrayList<>();
+        actions.add("复制");
+        actions.add("回复");
+        actions.add(reply.liked ? "取消点赞" : "点赞");
+        final boolean canDelete = isManager || reply.sender.mid == SharedPreferencesUtil.getLong("mid", 0);
+        if (canDelete) actions.add("删除");
+        final boolean canTop = isManager && reply.parent == 0;
+        if (canTop) actions.add(reply.isTop ? "取消置顶" : "置顶");
+
+        new AdaptiveDialog.Builder(context)
+                .setTitle("评论操作")
+                .setItems(actions.toArray(new String[0]), (dialog, which) -> {
+                    String action = actions.get(which);
+                    if (action.equals("复制")) {
+                        Intent intent = new Intent(context, CopyTextActivity.class);
+                        //reply.message 是 CharSequence（时间戳高亮后是 Spannable），直接 putExtra
+                        //塞不进去，复制页拿到 null 会 finish()，表现为「点了复制没反应」。必须转 String。
+                        intent.putExtra("content", String.valueOf(reply.message));
+                        context.startActivity(intent);
+                    } else if (action.equals("回复")) {
+                        holder.replyBtn.performClick();
+                    } else if (action.equals("点赞") || action.equals("取消点赞")) {
+                        holder.likeCount.performClick();
+                    } else if (action.equals("删除")) {
+                        //必须先弹确认框，确认后才删。此前连调两次 performLongClick 去命中
+                        //「二次长按」窗口，等于点一次菜单就删，绕过了防误触。置顶按钮本来就带
+                        //确认框，所以置顶走 performClick 复用即可；删除这里单独补确认。
+                        new AdaptiveDialog.Builder(context)
+                                .setTitle("删除评论")
+                                .setMessage("确定删除这条评论吗？删除后不可恢复。")
+                                .setPositiveButton("删除", (d, w) -> performDeleteReply(reply.rpid))
+                                .setNegativeButton("取消", null)
+                                .show();
+                    } else if (action.equals("置顶") || action.equals("取消置顶")) {
+                        holder.item_reply_top.performClick();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+        return true;
+    }
+
+    /**
+     * 删除评论的真正的执行逻辑：发删除请求、成功后从列表移除并刷新、错误码映射。
+     * 由「二次长按确认」与「菜单删除对话框确认」两条路径共用，避免两份逻辑漂移。
+     * 调用方必须先各自完成防误触确认（长按两次 / 对话框点确定），本方法不再做确认。
+     */
+    private void performDeleteReply(long rpid) {
+        CenterThreadPool.run(() -> {
+            try {
+                int result = ReplyApi.deleteReply(oid, rpid, replyType);
+                if (result == 0) {
+                    ((Activity) context).runOnUiThread(() -> {
+                        removeDeletedReply(rpid);
+                        MsgUtil.showMsg("删除成功~");
+                    });
+                } else {
+                    String msg = "操作失败：" + result;
+                    switch (result) {
+                        case -404:
+                            msg = "没有这条评论！";
+                            break;
+                        case -403:
+                            msg = "权限不足！";
+                            break;
+                    }
+                    String finalMsg = msg;
+                    ((Activity) context).runOnUiThread(() -> MsgUtil.showMsg(finalMsg));
+                }
+            } catch (Exception e) {
+                ((Activity) context).runOnUiThread(() -> MsgUtil.err(e));
+            }
+        });
+    }
+
+    void removeDeletedReply(long rpid) {
+        //请求期间列表可能重排，回到主线程后按评论 ID 查找当前位置。
+        for (int index = 0; index < replyList.size(); index++) {
+            Reply item = replyList.get(index);
+            if (item == null || item.rpid != rpid) continue;
+            if (isDetail && index == 0) {
+                ((Activity) context).finish();
+                return;
+            }
+            replyList.remove(index);
+            int position = index + 1;
+            notifyItemRemoved(position);
+            notifyItemRangeChanged(position, getItemCount() - position);
+            return;
         }
     }
 

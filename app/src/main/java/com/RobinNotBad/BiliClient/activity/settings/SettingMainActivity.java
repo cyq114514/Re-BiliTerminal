@@ -95,6 +95,11 @@ public class SettingMainActivity extends InstanceActivity {
                 startActivity(intent);
             });
 
+            //qookie 主题设置（一级设置项，位于界面设置下方）
+            MaterialCardView qookieThemeSetting = findViewById(R.id.qookieThemeSetting);
+            if (qookieThemeSetting != null) qookieThemeSetting.setOnClickListener(view ->
+                    startActivity(new Intent(this, SettingQookieThemeActivity.class)));
+
             // 菜单设置
             MaterialCardView menuSetting = findViewById(R.id.menuSetting);
             menuSetting.setOnClickListener(view -> startActivity(new Intent(this, SettingMenuActivity.class)));
@@ -134,6 +139,11 @@ public class SettingMainActivity extends InstanceActivity {
             //隐私与安全
             findViewById(R.id.privacySecuritySetting).setOnClickListener(view ->
                     startActivity(new Intent(this, PrivacySecuritySettingsActivity.class)));
+
+            //设置导入 / 导出（测28）
+            MaterialCardView backupSetting = findViewById(R.id.backupSetting);
+            if (backupSetting != null) backupSetting.setOnClickListener(view ->
+                    startActivity(new Intent(this, SettingBackupActivity.class)));
 
             //通知与后台
             findViewById(R.id.notificationBackgroundSetting).setOnClickListener(view ->

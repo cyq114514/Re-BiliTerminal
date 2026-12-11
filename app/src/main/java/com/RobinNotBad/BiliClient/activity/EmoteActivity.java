@@ -28,6 +28,7 @@ import com.RobinNotBad.BiliClient.api.EmoteApi;
 import com.RobinNotBad.BiliClient.model.Emote;
 import com.RobinNotBad.BiliClient.model.EmotePackage;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -75,9 +76,14 @@ public class EmoteActivity extends BaseActivity {
                 if ((loaded == null || loaded.isEmpty()) && !EmoteApi.BUSINESS_REPLY.equals(from)) {
                     loaded = EmoteApi.getEmotes(EmoteApi.BUSINESS_REPLY);
                 }
-                final List<EmotePackage> packages = loaded != null ? loaded : java.util.Collections.emptyList();
+                final List<EmotePackage> source = loaded != null ? loaded : java.util.Collections.emptyList();
                 runOnUiThread(() -> {
                     loading.setVisibility(View.GONE);
+                    //测28：把「最近使用」作为第一个包插进去——按使用次数排序，取前若干表情。
+                    //用 new ArrayList 复制，绝不在接口返回的列表上 add（可能是不可变列表）。
+                    List<EmotePackage> packages = new java.util.ArrayList<>(source);
+                    EmotePackage recent = buildRecentPackage(source);
+                    if (recent != null && !recent.emotes.isEmpty()) packages.add(0, recent);
                     //接口成功但面板为空（data/packages 缺失）时，旧代码会把 null 交给 PagerAdapter，
                     //ViewPager.setAdapter 立刻调 getCount() → NPE（线上 3 条，OWW251 / FRM_Watch）。
                     //这种场景没有可展示的内容，提示后留在原页即可，不必再建空 Pager
@@ -146,6 +152,31 @@ public class EmoteActivity extends BaseActivity {
                 runOnUiThread(() -> MsgUtil.err(e));
             }
         });
+    }
+
+    /** 构造「最近使用」表情包：按使用次数取前若干，从各包里按 name 找到真实 Emote 对象。 */
+    private static EmotePackage buildRecentPackage(List<EmotePackage> source) {
+        List<String> recent = com.RobinNotBad.BiliClient.util.EmoteUsageStore.recentNames(24);
+        if (recent.isEmpty()) return null;
+        EmotePackage pkg = new EmotePackage();
+        pkg.id = -1;
+        pkg.text = "最近";
+        pkg.type = 1; //按图片网格渲染
+        pkg.url = "";
+        for (String name : recent) {
+            Emote found = findEmote(source, name);
+            if (found != null) pkg.emotes.add(found);
+        }
+        return pkg;
+    }
+
+    private static Emote findEmote(List<EmotePackage> source, String name) {
+        if (source == null) return null;
+        for (EmotePackage p : source) {
+            if (p == null || p.emotes == null) continue;
+            for (Emote e : p.emotes) if (e != null && name.equals(e.name)) return e;
+        }
+        return null;
     }
 
     static class PagerAdapter extends FragmentPagerAdapter {
@@ -296,36 +327,57 @@ public class EmoteActivity extends BaseActivity {
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            return viewType == 1 ? new Holder(new ImageView(context)) : new TextHolder(new TextView(context));
+            View cell = LayoutInflater.from(context).inflate(R.layout.cell_emote, parent, false);
+            return new Holder(cell);
         }
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
             Emote emote = emotePackage.emotes.get(position);
-            if (holder instanceof Holder) {
+            final Holder h = (Holder) holder;
+            //图标宿主：每档 bind 先清空，按类型塞入图片或文字（复用 viewholder 必须清残留）
+            h.iconHost.removeAllViews();
+            View icon;
+            if (emotePackage.type == 4) {
+                TextView tv = new TextView(context);
+                tv.setSingleLine();
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                tv.setGravity(android.view.Gravity.CENTER);
+                tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+                tv.setTextColor(ThemeManager.getOnSurface());
+                tv.setText(emote.name);
+                icon = tv;
+            } else {
+                ImageView iv = new ImageView(context);
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 //页面退出后仍可能被延迟 bind：先判活，避免 Glide.with(Activity) 抛 IAE
                 if (ToolsUtil.isHostAlive(context)) {
                     Glide.with(context).asDrawable()
                             .transition(GlideUtil.getTransitionOptions())
                             .load(GlideUtil.url(emote.url))
-                            .into(((Holder) holder).itemView);
+                            .into(iv);
                 }
-                ((Holder) holder).itemView.setOnClickListener((view) -> {
-                    if (listener != null) {
-                        listener.onClickEmote(emote);
-                    }
-                });
-            } else {
-                ((TextHolder) holder).itemView.setSingleLine();
-                ((TextHolder) holder).itemView.setEllipsize(TextUtils.TruncateAt.END);
-                ((TextHolder) holder).itemView.setText(emote.name);
-                ((TextHolder) holder).itemView.setOnClickListener((view) -> {
-                    if (listener != null) {
-                        listener.onClickEmote(emote);
-                    }
-                });
+                icon = iv;
             }
-            TooltipCompat.setTooltipText(holder.itemView, emote.alias != null ? emote.alias : emote.name);
+            android.widget.FrameLayout.LayoutParams ip = new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT);
+            h.iconHost.addView(icon, ip);
+            icon.setOnClickListener((view) -> {
+                com.RobinNotBad.BiliClient.util.EmoteUsageStore.recordUse(emote.name);
+                if (listener != null) listener.onClickEmote(emote);
+            });
+            //星标：高频自动或用户手动加星。星标始终显示（未加星时半透明暗淡），
+            //否则用户看不到给低频表情加星的入口——点一下即可加星/取消。
+            boolean starred = com.RobinNotBad.BiliClient.util.EmoteUsageStore.isStarred(emote.name);
+            h.star.setVisibility(View.VISIBLE);
+            setStarColor(h.star, starred);
+            h.star.setOnClickListener(v -> {
+                boolean now = com.RobinNotBad.BiliClient.util.EmoteUsageStore.toggleStar(emote.name);
+                setStarColor(h.star, now);
+            });
+            TooltipCompat.setTooltipText(h.itemView,
+                    (starred ? "★ " : "") + (emote.alias != null ? emote.alias : emote.name));
         }
 
         @Override
@@ -335,7 +387,7 @@ public class EmoteActivity extends BaseActivity {
 
         @Override
         public int getItemViewType(int position) {
-            return emotePackage.type == 4 ? 0 : 1;
+            return 1; //统一用同一个 cell，内部按 type 塞图片/文字
         }
 
         public void setOnClickEmote(OnClickEmoteListener listener) {
@@ -346,21 +398,18 @@ public class EmoteActivity extends BaseActivity {
             void onClickEmote(Emote emote);
         }
 
+        private static void setStarColor(TextView star, boolean starred) {
+            star.setTextColor(starred ? ThemeManager.getPrimary() : ThemeManager.getOnSurfaceVariant());
+        }
+
         static class Holder extends RecyclerView.ViewHolder {
-            private final ImageView itemView;
+            private final android.widget.FrameLayout iconHost;
+            private final TextView star;
 
             public Holder(@NonNull View itemView) {
                 super(itemView);
-                this.itemView = (ImageView) itemView;
-            }
-        }
-
-        static class TextHolder extends RecyclerView.ViewHolder {
-            private final TextView itemView;
-
-            public TextHolder(@NonNull TextView itemView) {
-                super(itemView);
-                this.itemView = itemView;
+                this.iconHost = itemView.findViewById(R.id.emote_icon_host);
+                this.star = itemView.findViewById(R.id.emote_star);
             }
         }
     }

@@ -35,6 +35,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.SettingsBackupUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 
@@ -97,16 +98,29 @@ public class BiliTerminal extends Application {
         if (context == null) {
             SharedPreferencesUtil.sharedPreferences = getSharedPreferences("default", MODE_PRIVATE);
 
-            //回退到原版圆屏：旧版开关只改开关、不预填边距；升级后若圆屏还开着且边距是 0，
-            //补回原版的 5%/3%，避免升级后内容突然顶到屏幕边缘。只补一次，之后用户手动改 0 不再覆盖。
-            if (SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false)
-                    && !SharedPreferencesUtil.getBoolean("round_legacy_padding_applied", false)) {
-                if (SharedPreferencesUtil.getInt("paddingH_percent", 0) == 0
-                        && SharedPreferencesUtil.getInt("paddingV_percent", 0) == 0) {
-                    SharedPreferencesUtil.putInt("paddingH_percent", 5);
-                    SharedPreferencesUtil.putInt("paddingV_percent", 3);
+            //测30：修复「导入设置后再也打不开」。org.json 解析数字只给 Integer/Double，
+            //导入可能把 Float/Long 键写成 Integer；下面 getFitDisplayContext() 启动即读
+            //getFloat("dpi")，类型错配直接 ClassCastException 崩在 Application。
+            //必须在任何 getFloat/getLong 之前做类型自愈（含修复已损坏的旧安装）。
+            SettingsBackupUtil.repairTypes(SharedPreferencesUtil.sharedPreferences);
+
+            //圆屏边距迁移：
+            //① 新装/从未初始化（applied=false）且边距仍是 0：补 15%/15%——正方形阅读区四角
+            //   全部落在圆内所需的最小整数边距（384 圆表上内容区 270x270px、外接圆半径约
+            //   191px < 屏幕半径 192px）；原版 5%/3% 会把内容撑到 346px 出圆。
+            //② 老用户（applied=true）停在旧版自动填入的 5%/3%：用独立标记再迁移一次到 15%，
+            //   否则他们升级后边距还是 5%/3%，内容照样出圆（上一轮审查 R1）。
+            //用户手改过的其它值一律不动；两段各只执行一次。
+            if (SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false)) {
+                if (!SharedPreferencesUtil.getBoolean("round_legacy_padding_applied", false)) {
+                    if (SharedPreferencesUtil.getInt("paddingH_percent", 0) == 0
+                            && SharedPreferencesUtil.getInt("paddingV_percent", 0) == 0) {
+                        SharedPreferencesUtil.putInt("paddingH_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
+                        SharedPreferencesUtil.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
+                    }
+                    SharedPreferencesUtil.putBoolean("round_legacy_padding_applied", true);
                 }
-                SharedPreferencesUtil.putBoolean("round_legacy_padding_applied", true);
+                migrateLegacyRoundPadding();
             }
 
             context = getFitDisplayContext(this);
@@ -386,6 +400,32 @@ public class BiliTerminal extends Application {
         } catch (Throwable e) {
             return true;
         }
+    }
+
+    /**
+     * 老用户圆屏边距一次性迁移（审查 R1）：把旧版自动填入的 5%/3% 升级到 15%/15%。
+     *
+     * <p>旧逻辑用 {@code round_legacy_padding_applied} 标记「只填一次」，当时填入的是 5%/3%；
+     * 后来默认值改成 15%，但已标记的老用户不会再被写入，仍停在 5%/3% 而出圆。这里用
+     * 独立标记 {@code round_15_migration_applied} 再补一次迁移，且不覆盖用户手改值。
+     */
+    static void migrateLegacyRoundPadding() {
+        if (SharedPreferencesUtil.getBoolean("round_15_migration_applied", false)) return;
+        if (isLegacyDefaultPadding(
+                SharedPreferencesUtil.getInt("paddingH_percent", 0),
+                SharedPreferencesUtil.getInt("paddingV_percent", 0))) {
+            SharedPreferencesUtil.putInt("paddingH_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
+            SharedPreferencesUtil.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
+        }
+        SharedPreferencesUtil.putBoolean("round_15_migration_applied", true);
+    }
+
+    /**
+     * 是否旧版自动填入的默认边距（水平 5% / 垂直 3%）。用户手改过的其它组合一律返回 false。
+     * 抽成纯方法便于 JVM 单测钉住「只迁旧默认值、不碰手改值」。
+     */
+    static boolean isLegacyDefaultPadding(int paddingH, int paddingV) {
+        return paddingH == 5 && paddingV == 3;
     }
 
 }

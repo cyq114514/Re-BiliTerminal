@@ -58,6 +58,8 @@ public final class PlayerSentinel {
                         .putString(KEY_STAGE, stage)
                         .putString(KEY_TRAIL, stage)
                         .commit();
+                //加载可视化：复用同一条打点链，开新会话时重置内存轨迹（不影响上面的落盘）
+                LoadStageTracker.get().reset(stage);
             } catch (Throwable t) {
                 Logu.e("player_sentinel", "begin 失败: " + t);
             }
@@ -89,6 +91,8 @@ public final class PlayerSentinel {
                     .putString(KEY_STAGE, stage)
                     .putString(KEY_TRAIL, trail + "→" + stage)
                     .commit();
+            //加载可视化：与落盘同一处同步喂内存轨迹，零重复打点
+            LoadStageTracker.get().stage(stage);
             //顺带把崩溃上报的 page 指向当前阶段：崩溃发生在播放页还没来得及 resumed 时，
             //page 字段原本记的是上一个页面，看起来就像"播放页从没崩过"
             CrashUploader.setCurrentPage("播放链路:" + stage);

@@ -162,18 +162,16 @@ public class SettingUIActivity extends BaseActivity {
             SwitchMaterial round = findViewById(R.id.switch_round);
             round.setChecked(SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
             round.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                if (isChecked) {
-                    uiPaddingH.setText("5");
-                    uiPaddingV.setText("3");
-                    SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true);
-                    updateRoundModeDesc(findViewById(R.id.switch_round_desc));
-                    MsgUtil.showMsg("界面边距已更改\n可以手动微调喵");
-                } else {
-                    uiPaddingH.setText("0");
-                    uiPaddingV.setText("0");
-                    SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false);
-                    updateRoundModeDesc(findViewById(R.id.switch_round_desc));
-                }
+                int padding = isChecked ? ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT : 0;
+                SharedPreferencesUtil.getSharedPreferences().edit()
+                        .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, isChecked)
+                        .putInt("paddingH_percent", padding)
+                        .putInt("paddingV_percent", padding)
+                        .apply();
+                uiPaddingH.setText(String.valueOf(padding));
+                uiPaddingV.setText(String.valueOf(padding));
+                updateRoundModeDesc(findViewById(R.id.switch_round_desc));
+                if (isChecked) MsgUtil.showMsg("界面边距已更改\n可以手动微调喵");
             });
             //三态布局策略：点说明文字弹选择（复用现有说明位，不新增控件，避免与视觉体系改造抢布局文件）
             TextView roundDesc = findViewById(R.id.switch_round_desc);
@@ -181,6 +179,8 @@ public class SettingUIActivity extends BaseActivity {
                 updateRoundModeDesc(roundDesc);
                 roundDesc.setOnClickListener(view -> showRoundModeDialog());
             }
+
+            //qookie 主题全局开关与入口已迁至一级设置项「qookie 主题设置」，本页不再重复。
 
             //横屏模式（2026-11-28 UI 巡检新增）：ui_landscape 早已被 BaseActivity / PlayerActivity
             //读取，但一直没有设置入口；词典笔这类原生横屏设备被锁竖屏时无法自助修正。

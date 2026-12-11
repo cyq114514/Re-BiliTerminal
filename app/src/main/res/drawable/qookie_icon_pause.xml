@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- qookie 暂停键 glyph：沿用旧版 btn_player_pause 的双竖条轮廓（去掉自带灰底圆，纯白色实心由 tint 着色） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@color/textwhite"
+        android:pathData="M7,5h3.5v14H7zM13.5,5H17v14h-3.5z" />
+</vector>

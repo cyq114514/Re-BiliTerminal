@@ -218,12 +218,23 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
         }
 
         public void setFollowed(boolean followed, boolean mutualFollow) {
-            msgBtn.setVisibility((followed ? View.VISIBLE : View.GONE));
-            //颜色走资源：关注=主题粉、已关注=卡片灰。原来是硬编码 ARGB，
-            //既对不上 @color/bili_pink，也和 ButtonStyle 的卡片语言不一致
+            //用户反馈（关注前两个按钮靠很近、没对齐，关注后才正常）：msgBtn 原来未关注时
+            //用 GONE/INVISIBLE 隐藏，而 favBtn 的约束是 Start_toEndOf(msgBtn)，未关注时
+            //收藏夹被拉到贴着关注按钮，看起来"靠很近又没对齐"。
+            //测29按用户要求改为**私信常显**：未关注也能私信，两个按钮常驻关注按钮下方；
+            //自身/未登录主页的显隐在 bind() 按 mid 决定，不在这里随关注态变。
+            //颜色统一走主题强调色（用户反馈"都没有跟随主题色变色"）：关注未关注用主题色，
+            //已关注用卡片灰；私信/收藏夹跟随当前主题强调色。原先后两个写死 @color/bili_pink 不跟随主题。
+            int primary = ThemeManager.getPrimary();
             followBtn.setBackgroundTintList(ColorStateList.valueOf(followed
                     ? ContextCompat.getColor(itemView.getContext(), R.color.btn_followed_bg)
-                    : ThemeManager.getPrimary()));
+                    : primary));
+            msgBtn.setBackgroundTintList(ColorStateList.valueOf(primary));
+            favBtn.setBackgroundTintList(ColorStateList.valueOf(primary));
+            int onPrimary = ThemeManager.getOnPrimary();
+            followBtn.setTextColor(followed ? ThemeManager.getOnSurface() : onPrimary);
+            msgBtn.setTextColor(onPrimary);
+            favBtn.setTextColor(onPrimary);
             //三态文案：未关注「关注」/ 已关注「已关注」/ 互关「已互关」，与关注列表页口径一致
             if (followed && mutualFollow) followBtn.setText("已互关");
             else if (followed) followBtn.setText("已关注");
@@ -376,6 +387,14 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
 
             this.setFollowed(userInfo.followed, userInfo.mutualFollow);
 
+            //测29：私信与收藏夹常驻关注按钮下方。未关注也能私信，所以私信不再随关注态隐藏；
+            //只有「自己主页 / 未登录」才隐藏（无法给自己发私信，收藏入口在「我的」页）。
+            //holder 复用必须每次显式重设显隐，否则从上一个用户带过来的 GONE 会残留。
+            if (userInfo.mid == currentMid || currentMid == 0 || userInfo.mid == 0) {
+                this.msgBtn.setVisibility(View.GONE);
+            } else {
+                this.msgBtn.setVisibility(View.VISIBLE);
+            }
             //「收藏夹」只对他人主页显示：自己的收藏入口在「我的」页，避免两套编辑入口
             if (userInfo.mid == currentMid || userInfo.mid == 0) {
                 this.favBtn.setVisibility(View.GONE);
@@ -427,7 +446,7 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
                 ConstraintLayout layout = (ConstraintLayout) itemView;
                 ConstraintSet constraintSet = new ConstraintSet();
                 constraintSet.clone(layout);
-                constraintSet.connect(R.id.divider, ConstraintSet.TOP, R.id.followBtn, ConstraintSet.BOTTOM);
+                constraintSet.connect(R.id.divider, ConstraintSet.TOP, R.id.favBtn, ConstraintSet.BOTTOM);
                 constraintSet.applyTo(layout);
             }
 

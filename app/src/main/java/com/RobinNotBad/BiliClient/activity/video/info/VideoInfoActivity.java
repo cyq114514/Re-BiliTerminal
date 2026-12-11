@@ -16,7 +16,9 @@ import com.RobinNotBad.BiliClient.activity.reply.ReplyFragment;
 import com.RobinNotBad.BiliClient.adapter.viewpager.ViewPagerFragmentAdapter;
 import com.RobinNotBad.BiliClient.event.ReplyEvent;
 import com.RobinNotBad.BiliClient.helper.TutorialHelper;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.AnimationUtils;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -70,11 +72,24 @@ public class VideoInfoActivity extends BaseActivity {
 
         //一键回首页（1.3.2 反馈）：详情→播放→详情层层嵌套，回首页要连按多次返回。
         //顶栏放一个房子图标（默认 gone，此布局被多个页面共用），点击跳菜单页；
-        //不清理返回栈，从菜单按返回还能回到这个详情页
+        //不清理返回栈，从菜单按返回还能回到这个详情页。
+        //「长按标题栏呼出菜单」开关（非圆屏）：隐藏小房子，改为长按标题栏弹菜单。
+        //圆屏下小房子本就被收进底部「⋮」，不受此开关影响，保持圆屏口径不变。
         View homeBtn = findViewById(R.id.home_btn);
+        boolean longPressMenu = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.HOME_LONG_PRESS_MENU, false)
+                && !ScreenProfile.isRoundLayoutEnabled(this);
         if (homeBtn != null) {
-            homeBtn.setVisibility(View.VISIBLE);
-            homeBtn.setOnClickListener(v -> startActivity(new Intent(this, MenuActivity.class)));
+            if (longPressMenu) {
+                homeBtn.setVisibility(View.GONE);
+                View topBar = findViewById(R.id.top);
+                if (topBar != null) topBar.setOnLongClickListener(v -> {
+                    showHomeMenu();
+                    return true;
+                });
+            } else {
+                homeBtn.setVisibility(View.VISIBLE);
+                homeBtn.setOnClickListener(v -> startActivity(new Intent(this, MenuActivity.class)));
+            }
         }
 
         viewPager = findViewById(R.id.viewPager);
@@ -83,6 +98,17 @@ public class VideoInfoActivity extends BaseActivity {
         else initVideoInfoView();
     }
 
+
+    /** 长按标题栏弹出的快捷菜单：当前放「回首页」，与房子图标同一目标，不清理返回栈 */
+    private void showHomeMenu() {
+        new AdaptiveDialog.Builder(this)
+                .setTitle("页面操作")
+                .setItems(new String[]{"回到首页"}, (dialog, which) -> {
+                    if (which == 0) startActivity(new Intent(this, MenuActivity.class));
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
 
     public void initMediaInfoView() {
         setPageName("番剧详情");

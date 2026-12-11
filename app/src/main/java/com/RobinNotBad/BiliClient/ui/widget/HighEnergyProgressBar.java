@@ -1,6 +1,4 @@
 package com.RobinNotBad.BiliClient.ui.widget;
-import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
-
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -8,13 +6,23 @@ import android.graphics.Path;
 import android.util.AttributeSet;
 
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
 
-public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSeekBar {
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+
+public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSeekBar
+        implements ThemeManager.OnThemeChangedListener {
     private float[] highEnergyData;
     //归一化+pow 后的绘制曲线缓存（见 rebuildRenderData）
     private float[] renderData;
     private Paint linePaint;
     private Paint fillPaint;
+    //无高能进度条/数据未加载时的兜底横线（底段 + 已播放段），保证始终"有线条"，
+    //而不是只剩 14dp 的圆形 thumb 在走。线跟随主题色。
+    private Paint plainTrackPaint;
+    private Paint plainFillPaint;
     private int stepSec = 10;
     private boolean showHighEnergy = true;
 
@@ -40,8 +48,6 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
     private void init() {
         linePaint = new Paint();
         linePaint.setAntiAlias(true);
-        //高能波形走主题色派生（保留原 alpha），旧粉 FB7299 不随主题（批次6）
-        linePaint.setColor((ThemeManager.getPrimary() & 0x00FFFFFF) | 0xA8000000);
         linePaint.setStyle(Paint.Style.STROKE);
         linePaint.setStrokeWidth(2f * getContext().getResources().getDisplayMetrics().density); // 2dp线宽
         linePaint.setStrokeCap(Paint.Cap.ROUND);
@@ -49,8 +55,43 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
 
         fillPaint = new Paint();
         fillPaint.setAntiAlias(true);
-        fillPaint.setColor((ThemeManager.getPrimary() & 0x00FFFFFF) | 0x33000000);
         fillPaint.setStyle(Paint.Style.FILL);
+
+        float density = getContext().getResources().getDisplayMetrics().density;
+        plainTrackPaint = new Paint();
+        plainTrackPaint.setAntiAlias(true);
+        plainTrackPaint.setColor(ContextCompat.getColor(getContext(), R.color.text_transparent));
+        plainTrackPaint.setStyle(Paint.Style.STROKE);
+        plainTrackPaint.setStrokeWidth(2f * density);
+        plainTrackPaint.setStrokeCap(Paint.Cap.ROUND);
+        plainFillPaint = new Paint();
+        plainFillPaint.setAntiAlias(true);
+        plainFillPaint.setStyle(Paint.Style.STROKE);
+        plainFillPaint.setStrokeWidth(2f * density);
+        plainFillPaint.setStrokeCap(Paint.Cap.ROUND);
+        onThemeChanged();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ThemeManager.addListener(this);
+        onThemeChanged();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        ThemeManager.removeListener(this);
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void onThemeChanged() {
+        int primary = ThemeManager.getPrimary();
+        linePaint.setColor(ColorUtils.setAlphaComponent(primary, 0xA8));
+        fillPaint.setColor(ColorUtils.setAlphaComponent(primary, 0x33));
+        plainFillPaint.setColor(primary);
+        invalidate();
     }
 
     /**
@@ -112,6 +153,14 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
         //会整片盖在上面——手表上 20dp 高的控件里那条 2dp 折线基本看不见。
         //现在拆成两半：填充当底色垫在轨道下，折线压在最上层。
         boolean hasWave = showHighEnergy && renderData != null && buildPaths();
+
+        //没有高能数据（未加载/加载失败/已关闭）时，必须仍有一条进度横线，
+        //不能只剩 14dp 的白色圆形 thumb 在那走。底段画在 super 之下（不盖 thumb），
+        //已播放段画在 super 之上（盖住系统 progress 的淡色），thumb 始终最清晰。
+        if (!hasWave) {
+            drawPlainTrack(canvas, true);
+        }
+
         if (hasWave) {
             canvas.drawPath(fillPath, fillPaint);
         }
@@ -120,6 +169,36 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
 
         if (hasWave) {
             canvas.drawPath(linePath, linePaint);
+        } else {
+            drawPlainTrack(canvas, false);
+        }
+    }
+
+    /**
+     * 无高能数据时补画的进度横线。
+     *
+     * @param background true=画整条半透明底段（在 super 之前，不盖 thumb）；
+     *                   false=画主题色已播放段（在 super 之后，盖住系统淡色 progress）。
+     */
+    private void drawPlainTrack(Canvas canvas, boolean background) {
+        int width = getWidth() - getPaddingLeft() - getPaddingRight();
+        int height = getHeight() - getPaddingTop() - getPaddingBottom();
+        int max = getMax();
+        if (width <= 0 || height <= 0 || max <= 0) return;
+
+        float startX = getPaddingLeft();
+        //进度条视觉中线：与系统 seekbar 的 thumb 中心对齐
+        float centerY = getPaddingTop() + height / 2f;
+
+        if (background) {
+            //整条半透明底段，画在 super 之前，不盖住 thumb
+            canvas.drawLine(startX, centerY, startX + width, centerY, plainTrackPaint);
+        } else {
+            //主题色已播放段，画在 super 之后，盖住系统淡色 progress
+            float ratio = Math.min(1f, Math.max(0f, getProgress() / (float) max));
+            if (ratio > 0f) {
+                canvas.drawLine(startX, centerY, startX + width * ratio, centerY, plainFillPaint);
+            }
         }
     }
 
