@@ -22,6 +22,7 @@ import com.RobinNotBad.BiliClient.activity.privacy.CalcSettingsActivity;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PrivacyLockUtil;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 /**
@@ -189,22 +190,22 @@ public class CalculatorActivity extends Activity {
     /**
      * 圆屏适配（用户反馈 2026-11-07：手表上按键太小、输入框太大）。
      *
+     * <p>形态判定统一走 {@link ScreenProfile} 的三态：此前直接读 {@code Configuration.isScreenRound()}
+     * 且没有 API 版本兜底以外的手段，结果是「强制圆屏」在方屏上不生效、「强制方屏」在圆表上拦不住，
+     * 同一台设备计算器与其它页面的结论不一致。
+     *
      * <p>圆内一个居中矩形的最大宽度由它离圆心多远决定（见 {@link #applyRoundInsets()}），
      * 所以这里只定字号与上下留白：底部一行必须抬高——圆弧最下缘的可用宽度趋近 0，
      * 末行贴着屏幕底部时四个键全在圆外；留出 10% 屏高后末行才有一段能放下按键的宽度。
      * 显示区字号同时压到 26sp，把省下来的高度让给键盘。
      */
     private void applyRoundLayout() {
-        boolean round = false;
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
-                round = getResources().getConfiguration().isScreenRound();
-        } catch (Throwable ignored) {
-        }
-        if (!round) return;
+        ScreenProfile.Profile profile = ScreenProfile.current(this);
+        if (!profile.specialPagesRound) return;
         roundScreen = true;
 
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+
         ViewGroup keypad = findViewById(R.id.calc_keypad);
         if (keypad == null) return;
 

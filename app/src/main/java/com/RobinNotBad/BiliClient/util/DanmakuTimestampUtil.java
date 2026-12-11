@@ -21,11 +21,51 @@ public class DanmakuTimestampUtil {
     /** 允许的最大跳转目标：24 小时，防脏数据导致 seek 到一个离谱的位置 */
     private static final long MAX_SECONDS = 24 * 3600L;
 
-    //(?<!\d) 与 (?!\d) 保证匹配到的不是更长数字的一部分
-    private static final Pattern TIME_PATTERN = Pattern.compile(
-            "(?<!\\d)(\\d{1,2})\\s*[:：]\\s*(\\d{1,2})(?:\\s*[:：]\\s*(\\d{1,2}))?(?!\\d)");
+    /**
+     * 冒号字符组：半角 {@code :} 与全角 {@code ：}。
+     *
+     * <p><b>全角必须写在最前面，顺序不能反。</b> Android 的 {@code java.util.regex} 是 ICU 实现：
+     * 字符组里一旦出现 {@code [:} 这组相邻字符，ICU 会把它当成 POSIX 字符组/Unicode 属性的开头，
+     * 一路往后找 {@code :]} 收尾，找不到就抛 {@code PatternSyntaxException: Incorrect Unicode property}。
+     * 写成 {@code [：:]} 则正常（来源：RE 项目 2026-12-04 线上崩溃，API 34 实测）。
+     *
+     * <p>JDK 的实现接受 {@code [:：]} 这种写法，所以编译与 JVM 单测都发现不了，
+     * 只能靠 {@code DanmakuTimestampUtilTest} 盯住字面量。
+     */
+    private static final String COLON = "[：:]";
+
+    /** 时间点正则；{@code (?<!\d)} / {@code (?!\d)} 保证匹配到的不是更长数字的一部分 */
+    static final String TIMESTAMP_REGEX =
+            "(?<!\\d)(\\d{1,2})\\s*" + COLON + "\\s*(\\d{1,2})(?:\\s*" + COLON + "\\s*(\\d{1,2}))?(?!\\d)";
+
+    private static volatile Pattern timePattern;
+    private static volatile boolean timePatternReady;
 
     private DanmakuTimestampUtil() {
+    }
+
+    /**
+     * 取编译好的正则；编译失败返回 null。
+     *
+     * <p>不在静态字段初始化里直接 compile：正则只要编不过，本类就会变成 erroneous 类，
+     * 第一次调用抛 {@code ExceptionInInitializerError}、之后每次访问抛 {@code NoClassDefFoundError}，
+     * 整个播放页只要碰一下「点弹幕跳转」就崩。延迟 + 兜底之后，最坏情况只是时间戳不再识别。
+     */
+    private static Pattern timePattern() {
+        if (timePatternReady) return timePattern;
+        synchronized (DanmakuTimestampUtil.class) {
+            if (!timePatternReady) {
+                try {
+                    timePattern = Pattern.compile(TIMESTAMP_REGEX);
+                } catch (Throwable t) {
+                    //这里必须 catch Throwable：PatternSyntaxException 之外还可能是 ICU 的其他运行时异常
+                    Logu.e("DanmakuTimestampUtil", "时间戳正则编译失败：" + t);
+                    timePattern = null;
+                }
+                timePatternReady = true;
+            }
+            return timePattern;
+        }
     }
 
     /**
@@ -35,7 +75,9 @@ public class DanmakuTimestampUtil {
      */
     public static long parseTimestampMs(String text) {
         if (text == null || text.isEmpty()) return -1;
-        Matcher matcher = TIME_PATTERN.matcher(text);
+        Pattern pattern = timePattern();
+        if (pattern == null) return -1;
+        Matcher matcher = pattern.matcher(text);
         while (matcher.find()) {
             try {
                 int hour = 0;
