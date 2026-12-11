@@ -16,6 +16,12 @@
         android:layout_height="match_parent"
         android:layout_centerInParent="true" />
 
+    <View
+        android:id="@+id/video_aspect_mask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bgblack" />
+
     <master.flame.danmaku.ui.widget.DanmakuView
         android:id="@+id/sv_danmaku"
         android:layout_width="match_parent"

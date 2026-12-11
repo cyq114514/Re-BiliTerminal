@@ -4,9 +4,14 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
+import android.text.Spannable;
+import android.text.SpannableString;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
 import android.util.Log;
 import android.util.Pair;
 import android.view.KeyEvent;
@@ -19,6 +24,7 @@ import androidx.lifecycle.Lifecycle;
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.api.MessageApi;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity;
@@ -39,11 +45,13 @@ import com.RobinNotBad.BiliClient.activity.video.shortvideo.ShortVideoPlayerActi
 import com.RobinNotBad.BiliClient.activity.video.TimelineActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
 import com.RobinNotBad.BiliClient.adapter.MenuGridAdapter;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
+import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.RobinNotBad.BiliClient.util.UpdateLog;
@@ -64,6 +72,14 @@ public class MenuActivity extends BaseActivity {
     private MaterialButton dynamicButton;
     private MaterialButton messageButton;
     private MenuGridAdapter menuGridAdapter;
+    private final Handler unreadHandler = new Handler(Looper.getMainLooper());
+    private final Runnable pollUnread = new Runnable() {
+        @Override
+        public void run() {
+            CenterThreadPool.run(MessageApi::refreshMenuUnread);
+            unreadHandler.postDelayed(this, 30_000L);
+        }
+    };
     /** 根菜单双击返回：第一次提示，2 秒内第二次才退出（兼容手表右滑模拟返回键） */
     private long lastBackPressedAt;
 
@@ -79,7 +95,9 @@ public class MenuActivity extends BaseActivity {
                 @Override
                 public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
                     if (SharedPreferencesUtil.DYNAMIC_UPDATE_NUM.equals(key)
-                            || SharedPreferencesUtil.MESSAGE_UPDATE_NUM.equals(key)) {
+                            || SharedPreferencesUtil.MESSAGE_UPDATE_NUM.equals(key)
+                            || SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE.equals(key)
+                            || SharedPreferencesUtil.mid.equals(key)) {
                         runOnUiThread(MenuActivity.this::refreshBadges);
                     }
                 }
@@ -165,7 +183,7 @@ public class MenuActivity extends BaseActivity {
 
         boolean newUi = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true);
         int dynamicUpdateNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
-        int messageUpdateNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0);
+        int messageUpdateNum = MessageApi.getMenuUnreadCount();
 
         if (newUi) {
             //新版美学：圆形描边按钮网格（图标 + 标签 + 更新数粉色徽章）
@@ -229,12 +247,8 @@ public class MenuActivity extends BaseActivity {
                         materialButton.setText(btnText);
                         break;
                     case "message":
-                        String messageBtnText = Objects.requireNonNull(btnNames.get(btn)).first;
                         messageButton = materialButton;
-                        if (messageUpdateNum > 0) {
-                            messageBtnText = messageBtnText + " (" + messageUpdateNum + ")";
-                        }
-                        materialButton.setText(messageBtnText);
+                        updateLegacyMessageBadge(messageUpdateNum);
                         break;
                     default:
                         materialButton.setText(Objects.requireNonNull(btnNames.get(btn)).first);
@@ -281,6 +295,14 @@ public class MenuActivity extends BaseActivity {
         UpdateManager.autoCheck(this);
         Log.e("debug", "MenuActivity onResume in: " + (System.currentTimeMillis() - time));
         refreshBadges();
+        unreadHandler.removeCallbacks(pollUnread);
+        unreadHandler.post(pollUnread);
+    }
+
+    @Override
+    protected void onPause() {
+        unreadHandler.removeCallbacks(pollUnread);
+        super.onPause();
     }
 
     /** 把最新的动态/消息未读数刷到菜单（新版徽章与旧版按钮共用）。 */
@@ -288,7 +310,7 @@ public class MenuActivity extends BaseActivity {
         if (isFinishing() || isDestroyed()) return;
 
         int dynamicNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
-        int messageNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0);
+        int messageNum = MessageApi.getMenuUnreadCount();
 
         if (menuGridAdapter != null) {
             //新版菜单：更新数以徽章形式刷新
@@ -300,11 +322,20 @@ public class MenuActivity extends BaseActivity {
             if (dynamicNum > 0) btnText = btnText + " (" + dynamicNum + ")";
             dynamicButton.setText(btnText);
         }
-        if (messageButton != null) {
-            String messageBtnText = Objects.requireNonNull(btnNames.get("message")).first;
-            if (messageNum > 0) messageBtnText = messageBtnText + " (" + messageNum + ")";
-            messageButton.setText(messageBtnText);
+        if (messageButton != null) updateLegacyMessageBadge(messageNum);
+    }
+
+    private void updateLegacyMessageBadge(int count) {
+        String label = Objects.requireNonNull(btnNames.get("message")).first;
+        if (count <= 0) {
+            messageButton.setText(label);
+            return;
         }
+        int dotPosition = label.length() + 1;
+        SpannableString withBadge = new SpannableString(label + " ● " + count);
+        withBadge.setSpan(new ForegroundColorSpan(ThemeManager.getError()), dotPosition,
+                dotPosition + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        messageButton.setText(withBadge);
     }
 
     @Override

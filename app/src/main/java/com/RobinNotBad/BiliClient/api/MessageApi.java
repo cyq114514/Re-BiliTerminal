@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.api;
 
+import android.content.SharedPreferences;
 import android.text.SpannableString;
 import android.util.Pair;
 
@@ -11,6 +12,7 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.GsonUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.google.gson.JsonParseException;
 import com.google.gson.annotations.SerializedName;
 
 import org.json.JSONException;
@@ -19,6 +21,7 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.Response;
 
@@ -109,12 +112,20 @@ public class MessageApi {
         @SerializedName("content") public String content;
     }
 
-    private static UnreadData getUnreadData() {
-        try {
-            String json = NetWorkUtil.getJson("https://api.bilibili.com/x/msgfeed/unread").toString();
-            ApiResponse<UnreadData> resp = GsonUtil.fromJson(json, new com.google.gson.reflect.TypeToken<ApiResponse<UnreadData>>(){}.getType());
-            return (resp != null && resp.isSuccess() && resp.data != null) ? resp.data : new UnreadData();
-        } catch (Exception e) { return new UnreadData(); }
+    private static final AtomicBoolean MENU_UNREAD_IN_FLIGHT = new AtomicBoolean();
+
+    private static UnreadData fetchUnreadData(String url) throws IOException, JSONException {
+        String json = NetWorkUtil.getJson(url).toString();
+        ApiResponse<UnreadData> response = GsonUtil.fromJson(json,
+                new com.google.gson.reflect.TypeToken<ApiResponse<UnreadData>>() {}.getType());
+        if (response == null || !response.isSuccess() || response.data == null) {
+            throw new IOException("无法读取未读消息数");
+        }
+        return response.data;
+    }
+
+    private static UnreadData getUnreadData() throws IOException, JSONException {
+        return fetchUnreadData("https://api.bilibili.com/x/msgfeed/unread");
     }
 
     public static JSONObject getUnread() throws IOException, JSONException {
@@ -122,16 +133,69 @@ public class MessageApi {
         return new JSONObject().put("at", d.at).put("like", d.like).put("reply", d.reply).put("system", d.sys_msg);
     }
 
-    public static int checkMessageUnread() { UnreadData d = getUnreadData(); return d.at + d.reply; }
+    private static final String MENU_UNREAD_ACCOUNT = "menu_unread_account";
+    private static final String MENU_UNREAD_FEED = "menu_unread_feed";
+    private static final String MENU_UNREAD_DIRECT = "menu_unread_direct";
 
-    public static int checkPrivateMsgUnread() {
+    static int feedUnreadCount(UnreadData feed) {
+        return feed.at + feed.reply + feed.like;
+    }
+
+    static int directUnreadCount(UnreadData messages) {
+        return messages.unfollow_unread + messages.follow_unread + messages.unfollow_push_msg
+                + messages.dustbin_push_msg + messages.dustbin_unread + messages.biz_msg_unfollow_unread
+                + messages.biz_msg_follow_unread + messages.custom_unread;
+    }
+
+    private static long menuUnreadAccount() {
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, true)) return 0;
+        return SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
+    }
+
+    public static int getMenuUnreadCount() {
+        long account = menuUnreadAccount();
+        if (account == 0 || account != SharedPreferencesUtil.getLong(MENU_UNREAD_ACCOUNT, 0)) return 0;
+        return SharedPreferencesUtil.getInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0);
+    }
+
+    private static void updateMenuUnread(long account, String source, int count) {
+        if (account != menuUnreadAccount()) return;
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        SharedPreferences.Editor editor = prefs.edit();
+        String otherSource = MENU_UNREAD_FEED.equals(source) ? MENU_UNREAD_DIRECT : MENU_UNREAD_FEED;
+        int otherCount = 0;
+        if (account == prefs.getLong(MENU_UNREAD_ACCOUNT, 0)) {
+            otherCount = prefs.getInt(otherSource, 0);
+        } else {
+            editor.remove(otherSource);
+        }
+        editor.putLong(MENU_UNREAD_ACCOUNT, account)
+                .putInt(source, count)
+                .putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, count + otherCount)
+                .apply();
+    }
+
+    /** 两类接口独立更新，弱网时保留失败来源的上一次计数。 */
+    public static void refreshMenuUnread() {
+        long account = menuUnreadAccount();
+        if (account == 0 || !MENU_UNREAD_IN_FLIGHT.compareAndSet(false, true)) return;
         try {
-            String json = NetWorkUtil.getJson("https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread").toString();
-            ApiResponse<UnreadData> resp = GsonUtil.fromJson(json, new com.google.gson.reflect.TypeToken<ApiResponse<UnreadData>>(){}.getType());
-            if (resp == null || resp.data == null) return 0;
-            UnreadData d = resp.data;
-            return d.unfollow_unread + d.follow_unread + d.unfollow_push_msg + d.dustbin_push_msg + d.dustbin_unread + d.biz_msg_unfollow_unread + d.biz_msg_follow_unread + d.custom_unread;
-        } catch (Exception e) { return 0; }
+            try {
+                updateMenuUnread(account, MENU_UNREAD_FEED, feedUnreadCount(getUnreadData()));
+            } catch (IOException | JSONException | JsonParseException ignored) {
+                // 保留互动消息的上一次成功计数。
+            }
+            if (account != menuUnreadAccount()) return;
+            try {
+                UnreadData messages = fetchUnreadData(
+                        "https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread");
+                updateMenuUnread(account, MENU_UNREAD_DIRECT, directUnreadCount(messages));
+            } catch (IOException | JSONException | JsonParseException ignored) {
+                // 保留私信的上一次成功计数。
+            }
+        } finally {
+            MENU_UNREAD_IN_FLIGHT.set(false);
+        }
     }
 
     public static int checkGroupMsgUnread() {

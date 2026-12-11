@@ -151,7 +151,6 @@ import master.flame.danmaku.danmaku.util.DanmakuUtils;
 import master.flame.danmaku.danmaku.parser.IDataSource;
 import master.flame.danmaku.danmaku.parser.android.BiliDanmukuParser;
 import master.flame.danmaku.danmaku.parser.android.BiliProtobufDanmakuParser;
-import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.WebSocket;
@@ -171,7 +170,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     //（旧代码里表现出来就是 prepared 回调读到 null 的 mDanmakuView，线上 2 例 NPE）
     private volatile boolean destroyed = false;
 
-    private IjkMediaPlayer ijkPlayer;
+    private volatile IjkMediaPlayer ijkPlayer;
     private volatile IDanmakuView mDanmakuView;
     private volatile DanmakuContext mContext;
 
@@ -213,7 +212,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private TextView loading_trace_text;
     public TextView text_title, text_subtitle, text_audio_title, text_audio_subtitle;
 
-    private Timer progressTimer, speedTimer, loadingTimer, onlineTimer, surfaceTimer;
+    private Timer progressTimer, speedTimer, loadingTimer, onlineTimer;
     private Handler mainHandler;
     /** 定时关闭到期时刻（elapsedRealtime，0 = 未启用）；视频播放归本页所有，到点直接 finish() */
     private long sleepTimerDeadline = 0;
@@ -245,9 +244,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private int savedMediaVolumeForMute = -1;
     /** 音量键：短按系统音量 ±1 档 + 居中提示，按住 600ms 弹无极调音 */
     private VolumeKeyHelper volumeKeyHelper;
-    //切后台回来黑屏：surface 在后台被销毁后播放器停在暂停态，读线程不会自己吐帧，
-    //必须在 surface 重建后重新挂载并强解一帧（见 repaintPausedFrame）
-    private volatile boolean surfaceLostWhileBackground;
+    private boolean surfaceNeedsRebind;
+    private boolean awaitingPlaybackSurface;
+    private IjkMediaPlayer pausedRepaintPlayer;
+    private final Runnable finishPausedRepaintCallback = this::finishPausedRepaint;
+    private final Runnable pausedRepaintTimeout = this::finishPausedRepaint;
+    private boolean livePausedForBackground;
+    private boolean liveReconnectPending;
+    private boolean liveReconnectDeferred;
+    private boolean isBuffering;
+    private boolean bufferingOverlayVisible;
+    private int bufferingStartPosition;
+    private View videoAspectMask;
+    private boolean videoAspectKnown;
     /**
      * 用户是否主动处于暂停态。
      *
@@ -1036,6 +1045,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         text_title = findViewById(R.id.text_title);
         text_volume = findViewById(R.id.showsound);
         layout_video = findViewById(R.id.videoArea);
+        videoAspectMask = findViewById(R.id.video_aspect_mask);
+        layout_video.addOnLayoutChangeListener((v, left, top, right, bottom,
+                oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (videoAspectKnown && isPrepared && video_width > 0 && video_height > 0
+                    && right - left == video_width && bottom - top == video_height) {
+                videoAspectMask.setVisibility(View.GONE);
+            }
+        });
         mDanmakuView = findViewById(R.id.sv_danmaku);
         batteryText = findViewById(R.id.battery_text);
 
@@ -2206,6 +2223,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * native release 在 player-ops 线程执行。release 内部含 stop 的清理动作，
      * 不必再单独调 stop（少一次 native join，阻塞面减半）。*/
     private void retirePlayer() {
+        finishPausedRepaint();
+        awaitingPlaybackSurface = false;
+        clearBuffering();
         final IjkMediaPlayer old = ijkPlayer;
         if (old == null) return;
         ijkPlayer = null;
@@ -2227,71 +2247,185 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     // ---------------------------------------------------------------- 回前台画面恢复
 
-    /** 把某个 SurfaceHolder 重新挂到播放器上；实例可能已被释放，所有入口都做空值/异常保护。 */
-    private void attachSurface(SurfaceHolder holder) {
-        if (destroyed || ijkPlayer == null || holder == null) return;
-        try {
-            ijkPlayer.setDisplay(holder);
-        } catch (Throwable t) {
-            Logu.e("surface", "重新挂载 surface 失败：" + t);
-        }
+    private boolean hasPlaybackSurface() {
+        if (isAudioOnlyMode) return true;
+        if (useTextureView()) return mSurfaceTexture != null;
+        if (surfaceView == null) return false;
+        Surface surface = surfaceView.getHolder().getSurface();
+        return surface != null && surface.isValid();
     }
 
-    /**
-     * 暂停态下把当前帧重画一遍。
-     *
-     * <p>切后台回来时 surface 被销毁重建、播放器还停在暂停态：读线程不跑，谁都不会去画新 surface，
-     * 于是整块画面黑着（声音和进度都正常）。这里用 seek 到「当前位置 ±1ms」逼解码器从关键帧重解一次，
-     * 帧就会重新吐到新 surface 上。偏移 1ms 是为了绕开部分 ijk 版本对"位置没变就不做"的 seek 优化。
-     */
-    private void repaintPausedFrame() {
-        if (destroyed || ijkPlayer == null || !isPrepared || isPlaying || isLiveMode) return;
-        long duration = video_all > 0 ? video_all : ijkPlayer.getDuration();
-        long target = video_now;
-        if (duration > 0 && target < duration - 1) target += 1;
-        else if (target > 1) target -= 1;
-        try {
-            ijkPlayer.seekTo(target);
-            Logu.v("surface", "暂停态强制重画：" + target);
-        } catch (Throwable t) {
-            Logu.e("surface", "强制重画失败：" + t);
-        }
-    }
-
-    /**
-     * 回到前台后的画面自愈：surface 若在后台被销毁，重新挂载 + 强解一帧。
-     * 由 onResume 延迟 250ms 调起，等窗口重新布局完再挂，避免挂到尺寸还是 0 的窗口上。
-     */
-    private void recoverSurfaceAfterResume() {
-        if (destroyed || ijkPlayer == null || !isPrepared) return;
+    private void attachPlaybackSurface() {
         if (isAudioOnlyMode) return;
-        try {
-            if (textureView != null) {
-                if (mSurfaceTexture != null) {
-                    Surface surface = new Surface(mSurfaceTexture);
-                    Surface oldSurface = ijkSurface;
-                    ijkSurface = surface;
-                    ijkPlayer.setSurface(surface);
-                    if (oldSurface != null) oldSurface.release();
-                }
-            } else if (surfaceView != null) {
-                SurfaceHolder holder = surfaceView.getHolder();
-                if (holder != null && holder.getSurface() != null && holder.getSurface().isValid()) {
-                    attachSurface(holder);
-                }
+        if (useTextureView()) {
+            Surface surface = new Surface(mSurfaceTexture);
+            Surface oldSurface = ijkSurface;
+            ijkSurface = surface;
+            try {
+                ijkPlayer.setSurface(surface);
+            } finally {
+                if (oldSurface != null) oldSurface.release();
             }
-        } catch (Throwable t) {
-            Logu.e("surface", "回前台重挂 surface 失败：" + t);
+        } else {
+            ijkPlayer.setDisplay(surfaceView.getHolder());
         }
-        repaintPausedFrame();
+    }
+
+    private void onPlaybackSurfaceAvailable() {
+        if (destroyed || isFinishing() || !hasPlaybackSurface()) return;
+        if (ijkPlayer != null && awaitingPlaybackSurface) {
+            awaitingPlaybackSurface = false;
+            surfaceNeedsRebind = false;
+            try {
+                attachPlaybackSurface();
+                MPPrepare(video_url);
+            } catch (RuntimeException e) {
+                Logu.e("surface", "启动播放器失败：" + e);
+                playerError = true;
+                if (isLiveMode) btn_control.setVisibility(View.VISIBLE);
+                loading_text0.setText("播放初始化失败，请点播放键重试");
+                anim_loading.stop();
+                showcon();
+            }
+        } else {
+            scheduleSurfaceRecovery();
+        }
+    }
+
+    private void onPlaybackSurfaceLost() {
+        if (destroyed) return;
+        finishPausedRepaint();
+        surfaceNeedsRebind = true;
+        if (ijkPlayer == null || awaitingPlaybackSurface || isAudioOnlyMode) return;
+        try {
+            if (useTextureView()) ijkPlayer.setSurface(null);
+            else ijkPlayer.setDisplay(null);
+        } catch (RuntimeException e) {
+            Logu.e("surface", "解除挂载 surface 失败：" + e);
+        }
+    }
+
+    // IJK needs to run the decoder briefly to queue a frame for a replacement Surface.
+    private void repaintPausedFrame() {
+        if (destroyed || inBackground || !isPrepared || isPlaying || isLiveMode
+                || isAudioOnlyMode || !hasPlaybackSurface() || ijkPlayer == null) return;
+        finishPausedRepaint();
+        long target = video_all > 0 ? Math.min(video_now, video_all - 1L) : video_now;
+        if (pendingPausedSeekMs < 0) pendingPausedSeekMs = target;
+        pausedRepaintPlayer = ijkPlayer;
+        try {
+            pausedRepaintPlayer.setVolume(0, 0);
+            pausedRepaintPlayer.seekTo(target);
+            mainHandler.postDelayed(pausedRepaintTimeout, 1500);
+            pausedRepaintPlayer.start();
+        } catch (RuntimeException e) {
+            Logu.e("surface", "暂停帧重绘失败：" + e);
+            finishPausedRepaint();
+        }
+    }
+
+    private void onPausedRepaintSeekComplete(IMediaPlayer player) {
+        if (player != pausedRepaintPlayer) return;
+        mainHandler.removeCallbacks(finishPausedRepaintCallback);
+        mainHandler.postDelayed(finishPausedRepaintCallback, 180);
+    }
+
+    private void finishPausedRepaint() {
+        IjkMediaPlayer repainting = pausedRepaintPlayer;
+        if (repainting == null) return;
+        pausedRepaintPlayer = null;
+        mainHandler.removeCallbacks(finishPausedRepaintCallback);
+        mainHandler.removeCallbacks(pausedRepaintTimeout);
+        if (repainting != ijkPlayer) return;
+        try {
+            repainting.pause();
+        } catch (RuntimeException e) {
+            Logu.e("surface", "暂停帧重绘结束时暂停失败：" + e);
+        }
+        applyVolumeGain();
+    }
+
+    private void scheduleSurfaceRecovery() {
+        if (destroyed || inBackground || mainHandler == null) return;
+        if (isLiveMode ? !shouldReconnectLive() : !surfaceNeedsRebind || isAudioOnlyMode) return;
+        mainHandler.removeCallbacks(recoverSurfaceRunnable);
+        mainHandler.postDelayed(recoverSurfaceRunnable, 250);
+    }
+
+    private boolean shouldReconnectLive() {
+        return livePausedForBackground || liveReconnectDeferred
+                || (isPlaying && (surfaceNeedsRebind || isBuffering));
+    }
+
+    private final Runnable recoverSurfaceRunnable = this::recoverSurfaceAfterResume;
+
+    private void recoverSurfaceAfterResume() {
+        if (destroyed || inBackground || !hasPlaybackSurface()) return;
+        if (isLiveMode) {
+            if (shouldReconnectLive()) reconnectLiveAfterBackground();
+            return;
+        }
+        if (!surfaceNeedsRebind || ijkPlayer == null || awaitingPlaybackSurface) return;
+        try {
+            attachPlaybackSurface();
+            surfaceNeedsRebind = false;
+            if (!isPrepared || playerError) return;
+            if (isPlaying) ijkPlayer.seekTo(video_now);
+            else repaintPausedFrame();
+        } catch (RuntimeException e) {
+            Logu.e("surface", "回前台重挂 surface 失败：" + e);
+        }
+    }
+
+    private void reconnectLiveAfterBackground() {
+        if (destroyed || isFinishing() || liveReconnectPending) return;
+        if (inBackground || !hasPlaybackSurface()) {
+            liveReconnectDeferred = true;
+            return;
+        }
+
+        liveReconnectPending = true;
+        liveReconnectDeferred = false;
+        livePausedForBackground = false;
+        playerError = false;
+        isPlaying = false;
+        isPrepared = false;
+        closeLiveDanmaku();
+        onPlaybackSurfaceLost();
+        retirePlayer();
+
+        loading_info.setVisibility(View.VISIBLE);
+        loading_text0.setText("正在重连直播");
+        loading_text1.setText("");
+        anim_loading.start();
+        runAfterPlayerReleased(() -> {
+            liveReconnectPending = false;
+            if (destroyed || isFinishing()) return;
+            if (inBackground || !hasPlaybackSurface()) {
+                liveReconnectDeferred = true;
+                return;
+            }
+            ijkPlayer = new IjkMediaPlayer();
+            setDisplay();
+        });
     }
 
     private void setDisplay() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            IjkMediaPlayer player = ijkPlayer;
+            runOnUiThread(() -> {
+                if (player == ijkPlayer) setDisplay();
+            });
+            return;
+        }
+        if (destroyed || isFinishing() || ijkPlayer == null) return;
+        videoAspectKnown = false;
+        videoAspectMask.setVisibility(isAudioOnlyMode ? View.GONE : View.VISIBLE);
         PlayerSentinel.stage("配置显示");
         Logu.v("创建播放器");
         Logu.v("url", video_url);
 
-        runOnUiThread(() -> loading_text0.setText("初始化播放"));
+        loading_text0.setText("初始化播放");
 
         if (isAudioOnlyMode) {
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "vn", 1); // 禁用视频
@@ -2308,7 +2442,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1);
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1);
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 4);
-        ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 1);
+        ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0);
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 100);
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "soundtouch", 1);
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_clear", 1);
@@ -2325,100 +2459,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             Logu.v("设置ua");
         }
 
-        Logu.v("准备设置显示");
-        //setDisplay 会被切P/切清晰度/错误重试多次触发：新建前必须取消旧实例，
-        //否则每次都遗留一个 200ms 轮询 Timer 线程（cancelAllTimers 只能取消最后一次赋值的那个）
-        if (surfaceTimer != null) surfaceTimer.cancel();
-        if (useTextureView()) { // Texture（软件旋屏也强制走 TextureView）
-            Logu.v("使用texture模式");
-            surfaceTimer = newTimerOrNull("surface检测");
-            if (surfaceTimer == null) return;   //线程耗尽时不崩播放页，宁可本次无画面
-            surfaceTimer.schedule(new TimerTask() {
-                @Override
-                public void run() {
-                    try {
-                        Logu.v("循环检测");
-                        //播放器可能已被换P/换清晰度/退出路径释放，这里的空值与销毁判断不能省：
-                        //TimerTask 内未捕获的异常会终止 Timer 甚至带崩进程
-                        if (destroyed || ijkPlayer == null) {
-                            this.cancel();
-                            return;
-                        }
-                        if (mSurfaceTexture != null) {
-                            this.cancel();
-                            Surface surface = new Surface(mSurfaceTexture);
-                            Surface oldSurface = ijkSurface;
-                            ijkSurface = surface;          //先换新再放旧：播放器不会短暂持有已释放的 Surface
-                            ijkPlayer.setSurface(surface);
-                            if (oldSurface != null) oldSurface.release();
-                            MPPrepare(video_url);
-                            Logu.v("设置surfaceTexture成功！");
-                        }
-                    } catch (Throwable t) {
-                        Logu.e("surface检测", t.toString());
-                        this.cancel();
-                    }
-                }
-            }, 0, 200);
-        } else {
-            Logu.v("使用surface模式");
-            SurfaceHolder surfaceHolder = surfaceView.getHolder(); // Surface
-            Logu.v("获取surfaceHolder成功！");
-            surfaceTimer = newTimerOrNull("surface检测");
-            if (surfaceTimer == null) return;   //同 Texture 分支：不因线程耗尽崩播放页
-            surfaceTimer.schedule(new TimerTask() {
-                @Override
-                public void run() {
-                    try {
-                        Logu.v("循环检测");
-                        //同 TextureView 分支：播放器可能已被释放，必须判空，否则异常会直接终止 Timer
-                        if (destroyed || ijkPlayer == null) {
-                            this.cancel();
-                            return;
-                        }
-                        if (!surfaceHolder.isCreating()) {
-                            this.cancel();
-                            Logu.v("定时器结束！");
-                            ijkPlayer.setDisplay(surfaceHolder);
-                            Logu.v("设置surfaceHolder成功！");
-                            surfaceHolder.addCallback(new SurfaceHolder.Callback() {
-                                @Override
-                                public void surfaceCreated(@NonNull SurfaceHolder surfaceHolder) {
-                                    if (!destroyed) {
-                                        Logu.v("surface", "重新设置Holder");
-                                        attachSurface(surfaceHolder);
-                                        //暂停态下 surface 重建后画面是黑的：读线程停着不会吐帧，
-                                        //这里让解码器按当前进度重解一帧，把暂停帧画回来
-                                        repaintPausedFrame();
-                                    }
-                                }
-
-                                @Override
-                                public void surfaceChanged(@NonNull SurfaceHolder surfaceHolder, int format, int width, int height) {
-                                    //真正可用的窗口尺寸要等这里才有。只在 surfaceCreated 里挂载时，
-                                    //解码器可能绑在一个 0×0 的窗口上，表现就是有声音没画面
-                                    if (!destroyed) attachSurface(surfaceHolder);
-                                }
-
-                                @Override
-                                public void surfaceDestroyed(@NonNull SurfaceHolder surfaceHolder) {
-                                    Logu.v("surface", "Holder没了");
-                                    if (destroyed) return;
-                                    //记下"surface 是在后台丢的"，回前台时据此决定要不要补一次重画
-                                    surfaceLostWhileBackground = true;
-                                    if (isPrepared && ijkPlayer != null) ijkPlayer.setDisplay(null);
-                                }
-                            });
-                            Logu.v("添加callback成功！");
-                            MPPrepare(video_url);
-                        }
-                    } catch (Throwable t) {
-                        Logu.e("surface检测", t.toString());
-                        this.cancel();
-                    }
-                }
-            }, 0, 200);
-        }
+        awaitingPlaybackSurface = true;
+        onPlaybackSurfaceAvailable();
     }
 
     /**B 站媒体域的 http:// 播放地址升级为 https；非 B 站域或已是 https 的原样返回。*/
@@ -2432,16 +2474,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void MPPrepare(String nowurl) {
+        finishPausedRepaint();
+        clearBuffering();
         ijkPlayer.setOnPreparedListener(this);
         //事件门：release 已异步化的旧实例仍可能滞后回调（onCompletion/onError/onInfo），
-        //按"回调实例 != 当前字段"丢弃，防止旧事件触发换P/错误重试等作用到新实例
-        final IjkMediaPlayer thisPlayer = ijkPlayer;
-        //弱网首帧可能晚于 onPrepared：此时 getVideoWidth/Height 还是 0，changeVideoSize()
-        //会跳过（videoArea 若仍是 XML 的 1px，就成了「有声音、没画面」）。
-        //尺寸回调一到就补一次布局；onPrepared 里那次仍保留，正常网络不增加等待。
+        // 旧实例的回调按播放器身份过滤。弱网下的真实宽高可能晚于 onPrepared。
         ijkPlayer.setOnVideoSizeChangedListener((mp, width, height, sarNum, sarDen) -> {
-            if (mp != thisPlayer || width <= 0 || height <= 0) return;
-            runOnUiThread(this::changeVideoSize);
+            if (mp == ijkPlayer && width > 1 && height > 1) changeVideoSize();
         });
         playerError = false;   //任何新的载入（切P/切清晰度/重试）都清除错误态
 
@@ -2472,8 +2511,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             e.printStackTrace();
         }
 
+        ijkPlayer.setOnSeekCompleteListener(this::onPausedRepaintSeekComplete);
         ijkPlayer.setOnCompletionListener(iMediaPlayer -> {
-            if (iMediaPlayer != thisPlayer) return;
+            if (iMediaPlayer != ijkPlayer || destroyed) return;
+            if (iMediaPlayer == pausedRepaintPlayer) {
+                finishPausedRepaint();
+                return;
+            }
+            clearBuffering();
+            if (isLiveMode) {
+                isPlaying = false;
+                userPaused = true;
+                if (mDanmakuView != null) mDanmakuView.pause();
+                btn_control.setImageResource(playIconRes(false));
+                btn_control.setVisibility(View.VISIBLE);
+                if (qookieHud != null) qookieHud.setPlaying(false);
+                if (hasMediaSession()) updateMediaSessionPlaybackState();
+                showcon();
+                return;
+            }
             finishWatching = true;
             
             if (interactionData != null && interactionData.edges != null && 
@@ -2518,7 +2574,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
 
         ijkPlayer.setOnErrorListener((iMediaPlayer, what, extra) -> {
-            if (iMediaPlayer != thisPlayer) return true;
+            if (iMediaPlayer != ijkPlayer || destroyed) return true;
+            finishPausedRepaint();
+            clearBuffering();
             String EReport = "播放器可能遇到错误！\n错误码：" + what + "\n附加：" + extra;
             //日志里补上地址摘要（不带 query/token）与来源标记，toast 文案保持原样不变
             Logu.e("ijk-err", EReport
@@ -2547,6 +2605,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (!destroyed) {
                 MsgUtil.showMsgLong(EReport);
                 runOnUiThread(() -> {
+                    if (iMediaPlayer != ijkPlayer || destroyed) return;
                     isPlaying = false;
                     userPaused = true;
                     //错误态可视化：收起转圈、换成常驻错误文案——
@@ -2569,6 +2628,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         mDanmakuView.pause();
                     }
                     btn_control.setImageResource(playIconRes(false));
+                    if (isLiveMode) btn_control.setVisibility(View.VISIBLE);
                     showcon();
                     if (hasMediaSession()) {
                         updateMediaSessionPlaybackState();
@@ -2580,53 +2640,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         ijkPlayer.setOnBufferingUpdateListener(
                 (mp, percent) -> {
-                    if (mp != thisPlayer) return;
+                    if (mp != ijkPlayer || destroyed) return;
                     seekbar_progress.setSecondaryProgress(percent * video_all / 100);
                 });
 
-        if (isOnlineVideo || isLiveMode)
-            ijkPlayer.setOnInfoListener((mp, what, extra) -> {
-                if (mp != thisPlayer) return false;
-                if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_START) {
-                    runOnUiThread(() -> {
-                        loading_info.setVisibility(View.VISIBLE);
-                        anim_loading.start();
-                        loading_text0.setText("正在缓冲");
-                        showLoadingSpeed();
-                        if (hasDanmaku && mDanmakuView != null && isPlaying) {
-                            Logu.w("弹幕控制", "pause(缓冲开始) 弹幕时钟=" + safeDanmakuTime());
-                            mDanmakuView.pause();
-                            danmakuPausedByBuffering = true;
-                        }
-                    });
-                } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_END) {
-                    runOnUiThread(() -> {
-                        if (loadingTimer != null)
-                            loadingTimer.cancel();
-                        loading_info.setVisibility(View.GONE);
-                        anim_loading.stop();
-                        //按 START 时记下的标记恢复，不能只看 isPlaying：
-                        //START 在播、END 时 isPlaying 已被其它回调改写时，弹幕会永久停住
-                        if (hasDanmaku && mDanmakuView != null && danmakuPausedByBuffering) {
-                            danmakuPausedByBuffering = false;
-                            Logu.w("弹幕控制", "resume(缓冲结束) 弹幕时钟=" + safeDanmakuTime());
-                            mDanmakuView.resume();
-                            //resume 会把绘制线程拉起来，用户已暂停时要再压回去
-                            pauseDanmakuIfUserPaused();
-                        } else if (hasDanmaku && mDanmakuView != null) {
-                            //END 到了却没有暂停标记：说明 START 时没暂停，或标记被 playerPause/playerResume 清掉了。
-                            //后者会让弹幕永久停在暂停态，是"弹幕消失"的重点嫌疑，必须留证
-                            Logu.w("弹幕控制", "缓冲结束但无暂停标记，不 resume；缓冲暂停=" + danmakuPausedByBuffering
-                                    + " 弹幕时钟=" + safeDanmakuTime());
-                        }
-                    });
-                } else if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                    //尺寸回调偶发缺席时的兜底：首帧已经上屏，再按真实宽高校正一次画面区域
-                    runOnUiThread(this::changeVideoSize);
-                }
-
-                return false;
-            });
+        ijkPlayer.setOnInfoListener((mp, what, extra) -> {
+            if (mp != ijkPlayer || destroyed) return false;
+            if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START
+                    || what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START) {
+                if (mp == pausedRepaintPlayer) finishPausedRepaint();
+                if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) changeVideoSize();
+            } else if (what == IMediaPlayer.MEDIA_INFO_MEDIA_ACCURATE_SEEK_COMPLETE) {
+                onPausedRepaintSeekComplete(mp);
+            } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                showBuffering();
+            } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                clearBuffering();
+            }
+            return false;
+        });
 
         ijkPlayer.setScreenOnWhilePlaying(true);
         ijkPlayer.prepareAsync();
@@ -2637,20 +2669,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     @SuppressLint("SetTextI18n")
     @Override
     public void onPrepared(IMediaPlayer mediaPlayer) {
+        if (mediaPlayer != ijkPlayer || destroyed) return;
         //播放视频时暂停后台音乐（1.3.2 反馈：视频一起放音乐是刻意设计，按约定加开关、默认开）。
         //放在 onPrepared：真的要出声了才动音乐；isPlaying 兜住"本来就没在放"的情况，toggle 不会误开
         if (SharedPreferencesUtil.getBoolean("player_pause_bg_music", true)
                 && AudioPlayerService.isPlaying()) {
             AudioPlayerService.toggle(this);
         }
-        //旧实例的滞后回调：它的 release 已在 player-ops 排队，直接忽略，防止旧事件作用到新实例
-        if (mediaPlayer != ijkPlayer) return;
-        if (destroyed) {
-            retirePlayer();
-            return;
-        }
-
         isPrepared = true;
+        if (surfaceNeedsRebind) scheduleSurfaceRecovery();
         //新实例准备完就自动开播（本方法末尾会 start()），暂停态已不复存在：
         //不重置的话，上一段播放里按下的暂停会让新实例刚 prepared 就把弹幕压住（声音在走、弹幕不动）
         userPaused = false;
@@ -2828,6 +2855,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         anim_loading.stop();
         isPlaying = true;
         btn_control.setImageResource(playIconRes(true));
+        if (isLiveMode) btn_control.setVisibility(View.GONE);
 
         text_speed.setVisibility(controlsShown ? View.VISIBLE : View.GONE);
         if (isLiveMode)
@@ -2849,6 +2877,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             ijkPlayer.start();
         } else {
             isPlaying = false;
+            if (isLiveMode) {
+                livePausedForBackground = true;
+                btn_control.setVisibility(View.VISIBLE);
+            }
             btn_control.setImageResource(playIconRes(false));
         }
 
@@ -2918,6 +2950,41 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     };
 
+    private void showBuffering() {
+        if ((!isOnlineVideo && !isLiveMode) || !isPrepared || !isPlaying
+                || pausedRepaintPlayer != null || isBuffering) return;
+        isBuffering = true;
+        bufferingStartPosition = video_now;
+        if (inBackground) return;
+        bufferingOverlayVisible = true;
+        loading_info.setVisibility(View.VISIBLE);
+        anim_loading.start();
+        loading_text0.setText("正在缓冲");
+        showLoadingSpeed();
+        if (hasDanmaku && mDanmakuView != null) {
+            mDanmakuView.pause();
+            danmakuPausedByBuffering = true;
+        }
+    }
+
+    private void clearBuffering() {
+        isBuffering = false;
+        if (loadingTimer != null) {
+            loadingTimer.cancel();
+            loadingTimer = null;
+        }
+        if (!bufferingOverlayVisible) return;
+        bufferingOverlayVisible = false;
+        loading_info.setVisibility(View.GONE);
+        anim_loading.stop();
+        loading_text1.setText("");
+        if (danmakuPausedByBuffering && hasDanmaku && mDanmakuView != null
+                && isPlaying && !userPaused) {
+            mDanmakuView.resume();
+        }
+        danmakuPausedByBuffering = false;
+    }
+
     private void showLoadingSpeed() {
         //缓冲可以反复开始，先取消上一个定时器，避免攒出一堆读播放器的任务
         if (loadingTimer != null) {
@@ -2930,9 +2997,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             @Override
             public void run() {
                 try {
-                    if (destroyed || ijkPlayer == null) return;
-                    String text = String.format(Locale.CHINA, "%.1f", ijkPlayer.getTcpSpeed() / 1024f) + "KB/s";
-                    runOnUiThread(() -> loading_text1.setText(text));
+                    IjkMediaPlayer player = ijkPlayer;
+                    if (destroyed || player == null) return;
+                    String text = String.format(Locale.CHINA, "%.1f", player.getTcpSpeed() / 1024f) + "KB/s";
+                    runOnUiThread(() -> {
+                        if (!destroyed && player == ijkPlayer && bufferingOverlayVisible) {
+                            loading_text1.setText(text);
+                        }
+                    });
                 } catch (Throwable t) {
                     Logu.e("缓冲速度", t.toString());
                 }
@@ -2941,6 +3013,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void changeVideoSize() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread(this::changeVideoSize);
+            return;
+        }
         if (destroyed || !isPrepared || ijkPlayer == null)
             return;
         int width = ijkPlayer.getVideoWidth();
@@ -2963,55 +3039,43 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //约 200px，16:9 视频只能贴在上半屏；改为「圆内安全矩形 + 几何居中」：
         //左右仍给按钮列让位，高度取该宽度在圆内可容纳的最大高度（四角不出圆）再留 6% 余量，
         //视频整屏居中，控制层作为浮层压在画面上（与 1.4.2 同思路，但补了抗圆弧裁切的安全余量）。
+        double aspect = (double) width / height;
+        int sarNum = ijkPlayer.getVideoSarNum();
+        int sarDen = ijkPlayer.getVideoSarDen();
+        if (sarNum > 0 && sarDen > 0) aspect *= (double) sarNum / sarDen;
+        int availW = screen_width;
+        int availH = screen_height;
         boolean longRound = Math.max(screen_width, screen_height)
                 > Math.min(screen_width, screen_height) * 1.3f;
 
         if (roundLayout) {
-            float video_mul = (float) height / (float) width;
             int sidePad = ToolsUtil.dp2px(longRound ? 32f : 26f);
-            int availW = Math.max(ToolsUtil.dp2px(80f), screen_width - sidePad * 2);
+            availW = Math.max(ToolsUtil.dp2px(80f), screen_width - sidePad * 2);
             int safeBandH = com.RobinNotBad.BiliClient.util.RoundGeometry
                     .maxHeightForWidth(screen_width, screen_height, availW);
-            int availH = safeBandH > 0
+            availH = safeBandH > 0
                     ? Math.round(safeBandH * 0.94f)
                     : Math.min(screen_width, screen_height) - ToolsUtil.dp2px(52f);
             availH = Math.max(ToolsUtil.dp2px(60f), availH);
-            if (availW * height >= availH * width) {
-                video_height = availH;
-                video_width = (int) (availH / video_mul + 0.5f);
-            } else {
-                video_width = availW;
-                video_height = (int) (availW * video_mul + 0.5f);
-            }
-        } else {
-            int width_case1 = width * screen_height / height;
-            int height_case2 = height * screen_width / width;
-
-            if (width_case1 <= screen_width) {
-                video_width = width_case1;
-                video_height = screen_height;
-            } else {
-                video_width = screen_width;
-                video_height = height_case2;
-            }
         }
+        if (availW <= 0 || availH <= 0) return;
+        videoAspectKnown = true;
+        double fittedWidth = Math.min(availW, availH * aspect);
+        video_width = Math.max(1, (int) Math.round(fittedWidth));
+        video_height = Math.max(1, (int) Math.round(fittedWidth / aspect));
+        video_origX = (screen_width - video_width) / 2f;
+        video_origY = (screen_height - video_height) / 2f;
 
-        //圆屏与方屏统一几何居中（圆屏的安全余量已在上面按圆几何算进 video_height）
-        final float targetY = (screen_height - video_height) / 2f;
-
-        runOnUiThread(() -> {
-            layout_video.setLayoutParams(new RelativeLayout.LayoutParams(video_width, video_height));
-            Logu.v("改变视频区域大小", video_width + "x" + video_height);
-            video_origX = (screen_width - video_width) / 2f;
-            //圆屏与方屏都用上面的几何居中位置
-            video_origY = targetY;
-
-            layout_video.postDelayed(() -> {
-                layout_video.setX(video_origX);
-                layout_video.setY(video_origY);
-                Logu.v("改变视频位置", video_origX + "," + video_origY);
-            }, 60); // 别问为什么，问就是必须这么写，要等上面的绘制完成
-        });
+        RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) layout_video.getLayoutParams();
+        if (params.width != video_width || params.height != video_height) {
+            params.width = video_width;
+            params.height = video_height;
+            params.addRule(RelativeLayout.CENTER_IN_PARENT);
+            layout_video.setLayoutParams(params);
+        } else if (layout_video.getWidth() == video_width && layout_video.getHeight() == video_height
+                && !layout_video.isLayoutRequested()) {
+            videoAspectMask.setVisibility(View.GONE);
+        }
     }
 
     private void progressChange() {
@@ -3028,8 +3092,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             @Override
             public void run() {
                 try {
-                    if (destroyed || ijkPlayer == null || !isPrepared || !isPlaying || isSeeking) return;
-                    video_now = (int) ijkPlayer.getCurrentPosition();
+                    IjkMediaPlayer player = ijkPlayer;
+                    if (destroyed || player == null || !isPrepared || !isPlaying || isSeeking) return;
+                    int position = (int) player.getCurrentPosition();
+                    if (player != ijkPlayer) return;
+                    video_now = position;
                     if (video_now_last != video_now) { // 检测进度是否在变动
                         video_now_last = video_now;
                         maybeReportProgress();
@@ -3039,6 +3106,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         maybeResyncAvDrift(video_now);
                         float curr_sec = video_now / 1000f;
                         runOnUiThread(() -> {
+                            if (destroyed || player != ijkPlayer) return;
+                            if (isBuffering && position >= bufferingStartPosition + 500L) {
+                                clearBuffering();
+                            }
                             if (isLiveMode) {
                                 text_progress.setText(StringUtil.toTime((int) curr_sec));
                                 text_online.setText(online_number);
@@ -4302,15 +4373,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     public void controlVideo() {
         //错误态下点播放＝重试。error 状态的实例上 resume 不会有任何反应，必须重新走载入链路
+        if (isLiveMode) {
+            if (isPlaying && !playerError) playerPause();
+            else if (isPrepared || playerError || liveReconnectDeferred) reconnectLiveAfterBackground();
+            autohideReset();
+            return;
+        }
         if (playerError) {
             retryAfterPlayerError();
             autohideReset();
             return;
         }
+        if (ijkPlayer == null || !isPrepared) return;
         if (isPlaying) {
             playerPause();
         } else {
-            if (video_now >= video_all - 250) {
+            finishPausedRepaint();
+            if (video_all > 0 && video_now >= video_all - 250) {
+                pendingPausedSeekMs = -1;
                 if (interactionData != null && interactionData.edges != null &&
                     interactionData.edges.questions != null && !questionShown) {
                     if (!questionShown) {
@@ -4329,35 +4409,21 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         autohideReset();
     }
 
-    //错误重试复用音频模式切换的同一条重载链路：释放播放器 → 重建 → setDisplay() 由 surface 定时器触发 MPPrepare
     private void retryAfterPlayerError() {
         playerError = false;
-        CenterThreadPool.run(() -> {
-            try {
-                final long resumePosition = video_now;
-                runOnUiThread(() -> {
-                    isPrepared = false;
-                    isPlaying = false;
-                    retirePlayer();
-                    loading_info.setVisibility(View.VISIBLE);
-                    anim_loading.start();
-                    loading_text0.setText("重新载入");
-                });
-                //旧实例 release 完成后再重建（ijkSurface 单实例，见 runAfterPlayerReleased 注释）
-                runAfterPlayerReleased(() -> {
-                    //页面可能已退出：对已销毁的窗口 setDisplay 会创建无人认领的播放器实例（native 泄漏）
-                    if (destroyed || isFinishing()) return;
-                    ijkPlayer = new IjkMediaPlayer();
-                    progress_history = resumePosition;
-                    setDisplay();
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    MsgUtil.showMsg("重新载入失败，请重试");
-                    loading_info.setVisibility(View.GONE);
-                    anim_loading.stop();
-                });
-            }
+        final long resumePosition = video_now;
+        isPrepared = false;
+        isPlaying = false;
+        retirePlayer();
+
+        loading_info.setVisibility(View.VISIBLE);
+        anim_loading.start();
+        loading_text0.setText("重新载入");
+        runAfterPlayerReleased(() -> {
+            if (destroyed || isFinishing()) return;
+            ijkPlayer = new IjkMediaPlayer();
+            progress_history = resumePosition;
+            setDisplay();
         });
     }
 
@@ -4449,7 +4515,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * <p>换清晰度/换P/切听视频模式都会重建播放器实例，所以 onPrepared 里要重新调一次。
      */
     private void applyVolumeGain() {
-        if (ijkPlayer != null) {
+        if (ijkPlayer != null && ijkPlayer != pausedRepaintPlayer) {
             try {
                 ijkPlayer.setVolume(volumeGain, volumeGain);
             } catch (Throwable t) {
@@ -4828,8 +4894,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void playerPause() {
+        finishPausedRepaint();
         isPlaying = false;
         userPaused = true;
+        clearBuffering();
         //用户主动暂停后，缓冲期的"待恢复"标记作废，避免缓冲结束时把弹幕又拉起来
         danmakuPausedByBuffering = false;
         if (ijkPlayer != null && isPrepared) {
@@ -4839,8 +4907,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 mDanmakuView.pause();
             }
         }
-        if (btn_control != null)
+        if (btn_control != null) {
             btn_control.setImageResource(playIconRes(false));
+            if (isLiveMode) btn_control.setVisibility(View.VISIBLE);
+        }
         //qookie 播放键必须随播放态即时切换：此前只靠进度 tick 的 syncQookieProgress
         //同步，而暂停后进度不再变化 → setPlaying(false) 永不触发 → 图标卡在旧状态。
         //与旧版按钮同一入口同步，暂停时显示三角播放键。
@@ -4851,6 +4921,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void playerResume() {
+        if (isLiveMode) {
+            if (!isPlaying && (isPrepared || playerError || liveReconnectDeferred)) {
+                reconnectLiveAfterBackground();
+            }
+            return;
+        }
+        finishPausedRepaint();
         isPlaying = true;
         userPaused = false;
         //用户恢复播放：缓冲标记由新的 BUFFERING_START 重新置位
@@ -5024,7 +5101,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
+        finishPausedRepaint();
         if (!SharedPreferencesUtil.getBoolean("player_background", false)) {
+            livePausedForBackground |= isLiveMode && isPlaying;
             playerPause();
         } else if (!isFinishing() && isPrepared && !finishWatching) {
             //后台/熄屏继续播放：起前台服务保活并挂通知遥控（回前台/销毁时撤掉）
@@ -5042,21 +5121,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         inBackground = false;
         //回到前台，后台播放通知没有存在的意义了
         PlaybackService.stop(this);
-        //切后台再回来黑屏：surface 在后台被销毁，播放器又停在暂停态，谁都不会去画新 surface。
-        //等窗口重新布局完再挂回去并强解一帧（详见 repaintPausedFrame）
-        if (!destroyed && !isAudioOnlyMode && surfaceLostWhileBackground) {
-            View root = findViewById(R.id.root_layout);
-            if (root != null) {
-                root.removeCallbacks(recoverSurfaceRunnable);
-                root.postDelayed(recoverSurfaceRunnable, 250);
-            }
-        }
+        scheduleSurfaceRecovery();
     }
-
-    private final Runnable recoverSurfaceRunnable = () -> {
-        surfaceLostWhileBackground = false;
-        recoverSurfaceAfterResume();
-    };
 
     @Override
     protected void onStop() {
@@ -5087,6 +5153,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onDestroy() {
+        finishPausedRepaint();
+        closeLiveDanmaku();
         //静音起播（系统音量置零模式）退出时还原原音量，避免永久改掉系统媒体音量
         restoreMutedMediaVolume();
         //走到这里说明是正常销毁（原生崩溃根本执行不到 onDestroy），哨兵可以收工了
@@ -5097,12 +5165,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //此时播放器与定时器尚未建立，早退是安全的；
         //但若已经初始化过（系统回收内存、"不保留活动"等非 finish 销毁路径），
         //跳过清理会让 native 播放器与 5 个 Timer 全部泄漏，EventBus 也未反注册
-        if (!isFinishing() && ijkPlayer == null && progressTimer == null && loadingTimer == null) {
+        if (!isFinishing() && ijkPlayer == null && ijkSurface == null
+                && progressTimer == null && loadingTimer == null) {
             //早退分支也要完成"零播放器路径"仍必需的收尾：EventBus 反注册、后台服务停掉、
             //destroyed 置位（后台回调据此判断页面已死），否则非 finish 销毁路径全部跳过
-            //同时把可能已建立的 surface/online/speed 定时器一并取消：setDisplay 在 postDelayed 后
-            //才创建 surfaceTimer，页面在这之前被销毁时主路径的 cancelAllTimers 不会执行，
-            //遗留的 200ms/500ms 轮询 Timer 会永久持有 Activity 与 View 树
+            //同时取消可能已经注册的回调，确保 Activity 和 View 树可以被回收。
             cancelAllTimers();
             if (eventBusInit) {
                 EventBus.getDefault().unregister(this);
@@ -5155,15 +5222,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (isOnlineVideo && danmakuFile != null && danmakuFile.exists())
             danmakuFile.delete();
 
-        if (liveDanmuListener != null) {
-            liveDanmuListener.destroy();
-            liveDanmuListener = null;
-        }
-        if (liveWebSocket != null) {
-            liveWebSocket.close(1000, "");
-            liveWebSocket = null;
-        }
-
         if (hasMediaSession()) {
             mediaSessionHelper.release();
             mediaSessionHelper = null;
@@ -5193,10 +5251,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void cancelAllTimers() {
-        if (surfaceTimer != null) {
-            surfaceTimer.cancel();
-            surfaceTimer = null;
-        }
         if (progressTimer != null) {
             progressTimer.cancel();
             progressTimer = null;
@@ -5228,22 +5282,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (layout_volume != null) layout_volume.removeCallbacks(hideVolumePanel);
     }
 
-    OkHttpClient okHttpClient;
+    private void closeLiveDanmaku() {
+        if (liveDanmuListener != null) {
+            liveDanmuListener.destroy();
+            liveDanmuListener = null;
+        }
+        if (liveWebSocket != null) {
+            liveWebSocket.cancel();
+            liveWebSocket = null;
+        }
+    }
 
     private void danmuSocketConnect() {
+        if (destroyed) return;
+        closeLiveDanmaku();
+        IjkMediaPlayer player = ijkPlayer;
         CenterThreadPool.run(() -> {
             try {
-                //重载/重试会再次进来：先关掉上一条连接并停掉其心跳 Timer，
-                //否则旧 WS 的 reader 线程与 32s 心跳线程永久留存，每重连一次泄漏一对
-                if (liveWebSocket != null) {
-                    liveWebSocket.close(1000, "");
-                    liveWebSocket = null;
-                }
-                if (liveDanmuListener != null) {
-                    liveDanmuListener.destroy();
-                    liveDanmuListener = null;
-                }
-
                 String url = "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo?type=0&id=" + aid;
                 ArrayList<String> mHeaders = new ArrayList<>() {
                     {
@@ -5257,9 +5312,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         add(USER_AGENT_WEB);
                     }
                 };
-                Response response = NetWorkUtil.get(ConfInfoApi.signWBI(url), mHeaders);
-                JSONObject data = new JSONObject(Objects.requireNonNull(response.body()).string())
-                        .getJSONObject("data");
+                JSONObject data;
+                try (Response response = NetWorkUtil.get(ConfInfoApi.signWBI(url), mHeaders)) {
+                    data = new JSONObject(Objects.requireNonNull(response.body()).string())
+                            .getJSONObject("data");
+                }
                 JSONObject host = data.getJSONArray("host_list").getJSONObject(0);
 
                 //host 来自服务端且即将携带 Cookie 连接：必须过 B 站域名白名单，
@@ -5273,7 +5330,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                 //复用全局客户端：裸 OkHttpClient 没有全局的 TLS 兼容配置（API≤22 默认不启用 TLS1.2，wss 握手会失败）、
                 //超时和 IPv4 DNS，且每个直播间新建实例从不释放，线程池随连接次数累积
-                okHttpClient = NetWorkUtil.getOkHttpInstance();
                 Request request = new Request.Builder()
                         .url(url)
                         .header("Cookie", CookieGenerator.getCookieString(true))
@@ -5281,32 +5337,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         .header("User-Agent", USER_AGENT_WEB)
                         .build();
 
-                PlayerDanmuClientListener listener = new PlayerDanmuClientListener();
-                listener.mid = mid;
-                listener.roomid = aid;
-                listener.key = data.getString("token");
-                listener.setPlayerActivity(this);
-                //留一份强引用在 Activity 侧：onDestroy 时显式 destroy()（停心跳、清引用），
-                //不依赖 ws.close 是否触发 onClosed
-                liveDanmuListener = listener;
-
-                //销毁竞态：进直播间立刻退出时，onDestroy 执行时连接往往还没建立（liveWebSocket 仍为 null，
-                //无人关闭），连接随后才成功——赋值后必须立刻复核 destroyed，否则心跳线程与整个 Activity
-                //连同 View 树一起泄漏，native 播放器已释放但 ws 持续收包
-                WebSocket webSocket = okHttpClient.newWebSocket(request, listener);
-                liveWebSocket = webSocket;
-                if (destroyed) {
-                    webSocket.close(1000, "");
-                    if (liveWebSocket == webSocket) liveWebSocket = null;
-                    return;
-                }
-                // okHttpClient.dispatcher().executorService().shutdown();
+                String token = data.getString("token");
+                runOnUiThread(() -> {
+                    if (destroyed || isFinishing() || player != ijkPlayer) return;
+                    PlayerDanmuClientListener listener = new PlayerDanmuClientListener();
+                    listener.mid = mid;
+                    listener.roomid = aid;
+                    listener.key = token;
+                    listener.setPlayerActivity(this);
+                    liveDanmuListener = listener;
+                    liveWebSocket = NetWorkUtil.getOkHttpInstance().newWebSocket(request, listener);
+                });
             } catch (Exception e) {
-                MsgUtil.showMsg("直播弹幕连接失败");
-                e.printStackTrace();
+                runOnUiThread(() -> {
+                    if (!destroyed && player == ijkPlayer) MsgUtil.showMsg("直播弹幕连接失败");
+                });
+                Logu.e("live-danmaku", e.toString());
             }
         });
     }
+
 
     /**
      * 是否真的存在 MediaSession。
@@ -6162,17 +6212,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             textureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
                 @Override
                 public void onSurfaceTextureAvailable(@NonNull SurfaceTexture surfaceTexture, int i, int i1) {
-                    Logu.v("surfacetexture", "available");
                     mSurfaceTexture = surfaceTexture;
-                    if (isPrepared && ijkPlayer != null) {
-                        Surface surface = new Surface(surfaceTexture);
-                        Surface oldSurface = ijkSurface;
-                        ijkSurface = surface;
-                        ijkPlayer.setSurface(surface);
-                        if (oldSurface != null) oldSurface.release();
-                        //同 SurfaceView：暂停态下 textured 重建后也要强解一帧，否则画面停在黑屏
-                        repaintPausedFrame();
-                    }
+                    onPlaybackSurfaceAvailable();
                 }
 
                 @Override
@@ -6183,10 +6224,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 @Override
                 public boolean onSurfaceTextureDestroyed(@NonNull SurfaceTexture surfaceTexture) {
                     Logu.v("surfacetexture", "destroyed");
-                    if (!destroyed) surfaceLostWhileBackground = true;
                     mSurfaceTexture = null;
-                    if (ijkPlayer != null)
-                        ijkPlayer.setSurface(null);
+                    onPlaybackSurfaceLost();
                     if (ijkSurface != null) {
                         ijkSurface.release();
                         ijkSurface = null;
@@ -6201,6 +6240,22 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             layout_video.addView(textureView, params);
         } else {
             surfaceView = new SurfaceView(this);
+            surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
+                @Override
+                public void surfaceCreated(@NonNull SurfaceHolder holder) {
+                    onPlaybackSurfaceAvailable();
+                }
+
+                @Override
+                public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height) {
+                    onPlaybackSurfaceAvailable();
+                }
+
+                @Override
+                public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
+                    onPlaybackSurfaceLost();
+                }
+            });
             layout_video.addView(surfaceView, params);
         }
 
@@ -6697,7 +6752,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void seekToPosition(long position) {
-        if (ijkPlayer != null && isPrepared) {
+        if (!isLiveMode && ijkPlayer != null && isPrepared) {
+            finishPausedRepaint();
             if (position < 0) position = 0;
             int duration = video_all > 0 ? video_all : (int) Math.max(0, currentDurationMs());
             if (duration > 0 && position > duration) position = duration;
@@ -6715,7 +6771,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             avDriftSampleTick = 0;
             avDriftStrikes = 0;
 
-            ijkPlayer.seekTo(position);
+            if (isPlaying || isAudioOnlyMode) ijkPlayer.seekTo(position);
             seekDanmakuTo(position, "USER");
             //宽限期（1200ms）过后再把 tick 交还纠偏；不依赖 seek 完成回调，
             //ijk 预编译版没有 accurate-seek 回调

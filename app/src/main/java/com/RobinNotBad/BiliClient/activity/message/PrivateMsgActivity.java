@@ -26,6 +26,8 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.adapter.message.PrivateMsgAdapter;
 import com.RobinNotBad.BiliClient.api.ImageApi;
 import com.RobinNotBad.BiliClient.api.PrivateMsgApi;
+import com.RobinNotBad.BiliClient.api.UserInfoApi;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.model.PrivateMessage;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
@@ -50,6 +52,11 @@ import java.util.TimerTask;
 
 public class PrivateMsgActivity extends BaseActivity {
     JSONObject allMsg = new JSONObject();
+    private TextView strangerMessageWarning;
+    private boolean isNonMutualContact;
+    private int relationRequestId;
+    private boolean messageHistoryLoaded;
+
     List<PrivateMessage> list = Collections.synchronizedList(new ArrayList<>());
     JSONArray emoteArray = new JSONArray();
     RecyclerView msgView;
@@ -192,19 +199,8 @@ public class PrivateMsgActivity extends BaseActivity {
         //恢复上次退出时留下的草稿（按 uid 隔离），光标放到末尾
         restoreDraft();
 
-        //拦截风险提示改成可关闭的弹窗（用户反馈 2026-11-07）：点「不再提醒」写偏好，
-        //也可以在 设置 → 偏好设置 → 功能 →「私信拦截提示」里重新打开
-        if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PRIVATE_MSG_WARN_ENABLE, true)) {
-            new com.RobinNotBad.BiliClient.util.AdaptiveDialog.Builder(this)
-                    .setTitle("提示")
-                    .setMessage("私信有可能被拦截\n尽量不要用终端发私信喵")
-                    .setNegativeButton("不再提醒", (d, which) ->
-                            SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PRIVATE_MSG_WARN_ENABLE, false))
-                    .setPositiveButton("我知道了", (d, which) -> {
-                    })
-                    .show();
-        }
-
+        strangerMessageWarning = findViewById(R.id.stranger_message_warning);
+        strangerMessageWarning.setTextColor(ThemeManager.getOnSurfaceVariant());
         CenterThreadPool.run(() -> {
             try {
                 //先把会话标记已读，再拉消息：此前放在拉取之后，用户快速返回消息页时
@@ -217,14 +213,6 @@ public class PrivateMsgActivity extends BaseActivity {
                     }
                 }
                 allMsg = PrivateMsgApi.getPrivateMsg(uid, 50, 0, 0);
-                if (allMsg == null || allMsg.length() == 0) {
-                    runOnUiThread(() -> {
-                        //失败也要收转圈，否则整个页面只剩一个永远转的加载盘
-                        if (msgLoading != null) msgLoading.setVisibility(View.GONE);
-                        MsgUtil.showMsg("无法加载私信，请检查网络或登录状态");
-                    });
-                    return;
-                }
                 list = PrivateMsgApi.getPrivateMsgList(allMsg);
                 Collections.reverse(list);
                 emoteArray = PrivateMsgApi.getEmoteJsonArray(allMsg);
@@ -232,10 +220,13 @@ public class PrivateMsgActivity extends BaseActivity {
                 adapter = new PrivateMsgAdapter(list, emoteArray, this, uid);
                 
                 runOnUiThread(() -> {
+                    if (destroyed || isFinishing()) return;
                     CustomLinearManager manager = new CustomLinearManager(this);
                     manager.setStackFromEnd(true);
                     msgView.setLayoutManager(manager);
                     msgView.setAdapter(adapter);
+                    messageHistoryLoaded = true;
+                    updateStrangerMessageWarning();
                     //列表已上屏，同帧收掉首屏转圈：避免"转圈先停、消息后到"的空窗
                     if (msgLoading != null) msgLoading.setVisibility(View.GONE);
                     msgView.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -464,6 +455,26 @@ public class PrivateMsgActivity extends BaseActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        int requestId = ++relationRequestId;
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PRIVATE_MSG_WARN_ENABLE, true)
+                || uid == SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) || hasPeerReply()) {
+            isNonMutualContact = false;
+            updateStrangerMessageWarning();
+            return;
+        }
+        CenterThreadPool.run(() -> {
+            Boolean mutualFollow = UserInfoApi.getMutualFollow(uid);
+            runOnUiThread(() -> {
+                if (destroyed || isFinishing() || requestId != relationRequestId) return;
+                if (mutualFollow != null) isNonMutualContact = !mutualFollow;
+                updateStrangerMessageWarning();
+            });
+        });
+    }
+
+    @Override
     protected void onPause() {
         //正常返回/切后台都会走这里，把没发出去的文本留下来
         saveDraft();
@@ -482,14 +493,32 @@ public class PrivateMsgActivity extends BaseActivity {
         super.onDestroy();
     }
 
+    private boolean hasPeerReply() {
+        if (!messageHistoryLoaded) return false;
+        for (PrivateMessage message : list) {
+            if (message != null && message.uid == uid && message.msgStatus == 0
+                    && message.type != PrivateMessage.TYPE_RETRACT
+                    && message.type != PrivateMessage.TYPE_SYSTEM
+                    && (message.msg_source < 8 || message.msg_source > 11)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void updateStrangerMessageWarning() {
+        boolean show = messageHistoryLoaded && isNonMutualContact && !hasPeerReply();
+        strangerMessageWarning.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
     private void refresh() {
-        if (destroyed || list.isEmpty() || adapter == null) return;
+        if (destroyed || adapter == null) return;
         //已有一次在飞：本次直接放弃，等它回来后的下一次定时器再拉
         if (!refreshInFlight.compareAndSet(false, true)) return;
         CenterThreadPool.run(() -> {
             try {
                 int oldListSize = list.size();
-                long lastSeqno = list.get(list.size() - 1).msgSeqno;
+                long lastSeqno = oldListSize == 0 ? 0 : list.get(oldListSize - 1).msgSeqno;
                 JSONObject msgResult = PrivateMsgApi.getPrivateMsg(uid, 50, lastSeqno, 0);
                 ArrayList<PrivateMessage> newList = PrivateMsgApi.getPrivateMsgList(msgResult);
                 if (!newList.isEmpty()) {
@@ -513,7 +542,8 @@ public class PrivateMsgActivity extends BaseActivity {
                             added++;
                         }
                         if (added > 0) {
-                            adapter.notifyItemRangeChanged(oldListSize - 1, list.size());
+                            if (oldListSize > 0) adapter.notifyItemChanged(oldListSize - 1);
+                            updateStrangerMessageWarning();
                             msgView.smoothScrollToPosition(list.size() - 1);
                         }
                         //撤回事件（msg_type=5）入列后，把它引用的原消息行重绑成「已撤回」提示行
@@ -561,7 +591,9 @@ public class PrivateMsgActivity extends BaseActivity {
                     }
 
                     runOnUiThread(() -> {
+                        if (destroyed) return;
                         adapter.addItem(newList);
+                        updateStrangerMessageWarning();
                         MsgUtil.showMsg("已加载更多消息！");
                     });
                 } else {

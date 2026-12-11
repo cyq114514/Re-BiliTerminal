@@ -38,10 +38,12 @@ public class PrivateMsgApi {
                         + "&size=" + size
                         + "&begin_seqno=" + beginSeqno
                         + "&end_seqno=" + endSeqno;
-        JSONObject allMsgJson = NetWorkUtil.getJson(url);
-        if (allMsgJson.has("data") && !allMsgJson.isNull("data"))
-            return allMsgJson.getJSONObject("data");
-        else return new JSONObject();
+        JSONObject response = NetWorkUtil.getJson(url);
+        if (response.optInt("code", -1) != 0) {
+            throw new IOException(response.optString("message", "无法加载私信"));
+        }
+        JSONObject data = response.optJSONObject("data");
+        return data == null ? new JSONObject() : data;
     }
 
     public static ArrayList<PrivateMessage> getPrivateMsgList(JSONObject allMsgJson)

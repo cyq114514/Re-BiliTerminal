@@ -577,7 +577,6 @@ public class MessageActivity extends InstanceActivity {
                     if (emptyTip != null) {
                         emptyTip.setVisibility(finalSessions.isEmpty() ? View.VISIBLE : View.GONE);
                     }
-                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {

@@ -562,6 +562,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                     //不传时行为与历史 open 项完全一致。
                     if (settingSection.extra instanceof Long)
                         intent.putExtra("mid", (Long) settingSection.extra);
+                    else if (settingSection.extra instanceof android.os.Bundle)
+                        intent.putExtras((android.os.Bundle) settingSection.extra);
                     view.getContext().startActivity(intent);
                 } catch (Exception e) {
                     Logu.e("open 设置项目标类不存在: " + settingSection.id);

@@ -55,6 +55,8 @@ public class SplashActivity extends Activity {
     private String splashText = SharedPreferencesUtil.SPLASH_TEXT_DEFAULT;
     /**「启动时等待请求完成」：onCreate 读一次，决定画完整开屏还是只保留系统首帧图标。 */
     private boolean waitForRequests;
+    private long splashTextUntil;
+    private boolean customFastSplash;
 
     @Override
     protected void attachBaseContext(Context newBase) {
@@ -88,12 +90,12 @@ public class SplashActivity extends Activity {
         boolean newUi = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
                 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SPLASH_NEW_UI, true);
 
-        //关闭「启动时等待请求完成」后，首屏通常在 onCreate 后十几毫秒就被拉起：
-        //此时完整开屏往往只来得及画出一帧就被盖掉，表现为「开屏闪一下再出现」。
-        //这种情况下只复用系统首帧（纯黑 + 居中图标），不渲染图标/光晕/打字动画，
-        //让系统预览窗口到 Activity 内容保持同一张画面；等待模式打开时才播完整开屏。
         waitForRequests = SharedPreferencesUtil.getBoolean("splash_wait_requests", false);
-        setContentView(waitForRequests
+        splashText = SharedPreferencesUtil.getString(SharedPreferencesUtil.SPLASH_TEXT,
+                SharedPreferencesUtil.SPLASH_TEXT_DEFAULT);
+        customFastSplash = !waitForRequests && !splashText.isEmpty()
+                && !SharedPreferencesUtil.SPLASH_TEXT_DEFAULT.equals(splashText);
+        setContentView(waitForRequests || customFastSplash
                 ? (newUi ? R.layout.activity_splash_new : R.layout.activity_splash)
                 : R.layout.activity_splash_preview);
         //开屏页不继承 BaseActivity，主题色要在这里单独应用一次（只换强调色，不动布局）
@@ -108,14 +110,11 @@ public class SplashActivity extends Activity {
             AmbientBackground ambient = findViewById(R.id.splash_ambient);
             if (ambient != null) ambient.setBreathing(true);
         }
-        splashText = SharedPreferencesUtil.getString(SharedPreferencesUtil.SPLASH_TEXT,
-                SharedPreferencesUtil.SPLASH_TEXT_DEFAULT);
-
-        //关掉等待模式时内容里没有 splashText（只有系统首帧那张图），也就不需要打字机定时器
         if (splashTextView != null) {
-            if (splashText.isEmpty()) {
-                //用户在设置里清空开屏文字：连布局里的默认文案一起清掉，也不再启动打字动画
-                //（否则 0 长度仍会在首帧闪一个 "_" 光标）
+            if (customFastSplash) {
+                if (!needsPrivacyUnlock()) showCustomFastSplash();
+                else splashTextView.setText("");
+            } else if (splashText.isEmpty()) {
                 splashTextView.setText("");
             } else {
                 splashTimer = new Timer();
@@ -159,10 +158,7 @@ public class SplashActivity extends Activity {
         CenterThreadPool.run(() -> {
             // ===== 第零步：隐私锁 —— 开着就先验密码，启动链其余动作全部押后 =====
             //伪装模式下不走这里（桌面图标直接开计算器页），这条闸门只管「图标还是本应用」的启动
-            final Intent launchIntent = getIntent();
-            boolean extraUnlocked = launchIntent != null
-                    && launchIntent.getBooleanExtra(PrivacyLockUtil.EXTRA_UNLOCKED, false);
-            if (PrivacyLockUtil.isEnabled() && !unlockVerified && !extraUnlocked) {
+            if (needsPrivacyUnlock()) {
                 runOnUiThread(() -> startActivityForResult(
                         new Intent(SplashActivity.this, CalculatorActivity.class), REQUEST_UNLOCK));
                 return;
@@ -255,6 +251,7 @@ public class SplashActivity extends Activity {
         if (requestCode != REQUEST_UNLOCK) return;
         if (resultCode == RESULT_OK) {
             unlockVerified = true;
+            if (customFastSplash) showCustomFastSplash();
             Log.d("startup", "隐私锁验证通过，继续启动链");
             runStartupFlow(android.os.SystemClock.uptimeMillis());
         } else {
@@ -270,7 +267,7 @@ public class SplashActivity extends Activity {
      */
     private void startRestoreChain(final List<Intent> resumeIntents) {
         interruptSplash();
-        runOnUiThread(() -> {
+        runAfterSplashText(() -> {
             //必须抢在 startActivity 之前挂上：首屏一 resumed 就可能触发，
             //放后面（甚至在后台校验线程里挂）会漏掉这一次
             scheduleStartupDialogs();
@@ -305,7 +302,7 @@ public class SplashActivity extends Activity {
             //选「主菜单」：直接停在菜单九宫格，不经过任何具体页面
             final Intent menuIntent = new Intent(SplashActivity.this, MenuActivity.class);
             interruptSplash();
-            runOnUiThread(() -> {
+            runAfterSplashText(() -> {
                 scheduleStartupDialogs();
                 startActivity(menuIntent);
                 applyNoTransition();
@@ -323,11 +320,34 @@ public class SplashActivity extends Activity {
         intent.putExtra("from", firstActivity);
 
         interruptSplash();
-        runOnUiThread(() -> {
+        runAfterSplashText(() -> {
             scheduleStartupDialogs();
             startActivity(intent);
             applyNoTransition();
             finish();
+        });
+    }
+
+    private boolean needsPrivacyUnlock() {
+        Intent intent = getIntent();
+        boolean extraUnlocked = intent != null && intent.getBooleanExtra(PrivacyLockUtil.EXTRA_UNLOCKED, false);
+        return PrivacyLockUtil.isEnabled() && !unlockVerified && !extraUnlocked;
+    }
+
+    private void showCustomFastSplash() {
+        if (splashTextView == null) return;
+        splashTextView.setText(splashText);
+        splashTextUntil = android.os.SystemClock.uptimeMillis() + 1000;
+    }
+
+    private void runAfterSplashText(Runnable openPage) {
+        runOnUiThread(() -> {
+            Runnable finishSplash = () -> {
+                if (!isFinishing() && !isDestroyed()) openPage.run();
+            };
+            long remaining = splashTextUntil - android.os.SystemClock.uptimeMillis();
+            if (remaining > 0) getWindow().getDecorView().postDelayed(finishSplash, remaining);
+            else finishSplash.run();
         });
     }
 

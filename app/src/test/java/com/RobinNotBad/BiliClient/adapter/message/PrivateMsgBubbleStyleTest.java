@@ -4,7 +4,6 @@ import static org.junit.Assert.assertEquals;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.view.LayoutInflater;
 import android.view.View;
 
@@ -99,11 +98,11 @@ public class PrivateMsgBubbleStyleTest {
         adapter.onBindViewHolder(holder, 1);
 
         assertEquals("自己 → 对方重绑后必须按对方底色重新折算，不能沿用旧缓存或原始 alpha",
-                UiAlpha.fade(Color.parseColor("#78242424"), ALPHA_PERCENT), cardColor(card));
+                UiAlpha.fade(ThemeManager.getSurfaceContainerHigh(), ALPHA_PERCENT), cardColor(card));
     }
 
     @Test
-    public void customCardColorAppliesUniformlyToBothOwners() throws Exception {
+    public void customCardColorPreservesBothThemeBubbleColors() throws Exception {
         int custom = 0x4D336699;
         sp.edit().putInt(SharedPreferencesUtil.UI_CARD_COLOR, custom).commit();
 
@@ -112,13 +111,12 @@ public class PrivateMsgBubbleStyleTest {
         MaterialCardView card = holder.itemView.findViewById(R.id.msg_type_text_card);
 
         adapter.onBindViewHolder(holder, 0);
-        int expected = UiAlpha.fade(custom, ALPHA_PERCENT);
-        assertEquals("设置卡片颜色后，自己气泡必须在 bind 结束时套上同一底色/透明度",
-                expected, cardColor(card));
+        assertEquals(UiAlpha.fade(ThemeManager.getPrimary(), ALPHA_PERCENT), cardColor(card));
+        UiAlpha.apply(card);
+        assertEquals(UiAlpha.fade(ThemeManager.getPrimary(), ALPHA_PERCENT), cardColor(card));
 
         adapter.onBindViewHolder(holder, 1);
-        assertEquals("设置卡片颜色后，对方气泡也要套同一底色/透明度",
-                expected, cardColor(card));
+        assertEquals(UiAlpha.fade(ThemeManager.getSurfaceContainerHigh(), ALPHA_PERCENT), cardColor(card));
     }
 
     private PrivateMsgAdapter.ViewHolder newHolder() {
