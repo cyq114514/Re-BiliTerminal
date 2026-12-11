@@ -5,7 +5,6 @@ import android.content.Context;
 import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.R;
-import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.CrashReportUtil;
@@ -16,7 +15,7 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import java.util.ArrayList;
 import java.util.List;
 
-public class SettingLaboratoryActivity extends RefreshListActivity {
+public class SettingLaboratoryActivity extends GroupedSettingsActivity {
 
     @SuppressLint({"MissingInflatedId", "SetTextI18n"})
     @Override
@@ -24,7 +23,7 @@ public class SettingLaboratoryActivity extends RefreshListActivity {
         super.onCreate(savedInstanceState);
         setPageName("实验室");
 
-final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
+        final List<SettingSection> sectionList = groupSettings(buildSections(this));
 
         recyclerView.setHasFixedSize(true);
 

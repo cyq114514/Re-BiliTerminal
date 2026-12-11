@@ -152,7 +152,8 @@ public final class UiAlpha {
         Integer applied = (Integer) view.getTag(R.id.ui_alpha_applied);
         int radiusDp = cardRadiusDp();
         int strokePercent = strokePercent();
-        int cardColor = cardColor();
+        // 聊天消息通过发送方向表达语义，气泡底色由聊天主题提供。
+        int cardColor = view.getId() == R.id.msg_type_text_card ? 0 : cardColor();
         boolean glass = glassEnabled();
 
         if (percent == 0 && strokePercent == 100 && radiusDp == DEFAULT_RADIUS_DP

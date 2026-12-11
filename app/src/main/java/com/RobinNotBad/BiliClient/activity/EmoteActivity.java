@@ -37,6 +37,9 @@ import com.bumptech.glide.Glide;
 import com.google.android.material.tabs.TabLayout;
 
 import java.util.List;
+import java.util.Set;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 
@@ -155,11 +158,13 @@ public class EmoteActivity extends BaseActivity {
     }
 
     /** 构造「最近使用」表情包：按使用次数取前若干，从各包里按 name 找到真实 Emote 对象。 */
+    private static final int RECENT_PACKAGE_ID = -1;
+
     private static EmotePackage buildRecentPackage(List<EmotePackage> source) {
         List<String> recent = com.RobinNotBad.BiliClient.util.EmoteUsageStore.recentNames(24);
         if (recent.isEmpty()) return null;
         EmotePackage pkg = new EmotePackage();
-        pkg.id = -1;
+        pkg.id = RECENT_PACKAGE_ID;
         pkg.text = "最近";
         pkg.type = 1; //按图片网格渲染
         pkg.url = "";
@@ -185,7 +190,7 @@ public class EmoteActivity extends BaseActivity {
         final FragmentHandler handler;
 
         public PagerAdapter(@NonNull FragmentManager fm, List<EmotePackage> emotes, FragmentHandler handler) {
-            super(fm);
+            super(fm, BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT);
             this.emotes = emotes;
             this.handler = handler;
         }
@@ -221,6 +226,8 @@ public class EmoteActivity extends BaseActivity {
             return emoteFragment;
         }
 
+        private EmoteAdapter emoteAdapter;
+
         @Override
         public void onCreate(@Nullable Bundle savedInstanceState) {
             super.onCreate(savedInstanceState);
@@ -246,10 +253,11 @@ public class EmoteActivity extends BaseActivity {
             int span = Math.max(3, Math.min(6,
                     getContext().getResources().getConfiguration().screenWidthDp / 60));
             CustomGridManager layoutManager = new CustomGridManager(getContext(), span, RecyclerView.VERTICAL, false);
+            emoteAdapter = new EmoteAdapter(emotePackage, getContext());
             layoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
                 @Override
                 public int getSpanSize(int position) {
-                    return emotePackage.type == 4 ? 2 : emotePackage.emotes.get(position).size;
+                    return emoteAdapter.getSpanSize(position);
                 }
             });
             recyclerView.setLayoutManager(layoutManager);
@@ -258,13 +266,18 @@ public class EmoteActivity extends BaseActivity {
                 recyclerView.addOnScrollListener(onListScroll);
             }
 
-            EmoteAdapter adapter = new EmoteAdapter(emotePackage, getContext());
-            adapter.setOnClickEmote((emote) -> {
+            emoteAdapter.setOnClickEmote((emote) -> {
                 requireActivity().setResult(RESULT_OK, new Intent().putExtra("text", emote.name));
                 requireActivity().finish();
             });
             recyclerView.addItemDecoration(new GridSpacingItemDecoration(span, getResources().getDimensionPixelSize(R.dimen.grid_spacing), true));
-            recyclerView.setAdapter(adapter);
+            recyclerView.setAdapter(emoteAdapter);
+        }
+
+        @Override
+        public void onResume() {
+            super.onResume();
+            if (emoteAdapter != null) emoteAdapter.refreshStars();
         }
 
         public void setOnListScroll(RecyclerView.OnScrollListener onScrollListener) {
@@ -316,12 +329,32 @@ public class EmoteActivity extends BaseActivity {
     static class EmoteAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
         private final EmotePackage emotePackage;
+        private final List<Emote> orderedEmotes = new ArrayList<>();
+        private Set<String> starNames;
         private final Context context;
         private OnClickEmoteListener listener;
 
         public EmoteAdapter(EmotePackage emotePackage, Context context) {
             this.emotePackage = emotePackage;
             this.context = context;
+            refreshStars();
+        }
+
+        void refreshStars() {
+            Set<String> stars = com.RobinNotBad.BiliClient.util.EmoteUsageStore.starredNames();
+            if (stars.equals(starNames)) return;
+            starNames = stars;
+            orderedEmotes.clear();
+            if (emotePackage.emotes != null) orderedEmotes.addAll(emotePackage.emotes);
+            if (emotePackage.id != RECENT_PACKAGE_ID) {
+                Collections.sort(orderedEmotes, (first, second) ->
+                        Boolean.compare(starNames.contains(second.name), starNames.contains(first.name)));
+            }
+            notifyDataSetChanged();
+        }
+
+        int getSpanSize(int position) {
+            return emotePackage.type == 4 ? 2 : orderedEmotes.get(position).size;
         }
 
         @NonNull
@@ -333,7 +366,7 @@ public class EmoteActivity extends BaseActivity {
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-            Emote emote = emotePackage.emotes.get(position);
+            Emote emote = orderedEmotes.get(position);
             final Holder h = (Holder) holder;
             //图标宿主：每档 bind 先清空，按类型塞入图片或文字（复用 viewholder 必须清残留）
             h.iconHost.removeAllViews();
@@ -365,16 +398,17 @@ public class EmoteActivity extends BaseActivity {
             h.iconHost.addView(icon, ip);
             icon.setOnClickListener((view) -> {
                 com.RobinNotBad.BiliClient.util.EmoteUsageStore.recordUse(emote.name);
+                refreshStars();
                 if (listener != null) listener.onClickEmote(emote);
             });
             //星标：高频自动或用户手动加星。星标始终显示（未加星时半透明暗淡），
             //否则用户看不到给低频表情加星的入口——点一下即可加星/取消。
-            boolean starred = com.RobinNotBad.BiliClient.util.EmoteUsageStore.isStarred(emote.name);
+            boolean starred = starNames.contains(emote.name);
             h.star.setVisibility(View.VISIBLE);
             setStarColor(h.star, starred);
             h.star.setOnClickListener(v -> {
-                boolean now = com.RobinNotBad.BiliClient.util.EmoteUsageStore.toggleStar(emote.name);
-                setStarColor(h.star, now);
+                com.RobinNotBad.BiliClient.util.EmoteUsageStore.toggleStar(emote.name);
+                refreshStars();
             });
             TooltipCompat.setTooltipText(h.itemView,
                     (starred ? "★ " : "") + (emote.alias != null ? emote.alias : emote.name));
@@ -382,7 +416,7 @@ public class EmoteActivity extends BaseActivity {
 
         @Override
         public int getItemCount() {
-            return emotePackage.emotes.size();
+            return orderedEmotes.size();
         }
 
         @Override

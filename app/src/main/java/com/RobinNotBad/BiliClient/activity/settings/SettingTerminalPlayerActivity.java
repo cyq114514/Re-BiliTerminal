@@ -5,7 +5,6 @@ import android.content.Context;
 import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.R;
-import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.SegmentSkipController;
@@ -15,14 +14,14 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import java.util.ArrayList;
 import java.util.List;
 
-public class SettingTerminalPlayerActivity extends RefreshListActivity {
+public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setPageName("内置播放器设置");
 
-final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
+        final List<SettingSection> sectionList = groupSettings(buildSections(this));
 
         recyclerView.setHasFixedSize(true);
 

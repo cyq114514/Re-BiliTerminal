@@ -125,9 +125,11 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                 //（与 UI 一致性批次主题色跟随同口径）。默认主题下气泡由软粉变为强调色，与发送按钮统一
                 holder.textContentCard.setCardBackgroundColor(ThemeManager.getPrimary());
                 holder.textContentCard.setStrokeWidth(0);
+                holder.textContentTv.setTextColor(ThemeManager.getOnPrimary());
             } else {
                 holder.root.setGravity(Gravity.START);
-                holder.textContentCard.setCardBackgroundColor(Color.parseColor("#78242424"));
+                holder.textContentCard.setCardBackgroundColor(ThemeManager.getSurfaceContainerHigh());
+                holder.textContentTv.setTextColor(ThemeManager.getOnSurface());
                 holder.textContentCard.setStrokeWidth(1);
             }
             //holder 复用会切换「自己 / 对方」底色，而 UiAlpha 的幂等缓存不含底色：

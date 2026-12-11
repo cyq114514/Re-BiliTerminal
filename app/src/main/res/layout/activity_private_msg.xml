@@ -63,6 +63,19 @@
         android:layout_gravity="bottom"
         android:orientation="vertical">
 
+        <TextView
+            android:id="@+id/stranger_message_warning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
+            android:text="@string/stranger_message_warning"
+            android:textColor="@color/text_gray"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
         <!-- 输入功能面板：默认新版=表情/图片/换行同一行（无收起按钮，点➕也能收起）；
              设置「旧版私信输入布局」开启后恢复 2×2 带收起按钮。两套互斥，按 SP 切可见性 -->
         <LinearLayout

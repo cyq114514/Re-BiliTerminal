@@ -296,25 +296,29 @@ public class UserInfoApi {
     }
 
     /**
-     * 用 x/relation/relations 查询目标用户与当前登录用户的互关关系（attribute==6 为互关）。
+     * 用 x/relation 查询目标用户与当前登录用户的互关关系（attribute==6 为互关）。
      *
      * <p>公开而非包内私有：调用方按需触发，避免 {@link #getUserInfo(long)} 每次都多发一次请求
      * 造成 N+1。失败/未登录时静默保持 false，不阻断页面加载；可重复调用（幂等）。
      */
     public static void fillMutualFollow(UserInfo user) {
         if (user == null || user.mid <= 0) return;
-        //未登录查关系必然失败，直接跳过这次多余请求
-        if (com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getLong(
-                com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.mid, 0) == 0) return;
+        Boolean mutual = getMutualFollow(user.mid);
+        if (mutual != null) user.mutualFollow = mutual;
+    }
+
+    /** Returns null when the account relationship could not be confirmed. */
+    public static Boolean getMutualFollow(long uid) {
+        if (uid <= 0 || com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getLong(
+                com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.mid, 0) == 0) return null;
         try {
-            String json = NetWorkUtil.getJson(
-                    "https://api.bilibili.com/x/relation/relations?fids=" + user.mid).toString();
-            org.json.JSONObject data = new org.json.JSONObject(json).optJSONObject("data");
-            if (data == null) return;
-            org.json.JSONObject rel = data.optJSONObject(String.valueOf(user.mid));
-            if (rel != null) user.mutualFollow = rel.optInt("attribute", 0) == 6;
-        } catch (Throwable ignored) {
-            //查询失败保持默认 false，与修复前表现一致
+            org.json.JSONObject result = NetWorkUtil.getJson(
+                    "https://api.bilibili.com/x/relation?fid=" + uid);
+            org.json.JSONObject relation = result.optJSONObject("data");
+            if (relation == null || !relation.has("attribute")) return null;
+            return relation.optInt("attribute", 0) == 6;
+        } catch (Exception ignored) {
+            return null;
         }
     }
 

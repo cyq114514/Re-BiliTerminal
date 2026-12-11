@@ -286,16 +286,8 @@ public class BiliTerminal extends Application {
             }
 
             if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, true) && SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0) {
-                startupHandler.postDelayed(() -> CenterThreadPool.run(() -> {
-                    try {
-                        int messageUnread = MessageApi.checkMessageUnread();
-                        int privateMsgUnread = MessageApi.checkPrivateMsgUnread();
-                        int totalUnread = messageUnread + privateMsgUnread;
-                        SharedPreferencesUtil.putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, totalUnread);
-                    } catch (Exception e) {
-                        SharedPreferencesUtil.putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0);
-                    }
-                }), STARTUP_NET_DEFER_MS + 900);
+                startupHandler.postDelayed(() -> CenterThreadPool.run(MessageApi::refreshMenuUnread),
+                        STARTUP_NET_DEFER_MS + 900);
             }
 
             android.util.Log.d("startup", "Application.onCreate 完成，距进程启动 "

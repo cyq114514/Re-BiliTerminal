@@ -10,6 +10,10 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Looper;
@@ -26,6 +30,7 @@ import androidx.test.core.app.ApplicationProvider;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
 import com.RobinNotBad.BiliClient.ui.widget.TextClock;
 
 import org.junit.Test;
@@ -768,6 +773,32 @@ public class QookieHudViewTest {
         java.lang.reflect.Field render = findField(sb.getClass(), "renderData");
         render.setAccessible(true);
         assertNull("清除后不应有波形数据", render.get(sb));
+    }
+
+    @Test
+    public void playedTrackKeepsTheFullThumbVisible() {
+        HighEnergyProgressBar bar = new HighEnergyProgressBar(ApplicationProvider.getApplicationContext());
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setSize(14, 14);
+        thumb.setColor(Color.WHITE);
+        bar.setThumb(thumb);
+        bar.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        bar.setPadding(12, 3, 12, 3);
+        bar.setMax(100);
+        bar.setProgress(50);
+        bar.measure(View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(32, View.MeasureSpec.EXACTLY));
+        bar.layout(0, 0, 200, 32);
+
+        Bitmap bitmap = Bitmap.createBitmap(200, 32, Bitmap.Config.ARGB_8888);
+        bar.draw(new Canvas(bitmap));
+
+        int x = thumb.getBounds().centerX() + bar.getPaddingLeft() - bar.getThumbOffset();
+        int y = thumb.getBounds().centerY() + bar.getPaddingTop();
+        assertEquals(Color.WHITE, bitmap.getPixel(x - 3, y));
+        assertEquals(Color.WHITE, bitmap.getPixel(x + 3, y));
+        assertEquals(ThemeManager.getPrimary(), bitmap.getPixel(x - 12, y));
     }
 
     private static java.lang.reflect.Field findField(Class<?> c, String name) {

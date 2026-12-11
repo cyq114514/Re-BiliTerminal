@@ -4,7 +4,6 @@ import android.content.Context;
 import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.R;
-import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.activity.player.QookieHudView;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
@@ -17,7 +16,7 @@ import java.util.List;
  * 播放器设置（测30）：把 qookie 主题设置页里所有播放器相关开关收纳到本页。
  * 由「qookie 主题设置 → 播放器设置」入口进入；主题页本身只留简介与作者卡片。
  */
-public class SettingQookiePlayerActivity extends RefreshListActivity {
+public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
 
     public static List<SettingSection> buildSections(Context context) {
         List<SettingSection> list = new ArrayList<>();
@@ -85,7 +84,7 @@ public class SettingQookiePlayerActivity extends RefreshListActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setPageName("播放器设置");
-        List<SettingSection> sections = buildSections(this);
+        List<SettingSection> sections = groupSettings(buildSections(this));
         setAdapter(new SettingsAdapter(this, sections));
         scrollToSettingTitle(sections);
         setRefreshing(false);

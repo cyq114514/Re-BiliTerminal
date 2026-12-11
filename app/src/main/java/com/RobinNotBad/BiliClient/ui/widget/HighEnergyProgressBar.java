@@ -151,7 +151,7 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
     protected synchronized void onDraw(Canvas canvas) {
         //原来的顺序是"波形先画、super 后画"，AppCompatSeekBar 的 track/progress/thumb
         //会整片盖在上面——手表上 20dp 高的控件里那条 2dp 折线基本看不见。
-        //现在拆成两半：填充当底色垫在轨道下，折线压在最上层。
+        //填充垫在轨道下，折线压在轨道上，最后把原生滑块放到最上层。
         boolean hasWave = showHighEnergy && renderData != null && buildPaths();
 
         //没有高能数据（未加载/加载失败/已关闭）时，必须仍有一条进度横线，
@@ -171,6 +171,14 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
             canvas.drawPath(linePath, linePaint);
         } else {
             drawPlainTrack(canvas, false);
+        }
+        android.graphics.drawable.Drawable thumb = getThumb();
+        if (thumb != null) {
+            int save = canvas.save();
+            // 与 AbsSeekBar 的原生 thumb 坐标一致，兼容拖动和 RTL。
+            canvas.translate(getPaddingLeft() - getThumbOffset(), getPaddingTop());
+            thumb.draw(canvas);
+            canvas.restoreToCount(save);
         }
     }
 

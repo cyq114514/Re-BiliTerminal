@@ -7,7 +7,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 表情使用统计：记录每个表情（按 name 唯一标识）的使用次数与手动星标。
@@ -54,12 +55,26 @@ public final class EmoteUsageStore {
         if (name == null) return false;
         try {
             JSONObject item = load().optJSONObject(name);
-            if (item == null) return false;
-            if (item.has("star")) return item.optBoolean("star", false);
-            return item.optInt("count", 0) >= FREQUENT_THRESHOLD;
+            return starred(item);
         } catch (Exception e) {
             return false;
         }
+    }
+
+    public static Set<String> starredNames() {
+        JSONObject root = load();
+        Set<String> names = new HashSet<>();
+        Iterator<String> keys = root.keys();
+        while (keys.hasNext()) {
+            String name = keys.next();
+            if (starred(root.optJSONObject(name))) names.add(name);
+        }
+        return names;
+    }
+
+    private static boolean starred(JSONObject item) {
+        return item != null && (item.has("star") ? item.optBoolean("star", false)
+                : item.optInt("count", 0) >= FREQUENT_THRESHOLD);
     }
 
     /** 手动切换星标，返回切换后的状态。显式写入 star 覆盖高频自动判定（可取消自动星）。 */
@@ -69,7 +84,7 @@ public final class EmoteUsageStore {
             JSONObject root = load();
             JSONObject item = root.optJSONObject(name);
             if (item == null) item = new JSONObject();
-            boolean now = !isStarred(name);
+            boolean now = !starred(item);
             item.put("star", now);
             root.put(name, item);
             save(root);
