@@ -109,17 +109,15 @@ public class DrawTask implements IDrawTask {
             mLiveDanmakus.addItem(item);
             removeUnusedLiveDanmakusIn(10);
         }
-        item.index = danmakuList.size();
         boolean subAdded = true;
-        if (mLastBeginMills <= item.time && item.time <= mLastEndMills) {
-            synchronized (danmakus) {
-                subAdded = danmakus.addItem(item);
-            }
-        } else if (item.isLive) {
-            subAdded = false;
-        }
-        boolean added = false;
+        boolean added;
         synchronized (danmakuList) {
+            item.index = danmakuList.size();
+            if (mLastBeginMills <= item.time && item.time <= mLastEndMills) {
+                subAdded = danmakus.addItem(item);
+            } else if (item.isLive) {
+                subAdded = false;
+            }
             added = danmakuList.addItem(item);
         }
         if (!subAdded) {
@@ -164,9 +162,8 @@ public class DrawTask implements IDrawTask {
 
     @Override
     public synchronized void removeAllLiveDanmakus() {
-        if (danmakus == null || danmakus.isEmpty())
-            return;
-        synchronized (danmakus) {
+        if (danmakuList == null || danmakus == null) return;
+        synchronized (danmakuList) {
             IDanmakuIterator it = danmakus.iterator();
             while (it.hasNext()) {
                 BaseDanmaku danmaku = it.next();
@@ -220,7 +217,11 @@ public class DrawTask implements IDrawTask {
 
     @Override
     public synchronized RenderingState draw(AbsDisplayer displayer) {
-        return drawDanmakus(displayer,mTimer);
+        if (danmakuList == null) return null;
+        // 窗口是底层 TreeSet 的视图。取窗口和渲染必须与写入及缓存取样共用底层锁。
+        synchronized (danmakuList) {
+            return drawDanmakus(displayer, mTimer);
+        }
     }
 
     @Override

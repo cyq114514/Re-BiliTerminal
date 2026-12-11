@@ -1,14 +1,12 @@
 package com.RobinNotBad.BiliClient.activity.video.local;
 
-import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
-import android.util.Log;
-import android.view.Gravity;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
@@ -16,8 +14,6 @@ import androidx.annotation.Nullable;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.video.DownloadAdapter;
-import com.RobinNotBad.BiliClient.listener.OnItemClickListener;
-import com.RobinNotBad.BiliClient.listener.OnItemLongClickListener;
 import com.RobinNotBad.BiliClient.model.DownloadSection;
 import com.RobinNotBad.BiliClient.service.DownloadService;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
@@ -30,20 +26,18 @@ import java.io.File;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Timer;
-import java.util.TimerTask;
+import java.util.HashSet;
+import java.util.Set;
 
 public class DownloadListActivity extends RefreshListActivity {
-    public static WeakReference<DownloadListActivity> weakRef;
-    DownloadAdapter adapter;
-    Timer timer;
-    boolean emptyTipShown;
-    boolean firstRefresh = true;
-    boolean created;
-    //Timer 在后台线程创建：若页面在创建前就被销毁，onDestroy 里 cancel 到的是 null，
-    //随后才 new 出来的 Timer 会永久 500ms 空转并强引用已销毁的 Activity（View 树一起泄漏）
-    volatile boolean destroyed;
-    ArrayList<DownloadSection> sections;
+    public static volatile WeakReference<DownloadListActivity> weakRef;
+    private DownloadAdapter adapter;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean destroyed;
+    private boolean emptyTipShown;
+    private int refreshSequence;
+    private ArrayList<DownloadSection> sections = new ArrayList<>();
+    private final Set<Long> pendingDeletes = new HashSet<>();
     private float lastPercent = -1;
     private String lastState = null;
     private long lastDownloadingId = -1;
@@ -66,75 +60,42 @@ public class DownloadListActivity extends RefreshListActivity {
             btnBatch.setOnClickListener(v -> toggleManage());
         }
 
-        CenterThreadPool.run(() -> {
-            if (destroyed) return;
-            created = true;
-            refreshList(false);
-            if (destroyed) return;
-
-            Timer newTimer = new Timer();
-            timer = newTimer;
-            //赋值后复核销毁位，闭合"onDestroy 早于本次创建"的竞态：此时 onDestroy 已经 cancel 过 null，
-            //只有这里主动取消，Timer 才不会变成无人认领的孤儿线程
-            if (destroyed) {
-                newTimer.cancel();
-                return;
-            }
-            newTimer.schedule(new TimerTask() {
-                @Override
-                public void run() {
-                    if (adapter == null || !created || isDestroyed() || destroyed) {
-                        this.cancel();
-                        return;
-                    }
-                    if (DownloadService.section != null) {
-                        boolean needUpdate = false;
-                        if (lastDownloadingId != DownloadService.section.id) {
-                            lastDownloadingId = DownloadService.section.id;
-                            needUpdate = true;
-                        }
-                        if (lastPercent != DownloadService.percent) {
-                            lastPercent = DownloadService.percent;
-                            needUpdate = true;
-                        }
-                        if (lastState == null || !lastState.equals(DownloadService.state)) {
-                            lastState = DownloadService.state;
-                            needUpdate = true;
-                        }
-                        if (needUpdate) {
-                            final int pos = findDownloadingPosition();
-                            if (pos >= 0) {
-                                runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        adapter.notifyItemChanged(pos);
-                                    }
-                                });
-                            }
-                        }
-                    }
-                }
-            }, 300, 500);
-        });
-
+        refreshList();
+        mainHandler.postDelayed(updateProgress, 300);
     }
 
-    private int findDownloadingPosition() {
-        if (sections == null || DownloadService.section == null)
-            return -1;
+    private final Runnable updateProgress = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || isFinishing()) return;
+            DownloadSection active = DownloadService.section;
+            float percent = DownloadService.percent;
+            String state = DownloadService.state;
+            long id = active == null ? -1 : active.id;
+            if (id != lastDownloadingId || percent != lastPercent
+                    || !TextUtils.equals(state, lastState)) {
+                if (id != lastDownloadingId) notifyProgressRow(lastDownloadingId);
+                notifyProgressRow(id);
+                lastDownloadingId = id;
+                lastPercent = percent;
+                lastState = state;
+            }
+            mainHandler.postDelayed(this, 500);
+        }
+    };
+
+    private void notifyProgressRow(long id) {
+        if (adapter == null || id < 0) return;
         for (int i = 0; i < sections.size(); i++) {
-            if (sections.get(i).id == DownloadService.section.id) {
-                return i;
+            if (sections.get(i).id == id) {
+                adapter.notifyItemChanged(i);
+                return;
             }
         }
-        return -1;
     }
 
     //确认框点「删除」后的实际删除动作：原长按直删逻辑原样迁移（后台线程执行）
     private void deleteSection(final DownloadSection delete) {
-        //先本地移除再删文件：停服务要等 500ms、删目录也可能要几秒，
-        //等全部做完才刷列表会让用户以为没点上，于是反复点（2026-11-21 反馈）
-        removeSectionRow(delete);
         try {
             if (delete.state.equals("downloading") && DownloadService.started) {
                 stopService(new Intent(DownloadListActivity.this, DownloadService.class));
@@ -155,26 +116,29 @@ public class DownloadListActivity extends RefreshListActivity {
 
             DownloadService.deleteSection(delete.id);
 
-            refreshList(false);
             MsgUtil.showMsg("删除成功");
         } catch (Exception e) {
-            //失败则按真实数据重刷，把乐观移除的行补回来
-            refreshList(false);
             MsgUtil.err(e);
+        } finally {
+            runOnUiThread(() -> {
+                pendingDeletes.remove(delete.id);
+                refreshList();
+            });
         }
     }
 
-    /** 删除的乐观反馈：先从列表里拿掉这一行，真正的文件/记录删除在后台继续 */
-    private void removeSectionRow(final DownloadSection delete) {
-        runOnUiThread(() -> {
-            if (destroyed || delete == null) return;
-            if (sections != null) sections.remove(delete);
-            if (adapter != null) {
-                if (adapter.downloadList != null && adapter.downloadList != sections)
-                    adapter.downloadList.remove(delete);
-                adapter.notifyDataSetChanged();
-            }
-        });
+    private void confirmDelete(DownloadSection item) {
+        new AdaptiveDialog.Builder(this)
+                .setTitle("删除下载")
+                .setMessage("将删除「" + item.title + "」的已下载文件，确定吗？")
+                .setPositiveButton("删除", (dialog, which) -> {
+                    if (!pendingDeletes.add(item.id)) return;
+                    // 文件操作期间先隐藏该行，刷新也不会在后台删除完成前把它加回来。
+                    applySections(new ArrayList<>(sections));
+                    CenterThreadPool.run(() -> deleteSection(item));
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     //------------------------------------------------------------ 批量删除
@@ -190,7 +154,7 @@ public class DownloadListActivity extends RefreshListActivity {
             return;
         }
         if (!managing) {
-            if (sections == null || sections.isEmpty()) {
+            if (sections.isEmpty()) {
                 MsgUtil.showMsg("没有可删除的下载");
                 return;
             }
@@ -210,9 +174,16 @@ public class DownloadListActivity extends RefreshListActivity {
                 .setMessage("将删除选中的 " + count + " 个下载及其本地文件，此操作不可恢复。")
                 .setPositiveButton("删除", (dialog, which) -> {
                     //先取选中快照再退出管理模式（退出会清空选中集合）
-                    final List<Long> ids = adapter.getSelectedIds();
+                    Set<Long> ids = new HashSet<>(adapter.getSelectedIds());
+                    List<DownloadSection> targets = new ArrayList<>();
+                    for (DownloadSection item : sections) {
+                        if (ids.contains(item.id) && pendingDeletes.add(item.id)) targets.add(item);
+                    }
                     exitManage();
-                    CenterThreadPool.run(() -> deleteSectionsByIds(ids));
+                    if (!targets.isEmpty()) {
+                        applySections(new ArrayList<>(sections));
+                        CenterThreadPool.run(() -> deleteSections(targets));
+                    }
                 })
                 .setNegativeButton("取消", null)
                 .show();
@@ -236,16 +207,8 @@ public class DownloadListActivity extends RefreshListActivity {
      * 只把「每删一条就刷一次列表」提到最后统一做一次。单条的 {@link #deleteSection} 不变，
      * 长按删除仍走原链路。
      */
-    private void deleteSectionsByIds(List<Long> ids) {
+    private void deleteSections(List<DownloadSection> targets) {
         try {
-            List<DownloadSection> targets = new ArrayList<>();
-            if (sections != null) {
-                for (DownloadSection s : sections) {
-                    if (ids.contains(s.id)) targets.add(s);
-                }
-            }
-            if (targets.isEmpty()) return;
-
             //有正在下载的项：先停服务再删，避免删到一半后台还在往里写文件
             boolean hasDownloading = false;
             for (DownloadSection s : targets) {
@@ -279,126 +242,71 @@ public class DownloadListActivity extends RefreshListActivity {
                 }
             }
 
-            refreshList(false);
-            final int deleted = ok;
-            runOnUiThread(() -> MsgUtil.showMsg("已删除 " + deleted + " 项"));
+            MsgUtil.showMsg("已删除 " + ok + " 项");
         } catch (Exception e) {
             MsgUtil.err(e);
+        } finally {
+            runOnUiThread(() -> {
+                for (DownloadSection item : targets) pendingDeletes.remove(item.id);
+                refreshList();
+            });
         }
     }
 
-    @SuppressLint("NotifyDataSetChanged")
-    public void refreshList(boolean fromOutside) {
-        if (this.isDestroyed() || !created)
-            return;
-        Log.d("debug", "刷新下载列表");
-
-        sections = DownloadService.getAll();
-
-        if (sections == null || sections.isEmpty()) {
-            if (!emptyTipShown) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        MsgUtil.showMsg("下载列表为空");
-                        showEmptyView();
-                    }
+    public void refreshList() {
+        runOnUiThread(() -> {
+            if (destroyed || isFinishing()) return;
+            int sequence = ++refreshSequence;
+            CenterThreadPool.run(() -> {
+                ArrayList<DownloadSection> rows = DownloadService.getAll();
+                runOnUiThread(() -> {
+                    if (destroyed || isFinishing() || sequence != refreshSequence) return;
+                    applySections(rows == null ? new ArrayList<>() : rows);
                 });
-                emptyTipShown = true;
-            }
-        } else {
-            for (DownloadSection s : sections) {
-                Log.d("debug-download", s.name_short);
-            }
+            });
+        });
+    }
 
-            if (emptyTipShown) {
-                emptyTipShown = false;
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        hideEmptyView();
-                    }
-                });
-            }
-
-            if (firstRefresh) {
-                adapter = new DownloadAdapter(DownloadListActivity.this, sections);
-                //勾选数量变化 → 顶栏按钮文字在「取消」与「删除(N)」之间切换
-                adapter.setOnSelectionChangedListener(count ->
-                        runOnUiThread(() -> updateBatchButton(count)));
-                adapter.setOnClickListener(new OnItemClickListener() {
-                    @Override
-                    public void onItemClick(int position) {
-                        CenterThreadPool.run(new Runnable() {
-                            @Override
-                            public void run() {
-                                Log.d("debug-download", "click:" + position);
-                                if (sections == null || position < 0 || position >= sections.size())
-                                    return;
-
-                                DownloadSection section = sections.get(position);
-                                if (section.state.equals("downloading")) {
-                                    MsgUtil.showMsg("下载中，无法操作");
-                                    return;
-                                }
-                                if (section.state.equals("error")) {
-                                    DownloadService.setState(section.id, "none");
-                                }
-
-                                DownloadService.start(section.id);
-                            }
-                        });
-                    }
-                });
-
-                adapter.setOnLongClickListener(new OnItemLongClickListener() {
-                    @Override
-                    public void onItemLongClick(int position) {
-                        if (sections == null || position < 0 || position >= sections.size())
-                            return;
-                        final DownloadSection delete = sections.get(position);
-                        if (delete == null)
-                            return;
-                        //删除的是本地文件+下载记录，不可恢复：先弹确认框，
-                        //误触长按不再直接删（此前无任何确认，双长按口径也到不了这里）
-                        new AdaptiveDialog.Builder(DownloadListActivity.this)
-                                .setTitle("删除下载")
-                                .setMessage("将删除「" + delete.title + "」的已下载文件，确定吗？")
-                                .setPositiveButton("删除", (dialog, which) ->
-                                        CenterThreadPool.run(() -> deleteSection(delete)))
-                                .setNegativeButton("取消", null)
-                                .show();
-                    }
-                });
-
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        setAdapter(adapter);
-                    }
-                });
-                firstRefresh = false;
-            } else {
-                adapter.downloadList = sections;
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        adapter.notifyDataSetChanged();
-                    }
-                });
-                Log.d("debug-adapter", String.valueOf(adapter.getItemCount()));
-            }
+    private void applySections(ArrayList<DownloadSection> rows) {
+        for (int i = rows.size() - 1; i >= 0; i--) {
+            if (pendingDeletes.contains(rows.get(i).id)) rows.remove(i);
         }
-
+        sections = rows;
+        if (adapter == null) {
+            adapter = new DownloadAdapter(this, rows);
+            adapter.setOnSelectionChangedListener(this::updateBatchButton);
+            adapter.setOnClickListener(position -> {
+                DownloadSection item = sections.get(position);
+                CenterThreadPool.run(() -> {
+                    if ("downloading".equals(item.state)) {
+                        MsgUtil.showMsg("下载中，无法操作");
+                        return;
+                    }
+                    if ("error".equals(item.state)) DownloadService.setState(item.id, "none");
+                    DownloadService.start(item.id);
+                });
+            });
+            adapter.setOnLongClickListener(position -> confirmDelete(sections.get(position)));
+            setAdapter(adapter);
+        } else {
+            adapter.setDownloadList(rows);
+        }
+        if (rows.isEmpty()) {
+            if (!emptyTipShown) MsgUtil.showMsg("下载列表为空");
+            emptyTipShown = true;
+            showEmptyView();
+        } else if (emptyTipShown) {
+            emptyTipShown = false;
+            hideEmptyView();
+        }
     }
 
     @Override
     protected void onDestroy() {
         destroyed = true;
-        if (timer != null)
-            timer.cancel();
+        mainHandler.removeCallbacks(updateProgress);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        weakRef = null;
+        if (weakRef != null && weakRef.get() == this) weakRef = null;
         super.onDestroy();
     }
 }

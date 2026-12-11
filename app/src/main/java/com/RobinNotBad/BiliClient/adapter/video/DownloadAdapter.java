@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 
+import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
@@ -34,7 +35,7 @@ import java.util.Set;
 public class DownloadAdapter extends RecyclerView.Adapter<DownloadAdapter.DownloadHolder> {
 
     Context context;
-    public ArrayList<DownloadSection> downloadList;
+    private ArrayList<DownloadSection> downloadList;
     OnItemLongClickListener longClickListener;
     OnItemClickListener clickListener;
 
@@ -52,6 +53,20 @@ public class DownloadAdapter extends RecyclerView.Adapter<DownloadAdapter.Downlo
     public DownloadAdapter(Context context, ArrayList<DownloadSection> downloadList) {
         this.context = context;
         this.downloadList = downloadList;
+    }
+
+    @MainThread
+    @SuppressLint("NotifyDataSetChanged")
+    public void setDownloadList(ArrayList<DownloadSection> rows) {
+        downloadList = rows;
+        if (!selectedIds.isEmpty()) {
+            Set<Long> visibleIds = new HashSet<>();
+            for (DownloadSection row : rows) visibleIds.add(row.id);
+            if (selectedIds.retainAll(visibleIds) && selectionChangedListener != null) {
+                selectionChangedListener.onSelectionChanged(selectedIds.size());
+            }
+        }
+        notifyDataSetChanged();
     }
 
     public void setOnLongClickListener(OnItemLongClickListener listener) {
@@ -108,8 +123,8 @@ public class DownloadAdapter extends RecyclerView.Adapter<DownloadAdapter.Downlo
         DownloadSection section = downloadList.get(position);
         holder.show(section, context);
 
-        if (section.state.equals("downloading") && DownloadService.section != null
-                && DownloadService.section.id == section.id) {
+        DownloadSection active = DownloadService.section;
+        if ("downloading".equals(section.state) && active != null && active.id == section.id) {
             holder.showProgress(DownloadService.state, DownloadService.percent);
         } else {
             holder.showProgress(null, -1);
@@ -119,26 +134,28 @@ public class DownloadAdapter extends RecyclerView.Adapter<DownloadAdapter.Downlo
         holder.setSelectedState(selectionMode, selectedIds.contains(sectionId));
 
         holder.itemView.setOnClickListener(view -> {
+            int pos = holder.getAdapterPosition();
+            if (pos == RecyclerView.NO_POSITION || pos >= downloadList.size()) return;
             if (selectionMode) {
                 if (selectedIds.contains(sectionId)) selectedIds.remove(sectionId);
                 else selectedIds.add(sectionId);
                 //只刷这一行：整表 notifyDataSetChanged 会让可见行全部重绑（低端手表上点一下明显顿挫）
-                int pos = holder.getAdapterPosition();
-                if (pos != RecyclerView.NO_POSITION) notifyItemChanged(pos);
+                notifyItemChanged(pos);
                 if (selectionChangedListener != null)
                     selectionChangedListener.onSelectionChanged(selectedIds.size());
                 return;
             }
             if (clickListener != null) {
-                clickListener.onItemClick(position);
+                clickListener.onItemClick(pos);
             }
         });
 
         holder.itemView.setOnLongClickListener(view -> {
             //批量模式下禁用长按删除：此时单击就是勾选，长按误删的风险比收益大
             if (selectionMode) return true;
-            if (longClickListener != null) {
-                longClickListener.onItemLongClick(position);
+            int pos = holder.getAdapterPosition();
+            if (longClickListener != null && pos != RecyclerView.NO_POSITION && pos < downloadList.size()) {
+                longClickListener.onItemLongClick(pos);
                 return true;
             }
             return false;

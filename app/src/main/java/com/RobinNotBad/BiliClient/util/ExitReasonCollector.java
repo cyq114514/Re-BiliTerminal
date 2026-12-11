@@ -19,6 +19,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -39,6 +41,7 @@ public final class ExitReasonCollector {
     /** trace 读取上限：原始最多 128KB，写进上报再截到 12000 字符（stacktrace 列上限 32000） */
     private static final int MAX_TRACE_BYTES = 128 * 1024;
     private static final int MAX_TRACE_CHARS = 12000;
+    private static final Pattern ANR_MAIN_THREAD = Pattern.compile("(?m)^\"main\"[^\\r\\n]*\\btid=1\\b");
     private static final long TRACE_BUDGET_MS = 2000L;
 
     private ExitReasonCollector() {
@@ -220,7 +223,9 @@ public final class ExitReasonCollector {
             byte[] bytes = out.toByteArray();
             if (bytes.length == 0) return null;
             if (isMostlyText(bytes)) {
-                return "--- exit-trace(API30+) ---\n" + cut(bytesToString(bytes), MAX_TRACE_CHARS);
+                String trace = bytesToString(bytes);
+                return "--- exit-trace(API30+) ---\n" + (info.getReason() == ApplicationExitInfo.REASON_ANR
+                        ? limitAnrTrace(trace) : cut(trace, MAX_TRACE_CHARS));
             }
             String base64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
             return "--- exit-tombstone-base64(API31+) ---\n" + cut(base64, MAX_TRACE_CHARS);
@@ -232,6 +237,15 @@ public final class ExitReasonCollector {
 
     private static String bytesToString(byte[] bytes) {
         return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    static String limitAnrTrace(String trace) {
+        if (trace.length() <= MAX_TRACE_CHARS) return trace;
+        Matcher main = ANR_MAIN_THREAD.matcher(trace);
+        if (!main.find() || main.start() <= MAX_TRACE_CHARS / 2) return cut(trace, MAX_TRACE_CHARS);
+        // 部分 ROM 先写长篇 ART 统计。保留开头的退出原因，给主线程阻塞现场留出上报预算。
+        return cut(trace.substring(0, 2048) + "\n...[优先保留主线程]\n" + trace.substring(main.start()),
+                MAX_TRACE_CHARS);
     }
 
     /** 粗略判断可读文本：可打印 ASCII/空白占比 >=85% 才按文本上报 */

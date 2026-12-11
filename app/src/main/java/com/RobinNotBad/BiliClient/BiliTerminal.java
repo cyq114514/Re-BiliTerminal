@@ -165,11 +165,8 @@ public class BiliTerminal extends Application {
                     () -> CenterThreadPool.run(() -> LaunchPing.reportIfNeeded(this)),
                     3000 + (long) (Math.random() * 5000));
 
-            //播放哨兵：上次播放没有正常收尾（原生崩溃/被系统回收）时补报一条。
-            //这类退出进不了 Java 崩溃 handler，只能靠标记残留来发现（内部先清标记再报，不会重复）
-            //必须放后台：它要读写偏好并 commit（同步落盘），在冷启动主线程上就是白等几次 fsync
-            startupHandler.postDelayed(() -> CenterThreadPool.run(() -> PlayerSentinel.checkAndReport(this)),
-                    STARTUP_NET_DEFER_MS + 800);
+            // 播放哨兵先排入后台检查，确保旧标记在新会话写入之前读取。
+            PlayerSentinel.checkAndReport(this);
 
             //1.2.0-v5 曾在本地保存过"每集看到哪里"(episode_progress)，v6 起改为只信服务端
             //（与 PiliPlus 同口径）。清一次就够，用标记记住：原来每次冷启动都清，等于每次启动

@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.activity.settings.setup;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.ViewGroup;
 import android.widget.EditText;
 
 import com.RobinNotBad.BiliClient.R;
@@ -23,6 +24,10 @@ public class SetupUIActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_setup_ui);
+        // 初次打开时焦点落在滚动区，用户主动进入输入框后才触发系统编辑菜单。
+        ViewGroup scroll = findViewById(R.id.setup_ui_scroll);
+        scroll.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        scroll.requestFocus();
 
         uiScaleInput = findViewById(R.id.ui_scale_input);
         uiScaleInput.setText(String.valueOf(SharedPreferencesUtil.getFloat("dpi", 1.0F)));
