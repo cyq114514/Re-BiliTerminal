@@ -115,8 +115,8 @@ public class BiliTerminal extends Application {
                 if (!SharedPreferencesUtil.getBoolean("round_legacy_padding_applied", false)) {
                     if (SharedPreferencesUtil.getInt("paddingH_percent", 0) == 0
                             && SharedPreferencesUtil.getInt("paddingV_percent", 0) == 0) {
-                        SharedPreferencesUtil.putInt("paddingH_percent", 15);
-                        SharedPreferencesUtil.putInt("paddingV_percent", 15);
+                        SharedPreferencesUtil.putInt("paddingH_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
+                        SharedPreferencesUtil.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
                     }
                     SharedPreferencesUtil.putBoolean("round_legacy_padding_applied", true);
                 }
@@ -414,8 +414,8 @@ public class BiliTerminal extends Application {
         if (isLegacyDefaultPadding(
                 SharedPreferencesUtil.getInt("paddingH_percent", 0),
                 SharedPreferencesUtil.getInt("paddingV_percent", 0))) {
-            SharedPreferencesUtil.putInt("paddingH_percent", 15);
-            SharedPreferencesUtil.putInt("paddingV_percent", 15);
+            SharedPreferencesUtil.putInt("paddingH_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
+            SharedPreferencesUtil.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
         }
         SharedPreferencesUtil.putBoolean("round_15_migration_applied", true);
     }

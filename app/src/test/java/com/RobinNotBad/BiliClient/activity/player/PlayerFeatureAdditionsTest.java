@@ -14,7 +14,7 @@ import java.nio.file.Files;
  * 1) 字幕字号 / 竖直偏移由设置项驱动；
  * 2) 互动视频选项 2×2 网格、限制下半屏；
  * 3) 底部隐藏/显示选项按钮；
- * 4) qookie 图标浅主题色保留色相（不靠 RGB 混白）。
+ * 4) qookie 图标使用项目主题语义色。
  *
  * <p>这些行为多在 PlayerActivity 的布局/绘制里，Robolectric 下实例化整个播放器较重，
  * 采用读取工程源码做静态断言的方式钉住关键实现，防止后续改动回退。
@@ -62,9 +62,9 @@ public class PlayerFeatureAdditionsTest {
         assertTrue("应有显示文案", player.contains("显示选项"));
     }
 
-    /** 浅主题色在 HSV 空间提亮，保留色相，不再用纯 RGB 混白 */
+    /** qookie 的按钮状态直接使用主题语义色。 */
     @Test
-    public void lightPrimaryKeepsHue() throws Exception {
+    public void qookieToggleUsesThemeRoles() throws Exception {
         String rel = "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/QookieHudView.java";
         File f = new File(rel);
         File dir = new File(".").getAbsoluteFile();
@@ -74,11 +74,8 @@ public class PlayerFeatureAdditionsTest {
         }
         assertTrue(f.exists());
         String hud = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-        int from = hud.indexOf("private static int lightPrimary");
-        int to = hud.indexOf("\n    }", from);
-        String body = hud.substring(from, to);
-        assertTrue("浅主题色应在 HSV 空间提亮以保留色相", body.contains("Color.colorToHSV"));
-        assertTrue("应保留饱和度的柔化处理（避免纯 RGB 混白发灰）",
-                body.contains("hsv[1]") && body.contains("HSVToColor"));
+        assertTrue("打开态以主题主色为底", hud.contains("background.setColor(ThemeManager.getPrimary())"));
+        assertTrue("主题色实底上的图标使用 onPrimary", hud.contains("b.setColorFilter(ThemeManager.getOnPrimary()"));
+        assertFalse("不在组件内重新派生主题色", hud.contains("Color.colorToHSV"));
     }
 }

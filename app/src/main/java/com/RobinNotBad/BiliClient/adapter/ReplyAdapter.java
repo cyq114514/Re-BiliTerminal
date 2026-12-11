@@ -319,7 +319,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             replyHolder.message.setOnLongClickListener(null);
             if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REPLY_LONG_CLICK_MENU, false)) {
                 replyHolder.message.setOnLongClickListener(
-                        view -> showReplyActionMenu(replyHolder, reply, position, realPosition));
+                        view -> showReplyActionMenu(replyHolder, reply));
             } else {
                 StringUtil.setCopy(replyHolder.message);
             }
@@ -514,7 +514,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                         if (longClickPosition == realPosition && currentTime - longClickTime < 6000) {
                             //两次长按都命中后，才走真正的删除（与菜单「删除」共用同一段执行逻辑）
                             longClickPosition = -1;
-                            performDeleteReply(reply, position, realPosition);
+                            performDeleteReply(reply.rpid);
                         } else {
                             longClickPosition = realPosition;
                             longClickTime = currentTime;
@@ -590,7 +590,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
      * <p>「复制」特意打开 {@link CopyTextActivity}（本应用自带的文字复制页）而非调用系统文本选择，
      * 因为长按事件已被本菜单拦截，这样既保留原复制入口又不与菜单抢长按手势。
      */
-    private boolean showReplyActionMenu(ReplyHolder holder, Reply reply, int position, int realPosition) {
+    private boolean showReplyActionMenu(ReplyHolder holder, Reply reply) {
         final ArrayList<String> actions = new ArrayList<>();
         actions.add("复制");
         actions.add("回复");
@@ -621,7 +621,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                         new AdaptiveDialog.Builder(context)
                                 .setTitle("删除评论")
                                 .setMessage("确定删除这条评论吗？删除后不可恢复。")
-                                .setPositiveButton("删除", (d, w) -> performDeleteReply(reply, position, realPosition))
+                                .setPositiveButton("删除", (d, w) -> performDeleteReply(reply.rpid))
                                 .setNegativeButton("取消", null)
                                 .show();
                     } else if (action.equals("置顶") || action.equals("取消置顶")) {
@@ -637,26 +637,15 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
      * 删除评论的真正的执行逻辑：发删除请求、成功后从列表移除并刷新、错误码映射。
      * 由「二次长按确认」与「菜单删除对话框确认」两条路径共用，避免两份逻辑漂移。
      * 调用方必须先各自完成防误触确认（长按两次 / 对话框点确定），本方法不再做确认。
-     *
-     * @param position     适配器位置（可能含头部分隔位），用于 notifyItemRemoved
-     * @param realPosition replyList 中的真实下标，用于 remove
      */
-    private void performDeleteReply(Reply reply, int position, int realPosition) {
+    private void performDeleteReply(long rpid) {
         CenterThreadPool.run(() -> {
             try {
-                int result = ReplyApi.deleteReply(oid, reply.rpid, replyType);
+                int result = ReplyApi.deleteReply(oid, rpid, replyType);
                 if (result == 0) {
                     ((Activity) context).runOnUiThread(() -> {
-                        //列表数据的修改与 notify 必须同在主线程，后台先删会让布局读到中间状态
-                        if (realPosition >= 0 && realPosition < replyList.size()) {
-                            replyList.remove(realPosition);
-                        }
-                        notifyItemRemoved(position);
-                        notifyItemRangeChanged(position, replyList.size() + 1 - position);
+                        removeDeletedReply(rpid);
                         MsgUtil.showMsg("删除成功~");
-                        if (realPosition == 0 && isDetail) {
-                            ((Activity) context).finish();
-                        }
                     });
                 } else {
                     String msg = "操作失败：" + result;
@@ -675,6 +664,23 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 ((Activity) context).runOnUiThread(() -> MsgUtil.err(e));
             }
         });
+    }
+
+    void removeDeletedReply(long rpid) {
+        //请求期间列表可能重排，回到主线程后按评论 ID 查找当前位置。
+        for (int index = 0; index < replyList.size(); index++) {
+            Reply item = replyList.get(index);
+            if (item == null || item.rpid != rpid) continue;
+            if (isDetail && index == 0) {
+                ((Activity) context).finish();
+                return;
+            }
+            replyList.remove(index);
+            int position = index + 1;
+            notifyItemRemoved(position);
+            notifyItemRangeChanged(position, getItemCount() - position);
+            return;
+        }
     }
 
     @Override

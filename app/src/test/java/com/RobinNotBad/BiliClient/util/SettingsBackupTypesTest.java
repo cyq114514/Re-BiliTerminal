@@ -119,6 +119,7 @@ public class SettingsBackupTypesTest {
         String[] credentialKeys = {
                 "cookies", "mid", "csrf", "access_key", "refresh_token", "cookie_refresh",
                 "account_list", "current_account_mid", "bili_ticket", "bili_ticket_expires",
+                "dev_catgirl_apikey",
                 "privacy_lock_password_hash", "rb_token", "rb_tid", "rb_device",
                 "home_app_recommend_access_key", "home_app_recommend_sign", "wbi_mixin_key",
                 "_uuid", "buvid3", "buvid4", "buvid_fp", "b_lsid", "b_nut", "app_buvid"
@@ -139,6 +140,35 @@ public class SettingsBackupTypesTest {
         String fullJson = new String(Files.readAllBytes(full.toPath()), StandardCharsets.UTF_8);
         for (String k : credentialKeys)
             assertTrue("含 Cookie 导出应保留凭据键 " + k, fullJson.contains("SHOULD_NOT_EXPORT_" + k));
+
+        sp.edit().clear().commit();
+        assertEquals(credentialKeys.length + 1, SettingsBackupUtil.importFromJson(fullJson));
+        for (String k : credentialKeys)
+            assertEquals("SHOULD_NOT_EXPORT_" + k, sp.getString(k, null));
+    }
+
+    @Test
+    public void accountCredentialsRoundTripOnlyInAnExplicitFullBackup() throws Exception {
+        AppAuthStore.save(1001L, "test-access-a", "test-refresh-a");
+        AppAuthStore.save(1002L, "test-access-b", "test-refresh-b");
+
+        File safe = SettingsBackupUtil.exportToFile(ctx, false);
+        assertNotNull(safe);
+        String safeJson = new String(Files.readAllBytes(safe.toPath()), StandardCharsets.UTF_8);
+        assertFalse(safeJson.contains("app_access_key_"));
+        assertFalse(safeJson.contains("app_refresh_token_"));
+
+        File full = SettingsBackupUtil.exportToFile(ctx, true);
+        assertNotNull(full);
+        String fullJson = new String(Files.readAllBytes(full.toPath()), StandardCharsets.UTF_8);
+        sp.edit().clear().commit();
+        int[] skipped = new int[1];
+        assertEquals(4, SettingsBackupUtil.importFromJson(fullJson, skipped));
+        assertEquals(0, skipped[0]);
+        assertEquals("test-access-a", AppAuthStore.getAccessKey(1001L));
+        assertEquals("test-refresh-a", AppAuthStore.getRefreshToken(1001L));
+        assertEquals("test-access-b", AppAuthStore.getAccessKey(1002L));
+        assertEquals("test-refresh-b", AppAuthStore.getRefreshToken(1002L));
     }
 
     @Test

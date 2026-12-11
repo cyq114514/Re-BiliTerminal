@@ -2,22 +2,37 @@ package com.RobinNotBad.BiliClient.activity.player;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
 
+import android.app.Activity;
+import android.app.Application;
+import android.graphics.Paint;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Looper;
 import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.lang.reflect.Field;
+import java.util.concurrent.TimeUnit;
 
 import androidx.test.core.app.ApplicationProvider;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.TextClock;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
@@ -133,7 +148,7 @@ public class QookieHudViewTest {
     @Test
     public void settersDoNotThrowBeforeLayout() {
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
-        hud.setClock("11:45");
+        hud.setClockShown(true);
         hud.setBattery("14%+");
         hud.setProgressText("01:23/11:45");
         hud.setOnline("114");
@@ -452,17 +467,64 @@ public class QookieHudViewTest {
     }
 
     @Test
-    public void buttonIconPrimaryIsLighter() throws Exception {
-        //用户要求「按钮图标的主题色浅一些」：lightPrimary 必须比原始主题色更亮（更接近白）。
-        java.lang.reflect.Method m = QookieHudView.class.getDeclaredMethod("lightPrimary");
-        m.setAccessible(true);
-        int light = (Integer) m.invoke(null);
-        int base = com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
-        int lr = android.graphics.Color.red(light), lg = android.graphics.Color.green(light),
-                lb = android.graphics.Color.blue(light);
-        int br = android.graphics.Color.red(base), bg = android.graphics.Color.green(base),
-                bb = android.graphics.Color.blue(base);
-        assertTrue("浅主题色的亮度应高于原主题色", lr + lg + lb > br + bg + bb);
+    @Config(application = Application.class)
+    public void playButtonAndProgressColorsFollowThemeWhileAttached() throws Exception {
+        try (ActivityController<Activity> controller =
+                     Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            FrameLayout root = new FrameLayout(activity);
+            QookieHudView hud = new QookieHudView(activity);
+            QookieEdgeBar edgeBar = new QookieEdgeBar(activity);
+            root.addView(hud);
+            root.addView(edgeBar);
+            activity.setContentView(root);
+
+            Field playField = QookieHudView.class.getDeclaredField("btnPlay");
+            playField.setAccessible(true);
+            ImageButton play = (ImageButton) playField.get(hud);
+            Field progressField = QookieHudView.class.getDeclaredField("seekBar");
+            progressField.setAccessible(true);
+            SeekBar progress = (SeekBar) progressField.get(hud);
+            Field edgePaintField = QookieEdgeBar.class.getDeclaredField("fgPaint");
+            edgePaintField.setAccessible(true);
+            Paint edgePaint = (Paint) edgePaintField.get(edgeBar);
+
+            int previousPrimary = ThemeManager.getPrimary();
+            ThemeManager.setSeed(0xFF006B60);
+            int primary = ThemeManager.getPrimary();
+            assertNotEquals(previousPrimary, primary);
+            assertEquals(primary, ((GradientDrawable) play.getBackground()).getColor().getDefaultColor());
+            assertEquals(primary, progress.getProgressTintList().getDefaultColor());
+            assertEquals(primary, edgePaint.getColor());
+        } finally {
+            ThemeManager.resetToDefault();
+        }
+    }
+
+    @Test
+    @Config(application = Application.class)
+    public void clockTicksAndStaysHiddenAfterUnlockWhenDisabled() throws Exception {
+        try (ActivityController<Activity> controller =
+                     Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            QookieHudView hud = new QookieHudView(activity);
+            activity.setContentView(hud);
+            Field clockField = QookieHudView.class.getDeclaredField("textClock");
+            clockField.setAccessible(true);
+            TextClock clock = (TextClock) clockField.get(hud);
+            assertFalse(clock.getText().toString().isEmpty());
+            shadowOf(Looper.getMainLooper()).idle();
+            clock.setText("--:--");
+            shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.MINUTES);
+            assertNotEquals("--:--", clock.getText().toString());
+
+            hud.setClockShown(false);
+            hud.setLocked(true);
+            hud.setLocked(false);
+            assertEquals(View.GONE, clock.getVisibility());
+            hud.setClockShown(true);
+            assertEquals(View.VISIBLE, clock.getVisibility());
+        }
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
-import android.app.AlertDialog;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -12,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -53,10 +54,12 @@ public class SettingBackupActivity extends BaseActivity {
         refreshInfo();
 
         findViewById(R.id.export_btn).setOnClickListener(v -> doExport(false));
-        findViewById(R.id.export_cookie_btn).setOnClickListener(v ->
-                new AlertDialog.Builder(this)
+        TextView exportCookie = findViewById(R.id.export_cookie_btn);
+        exportCookie.setTextColor(ThemeManager.getWarning());
+        exportCookie.setOnClickListener(v ->
+                new AdaptiveDialog.Builder(this)
                         .setTitle("⚠ 强烈不建议")
-                        .setMessage("导出的文件将包含你的登录 Cookie / Token。\n任何拿到此文件的人都能以你的身份登录账号，请勿分享或上传到任何地方。\n确定仍要导出吗？")
+                        .setMessage("导出的文件包含登录 Cookie、令牌和已保存的 API 密钥。\n任何拿到此文件的人都可能使用这些凭据，请勿分享或上传。\n确定仍要导出吗？")
                         .setPositiveButton("仍然导出", (d, w) -> doExport(true))
                         .setNegativeButton("取消", null)
                         .show());
@@ -117,7 +120,7 @@ public class SettingBackupActivity extends BaseActivity {
 
     private void confirmImport(Uri uri) {
         pendingImportUri = uri;
-        new AlertDialog.Builder(this)
+        new AdaptiveDialog.Builder(this)
                 .setTitle("导入设置")
                 .setMessage("从所选文件恢复设置？这会覆盖同名配置项。")
                 .setPositiveButton("导入", (d, w) -> doImport())
@@ -148,7 +151,7 @@ public class SettingBackupActivity extends BaseActivity {
     }
 
     private void askDeleteSource(Uri uri) {
-        new AlertDialog.Builder(this)
+        new AdaptiveDialog.Builder(this)
                 .setTitle("删除备份文件")
                 .setMessage("是否删除刚刚导入的备份文件？")
                 .setPositiveButton("删除", (d, w) -> {

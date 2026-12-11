@@ -231,6 +231,10 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
                     : primary));
             msgBtn.setBackgroundTintList(ColorStateList.valueOf(primary));
             favBtn.setBackgroundTintList(ColorStateList.valueOf(primary));
+            int onPrimary = ThemeManager.getOnPrimary();
+            followBtn.setTextColor(followed ? ThemeManager.getOnSurface() : onPrimary);
+            msgBtn.setTextColor(onPrimary);
+            favBtn.setTextColor(onPrimary);
             //三态文案：未关注「关注」/ 已关注「已关注」/ 互关「已互关」，与关注列表页口径一致
             if (followed && mutualFollow) followBtn.setText("已互关");
             else if (followed) followBtn.setText("已关注");

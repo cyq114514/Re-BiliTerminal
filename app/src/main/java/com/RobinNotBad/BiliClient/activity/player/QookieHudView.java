@@ -9,6 +9,8 @@ import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -19,12 +21,14 @@ import android.widget.ImageButton;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
+import com.RobinNotBad.BiliClient.ui.widget.TextClock;
 import com.RobinNotBad.BiliClient.util.StringUtil;
-import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -48,7 +52,7 @@ import java.util.Set;
  * 按钮背景透明度可调（播放键免疫、始终不透明）；长按播放键呼出定时关闭；
  * 锁定后锁头 2 秒自动隐藏，点画面可临时唤出解锁；展开区整片可丝滑滚动且滚动时暂停自动隐藏。
  */
-public class QookieHudView extends FrameLayout {
+public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeChangedListener {
 
     // ---------- 图纸基准 ----------
     private static final float DR = 175f;       // 圆屏半径 R（外圆即屏幕边界，不绘制）
@@ -191,6 +195,7 @@ public class QookieHudView extends FrameLayout {
     private View scrollOverlay;
 
     private TextView textClock, textBattery;
+    private boolean clockShown = true;
     private HighEnergyProgressBar seekBar;
     private TextView textProgress, textOnline;
     /** 覆盖整条顶部胶囊弧的透明点击层：让点胶囊空白处（不只是时间/电量文字）也算点击。 */
@@ -249,19 +254,15 @@ public class QookieHudView extends FrameLayout {
         setWillNotDraw(false);
 
         arcFillPaint.setStyle(Paint.Style.FILL);
-        arcFillPaint.setColor(Color.parseColor("#99000000"));
         arcStrokePaint.setStyle(Paint.Style.STROKE);
-        arcStrokePaint.setColor(Color.parseColor("#9A9A9A"));
-        arcStrokePaint.setStrokeWidth(dp(1.6f));
+        arcStrokePaint.setStrokeWidth(DesignTokens.STROKE_HAIRLINE_DP * getResources().getDisplayMetrics().density);
         arcStrokePaint.setStrokeJoin(Paint.Join.ROUND);
 
         btnBack = makeButton(R.drawable.arrow_back);
         btnPlusTop = makeButton(R.drawable.icon_plus_qookie);
         btnVolCut = makeButton(R.drawable.icon_sound_cut);
-        //播放键改成新版播放器样式：强调色圆底 player_play_bg + 新版深色 glyph player_icon_play/pause。
-        //不再用 qookie 自绘的白色 qookie_icon_*（那套由 lightPrimary 染色，视觉上是"qookie 风格"）。
+        //播放键沿用新版播放器的圆形实底和播放/暂停图标。
         btnPlay = makeButton(R.drawable.player_icon_pause);
-        btnPlay.setBackgroundResource(R.drawable.player_play_bg);
         btnVolAdd = makeButton(R.drawable.icon_sound_add);
         btnMenu = makeButton(R.drawable.icon_menu); // 右下按钮（默认菜单）：三横线图标
         btnPlusBottom = makeButton(R.drawable.icon_plus_qookie);
@@ -296,7 +297,6 @@ public class QookieHudView extends FrameLayout {
         btnLock.setBackgroundColor(Color.TRANSPARENT);
         btnLock.setImageResource(R.drawable.icon_lock);
         btnLock.setScaleType(ImageButton.ScaleType.FIT_CENTER);
-        btnLock.setImageTintList(ColorStateList.valueOf(lightPrimary()));
         btnLock.setPadding(dp(5), dp(5), dp(5), dp(5)); //留白，锁头图标居中不贴边
         btnLock.setOnClickListener(v -> call(QookieActions::qookieToggleLock));
 
@@ -325,7 +325,8 @@ public class QookieHudView extends FrameLayout {
         attachScrollGesture(scrollOverlay);
         scrollOverlay.setVisibility(View.GONE);
 
-        textClock = makeText(16, true);
+        textClock = new TextClock(getContext());
+        styleText(textClock, 16, true);
         textBattery = makeText(16, true); // 时间/电量字号统一
         textProgress = makeText(12, true);
         textOnline = makeText(13, true);
@@ -354,10 +355,12 @@ public class QookieHudView extends FrameLayout {
         seekBar.setPadding(dp(6f), dp(2f), dp(6f), dp(4f));
         seekBar.setThumb(ContextCompat.getDrawable(getContext(), R.drawable.player_progress_thumb));
         seekBar.setThumbOffset(dp(7));
-        seekBar.setProgressTintList(ColorStateList.valueOf(
-                ContextCompat.getColor(getContext(), R.color.bili_pink)));
-        seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#33FFFFFF")));
-        seekBar.setSecondaryProgressTintList(ColorStateList.valueOf(Color.parseColor("#66FFFFFF")));
+        if (Build.VERSION.SDK_INT >= 21) {
+            seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(
+                    ContextCompat.getColor(getContext(), R.color.text_transparent)));
+            seekBar.setSecondaryProgressTintList(ColorStateList.valueOf(
+                    ContextCompat.getColor(getContext(), R.color.text_hint)));
+        }
         seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) {
                 //仅在用户拖动时刷新：下方文字实时显示手指落点（"落点时间/总时长"），
@@ -387,8 +390,31 @@ public class QookieHudView extends FrameLayout {
 
         rebuildMoreActions();
         applyButtonOrder();
-        //初始化即为全部圆周按钮套用配色规则（正常态=主题色图标+灰底）
+        onThemeChanged();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ThemeManager.addListener(this);
+        onThemeChanged();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        ThemeManager.removeListener(this);
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void onThemeChanged() {
+        arcFillPaint.setColor(ContextCompat.getColor(getContext(), R.color.player_chrome_bg));
+        arcStrokePaint.setColor(ThemeManager.getOutlineVariant());
+        if (Build.VERSION.SDK_INT >= 21) {
+            seekBar.setProgressTintList(ColorStateList.valueOf(ThemeManager.getPrimary()));
+        }
         refreshAllButtonVisuals();
+        invalidate();
     }
 
     /** 按当前绑定/开关态刷新全部圆周按钮视觉。 */
@@ -398,6 +424,8 @@ public class QookieHudView extends FrameLayout {
             if (b == null) continue;
             applyButtonVisual(b, actionOfOrbitIndex(i));
         }
+        Arrays.fill(slotBoundIdx, Integer.MIN_VALUE);
+        refreshMoreSlots();
     }
 
     private enum MoreAction { INFO, SEND, SUBTITLE, LOOP, SLEEP, JUMP, PAGE, AUTONEXT, VIEWPOINT,
@@ -488,15 +516,19 @@ public class QookieHudView extends FrameLayout {
 
     private TextView makeText(int px, boolean bold) {
         TextView t = new TextView(getContext());
-        t.setTextColor(Color.WHITE);
+        styleText(t, px, bold);
+        return t;
+    }
+
+    private void styleText(TextView t, int px, boolean bold) {
+        t.setTextColor(ThemeManager.getOnSurface());
         t.setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
         t.setGravity(Gravity.CENTER);
         if (bold) t.setTypeface(t.getTypeface(), Typeface.BOLD);
         t.setSingleLine(true);
-        t.setShadowLayer(2f, 0f, 1f, Color.parseColor("#CC000000"));
-        return t;
+        t.setShadowLayer(2f, 0f, 1f, ContextCompat.getColor(getContext(), R.color.bgblack));
     }
-    private int dp(float v) { return ToolsUtil.dp2px(v); }
+    private int dp(float v) { return DesignTokens.dp(getContext(), v); }
 
     public void setActions(QookieActions actions) { this.actions = actions; }
 
@@ -560,7 +592,6 @@ public class QookieHudView extends FrameLayout {
     public void setBgAlpha(int alpha) {
         this.bgAlpha = Math.min(100, Math.max(0, alpha));
         refreshAllButtonVisuals();
-        refreshMoreSlots();
     }
 
     /** 圆周按钮显示顺序串（逗号分隔 id），空=全部默认。 */
@@ -727,82 +758,35 @@ public class QookieHudView extends FrameLayout {
         if (action < 0 || action >= toggleStates.length) return;
         if (toggleStates[action] == active) return;
         toggleStates[action] = active;
-        //全部圆周按钮按最新开关态重新着色（正常态主题色图标，开启态白图标+主题色底）
-        for (int i = 0; i < orbitButtons.length; i++) {
-            ImageButton b = orbitButtons[i];
-            if (b == null) continue;
-            applyButtonVisual(b, actionOfOrbitIndex(i));
-        }
-        refreshMoreSlots();
-    }
-    /**
-     * 更浅、更自然的主题色，专供 qookie 按钮图标使用。
-     *
-     * <p>不要直接用 RGB 线性混白：那样会同时冲淡饱和度、让色相发灰发怪（粉色变灰粉）。
-     * 改为在 HSV 空间操作——保留色相、把饱和度柔化到 62%、把明度抬到至少 0.86，
-     * 得到「同色系的浅色」而非「发白的灰」。最后再混 10% 白兜底，保证一定比原色更亮。
-     */
-    private static int lightPrimary() {
-        int p = ThemeManager.getPrimary();
-        float[] hsv = new float[3];
-        Color.colorToHSV(p, hsv);
-        hsv[1] = hsv[1] * 0.62f;                 // 饱和度柔化，保留色相不发灰
-        hsv[2] = Math.max(hsv[2], 0.86f);        // 明度抬高，得到浅色
-        int soft = Color.HSVToColor(hsv);
-        //与白轻微混合兜底，确保亮度严格高于原色（避免高亮主题下不升反降）
-        final float k = 0.10f;
-        int r = (int) (Color.red(soft) * (1 - k) + 255 * k);
-        int g = (int) (Color.green(soft) * (1 - k) + 255 * k);
-        int b = (int) (Color.blue(soft) * (1 - k) + 255 * k);
-        return Color.rgb(r, g, b);
+        refreshAllButtonVisuals();
     }
 
-    /**
-     * 统一视觉规则（本批）：
-     * - 开关类按钮「开启」：图标白色 + 背景主题色；
-     * - 开关类「关闭」与所有「正常态」按钮：图标浅主题色 + 背景灰色。
-     * 背景用 player_circle_bg（深灰半透明圆），开启态叠加主题色滤镜。
-     */
     private void applyButtonVisual(ImageButton b, int action) {
         if (b == null) return;
-        //锁定按钮：始终只有一个锁头图标、无圆形背景；主题色图标，锁定态白色。
-        //只用 imageTint 染图标（不碰背景、不用 SRC_IN 整体滤镜），避免图标被吃成小点。
+        int foreground = ThemeManager.getOnSurface();
+        int muted = ColorUtils.setAlphaComponent(foreground, 128);
         if (b == btnLock) {
-            b.setColorFilter(null);
-            b.setBackgroundColor(Color.TRANSPARENT);
-            b.setImageTintList(ColorStateList.valueOf(isLocked ? Color.WHITE : lightPrimary()));
+            b.setColorFilter(isLocked ? ThemeManager.getPrimary() : muted, PorterDuff.Mode.SRC_IN);
             return;
         }
-        //播放键：新版播放器样式——强调色圆底 player_play_bg + 新版深色 glyph player_icon_*。
-        //不套 isToggle 的主题色/白色滤镜，也不改回灰底，否则会退回 qookie 通用风格。
-        //播放键不受透明度调节影响：背景与图标始终全不透明（用户要求其核心操作恒清晰）。
-        if (b == btnPlay) {
-            b.setColorFilter(null);
-            b.setImageTintList(null);
+
+        boolean play = b == btnPlay;
+        boolean toggle = isToggleAction(action);
+        if (play || (toggle && toggleStates[action])) {
             b.setBackgroundResource(R.drawable.player_play_bg);
-            Drawable bg = b.getBackground();
-            if (bg != null) {
-                bg.mutate().setAlpha(255);
-                b.setAlpha(1f);
+            GradientDrawable background = (GradientDrawable) b.getBackground().mutate();
+            background.setColor(ThemeManager.getPrimary());
+            background.setAlpha(play ? 255 : Math.round(255 * bgAlpha / 100f));
+            if (play && ThemeManager.isDefault()) {
+                b.clearColorFilter();
+            } else {
+                b.setColorFilter(ThemeManager.getOnPrimary(), PorterDuff.Mode.SRC_IN);
             }
-            return;
-        }
-        boolean isToggle = isToggleAction(action);
-        boolean active = isToggle && toggleStates[action];
-        int primary = lightPrimary();
-        if (active) {
-            // 开启态：白图标 + 主题色背景
-            b.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
-            b.setBackgroundResource(R.drawable.player_play_bg);
         } else {
-            // 正常态/关闭态：主题色图标 + 灰色背景
-            b.setColorFilter(primary, PorterDuff.Mode.SRC_IN);
             b.setBackgroundResource(R.drawable.player_circle_bg);
+            b.getBackground().mutate().setAlpha(Math.round(255 * bgAlpha / 100f));
+            b.setColorFilter(toggle ? muted : foreground, PorterDuff.Mode.SRC_IN);
         }
-        // 透明度跟随配置（重设背景后需重新应用，mutate 避免影响其它按钮）
-        int a = Math.round(255 * bgAlpha / 100f);
-        Drawable bg = b.getBackground();
-        if (bg != null) bg.mutate().setAlpha(a);
     }
 
     private int iconForAction(int action) {
@@ -959,10 +943,6 @@ public class QookieHudView extends FrameLayout {
                     b.setTag(idx);
                     int plus = moreActionToPlus(ma);
                     applyButtonVisual(b, plus >= 0 ? plus : -1);
-                    if (bgAlpha < 100) {
-                        Drawable bg = b.getBackground();
-                        if (bg != null) bg.mutate().setAlpha(Math.round(255 * bgAlpha / 100f));
-                    }
                     slotBoundIdx[i] = idx;
                     slotBoundAction[i] = ma;
                 }
@@ -1171,7 +1151,7 @@ public class QookieHudView extends FrameLayout {
             applyButtonOrder();
         }
         seekBar.setVisibility(hidden);
-        textClock.setVisibility(hidden);
+        textClock.setVisibility(!locked && clockShown ? View.VISIBLE : View.GONE);
         textBattery.setVisibility(hidden);
         if (capHitArea != null) capHitArea.setVisibility(hidden);
         textProgress.setVisibility(hidden);
@@ -1186,9 +1166,13 @@ public class QookieHudView extends FrameLayout {
         } else {
             btnLock.setVisibility(lockBtnEnable ? View.VISIBLE : View.GONE);
         }
+        applyButtonVisual(btnLock, ACT_LOCK);
         invalidate();
     }
-    public void setClock(String s) { textClock.setText(s); requestLayout(); }
+    public void setClockShown(boolean shown) {
+        clockShown = shown;
+        textClock.setVisibility(!isLocked && shown ? View.VISIBLE : View.GONE);
+    }
     public void setBattery(String s) { textBattery.setText(s); requestLayout(); }
     public void setProgressText(String s) {
         if (s == null) return;

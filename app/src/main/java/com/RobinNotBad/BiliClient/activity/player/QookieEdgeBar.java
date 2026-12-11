@@ -2,7 +2,6 @@ package com.RobinNotBad.BiliClient.activity.player;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.util.AttributeSet;
@@ -22,7 +21,7 @@ import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
  *
  * <p>叠加高能弹幕密度波形：按角度分桶，密度越高弧段越亮/越粗。不拦截触摸。
  */
-public class QookieEdgeBar extends View {
+public class QookieEdgeBar extends View implements ThemeManager.OnThemeChangedListener {
 
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -48,13 +47,32 @@ public class QookieEdgeBar extends View {
 
     private void init() {
         bgPaint.setStyle(Paint.Style.STROKE);
-        bgPaint.setColor(Color.parseColor("#4DFFFFFF"));
+        bgPaint.setColor(ContextCompat.getColor(getContext(), R.color.text_transparent));
         fgPaint.setStyle(Paint.Style.STROKE);
-        fgPaint.setColor(ContextCompat.getColor(getContext(), R.color.bili_pink));
         wavePaint.setStyle(Paint.Style.STROKE);
         wavePaint.setStrokeCap(Paint.Cap.BUTT);
+        onThemeChanged();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ThemeManager.addListener(this);
+        onThemeChanged();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        ThemeManager.removeListener(this);
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void onThemeChanged() {
         int primary = ThemeManager.getPrimary();
-        wavePaint.setColor((primary & 0x00FFFFFF) | 0xD0000000);
+        fgPaint.setColor(primary);
+        wavePaint.setColor(primary);
+        invalidate();
     }
 
     @Override

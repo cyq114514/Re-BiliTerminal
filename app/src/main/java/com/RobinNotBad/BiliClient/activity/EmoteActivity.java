@@ -28,6 +28,7 @@ import com.RobinNotBad.BiliClient.api.EmoteApi;
 import com.RobinNotBad.BiliClient.model.Emote;
 import com.RobinNotBad.BiliClient.model.EmotePackage;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -343,7 +344,7 @@ public class EmoteActivity extends BaseActivity {
                 tv.setEllipsize(TextUtils.TruncateAt.END);
                 tv.setGravity(android.view.Gravity.CENTER);
                 tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
-                tv.setTextColor(0xFFEBE0E2);
+                tv.setTextColor(ThemeManager.getOnSurface());
                 tv.setText(emote.name);
                 icon = tv;
             } else {
@@ -370,10 +371,10 @@ public class EmoteActivity extends BaseActivity {
             //否则用户看不到给低频表情加星的入口——点一下即可加星/取消。
             boolean starred = com.RobinNotBad.BiliClient.util.EmoteUsageStore.isStarred(emote.name);
             h.star.setVisibility(View.VISIBLE);
-            h.star.setAlpha(starred ? 1f : 0.28f);
+            setStarColor(h.star, starred);
             h.star.setOnClickListener(v -> {
                 boolean now = com.RobinNotBad.BiliClient.util.EmoteUsageStore.toggleStar(emote.name);
-                h.star.setAlpha(now ? 1f : 0.28f);
+                setStarColor(h.star, now);
             });
             TooltipCompat.setTooltipText(h.itemView,
                     (starred ? "★ " : "") + (emote.alias != null ? emote.alias : emote.name));
@@ -395,6 +396,10 @@ public class EmoteActivity extends BaseActivity {
 
         interface OnClickEmoteListener {
             void onClickEmote(Emote emote);
+        }
+
+        private static void setStarColor(TextView star, boolean starred) {
+            star.setTextColor(starred ? ThemeManager.getPrimary() : ThemeManager.getOnSurfaceVariant());
         }
 
         static class Holder extends RecyclerView.ViewHolder {

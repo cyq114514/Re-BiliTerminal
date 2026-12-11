@@ -5,9 +5,9 @@
     android:viewportHeight="24">
     <!-- 双倍速：两个向右三角（快进语义），浅色适配圆形按钮 -->
     <path
-        android:fillColor="#ebe0e2"
+        android:fillColor="@color/textwhite"
         android:pathData="M4,5l7,7l-7,7z" />
     <path
-        android:fillColor="#ebe0e2"
+        android:fillColor="@color/textwhite"
         android:pathData="M13,5l7,7l-7,7z" />
 </vector>

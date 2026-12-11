@@ -75,6 +75,8 @@ public final class SettingsBackupUtil {
             "cookies", "mid", "csrf", "access_key", "refresh_token", "cookie_refresh",
             // 多账号快照：AccountInfo.toJson() 内含 cookies/refresh_token/access_key/csrf
             "account_list", "current_account_mid",
+            // 开发者功能使用的外部 API 凭据
+            "dev_catgirl_apikey",
             // B 站风控登录票据
             "bili_ticket", "bili_ticket_expires",
             // 隐私锁密码哈希
@@ -348,7 +350,7 @@ public final class SettingsBackupUtil {
     /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。 */
     private static boolean isValidKey(String key) {
         if (key == null) return false;
-        if (VALID_EXACT_KEYS.contains(key)) return true;
+        if (VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
         for (String p : VALID_KEY_PREFIXES) if (key.startsWith(p)) return true;
         return false;
     }
@@ -417,6 +419,7 @@ public final class SettingsBackupUtil {
     }
 
     private static boolean isSensitive(String key) {
+        if (AppAuthStore.isAccountCredentialKey(key)) return true;
         for (String s : SENSITIVE_KEYS) if (s.equals(key)) return true;
         return false;
     }

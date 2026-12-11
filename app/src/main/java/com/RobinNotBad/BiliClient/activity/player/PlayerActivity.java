@@ -86,6 +86,7 @@ import com.RobinNotBad.BiliClient.model.SubtitleLink;
 import com.RobinNotBad.BiliClient.model.ViewPoint;
 import com.RobinNotBad.BiliClient.service.PlaybackService;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+import com.RobinNotBad.BiliClient.ui.theme.StateLayer;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
@@ -1890,9 +1891,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
             //应用用户自定义字幕字号/竖直偏移（在基准 96dp 之上叠加）
             applySubtitleStyle();
-            //初始播放态/电量/时间
+            //初始播放状态和时钟显隐。
             qookieHud.setPlaying(isPlaying);
-            qookieHud.setClock(currentClockText());
+            qookieHud.setClockShown(SharedPreferencesUtil.getBoolean("player_show_clock", true));
             qookieHud.setProgressText(progress_str != null ? progress_str : "");
             qookieHud.setOnline(online_number != null ? online_number : "");
             syncQookieToggleStates();
@@ -1987,13 +1988,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (qookieOpenDialog.isShowing()) qookieOpenDialog.dismiss();
             qookieOpenDialog = null;
         }
-    }
-
-    private String currentClockText() {
-        TextView clock = findViewById(R.id.player_clock);
-        if (clock != null && clock.getText() != null && !clock.getText().toString().isEmpty())
-            return clock.getText().toString();
-        return new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(new java.util.Date());
     }
 
     /** 弓形「更多」展开/收起（qookie 专用，与矩形菜单互不影响）。 */
@@ -8210,11 +8204,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         interactionToggleBtn.setId(View.generateViewId());
         interactionToggleBtn.setText("隐藏选项");
         interactionToggleBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
-        interactionToggleBtn.setTextColor(Color.WHITE);
+        interactionToggleBtn.setTextColor(ThemeManager.getOnSurface());
         interactionToggleBtn.setGravity(android.view.Gravity.CENTER);
         int padH = ToolsUtil.dp2px(18f), padV = ToolsUtil.dp2px(8f);
         interactionToggleBtn.setPadding(padH, padV, padH, padV);
-        interactionToggleBtn.setBackgroundResource(R.drawable.background_interaction_choice);
+        interactionToggleBtn.setBackground(StateLayer.pill(
+                ContextCompat.getColor(this, R.color.player_chrome_bg), ThemeManager.getOutlineVariant(),
+                getResources().getDimensionPixelSize(R.dimen.card_stroke_new),
+                getResources().getDimension(R.dimen.card_round_new), ThemeManager.getOnSurface()));
         RelativeLayout.LayoutParams btnParams = new RelativeLayout.LayoutParams(
                 RelativeLayout.LayoutParams.WRAP_CONTENT,
                 RelativeLayout.LayoutParams.WRAP_CONTENT);

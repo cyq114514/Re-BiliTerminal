@@ -37,6 +37,8 @@ public final class ScreenProfile {
 
     /** 总开关。沿用旧的 {@code player_ui_round} 键名，老用户配置无需迁移 */
     public static final String KEY_ROUND_ENABLED = "player_ui_round";
+    /** 圆形屏幕上让方形内容四角落在可视范围内的默认边距。 */
+    public static final int DEFAULT_ROUND_PADDING_PERCENT = 15;
     /** 布局策略：auto / round / square */
     public static final String KEY_MODE = "round_ui_mode";
 

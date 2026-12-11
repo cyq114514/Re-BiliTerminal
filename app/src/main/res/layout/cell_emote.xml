@@ -16,11 +16,7 @@
         android:layout_marginTop="1dp"
         android:layout_marginEnd="3dp"
         android:text="★"
-        android:textColor="#FFFFD54A"
+        android:textColor="@color/text_gray"
         android:textSize="12sp"
-        android:shadowColor="#AA000000"
-        android:shadowDx="0.5"
-        android:shadowDy="0.5"
-        android:shadowRadius="1"
         android:visibility="gone" />
 </FrameLayout>
