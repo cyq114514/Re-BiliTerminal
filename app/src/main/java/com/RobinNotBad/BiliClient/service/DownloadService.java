@@ -550,9 +550,9 @@ public class DownloadService extends Service {
     }
 
     private void refreshDownloadList() {
-        if (DownloadListActivity.weakRef != null && DownloadListActivity.weakRef.get() != null) {
-            DownloadListActivity.weakRef.get().refreshList(true);
-        }
+        java.lang.ref.WeakReference<DownloadListActivity> ref = DownloadListActivity.weakRef;
+        DownloadListActivity page = ref == null ? null : ref.get();
+        if (page != null) page.refreshList();
     }
 
     private void refreshLocalList() {

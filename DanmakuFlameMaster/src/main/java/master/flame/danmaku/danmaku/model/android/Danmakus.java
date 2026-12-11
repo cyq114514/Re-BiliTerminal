@@ -24,6 +24,7 @@ import master.flame.danmaku.danmaku.util.DanmakuUtils;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
@@ -52,8 +53,6 @@ public class Danmakus implements IDanmakus {
     private BaseDanmaku endSubItem;
 
     private BaseDanmaku startSubItem;
-
-    private DanmakuIterator iterator;
 
     private int mSize = 0;
 
@@ -90,7 +89,6 @@ public class Danmakus implements IDanmakus {
         }
         mSortType = sortType;
         mSize = 0;
-        iterator = new DanmakuIterator(items);
     }
 
     public Danmakus(Collection<BaseDanmaku> items) {
@@ -101,7 +99,7 @@ public class Danmakus implements IDanmakus {
         this(ST_BY_TIME, duplicateMergingEnabled);
     }
 
-    public void setItems(Collection<BaseDanmaku> items) {
+    public synchronized void setItems(Collection<BaseDanmaku> items) {
         if (mDuplicateMergingEnabled && mSortType != ST_BY_LIST) {
             this.items.clear();
             this.items.addAll(items);
@@ -114,20 +112,15 @@ public class Danmakus implements IDanmakus {
             mSortType = ST_BY_LIST;
         }
         mSize = (items == null ? 0 : items.size());
-        if (iterator == null) {
-            iterator = new DanmakuIterator(items);
-        } else {
-            iterator.setDatas(items);
-        }
     }
 
-    public IDanmakuIterator iterator() {
-        iterator.reset();
-        return iterator;
+    public synchronized IDanmakuIterator iterator() {
+        Collection<BaseDanmaku> source = items == null ? Collections.emptyList() : items;
+        return new DanmakuIterator(source);
     }
 
     @Override
-    public boolean addItem(BaseDanmaku item) {
+    public synchronized boolean addItem(BaseDanmaku item) {
         if (items != null) {
             try {
                 if (items.add(item)) {
@@ -142,7 +135,7 @@ public class Danmakus implements IDanmakus {
     }
 
     @Override
-    public boolean removeItem(BaseDanmaku item) {
+    public synchronized boolean removeItem(BaseDanmaku item) {
         if (item == null) {
             return false;
         }
@@ -176,7 +169,7 @@ public class Danmakus implements IDanmakus {
     }
 
     @Override
-    public IDanmakus subnew(long startTime, long endTime) {
+    public synchronized IDanmakus subnew(long startTime, long endTime) {
         Collection<BaseDanmaku> subset = subset(startTime, endTime);
         if (subset == null || subset.isEmpty()) {
             return null;
@@ -186,7 +179,7 @@ public class Danmakus implements IDanmakus {
     }
 
     @Override
-    public IDanmakus sub(long startTime, long endTime) {
+    public synchronized IDanmakus sub(long startTime, long endTime) {
         if (items == null || items.size() == 0) {
             return null;
         }
@@ -230,11 +223,10 @@ public class Danmakus implements IDanmakus {
     }
 
     @Override
-    public void clear() {
+    public synchronized void clear() {
         if (items != null) {
             items.clear();
             mSize = 0;
-            iterator = new DanmakuIterator(items);
         }
         if (subItems != null) {
             subItems = null;
@@ -265,56 +257,37 @@ public class Danmakus implements IDanmakus {
         return null;
     }
 
-    private class DanmakuIterator implements IDanmakuIterator{
-
-        private Collection<BaseDanmaku> mData;
+    private class DanmakuIterator implements IDanmakuIterator {
+        private final Collection<BaseDanmaku> source;
         private Iterator<BaseDanmaku> it;
-        private boolean mIteratorUsed;
 
-        public DanmakuIterator(Collection<BaseDanmaku> datas){
-            setDatas(datas);
-        }
-
-        public synchronized void reset() {
-            if (!mIteratorUsed && it != null) {
-                return;
-            }
-            if (mData != null && mSize > 0) {
-                it = mData.iterator();
-            } else {
-                it = null;
-            }
-            mIteratorUsed = false;
-        }
-
-        public synchronized void setDatas(Collection<BaseDanmaku> datas){
-            if (mData != datas) {
-                mIteratorUsed = false;
-                it = null;
-            }
-            mData = datas;
+        DanmakuIterator(Collection<BaseDanmaku> source) {
+            this.source = source;
+            reset();
         }
 
         @Override
-        public synchronized BaseDanmaku next() {
-            mIteratorUsed = true;
-            return it != null ? it.next() : null;
+        public void reset() {
+            it = source.isEmpty() ? null : source.iterator();
         }
 
         @Override
-        public synchronized boolean hasNext() {
+        public BaseDanmaku next() {
+            return it == null ? null : it.next();
+        }
+
+        @Override
+        public boolean hasNext() {
             return it != null && it.hasNext();
         }
 
         @Override
-        public synchronized void remove() {
-            mIteratorUsed = true;
+        public void remove() {
             if (it != null) {
                 it.remove();
                 mSize--;
             }
         }
-
     }
 
     private static class BaseComparator implements Comparator<BaseDanmaku> {

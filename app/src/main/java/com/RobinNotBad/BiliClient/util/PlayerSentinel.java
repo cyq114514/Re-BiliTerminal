@@ -6,11 +6,13 @@ import android.os.Build;
 
 import org.json.JSONObject;
 
+import java.util.ArrayDeque;
+
 /**
  * 播放会话哨兵：把"点播放就闪退、却不产生任何崩溃记录"的隐形崩溃变成可见数据。
  *
- * <p>原理：进入播放页时同步写一条会话标记（必须 commit——原生崩溃后进程直接消失，
- * apply 的异步落盘会丢），播放过程中不断更新"当前阶段"，正常销毁时清除。
+ * <p>原理：进入播放页时排队写入会话标记，后续按顺序更新阶段和前后台状态，正常销毁时清除。
+ * 磁盘操作在后台串行执行，进程若在某笔写入前终止，本地记录可能只保留到上一阶段。
  * 若下次启动时标记仍在，说明上个播放会话没有正常结束：原生崩溃、
  * 被系统低内存回收、被强杀都属于这一类，它们都不会进 Java 的崩溃 handler，
  * 所以在此之前控制台里永远看不到（真实案例：米兔4 每次播放必崩、三条日志零记录）。
@@ -34,149 +36,118 @@ public final class PlayerSentinel {
     /** 轨迹上限，够看清最后几步即可，避免偏好文件无限膨胀 */
     private static final int MAX_TRAIL = 400;
 
+    private static final ArrayDeque<Runnable> DISK_QUEUE = new ArrayDeque<>();
+    private static boolean draining;
+    private static boolean active;
+    private static boolean inBackground;
+
     private PlayerSentinel() {
+    }
+
+    /** 状态转换与入队使用同一把锁，落盘期间不持有这把锁。 */
+    private static synchronized void enqueueDisk(Runnable operation) {
+        DISK_QUEUE.addLast(operation);
+        if (!draining) {
+            draining = true;
+            CenterThreadPool.run(PlayerSentinel::drainDiskQueue);
+        }
+    }
+
+    private static void drainDiskQueue() {
+        for (;;) {
+            Runnable operation;
+            synchronized (PlayerSentinel.class) {
+                operation = DISK_QUEUE.pollFirst();
+                if (operation == null) {
+                    draining = false;
+                    return;
+                }
+            }
+            try {
+                operation.run();
+            } catch (Exception e) {
+                Logu.e("player_sentinel", "写入播放诊断状态失败: " + e);
+            }
+        }
     }
 
     private static SharedPreferences sp() {
         return SharedPreferencesUtil.getSharedPreferences();
     }
 
-    /**
-     * 开启一个新会话。应当放在整条播放链路的最前端（用户点封面的地方）——
-     * "连播放界面都没见到就闪退"说明崩溃可能发生在跳转页甚至 Activity 启动阶段，
-     * 起点越早，留得下的线索越多。
-     */
-    public static void begin(String firstStage) {
-        //与 checkAndReport 共用一把锁：冷启动时后者在后台线程清了标记，
-        //若用户此刻正好点进播放页，不加锁会把刚写的新会话标记一起清掉（漏报一次）
-        synchronized (PlayerSentinel.class) {
-            try {
-                String stage = firstStage == null || firstStage.isEmpty() ? "进入播放页" : firstStage;
-                sp().edit()
-                        .putBoolean(KEY_ACTIVE, true)
-                        .putLong(KEY_START, System.currentTimeMillis())
-                        .putString(KEY_STAGE, stage)
-                        .putString(KEY_TRAIL, stage)
-                        .commit();
-                //加载可视化：复用同一条打点链，开新会话时重置内存轨迹（不影响上面的落盘）
-                LoadStageTracker.get().reset(stage);
-            } catch (Throwable t) {
-                Logu.e("player_sentinel", "begin 失败: " + t);
-            }
-        }
+    public static synchronized void begin(String firstStage) {
+        String stage = firstStage == null || firstStage.isEmpty() ? "进入播放页" : firstStage;
+        long startedAt = System.currentTimeMillis();
+        active = true;
+        inBackground = false;
+        LoadStageTracker.get().reset(stage);
+        enqueueDisk(() -> sp().edit()
+                .putBoolean(KEY_ACTIVE, true)
+                .putBoolean(KEY_BACKGROUNDED, false)
+                .putLong(KEY_START, startedAt)
+                .putString(KEY_STAGE, stage)
+                .putString(KEY_TRAIL, stage)
+                .commit());
     }
 
     public static void begin() {
         begin("进入播放页");
     }
 
-    /** 链路中继：已有会话就续写阶段，没有（如被外部拉起/进程重建）就新开一个。 */
-    public static void beginOrContinue(String stage) {
-        try {
-            if (sp().getBoolean(KEY_ACTIVE, false)) stage(stage);
-            else begin(stage);
-        } catch (Throwable t) {
-            Logu.e("player_sentinel", "beginOrContinue 失败: " + t);
-        }
+    public static synchronized void beginOrContinue(String stage) {
+        if (active) stage(stage);
+        else begin(stage);
     }
 
-    /** 更新当前阶段，调用点必须是播放链路里可能挂掉的位置。 */
-    public static void stage(String stage) {
-        try {
+    public static synchronized void stage(String stage) {
+        if (!active) return;
+        LoadStageTracker.get().stage(stage);
+        CrashUploader.setCurrentPage("播放链路:" + stage);
+        enqueueDisk(() -> {
             SharedPreferences sp = sp();
-            if (!sp.getBoolean(KEY_ACTIVE, false)) return;
             String trail = sp.getString(KEY_TRAIL, "");
             if (trail.length() > MAX_TRAIL) trail = trail.substring(trail.length() - MAX_TRAIL);
-            sp.edit()
-                    .putString(KEY_STAGE, stage)
-                    .putString(KEY_TRAIL, trail + "→" + stage)
-                    .commit();
-            //加载可视化：与落盘同一处同步喂内存轨迹，零重复打点
-            LoadStageTracker.get().stage(stage);
-            //顺带把崩溃上报的 page 指向当前阶段：崩溃发生在播放页还没来得及 resumed 时，
-            //page 字段原本记的是上一个页面，看起来就像"播放页从没崩过"
-            CrashUploader.setCurrentPage("播放链路:" + stage);
-        } catch (Throwable t) {
-            Logu.e("player_sentinel", "stage 失败: " + t);
-        }
+            sp.edit().putString(KEY_STAGE, stage).putString(KEY_TRAIL, trail + "→" + stage).commit();
+        });
     }
 
-    /**
-     * 标记页面是否退到后台。由播放页 onStop（true）/ onStart（false）调用。
-     *
-     * <p>用途：用户按 Home 或锁屏后进程被系统回收时 onDestroy 不会执行，标记残留，
-     * 下次启动会被当成「播放异常退出」。实测米兔手表上报的 4 条里 3 条都是这种，
-     * 停留时间 147s / 1182s，且同时段有 LMK 记录——纯误报。
-     */
-    public static void markBackgrounded(boolean backgrounded) {
-        synchronized (PlayerSentinel.class) {
-            try {
-                SharedPreferences sp = sp();
-                if (!sp.getBoolean(KEY_ACTIVE, false)) return;
-                //与 stage 一样必须同步落盘：进程随时可能被回收
-                sp.edit().putBoolean(KEY_BACKGROUNDED, backgrounded).commit();
-            } catch (Throwable t) {
-                Logu.e("player_sentinel", "markBackgrounded 失败: " + t);
-            }
-        }
+    /** 退到后台后被系统回收通常不属于播放故障。 */
+    public static synchronized void markBackgrounded(boolean backgrounded) {
+        if (!active || inBackground == backgrounded) return;
+        inBackground = backgrounded;
+        enqueueDisk(() -> sp().edit().putBoolean(KEY_BACKGROUNDED, backgrounded).commit());
     }
 
-    /** 播放页正常销毁时调用，清除标记并复位连续异常计数。 */
-    public static void finish() {
-        synchronized (PlayerSentinel.class) {
-            try {
-                sp().edit()
-                        .remove(KEY_ACTIVE)
-                        .remove(KEY_STAGE)
-                        .remove(KEY_TRAIL)
-                        .remove(KEY_START)
-                        .putInt(KEY_STREAK, 0)
-                        .commit();
-            } catch (Throwable t) {
-                Logu.e("player_sentinel", "finish 失败: " + t);
-            }
-        }
+    public static synchronized void finish() {
+        active = false;
+        enqueueDisk(() -> clearMarker(sp(), 0));
     }
 
-    /**
-     * 启动时调用：发现上次播放没有正常收尾就上报一条。
-     * 标记先清后报——一次异常只报一次，不会每次启动都重复上报。
-     */
+    private static void clearMarker(SharedPreferences sp, int streak) {
+        sp.edit()
+                .remove(KEY_ACTIVE)
+                .remove(KEY_STAGE)
+                .remove(KEY_TRAIL)
+                .remove(KEY_START)
+                .remove(KEY_BACKGROUNDED)
+                .putInt(KEY_STREAK, streak)
+                .commit();
+    }
+
+    /** 启动时先排队读取上次会话，避免晚到的检查清掉本次播放标记。 */
     public static void checkAndReport(Context context) {
-        final String stage;
-        final String trail;
-        final long start;
-        final int streak;
-        final boolean backgrounded;
-        //读标记 + 清标记必须原子：本方法现在跑在后台线程，而 begin() 在主线程，
-        //中间被插入一次 begin 会让刚写的新会话被误清（漏报一次）
-        synchronized (PlayerSentinel.class) {
-            final SharedPreferences sp = sp();
-            final boolean active;
-            try {
-                active = sp.getBoolean(KEY_ACTIVE, false);
-            } catch (Throwable t) {
-                return;
-            }
-            if (!active) return;
+        enqueueDisk(() -> readAndReport(context));
+    }
 
-            stage = sp.getString(KEY_STAGE, "");
-            trail = sp.getString(KEY_TRAIL, "");
-            start = sp.getLong(KEY_START, 0);
-            streak = sp.getInt(KEY_STREAK, 0) + 1;
-            backgrounded = sp.getBoolean(KEY_BACKGROUNDED, false);
-            try {
-                sp.edit()
-                        .remove(KEY_ACTIVE)
-                        .remove(KEY_STAGE)
-                        .remove(KEY_TRAIL)
-                        .remove(KEY_START)
-                        .remove(KEY_BACKGROUNDED)
-                        .putInt(KEY_STREAK, streak)
-                        .commit();
-            } catch (Throwable ignored) {
-            }
-        }
+    private static void readAndReport(Context context) {
+        SharedPreferences sp = sp();
+        if (sp == null || !sp.getBoolean(KEY_ACTIVE, false)) return;
+        String stage = sp.getString(KEY_STAGE, "");
+        String trail = sp.getString(KEY_TRAIL, "");
+        long start = sp.getLong(KEY_START, 0);
+        int streak = sp.getInt(KEY_STREAK, 0) + 1;
+        boolean backgrounded = sp.getBoolean(KEY_BACKGROUNDED, false);
+        clearMarker(sp, streak);
 
         //退到后台后进程被回收不是「播放异常退出」：用户按 Home / 锁屏后系统清后台是常态。
         //只有「听视频」（后台播放是预期行为）才继续当作异常上报

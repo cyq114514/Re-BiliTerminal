@@ -95,9 +95,9 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
                 "软件增益，100 为原音量。系统音量档位很少的设备（手表/点读笔）用它可以调出 35 这种精确档位；"
                         + "与播放页长按音量按钮打开的滑条是同一个值", "100"));
         //条目21：静音播放的实现方式——软件增益置零只影响本app；系统音量置零会影响整个系统
-        sectionList.add(new SettingSection("choose", "静音播放方式", "player_mute_mode",
+        sectionList.add(new SettingSection("choose", "静音播放方式", SharedPreferencesUtil.PLAYER_MUTE_MODE,
                 "点「静音播放」时把哪里置零：软件增益只静音本应用、可随时用调音滑条恢复；系统音量会把整机媒体音量归零（记得调回来）",
-                "0", new String[]{"无极调音置零（推荐）", "系统音量置零"}));
+                "true", new String[]{"无极调音置零（推荐）", "系统音量置零"}));
         sectionList.add(new SettingSection("switch", "默认静音播放", SharedPreferencesUtil.REFIX_DEFAULT_MUTE,
                 "每次进视频都默认静音起播；播放页仍可随时调音恢复", "false"));
         //静音播放入口样式：三选一（≥3 项按 int 下标存，默认 0 与播放并排）

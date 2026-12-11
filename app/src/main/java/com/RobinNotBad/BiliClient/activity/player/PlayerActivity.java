@@ -173,7 +173,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private IjkMediaPlayer ijkPlayer;
     private volatile IDanmakuView mDanmakuView;
-    private DanmakuContext mContext;
+    private volatile DanmakuContext mContext;
 
     private SurfaceView surfaceView;
     private TextureView textureView;
@@ -1060,9 +1060,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //标志随本次播放的 Intent 传进来（PlayerData.muteOnStart），不再读写 SP——
         //SP 方案会在"进分P页后取消"时把标记留到下一次无关播放上
         if (getIntent().getBooleanExtra("mute_on_start", false)) {
-            //静音方式（1.4.4fix #21）：0=软件增益置零（默认，仅本app）、1=系统媒体音量置零
-            int muteMode = SharedPreferencesUtil.getInt("player_mute_mode", 0);
-            if (muteMode == 1) {
+            // 设置页的两档选项按布尔值保存，第一档的软件增益为默认。
+            if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_MUTE_MODE, true)) {
                 try {
                     android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
                     if (am != null) {
@@ -4051,18 +4050,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 ? createEmptyParser()
                 : createParser(danmakuFile, protobufSegments);
 
-        mDanmakuView.setCallback(new DrawHandler.Callback() {
+        IDanmakuView sessionView = mDanmakuView;
+        DanmakuContext sessionContext = mContext;
+        sessionView.setCallback(new DrawHandler.Callback() {
             @Override
             public void prepared() {
+                if (destroyed || mDanmakuView != sessionView || mContext != sessionContext) return;
                 Logu.v("danmaku", "prepared");
                 //屏蔽词过滤必须在 seek/start 之前：prepared 回调里引擎还没开始渲染，
                 //此时从 mParser 的集合里摘掉命中关键词的条目，高能条统计也随之排除
                 filterBlockedDanmaku(mParser);
-                //本回调跑在 DFM 线程，而主线程在换 P / 换清晰度 / 退出时已经把 mDanmakuView
-                //release 并置空；必须先取一次局部引用判空，否则直接 NPE（线上 2 例 setSpeed on null）。
-                //后续一律用这个局部引用，避免中途被主线程改掉。
-                IDanmakuView danmakuView = mDanmakuView;
-                if (danmakuView == null || destroyed) return;
+                // 过滤期间可能切换视频。迟到的回调不能接管新会话的视图。
+                if (destroyed || mDanmakuView != sessionView || mContext != sessionContext) return;
+                IDanmakuView danmakuView = sessionView;
                 //弹幕下载通常慢于取流，onPrepared 里的 seek/start 会被 DanmakuView 直接丢弃（handler 未 prepared），
                 //弹幕就会从 0 开始播。这里**无条件**按当前播放位置对齐一次：
                 //只有 pendingDanmakuSeekMs 时补做是不够的——普通起播时它一直是 -1，
@@ -4107,7 +4107,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 String msg = protobufSegments != null
                         ? "弹幕君准备完毕～(是新来的哦～)"
                         : "弹幕君准备完毕～(*≧ω≦)";
-                addDanmaku(msg, Color.WHITE);
+                runOnUiThread(() -> {
+                    if (mDanmakuView == sessionView && mContext == sessionContext) addDanmaku(msg, Color.WHITE);
+                });
             }
 
             @Override
@@ -4242,17 +4244,28 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     public void addDanmaku(String text, int color, int textSize, int type, int backgroundColor) {
-        BaseDanmaku danmaku = mContext.mDanmakuFactory.createDanmaku(type);
-        if (text == null || danmaku == null || ijkPlayer == null)
+        IDanmakuView view = mDanmakuView;
+        DanmakuContext context = mContext;
+        if (text == null || view == null || context == null) return;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread(() -> {
+                if (view == mDanmakuView && context == mContext) {
+                    addDanmaku(text, color, textSize, type, backgroundColor);
+                }
+            });
             return;
+        }
+        if (destroyed || ijkPlayer == null || !view.isPrepared()) return;
+        BaseDanmaku danmaku = context.mDanmakuFactory.createDanmaku(type);
+        if (danmaku == null) return;
         danmaku.text = text;
         danmaku.padding = 5;
         danmaku.priority = 1;
         danmaku.textColor = color;
         danmaku.backgroundColor = backgroundColor;
-        danmaku.textSize = textSize * (mContext.getDisplayer().getDensity() - 0.6f);
-        danmaku.time = mDanmakuView.getCurrentTime() + 100;
-        mDanmakuView.addDanmaku(danmaku);
+        danmaku.textSize = textSize * (context.getDisplayer().getDensity() - 0.6f);
+        danmaku.time = view.getCurrentTime() + 100;
+        view.addDanmaku(danmaku);
     }
 
     public static byte[] decompress(byte[] data) {
@@ -6245,11 +6258,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
         findViewById(R.id.danmaku_send).setOnClickListener(view1 -> {
             EditText editText = findViewById(R.id.danmaku_send_edit);
-            if (editText.getText().toString().isEmpty()) {
+            String text = editText.getText().toString();
+            if (text.isEmpty()) {
                 MsgUtil.showMsg("不能发送空弹幕喵");
             } else {
                 layout_card_bg.setVisibility(View.GONE);
                 card_danmaku_send.setVisibility(View.GONE);
+                final long targetAid = aid;
+                final long targetCid = cid;
+                final boolean live = isLiveMode;
+                final int progress = video_now;
 
                 CenterThreadPool.run(() -> {
                     try {
@@ -6257,16 +6275,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                         //直播模式走 live msg/send（aid 存的是 roomid，见 LiveInfoActivity），
                         //无 progress/color 语义；普通视频仍走 dm/post
-                        int result = isLiveMode
-                                ? DanmakuApi.sendLiveDanmaku(aid, editText.getText().toString())
-                                : DanmakuApi.sendVideoDanmakuByAid(cid, editText.getText().toString(), aid,
-                                        video_now, ToolsUtil.getRgb888(Color.WHITE), 1);
+                        int result = live
+                                ? DanmakuApi.sendLiveDanmaku(targetAid, text)
+                                : DanmakuApi.sendVideoDanmakuByAid(targetCid, text, targetAid,
+                                        progress, ToolsUtil.getRgb888(Color.WHITE), 1);
 
                         if (result == 0) {
                             MsgUtil.showMsg("发送成功喵~");
                             runOnUiThread(() -> {
-                                addDanmaku(editText.getText().toString(), Color.WHITE);
-                                editText.setText("");
+                                if (destroyed || targetAid != aid || targetCid != cid || live != isLiveMode) return;
+                                addDanmaku(text, Color.WHITE);
+                                if (text.contentEquals(editText.getText())) editText.setText("");
                             });
                         } else
                             MsgUtil.showMsg("发送失败：" + result);

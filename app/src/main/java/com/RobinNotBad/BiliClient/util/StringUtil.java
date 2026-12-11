@@ -15,6 +15,7 @@ import android.annotation.SuppressLint;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.os.DeadObjectException;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -175,9 +176,7 @@ public class StringUtil {
     public static void setCopy(TextView textView, String customText) {
         if (SharedPreferencesUtil.getBoolean("copy_enable", true)) {
             textView.setOnLongClickListener(view1 -> {
-                Intent intent = new Intent(textView.getContext(), CopyTextActivity.class);
-                intent.putExtra("content", customText == null ? textView.getText().toString() : customText);
-                textView.getContext().startActivity(intent);
+                openCopyText(textView.getContext(), customText == null ? textView.getText().toString() : customText);
                 return true;
             });
         }
@@ -190,11 +189,21 @@ public class StringUtil {
      */
     private static final View.OnLongClickListener COPY_LONG_CLICK_LISTENER = view -> {
         if (!(view instanceof TextView)) return false;
-        Intent intent = new Intent(view.getContext(), CopyTextActivity.class);
-        intent.putExtra("content", ((TextView) view).getText().toString());
-        view.getContext().startActivity(intent);
+        openCopyText(view.getContext(), ((TextView) view).getText().toString());
         return true;
     };
+
+    private static void openCopyText(Context context, String content) {
+        Intent intent = new Intent(context, CopyTextActivity.class);
+        intent.putExtra("content", content);
+        try {
+            context.startActivity(intent);
+        } catch (RuntimeException e) {
+            if (!(e.getCause() instanceof DeadObjectException)) throw e;
+            Logu.w("copy", "系统暂时无法打开复制页: " + e.getCause().getClass().getSimpleName());
+            MsgUtil.showMsg("系统暂时无法打开复制页，请稍后重试");
+        }
+    }
 
     public static void setCopy(TextView textView) {
         if (!SharedPreferencesUtil.getBoolean("copy_enable", true)) return;
