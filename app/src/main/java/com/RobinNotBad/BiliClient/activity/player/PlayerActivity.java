@@ -469,8 +469,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private int screen_width, screen_height;
     /** 取流响应的真实时长（毫秒）：换P/换清晰度取流成功后回填（F4），0=未取得 */
     private long videoDurationMs = 0;
-    /** 本次弹幕拉取采用的视频时长（秒）：缓存键按它分桶（F4），downdanmuNew 里赋值 */
-    private int danmakuDurationSec = 0;
+    /** 当前视频内容版本。切 P / 互动跳转发布新字段后更新，拦住迟到弹幕。 */
+    private volatile int danmakuContentGeneration;
     private int video_width, video_height;
     /** 方屏左侧纵列当前被夹到的高度：右侧三键跟它同尺寸，避免左小右大 */
     private int seekColumnButtonSizePx;
@@ -3578,12 +3578,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return;
         }
 
+        final int generation = danmakuContentGeneration;
+        final long requestCid = cid;
+        final String requestUrl = danmaku_url;
+        final File requestFile = danmakuFile;
         boolean useNewApi = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_DANMAKU_API, true);
 
         if (useNewApi) {
-            downdanmuNew();
+            downdanmuNew(generation, aid, requestCid, requestUrl, requestFile);
         } else {
-            downdanmuOld();
+            downdanmuOld(generation, requestCid, requestUrl, requestFile);
         }
     }
 
@@ -3642,14 +3646,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
     }
 
-    private void downdanmuOld() {
-        try {
-            Response response = NetWorkUtil.get(danmaku_url, NetWorkUtil.webHeaders);
+    private boolean isCurrentDanmaku(int generation, long requestCid) {
+        return !destroyed && generation == danmakuContentGeneration && requestCid == cid;
+    }
+
+    private void downdanmuOld(int generation, long requestCid, String requestUrl, File requestFile) {
+        if (!isCurrentDanmaku(generation, requestCid) || requestFile == null) return;
+        try (Response response = NetWorkUtil.get(requestUrl, NetWorkUtil.webHeaders)) {
+            if (!isCurrentDanmaku(generation, requestCid)) return;
             BufferedSink bufferedSink = null;
             try {
-                if (!danmakuFile.exists())
-                    danmakuFile.createNewFile();
-                Sink sink = Okio.sink(danmakuFile);
+                if (!requestFile.exists())
+                    requestFile.createNewFile();
+                Sink sink = Okio.sink(requestFile);
                 byte[] decompressBytes = decompress(Objects.requireNonNull(response.body()).bytes());// 调用解压函数进行解压，返回包含解压后数据的byte数组
                 bufferedSink = Okio.buffer(sink);
                 bufferedSink.write(decompressBytes);// 将解压后数据写入文件（sink）中
@@ -3663,8 +3672,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
             //同 downdanmuNew：这个方法也在后台线程跑，streamDanmaku 必须回主线程
             runOnUiThread(() -> {
+                if (!isCurrentDanmaku(generation, requestCid)) return;
                 try {
-                    streamDanmaku(danmakuFile.toString(), null);
+                    streamDanmaku(requestFile.toString());
                 } catch (Exception t) {
                     Logu.e("旧版弹幕", "渲染弹幕失败: " + t);
                 }
@@ -3678,7 +3688,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     //弹幕磁盘缓存时效：30 分钟内重进/换P不再重新下载（1小时视频逐段串行要 11 个请求）
     private static final long DANMAKU_CACHE_TTL_MS = 30 * 60 * 1000L;
 
-    private void downdanmuNew() {
+    private void downdanmuNew(int generation, long requestAid, long requestCid,
+                              String requestUrl, File requestFile) {
+        if (!isCurrentDanmaku(generation, requestCid)) return;
         try {
             //时长取值链（用户反馈 2026-11-07：长视频 66 分钟后弹幕消失）：此前兜底 3600 秒，
             //prepared 未就绪时 getDuration()=0 直接走兜底 → 只拉 11 段 = 66 分钟截断。
@@ -3694,10 +3706,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
             }
             if (estimatedDuration <= 0) estimatedDuration = 3600;
-            danmakuDurationSec = estimatedDuration;
-
             //磁盘缓存命中：直接读本地，省掉逐段网络请求
-            File cacheFile = getDanmakuCacheFile();
+            File cacheFile = getDanmakuCacheFile(requestAid, requestCid, estimatedDuration);
             if (cacheFile != null) {
                 List<DmSegMobileReply> cached = readDanmakuCache(cacheFile);
                 if (cached != null && !cached.isEmpty()) {
@@ -3706,18 +3716,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         if (seg != null) cachedElems += seg.elems.size();
                     }
                     Logu.w("弹幕缓存", "命中磁盘缓存：" + cached.size() + " 段 / " + cachedElems + " 条");
-                    streamDanmakuOnUi(cached);
+                    streamDanmakuOnUi(generation, requestCid, cached);
                     return;
                 }
             }
 
-            Logu.d("新版弹幕", "开始获取新版弹幕，aid=" + aid + ", cid=" + cid);
+            if (!isCurrentDanmaku(generation, requestCid)) return;
+            Logu.d("新版弹幕", "开始获取新版弹幕，aid=" + requestAid + ", cid=" + requestCid);
 
-            DanmakuApi.DanmakuSegments downloaded = DanmakuApi.getAllVideoDanmakuWithRaw(aid, cid, estimatedDuration);
+            DanmakuApi.DanmakuSegments downloaded = DanmakuApi.getAllVideoDanmakuWithRaw(requestAid, requestCid, estimatedDuration);
 
             if (downloaded.parsed.isEmpty()) {
                 Logu.w("新版弹幕", "未获取到弹幕，尝试使用旧版接口");
-                CenterThreadPool.run(() -> downdanmuOld());
+                downdanmuOld(generation, requestCid, requestUrl, requestFile);
                 return;
             }
 
@@ -3725,15 +3736,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
             Logu.d("新版弹幕", "成功获取 " + downloaded.parsed.size() + " 个弹幕分段");
 
-            streamDanmakuOnUi(downloaded.parsed);
+            streamDanmakuOnUi(generation, requestCid, downloaded.parsed);
         } catch (Exception e) {
+            if (!isCurrentDanmaku(generation, requestCid)) return;
             Logu.e("新版弹幕", "获取失败: " + e.getMessage() + "，回退到旧版接口");
             //只提示一次（见字段注释）：否则换P/换清晰度/重试都会再弹一遍，看起来像"一直弹窗"
             if (!danmakuFallbackTipShown) {
                 danmakuFallbackTipShown = true;
-                runOnUiThread(() -> MsgUtil.toast("新版弹幕获取失败，已改用旧版接口"));
+                runOnUiThread(() -> {
+                    if (isCurrentDanmaku(generation, requestCid))
+                        MsgUtil.toast("新版弹幕获取失败，已改用旧版接口");
+                });
             }
-            CenterThreadPool.run(() -> downdanmuOld());
+            downdanmuOld(generation, requestCid, requestUrl, requestFile);
         }
     }
 
@@ -3749,10 +3764,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * <p>这里再包一层 try/catch：切到主线程后抛出的异常不再能被 downdanmuNew 的 catch 捕获，
      * 必须就地兜住，否则会冒到主线程导致崩溃。
      */
-    private void streamDanmakuOnUi(final List<DmSegMobileReply> segments) {
+    private void streamDanmakuOnUi(int generation, long requestCid, List<DmSegMobileReply> segments) {
+        if (!isCurrentDanmaku(generation, requestCid)) return;
+        // 此方法由请求/缓存线程调用。摊平和稳定排序先做完，UI 只挂载现成台账。
+        DanmakuFeedController preparedFeed = isDanmakuFeedMode()
+                ? DanmakuFeedController.fromSegments(segments) : null;
+        List<DmSegMobileReply> parserSegments = preparedFeed == null ? segments : null;
         runOnUiThread(() -> {
+            if (!isCurrentDanmaku(generation, requestCid)) return;
             try {
-                streamDanmaku(null, segments);
+                streamDanmaku(null, parserSegments, preparedFeed);
             } catch (Exception t) {
                 //只吞 Exception：Error 上抛，避免把 OOM/StackOverflow 伪装成"弹幕渲染失败"
                 Logu.e("新版弹幕", "渲染弹幕失败: " + t);
@@ -3768,14 +3789,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /**
      * 当前视频的弹幕缓存文件（含 cid 隔离）。取用时顺带清理其他视频的过期缓存。
      */
-    private File getDanmakuCacheFile() {
-        if (!isOnlineVideo || aid <= 0 || cid <= 0) return null;
+    private File getDanmakuCacheFile(long requestAid, long requestCid, int durationSec) {
+        if (!isOnlineVideo || requestAid <= 0 || requestCid <= 0) return null;
         File dir = getCacheDir();
         cleanExpiredDanmakuCache(dir);
         //缓存键纳入时长（按分钟取整防抖）：修复前被 66 分钟截断的旧缓存文件
         //键与新时长对不上，自然失效重拉；旧文件由 TTL 清理回收
-        int durationBucket = ((danmakuDurationSec + 59) / 60) * 60;
-        return new File(dir, "danmaku_pb_" + cid + "_" + durationBucket);
+        int durationBucket = ((durationSec + 59) / 60) * 60;
+        return new File(dir, "danmaku_pb_" + requestCid + "_" + durationBucket);
     }
 
     /**
@@ -4064,19 +4085,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void streamDanmaku(String danmakuFile) {
-        streamDanmaku(danmakuFile, null);
+        streamDanmaku(danmakuFile, null, null);
     }
 
-    private void streamDanmaku(String danmakuFile, java.util.List<DmSegMobileReply> protobufSegments) {
+    private void streamDanmaku(String danmakuFile, List<DmSegMobileReply> protobufSegments,
+                               DanmakuFeedController preparedFeed) {
         Logu.v("danmaku", "stream");
         int segCount = protobufSegments == null ? 0 : protobufSegments.size();
-        int elemCount = 0;
+        int elemCount = preparedFeed == null ? 0 : preparedFeed.size();
         if (protobufSegments != null) {
             for (DmSegMobileReply seg : protobufSegments) {
                 if (seg != null) elemCount += seg.elems.size();
             }
         }
-        Logu.w("弹幕装载", "来源=" + (protobufSegments != null ? "新版protobuf" : "旧版XML")
+        Logu.w("弹幕装载", "来源=" + (preparedFeed != null || protobufSegments != null ? "新版protobuf" : "旧版XML")
                 + " 段数=" + segCount + " 条数=" + elemCount
                 + " cid=" + cid + " 引擎就绪=" + (mDanmakuView != null && mDanmakuView.isPrepared()));
         //切P/换清晰度会先 release 并置空，再延迟重下弹幕；这里兜一次，
@@ -4137,11 +4159,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         //位置驱动：protobuf 通道建立台账，DFM 只拿一个空解析器（不再把上万条灌进引擎）。
         //旧版 XML 通道没有 progress 维度上的现成结构，仍走原来的整包装载。
-        danmakuFeedMode = protobufSegments != null && isDanmakuFeedMode();
+        danmakuFeedMode = preparedFeed != null;
         //强制滚动弹幕：旧链路在 BiliProtobufDanmakuParser 里改 mode，位置驱动在这里读同一份存档
         danmakuForceR2L = SharedPreferencesUtil.getBoolean("player_danmaku_forceR2L", false);
         if (danmakuFeedMode) {
-            danmakuFeeder = new DanmakuFeedController(DanmakuFeedController.flatten(protobufSegments));
+            danmakuFeeder = preparedFeed;
             danmakuFeedWarmup = true;
             Logu.w("弹幕装载", "位置驱动：台账 " + danmakuFeeder.size() + " 条，引擎只做渲染");
         } else {
@@ -7857,6 +7879,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     video_url = playerData.videoUrl;
                     videoDurationMs = playerData.durationMs;
                     danmaku_url = playerData.danmakuUrl;
+                    final int danmakuGeneration = ++danmakuContentGeneration;
                     text_title.setText(newTitle);
                     videoTitle = newTitle;
 
@@ -7902,7 +7925,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     });
 
                     layout_control.postDelayed(() -> CenterThreadPool.run(() -> {
-                        if (destroyed || myToken != switchToken)
+                        if (destroyed || myToken != switchToken || danmakuGeneration != danmakuContentGeneration)
                             return;
 
                         runOnUiThread(() -> {
@@ -8577,6 +8600,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     video_url = playerData.videoUrl;
                     videoDurationMs = playerData.durationMs;
                     danmaku_url = playerData.danmakuUrl;
+                    final int danmakuGeneration = ++danmakuContentGeneration;
                     text_title.setText(newData.title);
                     videoTitle = newData.title;
                     currentEdgeId = newData.edgeId;
@@ -8622,7 +8646,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     });
 
                     layout_control.postDelayed(() -> CenterThreadPool.run(() -> {
-                        if (destroyed)
+                        if (destroyed || danmakuGeneration != danmakuContentGeneration)
                             return;
                         
                         runOnUiThread(() -> {
