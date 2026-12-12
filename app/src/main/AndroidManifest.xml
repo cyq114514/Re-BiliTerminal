@@ -279,6 +279,10 @@
             android:label="实验性功能"
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".activity.settings.PlayerLayoutEditorActivity"
+            android:exported="false" android:label="播放器布局编辑器" />
+        <activity android:name=".activity.settings.QookieLayoutEditorActivity"
+            android:exported="false" android:label="圆盘布局编辑器" />
         <activity
             android:name=".activity.settings.SettingTerminalPlayerActivity"
             android:exported="false"

@@ -59,6 +59,8 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.player.PlayerLayout;
+import com.RobinNotBad.BiliClient.ui.player.PlayerButtonLayer;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.InteractionDebugActivity;
@@ -590,6 +592,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     /** qookie 圆形表盘 HUD：仅 PLAYER_UI_STYLE==2 时创建并覆盖到控制层上 */
     private boolean qookie_layout;
+    private PlayerButtonLayer buttonLayer;
+    private String appliedButtonProfile;
     private QookieHudView qookieHud;
     /** qookie 控制栏收起时贴屏幕下边缘的极细进度条（独立于 HUD 淡入淡出） */
     private QookieEdgeBar qookieEdgeBar;
@@ -846,6 +850,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         PlayerSentinel.stage("UI初始化完成");
 
         if (qookie_layout) initQookieHud();
+        else applyButtonProfile();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_MEDIA_SESSION_ENABLE, false)) {
             initMediaSession();
@@ -2101,7 +2106,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     //必须读这个字段而不是真实可见性，否则会拿到中间态
     private boolean controlsShown = true;
 
+    private void applyButtonProfile() {
+        if (qookie_layout || layout_control == null) return;
+        String profile = PlayerLayout.profile(legacy_control_layout, screen_round, screen_width > screen_height);
+        if (profile.equals(appliedButtonProfile)) return;
+        appliedButtonProfile = profile;
+        if (buttonLayer != null) {
+            buttonLayer.restore();
+            buttonLayer = null;
+            seekColumnButtonSizePx = -1;
+        }
+        PlayerLayout layout = PlayerLayout.read(profile);
+        if (layout != null) {
+            buttonLayer = new PlayerButtonLayer(layout_control, layout, legacy_control_layout, screen_round);
+            buttonLayer.setVisibility(controlsShown ? View.VISIBLE : View.GONE);
+        }
+    }
+
     private void fadeControls(boolean show) {
+        if (buttonLayer != null) buttonLayer.setVisibility(show ? View.VISIBLE : View.GONE);
         controlsShown = show;
         //qookie 圆盘：整层 HUD 跟随控制栏显隐（锁定态除外）；原矩形控件已在 initQookieHud 里隐藏
         //收起时显示屏幕下边缘极细进度条（锁定态也显示），展开时隐藏
@@ -4707,6 +4730,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 反复调用（旋转 / 显隐切换 / 重新布局）不会越压越小。
      */
     private void clampSeekColumnHeight() {
+        if (buttonLayer != null) return;
         //锚点：新版是底栏文字条容器 bottom_text_bar；旧版（1.3.9 布局）没有它，
         //回退到进度文字自身——1.3.9 的 clamp 正是以 text_progress.getTop() 为锚点。
         View anchor = bottom_text_bar != null ? bottom_text_bar : text_progress;
@@ -4792,10 +4816,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 这里按两列实测中心把右列整体平移过去（圆屏/旧版各有自己的摆法，不动）。
      */
     private void alignSideColumns() {
-        if (screen_round || legacy_control_layout) return;
+        if (buttonLayer != null || screen_round || legacy_control_layout) return;
         if (left_control == null || right_control == null) return;
         right_control.post(() -> {
-            if (left_control == null || right_control == null) return;
+            if (buttonLayer != null || left_control == null || right_control == null) return;
             int leftHeight = left_control.getHeight();
             int rightHeight = right_control.getHeight();
             if (leftHeight <= 0 || rightHeight <= 0) return;
@@ -4951,6 +4975,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         if (isPrepared && !destroyed)
             runOnUiThread(() -> {
+                applyButtonProfile();
                 root_layout.setLayoutParams(params);
                 root_layout.setPivotX(0);
                 root_layout.setPivotY(0);
@@ -5078,6 +5103,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         screen_height = displayMetrics.heightPixels;// 获取屏高
         changeVideoSize();
 
+        applyButtonProfile();
         //横竖切换后控制层可用高度完全变了：紧凑模式按新方向重新结算
         //（applyCompactLandscapeUi 内部会先恢复默认，不会把压缩态带回去）
         applyCompactLandscapeUi();
@@ -5849,6 +5875,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void fitBottomButtons() {
+        if (buttonLayer != null) return;
         if (bottom_buttons == null || screen_width <= 0) return;
         if (bottom_buttons.getChildCount() == 0) return;
         //按钮行是 bottom_buttons 里那个居中的 LinearLayout（真按钮在它下面一层）

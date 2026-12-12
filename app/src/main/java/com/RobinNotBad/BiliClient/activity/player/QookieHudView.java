@@ -106,6 +106,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     };
     /** 图纸角度槽位（顺序串第 i 个按钮落到第 i 个角度）。 */
     private static final float[] BUTTON_SLOT_ANGLES = {-142f, -38f, 38f, 64f, 90f, 116f, 142f, 180f};
+    /** Shared with the editor so dragging always targets the same physical slots. */
+    public static float slotAngle(int slot) { return BUTTON_SLOT_ANGLES[slot]; }
+
     /** 默认顺序串（缺省时全部按钮按默认顺序显示）。 */
     public static final String DEFAULT_BUTTON_ORDER = "back,plusTop,menu,volAdd,play,volCut,plusBottom,lock";
 
