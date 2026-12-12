@@ -24,7 +24,7 @@ public class SettingQualityActivity extends BaseActivity {
     private String preferenceKey = NetworkPlaybackQuality.DEFAULT;
 
     static final LinkedHashMap<String, Integer> qnMap =
-            com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy.choices(com.RobinNotBad.BiliClient.BuildConfig.IJK_DASH);
+            com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy.choices(com.RobinNotBad.BiliClient.util.IjkBackend.supportsDash());
 
     static LinkedHashMap<String, Integer> getQnMap() {
         return qnMap;

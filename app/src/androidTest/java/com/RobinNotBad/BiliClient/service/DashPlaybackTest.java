@@ -1,8 +1,10 @@
 package com.RobinNotBad.BiliClient.service;
 
+import android.os.SystemClock;
+
 import androidx.test.platform.app.InstrumentationRegistry;
 
-import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 
 import org.junit.Test;
 
@@ -12,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 import tv.danmaku.ijk.media.player.misc.ITrackInfo;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -19,10 +22,10 @@ import static org.junit.Assume.assumeTrue;
 public class DashPlaybackTest {
     @Test public void openSingleFileFallback() throws Exception {
         String base = InstrumentationRegistry.getArguments().getString("dashFixture");
-        assumeTrue(BuildConfig.IJK_DASH && base != null);
+        assumeTrue(IjkBackend.supportsDash() && base != null);
         CountDownLatch prepared = new CountDownLatch(1);
         try (DashPlaybackProxy proxy = new DashPlaybackProxy(base + "v.mp4", null, 15000)) {
-            IjkMediaPlayer player = new IjkMediaPlayer();
+            IjkMediaPlayer player = IjkBackend.createPlayer();
             try {
                 player.setOnPreparedListener(mp -> prepared.countDown());
                 player.setDataSource(proxy.url());
@@ -37,12 +40,12 @@ public class DashPlaybackTest {
 
     @Test public void retryFailedVideoAndAudioIndependently() throws Exception {
         String base = InstrumentationRegistry.getArguments().getString("dashFixture");
-        assumeTrue(BuildConfig.IJK_DASH && base != null);
+        assumeTrue(IjkBackend.supportsDash() && base != null);
         CountDownLatch prepared = new CountDownLatch(1);
         try (DashPlaybackProxy proxy = new DashPlaybackProxy(base + "missing-video", base + "missing-audio",
                 15000, java.util.Collections.singletonList(base + "v.mp4"),
                 java.util.Collections.singletonList(base + "a.mp4"))) {
-            IjkMediaPlayer player = new IjkMediaPlayer();
+            IjkMediaPlayer player = IjkBackend.createPlayer();
             try {
                 player.setOnPreparedListener(mp -> prepared.countDown());
                 player.setDataSource(proxy.url());
@@ -55,13 +58,43 @@ public class DashPlaybackTest {
         }
     }
 
+    @Test public void decodeVp9WebmInSoftware() throws Exception {
+        String fixture = InstrumentationRegistry.getArguments().getString("vp9Fixture");
+        assumeTrue(IjkBackend.supportsDash() && fixture != null);
+        CountDownLatch prepared = new CountDownLatch(1);
+        IjkMediaPlayer player = IjkBackend.createPlayer();
+        try {
+            player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 0);
+            player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-all-videos", 0);
+            player.setOnPreparedListener(mp -> prepared.countDown());
+            player.setDataSource(fixture);
+            player.prepareAsync();
+            assertTrue("VP9 WebM prepare", prepared.await(15, TimeUnit.SECONDS));
+            assertEquals(IjkMediaPlayer.FFP_PROPV_DECODER_AVCODEC, player.getVideoDecoder());
+            String videoDecoder = player.getMediaInfo().mVideoDecoderImpl;
+            String audioDecoder = player.getMediaInfo().mAudioDecoderImpl;
+            assertEquals("VP9 video decoder; vp9Fixture must contain a VP9 video track",
+                    "vp9", videoDecoder == null ? null : videoDecoder.trim());
+            assertEquals("Opus audio decoder; vp9Fixture must contain an Opus audio track",
+                    "opus", audioDecoder == null ? null : audioDecoder.trim());
+            player.start();
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            while (player.getVideoDecodeFramesPerSecond() <= 0 && SystemClock.elapsedRealtime() < deadline) {
+                Thread.sleep(100);
+            }
+            assertTrue("VP9 video frames were actually decoded", player.getVideoDecodeFramesPerSecond() > 0);
+        } finally {
+            player.release();
+        }
+    }
+
     @Test public void openBothTracksAndSeek() throws Exception {
         String base = InstrumentationRegistry.getArguments().getString("dashFixture");
-        assumeTrue(BuildConfig.IJK_DASH && base != null);
+        assumeTrue(IjkBackend.supportsDash() && base != null);
         CountDownLatch prepared = new CountDownLatch(1);
         CountDownLatch sought = new CountDownLatch(1);
         try (DashPlaybackProxy proxy = new DashPlaybackProxy(base + "v.mp4", base + "a.mp4", 15000)) {
-            IjkMediaPlayer player = new IjkMediaPlayer();
+            IjkMediaPlayer player = IjkBackend.createPlayer();
             try {
                 player.setOnPreparedListener(mp -> prepared.countDown());
                 player.setOnSeekCompleteListener(mp -> sought.countDown());

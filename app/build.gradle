@@ -4,23 +4,6 @@ plugins {
 
 int betaVer = 0 //如果为0则是正式版
 
-// Keep the experimental native set confined to explicit Debug builds.
-def ijkDash = project.hasProperty('ijkDash')
-def dashLibs = layout.buildDirectory.dir("ijk-dash")
-def dashJni = tasks.register("stageDashJni", Sync) {
-    from("libs") { exclude "**/libijk*.so" }
-    from(dashLibs) { include "**/libijk*.so" }
-    into(layout.buildDirectory.dir("dash-jni"))
-    doFirst {
-        ['armeabi-v7a', 'x86', 'arm64-v8a'].each { abi ->
-            ['ffmpeg', 'sdl', 'player'].each { lib ->
-                if (!dashLibs.get().file("${abi}/libijk${lib}.so").asFile.isFile())
-                    throw new GradleException("Run ./scripts/prepare-ijk-dash.sh before -PijkDash")
-            }
-        }
-    }
-}
-
 android {
 
     namespace 'com.RobinNotBad.BiliClient'
@@ -42,20 +25,14 @@ android {
 
     sourceSets {
         main{
-            jniLibs.srcDirs = ijkDash ? [] : ['libs']
+            jniLibs.srcDirs = ['libs']
             java {
                 exclude '**/GeetestUtil.java'
             }
         }
     }
 
-    if (ijkDash) {
-        sourceSets.release.jniLibs.srcDirs = ['libs']
-        sourceSets.debug.jniLibs.srcDir(layout.buildDirectory.dir("dash-jni"))
-    }
-
     defaultConfig {
-        buildConfigField "boolean", "IJK_DASH", "false"
         //作为独立分支使用的新包名，与上游哔哩终端互不覆盖、可共存
         applicationId "com.RobinNotBad.BiliClient.re"
         minSdk 19
@@ -69,7 +46,9 @@ android {
         }
 
         multiDexEnabled true
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner project.hasProperty('kitkatIjkTest')
+                ? "com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest"
+                : "androidx.test.runner.AndroidJUnitRunner"
 
         // NDK 27 不再提供 API 19 的 sysroot：LAME 只用基础 libc，用 21 编即可（minSdk 仍 19）
         externalNativeBuild {
@@ -148,7 +127,6 @@ android {
             }
         }
         debug {
-            buildConfigField "boolean", "IJK_DASH", ijkDash.toString()
             buildConfigField "boolean", "BETA", String.valueOf(betaVer > 0)
             //测试包独立包名：与正式版同名共存、不覆盖用户数据，方便对照 UI 改动。
             //所有组件名、FileProvider authority 都走 ${applicationId} / getPackageName()，
@@ -270,8 +248,4 @@ def prepareRobolectricJars = tasks.register('prepareRobolectricJars', Copy) {
 tasks.withType(Test).configureEach {
     dependsOn prepareRobolectricJars
     systemProperty 'robolectric.dependency.dir', robolectricJarDir.get().asFile.absolutePath
-}
-
-if (ijkDash) {
-    tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(dashJni) }
 }

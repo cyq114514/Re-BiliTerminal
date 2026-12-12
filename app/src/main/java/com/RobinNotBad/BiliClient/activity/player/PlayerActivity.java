@@ -62,6 +62,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.player.PlayerLayout;
 import com.RobinNotBad.BiliClient.ui.player.PlayerButtonLayer;
 import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.InteractionDebugActivity;
@@ -718,7 +719,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         video_url = intent.getStringExtra("url");
         videoCandidates = intent.getStringArrayListExtra("videoCandidates");
         audioCandidates = intent.getStringArrayListExtra("audioCandidates");
-        dashAudio = BuildConfig.IJK_DASH ? intent.getStringExtra("dashAudio") : null;
+        dashAudio = IjkBackend.supportsDash() ? intent.getStringExtra("dashAudio") : null;
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
 
@@ -919,10 +920,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //最经典的原生崩溃点：so 加载失败直接 SIGSEGV/SIGILL，进不了任何 Java handler
         PlayerSentinel.stage("加载ijk库");
         try {
-            IjkMediaPlayer.loadLibrariesOnce(null);
+            IjkBackend.loadLibraries();
 
             //so 加载与 new 是连续两行，中间再打一次点区分不出阶段，白多一次同步落盘
-            ijkPlayer = new IjkMediaPlayer();
+            ijkPlayer = IjkBackend.createPlayer();
         } catch (Throwable t) {
             //安装包里只有 32 位预编译 so 时，64 位进程 dlopen 会抛
             //UnsatisfiedLinkError: "... is 32-bit instead of 64-bit"（线上 MEIZU 21 Pro / Android 16）。
@@ -2604,7 +2605,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 liveReconnectDeferred = true;
                 return;
             }
-            ijkPlayer = new IjkMediaPlayer();
+            ijkPlayer = IjkBackend.createPlayer();
             setDisplay();
         });
     }
@@ -2653,7 +2654,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         } else {
             int hardware = SharedPreferencesUtil.getBoolean("player_codec", true) ? 1 : 0;
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", hardware);
-            if (BuildConfig.IJK_DASH && dashAudio != null)
+            if (IjkBackend.supportsDash() && dashAudio != null)
                 ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-hevc", hardware);
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
         }
@@ -2722,7 +2723,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
-                if (BuildConfig.IJK_DASH && !isLiveMode && !isThirdPartyPlayback && (epid > 0 || (aid > 0 && cid > 0))) {
+                if (IjkBackend.supportsDash() && !isLiveMode && !isThirdPartyPlayback && (epid > 0 || (aid > 0 && cid > 0))) {
                     // Keep TLS and per-host headers in OkHttp, including the single-file fallback.
                     dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio),
                             videoDurationMs, videoCandidates, audioCandidates);
@@ -4748,7 +4749,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         loading_text0.setText("重新载入");
         runAfterPlayerReleased(() -> {
             if (destroyed || isFinishing()) return;
-            ijkPlayer = new IjkMediaPlayer();
+            ijkPlayer = IjkBackend.createPlayer();
             progress_history = resumePosition;
             setDisplay();
         });
@@ -7816,7 +7817,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     runAfterPlayerReleased(() -> {
                         //页面可能已退出：对已销毁的窗口 setDisplay 会创建无人认领的播放器实例（native 泄漏）
                         if (destroyed || isFinishing()) return;
-                        ijkPlayer = new IjkMediaPlayer();
+                        ijkPlayer = IjkBackend.createPlayer();
                         progress_history = currentPosition;
 
                         setDisplay();
@@ -8211,7 +8212,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     //旧实例 release 完成后再重建：ijkSurface 单实例，两个 native 播放器不能同时挂同一 Surface
                     runAfterPlayerReleased(() -> {
                         if (destroyed || myToken != switchToken) return;
-                        ijkPlayer = new IjkMediaPlayer();
+                        ijkPlayer = IjkBackend.createPlayer();
 
                         setDisplay();
                     });
@@ -8412,7 +8413,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     //旧实例 release 完成后再重建（ijkSurface 单实例，见 runAfterPlayerReleased 注释）
                     runAfterPlayerReleased(() -> {
                         if (destroyed || myToken != switchToken) return;
-                        ijkPlayer = new IjkMediaPlayer();
+                        ijkPlayer = IjkBackend.createPlayer();
                         progress_history = currentPosition;
 
                         setDisplay();
@@ -9190,7 +9191,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //旧实例 release 完成后再重建：ijkSurface 单实例，两个 native 播放器不能同时挂同一 Surface
         runAfterPlayerReleased(() -> {
             if (destroyed || myToken != switchToken) return;
-            ijkPlayer = new IjkMediaPlayer();
+            ijkPlayer = IjkBackend.createPlayer();
 
             setDisplay();
         });

@@ -38,6 +38,7 @@ import com.RobinNotBad.BiliClient.api.ReplyApi;
 import com.RobinNotBad.BiliClient.api.ShortVideoFeedApi;
 import com.RobinNotBad.BiliClient.api.WatchLaterApi;
 import com.RobinNotBad.BiliClient.model.ShortVideoItem;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -456,8 +457,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private void ensurePlayer() {
         if (player != null) return;
         try {
-            IjkMediaPlayer.loadLibrariesOnce(null);
-            player = new IjkMediaPlayer();
+            IjkBackend.loadLibraries();
+            player = IjkBackend.createPlayer();
             applyPlayerOptions(player);
         } catch (Throwable t) {
             //64 位进程 + 安装包里只有 32 位预编译 so 时 dlopen 会抛 UnsatisfiedLinkError
@@ -745,14 +746,14 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             if (TextUtils.isEmpty(raw)) return;
             final String url = ShortVideoFeedApi.upgradeMediaUrl(raw);
             try {
-                IjkMediaPlayer mp = new IjkMediaPlayer();
+                IjkMediaPlayer mp = IjkBackend.createPlayer();
                 // 提前登记，setDataSource/prepareAsync 失败时也由 releasePrebuffer 回收。
                 preloadPlayer = mp;
                 preloadPosition = position;
                 preloadKey = key;
                 preloadPrepared = false;
                 applyPlayerOptions(mp);
-                if (BuildConfig.IJK_DASH) {
+                if (IjkBackend.supportsDash()) {
                     preloadProxy = new DashPlaybackProxy(url, null, 0);
                     mp.setDataSource(preloadProxy.url());
                 } else {
@@ -966,7 +967,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             //必须带 Referer：B 站媒体 CDN 对缺 Referer 的请求会 403，表现就是 prepare 永远不回调。
             //Cookie 由 mediaHeadersFor 按域决定——第三方 PCDN 地址不再携带登录态
             String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
-            if (BuildConfig.IJK_DASH) {
+            if (IjkBackend.supportsDash()) {
                 activeProxy = new DashPlaybackProxy(mediaUrl, null, 0);
                 player.setDataSource(activeProxy.url());
             } else {
