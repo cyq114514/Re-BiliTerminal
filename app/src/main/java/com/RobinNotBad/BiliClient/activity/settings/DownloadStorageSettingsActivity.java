@@ -23,6 +23,8 @@ public class DownloadStorageSettingsActivity extends RefreshListActivity {
                         context.getString(R.string.setting_lab_path_video), com.RobinNotBad.BiliClient.util.FileUtil.getVideoDownloadPath().toString()));
                 add(new SettingSection("input_string", "图片下载路径", "save_path_pictures",
                         context.getString(R.string.setting_lab_path_pictures), com.RobinNotBad.BiliClient.util.FileUtil.getPicturePath().toString()));
+                add(new SettingSection("open", "存储空间占用", StorageUsageActivity.class.getName(),
+                        "只统计视频缓存、图片、应用缓存与安装包的占用，不删除任何文件", ""));
                 add(new SettingSection("switch", "禁止视频在相册中显示", "save_ban_gallery",
                         context.getString(R.string.desc_ban_gallery), "true"));
                 add(new SettingSection("switch", "兼容模式取流（下载失败时尝试）", "dev_download_old",

@@ -23,11 +23,8 @@ public class SettingQualityActivity extends BaseActivity {
     /** 本次要写哪个偏好键：全局 / 移动数据 / Wi-Fi。默认还是全局。 */
     private String preferenceKey = NetworkPlaybackQuality.DEFAULT;
 
-    static final LinkedHashMap<String, Integer> qnMap = new LinkedHashMap<>() {{
-        put("360P", 16);
-        put("720P", 64);
-        put("1080P", 80);
-    }};
+    static final LinkedHashMap<String, Integer> qnMap =
+            com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy.choices(com.RobinNotBad.BiliClient.BuildConfig.IJK_DASH);
 
     static LinkedHashMap<String, Integer> getQnMap() {
         return qnMap;

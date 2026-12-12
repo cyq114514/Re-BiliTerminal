@@ -114,7 +114,7 @@ public class SearchBangumiFragment extends SearchFragment {
                     //null 响应=接口异常/无结果体：页1给出可重试文案，不再伪装成「啥都木有~」（X-10）
                     setBottom(true);
                     if (page == 1) {
-                        showEmptyView("搜索失败，请检查网络后重试");
+                        showRetryView("搜索失败，点我重试");
                         //B 站接口挂了但番剧库还能用：仍然补一轮，能播就比空白强
                         appendBangumiExtras(myGeneration);
                     }
@@ -123,7 +123,7 @@ public class SearchBangumiFragment extends SearchFragment {
                     //null 响应=接口异常/无结果体：页1给出可重试文案，不再伪装成「啥都木有~」（X-10）
                     setBottom(true);
                     if (page == 1) {
-                        showEmptyView("搜索失败，请检查网络后重试");
+                        showRetryView("搜索失败，点我重试");
                         appendBangumiExtras(myGeneration);
                     }
                 }
@@ -131,7 +131,7 @@ public class SearchBangumiFragment extends SearchFragment {
             } catch (Exception e) {
                 report(e);
                 if (myGeneration == loadGeneration) setRefreshing(false);
-                if (myGeneration == loadGeneration && page == 1) showEmptyView("搜索失败，请检查网络后重试");
+                if (myGeneration == loadGeneration && page == 1) showRetryView("搜索失败，点我重试");
             }
         });
     }

@@ -4,6 +4,7 @@ import com.RobinNotBad.BiliClient.model.DmSegMobileReply;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.ProtobufParser;
+import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.json.JSONException;
@@ -200,6 +201,20 @@ public class DanmakuApi {
      */
     public static DanmakuSegments getAllVideoDanmakuWithRaw(long aid, long cid, int maxDuration)
             throws IOException, JSONException {
+        return getAllVideoDanmakuWithRaw(aid, cid, maxDuration, null);
+    }
+
+    /**
+     * 同上，但每段之间检查一次取消令牌：退出播放页后不再继续拉剩下的分段。
+     *
+     * <p>长视频要串行拉 10~40 段（每段一次网络请求），用户早就退出了还在后台拉完，
+     * 既费流量又占线程。取消发生在分段之间，不打断正在进行的单次请求。
+     *
+     * @param cancellation 取消令牌；null 表示不取消（等价于旧行为）
+     */
+    public static DanmakuSegments getAllVideoDanmakuWithRaw(long aid, long cid, int maxDuration,
+                                                            RequestCancellation cancellation)
+            throws IOException, JSONException {
         DanmakuSegments result = new DanmakuSegments();
 
         final boolean durationKnown = maxDuration > 0;
@@ -213,6 +228,10 @@ public class DanmakuApi {
 
         int consecutiveEmpty = 0;
         for (int i = 0; i < segmentCount; i++) {
+            if (cancellation != null && cancellation.isCancelled()) {
+                Logu.d("新版弹幕API", "已取消，停在分段 " + i + "/" + segmentCount);
+                break;
+            }
             try {
                 byte[] raw = getVideoDanmakuSegmentBytes(aid, cid, i + 1);
                 DmSegMobileReply segment = ProtobufParser.parseDmSegMobileReply(raw);

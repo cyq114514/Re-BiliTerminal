@@ -74,6 +74,9 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 "false"));
         sectionList.add(new SettingSection("switch", "播放页顶栏显示时间", "player_show_clock",
                 "在播放页顶栏右上角电量旁显示当前时间", "true"));
+        sectionList.add(new SettingSection("switch", "投屏状态胶囊", "cast_capsule",
+                "投屏中在页面顶部显示悬浮胶囊，点击进入遥控器；关掉只隐藏胶囊，不影响投屏本身",
+                "true"));
         sectionList.add(new SettingSection("switch", "播放视频时暂停后台音乐", "player_pause_bg_music",
                 "开启后，视频起播会自动暂停正在放的歌（从通知栏或顶部悬浮球手动继续）；"
                         + "关闭则保持两路同时播放", "true"));
@@ -185,6 +188,8 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 "字幕相对默认位置的竖直偏移，单位 dp；正数上移、负数下移，重进播放页生效", "0"));
 
         sectionList.add(new SettingSection("title", "播放页按钮", "", "", ""));
+        sectionList.add(new SettingSection("open", "播放器布局编辑器", PlayerLayoutEditorActivity.class.getName(),
+                "拖动按钮、交换位置，分别保存各样式和屏幕方向的布局", ""));
         sectionList.add(new SettingSection("switch", "显示旋转按钮", "player_ui_showRotateBtn", "", "true"));
         sectionList.add(new SettingSection("switch", "显示弹幕按钮", "player_ui_showDanmakuBtn", "", "true"));
         sectionList.add(new SettingSection("switch", "显示清晰度按钮", "player_ui_showQualityBtn",

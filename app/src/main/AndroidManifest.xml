@@ -11,6 +11,8 @@
         tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.INTERNET" /> <!-- Geetest -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!--投屏：SSDP 组播发现电视；不持有 MulticastLock 时多数 ROM 会直接丢组播包-->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -58,6 +60,12 @@
             android:name=".activity.settings.TestActivity"
             android:exported="false"
             android:label="测试页面"
+            android:screenOrientation="locked" />
+
+        <activity
+            android:name=".activity.cast.CastRemoteActivity"
+            android:exported="false"
+            android:label="投屏遥控器"
             android:screenOrientation="locked" />
 
         <activity
@@ -198,6 +206,11 @@
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name=".activity.settings.StorageUsageActivity"
+            android:exported="false"
+            android:label="存储空间"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.PrivacySecuritySettingsActivity"
             android:exported="false"
             android:label="隐私与安全"
@@ -279,6 +292,10 @@
             android:label="实验性功能"
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".activity.settings.PlayerLayoutEditorActivity"
+            android:exported="false" android:label="播放器布局编辑器" />
+        <activity android:name=".activity.settings.QookieLayoutEditorActivity"
+            android:exported="false" android:label="圆盘布局编辑器" />
         <activity
             android:name=".activity.settings.SettingTerminalPlayerActivity"
             android:exported="false"

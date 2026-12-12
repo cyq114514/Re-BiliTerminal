@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner;
 /**
  * 清晰度策略的合成规则：手动值优先，否则按网络取默认，网络分档非法时回退全局默认。
  *
- * <p>16 = 360P、64 = 720P、80 = 1080P 是当前工程实际支持的请求值；-1 只作「跟随全局」占位，
+ * <p>常规版保留三个档位，实验版另支持高帧率和高分辨率。-1 只作「跟随全局」占位，
  * 不是合法画质。
  */
 @RunWith(RobolectricTestRunner.class)
@@ -26,8 +26,12 @@ public class PlaybackQualityPolicyTest {
         assertFalse(PlaybackQualityPolicy.valid(0));
         assertFalse(PlaybackQualityPolicy.valid(PlaybackQualityPolicy.INHERIT));
         assertFalse(PlaybackQualityPolicy.valid(15));
-        assertFalse(PlaybackQualityPolicy.valid(32));
-        assertFalse(PlaybackQualityPolicy.valid(112));
+        for (int qn : new int[]{32, 74, 112, 116, 120}) {
+            assertEquals(com.RobinNotBad.BiliClient.BuildConfig.IJK_DASH, PlaybackQualityPolicy.valid(qn));
+            assertFalse(PlaybackQualityPolicy.choices(false).containsValue(qn));
+            assertTrue(PlaybackQualityPolicy.choices(true).containsValue(qn));
+        }
+        assertFalse(PlaybackQualityPolicy.valid(127));
     }
 
     @Test
@@ -47,7 +51,7 @@ public class PlaybackQualityPolicyTest {
         // 手动档不合法（-1/未知）时走网络分档
         assertEquals(64, PlaybackQualityPolicy.request(
                 PlaybackQualityPolicy.INHERIT, PlaybackQualityPolicy.MOBILE, 16, 64, 80));
-        assertEquals(80, PlaybackQualityPolicy.request(112, PlaybackQualityPolicy.WIFI, 16, 64, 80));
+        assertEquals(80, PlaybackQualityPolicy.request(111, PlaybackQualityPolicy.WIFI, 16, 64, 80));
     }
 
     @Test
@@ -63,7 +67,7 @@ public class PlaybackQualityPolicyTest {
     @Test
     public void invalidGlobalFallsBackTo360p() {
         assertEquals(16, PlaybackQualityPolicy.resolve(PlaybackQualityPolicy.UNKNOWN, 0, 64, 80));
-        assertEquals(16, PlaybackQualityPolicy.resolve(PlaybackQualityPolicy.UNKNOWN, 32, 64, 80));
+        assertEquals(16, PlaybackQualityPolicy.resolve(PlaybackQualityPolicy.UNKNOWN, 31, 64, 80));
         assertEquals(16, PlaybackQualityPolicy.resolve(PlaybackQualityPolicy.UNKNOWN, PlaybackQualityPolicy.INHERIT, 64, 80));
         // 全局非法的同时网络分档也非法：仍然是 16，不会把 -1/0 当画质发出去
         assertEquals(16, PlaybackQualityPolicy.resolve(PlaybackQualityPolicy.MOBILE, 0, 0, 80));
@@ -72,11 +76,11 @@ public class PlaybackQualityPolicyTest {
     @Test
     public void invalidMobileOrWifiSettingFallsBackToGlobal() {
         assertEquals(80, PlaybackQualityPolicy.resolve(PlaybackQualityPolicy.MOBILE, 80, 0, 64));
-        assertEquals(64, PlaybackQualityPolicy.resolve(PlaybackQualityPolicy.WIFI, 64, 80, 112));
+        assertEquals(64, PlaybackQualityPolicy.resolve(PlaybackQualityPolicy.WIFI, 64, 80, 111));
         assertEquals(16, PlaybackQualityPolicy.resolve(
                 PlaybackQualityPolicy.MOBILE, 16, PlaybackQualityPolicy.INHERIT, 80));
 
         // request 在没有手动值时才看分档，分档非法仍回到全局
-        assertEquals(64, PlaybackQualityPolicy.request(0, PlaybackQualityPolicy.WIFI, 64, 16, 32));
+        assertEquals(64, PlaybackQualityPolicy.request(0, PlaybackQualityPolicy.WIFI, 64, 16, 31));
     }
 }

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 投屏设备搜索弹窗的内容区：状态文案 + 进度条 + 设备行 + 重新搜索 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/cast_search_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="正在搜索局域网设备…"
+        android:textColor="@color/text_gray"
+        android:textSize="12sp" />
+
+    <ProgressBar
+        android:id="@+id/cast_search_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:layout_marginTop="6dp"
+        android:indeterminate="true" />
+
+    <LinearLayout
+        android:id="@+id/cast_device_list"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="vertical" />
+
+    <TextView
+        android:id="@+id/cast_search_again"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:paddingVertical="6dp"
+        android:paddingEnd="12dp"
+        android:text="重新搜索"
+        android:textColor="@color/textwhite"
+        android:textSize="13sp" />
+
+</LinearLayout>

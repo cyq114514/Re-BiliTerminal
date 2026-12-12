@@ -49,6 +49,7 @@
 | `model/` | 67（65 顶层 + `bgm`/`message` 子包） | POJO / 响应模型（Parcelable + Gson/JSON 双风格） | `PlayerData`、`ApiResult`、`ApiResponse`、`SettingSection` |
 | `service/` | 4 | 3 个前台 Service + 音频缓存代理 | `DownloadService`(1149)、`AudioPlayerService`(1619)、`PlaybackService`(266)、`AudioCacheProxy` |
 | `source/` | 45（9 顶层 + 7 子包） | 第三方番剧源子系统：规则、订阅存储、WebView 嗅探、本地 HLS 代理、弹幕、跨源自动选源 | `SourceManager`、`SourceStore`、`SafeRegex`、`RuleLimits`、`LocalHlsProxy`、`ThirdPartyPlayback`、`SourceAutoPlayback` |
+| `cast/` | 5（新增） | DLNA 投屏协议层：SSDP 发现、设备描述解析、SOAP 控制、投屏会话单例、设备选择弹窗；遥控器页在 `activity/cast/`，取流在 `api/CastApi` | `SsdpDiscovery`、`DlnaDevice`、`DlnaControl`、`CastSession`、`CastDeviceDialog` |
 | `ui/` | 21（`theme` + `widget`） | 主题（种子色/HCT 派生/递归上色）与自绘控件 | `ThemeManager`、`ThemeApplier`、`AmbientBackground`、`RotaryRecyclerView`、`HighEnergyProgressBar` |
 | `util/` | 70（69 顶层 + `view` 子包） | 网络/持久化/崩溃/线程/格式化/业务跳转 | `NetWorkUtil`(871)、`CrashUploader`、`CenterThreadPool`、`SharedPreferencesUtil`、`TerminalContext`、`UpdateManager` |
 | `helper/` | 4（含 `sql`） | Glide 模块、MediaSession 隔离层、教程、下载 SQLite | `MediaSessionHelper`、`CustomGlideModule`、`DownloadSqlHelper` |

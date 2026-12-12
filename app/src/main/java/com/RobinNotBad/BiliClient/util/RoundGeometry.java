@@ -114,4 +114,19 @@ public final class RoundGeometry {
         if (width > screenW) width = screenW;
         return Math.max(0, width);
     }
+
+    /**
+     * 圆的内接正方形要求四边各让出多少 px：{@code (1 - 1/√2) / 2 × 直径 ≈ 0.1464 × 直径}。
+     *
+     * <p>用于「整屏铺满」的页面（计算器伪装那种 4×4 键盘）：只有内容整体收进内接正方形，
+     * 四个角的按键才真的落在圆内、点得到。380 直径上约 56px，比「界面边距」5% 的 19px 大得多。
+     *
+     * @param diameterPx 圆直径（屏幕短边）
+     * @return px；参数非法时返回 0
+     */
+    public static int inscribedInsetPx(int diameterPx) {
+        if (diameterPx <= 0) return 0;
+        double inset = diameterPx * (1d - 1d / Math.sqrt(2d)) / 2d;
+        return (int) Math.ceil(inset);
+    }
 }

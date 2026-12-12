@@ -44,6 +44,8 @@ public class SettingLaboratoryActivity extends GroupedSettingsActivity {
         sectionList.add(new SettingSection("title", "可用性", "", "", ""));
         sectionList.add(new SettingSection("switch", "新版弹幕获取方式", "new_danmaku_api",
                 context.getString(R.string.desc_new_danmaku_api), "true"));
+        sectionList.add(new SettingSection("switch", "超大弹幕保护", "danmaku_auto_load_limit",
+                "视频弹幕超过 5000 条时不再自动加载，避免低配机把整场弹幕一次塞进内存；点播放页的弹幕按钮可手动加载", "false"));
         sectionList.add(new SettingSection("switch", "私信未读标记", SharedPreferencesUtil.PRIVATE_MSG_UNREAD_BADGE_ENABLE,
                 context.getString(R.string.desc_private_msg_unread_badge_enable), "false"));
         sectionList.add(new SettingSection("switch", "文字跑马灯", "marquee_enable", context.getString(R.string.setting_lab_marquee),

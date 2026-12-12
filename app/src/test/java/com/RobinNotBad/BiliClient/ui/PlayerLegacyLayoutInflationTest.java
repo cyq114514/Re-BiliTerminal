@@ -87,6 +87,16 @@ public class PlayerLegacyLayoutInflationTest {
                 root.findViewById(R.id.bottom_text_bar));
     }
 
+    @Test
+    public void backtrackEntryStartsHiddenInBothPlayerLayouts() {
+        for (int layout : new int[]{R.layout.activity_player, R.layout.activity_player_legacy}) {
+            View button = inflate(noSwipe(), layout).findViewById(R.id.interaction_backtrack_btn);
+            assertNotNull(button);
+            assertEquals(View.GONE, button.getVisibility());
+            assertEquals("回到上一次选择", String.valueOf(button.getContentDescription()));
+        }
+    }
+
     /**
      * 核心假设守卫：两套布局的 id 集合一致（旧版仅少 {@code bottom_text_bar}），
      * 且同 id 控件类型一致。任一断言失败都说明旧版布局已经和新版漂移。

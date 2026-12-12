@@ -140,6 +140,8 @@ public class JumpToPlayerActivity extends BaseActivity {
 
             try {
                 if (playerData.isBangumi()) PlayerApi.getBangumi(playerData);
+                else if (download == 0 && "terminalPlayer".equals(SharedPreferencesUtil.getString("player", "null")))
+                    PlayerApi.getOnlineVideo(playerData);
                 else PlayerApi.getVideo(playerData, download != 0);
 
                 PlayerSentinel.stage("地址已就绪");
