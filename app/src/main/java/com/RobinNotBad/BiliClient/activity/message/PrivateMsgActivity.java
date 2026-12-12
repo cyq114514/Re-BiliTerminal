@@ -35,6 +35,7 @@ import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.ClickGuard;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -77,23 +78,18 @@ public class PrivateMsgActivity extends BaseActivity {
     PrivateMsgAdapter adapter;
     long uid;
     boolean isLoadingMore = false;
-    Timer refreshTimer, animTimer;
-    //refreshTimer 在后台线程创建，onDestroy 可能早于它：靠该标志闭合"销毁后 Timer 才被创建"的竞态
+    Timer animTimer;
     volatile boolean destroyed;
+    private final ForegroundTicker refreshTicker = new ForegroundTicker(15000, () -> refresh(false));
+    private boolean chatVisible;
+    private volatile int visibilityEpoch;
     //图片上传+发送进行中禁止再次触发，防止连点重复发图
     volatile boolean sendingImage;
     /** 文本消息正在发送：从点发送到服务端回包之前不再接受第二条（1.4.5） */
     volatile boolean sendingText;
-    /**
-     * 同一时刻只允许一次 refresh 在飞（用户反馈 2026-11-07：发一条消息连弹好几条）。
-     *
-     * <p>refresh 有三个入口：15 秒定时器、发送成功回调、回到页面，可能并发。两个线程若在
-     * 去重之前都读到同一个 lastSeqno，就会拿到同一批"边界之后的消息"，各自追加一遍。
-     * 主线程按 msgSeqno 去重能挡住重复项，但多打一次请求、多一次 notify 更容易出重影，
-     * 所以入口处先做 CAS 互斥。
-     */
-    private final java.util.concurrent.atomic.AtomicBoolean refreshInFlight =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
+    // 主线程提交和接收刷新；保留一个后续触发，确保发送成功或回到页面不会漏刷新。
+    private boolean refreshInFlight;
+    private boolean refreshAgain;
 
     //相册选图；回调在主线程，IO 与网络在 sendPic 里转后台线程
     private final ActivityResultLauncher<String> pickImageLauncher =
@@ -213,14 +209,16 @@ public class PrivateMsgActivity extends BaseActivity {
                         Log.e("PrivateMsgActivity", "标记已读失败", e);
                     }
                 }
-                allMsg = PrivateMsgApi.getPrivateMsg(uid, 50, 0, 0);
-                list = PrivateMsgApi.getPrivateMsgList(allMsg);
-                Collections.reverse(list);
-                //talkerUid 传给适配器：长按撤回时作为 gRPC SendMsg 的接收方
-                adapter = new PrivateMsgAdapter(list, PrivateMsgApi.getEmoteJsonArray(allMsg), this, uid);
-                
+                JSONObject response = PrivateMsgApi.getPrivateMsg(uid, 50, 0, 0);
+                ArrayList<PrivateMessage> firstPage = PrivateMsgApi.getPrivateMsgList(response);
+                Collections.reverse(firstPage);
+                org.json.JSONArray emotes = PrivateMsgApi.getEmoteJsonArray(response);
                 runOnUiThread(() -> {
                     if (destroyed || isFinishing()) return;
+                    allMsg = response;
+                    list = firstPage;
+                    //talkerUid 传给适配器：长按撤回时作为 gRPC SendMsg 的接收方
+                    adapter = new PrivateMsgAdapter(list, emotes, this, uid);
                     CustomLinearManager manager = new CustomLinearManager(this);
                     manager.setStackFromEnd(true);
                     msgView.setLayoutManager(manager);
@@ -280,21 +278,7 @@ public class PrivateMsgActivity extends BaseActivity {
                         }
                     });
 
-                    Timer newRefreshTimer = new Timer();
-                    refreshTimer = newRefreshTimer;
-                    //赋值后复核销毁位：页面在后台加载完成前被关掉时，onDestroy 只 cancel 到 null，
-                    //不在这里自取消就会留下一个 15s 周期、强持有 Activity 的孤儿 Timer 线程
-                    if (destroyed) {
-                        newRefreshTimer.cancel();
-                        refreshTimer = null;
-                        return;
-                    }
-                    newRefreshTimer.schedule(new TimerTask() {
-                        @Override
-                        public void run() {
-                            refresh();
-                        }
-                    }, 15000, 15000);
+
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
@@ -344,7 +328,7 @@ public class PrivateMsgActivity extends BaseActivity {
                             contentEt.setText("");
                             SharedPreferencesUtil.removeValue(draftKey());
                             MsgUtil.showMsg("发送成功");
-                            refresh();
+                            refresh(true);
                         } else {
                             String msg = result.optString("message", result.optString("msg", "发送失败"));
                             //失败允许立刻重试，不让人干等 3 秒
@@ -411,7 +395,7 @@ public class PrivateMsgActivity extends BaseActivity {
                 runOnUiThread(() -> {
                     if (result.optInt("code", -1) == 0) {
                         MsgUtil.showMsg("发送成功");
-                        refresh();
+                        refresh(true);
                     } else {
                         String msg = result.optString("message", result.optString("msg", "发送失败"));
                         MsgUtil.showMsg("发送失败：" + msg);
@@ -461,6 +445,24 @@ public class PrivateMsgActivity extends BaseActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        chatVisible = true;
+        visibilityEpoch++;
+        refreshTicker.start(false);
+        if (messageHistoryLoaded) refresh(true);
+    }
+
+    @Override
+    protected void onStop() {
+        chatVisible = false;
+        visibilityEpoch++;
+        refreshAgain = false;
+        refreshTicker.stop();
+        super.onStop();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         int requestId = ++relationRequestId;
@@ -491,8 +493,7 @@ public class PrivateMsgActivity extends BaseActivity {
     protected void onDestroy() {
         saveDraft();
         destroyed = true;
-        if (refreshTimer != null) refreshTimer.cancel();
-        refreshTimer = null;
+        refreshTicker.stop();
         //animTimer 由聊天动画创建，不取消的话会在页面销毁后继续持有 Activity
         if (animTimer != null) animTimer.cancel();
         animTimer = null;
@@ -517,60 +518,81 @@ public class PrivateMsgActivity extends BaseActivity {
         strangerMessageWarning.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
-    private void refresh() {
-        if (destroyed || adapter == null) return;
-        //已有一次在飞：本次直接放弃，等它回来后的下一次定时器再拉
-        if (!refreshInFlight.compareAndSet(false, true)) return;
+    private void refresh(boolean queueIfBusy) {
+        if (destroyed || !chatVisible || adapter == null) return;
+        if (refreshInFlight) {
+            if (queueIfBusy) refreshAgain = true;
+            return;
+        }
+        final int epoch = visibilityEpoch;
+        final long lastSeqno = list.isEmpty() ? 0 : list.get(list.size() - 1).msgSeqno;
+        refreshInFlight = true;
         CenterThreadPool.run(() -> {
+            ArrayList<PrivateMessage> result = null;
+            org.json.JSONArray emotes = null;
             try {
-                int oldListSize = list.size();
-                long lastSeqno = oldListSize == 0 ? 0 : list.get(oldListSize - 1).msgSeqno;
-                JSONObject msgResult = PrivateMsgApi.getPrivateMsg(uid, 50, lastSeqno, 0);
-                ArrayList<PrivateMessage> newList = PrivateMsgApi.getPrivateMsgList(msgResult);
-                if (!newList.isEmpty()) {
-                    adapter.addEmotes(PrivateMsgApi.getEmoteJsonArray(msgResult));
-                    Collections.reverse(newList);
-                    runOnUiThread(() -> {
-                        if (destroyed || adapter == null) return;
-                        //追加去重（用户反馈 2026-11-07：同一条消息偶发重复弹出）：
-                        //服务端 seq 窗口偶发重叠/多端同步时基线不推进，按 msgSeqno 过滤
-                        java.util.Set<Long> seen = new java.util.HashSet<>();
-                        for (PrivateMessage m : list) seen.add(PrivateMsgAdapter.keyOf(m));
-                        int added = 0;
-                        for (PrivateMessage msg : newList) {
-                            if (msg == null || !seen.add(PrivateMsgAdapter.keyOf(msg))) continue;
-                            list.add(msg);
-                            adapter.notifyItemInserted(list.size() - 1);
-                            added++;
-                        }
-                        if (added > 0) {
-                            if (oldListSize > 0) adapter.notifyItemChanged(oldListSize - 1);
-                            updateStrangerMessageWarning();
-                            msgView.smoothScrollToPosition(list.size() - 1);
-                        }
-                        //撤回事件（msg_type=5）入列后，把它引用的原消息行重绑成「已撤回」提示行
-                        //（对方/其他端撤回时原消息早已入列且内容可见，靠事件触发隐藏）。
-                        //事件行本身在适配器里折叠成 0 高，这里的通知只影响原消息行
-                        for (PrivateMessage newMsg : newList) {
-                            if (newMsg == null || newMsg.type != PrivateMessage.TYPE_RETRACT
-                                    || newMsg.retractTargetKey == 0) continue;
-                            for (int i = 0; i < list.size(); i++) {
-                                PrivateMessage origin = list.get(i);
-                                if (origin != null && origin.type != PrivateMessage.TYPE_RETRACT
-                                        && origin.msgId == newMsg.retractTargetKey) {
-                                    adapter.notifyItemChanged(i);
-                                    break;
-                                }
-                            }
-                        }
-                    });
+                if (!destroyed && epoch == visibilityEpoch) {
+                    JSONObject response = PrivateMsgApi.getPrivateMsg(uid, 50, lastSeqno, 0);
+                    result = PrivateMsgApi.getPrivateMsgList(response);
+                    emotes = PrivateMsgApi.getEmoteJsonArray(response);
+                    Collections.reverse(result);
                 }
             } catch (Exception e) {
                 Log.e("PrivateMsgActivity", "refresh error", e);
             } finally {
-                refreshInFlight.set(false);
+                ArrayList<PrivateMessage> messages = result;
+                org.json.JSONArray receivedEmotes = emotes;
+                runOnUiThread(() -> {
+                    try {
+                        if (!destroyed && chatVisible && epoch == visibilityEpoch && adapter != null
+                                && messages != null && !messages.isEmpty()) {
+                            applyRefresh(messages, receivedEmotes);
+                        }
+                    } finally {
+                        refreshInFlight = false;
+                        boolean again = refreshAgain;
+                        refreshAgain = false;
+                        if (again) refresh(false);
+                    }
+                });
             }
         });
+    }
+
+    private void applyRefresh(ArrayList<PrivateMessage> newList, org.json.JSONArray emotes) {
+        int oldListSize = list.size();
+        adapter.addEmotes(emotes);
+        //追加去重（用户反馈 2026-11-07：同一条消息偶发重复弹出）：
+        //服务端 seq 窗口偶发重叠/多端同步时基线不推进，按 msgSeqno 过滤
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (PrivateMessage m : list) seen.add(PrivateMsgAdapter.keyOf(m));
+        int added = 0;
+        for (PrivateMessage msg : newList) {
+            if (msg == null || !seen.add(PrivateMsgAdapter.keyOf(msg))) continue;
+            list.add(msg);
+            adapter.notifyItemInserted(list.size() - 1);
+            added++;
+        }
+        if (added > 0) {
+            if (oldListSize > 0) adapter.notifyItemChanged(oldListSize - 1);
+            updateStrangerMessageWarning();
+            msgView.smoothScrollToPosition(list.size() - 1);
+        }
+        //撤回事件（msg_type=5）入列后，把它引用的原消息行重绑成「已撤回」提示行
+        //（对方/其他端撤回时原消息早已入列且内容可见，靠事件触发隐藏）。
+        //事件行本身在适配器里折叠成 0 高，这里的通知只影响原消息行
+        for (PrivateMessage newMsg : newList) {
+            if (newMsg == null || newMsg.type != PrivateMessage.TYPE_RETRACT
+                    || newMsg.retractTargetKey == 0) continue;
+            for (int i = 0; i < list.size(); i++) {
+                PrivateMessage origin = list.get(i);
+                if (origin != null && origin.type != PrivateMessage.TYPE_RETRACT
+                        && origin.msgId == newMsg.retractTargetKey) {
+                    adapter.notifyItemChanged(i);
+                    break;
+                }
+            }
+        }
     }
 
     @SuppressLint("SuspiciousIndentation")
