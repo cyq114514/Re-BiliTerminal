@@ -20,6 +20,10 @@ import androidx.test.uiautomator.UiDevice;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
+import com.RobinNotBad.BiliClient.cast.CastSession;
+import com.RobinNotBad.BiliClient.cast.DlnaDevice;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioQueueActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
@@ -192,6 +196,71 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     @Test(timeout = 180000)
     public void audioQueuePage() {
         smokePage("audio-queue", AudioQueueActivity.class, new Intent(context, AudioQueueActivity.class));
+    }
+
+    /** 仅注入本地显示数据，保留空控制器，不连接电视。 */
+    @Test(timeout = 180000)
+    public void castRemotePage() throws Exception {
+        CastSession session = CastSession.get();
+        Field state = CastSession.class.getDeclaredField("state");
+        Field target = CastSession.class.getDeclaredField("device");
+        Field title = CastSession.class.getDeclaredField("title");
+        state.setAccessible(true);
+        target.setAccessible(true);
+        title.setAccessible(true);
+        assertTrue("需要空闲投屏会话", session.getState() == CastSession.State.IDLE && target.get(session) == null);
+        Object oldTitle = title.get(session);
+        int seed = SharedPreferencesUtil.getInt(ThemeManager.KEY_SEED, 0);
+        DlnaDevice tv = new DlnaDevice();
+        tv.friendlyName = "客厅电视";
+        try {
+            target.set(session, tv);
+            title.set(session, "城市漫游 · 沿着江边看日落");
+            state.set(session, CastSession.State.PAUSED);
+            try (ActivityScenario<Activity> scenario = ActivityScenario.launch(new Intent(context, CastRemoteActivity.class))) {
+                assertRootVisible("cast-remote", scenario, 8000);
+                scenario.onActivity(activity -> {
+                    View play = activity.findViewById(R.id.cast_remote_play);
+                    android.widget.ScrollView scroll = (android.widget.ScrollView)
+                            activity.findViewById(R.id.cast_remote_content).getParent();
+                    View row = (View) play.getParent();
+                    View stop = activity.findViewById(R.id.cast_remote_stop);
+                    int space = scroll.getHeight() - (stop.getBottom() - row.getTop());
+                    scroll.scrollTo(0, row.getTop() - Math.max(0, space / 2));
+                    for (int id : new int[]{R.id.cast_remote_back10, R.id.cast_remote_forward10}) {
+                        TextView action = activity.findViewById(id);
+                        assertTrue("跳转文字被裁切", action.getPaint().measureText(action.getText().toString())
+                                <= action.getWidth() - action.getCompoundPaddingLeft() - action.getCompoundPaddingRight());
+                    }
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                SystemClock.sleep(400);
+                capture("cast-remote");
+                scenario.onActivity(activity -> {
+                    int before = ThemeManager.getPrimary();
+                    ThemeManager.setSeed(0xFF65C8FF);
+                    assertTrue("主题色没有变化", ThemeManager.getPrimary() != before);
+                    android.widget.ImageButton button = activity.findViewById(R.id.cast_remote_play);
+                    android.graphics.drawable.GradientDrawable bg =
+                            (android.graphics.drawable.GradientDrawable) button.getBackground();
+                    if (Build.VERSION.SDK_INT >= 24) {
+                        assertTrue("播放键未跟随主题", bg.getColor().getDefaultColor() == ThemeManager.getPrimary());
+                    }
+                    assertNotNull("播放图标未着色", button.getColorFilter());
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                SystemClock.sleep(400);
+                capture("cast-remote-blue");
+            }
+        } finally {
+            state.set(session, CastSession.State.IDLE);
+            target.set(session, null);
+            title.set(session, oldTitle);
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                if (seed == 0) ThemeManager.resetToDefault();
+                else ThemeManager.setSeed(seed);
+            });
+        }
     }
 
     @Test(timeout = 180000)
