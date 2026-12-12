@@ -7,6 +7,7 @@ import com.RobinNotBad.BiliClient.source.model.SourceSubject;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,7 +53,7 @@ public final class AutoEpisodeMerger {
     /** 按集号排序后的快照；探测过程中可反复调用 */
     public synchronized List<AutoEpisode> snapshot() {
         List<AutoEpisode> list = new ArrayList<>(merged.values());
-        list.sort(EPISODE_ORDER);
+        Collections.sort(list, EPISODE_ORDER);
         return list;
     }
 
