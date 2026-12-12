@@ -38,6 +38,8 @@ import com.RobinNotBad.BiliClient.util.audio.AudioExportManager;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 //本地列表
 //2023-08-07
@@ -50,11 +52,15 @@ public class LocalListActivity extends InstanceActivity {
     private SwipeRefreshLayout swipeRefreshLayout;
     private RecyclerView recyclerView;
     private final ArrayList<LocalVideo> videoList = new ArrayList<>(10);
+    private final ArrayList<LocalVideo> visibleVideos = new ArrayList<>(10);
+    private String searchQuery = "";
+    private int scanGeneration;
+    private final Set<File> pendingDeletes = new HashSet<>();
+
     /** 全量扫描里的纯音频条目；主页面只把它作为队列来源，二级页才显示 */
     private final ArrayList<LocalVideo> audioList = new ArrayList<>(10);
     private boolean audioOnlyMode;
     private LocalVideoAdapter adapter;
-    private TextView emptyTip;
 
     private boolean started;
 
@@ -88,13 +94,13 @@ public class LocalListActivity extends InstanceActivity {
         audioOnlyMode = getIntent().getBooleanExtra(EXTRA_AUDIO_ONLY, false);
         setContentView(R.layout.activity_simple_main_refresh);
         setMenuClick();
+        if (savedInstanceState != null)
+            searchQuery = savedInstanceState.getString(LocalListSearch.STATE_QUERY, "");
 
         recyclerView = findViewById(R.id.recyclerView);
 
         swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
         swipeRefreshLayout.setOnRefreshListener(this::refresh);
-
-        emptyTip = findViewById(R.id.emptyTip);
 
         TextView pageName = findViewById(R.id.pageName);
         pageName.setText(audioOnlyMode ? "听歌模式" : "缓存");
@@ -143,50 +149,61 @@ public class LocalListActivity extends InstanceActivity {
             FileUtil.requestStoragePermission(this);
         }
 
-        CenterThreadPool.run(() -> {
-            runOnUiThread(() -> swipeRefreshLayout.setRefreshing(true));
-            //先构建到临时列表再并入 videoList：此时 adapter 尚未挂到 UI，主线程不可能并发读
-            ArrayList<LocalVideo> initialList = new ArrayList<>(10);
-            scan(initialList, FileUtil.getVideoDownloadPath());
-            applyScan(initialList);
-            adapter = new LocalVideoAdapter(this, videoList, audioOnlyMode);
-            //二级页里点纯音频条目=从这条开始连播整个音频队列
-            adapter.setOnAudioItemClickListener(position -> startAudioQueue(audioIndexOf(position)));
-            if (audioOnlyMode) {
-                //二级页列表头「播放全部」：从第一首开始
-                adapter.setOnAudioEntryClickListener(() -> startAudioQueue(0));
-            } else {
-                //主缓存页列表头：「听歌模式」进二级页，「听视频」直接连播缓存视频
-                adapter.setOnAudioEntryClickListener(this::openAudioOnlyPage);
-                adapter.setOnVideoEntryClickListener(this::startVideoAudioQueue);
-            }
-
-            adapter.setOnLongClickListener(position -> {
-                if (position < 0 || position >= videoList.size()) return;
-                final LocalVideo target = videoList.get(position);
-                //纯音频条目多给一个「导出为 MP3」：视频缓存没有 mp3 导出语义，仍直接问删除
-                if (!target.audioOnly) {
-                    confirmDeleteLocal(target);
-                    return;
-                }
-                new AdaptiveDialog.Builder(this)
-                        .setTitle(target.title)
-                        .setItems(new String[]{"导出为 MP3", "删除缓存"}, (dialog, which) -> {
-                            if (which == 0) confirmExportMp3(target);
-                            else confirmDeleteLocal(target);
-                        })
-                        .setNegativeButton("取消", null)
-                        .show();
-            });
-            runOnUiThread(() -> {
-                recyclerView.setLayoutManager(getLayoutManager());
-                recyclerView.setAdapter(adapter);
-                swipeRefreshLayout.setRefreshing(false);
-                started = true;
-                //首载路径此前不查空态：清缓存后首次进入整页空白，只有删除/刷新路径才补查（D-05）
-                checkEmpty();
-            });
+        adapter = new LocalVideoAdapter(this, visibleVideos, audioOnlyMode);
+        adapter.setOnSearchClickListener(this::showSearch);
+        // 搜索只改变显示；点中一首仍然从它在全量队列中的位置开始播放。
+        adapter.setOnAudioItemClickListener(position -> {
+            if (position < 0 || position >= visibleVideos.size()) return;
+            int sourceIndex = videoList.indexOf(visibleVideos.get(position));
+            if (sourceIndex >= 0) startAudioQueue(audioIndexOf(sourceIndex));
         });
+        if (audioOnlyMode) {
+            adapter.setOnAudioEntryClickListener(() -> startAudioQueue(0));
+        } else {
+            adapter.setOnAudioEntryClickListener(this::openAudioOnlyPage);
+            adapter.setOnVideoEntryClickListener(this::startVideoAudioQueue);
+        }
+        adapter.setOnLongClickListener(position -> {
+            if (position < 0 || position >= visibleVideos.size()) return;
+            final LocalVideo target = visibleVideos.get(position);
+            if (!target.audioOnly) {
+                confirmDeleteLocal(target);
+                return;
+            }
+            new AdaptiveDialog.Builder(this)
+                    .setTitle(target.title)
+                    .setItems(new String[]{"导出为 MP3", "删除缓存"}, (dialog, which) -> {
+                        if (which == 0) confirmExportMp3(target);
+                        else confirmDeleteLocal(target);
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+        recyclerView.setLayoutManager(getLayoutManager());
+        recyclerView.setAdapter(adapter);
+        started = true;
+        refresh();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putString(LocalListSearch.STATE_QUERY, searchQuery);
+        super.onSaveInstanceState(outState);
+    }
+
+    private void showSearch() {
+        LocalListSearch.show(this, audioOnlyMode ? R.string.local_list_search_audio
+                : R.string.local_list_search_cache, searchQuery, query -> {
+            searchQuery = query;
+            renderSearchResults();
+            recyclerView.scrollToPosition(0);
+        });
+    }
+
+    private void renderSearchResults() {
+        visibleVideos.clear();
+        visibleVideos.addAll(LocalListSearch.cacheResults(videoList, searchQuery));
+        if (adapter != null) adapter.setSearchState(searchQuery, !videoList.isEmpty(), swipeRefreshLayout.isRefreshing());
     }
 
     private void scan(ArrayList<LocalVideo> into, File folder) {
@@ -281,7 +298,7 @@ public class LocalListActivity extends InstanceActivity {
         videoList.clear();
         audioList.clear();
         for (LocalVideo item : all) {
-            if (item == null) continue;
+            if (item == null || pendingDeletes.contains(item.directory)) continue;
             if (item.audioOnly) audioList.add(item);
             else videoList.add(item);
         }
@@ -323,7 +340,7 @@ public class LocalListActivity extends InstanceActivity {
                     localSort = which == 1 ? SORT_NAME : (which == 2 ? SORT_SIZE : SORT_TIME);
                     SharedPreferencesUtil.putString("local_cache_sort", localSort);
                     sortLocalList(videoList);
-                    if (adapter != null) adapter.notifyDataSetChanged();
+                    renderSearchResults();
                     dialog.dismiss();
                 })
                 .setNegativeButton("取消", null)
@@ -558,44 +575,41 @@ public class LocalListActivity extends InstanceActivity {
         if (index < 0) return;
         final File file = target.directory;
         if (file == null) return;
+        pendingDeletes.add(file);
         videoList.remove(index);
-        if (adapter != null) {
-            adapter.notifyItemRemoved(index + 1);
-            adapter.notifyItemRangeChanged(index + 1, videoList.size() - index);
-        }
-        checkEmpty();
+        if (audioOnlyMode) audioList.remove(target);
+        renderSearchResults();
         CenterThreadPool.run(() -> {
             FileUtil.deleteFolder(file);
             final boolean gone = !file.exists();
             runOnUiThread(() -> {
+                pendingDeletes.remove(file);
                 MsgUtil.showMsg(gone ? "已删除" : "删除失败，请检查存储权限");
-                if (!gone) refresh();
+                // Invalidate any scan that observed the directory during deletion.
+                refresh();
             });
-        });
-    }
-
-    private void checkEmpty() {
-        runOnUiThread(() -> {
-            //空态已收进列表头（cell_local_header.local_empty），外部 emptyTip 永远隐藏，
-            //避免 centerVertical 的文字和固定的下载/听歌入口在屏幕中间叠在一起
-            if (emptyTip != null) emptyTip.setVisibility(View.GONE);
         });
     }
 
     public void refresh() {
-        if (started)
-            CenterThreadPool.run(() -> {
-                runOnUiThread(() -> swipeRefreshLayout.setRefreshing(true));
-                //后台线程直改 videoList 会与 UI 线程的 onBindViewHolder 并发读写同一 ArrayList（可崩溃），
-                //且 notifyItemRangeChanged 表达不了增删——改为后台构建新列表、主线程整体替换后全量刷新
-                ArrayList<LocalVideo> newList = new ArrayList<>(10);
-                scan(newList, FileUtil.getVideoDownloadPath());
-                runOnUiThread(() -> {
-                    applyScan(newList);
-                    if (adapter != null) adapter.notifyDataSetChanged();
-                    swipeRefreshLayout.setRefreshing(false);
-                    checkEmpty();
-                });
+        // DownloadService may call this from a worker when a file has been published.
+        runOnUiThread(this::refreshOnMainThread);
+    }
+
+    private void refreshOnMainThread() {
+        if (!started || isFinishing() || isDestroyed()) return;
+        int generation = ++scanGeneration;
+        swipeRefreshLayout.setRefreshing(true);
+        renderSearchResults();
+        CenterThreadPool.run(() -> {
+            ArrayList<LocalVideo> newList = new ArrayList<>(10);
+            scan(newList, FileUtil.getVideoDownloadPath());
+            runOnUiThread(() -> {
+                if (generation != scanGeneration || isFinishing() || isDestroyed()) return;
+                applyScan(newList);
+                swipeRefreshLayout.setRefreshing(false);
+                renderSearchResults();
             });
+        });
     }
 }

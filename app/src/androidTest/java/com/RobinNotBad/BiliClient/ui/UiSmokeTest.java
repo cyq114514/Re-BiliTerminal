@@ -459,6 +459,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
 
         if (activity instanceof DownloadListActivity) {
             assertRoundActionLabel(activity, R.id.btn_batch);
+            View search = activity.findViewById(R.id.download_search);
+            assertNotNull("下载列表缺少搜索入口", search);
+            assertTrue("圆屏搜索入口不可见", search.isShown());
+            assertTrue("搜索与批量操作应复用同一行",
+                    activity.findViewById(R.id.btn_batch).getParent() == search.getParent());
         }
     }
 
@@ -481,7 +486,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         assertNotNull("圆屏顶栏没有操作按钮", action);
         assertNotNull("圆屏顶栏没有标题", title);
         assertTrue("圆屏顶栏操作按钮不可见", action.isShown());
-        assertTrue("操作按钮应完整显示在标题下方", action.getTop() >= title.getBottom());
+        int[] actionLocation = new int[2], titleLocation = new int[2];
+        action.getLocationOnScreen(actionLocation);
+        title.getLocationOnScreen(titleLocation);
+        assertTrue("操作按钮应完整显示在标题下方",
+                actionLocation[1] >= titleLocation[1] + title.getHeight());
         int textWidth = action.getWidth() - action.getCompoundPaddingLeft() - action.getCompoundPaddingRight();
         assertTrue("操作按钮文案被裁切：" + action.getText(),
                 textWidth >= Math.ceil(Layout.getDesiredWidth(action.getText(), action.getPaint())));
