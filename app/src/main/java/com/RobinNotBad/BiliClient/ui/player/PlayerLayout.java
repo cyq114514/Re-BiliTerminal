@@ -22,10 +22,30 @@ public final class PlayerLayout {
             R.drawable.player_icon_play, R.drawable.icon_sound_add, R.drawable.icon_folder};
     private static final String[] KEYS = {"back", "speed", "forward", "danmaku", "rotate", "more",
             "quality", "quieter", "play", "louder", "pages"};
-    public final float[] x = {0,0,0,1,1,1,0,.25f,.5f,.75f,1};
-    public final float[] y = {0,1/3f,2/3f,0,1/3f,2/3f,1,1,1,1,1};
+    private static final float[] DEFAULT_X = {0,0,0,1,1,1,0,.25f,.5f,.75f,1};
+    private static final float[] DEFAULT_Y = {0,1/3f,2/3f,0,1/3f,2/3f,1,1,1,1,1};
+    public static final int SIDE_BUTTON_COUNT = 6;
+    public static final int DEFAULT_SIZE = 38;
+    public final float[] x = DEFAULT_X.clone();
+    public final float[] y = DEFAULT_Y.clone();
     public final boolean[] hidden = new boolean[IDS.length];
-    public int size = 38, opacity = 100;
+    public final int[] sideSize = new int[SIDE_BUTTON_COUNT];
+    public int size = DEFAULT_SIZE, opacity = 100;
+
+    public boolean needsCustomLayer() {
+        if (opacity != 100) return true;
+        for (int i = 0; i < IDS.length; i++) {
+            if (hidden[i] || x[i] != DEFAULT_X[i] || y[i] != DEFAULT_Y[i]) return true;
+        }
+        return false;
+    }
+
+    /** Zero means keep the existing cell size. Old size-only drafts cap the side buttons. */
+    public int sizeLimit(int index, boolean customLayer) {
+        if (index >= SIDE_BUTTON_COUNT) return 0;
+        if (sideSize[index] != 0) return sideSize[index];
+        return !customLayer && size != DEFAULT_SIZE ? size : 0;
+    }
 
     public static String profile(boolean legacy, boolean round, boolean landscape) {
         return (legacy ? "legacy_" : "modern_") + (round ? "round" : landscape ? "wide" : "tall");
@@ -50,6 +70,7 @@ public final class PlayerLayout {
 
     public boolean valid() {
         if (size < 24 || size > 56 || opacity < 30 || opacity > 100) return false;
+        for (int dp : sideSize) if (dp != 0 && (dp < 16 || dp > 56)) return false;
         for (int i = 0; i < IDS.length; i++) {
             if (!(x[i] >= 0 && x[i] <= 1 && y[i] >= 0 && y[i] <= 1)) return false;
             if (hidden[i] && !canHide(i)) return false;
@@ -69,7 +90,9 @@ public final class PlayerLayout {
     public JSONObject encode() throws JSONException {
         JSONObject json = new JSONObject().put("version", 1).put("size", size).put("opacity", opacity);
         for (int i = 0; i < IDS.length; i++) {
-            json.put(KEYS[i], new JSONObject().put("x", x[i]).put("y", y[i]).put("hidden", hidden[i]));
+            JSONObject button = new JSONObject().put("x", x[i]).put("y", y[i]).put("hidden", hidden[i]);
+            if (i < SIDE_BUTTON_COUNT && sideSize[i] != 0) button.put("sizeLimit", sideSize[i]);
+            json.put(KEYS[i], button);
         }
         return json;
     }
@@ -85,6 +108,9 @@ public final class PlayerLayout {
                 layout.x[i] = (float) button.getDouble("x");
                 layout.y[i] = (float) button.getDouble("y");
                 layout.hidden[i] = button.getBoolean("hidden");
+                if (i < SIDE_BUTTON_COUNT && button.has("sizeLimit")) {
+                    layout.sideSize[i] = button.getInt("sizeLimit");
+                }
             }
             return layout.valid() ? layout : null;
         } catch (JSONException invalid) {

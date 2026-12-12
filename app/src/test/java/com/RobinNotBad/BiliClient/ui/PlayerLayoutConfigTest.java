@@ -66,6 +66,27 @@ public class PlayerLayoutConfigTest {
         assertFalse(draft.valid());
     }
 
+    @Test public void sizeOnlyProfilesKeepNativeLayoutAndPersistPerButtonLimits() throws Exception {
+        PlayerLayout draft = new PlayerLayout();
+        draft.size = 24; // Existing v1 backup from the old global size menu.
+        PlayerLayout old = PlayerLayout.decode(draft.encode());
+        assertFalse(old.needsCustomLayer());
+        assertEquals(24, old.sizeLimit(0, false));
+        assertEquals(0, old.sizeLimit(8, false));
+
+        draft.sideSize[0] = 16;
+        PlayerLayout saved = PlayerLayout.decode(draft.encode());
+        assertFalse(saved.needsCustomLayer());
+        assertEquals(16, saved.sizeLimit(0, false));
+        assertEquals(24, saved.sizeLimit(1, false));
+        saved.swap(0, 1);
+        assertTrue(saved.needsCustomLayer());
+        assertEquals(16, saved.sizeLimit(0, true));
+        assertEquals(0, saved.sizeLimit(1, true));
+        saved.sideSize[0] = 1;
+        assertNull(PlayerLayout.decode(saved.encode()));
+    }
+
     @Test public void freePositionsStaySeparatedAcrossAspectRatios() {
         PlayerLayout layout = new PlayerLayout();
         layout.x[1] = .43f;

@@ -61,6 +61,7 @@ import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.player.PlayerLayout;
 import com.RobinNotBad.BiliClient.ui.player.PlayerButtonLayer;
+import com.RobinNotBad.BiliClient.ui.player.PlayerSideButtonSizing;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.RequestCancellation;
@@ -639,6 +640,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** qookie 圆形表盘 HUD：仅 PLAYER_UI_STYLE==2 时创建并覆盖到控制层上 */
     private boolean qookie_layout;
     private PlayerButtonLayer buttonLayer;
+    private PlayerSideButtonSizing sideButtonSizing;
     private String appliedButtonProfile;
     private QookieHudView qookieHud;
     /** qookie 控制栏收起时贴屏幕下边缘的极细进度条（独立于 HUD 淡入淡出） */
@@ -2244,16 +2246,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         String profile = PlayerLayout.profile(legacy_control_layout, screen_round, screen_width > screen_height);
         if (profile.equals(appliedButtonProfile)) return;
         appliedButtonProfile = profile;
+        if (sideButtonSizing != null) {
+            sideButtonSizing.restore();
+            sideButtonSizing = null;
+        }
         if (buttonLayer != null) {
             buttonLayer.restore();
             buttonLayer = null;
             seekColumnButtonSizePx = -1;
         }
         PlayerLayout layout = PlayerLayout.read(profile);
-        if (layout != null) {
+        if (layout == null) return;
+        // Only actual layout edits should move views out of their original rows.
+        boolean customLayer = layout.needsCustomLayer();
+        if (customLayer) {
             buttonLayer = new PlayerButtonLayer(layout_control, layout, legacy_control_layout, screen_round);
             buttonLayer.setVisibility(controlsShown ? View.VISIBLE : View.GONE);
         }
+        sideButtonSizing = new PlayerSideButtonSizing(layout_control, layout, customLayer);
     }
 
     private void fadeControls(boolean show) {
