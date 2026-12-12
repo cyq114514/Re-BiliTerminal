@@ -94,6 +94,7 @@ import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CookieGenerator;
 import com.RobinNotBad.BiliClient.util.LoadStageTracker;
+import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MediaVolumeRestorer;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -114,7 +115,6 @@ import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
@@ -133,7 +133,6 @@ import java.util.TimerTask;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
-import java.util.zip.Inflater;
 
 import master.flame.danmaku.controller.DrawHandler;
 import master.flame.danmaku.controller.IDanmakuView;
@@ -155,15 +154,12 @@ import master.flame.danmaku.danmaku.parser.android.BiliProtobufDanmakuParser;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.WebSocket;
-import okio.BufferedSink;
 import com.RobinNotBad.BiliClient.model.ClipInfo;
 import com.RobinNotBad.BiliClient.util.DanmakuTimestampUtil;
 import com.RobinNotBad.BiliClient.util.SegmentSkipController;
 import com.RobinNotBad.BiliClient.util.SegmentSkipMode;
 import master.flame.danmaku.ui.widget.DanmakuTouchHelper;
 import master.flame.danmaku.ui.widget.DanmakuView;
-import okio.Okio;
-import okio.Sink;
 import tv.danmaku.ijk.media.player.IMediaPlayer;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 
@@ -3654,22 +3650,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (!isCurrentDanmaku(generation, requestCid) || requestFile == null) return;
         try (Response response = NetWorkUtil.get(requestUrl, NetWorkUtil.webHeaders)) {
             if (!isCurrentDanmaku(generation, requestCid)) return;
-            BufferedSink bufferedSink = null;
-            try {
-                if (!requestFile.exists())
-                    requestFile.createNewFile();
-                Sink sink = Okio.sink(requestFile);
-                byte[] decompressBytes = decompress(Objects.requireNonNull(response.body()).bytes());// 调用解压函数进行解压，返回包含解压后数据的byte数组
-                bufferedSink = Okio.buffer(sink);
-                bufferedSink.write(decompressBytes);// 将解压后数据写入文件（sink）中
-                bufferedSink.close();
-            } catch (Exception e) {
-                e.printStackTrace();
-            } finally {
-                if (bufferedSink != null) {
-                    bufferedSink.close();
-                }
-            }
+            if (!response.isSuccessful() || response.body() == null) return;
+            if (!LegacyDanmakuXml.write(response.body().byteStream(), response.body().contentLength(),
+                    requestFile, () -> isCurrentDanmaku(generation, requestCid))) return;
             //同 downdanmuNew：这个方法也在后台线程跑，streamDanmaku 必须回主线程
             runOnUiThread(() -> {
                 if (!isCurrentDanmaku(generation, requestCid)) return;
@@ -4390,38 +4373,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         danmaku.textSize = textSize * (context.getDisplayer().getDensity() - 0.6f);
         danmaku.time = view.getCurrentTime() + 100;
         view.addDanmaku(danmaku);
-    }
-
-    public static byte[] decompress(byte[] data) {
-        byte[] output;
-        Inflater decompresser = new Inflater(true);// 这个true是关键
-        decompresser.reset();
-        decompresser.setInput(data);
-        ByteArrayOutputStream o = new ByteArrayOutputStream(data.length);
-        try {
-            byte[] buf = new byte[2048];
-            while (!decompresser.finished()) {
-                //截断/损坏的 zlib 流会让 inflate() 恒返回 0 且 finished() 恒为 false：
-                //不设这两个退出条件，循环既不退出也不抛异常 → 100% CPU 空转 + OOM
-                //（与 NetWorkUtil.uncompress / DownloadService 的解压防护同一套守卫）
-                if (decompresser.needsInput() || decompresser.needsDictionary()) break;
-                int i = decompresser.inflate(buf);
-                if (i == 0) break;
-                o.write(buf, 0, i);
-            }
-            output = o.toByteArray();
-        } catch (Exception e) {
-            output = data;
-            e.printStackTrace();
-        } finally {
-            try {
-                o.close();
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
-        }
-        decompresser.end();
-        return output;
     }
 
     public void controlVideo() {
