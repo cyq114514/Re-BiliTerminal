@@ -52,6 +52,7 @@ import com.RobinNotBad.BiliClient.api.DynamicApi;
 import com.RobinNotBad.BiliClient.api.EmoteApi;
 import com.RobinNotBad.BiliClient.api.HistoryApi;
 import com.RobinNotBad.BiliClient.api.LikeCoinFavApi;
+import com.RobinNotBad.BiliClient.event.VideoFavoriteEvent;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.api.VideoInfoApi;
 import com.RobinNotBad.BiliClient.api.WatchLaterApi;
@@ -75,6 +76,9 @@ import com.bumptech.glide.Glide;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
+import org.greenrobot.eventbus.EventBus;
+import org.greenrobot.eventbus.Subscribe;
+
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -88,19 +92,6 @@ import java.util.regex.Pattern;
 
 public class VideoInfoFragment extends BaseFragment {
 
-    final int RESULT_ADDED = 1;
-    final int RESULT_DELETED = -1;
-    final ActivityResultLauncher<Intent> favLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), new ActivityResultCallback<>() {
-        @Override
-        public void onActivityResult(ActivityResult o) {
-            int code = o.getResultCode();
-            if (code == RESULT_ADDED) {
-                applyFavState(true);
-            } else if (code == RESULT_DELETED) {
-                applyFavState(false);
-            }
-        }
-    });
     private VideoInfo videoInfo;
     // 其实我不会用，也是抄的上面的😡
     final ActivityResultLauncher<Intent> writeDynamicLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), new ActivityResultCallback<>() {
@@ -148,8 +139,7 @@ public class VideoInfoFragment extends BaseFragment {
     private TextView description;
     private TextView tagsText;
     private ImageView like, coin, fav;
-    /** 收藏结果早于视图/视频信息就绪时暂存；initView 设置完初始状态后补应用 */
-    private Boolean pendingFavState = null;
+    private VideoFavoriteEvent pendingFavState;
     private volatile Boolean watchLaterState = null; // null=还没查过；true=已在稍后再看
     private boolean watchLaterBusy = false;
     private int coinAdd = 0;
@@ -176,6 +166,7 @@ public class VideoInfoFragment extends BaseFragment {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        EventBus.getDefault().register(this);
         Bundle bundle = getArguments();
         if (bundle == null) {
             MsgUtil.showMsg("视频详情页：数据为空");
@@ -215,22 +206,19 @@ public class VideoInfoFragment extends BaseFragment {
         }));
     }
 
-    /**
-     * 应用收藏结果。
-     *
-     * <p>ActivityResult 可能在视图/异步视频信息就绪前到达（页面重建后的待处理结果、
-     * 慢网下先返回 AddFavorite），此时 fav 仍为 null；直接 setImageResource 会 NPE
-     * （线上 1.3.9 两例）。视图不在时暂存，initView 初始化完图标后再补上。
-     */
-    private void applyFavState(boolean favoured) {
-        if (videoInfo != null && videoInfo.stats != null) {
-            videoInfo.stats.favoured = favoured;
+    // 收藏页覆盖详情页时 Fragment 处于停止态，仍需接收预览和最终结果。
+    @Subscribe
+    public void onVideoFavorite(VideoFavoriteEvent event) {
+        long videoAid = videoInfo == null ? aid : videoInfo.aid;
+        if (!event.matches(SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0), videoAid)) return;
+        if (!event.pending && videoInfo != null && videoInfo.stats != null) {
+            videoInfo.stats.favoured = event.favoured;
         }
         if (fav == null || getView() == null || !isAdded()) {
-            pendingFavState = favoured;
+            pendingFavState = event;
             return;
         }
-        ToolsUtil.setVectorIcon(fav, favoured ? R.drawable.icon_fav_1 : R.drawable.icon_fav_0);
+        ToolsUtil.setVectorIcon(fav, event.favoured ? R.drawable.icon_fav_1 : R.drawable.icon_fav_0);
     }
 
     @SuppressLint("SetTextI18n")
@@ -336,13 +324,10 @@ public class VideoInfoFragment extends BaseFragment {
         if (videoInfo.stats.favoured)
             ToolsUtil.setVectorIcon(fav, R.drawable.icon_fav_1);
 
-        //收藏结果可能在 initView 之前就到达：stats 已由 applyFavState 更新，
-        //但图标要等 fav 绑定后补一次（否则页面重建/慢网时图标会停在旧态）
         if (pendingFavState != null) {
-            boolean favoured = pendingFavState;
+            VideoFavoriteEvent event = pendingFavState;
             pendingFavState = null;
-            videoInfo.stats.favoured = favoured;
-            ToolsUtil.setVectorIcon(fav, favoured ? R.drawable.icon_fav_1 : R.drawable.icon_fav_0);
+            onVideoFavorite(event);
         }
 
         //历史上报
@@ -525,7 +510,7 @@ public class VideoInfoFragment extends BaseFragment {
             intent.setClass(requireContext(), AddFavoriteActivity.class);
             intent.putExtra("aid", videoInfo.aid);
             intent.putExtra("bvid", videoInfo.bvid);
-            favLauncher.launch(intent);
+            startActivity(intent);
         });
 
         //稍后再看：详情页直接做成可取消的切换。首次点击不知道当前是否已在列表里，
@@ -983,6 +968,7 @@ public class VideoInfoFragment extends BaseFragment {
     public void onDestroy() {
         Logu.d("onDestroy");
         cancelTripleAction();
+        EventBus.getDefault().unregister(this);
         super.onDestroy();
 
     }
