@@ -2,6 +2,12 @@ package com.RobinNotBad.BiliClient.util;
 
 import com.RobinNotBad.BiliClient.model.DanmakuElem;
 import com.RobinNotBad.BiliClient.model.DmSegMobileReply;
+import com.RobinNotBad.BiliClient.model.VideoPoll;
+
+import org.json.JSONException;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -54,6 +60,44 @@ public class ProtobufParser {
         }
 
         return reply;
+    }
+
+    /** DmWebViewReply.commandDms (9), separate from ordinary segmented danmaku. */
+    public static List<VideoPoll> parseVideoPolls(byte[] data) throws IOException {
+        List<VideoPoll> polls = new ArrayList<>();
+        ByteArrayInputStream input = new ByteArrayInputStream(data);
+        while (input.available() > 0) {
+            int tag = readVarint(input);
+            if (tag == (9 << 3 | 2)) {
+                byte[] bytes = new byte[readLength(input)];
+                if (bytes.length == 0) continue;
+                if (input.read(bytes) != bytes.length) throw new IOException("Truncated command");
+                ByteArrayInputStream command = new ByteArrayInputStream(bytes);
+                String type = "";
+                String extra = "";
+                int progressMs = 0;
+                while (command.available() > 0) {
+                    int field = readVarint(command);
+                    switch (field) {
+                        case 34: type = readString(command); break; // 4: command
+                        case 48: progressMs = readVarint(command); break; // 6: progress
+                        case 74: extra = readString(command); break; // 9: extra
+                        default: skipField(command, field & 7);
+                    }
+                }
+                if ("#VOTE#".equals(type) && polls.size() < 100) {
+                    try {
+                        VideoPoll poll = VideoPoll.fromJson(progressMs, extra);
+                        if (poll != null) polls.add(poll);
+                    } catch (JSONException ignored) {
+                        // One stale/malformed poll should not hide valid polls in the same part.
+                    }
+                }
+            } else {
+                skipField(input, tag & 7);
+            }
+        }
+        return polls;
     }
 
     /**
@@ -189,7 +233,7 @@ public class ProtobufParser {
     private static String readString(ByteArrayInputStream input) throws IOException {
         int length = readLength(input);
         byte[] bytes = new byte[length];
-        int bytesRead = input.read(bytes);
+        int bytesRead = length == 0 ? 0 : input.read(bytes);
         if (bytesRead != length) {
             throw new IOException("Unexpected end of stream");
         }

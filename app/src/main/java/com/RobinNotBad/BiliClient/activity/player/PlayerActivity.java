@@ -9,6 +9,8 @@ import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.ActivityNotFoundException;
+import android.net.Uri;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
@@ -76,6 +78,8 @@ import com.RobinNotBad.BiliClient.cast.CastDeviceDialog;
 import com.RobinNotBad.BiliClient.cast.CastSession;
 import com.RobinNotBad.BiliClient.helper.MediaSessionHelper;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.api.VideoPollApi;
+import com.RobinNotBad.BiliClient.model.VideoPoll;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.PlayerSeekPolicies;
@@ -672,6 +676,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private int interactionRequest;
     private long interactionQuestionPositionMs;
     private View interactionBacktrackButton;
+    private View videoPollButton;
+    private long loadedPollAid, loadedPollCid;
+    private int pollRequestToken;
+    private List<VideoPoll> videoPolls = java.util.Collections.emptyList();
+    private VideoPoll visibleVideoPoll;
+    private Dialog videoPollDialog;
     private long interactionGraphVersion = 0;
     private long currentEdgeId = 0;
     private long initialEdgeId = 0;
@@ -1973,6 +1983,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
                 @Override public void qookieSleepTimer() { qookieTogglePopup(POPUP_SLEEP); }
                 @Override public void qookieJumpTime() { qookieTogglePopup(POPUP_JUMP); }
+                @Override public void qookieVideoPoll() { showVideoPoll(); }
                 @Override public void qookieInteractionBacktrack() { rewindInteractionChoice(); }
                 @Override public void qookieShowInfo() { qookieTogglePopup(POPUP_INFO); }
                 @Override public void qookieToggleLock() { toggleQookieLock(); }
@@ -3195,6 +3206,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
 
         updateInteractionBacktrackVisibility();
+        loadVideoPolls();
         btn_control.setOnClickListener(view -> controlVideo());
         btn_subtitle.setOnClickListener(view -> CenterThreadPool.run(() -> downSubtitle(true)));
     }
@@ -3448,6 +3460,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                                 // progressBar上有一个onProgressChange的监听器，文字更改在那里
                             }
                             syncQookieProgress();
+                            updateVideoPollVisibility();
                         });
                         if (subtitles != null)
                             showSubtitle(curr_sec + subtitle_delta);
@@ -5520,6 +5533,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onDestroy() {
+        if (videoPollDialog != null) videoPollDialog.dismiss();
         finishPausedRepaint();
         closeLiveDanmaku();
         //静音起播（系统音量置零模式）退出时还原原音量，避免永久改掉系统媒体音量
@@ -6669,6 +6683,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             btn_menu.setAlpha(1f);
         });
 
+        videoPollButton = findViewById(R.id.video_poll_btn);
+        if (videoPollButton != null) videoPollButton.setOnClickListener(view -> showVideoPoll());
         interactionBacktrackButton = findViewById(R.id.interaction_backtrack_btn);
         if (interactionBacktrackButton != null)
             interactionBacktrackButton.setOnClickListener(view -> rewindInteractionChoice());
@@ -7173,6 +7189,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
             if (isPlaying || isAudioOnlyMode) ijkPlayer.seekTo(position);
             seekDanmakuTo(position, "USER");
+            updateVideoPollVisibility((int) position);
             //宽限期（1200ms）过后再把 tick 交还纠偏；不依赖 seek 完成回调，
             //ijk 预编译版没有 accurate-seek 回调
             if (mainHandler != null) {
@@ -8168,6 +8185,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     //轻则抛异常打死定时器（进度条与上报从此静默失效），重则卡在播放器原生锁上
                     isPrepared = false;
                     isPlaying = false;
+                    updateVideoPollVisibility();
+                    if (videoPollDialog != null) videoPollDialog.dismiss();
 
                     retirePlayer();
                     if (mDanmakuView != null) {
@@ -8978,6 +8997,85 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (!isPrepared || playerError || isLiveMode || isAudioOnlyMode || interactionBusy || pendingInteractionRewind != null
                 || destroyed || isFinishing()) return null;
         return interactionBacktrack.available(aid, interactionGraphVersion, interactionData);
+    }
+
+    private void loadVideoPolls() {
+        if (!isOnlineVideo || isLiveMode || isThirdPartyPlayback || epid != 0 || aid <= 0 || cid <= 0
+                || (loadedPollAid == aid && loadedPollCid == cid)) {
+            updateVideoPollVisibility();
+            return;
+        }
+        final long requestAid = aid;
+        final long requestCid = cid;
+        final int requestToken = ++pollRequestToken;
+        loadedPollAid = requestAid;
+        loadedPollCid = requestCid;
+        videoPolls = java.util.Collections.emptyList();
+        if (videoPollDialog != null) videoPollDialog.dismiss();
+        updateVideoPollVisibility();
+        CenterThreadPool.run(() -> {
+            try {
+                List<VideoPoll> polls = VideoPollApi.get(requestAid, requestCid);
+                runOnUiThread(() -> {
+                    if (!destroyed && requestToken == pollRequestToken && requestAid == aid && requestCid == cid
+                            && requestAid == loadedPollAid && requestCid == loadedPollCid) {
+                        videoPolls = polls;
+                        updateVideoPollVisibility();
+                    }
+                });
+            } catch (IOException ignored) {
+                // Votes are optional: no popup, retry loop, or playback failure on weak networks.
+            }
+        });
+    }
+
+    private void updateVideoPollVisibility() {
+        updateVideoPollVisibility(seekHoldTargetMs >= 0 ? (int) seekHoldTargetMs : video_now);
+    }
+
+    private void updateVideoPollVisibility(int positionMs) {
+        VideoPoll poll = null;
+        if (isPrepared && aid == loadedPollAid && cid == loadedPollCid) {
+            for (VideoPoll candidate : videoPolls) {
+                if (candidate.isVisibleAt(positionMs)) {
+                    poll = candidate;
+                    break;
+                }
+            }
+        }
+        if (visibleVideoPoll == poll) return;
+        visibleVideoPoll = poll;
+        if (videoPollButton != null) {
+            videoPollButton.setVisibility(poll == null ? View.GONE : View.VISIBLE);
+            clampQuickMenuWidth();
+        }
+        if (qookieHud != null) qookieHud.setVideoPollAvailable(poll != null);
+    }
+
+    private void showVideoPoll() {
+        updateVideoPollVisibility();
+        VideoPoll poll = visibleVideoPoll;
+        if (poll == null || destroyed || isFinishing()) return;
+        if (videoPollDialog != null && videoPollDialog.isShowing()) return;
+        // currentPageIndex changes before the async switch resolves. Use the active media CID.
+        int activePartIndex = cids == null ? -1 : cids.indexOf(cid);
+        int part = activePartIndex >= 0 ? activePartIndex + 1 : currentPageIndex + 1;
+        String officialUrl = "https://www.bilibili.com/video/av" + aid + "?p=" + part + "&t=" + poll.startMs / 1000;
+        StringBuilder details = new StringBuilder(getString(R.string.player_video_poll_read_only));
+        for (VideoPoll.Option option : poll.options) {
+            details.append("\n").append(option.label).append(" · ").append(option.count).append("票");
+        }
+        videoPollDialog = new AdaptiveDialog.Builder(this)
+                .setTitle(poll.question)
+                .setMessage(details)
+                .setNegativeButton(R.string.player_video_poll_close, null)
+                .setPositiveButton(R.string.player_video_poll_official, (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(officialUrl)));
+                    } catch (ActivityNotFoundException ignored) {
+                        MsgUtil.showMsg(getString(R.string.player_video_poll_no_handler));
+                    }
+                }).show();
     }
 
     private void updateInteractionBacktrackVisibility() {

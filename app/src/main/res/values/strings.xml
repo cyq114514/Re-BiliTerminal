@@ -477,4 +477,9 @@
     <string name="player_interaction_backtrack_failed">无法回到选择点，已保留当前剧情</string>
     <string name="round_qookie_title">已启用 Qookie 播放器</string>
     <string name="round_qookie_intro">检测到圆屏，已启用圆形播放控制栏。\n\n反馈：在「设置 → qookie 主题设置」点击 @qcumber100，前往任意动态评论区留言。\n\n回退：在该页进入「播放器设置」，关闭「启用 qookie 主题（测试）」，重新进入播放页即可。</string>
+    <string name="player_video_poll">投票</string>
+    <string name="player_video_poll_read_only">仅查看；参与请前往哔哩哔哩。</string>
+    <string name="player_video_poll_close">关闭</string>
+    <string name="player_video_poll_official">去 B 站投票</string>
+    <string name="player_video_poll_no_handler">没有可打开哔哩哔哩链接的应用</string>
 </resources>

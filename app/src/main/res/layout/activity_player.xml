@@ -358,6 +358,17 @@
                         android:visibility="gone" />
 
                     <ImageButton
+                        android:id="@+id/video_poll_btn"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/player_video_poll"
+                        android:padding="6dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/icon_poll"
+                        android:visibility="gone" />
+
+                    <ImageButton
                         android:id="@+id/danmaku_send_btn"
                         android:layout_width="30dp"
                         android:layout_height="30dp"
