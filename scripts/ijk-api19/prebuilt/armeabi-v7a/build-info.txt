@@ -1,0 +1,6 @@
+ijkplayer=0ed5e6a44b32a706afc14764e3c28b23192f606a
+wolfssl=3c5eead44904df64e6a5a1f4ebdce377d35a849a
+ndk=r10e-rc4 (64-bit)
+app_api=19
+patch_sha256=905896ea9a2d1ae6213fcbc3a432c6f3bae9bc7b8b8a1897163027b84af0d7b4
+raw_ffmpeg_config_sha256=2b6e3baf8aedcca3c3cf0fc8f79981df097df728281f0283baec19a2476f9ae9

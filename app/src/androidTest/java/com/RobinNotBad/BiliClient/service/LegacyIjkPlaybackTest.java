@@ -30,15 +30,12 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         try {
             waitForIdleSync(); // Application.attachBaseContext installs the target's secondary DEX files.
             ClassLoader loader = getTargetContext().getClassLoader();
-            Class<?> config = loader.loadClass("com.RobinNotBad.BiliClient.BuildConfig");
             Class<?> backend = loader.loadClass("com.RobinNotBad.BiliClient.util.IjkBackend");
             String fixture = arguments.getString("kitkatFixture");
             int expectedSdk = Integer.parseInt(arguments.getString("legacyExpectedSdk", "19"));
-            boolean unified = config.getField("IJK_API19_CANDIDATE").getBoolean(null);
             if (fixture == null || Build.VERSION.SDK_INT != expectedSdk
-                    || !(unified || config.getField("IJK_DASH_DUAL").getBoolean(null))
                     || Boolean.TRUE.equals(backend.getMethod("supportsDash").invoke(null))) {
-                throw new AssertionError("Expected the chosen old Android SDK, a test candidate and a media fixture");
+                throw new AssertionError("Expected an old Android SDK, the single-file path and a media fixture");
             }
             // Dalvik can pre-resolve direct references against only the primary DEX.
             // Load through the target's now initialized classloader instead.
@@ -72,7 +69,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
                 SystemClock.sleep(100);
             }
             if (position < 300) throw new AssertionError("Playback clock did not advance: " + position);
-            result.putString("stream", "\nPASS: API " + expectedSdk + (unified ? " unified" : " legacy") + " IJK software playback at " + position + "ms\n");
+            result.putString("stream", "\nPASS: API " + expectedSdk + " unified IJK software playback at " + position + "ms\n");
             code = Activity.RESULT_OK;
         } catch (Throwable t) {
             android.util.Log.e("LegacyIjkPlaybackTest", "KitKat playback failed", t);
@@ -90,13 +87,13 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
     }
 
     private static void verifyNativeBackend() throws Exception {
-        boolean old = false;
+        boolean unified = false;
         try (BufferedReader maps = new BufferedReader(new FileReader("/proc/self/maps"))) {
             for (String line; (line = maps.readLine()) != null;) {
-                if (line.endsWith("/librbdplayer.so")) throw new AssertionError("New IJK loaded on KitKat");
-                old |= line.endsWith("/libijkplayer.so");
+                if (line.endsWith("/librbdplayer.so")) throw new AssertionError("Unexpected DASH sidecar loaded on the old Android runtime");
+                unified |= line.endsWith("/libijkplayer.so");
             }
         }
-        if (!old) throw new AssertionError("Original IJK is missing from process mappings");
+        if (!unified) throw new AssertionError("Unified IJK is missing from process mappings");
     }
 }

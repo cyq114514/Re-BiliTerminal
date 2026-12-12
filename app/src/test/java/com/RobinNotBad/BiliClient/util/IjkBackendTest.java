@@ -2,19 +2,18 @@ package com.RobinNotBad.BiliClient.util;
 
 import org.junit.Test;
 
-import static org.junit.Assert.*;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class IjkBackendTest {
-    @Test public void dualLibrariesKeepKitKatAndLollipopOnOriginalPlayback() {
-        assertFalse(IjkBackend.supportsDash(true, true, 19));
-        assertFalse(IjkBackend.supportsDash(true, true, 21));
-        assertFalse(IjkBackend.supportsDash(true, true, 22));
-        assertTrue(IjkBackend.supportsDash(true, true, 23));
-        assertTrue(IjkBackend.supportsDash(true, true, 30));
+    @Test public void oneNativeSetKeepsSingleFilePlaybackOnKitKatAndLollipop() {
+        assertFalse(IjkBackend.supportsDash(19));
+        assertFalse(IjkBackend.supportsDash(21));
+        assertFalse(IjkBackend.supportsDash(22));
     }
 
-    @Test public void unchangedBuildAndExplicitExperimentKeepTheirOriginalPolicy() {
-        assertFalse(IjkBackend.supportsDash(false, false, 30));
-        assertTrue(IjkBackend.supportsDash(true, false, 30));
+    @Test public void dashStartsAtMarshmallow() {
+        assertTrue(IjkBackend.supportsDash(23));
+        assertTrue(IjkBackend.supportsDash(30));
     }
 }
