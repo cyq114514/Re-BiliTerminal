@@ -336,6 +336,11 @@
             android:label="私信设置"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.SettingQookiePageActivity"
+            android:exported="false"
+            android:label="页面样式"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.QookieMoreSortActivity"
             android:exported="false"
             android:label="更多按钮排序"

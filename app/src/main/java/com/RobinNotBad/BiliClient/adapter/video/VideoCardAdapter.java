@@ -104,10 +104,17 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         this.highlightKeyword = keyword;
     }
 
+    /** qookie 视频卡片样式：开=封面铺满整卡，关闭=原版左图右文 */
+    public static boolean coverStyleEnabled() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false)
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false);
+    }
+
     @NonNull
     @Override
     public VideoCardHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(this.context).inflate(R.layout.cell_video_list, parent, false);
+        int layout = coverStyleEnabled() ? R.layout.cell_video_list_cover : R.layout.cell_video_list;
+        View view = LayoutInflater.from(this.context).inflate(layout, parent, false);
         return new VideoCardHolder(view);
     }
 

@@ -13,6 +13,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.listener.OnLoadMoreListener;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.ScrollRefreshHelper;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
@@ -77,7 +78,12 @@ public class RefreshListActivity extends BaseActivity {
                 }
             }
         });
+        //嵌入列表顶部、随页面滚动的刷新按钮：点击等价于一次下拉刷新
+        scrollRefreshChip = findViewById(R.id.scroll_refresh_chip);
+        ScrollRefreshHelper.attach(scrollRefreshChip, recyclerView, this::triggerRefresh);
     }
+
+    private View scrollRefreshChip;
 
     public void setAdapter(RecyclerView.Adapter<?> adapter) {
         runOnUiThread(() -> recyclerView.setAdapter(adapter));
@@ -87,6 +93,10 @@ public class RefreshListActivity extends BaseActivity {
         this.refreshListener = listener;
         swipeRefreshLayout.setOnRefreshListener(listener);
         swipeRefreshLayout.setEnabled(true);
+        //注册了刷新回调且开关打开才露出随滚动刷新按钮
+        boolean show = listener != null
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE, true);
+        ScrollRefreshHelper.setShown(scrollRefreshChip, show);
     }
 
     /**

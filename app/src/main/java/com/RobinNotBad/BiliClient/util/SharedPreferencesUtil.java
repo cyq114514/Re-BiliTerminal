@@ -130,6 +130,11 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_PM_LONG_PRESS_BOTTOM = "qookie_pm_long_press_bottom";
     /** 发私信键滚动隐藏的累计距离阈值（dp），数值项：默认 48 */
     public static final String QOOKIE_PM_HIDE_THRESHOLD_DP = "qookie_pm_hide_threshold_dp";
+    // ---- qookie 页面样式设置 ----
+    /** 视频卡片样式：开=封面铺满整卡+顶部渐变黑罩+单行滚动标题；关闭保持原版左图右文。默认关 */
+    public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
+    /** 下拉刷新页顶部随滚动的刷新按钮显示开关。默认开 */
+    public static final String REFRESH_SCROLL_BUTTON_ENABLE = "refresh_scroll_button_enable";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";

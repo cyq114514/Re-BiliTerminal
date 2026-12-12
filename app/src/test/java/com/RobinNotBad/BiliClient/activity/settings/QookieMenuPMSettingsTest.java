@@ -32,9 +32,10 @@ public class QookieMenuPMSettingsTest {
     @Test
     public void themePageHasNewEntries() {
         List<SettingSection> s = SettingQookieThemeActivity.buildSections(ctx());
-        assertEquals(7, s.size());
+        assertEquals(8, s.size());
         assertTrue(hasId(s, SettingQookieMenuActivity.class.getName()));
         assertTrue(hasId(s, SettingQookiePrivateMsgActivity.class.getName()));
+        assertTrue(hasId(s, SettingQookiePageActivity.class.getName()));
     }
 
     @Test
@@ -58,6 +59,17 @@ public class QookieMenuPMSettingsTest {
         for (SettingSection x : s) {
             if (SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP.equals(x.id))
                 assertTrue(x.desc.contains("默认"));
+        }
+    }
+
+    @Test
+    public void pageStylePageHasCoverCardSwitchOnly() {
+        List<SettingSection> s = SettingQookiePageActivity.buildSections(ctx());
+        assertTrue("应有视频卡片样式开关", hasId(s, SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE));
+        //半圆边缘已按用户要求移除
+        for (SettingSection x : s) {
+            assertTrue("不应残留半圆边缘开关",
+                    x.id == null || !x.id.equals("qookie_half_circle_edge"));
         }
     }
 }
