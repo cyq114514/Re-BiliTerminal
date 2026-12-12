@@ -119,7 +119,7 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
                 if (!coverUrl.equals(lastCoverUrl)) {
                     lastCoverUrl = coverUrl;
                     if (coverStyle) {
-                        //qookie 封面样式：16:10 铺满、不要图片自身圆角（半圆交给卡片容器），
+                        //qookie 封面样式：16:10 铺满、不要图片自身圆角（圆角交给卡片容器），
                         //不走 requestCover（它会按 NEW_UI_DESIGN 把 ratio/scaleType 改回去）
                         GlideUtil.request(cover, videoCard.cover, 0, R.mipmap.placeholder);
                     } else {

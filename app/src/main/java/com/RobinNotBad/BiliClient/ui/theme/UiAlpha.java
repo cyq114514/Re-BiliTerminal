@@ -215,10 +215,7 @@ public final class UiAlpha {
     }
 
     /**
-     * 卡片圆角（dp，0-{@link SharedPreferencesUtil#UI_CARD_RADIUS_MAX}，默认 10 = {@code @dimen/card_round_new}）。
-     *
-     * <p>上限放到 999dp：MaterialCardView 内部会把圆角钳制到卡片高度的一半，
-     * 因此设一个足够大的值即可让卡片左右两边呈现半圆（胶囊状）。
+     * 卡片圆角（dp，0-24，默认 10 = {@code @dimen/card_round_new}）。
      *
      * <p>只作用于 MaterialCardView：XML drawable 的 {@code <corners>} 在绘制期就定死了，
      * 运行时覆盖不到，所以按钮底、输入框框、弹窗背景等资源型圆角不跟随本设置。
@@ -226,7 +223,7 @@ public final class UiAlpha {
     private static int cardRadiusDp() {
         int dp = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_CARD_RADIUS, DEFAULT_RADIUS_DP);
         if (dp < 0) dp = 0;
-        if (dp > SharedPreferencesUtil.UI_CARD_RADIUS_MAX) dp = SharedPreferencesUtil.UI_CARD_RADIUS_MAX;
+        if (dp > 24) dp = 24;
         return dp;
     }
 

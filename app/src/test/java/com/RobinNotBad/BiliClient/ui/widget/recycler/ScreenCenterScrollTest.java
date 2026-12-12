@@ -53,6 +53,18 @@ public class ScreenCenterScrollTest {
     }
 
     @Test
+    public void combineTopPaddingTakesMaxNotSum() {
+        //刷新 chip 预留 42dp*密度，取像素示例 126；屏幕正中所需 200 → 取较大 200，不累加
+        assertEquals(200, ScreenCenterScroll.combineTopPadding(200, 126));
+        //屏幕正中关闭（0）时至少留 chip 空间，chip 不会压住第一张卡片
+        assertEquals(126, ScreenCenterScroll.combineTopPadding(0, 126));
+        //两者都 0
+        assertEquals(0, ScreenCenterScroll.combineTopPadding(0, 0));
+        //负数按 0
+        assertEquals(126, ScreenCenterScroll.combineTopPadding(-5, 126));
+    }
+
+    @Test
     public void estimateCardHeightTest() {
         assertEquals(0, ScreenCenterScroll.estimateCardHeight(0));
         assertEquals(0, ScreenCenterScroll.estimateCardHeight(-100));

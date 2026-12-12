@@ -927,7 +927,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="卡片圆角（0-999dp）"
+                        android:text="卡片圆角（0-24dp）"
                         android:textSize="14sp" />
 
                     <EditText
@@ -942,7 +942,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginHorizontal="2dp"
-                        android:text="0 = 直角，数值越大越圆，默认 10；填 100 以上卡片左右两边变半圆。只改卡片（MaterialCardView）；按钮底、输入框、弹窗这类 XML 背景不跟随。"
+                        android:text="0 = 直角，24 = 大圆角，默认 10。只改卡片（MaterialCardView）；按钮底、输入框、弹窗这类 XML 背景不跟随。"
                         android:textSize="11sp" />
 
                 </LinearLayout>

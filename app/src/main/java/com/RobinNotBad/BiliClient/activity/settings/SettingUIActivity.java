@@ -619,7 +619,7 @@ public class SettingUIActivity extends BaseActivity {
         if (cardRadiusInput != null && !cardRadiusInput.getText().toString().isEmpty()) {
             try {
                 int radius = Integer.parseInt(cardRadiusInput.getText().toString());
-                if (radius >= 0 && radius <= SharedPreferencesUtil.UI_CARD_RADIUS_MAX) {
+                if (radius >= 0 && radius <= 24) {
                     SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_RADIUS, radius);
                 }
             } catch (NumberFormatException e) {
