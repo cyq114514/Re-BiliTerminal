@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.activity.settings;
 
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.DisplayMetrics;
@@ -381,12 +382,19 @@ public class SettingUIActivity extends BaseActivity {
                 }
             });
             findViewById(R.id.btn_bg_clear).setOnClickListener(view -> {
-                BackgroundManager.clear(SettingUIActivity.this);
-                //clear() 已删掉主色记录，这里让主题色立即回到手选值/默认粉
-                ThemeManager.refreshSeed();
-                bgSwitch.setChecked(false);
-                updateBgImageState();
-                MsgUtil.showMsg("已清除背景图\n返回其他页面即可看到效果");
+                view.setEnabled(false);
+                Context appContext = getApplicationContext();
+                CenterThreadPool.run(() -> {
+                    BackgroundManager.clear(appContext);
+                    runOnUiThread(() -> {
+                        ThemeManager.refreshSeed();
+                        if (isDestroyed() || isFinishing()) return;
+                        view.setEnabled(true);
+                        bgSwitch.setChecked(false);
+                        updateBgImageState();
+                        MsgUtil.showMsg("已清除背景图\n返回其他页面即可看到效果");
+                    });
+                });
             });
 
             findViewById(R.id.preview).setOnClickListener(view -> {
