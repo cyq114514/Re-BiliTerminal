@@ -199,10 +199,18 @@ SHOT_TMP="$REPORT/.shots-tmp"
 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$SHOT_TMP" >/dev/null 2>&1 || true
 find "$SHOT_TMP" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || true
 rm -rf "$SHOT_TMP"
-adb pull "/sdcard/Android/data/$PKG/files/ui-report" "$REPORT/ui-report" >/dev/null 2>&1 || true
-if [ -f "$REPORT/ui-report/TEST-ui-smoke.xml" ]; then
+mkdir -p "$REPORT/ui-report"
+# Android 11 可能阻止 adb pull 读取 Android/data，即使 app 已成功写入 XML。
+if adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
+    > "$REPORT/ui-report/TEST-ui-smoke.xml" 2> "$REPORT/ui-report-pull-error.txt" \
+    && [ -s "$REPORT/ui-report/TEST-ui-smoke.xml" ]; then
     mv "$REPORT/ui-report/TEST-ui-smoke.xml" "$REPORT/TEST-ui-smoke.xml"
+else
+    # 允许手动用旧测试包复测，拉不到时仍由报告生成器按失败处理。
+    adb pull "/sdcard/Android/data/$PKG/files/ui-report/TEST-ui-smoke.xml" \
+        "$REPORT/TEST-ui-smoke.xml" >> "$REPORT/ui-report-pull-error.txt" 2>&1 || true
 fi
+adb exec-out run-as "$PKG" cat files/ui-report/summary.txt > "$REPORT/ui-report/summary.txt" 2>/dev/null || true
 adb logcat -d -v threadtime > "$REPORT/logcat/all-threadtime.txt" 2>/dev/null || true
 adb logcat -d -b crash -v threadtime > "$REPORT/logcat/crash-buffer.txt" 2>/dev/null || true
 adb shell dumpsys activity activities > "$REPORT/dumpsys-activities.txt" 2>/dev/null || true

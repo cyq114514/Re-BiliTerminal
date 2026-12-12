@@ -25,7 +25,7 @@ import java.util.Map;
  * adb install + am instrument 可以避免重复编译；AndroidJUnitRunner 的 {@code -e listener}
  * 允许在设备侧把结果写成标准 JUnit XML，host 脚本再拉取并生成 HTML。
  *
- * <p>输出路径：目标应用外部目录 {@code ui-report/TEST-ui-smoke.xml}，由 adb pull 收集。
+ * <p>输出路径：目标应用私有文件目录 {@code ui-report/TEST-ui-smoke.xml}，由 adb exec-out run-as 收集。
  * 不写任何业务数据，不访问网络。
  */
 public class UiReportListener extends RunListener {
@@ -105,7 +105,7 @@ public class UiReportListener extends RunListener {
 
     @Override
     public void testRunFinished(Result result) {
-        File dir = new File(targetContext.getExternalFilesDir(null), "ui-report");
+        File dir = new File(targetContext.getFilesDir(), "ui-report");
         if (!dir.exists()) dir.mkdirs();
         File xmlFile = new File(dir, "TEST-ui-smoke.xml");
         File summaryFile = new File(dir, "summary.txt");
