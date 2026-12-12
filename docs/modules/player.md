@@ -92,12 +92,13 @@
 
 Debug 和 Release 都从 `app/libs` 打包同一套新版 IJK（`libijkffmpeg.so`、`libijksdl.so`、
 `libijkplayer.so`）。Debug 保留 ARMv7 和 x86，Release 保留 ARMv7，不加第二套播放器。
-内置播放器、短视频和后台音频共用原 JNI 接口。Android 4.4/5.x 保持单文件请求；
-Android 6.0 及以上请求 DASH，缺档或播放失败继续回退单文件。直播和第三方直连不经过点播的 DASH 代理。
+内置播放器、短视频和后台音频共用原 JNI 接口。内置点播在 Android 4.4～5.1 默认使用单文件，可手动开启 DASH，Android 6.0 及以上默认开启。
+开关位于「设置 → 内置播放器设置 → 解码与渲染 → 启用 DASH 播放」。关闭后，下次取流使用 MP4，画质偏好临时映射到不高于原值的单文件档位，重新开启时恢复原偏好。
+直播和第三方直连不经过点播的 DASH 代理，下载和后台音频的独立取流策略不受开关控制。
 原有 `-PijkDash`、`-PijkDashDual`、`-PijkDashUpstream`、`-PijkApi19` 开关不再参与选择。
 `-PemuArm64` 仍仅用于需要 ARM64 模拟器的非播放器测试，未新增 ARM64 IJK。
 
-- 普通投稿在支持 DASH 的系统上请求 fnval=4048、fourk=1。普通 AAC 配合同档优先 AVC，必要时选 HEVC；
+- 普通投稿和 B 站番剧开启 DASH 后请求 fnval=4048、fourk=1。普通 AAC 配合同档优先 AVC，必要时选 HEVC；
   缺档时选择不高于请求值的最高可用档，没有合适组合则回退 MP4。不自动切换码率。
 - DASH 默认档位仍为 360P。60 帧档、4K 和 HEVC 必须有已启用且支持对应尺寸和帧率的硬件解码器。
 - `DashPlaybackProxy` 只监听回环地址，分别按源域设置媒体头、转发 Range、跟随受限 HTTPS 重定向，
@@ -169,7 +170,9 @@ adb -s <api19-serial> shell am instrument -w -r -e kitkatFixture http://10.0.2.2
   com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest
 ```
 
-该用例验证单库包在 KitKat 关闭 DASH、加载新版 `libijkplayer.so`、走软件解码且播放进度前进。
+该用例检查 KitKat 支持手动开启 DASH 且默认使用单文件，并验证原生库加载、软件解码和播放进度。
+首次运行以上命令测试 MP4。再用同一条命令在测试类名前加 `-e legacyDashAudio http://10.0.2.2:18936/a.mp4`，
+使用上面的 15 秒双轨样片验证代理生成的 MPD、音视频双轨识别和播放时钟。
 可传 `-e legacyExpectedSdk 21` 测 Android 5.0；x86 模拟器不替代 ARMv7 真机验证。
 
 ## 播放器按钮布局

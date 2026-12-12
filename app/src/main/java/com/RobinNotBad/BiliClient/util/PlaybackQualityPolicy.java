@@ -39,6 +39,12 @@ public final class PlaybackQualityPolicy {
         return SUPPORTED.contains(quality);
     }
 
+    /** 关闭分轨时临时映射到不高于原偏好的单文件档位，不改写已保存的清晰度。 */
+    public static int effective(int quality) {
+        if (IjkBackend.dashEnabled() || !valid(quality)) return quality;
+        return quality >= 80 ? 80 : quality >= 64 ? 64 : 16;
+    }
+
     public static int resolve(int network, int global, int mobile, int wifi) {
         int fallback = valid(global) ? global : 16;
         int choice = network == MOBILE ? mobile : network == WIFI ? wifi : INHERIT;
@@ -47,7 +53,6 @@ public final class PlaybackQualityPolicy {
     }
 
     public static int request(int manual, int network, int global, int mobile, int wifi) {
-        if (valid(manual)) return manual;
-        return resolve(network, global, mobile, wifi);
+        return effective(valid(manual) ? manual : resolve(network, global, mobile, wifi));
     }
 }

@@ -306,10 +306,14 @@ public class PlayerApi {
         return headers;
     }
 
-    /** Only the internal UGC player can consume separate tracks. */
+    /** 仅内置点播走双轨，外部播放器和缓存仍请求单文件。 */
     public static void getOnlineVideo(PlayerData data) throws IOException, JSONException {
-        if (IjkBackend.supportsDash() && data.isVideo() && data.aid > 0 && data.cid > 0) {
-            data.dashData = null;
+        if (data.isBangumi()) {
+            getBangumi(data, IjkBackend.dashEnabled(), true, NetWorkUtil::getJson);
+            return;
+        }
+        if (data.dashData != null) clearDash(data);
+        if (IjkBackend.dashEnabled() && data.isVideo() && data.aid > 0 && data.cid > 0) {
             data.timeStamp = 0;
             try {
                 getVideoDash(data, 4048, true);
@@ -318,12 +322,16 @@ public class PlayerApi {
             } catch (IOException | JSONException | RuntimeException unavailable) {
                 Logu.w("player", "DASH 取流失败，回退 MP4");
             }
-            data.dashData = null;
-            data.audioUrl = "";
-            data.audioUrls.clear();
-            data.timeStamp = 0;
+            clearDash(data);
         }
         getVideo(data, false);
+    }
+
+    private static void clearDash(PlayerData data) {
+        data.dashData = null;
+        data.audioUrl = "";
+        data.audioUrls.clear();
+        data.timeStamp = 0;
     }
 
     static boolean selectPlaybackTracks(PlayerData data) {
@@ -485,6 +493,42 @@ public class PlayerApi {
         return pages;
     }
 
+    /** 下载和外部播放器只接受单文件。 */
+    public static void getBangumi(PlayerData data) throws IOException, JSONException {
+        getBangumi(data, false, true, NetWorkUtil::getJson);
+    }
+
+    /** 换清晰度沿用播放器当前位置，不再查询历史，播放失败时强制单文件。 */
+    public static void reloadBangumi(PlayerData data, boolean fallback) throws IOException, JSONException {
+        getBangumi(data, !fallback && IjkBackend.dashEnabled(), false, NetWorkUtil::getJson);
+    }
+
+    interface PgcRequest {
+        JSONObject get(String url) throws IOException, JSONException;
+    }
+
+    private static PgcPlayUrlData requestBangumiV2(PlayerData data, NetWorkUtil.FormData params,
+                                                  boolean dash, PgcRequest request) throws IOException, JSONException {
+        params.put("fnval", dash ? 4048 : 1);
+        if (dash) params.put("fourk", 1);
+        else params.remove("fourk");
+        PgcPlayUrlResult response = GsonUtil.fromJson(
+                request.get(PGC_PLAYURL_V2 + params).toString(), PgcPlayUrlResult.class);
+        PgcPlayUrlData result = response == null ? null : response.result;
+        PlayUrlData stream = result == null ? null : result.video_info;
+        if (dash && stream != null && stream.dash != null) {
+            data.dashData = stream.dash;
+            if (!selectPlaybackTracks(data)) clearDash(data);
+        }
+        return result;
+    }
+
+    private static boolean hasDurl(PlayUrlData stream) {
+        return stream != null && stream.durl != null && !stream.durl.isEmpty()
+                && stream.durl.get(0) != null && stream.durl.get(0).url != null
+                && !stream.durl.get(0).url.isEmpty();
+    }
+
     /**
      * 番剧取流 + 续播位置。
      *
@@ -494,7 +538,9 @@ public class PlayerApi {
      * v2 取不到 durl（服务端返回了业务错误/接口形态变化）时回退 v1：能播，但本轮拿不到集级进度；
      * v2 在网络层失败则直接快速失败——v1 也走同一套网络栈，再试一轮只会把等待翻倍。
      */
-    public static void getBangumi(PlayerData playerData) throws IOException, JSONException {
+    static void getBangumi(PlayerData playerData, boolean dash, boolean resume, PgcRequest request)
+            throws IOException, JSONException {
+        clearDash(playerData);
         String session = ToolsUtil.md5(String.valueOf(System.currentTimeMillis() - SystemClock.currentThreadTimeMillis()));
         //season_type 用调用方带来的真实值：硬编码 1 在「国创/电视剧/综艺」等分区会让服务端
         //按错误的剧集类型取流，可能干脆不返回 play_view_business_info.user_status.watch_progress，
@@ -513,11 +559,22 @@ public class PlayerApi {
         //服务端自己认定的集身份：epid 缺失（从历史/搜索进来只有 cid）时也拿得到，用于给进度做身份校验
         long confirmedEpid = 0;
         try {
-            PgcPlayUrlResult v2 = GsonUtil.fromJson(
-                    NetWorkUtil.getJson(PGC_PLAYURL_V2 + params).toString(), PgcPlayUrlResult.class);
-            if (v2 != null && v2.result != null) {
-                stream = v2.result.video_info;
-                PgcBusinessInfo business = v2.result.play_view_business_info;
+            PgcPlayUrlData v2 = null;
+            if (dash) {
+                try {
+                    v2 = requestBangumiV2(playerData, params, true, request);
+                } catch (JSONException | RuntimeException unavailable) {
+                    clearDash(playerData);
+                    Logu.w("player", "番剧 DASH 解析失败，回退 MP4");
+                }
+            }
+            // 优先复用响应自带的 durl。双轨不可用时仍先请求 v2，保留集级进度与片头片尾。
+            if (playerData.dashData == null && (v2 == null || !hasDurl(v2.video_info))) {
+                v2 = requestBangumiV2(playerData, params, false, request);
+            }
+            if (v2 != null) {
+                stream = v2.video_info;
+                PgcBusinessInfo business = v2.play_view_business_info;
                 if (business != null) {
                     if (business.episode_info != null) {
                         confirmedEpid = business.episode_info.ep_id;
@@ -544,11 +601,11 @@ public class PlayerApi {
             //响应解析失败（服务端返回了非预期结构）才回退 v1：接口形态可能变化，老接口还能撑一阵
             ProgressDiag.log("番剧取流", "v2 响应异常，回退 v1: " + e);
         }
-        if (stream == null || stream.durl == null || stream.durl.isEmpty()) {
+        if (playerData.dashData == null && !hasDurl(stream)) {
             ProgressDiag.log("番剧取流", "v2 未取到 durl，回退 v1（本轮无集级进度字段）epid=" + playerData.epid);
             PlayUrlResult v1 = GsonUtil.fromJson(
-                    NetWorkUtil.getJson(PGC_PLAYURL_V1 + params).toString(), PlayUrlResult.class);
-            if (v1 == null || v1.result == null || v1.result.durl == null || v1.result.durl.isEmpty())
+                    request.get(PGC_PLAYURL_V1 + params).toString(), PlayUrlResult.class);
+            if (v1 == null || !hasDurl(v1.result))
                 throw new JSONException("获取番剧播放地址失败");
             stream = v1.result;
             watchProgress = null;
@@ -559,13 +616,24 @@ public class PlayerApi {
         long identityEpid = playerData.epid != 0 ? playerData.epid : confirmedEpid;
         if (playerData.epid == 0 && identityEpid != 0) playerData.epid = identityEpid;
 
-        playerData.videoUrls = buildMediaCandidates(stream.durl.get(0).url, stream.durl.get(0).backup_url);
-        playerData.videoUrl = playerData.videoUrls.isEmpty() ? stream.durl.get(0).url : playerData.videoUrls.get(0);
+        if (playerData.dashData == null) {
+            DurlItem file = stream.durl.get(0);
+            playerData.videoUrls = buildMediaCandidates(file.url, file.backup_url);
+            playerData.videoUrl = playerData.videoUrls.isEmpty() ? file.url : playerData.videoUrls.get(0);
+            if (stream.quality > 0) playerData.qn = stream.quality;
+        }
         playerData.danmakuUrl = "https://comment.bilibili.com/" + playerData.cid + ".xml";
         playerData.cidHistory = playerData.cid;
         playerData.durationMs = stream.timelength;  //弹幕分段数按真实时长算（F4）
         //片头/片尾片段：随取流响应一起下发，直接交给播放器做跳过判定（派生的展示数据，取不到就是 null）
         playerData.clipInfoList = stream.clip_info_list;
+        if (playerData.dashData == null && stream.accept_description != null && stream.accept_quality != null) {
+            playerData.qnStrList = stream.accept_description.toArray(new String[0]);
+            int[] qnValueList = new int[stream.accept_quality.size()];
+            for (int i = 0; i < qnValueList.length; i++) qnValueList[i] = stream.accept_quality.get(i);
+            playerData.qnValueList = qnValueList;
+        }
+        if (!resume) return;
         ProgressDiag.log("服务端进度", "epid=" + playerData.epid + "/服务端=" + confirmedEpid
                 + " v2 watch_progress=" + describeWatchProgress(watchProgress)
                 + " timelength=" + stream.timelength);
@@ -584,12 +652,6 @@ public class PlayerApi {
                 + " sid=" + playerData.seasonId + " subType=" + playerData.seasonType
                 + " timelength=" + stream.timelength
                 + " 原始=" + lastProgress + "ms → 最终=" + playerData.progress + "ms");
-        if (stream.accept_description != null && stream.accept_quality != null) {
-            playerData.qnStrList = stream.accept_description.toArray(new String[0]);
-            int[] qnValueList = new int[stream.accept_quality.size()];
-            for (int i = 0; i < qnValueList.length; i++) qnValueList[i] = stream.accept_quality.get(i);
-            playerData.qnValueList = qnValueList;
-        }
     }
 
     public static String describeWatchProgress(WatchProgress wp) {
@@ -842,6 +904,7 @@ public class PlayerApi {
                     }
                 }
                 //番剧维度随播放器携带，播放中才能周期性走心跳接口上报进度（epid=0 即普通视频，无需传 type）
+                intent.putExtra("isBangumi", playerData.isBangumi());
                 intent.putExtra("epid", playerData.epid).putExtra("seasonId", playerData.seasonId).putExtra("seasonType", playerData.seasonType);
                 if (playerData.bvid != null && !playerData.bvid.isEmpty())
                     intent.putExtra("bvid", playerData.bvid);
