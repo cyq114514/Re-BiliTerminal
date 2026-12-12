@@ -795,6 +795,14 @@
                         android:text="@string/ui_padding_description"
                         android:textSize="11sp" />
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/restore_ui_padding"
+                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="40dp"
+                        android:text="@string/ui_padding_restore_only" />
+
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

@@ -93,6 +93,12 @@ public class SettingUIActivity extends BaseActivity {
             uiPaddingH.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingH_percent", 0)));
             uiPaddingV = findViewById(R.id.ui_padding_vertical);
             uiPaddingV.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingV_percent", 0)));
+            findViewById(R.id.restore_ui_padding).setOnClickListener(view -> {
+                String value = String.valueOf(UiPadding.restoreCurrentDefaults(ScreenProfile.isRoundUi(this)));
+                uiPaddingH.setText(value);
+                uiPaddingV.setText(value);
+                MsgUtil.showMsg(getString(R.string.ui_padding_restored));
+            });
 
             density_input = findViewById(R.id.density_input);
             int density = SharedPreferencesUtil.getInt("density", -1);

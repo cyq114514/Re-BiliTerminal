@@ -497,4 +497,6 @@
     <string name="local_list_search_clear">清除</string>
     <string name="local_list_search_active">搜索（当前：%1$s）</string>
     <string name="local_list_search_no_results">没有匹配项，点搜索图标可清除筛选</string>
+    <string name="ui_padding_restore_only">仅恢复默认边距</string>
+    <string name="ui_padding_restored">边距已恢复，返回页面后生效</string>
 </resources>
