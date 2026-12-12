@@ -489,4 +489,12 @@
     <string name="cast_remote_hint">退出本页不会结束投屏，可用顶部胶囊回来</string>
     <string name="cast_time_initial">00:00 / 00:00</string>
     <string name="cast_stop">停止投屏</string>
+    <string name="local_list_search">搜索</string>
+    <string name="local_list_search_hint">标题或分集名</string>
+    <string name="local_list_search_cache">搜索缓存视频</string>
+    <string name="local_list_search_audio">搜索缓存音频</string>
+    <string name="local_list_search_downloads">搜索下载列表</string>
+    <string name="local_list_search_clear">清除</string>
+    <string name="local_list_search_active">搜索（当前：%1$s）</string>
+    <string name="local_list_search_no_results">没有匹配项，点搜索图标可清除筛选</string>
 </resources>
