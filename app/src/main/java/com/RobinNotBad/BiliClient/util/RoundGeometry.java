@@ -115,6 +115,13 @@ public final class RoundGeometry {
         return Math.max(0, width);
     }
 
+    /** One-axis margin of a square inscribed in the centered round display. */
+    public static int centeredInscribedInsetPx(int axisPx, int otherAxisPx) {
+        int diameter = Math.min(axisPx, otherAxisPx);
+        if (diameter <= 0) return 0;
+        return inscribedInsetPx(diameter) + (axisPx - diameter + 1) / 2;
+    }
+
     /**
      * 圆的内接正方形要求四边各让出多少 px：{@code (1 - 1/√2) / 2 × 直径 ≈ 0.1464 × 直径}。
      *

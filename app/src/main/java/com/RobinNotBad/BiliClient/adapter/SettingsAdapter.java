@@ -26,6 +26,7 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.RoundQookie;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
@@ -195,8 +196,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                             MsgUtil.showMsg("qookie 主题仅支持圆屏设备\n请打开「圆屏适配」后再试");
                             return;
                         }
-                        SharedPreferencesUtil.putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 2);
-                        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true);
+                        RoundQookie.setStyle(SharedPreferencesUtil.getSharedPreferences(), 2);
                         MsgUtil.showMsg("已启用 qookie 主题\n重进播放页生效");
                     } else {
                         SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false);
@@ -371,10 +371,10 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             vanilla.setChecked(current == 1);
 
             chocola.setOnCheckedChangeListener((v, checked) -> {
-                if (checked) SharedPreferencesUtil.putInt(settingSection.id, valueAt(values, 0));
+                if (checked) saveChoice(settingSection.id, valueAt(values, 0));
             });
             vanilla.setOnCheckedChangeListener((v, checked) -> {
-                if (checked) SharedPreferencesUtil.putInt(settingSection.id, valueAt(values, 1));
+                if (checked) saveChoice(settingSection.id, valueAt(values, 1));
             });
 
             for (int i = 2; i < strings.length; i++) {
@@ -388,9 +388,17 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 btn.setChecked(i == current);
                 final int index = i;
                 btn.setOnCheckedChangeListener((v, checked) -> {
-                    if (checked) SharedPreferencesUtil.putInt(settingSection.id, valueAt(values, index));
+                    if (checked) saveChoice(settingSection.id, valueAt(values, index));
                 });
                 group.addView(btn);
+            }
+        }
+
+        private static void saveChoice(String key, int value) {
+            if (SharedPreferencesUtil.PLAYER_UI_STYLE.equals(key)) {
+                RoundQookie.setStyle(SharedPreferencesUtil.getSharedPreferences(), value);
+            } else {
+                SharedPreferencesUtil.putInt(key, value);
             }
         }
 

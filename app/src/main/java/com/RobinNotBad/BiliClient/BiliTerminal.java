@@ -104,23 +104,9 @@ public class BiliTerminal extends Application {
             //必须在任何 getFloat/getLong 之前做类型自愈（含修复已损坏的旧安装）。
             SettingsBackupUtil.repairTypes(SharedPreferencesUtil.sharedPreferences);
 
-            //圆屏边距迁移：
-            //① 新装/从未初始化（applied=false）且边距仍是 0：补 15%/15%——正方形阅读区四角
-            //   全部落在圆内所需的最小整数边距（384 圆表上内容区 270x270px、外接圆半径约
-            //   191px < 屏幕半径 192px）；原版 5%/3% 会把内容撑到 346px 出圆。
-            //② 老用户（applied=true）停在旧版自动填入的 5%/3%：用独立标记再迁移一次到 15%，
-            //   否则他们升级后边距还是 5%/3%，内容照样出圆（上一轮审查 R1）。
-            //用户手改过的其它值一律不动；两段各只执行一次。
             if (SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false)) {
-                if (!SharedPreferencesUtil.getBoolean("round_legacy_padding_applied", false)) {
-                    if (SharedPreferencesUtil.getInt("paddingH_percent", 0) == 0
-                            && SharedPreferencesUtil.getInt("paddingV_percent", 0) == 0) {
-                        SharedPreferencesUtil.putInt("paddingH_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
-                        SharedPreferencesUtil.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
-                    }
-                    SharedPreferencesUtil.putBoolean("round_legacy_padding_applied", true);
-                }
                 migrateLegacyRoundPadding();
+                if (ScreenProfile.isRoundLayoutEnabled(this)) initializeRoundPadding();
             }
 
             context = getFitDisplayContext(this);
@@ -391,13 +377,19 @@ public class BiliTerminal extends Application {
         }
     }
 
-    /**
-     * 老用户圆屏边距一次性迁移（审查 R1）：把旧版自动填入的 5%/3% 升级到 15%/15%。
-     *
-     * <p>旧逻辑用 {@code round_legacy_padding_applied} 标记「只填一次」，当时填入的是 5%/3%；
-     * 后来默认值改成 15%，但已标记的老用户不会再被写入，仍停在 5%/3% 而出圆。这里用
-     * 独立标记 {@code round_15_migration_applied} 再补一次迁移，且不覆盖用户手改值。
-     */
+    /** 仅填充尚未设置的轴；已保存的 0%、15% 或其他设置一律保留。 */
+    static void initializeRoundPadding() {
+        android.content.SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        boolean missingH = !prefs.contains("paddingH_percent");
+        boolean missingV = !prefs.contains("paddingV_percent");
+        if (!missingH && !missingV) return;
+        android.content.SharedPreferences.Editor editor = prefs.edit();
+        if (missingH) editor.putInt("paddingH_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
+        if (missingV) editor.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
+        editor.apply();
+    }
+
+    /** 旧版默认 5%/3% 迁至 5%/5%，已迁移或自行调整的设置保持不变。 */
     static void migrateLegacyRoundPadding() {
         if (SharedPreferencesUtil.getBoolean("round_15_migration_applied", false)) return;
         if (isLegacyDefaultPadding(

@@ -68,6 +68,12 @@ import java.util.Objects;
 
 public class MenuActivity extends BaseActivity {
 
+    @Override
+    protected boolean needsRoundSafeContentViewport() {
+        return true;
+    }
+
+
     private String from;
     private MaterialButton dynamicButton;
     private MaterialButton messageButton;

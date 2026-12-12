@@ -37,8 +37,8 @@ public final class ScreenProfile {
 
     /** 总开关。沿用旧的 {@code player_ui_round} 键名，老用户配置无需迁移 */
     public static final String KEY_ROUND_ENABLED = "player_ui_round";
-    /** 圆形屏幕上让方形内容四角落在可视范围内的默认边距。 */
-    public static final int DEFAULT_ROUND_PADDING_PERCENT = 15;
+    /** 圆屏默认每侧轻度内缩；用户可独立调整水平和垂直边距。 */
+    public static final int DEFAULT_ROUND_PADDING_PERCENT = 5;
     /** 布局策略：auto / round / square */
     public static final String KEY_MODE = "round_ui_mode";
 
@@ -68,7 +68,7 @@ public final class ScreenProfile {
      *
      * <p>API 23 以下没有可靠信号：{@code isScreenRound()} 不存在，也没有 round 资源限定符，
      * 只能靠「手表 + 屏幕像素为正方形」去猜，而方形手表（如 Sony SmartWatch 3 / API 20）
-     * 恰好也满足这个条件——猜错会把方形设备的内容缩小 15%，比不猜更糟。
+     * 恰好也满足这个条件——猜错会让方形设备套用圆屏布局，比不猜更糟。
      * 因此这里<b>明确返回 false</b>：老设备要圆屏布局，请在设置里选「强制圆屏」。
      */
     public static boolean isRoundScreen(Configuration configuration) {

@@ -70,6 +70,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
@@ -512,6 +513,11 @@ public class BaseActivity extends AppCompatActivity {
         if (ambientBackground != null) ambientBackground.setBreathing(breathing);
     }
 
+    /** Pages with edge-aligned cards or actions may opt into an inscribed content viewport. */
+    protected boolean needsRoundSafeContentViewport() {
+        return false;
+    }
+
     private void refreshContentPadding() {
         int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
         int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
@@ -519,10 +525,15 @@ public class BaseActivity extends AppCompatActivity {
 
         int x = screenProfile.widthPx * horizontal / 100;
         int y = screenProfile.heightPx * vertical / 100;
+        if (screenProfile.roundUi && needsRoundSafeContentViewport()) {
+            // This is a page layout constraint, never a rewrite of the user's saved margins.
+            x = Math.max(x, RoundGeometry.centeredInscribedInsetPx(screenProfile.widthPx, screenProfile.heightPx));
+            y = Math.max(y, RoundGeometry.centeredInscribedInsetPx(screenProfile.heightPx, screenProfile.widthPx));
+        }
         window_width = screenProfile.widthPx - 2 * x;
         window_height = screenProfile.heightPx - 2 * y;
         // 首次零边距保留窗口原始布局，返回时允许把已有边距清零。
-        if (appliedPaddingH != -1 || horizontal != 0 || vertical != 0) {
+        if (appliedPaddingH != -1 || x != 0 || y != 0) {
             Logu.d("debug", "调整边距");
             applyContentPadding(x, y, x, y);
         }

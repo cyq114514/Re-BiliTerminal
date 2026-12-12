@@ -20,6 +20,7 @@ import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
 import com.RobinNotBad.BiliClient.api.AppInfoApi;
 import com.RobinNotBad.BiliClient.api.CookiesApi;
 import com.RobinNotBad.BiliClient.ui.widget.AmbientBackground;
+import com.RobinNotBad.BiliClient.util.RoundQookie;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CookieRefresher;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -485,6 +486,7 @@ public class SplashActivity extends Activity {
      * 抢先后：弹窗先入栈、首屏后入栈，弹窗就被压在下面，表现为"要再点一下菜单才弹出来"。
      */
     private void scheduleStartupDialogs() {
+        BiliTerminal.runAfterFirstPageResumed(RoundQookie::onRoundDetected);
         BiliTerminal.runAfterFirstPageResumed(() -> AppInfoApi.showStartupDialogs(BiliTerminal.context));
         //「启动时检查更新」不再在这里注册：自动检查统一由推荐页 / 主菜单的 onResume 触发，
         //开关、6 小时节流、失败重试都在 UpdateManager.autoCheck 内部处理。

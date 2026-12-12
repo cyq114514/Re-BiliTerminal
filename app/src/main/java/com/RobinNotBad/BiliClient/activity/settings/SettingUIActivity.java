@@ -19,6 +19,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.WearEdgeCards;
+import com.RobinNotBad.BiliClient.util.RoundQookie;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
@@ -212,7 +213,7 @@ public class SettingUIActivity extends BaseActivity {
                 uiPaddingH.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingH_percent", 0)));
                 uiPaddingV.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingV_percent", 0)));
                 updateRoundModeDesc(findViewById(R.id.switch_round_desc));
-                if (isChecked) MsgUtil.showMsg("圆屏边距可单独调整");
+                if (isChecked) RoundQookie.onRoundDetected(this);
             });
             //三态布局策略：点说明文字弹选择（复用现有说明位，不新增控件，避免与视觉体系改造抢布局文件）
             TextView roundDesc = findViewById(R.id.switch_round_desc);
@@ -513,6 +514,7 @@ public class SettingUIActivity extends BaseActivity {
                             ScreenProfile.modeToString(which));
                     updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                     dialog.dismiss();
+                    RoundQookie.onRoundDetected(this);
                     MsgUtil.showMsg("已切换为" + items[which] + "\n返回页面即生效");
                 })
                 .setNegativeButton("取消", null)

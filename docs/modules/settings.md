@@ -17,6 +17,10 @@
 | `activity/base/BaseActivity.java` | Classic 覆盖层 `:85-90`、顶栏渐隐 `:472-473` | 旧 UI 兼容层与 `titlebar_fade` 的挂载点 |
 | `activity/settings/SettingTerminalPlayerActivity.java` | `buildSections:43`、`scrollToSettingTitle:31`（调用 `RefreshListActivity:140`） | 列表型设置页范式（静态清单，供搜索复用） |
 
+## 圆屏默认设置
+
+首次设置或启动识别到圆形设备，或在圆屏适配中选用强制圆形布局时，默认播放器自动切为 Qookie 并提示反馈和回退路径。强制方形、旧版控制栏和已明确设置的主题不自动切换。手动关闭后不再提示。圆屏模式的横纵边距默认均为 5%（已保存的自定义值不变），两种模式继续独立记忆用户设置。圆屏主菜单、收藏夹内的视频列表、下载列表和设置首页使用额外的内容安全区，避免文字、卡片和操作被圆弧裁掉；其他页面仍使用设定边距。
+
 ## 允许改动
 
 - 新增设置项/二级设置页、调整分组与文案、调整默认值（新 key）与描述。

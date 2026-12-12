@@ -9,6 +9,7 @@ import android.widget.EditText;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.settings.UIPreviewActivity;
+import com.RobinNotBad.BiliClient.util.RoundQookie;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.UiPadding;
@@ -41,11 +42,12 @@ public class SetupUIActivity extends BaseActivity {
         //1.4.2 口径：圆屏适配默认关闭，由用户在设置里自行开启（不再按设备形态自动落盘）
         boolean roundDefault = SharedPreferencesUtil.getBoolean("player_ui_round", false);
         round.setChecked(roundDefault);
+        RoundQookie.onRoundDetected(this);
         round.setOnCheckedChangeListener((buttonView, isChecked) -> {
             UiPadding.switchRound(isChecked, uiPaddingH.getText().toString(), uiPaddingV.getText().toString());
             uiPaddingH.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingH_percent", 0)));
             uiPaddingV.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingV_percent", 0)));
-            if (isChecked) MsgUtil.showMsg("圆屏边距可单独调整");
+            if (isChecked) RoundQookie.onRoundDetected(this);
         });
 
         findViewById(R.id.preview).setOnClickListener(view -> {

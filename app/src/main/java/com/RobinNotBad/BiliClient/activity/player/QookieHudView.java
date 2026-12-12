@@ -131,6 +131,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         void qookieToggleLoop();
         void qookieSleepTimer();
         void qookieJumpTime();
+        default void qookieVideoPoll() {}
         default void qookieInteractionBacktrack() {}
         void qookieShowInfo();
         void qookieToggleLock();
@@ -434,7 +435,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     }
 
     private enum MoreAction { INFO, SEND, SUBTITLE, LOOP, SLEEP, JUMP, PAGE, AUTONEXT, VIEWPOINT,
-        DANMAKU, ROTATE, QUALITY, INTERACTION_BACKTRACK }
+        DANMAKU, ROTATE, QUALITY, VIDEO_POLL, INTERACTION_BACKTRACK }
 
     /** 「更多」菜单功能：id（顺序串/隐藏串用）、中文名、默认是否启用。顺序即默认显示顺序。 */
     public static final String[] MORE_IDS = {"info", "send", "danmaku", "subtitle", "loop",
@@ -727,8 +728,18 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             moreActions.add(ma);
         }
         // 首个位置仅在有可回溯的互动选择时出现；不挪动普通视频的菜单。
+        if (videoPollAvailable && !liveMode) moreActions.add(0, MoreAction.VIDEO_POLL);
         if (interactionBacktrackAvailable && !liveMode) moreActions.add(0, MoreAction.INTERACTION_BACKTRACK);
         if (moreScroll > moreScrollMax()) moreScroll = moreScrollMax();
+    }
+
+    private boolean videoPollAvailable;
+
+    public void setVideoPollAvailable(boolean available) {
+        if (videoPollAvailable == available) return;
+        videoPollAvailable = available;
+        rebuildMoreActions();
+        refreshMoreSlots();
     }
 
     public void setInteractionBacktrackAvailable(boolean available) {
@@ -764,6 +775,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case DANMAKU: return MORE_ICONS[9];
             case ROTATE: return MORE_ICONS[10];
             case QUALITY: return MORE_ICONS[11];
+            case VIDEO_POLL: return R.drawable.icon_poll;
             case INTERACTION_BACKTRACK: return R.drawable.icon_history;
             default: return R.drawable.icon_plus_qookie;
         }
@@ -874,6 +886,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case DANMAKU: call(QookieActions::qookieToggleDanmaku); break;
             case ROTATE: call(QookieActions::qookieRotate); break;
             case QUALITY: call(QookieActions::qookieQuality); break;
+            case VIDEO_POLL: call(QookieActions::qookieVideoPoll); break;
             case INTERACTION_BACKTRACK: call(QookieActions::qookieInteractionBacktrack); break;
         }
     }
@@ -957,7 +970,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                 if (slotBoundIdx[i] != idx || slotBoundAction[i] != ma) {
                     b.setImageResource(moreActionIcon(ma));
                     b.setContentDescription(ma == MoreAction.INTERACTION_BACKTRACK
-                            ? getResources().getString(R.string.player_interaction_backtrack) : null);
+                            ? getResources().getString(R.string.player_interaction_backtrack)
+                            : ma == MoreAction.VIDEO_POLL ? getResources().getString(R.string.player_video_poll) : null);
                     b.setTag(idx);
                     int plus = moreActionToPlus(ma);
                     applyButtonVisual(b, plus >= 0 ? plus : -1);

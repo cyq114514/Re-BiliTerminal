@@ -19,7 +19,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 
 /**
- * 圆屏边距迁移回归（审查 R1）：老用户停在旧版自动填入的 5%/3%，必须升级到 15%，
+ * 圆屏边距迁移回归（审查 R1）：老用户停在旧版自动填入的 5%/3%，迁移到零边距，
  * 但用户手改过的其它值不能被覆盖。
  */
 @RunWith(RobolectricTestRunner.class)
@@ -65,8 +65,8 @@ public class RoundPaddingMigrationTest {
         //老用户：applied=true，边距是旧版自动填入的 5%/3%
         sp.edit().putInt(H, 5).putInt(V, 3).commit();
         BiliTerminal.migrateLegacyRoundPadding();
-        assertEquals(15, sp.getInt(H, -1));
-        assertEquals(15, sp.getInt(V, -1));
+        assertEquals(5, sp.getInt(H, -1));
+        assertEquals(5, sp.getInt(V, -1));
         assertTrue(sp.getBoolean(MIGRATED, false));
     }
 
@@ -90,20 +90,32 @@ public class RoundPaddingMigrationTest {
     }
 
     @Test
-    public void newInstallWithZeroPaddingNotTouchedByMigration() {
-        //新装用户边距 0/0 由 onCreate 的 applied 分支填 15；迁移方法本身不碰 0/0。
-        //key 若不被写入，getInt 的默认值应读作 0（与生产代码一致的口径）。
+    public void newRoundInstallReceivesFivePercentAndSavedValuesRemainIntact() {
         BiliTerminal.migrateLegacyRoundPadding();
-        assertEquals(0, sp.getInt(H, 0));
-        assertEquals(0, sp.getInt(V, 0));
+        BiliTerminal.initializeRoundPadding();
+        assertEquals(5, sp.getInt(H, -1));
+        assertEquals(5, sp.getInt(V, -1));
         assertTrue(sp.getBoolean(MIGRATED, false));
+
+        sp.edit().putInt(H, 0).putInt(V, 15).commit();
+        BiliTerminal.initializeRoundPadding();
+        assertEquals(0, sp.getInt(H, -1));
+        assertEquals(15, sp.getInt(V, -1));
+    }
+
+    @Test
+    public void onlyMissingAxisGetsTheDefault() {
+        sp.edit().putInt(H, 0).commit();
+        BiliTerminal.initializeRoundPadding();
+        assertEquals(0, sp.getInt(H, -1));
+        assertEquals(5, sp.getInt(V, -1));
     }
 
     @Test
     public void switchRestoresIndependentMarginsAndResetClearsThem() {
         UiPadding.switchRound(true, "7", "8");
-        assertEquals(15, sp.getInt(H, -1));
-        assertEquals(15, sp.getInt(V, -1));
+        assertEquals(5, sp.getInt(H, -1));
+        assertEquals(5, sp.getInt(V, -1));
         UiPadding.switchRound(false, "0", "30");
         assertEquals(7, sp.getInt(H, -1));
         assertEquals(8, sp.getInt(V, -1));
@@ -114,8 +126,8 @@ public class RoundPaddingMigrationTest {
         assertEquals(0, sp.getInt(H, -1));
         assertEquals(0, sp.getInt(V, -1));
         UiPadding.switchRound(true, "0", "0");
-        assertEquals(15, sp.getInt(H, -1));
-        assertEquals(15, sp.getInt(V, -1));
+        assertEquals(5, sp.getInt(H, -1));
+        assertEquals(5, sp.getInt(V, -1));
     }
 
     @Test
