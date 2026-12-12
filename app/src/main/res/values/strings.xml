@@ -482,4 +482,11 @@
     <string name="player_video_poll_close">关闭</string>
     <string name="player_video_poll_official">去 B 站投票</string>
     <string name="player_video_poll_no_handler">没有可打开哔哩哔哩链接的应用</string>
+    <string name="cast_connecting">正在连接…</string>
+    <string name="cast_back_10">−10秒</string>
+    <string name="cast_forward_10">+10秒</string>
+    <string name="cast_play_pause">播放或暂停</string>
+    <string name="cast_remote_hint">退出本页不会结束投屏，可用顶部胶囊回来</string>
+    <string name="cast_time_initial">00:00 / 00:00</string>
+    <string name="cast_stop">停止投屏</string>
 </resources>
