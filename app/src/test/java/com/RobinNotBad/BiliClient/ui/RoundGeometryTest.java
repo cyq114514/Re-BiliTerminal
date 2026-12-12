@@ -34,6 +34,16 @@ public class RoundGeometryTest {
     private static final float BAND = 0.65f;
 
     @Test
+    public void safeViewportUsesTheShortAxisAndCentersTheContent() {
+        int x = RoundGeometry.centeredInscribedInsetPx(384, 384);
+        assertEquals(57, x);
+        assertTrue(RoundGeometry.cornerDepthForSize(384 - 2 * x, 384 - 2 * x, 192, 192, 192) <= 0f);
+        assertEquals(105, RoundGeometry.centeredInscribedInsetPx(480, 384));
+        assertEquals(57, RoundGeometry.centeredInscribedInsetPx(384, 480));
+        assertEquals(0, RoundGeometry.centeredInscribedInsetPx(384, 0));
+    }
+
+    @Test
     public void radiusUsesShorterSide() {
         assertEquals(192, RoundGeometry.radius(384, 384));
         assertEquals(160, RoundGeometry.radius(320, 400));
