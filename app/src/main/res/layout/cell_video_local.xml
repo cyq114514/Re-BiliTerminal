@@ -1,4 +1,4 @@
-<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+<com.RobinNotBad.BiliClient.ui.widget.WearEdgeCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/cardView"
     android:layout_width="match_parent"
@@ -92,4 +92,4 @@
     </RelativeLayout>
 
 
-</com.google.android.material.card.MaterialCardView>
+</com.RobinNotBad.BiliClient.ui.widget.WearEdgeCardView>

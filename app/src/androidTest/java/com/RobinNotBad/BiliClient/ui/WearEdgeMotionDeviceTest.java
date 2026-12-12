@@ -12,6 +12,8 @@ import android.os.SystemClock;
 import android.view.FrameMetrics;
 import android.view.View;
 import android.view.Window;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.SeekBar;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -20,8 +22,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.UiDevice;
 
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity;
+import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.video.RecommendActivity;
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardAdapter;
+import com.RobinNotBad.BiliClient.adapter.video.DownloadAdapter;
+import com.RobinNotBad.BiliClient.model.DownloadSection;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
@@ -60,7 +67,8 @@ public class WearEdgeMotionDeviceTest {
                 .putBoolean("crash_report_notice_121", true).putBoolean("usage_stats_enable", false)
                 .putInt("tutorial_ver_recommend", 999)
                 .putBoolean("player_ui_round", round)
-                .putBoolean(SharedPreferencesUtil.RECOMMEND_EDGE_MOTION, false)
+                .putBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false)
+                .remove(SharedPreferencesUtil.LIST_EDGE_SCALE).remove(SharedPreferencesUtil.LIST_EDGE_FADE)
                 .putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, false).commit();
         UiDevice device = UiDevice.getInstance(instrumentation);
         device.wakeUp();
@@ -99,7 +107,7 @@ public class WearEdgeMotionDeviceTest {
             measure(scenario, "off", round);
 
             scenario.onActivity(a -> prefs.edit()
-                    .putBoolean(SharedPreferencesUtil.RECOMMEND_EDGE_MOTION, true).commit());
+                    .putBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, true).commit());
             placeCard(scenario, false);
             scenario.onActivity(a -> {
                 RecyclerView.LayoutManager layout = a.recyclerView.getLayoutManager();
@@ -144,6 +152,28 @@ public class WearEdgeMotionDeviceTest {
             assertEquals("边缘长按仍可触发", 1, longs.get());
             measure(scenario, "on", round);
 
+            scenario.onActivity(a -> prefs.edit()
+                    .putInt(SharedPreferencesUtil.LIST_EDGE_SCALE, 0)
+                    .putInt(SharedPreferencesUtil.LIST_EDGE_FADE, 0).commit());
+            settle();
+            assertAllIdentity(scenario);
+            scenario.onActivity(a -> prefs.edit()
+                    .putInt(SharedPreferencesUtil.LIST_EDGE_SCALE, 20)
+                    .putInt(SharedPreferencesUtil.LIST_EDGE_FADE, 0).commit());
+            placeAtEdge(scenario);
+            scenario.onActivity(a -> {
+                boolean shrunk = false;
+                for (int i = 0; i < a.recyclerView.getChildCount(); i++) {
+                    View child = a.recyclerView.getChildAt(i);
+                    assertEquals(1f, child.getAlpha(), 0.001f);
+                    shrunk |= child.getScaleX() < 0.90f;
+                }
+                assertTrue("调高缩小幅度单独生效", shrunk);
+            });
+            scenario.onActivity(a -> prefs.edit()
+                    .remove(SharedPreferencesUtil.LIST_EDGE_SCALE)
+                    .remove(SharedPreferencesUtil.LIST_EDGE_FADE).commit());
+
             // 快进和逆向返回后，居中/首部条目不能残留 edge 变换。
             scenario.onActivity(a -> a.recyclerView.scrollToPosition(21));
             settle();
@@ -166,9 +196,109 @@ public class WearEdgeMotionDeviceTest {
             assertAllIdentity(scenario);
             measure(scenario, "off-after", round);
         } finally {
-            prefs.edit().putBoolean(SharedPreferencesUtil.RECOMMEND_EDGE_MOTION, false)
+            prefs.edit().putBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false)
+                .remove(SharedPreferencesUtil.LIST_EDGE_SCALE).remove(SharedPreferencesUtil.LIST_EDGE_FADE)
                     .putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, false).commit();
         }
+    }
+
+    @Test(timeout = 120000)
+    public void edgeSettingsApplyToDownloadOutsideRecommendation() {
+        Context context = instrumentation.getTargetContext();
+        Bundle arguments = InstrumentationRegistry.getArguments();
+        assumeTrue(arguments.containsKey("shape"));
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("setup", true).putBoolean("crash_report_asked", true)
+                .putBoolean("crash_report_notice_121", true)
+                .putBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false)
+                .putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, false)
+                .remove(SharedPreferencesUtil.LIST_EDGE_SCALE).remove(SharedPreferencesUtil.LIST_EDGE_FADE)
+                .commit();
+        try {
+            try (ActivityScenario<SettingUIActivity> settings = ActivityScenario.launch(SettingUIActivity.class)) {
+                AtomicBoolean ready = new AtomicBoolean(false);
+                long until = SystemClock.uptimeMillis() + 25000;
+                do {
+                    settings.onActivity(a -> ready.set(a.hasWindowFocus()
+                            && a.findViewById(R.id.switch_list_edge_motion) != null));
+                    if (!ready.get()) SystemClock.sleep(150);
+                } while (!ready.get() && SystemClock.uptimeMillis() < until);
+                assertTrue("界面设置应加载完成", ready.get());
+                settings.onActivity(a -> {
+                    View toggle = a.findViewById(R.id.switch_list_edge_motion);
+                    SeekBar scale = a.findViewById(R.id.list_edge_scale_slider);
+                    SeekBar fade = a.findViewById(R.id.list_edge_fade_slider);
+                    assertFalse(scale.isEnabled());
+                    toggle.performClick();
+                    assertTrue(scale.isEnabled() && fade.isEnabled());
+                    setSliderThroughAccessibility(scale, 20);
+                    setSliderThroughAccessibility(fade, 0);
+                });
+            }
+            assertTrue(prefs.getBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false));
+            assertEquals(20, prefs.getInt(SharedPreferencesUtil.LIST_EDGE_SCALE, -1));
+            assertEquals(0, prefs.getInt(SharedPreferencesUtil.LIST_EDGE_FADE, -1));
+
+            try (ActivityScenario<DownloadListActivity> downloads = ActivityScenario.launch(DownloadListActivity.class)) {
+                AtomicBoolean ready = new AtomicBoolean(false);
+                long until = SystemClock.uptimeMillis() + 25000;
+                do {
+                    downloads.onActivity(a -> ready.set(a.hasWindowFocus()
+                            && !a.swipeRefreshLayout.isRefreshing()
+                            && (a.recyclerView.getAdapter() != null
+                                || (a.emptyView != null && a.emptyView.getVisibility() == View.VISIBLE))));
+                    if (!ready.get()) SystemClock.sleep(150);
+                } while (!ready.get() && SystemClock.uptimeMillis() < until);
+                assertTrue("下载页本地列表应加载完成", ready.get());
+                ArrayList<DownloadSection> fixture = new ArrayList<>();
+                for (int i = 0; i < 20; i++) {
+                    DownloadSection row = new DownloadSection();
+                    row.id = 12000 + i;
+                    row.name_short = "离线下载样例 " + i;
+                    row.state = "none";
+                    fixture.add(row);
+                }
+                downloads.onActivity(a -> {
+                    a.setOnLoadMoreListener(null);
+                    a.setAdapter(new DownloadAdapter(a, fixture));
+                    a.hideEmptyView();
+                    a.setBottom(true);
+                });
+                settle();
+                downloads.onActivity(a -> a.recyclerView.scrollToPosition(6));
+                settle();
+                AtomicBoolean shrunk = new AtomicBoolean(false);
+                StringBuilder observed = new StringBuilder();
+                for (int step = 0; step < 24 && !shrunk.get(); step++) {
+                    downloads.onActivity(a -> a.recyclerView.scrollBy(0, 12));
+                    SystemClock.sleep(80);
+                    downloads.onActivity(a -> {
+                        RecyclerView list = a.recyclerView;
+                        assertNotNull(list.getTag(R.id.wear_edge_cards_controller));
+                        float lowest = 1f;
+                        for (int i = 0; i < list.getChildCount(); i++) {
+                            View row = list.getChildAt(i);
+                            assertEquals(1f, row.getAlpha(), 0.001f);
+                            lowest = Math.min(lowest, row.getScaleX());
+                        }
+                        observed.append(lowest).append(',');
+                        shrunk.set(lowest < 0.98f);
+                    });
+                }
+                assertTrue("相同缩小值应在下载页滚动时生效；实测：" + observed, shrunk.get());
+            }
+        } finally {
+            prefs.edit().putBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false)
+                    .remove(SharedPreferencesUtil.LIST_EDGE_SCALE).remove(SharedPreferencesUtil.LIST_EDGE_FADE)
+                    .commit();
+        }
+    }
+
+    private void setSliderThroughAccessibility(SeekBar slider, int strength) {
+        Bundle value = new Bundle();
+        value.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, strength);
+        assertTrue(slider.performAccessibilityAction(
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId(), value));
     }
 
     private void placeAtEdge(ActivityScenario<RecommendActivity> scenario) {
@@ -176,17 +306,18 @@ public class WearEdgeMotionDeviceTest {
     }
 
     private void placeCard(ActivityScenario<RecommendActivity> scenario, boolean edge) {
-        scenario.onActivity(a -> {
-            RecyclerView list = a.recyclerView;
-            View item = list.getChildAt(0);
-            assertNotNull(item);
-            LinearLayoutManager layout = (LinearLayoutManager) list.getLayoutManager();
-            int top = list.getClipToPadding() ? list.getPaddingTop() : 0;
-            int bottom = list.getHeight() - (list.getClipToPadding() ? list.getPaddingBottom() : 0);
-            int center = edge ? top + 9 : (top + bottom) / 2;
-            layout.scrollToPositionWithOffset(6, center - item.getHeight() / 2 - list.getPaddingTop());
-        });
+        scenario.onActivity(a -> positionCard(a.recyclerView, edge));
         settle();
+    }
+
+    private void positionCard(RecyclerView list, boolean edge) {
+        View item = list.getChildAt(0);
+        assertNotNull(item);
+        LinearLayoutManager layout = (LinearLayoutManager) list.getLayoutManager();
+        int top = list.getClipToPadding() ? list.getPaddingTop() : 0;
+        int bottom = list.getHeight() - (list.getClipToPadding() ? list.getPaddingBottom() : 0);
+        int center = edge ? top + 9 : (top + bottom) / 2;
+        layout.scrollToPositionWithOffset(6, center - item.getHeight() / 2 - list.getPaddingTop());
     }
 
     private void assertAllIdentity(ActivityScenario<RecommendActivity> scenario) {

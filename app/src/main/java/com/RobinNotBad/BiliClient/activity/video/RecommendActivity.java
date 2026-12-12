@@ -11,7 +11,6 @@ import com.RobinNotBad.BiliClient.adapter.video.VideoCardAdapter;
 import com.RobinNotBad.BiliClient.api.RecommendApi;
 import com.RobinNotBad.BiliClient.helper.TutorialHelper;
 import com.RobinNotBad.BiliClient.model.VideoCard;
-import com.RobinNotBad.BiliClient.ui.widget.WearEdgeCards;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
@@ -29,7 +28,6 @@ public class RecommendActivity extends RefreshMainActivity {
     private List<VideoCard> videoCardList;
     private VideoCardAdapter videoCardAdapter;
     private boolean firstRefresh = true;
-    private WearEdgeCards edgeCards;
 
     /**
      * 客户端兜底去重：服务端换批（fresh_idx/idx 游标）已经能保证"相邻两页不重复"，
@@ -52,7 +50,6 @@ public class RecommendActivity extends RefreshMainActivity {
         setPageName("推荐");
 
         recyclerView.setHasFixedSize(true);
-        edgeCards = new WearEdgeCards(recyclerView);
 
         TutorialHelper.showTutorialList(this, R.array.tutorial_recommend, 0);
 
@@ -68,16 +65,9 @@ public class RecommendActivity extends RefreshMainActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (edgeCards != null) edgeCards.refresh();
         //自动检查更新：推荐页是新版默认首页，回到这里时触发
         //（UpdateManager 内部读开关、6h 节流、失败重试；不在这里直接发请求）
         UpdateManager.autoCheck(this);
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (edgeCards != null) edgeCards.release();
-        super.onDestroy();
     }
 
     @SuppressLint("NotifyDataSetChanged")

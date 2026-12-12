@@ -7,11 +7,12 @@ import android.os.Build;
 import android.util.AttributeSet;
 
 import androidx.annotation.RequiresApi;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.google.android.material.card.MaterialCardView;
 
-/** 推荐页可选的边缘变换和按压共用一套缩放；普通列表沿用原卡片样式。 */
+/** 可滚动卡片的边缘变换与原按压反馈组合；未启用时保持原卡片样式。 */
 public class WearEdgeCardView extends MaterialCardView {
     private Object originalAnimator;
     private boolean edgeActive;
@@ -90,6 +91,12 @@ public class WearEdgeCardView extends MaterialCardView {
             applyComposedScale();
         });
         pressAnimator.start();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (getParent() instanceof RecyclerView) WearEdgeCards.install((RecyclerView) getParent());
     }
 
     @Override

@@ -21,4 +21,5 @@
     <item name="round_list_original_padding" type="id" />
     <!-- 老设备按压缩放：标记已挂触摸反馈，避免 ViewHolder 复用/重复 install -->
     <item name="press_feedback_installed" type="id" />
+    <item name="wear_edge_cards_controller" type="id" />
 </resources>

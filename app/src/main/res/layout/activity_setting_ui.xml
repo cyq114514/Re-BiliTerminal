@@ -1019,20 +1019,54 @@
                         android:text="100 = 当前速度，50 = 慢一半，150 = 快 1.5 倍。只作用于走了统一动效时长的组件；「关闭界面动画」开关优先生效。"
                         android:textSize="11sp" />
 
-                    <com.google.android.material.switchmaterial.SwitchMaterial
-                        android:id="@+id/switch_recommend_edge_motion"
+                    <LinearLayout
+                        android:id="@+id/list_edge_motion_settings"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:minHeight="48dp"
-                        android:text="@string/recommend_edge_motion" />
+                        android:orientation="vertical">
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:id="@+id/recommend_edge_motion_summary"
-                        android:text="@string/recommend_edge_motion_summary"
-                        android:textColor="@color/text_gray"
-                        android:textSize="11sp" />
+                        <com.google.android.material.switchmaterial.SwitchMaterial
+                            android:id="@+id/switch_list_edge_motion"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="48dp"
+                            android:text="@string/list_edge_motion_title" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/list_edge_motion_summary"
+                            android:textColor="@color/text_gray"
+                            android:textSize="11sp" />
+
+                        <TextView
+                            android:id="@+id/list_edge_scale_label"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:labelFor="@id/list_edge_scale_slider"
+                            android:textSize="13sp" />
+
+                        <SeekBar
+                            android:id="@+id/list_edge_scale_slider"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="48dp" />
+
+                        <TextView
+                            android:id="@+id/list_edge_fade_label"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:labelFor="@id/list_edge_fade_slider"
+                            android:textSize="13sp" />
+
+                        <SeekBar
+                            android:id="@+id/list_edge_fade_slider"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="48dp" />
+
+                    </LinearLayout>
 
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
