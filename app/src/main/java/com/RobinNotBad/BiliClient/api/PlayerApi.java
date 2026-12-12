@@ -10,6 +10,10 @@ import androidx.core.content.FileProvider;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.AudioTrackPicker;
+import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
+import com.RobinNotBad.BiliClient.util.DashDecoderSupport;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingPlayerChooseActivity;
 import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
@@ -57,6 +61,7 @@ public class PlayerApi {
     private static final String PGC_PLAYURL_V1 = "https://api.bilibili.com/pgc/player/web/playurl";
 
     public static class PlayUrlData {
+        @SerializedName("quality") public int quality;
         @SerializedName("durl") public List<DurlItem> durl;
         @SerializedName("dash") public DashData dash;
         @SerializedName("last_play_cid") public long last_play_cid;
@@ -300,6 +305,65 @@ public class PlayerApi {
         return headers;
     }
 
+    /** Only the internal UGC player can consume separate tracks. */
+    public static void getOnlineVideo(PlayerData data) throws IOException, JSONException {
+        if (BuildConfig.IJK_DASH && data.isVideo() && data.aid > 0 && data.cid > 0) {
+            data.dashData = null;
+            data.timeStamp = 0;
+            try {
+                getVideoDash(data, 4048, true);
+                if (data.dashData == null) return; // getVideoDash already obtained durl
+                if (selectPlaybackTracks(data)) return;
+            } catch (IOException | JSONException | RuntimeException unavailable) {
+                Logu.w("player", "DASH 取流失败，回退 MP4");
+            }
+            data.dashData = null;
+            data.audioUrl = "";
+            data.audioUrls.clear();
+            data.timeStamp = 0;
+        }
+        getVideo(data, false);
+    }
+
+    static boolean selectPlaybackTracks(PlayerData data) {
+        DashAudioStream audio = AudioTrackPicker.pick(data.dashData);
+        if (audio == null || audio.codecs == null || !audio.codecs.startsWith("mp4a")) return false;
+        ArrayList<String> sounds = buildMediaCandidates(audio.baseUrl, audio.backupUrl);
+        if (sounds.isEmpty()) return false;
+        Map<Integer, ArrayList<String>> streams = new java.util.TreeMap<>(java.util.Collections.reverseOrder());
+        // 同档优先 AVC。仅在有合适的硬解码器时使用 HEVC。
+        for (int codec : new int[]{7, 12}) {
+            for (DashVideoStream track : data.dashData.videoStreams) {
+                if (track.codecid != codec || streams.containsKey(track.id)) continue;
+                if (!DashDecoderSupport.supports(track)) continue;
+                ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
+                if (!pictures.isEmpty()) streams.put(track.id, pictures);
+            }
+        }
+        Map<String, Integer> levels = PlaybackQualityPolicy.choices(true);
+        ArrayList<String> names = new ArrayList<>();
+        ArrayList<Integer> values = new ArrayList<>();
+        int selected = 0;
+        for (int id : streams.keySet()) {
+            for (Map.Entry<String, Integer> entry : levels.entrySet()) {
+                if (entry.getValue() != id) continue;
+                values.add(id);
+                names.add(entry.getKey());
+                if (selected == 0 && id <= data.qn) selected = id;
+            }
+        }
+        if (selected == 0) return false;
+        data.qn = selected;
+        data.qnStrList = names.toArray(new String[0]);
+        data.qnValueList = new int[values.size()];
+        for (int i = 0; i < values.size(); i++) data.qnValueList[i] = values.get(i);
+        data.videoUrls = streams.get(selected);
+        data.videoUrl = data.videoUrls.get(0);
+        data.audioUrls = sounds;
+        data.audioUrl = sounds.get(0);
+        return true;
+    }
+
     public static void getVideoDash(PlayerData playerData) throws IOException, JSONException {
         getVideoDash(playerData, 16);
     }
@@ -309,8 +373,12 @@ public class PlayerApi {
      * 4K(qn=120) 及以上不带对应位时服务端不会返回该清晰度的流。
      */
     public static void getVideoDash(PlayerData playerData, int fnval) throws IOException, JSONException {
+        getVideoDash(playerData, fnval, false);
+    }
+
+    private static void getVideoDash(PlayerData playerData, int fnval, boolean fourK) throws IOException, JSONException {
         playerData.danmakuUrl = "https://comment.bilibili.com/" + playerData.cid + ".xml";
-        String url = "https://api.bilibili.com/x/player/wbi/playurl?avid=" + playerData.aid + "&cid=" + playerData.cid + "&qn=" + playerData.qn + "&fnval=" + fnval + "&fnver=0&platform=pc&voice_balance=1&gaia_source=pre-load&isGaiaAvoided=true";
+        String url = "https://api.bilibili.com/x/player/wbi/playurl?avid=" + playerData.aid + "&cid=" + playerData.cid + "&qn=" + playerData.qn + "&fnval=" + fnval + (fourK ? "&fourk=1" : "") + "&fnver=0&platform=pc&voice_balance=1&gaia_source=pre-load&isGaiaAvoided=true";
         String json = NetWorkUtil.getJson(ConfInfoApi.signWBI(url), NetWorkUtil.webHeaders).toString();
         ApiResponse<PlayUrlData> resp = GsonUtil.fromJson(json, new com.google.gson.reflect.TypeToken<ApiResponse<PlayUrlData>>(){}.getType());
         if (resp == null || !resp.isSuccess() || resp.data == null) throw new JSONException("获取播放地址失败");
@@ -366,6 +434,7 @@ public class PlayerApi {
         PlayUrlData data = resp.data;
         playerData.durationMs = data.timelength;  //弹幕分段数按真实时长算（F4）
         if (data.durl == null || data.durl.isEmpty()) throw new JSONException("durl is empty");
+        if (BuildConfig.IJK_DASH && !download && data.quality > 0) playerData.qn = data.quality;
         playerData.videoUrls = buildMediaCandidates(data.durl.get(0).url, data.durl.get(0).backup_url);
         playerData.videoUrl = playerData.videoUrls.isEmpty() ? data.durl.get(0).url : playerData.videoUrls.get(0);
         playerData.cidHistory = data.last_play_cid; playerData.progress = PlayerProgressRules.adoptLastPlayTime(data.last_play_cid, playerData.cid, data.last_play_time);
@@ -747,6 +816,13 @@ public class PlayerApi {
         switch (playerChoice) {
             case "terminalPlayer":
                 intent.setClass(context, PlayerActivity.class);
+                if (BuildConfig.IJK_DASH && (playerData.isVideo() || playerData.isBangumi())) {
+                    intent.putStringArrayListExtra("videoCandidates", playerData.videoUrls);
+                    if (playerData.dashData != null) {
+                        intent.putExtra("dashAudio", playerData.audioUrl);
+                        intent.putStringArrayListExtra("audioCandidates", playerData.audioUrls);
+                    }
+                }
                 intent.putExtra("url", playerData.videoUrl).putExtra("danmaku", playerData.danmakuUrl).putExtra("title", playerData.title).putExtra("aid", playerData.aid).putExtra("cid", playerData.cid).putExtra("mid", playerData.mid).putExtra("progress", playerData.progress).putExtra("live_mode", playerData.isLive()).putExtra("durationMs", playerData.durationMs);
                 //评论时间戳跳转：把强制进度与提示文案带进播放器，起播后跳到指定位置并提示成功
                 if (playerData.forceProgressMs > 0) {

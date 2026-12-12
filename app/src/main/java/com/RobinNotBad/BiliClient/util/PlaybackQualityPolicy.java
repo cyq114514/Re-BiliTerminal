@@ -16,9 +16,27 @@ public final class PlaybackQualityPolicy {
     private PlaybackQualityPolicy() {
     }
 
-    /** 当前工程实际支持的清晰度档位；新增档位时要同步这里。 */
+    /** 按偏好从低到高排列，设置页与播放选轨共享同一份档位。 */
+    public static java.util.LinkedHashMap<String, Integer> choices(boolean dash) {
+        java.util.LinkedHashMap<String, Integer> levels = new java.util.LinkedHashMap<>();
+        levels.put("360P", 16);
+        if (dash) levels.put("480P", 32);
+        levels.put("720P", 64);
+        if (dash) levels.put("720P 60帧", 74);
+        levels.put("1080P", 80);
+        if (dash) {
+            levels.put("1080P 高码率", 112);
+            levels.put("1080P 60帧", 116);
+            levels.put("4K 超清", 120);
+        }
+        return levels;
+    }
+
+    private static final java.util.Set<Integer> SUPPORTED = new java.util.HashSet<>(
+            choices(com.RobinNotBad.BiliClient.BuildConfig.IJK_DASH).values());
+
     public static boolean valid(int quality) {
-        return quality == 16 || quality == 64 || quality == 80;
+        return SUPPORTED.contains(quality);
     }
 
     public static int resolve(int network, int global, int mobile, int wifi) {

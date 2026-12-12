@@ -61,6 +61,8 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
                 "关闭后圆盘左侧锁头按钮不再显示", "true"));
 
         list.add(new SettingSection("title", "布局与外观", "", "", ""));
+        list.add(new SettingSection("open", "圆盘布局编辑器", QookieLayoutEditorActivity.class.getName(),
+                "在圆盘上拖动换位，保留随心按钮的功能绑定", ""));
         list.add(new SettingSection("input_string", "圆周按钮显示顺序", SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER,
                 "英文 id 逗号分隔，决定圆周按钮的显示与顺序；留空=全部按钮按默认顺序显示。点下方「按钮名称对照表」查看全部 id",
                 ""));

@@ -31,6 +31,8 @@ import androidx.recyclerview.widget.PagerSnapHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.ListChooseActivity;
 import com.RobinNotBad.BiliClient.activity.message.ShareToMsgDialog;
 import com.RobinNotBad.BiliClient.api.LikeCoinFavApi;
@@ -139,6 +141,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     /** 实验性预缓冲（实验室开关 short_video_prebuffer）：下一条的第二播放器实例，
      * 不挂 Surface 只 prepare；翻页命中则直接换实例，任何异常回落常规起播路径 */
     private IjkMediaPlayer preloadPlayer;
+    private DashPlaybackProxy activeProxy, preloadProxy;
     private int preloadPosition = -1;
     private ShortVideoStreamRequests.Key preloadKey;
     private boolean preloadPrepared = false;
@@ -474,6 +477,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
      * {@code release()} 可能阻塞，扔到后台线程做，绝不卡 UI。
      */
     private void dropPlayer() {
+        if (activeProxy != null) {
+            activeProxy.close();
+            activeProxy = null;
+        }
         final IjkMediaPlayer old = player;
         player = null;
         if (old == null) return;
@@ -746,7 +753,12 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 preloadKey = key;
                 preloadPrepared = false;
                 applyPlayerOptions(mp);
-                mp.setDataSource(url, PlayerApi.mediaHeadersFor(url));
+                if (BuildConfig.IJK_DASH) {
+                    preloadProxy = new DashPlaybackProxy(url, null, 0);
+                    mp.setDataSource(preloadProxy.url());
+                } else {
+                    mp.setDataSource(url, PlayerApi.mediaHeadersFor(url));
+                }
                 mp.setOnPreparedListener(x -> {
                     if (x == preloadPlayer && token == preloadToken && !destroyed) {
                         preloadPrepared = true;
@@ -776,6 +788,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         preloadKey = null;
         preloadPrepared = false;
         preloadToken++;
+        if (preloadProxy != null) {
+            preloadProxy.close();
+            preloadProxy = null;
+        }
         final IjkMediaPlayer old = preloadPlayer;
         preloadPlayer = null;
         if (old == null) return;
@@ -809,6 +825,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             preloadPrepared = false;
             dropPlayer();     //旧实例后台 release，不做 reset（避免被卡死的 native 读线程拖住）
             player = mp;
+            activeProxy = preloadProxy;
+            preloadProxy = null;
             prepared = false;
             firstFrameShown = false;
             userPaused = false;
@@ -949,7 +967,12 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             //必须带 Referer：B 站媒体 CDN 对缺 Referer 的请求会 403，表现就是 prepare 永远不回调。
             //Cookie 由 mediaHeadersFor 按域决定——第三方 PCDN 地址不再携带登录态
             String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
-            player.setDataSource(mediaUrl, PlayerApi.mediaHeadersFor(mediaUrl));
+            if (BuildConfig.IJK_DASH) {
+                activeProxy = new DashPlaybackProxy(mediaUrl, null, 0);
+                player.setDataSource(activeProxy.url());
+            } else {
+                player.setDataSource(mediaUrl, PlayerApi.mediaHeadersFor(mediaUrl));
+            }
             player.setScreenOnWhilePlaying(true);
             player.prepareAsync();
         } catch (Throwable e) {

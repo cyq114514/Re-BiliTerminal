@@ -76,3 +76,43 @@
 - `../architecture/risk-map.md`（高风险调用链全集）、`../architecture/data-flow.md`（播放链路时序）
 - `../audit/弹幕消失-排查报告-20261105.md`、`../更新日志.md`（1.2.3 / 1.2.4 / 1.3.5 / 1.3.8）
 - `../../app/AGENTS.md` §2（播放页强制约束）、`../development/commands.md`（构建与仪器化命令）
+
+## IJK DASH 实验包（仅 Debug）
+
+普通构建保留 `app/libs`。实验包使用 [BiliClassic 480e3a9](https://github.com/AktuelleKamera/BiliClassic/tree/480e3a95e84aad23737156babf6256a24a0a4f36/player/src/main/jniLibs) 的配套三库，参考该项目的 LocalStreamProxy 和 [IJK 分支](https://github.com/AktuelleKamera/ijkplayer) 的单文件 DASH 模式。未更换 Java 封装。原生库来自上游预编译产物，尚未复现其构建，发布前需另核对对应源码及许可。
+
+```sh
+./scripts/prepare-ijk-dash.sh
+./gradlew -PijkDash :app:assembleDebug
+```
+
+准备脚本可传已有 BiliClassic Git 仓库路径，须包含上述提交。产物在 `app/build`，执行 clean 后需重新准备。用 ARM64 模拟器时追加 `-PemuArm64`，此时仅补齐 IJK 的 ARM64 库，不能据此认定其他 JNI 功能都可用。
+
+- 选择内置播放器，普通投稿经 `PlayerApi.getOnlineVideo` 请求 fnval=4048 和 fourk=1。普通 AAC 配合同档优先 AVC，必要时选 HEVC。菜单按实际下发且通过筛选的视频轨去重。缺档时选择不高于请求值的最高可用档，没有合适组合时取 MP4。清晰度切换、换 P 和互动视频跳转走相同选轨规则。没有自动码率切换。
+- 实验版全局、移动数据和 Wi-Fi 默认清晰度均增加 480P、720P 60帧、1080P 高码率、1080P 60帧、4K。60 帧档、4K 和 HEVC 要求开启硬解，且 Android 5.0 以上系统报告有支持该尺寸和帧率的解码器。默认仍为 360P。常规包仍只提供原三档默认值。
+- `DashPlaybackProxy` 只监听回环地址，一个播放器对应一个随机路径。MPD 引用视频和音频两个本地端点，OkHttp 分别按源域设置媒体头、转发 Range，只跟随 B 站白名单域的 HTTPS 重定向（最多 3 跳），每跳重算媒体头。上游响应失败时，在写出本地响应头前尝试同轨备用地址。IJK 报错后重新取一次 durl 并走单文件代理。释放播放器时关闭代理。
+- 实验包在整个进程中使用另一套 IJK 库。B 站番剧和短视频（含预缓冲）通过单文件代理播放，短视频继续使用原有候选地址重试和硬解回退。直播、第三方源和后台音频等没有接入此代理，需单独回归 HTTPS 和解码能力。验证真实投稿时检查长视频拖动、清晰度切换、切 P、后台恢复、弹幕同步以及失效链接回退。
+
+### 原生仪器测试
+
+准备一个支持 HTTP Range 的本地服务，在同一目录提供 15 秒的 H.264 视频 `v.mp4` 和 AAC 音频 `a.mp4`（独立 fMP4 文件）。例如用 FFmpeg 生成测试素材：
+
+```sh
+ffmpeg -f lavfi -i testsrc2=s=160x90:r=15:d=15 -f lavfi -i sine=duration=15 \
+  -map 0:v -c:v libx264 -g 15 -movflags frag_keyframe+empty_moov+dash v.mp4 \
+  -map 1:a -c:a aac -movflags frag_keyframe+empty_moov+dash a.mp4
+adb reverse tcp:18936 tcp:18936
+./gradlew -PijkDash -PemuArm64 :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.RobinNotBad.BiliClient.service.DashPlaybackTest \
+  -Pandroid.testInstrumentationRunnerArguments.dashFixture=http://127.0.0.1:18936/
+```
+
+测试覆盖双轨识别、播放时钟、跳转至 9 秒、单文件打开和双轨首选地址返回 404 后的备用地址切换。没有传入素材地址时不运行该专项测试。
+
+## 播放器按钮布局
+
+- 从「内置播放器设置 → 播放器布局编辑器」进入，顶部切换编辑目标，不改变正在使用的播放器样式。新版、旧版各有竖屏、横屏、圆屏三份布局。圆屏适配优先于方向。预览只显示可编辑区，实际播放仍按视频类型、功能开关决定按钮是否出现。
+- 拖到空白处移动，靠近网格吸附，拖到另一按钮上交换。小屏可先点选，再从「调整」列表换位。支持左右镜像、统一尺寸上限、不透明度和单键隐藏，保留播放、更多。隐藏按钮在编辑器中带删除线，可再次选中。尺寸受可用空间和间距限制。
+- 「重置」只重置草稿，保存后删除当前方案并恢复原 XML。无配置或配置无效时沿用原布局。保存后重新进入播放页生效。首次编辑以规则网格为起点，未改动直接保存仍保留默认布局。
+- Qookie 使用圆盘八槽换位。圆盘设置有独立入口。编辑后仍沿用原顺序串、显隐和随心功能设置。旧顺序只列部分按钮时，保存前提示补齐槽位。
+- 回归时检查横竖屏来回切换、软旋转、长按音量、更多菜单、显隐、分 P、清晰度和直播。检查退出未保存、重置撤销、设置备份恢复。设备测试见 `PlayerLayoutEditorDeviceTest`，配置测试见 `PlayerLayoutConfigTest`。

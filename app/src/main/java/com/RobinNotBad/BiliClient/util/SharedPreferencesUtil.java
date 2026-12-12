@@ -73,6 +73,7 @@ public class SharedPreferencesUtil {
      * 读取时以本键为准；为兼容旧版本，仅当本键从未设置过时才回退到 PLAYER_UI_LEGACY_CONTROL。
      */
     public static final String PLAYER_UI_STYLE = "player_ui_style";
+    public static final String PLAYER_LAYOUTS = "player_button_layouts_v1";
     /** qookie 圆盘左上加号(-38°)绑定的功能下标，见 QookieHudView.PLUS_ACTIONS */
     public static final String PLAYER_QOOKIE_PLUS_TOP = "player_qookie_plus_top";
     /** qookie 圆盘左下加号(142°)绑定的功能下标，见 QookieHudView.PLUS_ACTIONS */

@@ -59,6 +59,10 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.player.PlayerLayout;
+import com.RobinNotBad.BiliClient.ui.player.PlayerButtonLayer;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.InteractionDebugActivity;
 import com.RobinNotBad.BiliClient.adapter.QualitySelectorAdapter;
 import com.RobinNotBad.BiliClient.adapter.ViewPointAdapter;
@@ -222,6 +226,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         finish();
     };
     private String video_url, danmaku_url;
+    private String dashAudio;
+    private java.util.List<String> videoCandidates, audioCandidates;
+
+    private void adoptVideoSource(PlayerData data) {
+        video_url = data.videoUrl;
+        dashAudio = data.dashData == null ? null : data.audioUrl;
+        videoCandidates = data.videoUrls;
+        audioCandidates = data.audioUrls;
+    }
+    private DashPlaybackProxy dashProxy;
     //MediaSession 的类型被隔离在 MediaSessionHelper 里（API21+ 才加载）：
     //PlayerActivity 自身不能再出现 android.media.session.* 签名，否则 EventBus 反射会在 4.4 上崩
     private MediaSessionHelper mediaSessionHelper;
@@ -576,6 +590,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     /** qookie 圆形表盘 HUD：仅 PLAYER_UI_STYLE==2 时创建并覆盖到控制层上 */
     private boolean qookie_layout;
+    private PlayerButtonLayer buttonLayer;
+    private String appliedButtonProfile;
     private QookieHudView qookieHud;
     /** qookie 控制栏收起时贴屏幕下边缘的极细进度条（独立于 HUD 淡入淡出） */
     private QookieEdgeBar qookieEdgeBar;
@@ -653,6 +669,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return false;
 
         video_url = intent.getStringExtra("url");
+        videoCandidates = intent.getStringArrayListExtra("videoCandidates");
+        audioCandidates = intent.getStringArrayListExtra("audioCandidates");
+        dashAudio = BuildConfig.IJK_DASH ? intent.getStringExtra("dashAudio") : null;
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
 
@@ -836,6 +855,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         PlayerSentinel.stage("UI初始化完成");
 
         if (qookie_layout) initQookieHud();
+        else applyButtonProfile();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_MEDIA_SESSION_ENABLE, false)) {
             initMediaSession();
@@ -1167,6 +1187,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             boolean doublemove_enabled = SharedPreferencesUtil.getBoolean("player_doublemove", true);
 
             layout_control.setOnTouchListener((v, event) -> {
+                if (consumeLockedTouch(event)) return true;
                 if (doubleTapGestureDetector != null) {
                     doubleTapGestureDetector.onTouchEvent(event);
                 }
@@ -1316,6 +1337,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             });
         } else {
             layout_control.setOnTouchListener((view, motionEvent) -> {
+                if (consumeLockedTouch(motionEvent)) return true;
                 if (doubleTapGestureDetector != null) {
                     doubleTapGestureDetector.onTouchEvent(motionEvent);
                 }
@@ -1359,6 +1381,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
         // 这个管长按开始
         layout_control.setOnLongClickListener(view -> {
+            if (qookieLocked) return true;
             if (SharedPreferencesUtil.getBoolean("player_longclick", true) && ijkPlayer != null && isPlaying
                     && !isLiveMode) {
                 if (!onLongClick && !gesture_click_disabled) {
@@ -1379,6 +1402,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return false;
         });
 
+    }
+
+    // 子控件（解锁键）优先分发；画面上的其余手势在进入双击、缩放、横滑和长按前截断。
+    private boolean consumeLockedTouch(MotionEvent event) {
+        if (!qookieLocked || qookieHud == null) return false;
+        if (event.getActionMasked() == MotionEvent.ACTION_UP) qookieHud.peekLockButton();
+        return true;
     }
 
     private void autohideReset() {
@@ -1830,9 +1860,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     if (btn_rotate != null) btn_rotate.performClick();
                 }
                 @Override public void qookieQuality() {
-                    if (btn_quality != null && btn_quality.getVisibility() == View.VISIBLE)
-                        btn_quality.performClick();
-                    else MsgUtil.showMsg("直播无清晰度选项");
+                    if (isLiveMode) MsgUtil.showMsg("直播无清晰度选项");
+                    else if (!isOnlineVideo || isThirdPartyPlayback) MsgUtil.showMsg("当前视频不支持切换清晰度");
+                    else showQualitySelectorCard();
                 }
                 @Override public void qookieCapAction() {
                     int cap = SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
@@ -2030,6 +2060,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void toggleQookieLock() {
         qookieLocked = !qookieLocked;
         if (qookieHud != null) {
+            doubleTapPending = false;
+            seekDragActive = false;
+            gesture_click_disabled = false;
             qookieHud.setLocked(qookieLocked);
             //锁定态锁头要一直可见，不能被自动隐藏；解锁后恢复常规自动隐藏节奏
             qookieHud.animate().cancel();
@@ -2079,7 +2112,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     //必须读这个字段而不是真实可见性，否则会拿到中间态
     private boolean controlsShown = true;
 
+    private void applyButtonProfile() {
+        if (qookie_layout || layout_control == null) return;
+        String profile = PlayerLayout.profile(legacy_control_layout, screen_round, screen_width > screen_height);
+        if (profile.equals(appliedButtonProfile)) return;
+        appliedButtonProfile = profile;
+        if (buttonLayer != null) {
+            buttonLayer.restore();
+            buttonLayer = null;
+            seekColumnButtonSizePx = -1;
+        }
+        PlayerLayout layout = PlayerLayout.read(profile);
+        if (layout != null) {
+            buttonLayer = new PlayerButtonLayer(layout_control, layout, legacy_control_layout, screen_round);
+            buttonLayer.setVisibility(controlsShown ? View.VISIBLE : View.GONE);
+        }
+    }
+
     private void fadeControls(boolean show) {
+        if (buttonLayer != null) buttonLayer.setVisibility(show ? View.VISIBLE : View.GONE);
         controlsShown = show;
         //qookie 圆盘：整层 HUD 跟随控制栏显隐（锁定态除外）；原矩形控件已在 initQookieHud 里隐藏
         //收起时显示屏幕下边缘极细进度条（锁定态也显示），展开时隐藏
@@ -2087,6 +2138,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qookieEdgeBar.setVisibility((!show || qookieLocked) ? View.VISIBLE : View.GONE);
         if (qookieHud != null && !qookieLocked) {
             qookieHud.animate().cancel();
+            if (!show && qookieHud.isMoreOpened()) qookieHud.setMoreOpened(false);
             if (show) {
                 if (qookieHud.getVisibility() != View.VISIBLE) {
                     qookieHud.setAlpha(0f);
@@ -2238,6 +2290,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         finishPausedRepaint();
         awaitingPlaybackSurface = false;
         clearBuffering();
+        if (dashProxy != null) {
+            dashProxy.close();
+            dashProxy = null;
+        }
         final IjkMediaPlayer old = ijkPlayer;
         if (old == null) return;
         ijkPlayer = null;
@@ -2449,8 +2505,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", 48); // 跳过所有视频帧
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
         } else {
-            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec",
-                    (SharedPreferencesUtil.getBoolean("player_codec", true) ? 1 : 0));
+            int hardware = SharedPreferencesUtil.getBoolean("player_codec", true) ? 1 : 0;
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", hardware);
+            if (BuildConfig.IJK_DASH && dashAudio != null)
+                ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-hevc", hardware);
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
         }
 
@@ -2518,13 +2576,22 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
-                java.util.Map<String, String> headers = thirdPartyHeaders.isEmpty()
-                        ? PlayerApi.mediaHeadersFor(playUrl)
-                        : thirdPartyHeaders;
-                ijkPlayer.setDataSource(playUrl, headers);
+                if (BuildConfig.IJK_DASH && !isLiveMode && !isThirdPartyPlayback && (epid > 0 || (aid > 0 && cid > 0))) {
+                    // Keep TLS and per-host headers in OkHttp, including the single-file fallback.
+                    dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio),
+                            videoDurationMs, videoCandidates, audioCandidates);
+                    ijkPlayer.setDataSource(dashProxy.url());
+                } else {
+                    ijkPlayer.setDataSource(playUrl, thirdPartyHeaders.isEmpty()
+                            ? PlayerApi.mediaHeadersFor(playUrl) : thirdPartyHeaders);
+                }
             } else
                 ijkPlayer.setDataSource(nowurl);
         } catch (IOException e) {
+            if (dashAudio != null) {
+                switchQuality(currentQuality, true);
+                return;
+            }
             e.printStackTrace();
         }
 
@@ -2608,6 +2675,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     + " | 第三方=" + isThirdPartyPlayback
                     + " | url=" + com.RobinNotBad.BiliClient.source.resolve.MediaUrls.summarize(video_url)
                     + " | 头=" + thirdPartyHeaders.keySet());
+            if (dashProxy != null && dashAudio != null) {
+                switchQuality(currentQuality, true);
+                return true;
+            }
             //第三方线路实测播不了：自动屏蔽，返回选集页后这条不会再出现，也不再为它等超时。
             //屏蔽有 12h 期限且可在选集页「恢复」，一次 CDN 抖动不会永久丢线路。
             if (isThirdPartyPlayback && !thirdChannelKey.isEmpty()) {
@@ -4671,6 +4742,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 反复调用（旋转 / 显隐切换 / 重新布局）不会越压越小。
      */
     private void clampSeekColumnHeight() {
+        if (buttonLayer != null) return;
         //锚点：新版是底栏文字条容器 bottom_text_bar；旧版（1.3.9 布局）没有它，
         //回退到进度文字自身——1.3.9 的 clamp 正是以 text_progress.getTop() 为锚点。
         View anchor = bottom_text_bar != null ? bottom_text_bar : text_progress;
@@ -4756,10 +4828,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 这里按两列实测中心把右列整体平移过去（圆屏/旧版各有自己的摆法，不动）。
      */
     private void alignSideColumns() {
-        if (screen_round || legacy_control_layout) return;
+        if (buttonLayer != null || screen_round || legacy_control_layout) return;
         if (left_control == null || right_control == null) return;
         right_control.post(() -> {
-            if (left_control == null || right_control == null) return;
+            if (buttonLayer != null || left_control == null || right_control == null) return;
             int leftHeight = left_control.getHeight();
             int rightHeight = right_control.getHeight();
             if (leftHeight <= 0 || rightHeight <= 0) return;
@@ -4915,6 +4987,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         if (isPrepared && !destroyed)
             runOnUiThread(() -> {
+                applyButtonProfile();
                 root_layout.setLayoutParams(params);
                 root_layout.setPivotX(0);
                 root_layout.setPivotY(0);
@@ -5047,6 +5120,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         screen_height = displayMetrics.heightPixels;// 获取屏高
         changeVideoSize();
 
+        applyButtonProfile();
         //横竖切换后控制层可用高度完全变了：紧凑模式按新方向重新结算
         //（applyCompactLandscapeUi 内部会先恢复默认，不会把压缩态带回去）
         applyCompactLandscapeUi();
@@ -5819,6 +5893,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void fitBottomButtons() {
+        if (buttonLayer != null) return;
         if (bottom_buttons == null || screen_width <= 0) return;
         if (bottom_buttons.getChildCount() == 0) return;
         //按钮行是 bottom_buttons 里那个居中的 LinearLayout（真按钮在它下面一层）
@@ -6816,6 +6891,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     public boolean onGenericMotionEvent(MotionEvent event) {
         if (event.getAction() == MotionEvent.ACTION_SCROLL
                 && event.getSource() == android.view.InputDevice.SOURCE_ROTARY_ENCODER) {
+            if (qookieLocked) return true;
             //qookie 更多菜单展开时：表冠优先滚动右侧更多列表，绝不缩放视频（用户要求）
             if (qookie_layout && qookieHud != null && qookieHud.isMoreOpened()) {
                 float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
@@ -7847,7 +7923,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 playerData.currentPageIndex = currentPageIndex;
 
                 if (isOnlineVideo) {
-                    PlayerApi.getVideo(playerData, false);
+                    PlayerApi.getOnlineVideo(playerData);
                 } else {
                     runOnUiThread(() -> MsgUtil.showMsg("本地视频暂不支持切换分P"));
                     return;
@@ -7875,7 +7951,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     //节流字段按cid区分语义：切P后必须重置，否则新P前15s的上报会被旧P的进度数值拦掉
                     lastReportedProgressSec = -1;
                     lastReportedProgressMs = -1;
-                    video_url = playerData.videoUrl;
+                    adoptVideoSource(playerData);
                     videoDurationMs = playerData.durationMs;
                     danmaku_url = playerData.danmakuUrl;
                     final int danmakuGeneration = ++danmakuContentGeneration;
@@ -7898,11 +7974,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     subtitles = null;
                     subtitleLinks = null;
                     subtitle_selected = -1;
-                    viewPoints = null;
-                    viewPointAdapter = null;
-                    if (btn_viewpoint != null) {
-                        btn_viewpoint.setVisibility(View.GONE);
-                    }
+                    resetViewPoints();
 
                     resetInteractionBacktracking();
                     interactionData = null;
@@ -8002,12 +8074,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void switchQuality(int newQuality) {
-        if (!isOnlineVideo || newQuality == currentQuality
+        switchQuality(newQuality, false);
+    }
+
+    private void switchQuality(int newQuality, boolean fallback) {
+        if (!isOnlineVideo || (!fallback && newQuality == currentQuality)
                 || pendingInteractionRewind != null || pendingInteractionRecovery != null) {
             return;
         }
 
-        MsgUtil.showMsg("正在切换清晰度...");
+        MsgUtil.showMsg(fallback ? "DASH 播放失败，正在切换 MP4" : "正在切换清晰度...");
 
         final int myToken = ++switchToken;
 
@@ -8023,22 +8099,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 playerData.cids = cids;
                 playerData.currentPageIndex = currentPageIndex;
 
-                PlayerApi.getVideo(playerData, false);
+                if (fallback) PlayerApi.getVideo(playerData, false);
+                else PlayerApi.getOnlineVideo(playerData);
 
                 runOnUiThread(() -> {
                     if (destroyed || myToken != switchToken)
                         return;
 
-                    final long currentPosition = video_now;
+                    final long currentPosition = fallback && !isPrepared ? progress_history : video_now;
 
                     //先摘掉播放状态再释放，避免进度定时器在 release 期间读到已释放实例
                     isPrepared = false;
                     isPlaying = false;
                     retirePlayer();
 
-                    video_url = playerData.videoUrl;
+                    adoptVideoSource(playerData);
                     videoDurationMs = playerData.durationMs;
-                    currentQuality = newQuality;
+                    currentQuality = playerData.qn;
 
                     if (playerData.qnStrList != null && playerData.qnValueList != null) {
                         qnStrList = playerData.qnStrList;
@@ -8061,7 +8138,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             } catch (Exception e) {
                 //同上：只留一句准确的失败提示（R4）
                 Logu.e("清晰度", "切换失败：" + e);
-                runOnUiThread(() -> MsgUtil.showMsg("清晰度切换失败"));
+                runOnUiThread(() -> {
+                    if (destroyed || myToken != switchToken) return;
+                    if (fallback) {
+                        playerError = true;
+                        isPlaying = false;
+                        loading_info.setVisibility(View.VISIBLE);
+                        loading_text0.setText("MP4 加载失败，请点播放键重试");
+                        anim_loading.stop();
+                        showcon();
+                    }
+                    MsgUtil.showMsg("清晰度切换失败");
+                });
             }
         });
     }
@@ -8069,24 +8157,42 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private List<ViewPoint> viewPoints;
     private ViewPointAdapter viewPointAdapter;
 
+    // 只随内容切换递增，同一 P 的清晰度切换不应作废正在返回的分段。
+    private volatile int viewPointGeneration;
+
+    private void resetViewPoints() {
+        viewPointGeneration++;
+        viewPoints = null;
+        viewPointAdapter = null;
+        if (btn_viewpoint != null) btn_viewpoint.setVisibility(View.GONE);
+        if (qookieHud != null) qookieHud.setViewpointAvailable(false);
+        if (card_viewpoint_selector != null && card_viewpoint_selector.getVisibility() == View.VISIBLE) {
+            card_viewpoint_selector.setVisibility(View.GONE);
+            layout_card_bg.setVisibility(View.GONE);
+        }
+    }
+
     private void loadViewPoints() {
+        final int generation = viewPointGeneration;
+        final long requestedAid = aid, requestedCid = cid;
         CenterThreadPool.run(() -> {
             try {
-                Logu.d("视频分段", "开始加载分段数据 aid=" + aid + " cid=" + cid);
-                viewPoints = PlayerApi.getViewPoints(aid, cid);
-
-                if (viewPoints != null && !viewPoints.isEmpty()) {
-                    runOnUiThread(() -> {
-                        if (!destroyed && btn_viewpoint != null) {
-                            btn_viewpoint.setVisibility(View.VISIBLE);
-                            btn_viewpoint.setOnClickListener(view -> showViewPointSelectorCard());
-                            Logu.d("视频分段", "成功加载 " + viewPoints.size() + " 个分段");
-                        }
-                        if (!destroyed && qookieHud != null) qookieHud.setViewpointAvailable(true);
-                    });
-                } else {
-                    Logu.d("视频分段", "未获取到分段数据");
-                }
+                Logu.d("视频分段", "开始加载分段数据 aid=" + requestedAid + " cid=" + requestedCid);
+                List<ViewPoint> loaded = PlayerApi.getViewPoints(requestedAid, requestedCid);
+                runOnUiThread(() -> {
+                    if (destroyed || generation != viewPointGeneration || aid != requestedAid || cid != requestedCid) return;
+                    if (loaded == null || loaded.isEmpty()) {
+                        Logu.d("视频分段", "未获取到分段数据");
+                        return;
+                    }
+                    viewPoints = loaded;
+                    if (btn_viewpoint != null) {
+                        btn_viewpoint.setVisibility(View.VISIBLE);
+                        btn_viewpoint.setOnClickListener(view -> showViewPointSelectorCard());
+                    }
+                    if (qookieHud != null) qookieHud.setViewpointAvailable(true);
+                    Logu.d("视频分段", "成功加载 " + loaded.size() + " 个分段");
+                });
             } catch (Exception e) {
                 Logu.e("视频分段", "加载失败: " + e.getMessage());
                 e.printStackTrace();
@@ -8104,7 +8210,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 viewPointAdapter = new ViewPointAdapter();
                 viewPointAdapter.setLegacyStyle(legacy_control_layout);
                 viewPointAdapter.setData(viewPoints);
+                final int generation = viewPointGeneration;
                 viewPointAdapter.setOnItemClickListener(index -> {
+                    if (generation != viewPointGeneration || viewPoints == null) return;
                     layout_card_bg.setVisibility(View.GONE);
                     card_viewpoint_selector.setVisibility(View.GONE);
                     if (index >= 0 && index < viewPoints.size()) {
@@ -8656,6 +8764,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         PlayerData media = interactionPageRequest(cid, videoTitle);
         media.currentPageIndex = currentPageIndex;
         media.videoUrl = video_url;
+        media.audioUrl = dashAudio;
+        if (videoCandidates != null) media.videoUrls.addAll(videoCandidates);
+        if (audioCandidates != null) media.audioUrls.addAll(audioCandidates);
         media.durationMs = videoDurationMs;
         media.danmakuUrl = danmaku_url;
         media.qn = currentQuality;
@@ -8725,7 +8836,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private static void fetchInteractionPage(PlayerData target) throws IOException, JSONException {
-        PlayerApi.getVideo(target, false);
+        PlayerApi.getOnlineVideo(target);
         if (target.videoUrl == null || target.videoUrl.isEmpty()) throw new IOException("互动片段无播放地址");
     }
 
@@ -8748,7 +8859,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         cid = playerData.cid;
         currentPageIndex = playerData.currentPageIndex;
-        video_url = playerData.videoUrl;
+        adoptVideoSource(playerData);
+        if (pendingInteractionRecovery != null && pendingInteractionRecovery.media == playerData) {
+            dashAudio = playerData.audioUrl;
+        }
         videoDurationMs = playerData.durationMs;
         danmaku_url = playerData.danmakuUrl;
         final int danmakuGeneration = ++danmakuContentGeneration;
