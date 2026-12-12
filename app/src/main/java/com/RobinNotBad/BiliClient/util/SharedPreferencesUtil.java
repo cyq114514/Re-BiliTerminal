@@ -31,8 +31,10 @@ public class SharedPreferencesUtil {
     public static final String PRIVATE_MSG_WARN_ENABLE = "private_msg_warn_enable";
     /** 卡片/胶囊背景透明度：0=当前效果，100=完全透明 */
     public static final String UI_PANEL_ALPHA = "ui_panel_alpha";
-    /** 卡片圆角（dp），0-24，默认 10（= @dimen/card_round_new）。XML drawable 背景不跟随，只作用于 MaterialCardView */
+    /** 卡片圆角（dp），0-{@link #UI_CARD_RADIUS_MAX}，默认 10（= @dimen/card_round_new）。XML drawable 背景不跟随，只作用于 MaterialCardView */
     public static final String UI_CARD_RADIUS = "ui_card_radius";
+    /** 卡片圆角上限（dp）：设得足够大，MaterialCardView 会把圆角钳制到卡片高度一半，呈现左右半圆 */
+    public static final int UI_CARD_RADIUS_MAX = 999;
     /** 卡片描边明显度（0-100），100 = 当前效果，越小越淡 */
     public static final String UI_CARD_STROKE = "ui_card_stroke";
     /** 卡片底色（ARGB），0 = 跟随默认 #4D262626 */
