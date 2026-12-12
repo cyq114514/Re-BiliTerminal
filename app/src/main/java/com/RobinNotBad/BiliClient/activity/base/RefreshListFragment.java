@@ -63,6 +63,8 @@ public class RefreshListFragment extends BaseFragment {
         recyclerView.setItemAnimator(null);
         recyclerView.setHasFixedSize(true);
         recyclerView.setLayoutManager(getLayoutManager());
+        //页面样式：让首项/末项都能滚到屏幕正中间（基于屏幕物理中心，非列表可视区中心）
+        com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll.apply(recyclerView);
         recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {

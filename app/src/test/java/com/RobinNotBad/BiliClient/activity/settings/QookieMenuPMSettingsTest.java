@@ -63,9 +63,11 @@ public class QookieMenuPMSettingsTest {
     }
 
     @Test
-    public void pageStylePageHasCoverCardSwitchOnly() {
+    public void pageStylePageHasNewSwitches() {
         List<SettingSection> s = SettingQookiePageActivity.buildSections(ctx());
         assertTrue("应有视频卡片样式开关", hasId(s, SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE));
+        assertTrue("应有随滚动刷新按钮开关", hasId(s, SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE));
+        assertTrue("应有屏幕正中滚动开关", hasId(s, SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE));
         //半圆边缘已按用户要求移除
         for (SettingSection x : s) {
             assertTrue("不应残留半圆边缘开关",

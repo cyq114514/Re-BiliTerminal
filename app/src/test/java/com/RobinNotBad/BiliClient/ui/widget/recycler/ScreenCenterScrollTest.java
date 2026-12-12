@@ -1,0 +1,61 @@
+package com.RobinNotBad.BiliClient.ui.widget.recycler;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+
+/**
+ * 屏幕正中滚动的 padding 计算（纯算术）。
+ *
+ * <p>核心：padding 以「屏幕物理中心」为基准，而非列表可视区中心。
+ * 列表顶边因顶栏下移，若按列表中心算会偏下——本测试钉住正确口径。
+ */
+public class ScreenCenterScrollTest {
+
+    @Test
+    public void firstItemCentersOnScreen() {
+        //屏幕高 480 → 中心 240；列表顶边 60（顶栏占 60）；卡片高 120
+        //顶部 padding = 240 - 60 - 60 = 120 → 首卡中心落在 60+120+60=240（屏幕正中）
+        assertEquals(120, ScreenCenterScroll.computeTopPadding(240, 60, 120));
+    }
+
+    @Test
+    public void lastItemCentersOnScreen() {
+        //列表底边 460（顶栏 60 + 列表高 400）；屏幕中心 240；卡片高 120
+        //底部 padding = 460 - 240 - 60 = 160 → 末卡中心落在 460-160-60=240（屏幕正中）
+        assertEquals(160, ScreenCenterScroll.computeBottomPadding(460, 240, 120));
+    }
+
+    @Test
+    public void distinctFromListCenter() {
+        //证明与旧版「列表可视区中心」不同：列表 60~460 可视中心=260，屏幕中心=240。
+        //顶部 padding=120（屏幕口径）；旧版会按列表高 400 算 (400-120)/2=140，偏下 20px。
+        assertEquals(120, ScreenCenterScroll.computeTopPadding(240, 60, 120));
+        assertEquals(140, (400 - 120) / 2);
+    }
+
+    @Test
+    public void noPaddingWhenAlreadyCenteredOrInvalid() {
+        //卡片中心已在屏幕中心附近（差值为负）→ 0
+        assertEquals(0, ScreenCenterScroll.computeTopPadding(100, 90, 120));
+        assertEquals(0, ScreenCenterScroll.computeBottomPadding(120, 240, 120));
+        //无效输入 → 0
+        assertEquals(0, ScreenCenterScroll.computeTopPadding(0, 60, 120));
+        assertEquals(0, ScreenCenterScroll.computeTopPadding(240, -1, 120));
+        assertEquals(0, ScreenCenterScroll.computeBottomPadding(0, 240, 120));
+    }
+
+    @Test
+    public void cardHeightClampedToZero() {
+        //卡片高度未知/非法（<=0）按 0 处理，padding = 中心 - 顶边
+        assertEquals(180, ScreenCenterScroll.computeTopPadding(240, 60, 0));
+        assertEquals(180, ScreenCenterScroll.computeTopPadding(240, 60, -10));
+    }
+
+    @Test
+    public void estimateCardHeightTest() {
+        assertEquals(0, ScreenCenterScroll.estimateCardHeight(0));
+        assertEquals(0, ScreenCenterScroll.estimateCardHeight(-100));
+        assertEquals(200, ScreenCenterScroll.estimateCardHeight(500)); // 40%
+    }
+}
