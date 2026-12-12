@@ -460,22 +460,8 @@ public class AudioPlayerService extends Service {
         }
         registerNoisyReceiver();
         initMediaSession();
-        //关闭「快速加载」后不再保留磁盘缓存：开关的语义就是"不占本地空间"。
-        //直接删目录而不启动代理，避免为了清理白白起一个 ServerSocket。
-        if (!fastLoadEnabled()) {
-            try {
-                File dir = new File(getCacheDir(), "audio_cache_v2");
-                File[] files = dir.listFiles();
-                if (files != null) {
-                    for (File file : files) {
-                        //noinspection ResultOfMethodCallIgnored
-                        file.delete();
-                    }
-                }
-            } catch (Throwable t) {
-                Logu.e(TAG, "清理音频缓存失败: " + t);
-            }
-        }
+        //前台通知先启动；缓存清理在专用磁盘线程，连开服务时只排一份。
+        if (!fastLoadEnabled()) AudioCacheProxy.cleanWhenDisabled(this);
         diag("service onCreate 快速加载=" + fastLoadEnabled());
     }
 
@@ -1233,7 +1219,8 @@ public class AudioPlayerService extends Service {
                 //快速加载：把下一首开头 1.5MB 落盘，切歌时第一段直接从磁盘出（等价 NeriPlayer 的字节预取）
                 if (fastLoadEnabled()) {
                     try {
-                        AudioCacheProxy.get(AudioPlayerService.this).prefetch(next.cid, urls.get(0));
+                        AudioCacheProxy proxy = AudioCacheProxy.get(AudioPlayerService.this);
+                        if (proxy != null) proxy.prefetch(next.cid, urls.get(0));
                     } catch (Throwable t) {
                         diag("预取落盘失败 cid=" + next.cid + " : " + t);
                     }
@@ -1457,9 +1444,14 @@ public class AudioPlayerService extends Service {
      * <p>换线时 URL 会变，但缓存键是 cid——同一分P 的不同 CDN 内容一致，已缓存的前缀可以直接复用。
      */
     private String fastLoadProxyUrl(long cid, String source) {
-        if (!fastLoadEnabled() || cid <= 0 || source == null || source.isEmpty()) return null;
+        if (!fastLoadEnabled()) {
+            AudioCacheProxy.cleanWhenDisabled(this);
+            return null;
+        }
+        if (cid <= 0 || source == null || source.isEmpty()) return null;
         try {
             AudioCacheProxy proxy = AudioCacheProxy.get(this);
+            if (proxy == null) return null;
             proxy.setPlayingCid(cid);
             return proxy.localUrl(cid, source);
         } catch (Throwable t) {
