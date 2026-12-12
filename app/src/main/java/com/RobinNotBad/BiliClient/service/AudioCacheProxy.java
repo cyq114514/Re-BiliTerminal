@@ -5,6 +5,7 @@ import android.util.Log;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.io.BufferedOutputStream;
@@ -187,23 +188,21 @@ public final class AudioCacheProxy {
         }
     }
 
-    /** 预取下一首的开头 1.5MB，让切歌时第一段直接从磁盘出 */
-    public void prefetch(long cid, String sourceUrl) {
-        if (port <= 0 || cid <= 0 || sourceUrl == null) return;
-        pool.execute(() -> {
-            if (cacheDisabled() || !MAINTENANCE.tryUse()) return;
-            try {
-                Track track = track(cid, sourceUrl);
-                long prefix = track.prefix();
-                if (prefix >= PREFETCH_BYTES) return;
-                appendAndCopy(track, prefix, PREFETCH_BYTES - 1, null);
-                diag("预取完成 cid=" + cid + " 已缓存=" + track.prefix() + " 总长=" + track.total);
-            } catch (Throwable e) {
-                diag("预取失败 cid=" + cid + " : " + e);
-            } finally {
-                MAINTENANCE.endUse();
-            }
-        });
+    /** 在服务有界预取线程中读首段，不占本地音频 HTTP 播放连接池。 */
+    void prefetch(long cid, String sourceUrl, NetworkCallScope scope) {
+        if (port <= 0 || cid <= 0 || sourceUrl == null || scope.isCancelled()
+                || cacheDisabled() || !MAINTENANCE.tryUse()) return;
+        try {
+            Track track = track(cid, sourceUrl);
+            long prefix = track.prefix();
+            if (prefix >= PREFETCH_BYTES) return;
+            appendAndCopy(track, prefix, PREFETCH_BYTES - 1, null, scope);
+            if (!scope.isCancelled()) diag("预取完成 cid=" + cid + " 已缓存=" + track.prefix());
+        } catch (IOException e) {
+            if (!scope.isCancelled()) diag("预取失败 cid=" + cid + " : " + e);
+        } finally {
+            MAINTENANCE.endUse();
+        }
     }
 
     /** 当前正在播的 cid：LRU 清理时保护它 */
@@ -346,7 +345,7 @@ public final class AudioCacheProxy {
 
         //② 缓存没覆盖的部分回源续传（同时把数据补进缓存）
         if (last > cachedEnd) {
-            appendAndCopy(track, cachedEnd + 1, last, out);
+            appendAndCopy(track, cachedEnd + 1, last, out, null);
         }
     }
 
@@ -405,11 +404,13 @@ public final class AudioCacheProxy {
     // ==================== 缓存读写 ====================
 
     /** 从 from 开始拉取到 to（含），可同时写给客户端；用于预取与续传 */
-    private void appendAndCopy(Track track, long from, long to, OutputStream out) throws IOException {
+    private void appendAndCopy(Track track, long from, long to, OutputStream out, NetworkCallScope scope) throws IOException {
         if (from > to) return;
         Response response = null;
         try {
-            response = NetWorkUtil.getOkHttpInstance().newCall(buildRequest(track.url, from, to)).execute();
+            Request request = buildRequest(track.url, from, to);
+            response = (scope == null ? NetWorkUtil.getOkHttpInstance().newCall(request)
+                    : scope.newCall(NetWorkUtil.getOkHttpInstance(), request)).execute();
             ResponseBody body = response.body();
             if (!response.isSuccessful() || body == null) {
                 throw new IOException("upstream " + response.code());

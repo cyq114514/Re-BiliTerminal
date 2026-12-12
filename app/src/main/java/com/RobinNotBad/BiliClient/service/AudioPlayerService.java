@@ -36,6 +36,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.io.File;
@@ -52,7 +53,13 @@ import java.util.Map;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 
@@ -165,6 +172,14 @@ public class AudioPlayerService extends Service {
         t.setPriority(Thread.MIN_PRIORITY);
         return t;
     });
+    // Foreground resolution and speculative work have independent latest-only lanes.
+    private static final ThreadPoolExecutor RESOLVE_OPS = LatestAudioWork.executor("audio-resolver", 1, 2);
+    private static final ThreadPoolExecutor PREFETCH_OPS = LatestAudioWork.executor("audio-prefetch", 1, 2);
+    private static final ThreadPoolExecutor PROBE_OPS = LatestAudioWork.executor("audio-cdn-probe", 4, 8);
+    private final LatestAudioWork foregroundWork = new LatestAudioWork(RESOLVE_OPS);
+    private final LatestAudioWork prefetchWork = new LatestAudioWork(PREFETCH_OPS);
+    private long prefetchingCid;
+
     private MediaSessionHelper mediaSessionHelper;
     private NotificationManager notifyManager;
     private Handler mainHandler;
@@ -548,6 +563,7 @@ public class AudioPlayerService extends Service {
         //先落盘再销毁：此刻 positionMs 还是最后一次轮询到的有效值
         persistProgressNow();
         destroyed = true;
+        cancelTrackWork();
         //定时关闭随服务一起结束：留着 deadline 会让下次进页面显示一个永远不会触发的倒计时
         if (mainHandler != null) mainHandler.removeCallbacks(sleepRunnable);
         sleepDeadlineAt = 0;
@@ -638,7 +654,8 @@ public class AudioPlayerService extends Service {
 
         triedDownload = false;
         currentUrls.clear();
-        final int generation = ++resolvingGeneration;
+        cancelTrackWork();
+        final int generation = resolvingGeneration;
 
         //0) 本地文件条目（1.3.3 反馈：缓存的音频用听歌模式听，不利用可惜）：
         //直读下载目录里的 media 文件，不走取流/URL缓存/缓存代理（cid=0 时它们天然旁路），
@@ -674,7 +691,7 @@ public class AudioPlayerService extends Service {
         if (cached != null) urlCache.remove(item.cid);
 
         //3) 重新解析
-        new Thread(() -> {
+        foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
             try {
                 if (item.cid <= 0) throw new IllegalStateException("缺少 cid");
                 PlayerData data = new PlayerData(PlayerData.TYPE_VIDEO);
@@ -685,6 +702,7 @@ public class AudioPlayerService extends Service {
                 data.qn = 16;
                 long startAt = System.currentTimeMillis();
                 PlayerApi.getVideoDash(data, 16);
+                if (scope.isCancelled()) return;
                 DashAudioStream track = AudioTrackPicker.pick(data.dashData);
                 if (track == null) throw new IllegalStateException("没有可用的音频流");
 
@@ -695,30 +713,32 @@ public class AudioPlayerService extends Service {
                 long cost = System.currentTimeMillis() - startAt;
                 //拿到地址后先按"上次成功的 CDN 优先 + 快速探活"重排，避免 ijk 在坏节点上等满超时
                 List<String> ordered = healthOrder(urls);
+                if (scope.isCancelled()) return;
                 diag("解析成功 cid=" + item.cid + " id=" + track.id
                         + " 候选=" + urls.size() + " 首选=" + urlHost(ordered.get(0))
                         + " 解析耗时=" + cost + "ms");
                 urlCache.put(item.cid, new CachedUrls(ordered));
 
                 mainHandler.post(() -> {
-                    if (destroyed || generation != resolvingGeneration) return;
+                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
                     currentUrls.clear();
                     currentUrls.addAll(ordered);
                     prepareAndPlay(currentUrls, item, false, 0);
                 });
             } catch (Exception e) {
+                if (scope.isCancelled()) return;
                 diag("解析失败 " + item.title + " aid=" + item.aid + " cid=" + item.cid + " : " + e);
                 //提示里带上 cid：多P 展开的条目若解析失败，cid 是 0 还是真实 cid 一眼就能分辨
                 //（0=插入时没拿到 cid，真实值=接口拒绝了这个分P）
                 final String reason = (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName())
                         + "（cid=" + item.cid + "）";
                 mainHandler.post(() -> {
-                    if (destroyed || generation != resolvingGeneration) return;
+                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
                     MsgUtil.showMsg("《" + item.title + "》" + reason + "，已跳过");
                     skipAfterFailure(skipped);
                 });
             }
-        }).start();
+        }));
     }
 
     /**
@@ -785,29 +805,46 @@ public class AudioPlayerService extends Service {
         }
         if (ordered.size() < 2) return ordered;
 
-        //② 并发探活，第一个成功者胜出
-        final int probeCount = Math.min(4, ordered.size());
-        final java.util.concurrent.CountDownLatch firstOk =
-                new java.util.concurrent.CountDownLatch(1);
-        final java.util.concurrent.atomic.AtomicInteger winner =
-                new java.util.concurrent.atomic.AtomicInteger(-1);
+        // 全进程最多四个探活；胜出、换歌或截止时取消真实 HTTP 调用和排队任务。
+        int probeCount = Math.min(4, ordered.size());
+        CountDownLatch firstOkOrDone = new CountDownLatch(1);
+        AtomicInteger winner = new AtomicInteger(-1);
+        AtomicInteger remaining = new AtomicInteger(probeCount);
+        NetworkCallScope probes = new NetworkCallScope();
+        List<FutureTask<Void>> tasks = new ArrayList<>(probeCount);
         for (int i = 0; i < probeCount; i++) {
             final int idx = i;
             final String candidate = ordered.get(i);
-            if (isUrlFailed(candidate)) continue;
-            new Thread(() -> {
+            if (isUrlFailed(candidate)) {
+                if (remaining.decrementAndGet() == 0) firstOkOrDone.countDown();
+                continue;
+            }
+            FutureTask<Void> task = new FutureTask<>(() -> {
                 try {
-                    if (probeReachable(candidate) && winner.compareAndSet(-1, idx)) {
-                        firstOk.countDown();
-                    }
-                } catch (Throwable ignored) {
+                    if (!probes.isCancelled() && probeReachable(candidate, probes)
+                            && winner.compareAndSet(-1, idx)) firstOkOrDone.countDown();
+                } finally {
+                    if (remaining.decrementAndGet() == 0) firstOkOrDone.countDown();
                 }
-            }).start();
+                return null;
+            });
+            try {
+                PROBE_OPS.execute(task);
+                tasks.add(task);
+            } catch (RejectedExecutionException overloaded) {
+                if (remaining.decrementAndGet() == 0) firstOkOrDone.countDown();
+            }
         }
         try {
-            firstOk.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            firstOkOrDone.await(1500, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
+        } finally {
+            probes.cancel();
+            for (FutureTask<Void> task : tasks) {
+                task.cancel(true);
+                PROBE_OPS.remove(task);
+            }
         }
         final int best = winner.get();
         if (best < 0) {
@@ -852,7 +889,7 @@ public class AudioPlayerService extends Service {
      * 只读 1 个字节（不用 {@code body.bytes()}：有的节点忽略 Range 会回整个文件，
      * 那样会把整首 3-5MB 都读进内存）。
      */
-    private static boolean probeReachable(String url) {
+    private static boolean probeReachable(String url, NetworkCallScope scope) {
         try {
             okhttp3.Request.Builder builder = new okhttp3.Request.Builder()
                     .url(url)
@@ -860,7 +897,7 @@ public class AudioPlayerService extends Service {
             for (Map.Entry<String, String> entry : PlayerApi.mediaHeadersFor(url).entrySet()) {
                 builder.header(entry.getKey(), entry.getValue());
             }
-            okhttp3.Call call = probeClient().newCall(builder.build());
+            okhttp3.Call call = scope.newCall(probeClient(), builder.build());
             try (okhttp3.Response response = call.execute()) {
                 if (!response.isSuccessful() && response.code() != 206) return false;
                 okhttp3.ResponseBody body = response.body();
@@ -877,6 +914,7 @@ public class AudioPlayerService extends Service {
             skipAfterFailure(0);
             return;
         }
+        final int generation = resolvingGeneration;
         final String source = urls.get(Math.min(index, urls.size() - 1));
         cancelStartupWatchdog();
         releasePlayer();
@@ -922,7 +960,7 @@ public class AudioPlayerService extends Service {
                 if (mediaPlayer != thisPlayer) return;
                 mainHandler.post(() -> {
                 //旧实例的 prepared 迟到（已换线/换歌）不能覆盖当前状态
-                if (destroyed || player != thisPlayer) return;
+                if (destroyed || generation != resolvingGeneration || player != thisPlayer) return;
                 cancelStartupWatchdog();
                 prepared = true;
                 playing = true;
@@ -991,7 +1029,7 @@ public class AudioPlayerService extends Service {
                 mainHandler.post(() -> {
                 //双重校验：旧实例被 release 时也会投递一次 completion，若此时已经换歌，
                 //player 指向新实例——不拦住就会把新歌当成"播完了"，连切好几首。
-                if (destroyed || player != thisPlayer) return;
+                if (destroyed || generation != resolvingGeneration || player != thisPlayer) return;
                 diag("onCompletion");
                 //播完的判据必须是"真的到结尾"：拖动进度条后 ijk 偶尔会误报 completion，
                 //此时位置离结尾还很远，若照常切歌就成了"拖一下就到下一个分P"
@@ -1039,7 +1077,7 @@ public class AudioPlayerService extends Service {
                 mainHandler.post(() -> {
                     //旧实例的迟到 onError 不能作用到新歌上：否则会把正在正常起播的新歌
                     //当成失败去换线/跳过（真机日志里出现过 prepareAndPlay 后 55ms 就 onError）
-                    if (destroyed || player != thisPlayer) return;
+                    if (destroyed || generation != resolvingGeneration || player != thisPlayer) return;
                     diag("onError what=" + what + " extra=" + extra
                             + " local=" + local + " index=" + index);
                     //拖动进度条后的读超时是正常重连，不能当成整首失败：
@@ -1089,7 +1127,7 @@ public class AudioPlayerService extends Service {
             //超时后主动换下一条候选，保证用户最多等 STARTUP_WATCHDOG_MS 而不是十几秒。
             final IjkMediaPlayer watchedPlayer = thisPlayer;
             final Runnable watchdog = () -> {
-                if (destroyed || prepared || player != watchedPlayer) return;
+                if (destroyed || generation != resolvingGeneration || prepared || player != watchedPlayer) return;
                 startupWatchdog = null;
                 diag("起播看门狗超时 " + STARTUP_WATCHDOG_MS + "ms 未 prepared local=" + local
                         + " index=" + index + "/" + urls.size() + " host=" + urlHost(source));
@@ -1124,55 +1162,62 @@ public class AudioPlayerService extends Service {
     /** 兜底：用项目成熟的 OkHttp 链路（带完整请求头）把音频流缓冲到本地，再用 ijk 播本地文件 */
     private void downloadAndPlay(String url, VideoCard item) {
         MsgUtil.showMsg("正在缓冲音频…");
-        new Thread(() -> {
-            File file = new File(getCacheDir(), "audio_cache/" + item.cid + ".m4s");
+        final int generation = resolvingGeneration;
+        foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
+            File dir = new File(getCacheDir(), "audio_cache");
+            File file = new File(dir, item.cid + ".m4s");
+            File partial = new File(dir, item.cid + ".part");
             try {
-                File dir = file.getParentFile();
-                if (dir != null && !dir.exists()) dir.mkdirs();
-                File[] old = dir != null ? dir.listFiles() : null;
-                if (old != null) {
-                    for (File f : old) if (!f.equals(file)) f.delete();
+                if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) {
+                    throw new IOException("cannot create audio buffer directory");
                 }
-
                 ArrayList<String> headers = new ArrayList<>();
                 for (Map.Entry<String, String> entry : PlayerApi.mediaHeadersFor(url).entrySet()) {
                     headers.add(entry.getKey());
                     headers.add(entry.getValue());
                 }
                 long startAt = System.currentTimeMillis();
-                okhttp3.Response response = NetWorkUtil.get(url, headers);
-                if (!response.isSuccessful()) {
-                    int code = response.code();
-                    response.close();
-                    throw new IOException("HTTP " + code);
+                long total;
+                try (okhttp3.Response response = NetWorkUtil.get(url, headers)) {
+                    if (!response.isSuccessful() || response.body() == null) {
+                        throw new IOException("HTTP " + response.code());
+                    }
+                    total = response.body().contentLength();
+                    try (InputStream in = response.body().byteStream();
+                         FileOutputStream out = new FileOutputStream(partial)) {
+                        byte[] buffer = new byte[64 * 1024];
+                        int len;
+                        while (!scope.isCancelled() && (len = in.read(buffer)) > 0) out.write(buffer, 0, len);
+                    }
                 }
-                long total = response.body() != null ? response.body().contentLength() : -1;
-                try (InputStream in = response.body().byteStream();
-                     FileOutputStream out = new FileOutputStream(file)) {
-                    byte[] buffer = new byte[64 * 1024];
-                    int len;
-                    while ((len = in.read(buffer)) > 0) out.write(buffer, 0, len);
-                } finally {
-                    response.close();
+                if (scope.isCancelled()) return;
+                if (!partial.renameTo(file)) throw new IOException("cannot finalize audio buffer");
+                File[] old = dir.listFiles();
+                if (old != null) {
+                    for (File f : old) {
+                        if (!f.equals(file) && f.getName().endsWith(".m4s")) f.delete();
+                    }
                 }
                 diag("缓冲完成 " + file.length() + "/" + total
                         + " 耗时=" + (System.currentTimeMillis() - startAt) + "ms");
                 mainHandler.post(() -> {
-                    if (!destroyed) {
-                        List<String> localUrls = new ArrayList<>();
-                        localUrls.add(file.getAbsolutePath());
-                        prepareAndPlay(localUrls, item, true, 0);
-                    }
+                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                    List<String> localUrls = new ArrayList<>();
+                    localUrls.add(file.getAbsolutePath());
+                    prepareAndPlay(localUrls, item, true, 0);
                 });
             } catch (Exception e) {
+                if (scope.isCancelled()) return;
                 diag("缓冲音频失败: " + e);
                 mainHandler.post(() -> {
-                    if (destroyed) return;
+                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
                     MsgUtil.showMsg("缓冲失败，已跳过");
                     skipAfterFailure(0);
                 });
+            } finally {
+                if (partial.exists()) partial.delete();
             }
-        }).start();
+        }));
     }
 
     /** 预取下一首地址：当前首开始播放后调用，切歌时直接命中 */
@@ -1184,7 +1229,7 @@ public class AudioPlayerService extends Service {
         if (nextIndex >= items.size()) return;
         final VideoCard next = items.get(nextIndex);
         if (next == null || next.cid <= 0) return;
-        if (prefetchUrls != null && prefetchCid == next.cid) return;
+        if (prefetchingCid == next.cid || (prefetchUrls != null && prefetchCid == next.cid)) return;
         CachedUrls cached = urlCache.get(next.cid);
         if (cached != null && cached.valid()) {
             prefetchCid = next.cid;
@@ -1195,7 +1240,9 @@ public class AudioPlayerService extends Service {
         //与 playCurrent 同口径：过期条目顺手摘掉
         if (cached != null) urlCache.remove(next.cid);
 
-        new Thread(() -> {
+        final int generation = resolvingGeneration;
+        prefetchingCid = next.cid;
+        prefetchWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
             try {
                 PlayerData data = new PlayerData(PlayerData.TYPE_VIDEO);
                 data.aid = next.aid;
@@ -1203,37 +1250,48 @@ public class AudioPlayerService extends Service {
                 data.qn = 16;
                 long startAt = System.currentTimeMillis();
                 PlayerApi.getVideoDash(data, 16);
+                if (scope.isCancelled()) return;
                 DashAudioStream track = AudioTrackPicker.pick(data.dashData);
                 if (track == null) return;
                 List<String> urls = new ArrayList<>(data.audioUrls);
                 if (urls.isEmpty() && track.baseUrl != null) urls.add(track.baseUrl);
                 if (urls.isEmpty()) return;
                 //预取时就把候选排好，切歌时可以直接开播，不必再等探活
-                urls = healthOrder(urls);
-                prefetchCid = next.cid;
-                prefetchUrls = urls;
-                prefetchTime = System.currentTimeMillis();
-                urlCache.put(next.cid, new CachedUrls(urls));
+                final List<String> ordered = healthOrder(urls);
+                if (scope.isCancelled()) return;
+                mainHandler.post(() -> {
+                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                    prefetchCid = next.cid;
+                    prefetchUrls = ordered;
+                    prefetchTime = System.currentTimeMillis();
+                    urlCache.put(next.cid, new CachedUrls(ordered));
+                });
                 diag("预取下一首完成 cid=" + next.cid + " 候选=" + urls.size()
                         + " 耗时=" + (System.currentTimeMillis() - startAt) + "ms");
                 //快速加载：把下一首开头 1.5MB 落盘，切歌时第一段直接从磁盘出（等价 NeriPlayer 的字节预取）
                 if (fastLoadEnabled()) {
                     try {
                         AudioCacheProxy proxy = AudioCacheProxy.get(AudioPlayerService.this);
-                        if (proxy != null) proxy.prefetch(next.cid, urls.get(0));
+                        if (proxy != null) proxy.prefetch(next.cid, ordered.get(0), scope);
                     } catch (Throwable t) {
                         diag("预取落盘失败 cid=" + next.cid + " : " + t);
                     }
                 }
                 //歌词也提前取好：切歌时直接命中本地缓存，界面不用等
+                if (scope.isCancelled()) return;
                 try {
                     LyricProvider.prefetch(AudioPlayerService.this, next, durationMs);
                 } catch (Throwable ignored) {
                 }
             } catch (Exception e) {
-                diag("预取下一首失败 cid=" + next.cid + " : " + e);
+                if (!scope.isCancelled()) diag("预取下一首失败 cid=" + next.cid + " : " + e);
+            } finally {
+                mainHandler.post(() -> {
+                    if (!destroyed && !scope.isCancelled() && generation == resolvingGeneration
+                            && prefetchingCid == next.cid) prefetchingCid = 0;
+                });
             }
-        }).start();
+        }));
     }
 
     /**
@@ -1417,7 +1475,15 @@ public class AudioPlayerService extends Service {
         notifyState();
     }
 
+    private void cancelTrackWork() {
+        resolvingGeneration++;
+        foregroundWork.cancel();
+        prefetchWork.cancel();
+        prefetchingCid = 0;
+    }
+
     private void stopPlayback() {
+        cancelTrackWork();
         releasePlayer();
         AudioQueue.get().clear();
         stopProgressTimer();
