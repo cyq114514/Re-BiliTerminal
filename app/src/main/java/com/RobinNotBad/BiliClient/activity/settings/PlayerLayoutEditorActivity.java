@@ -263,14 +263,23 @@ public class PlayerLayoutEditorActivity extends BaseActivity implements ButtonBo
             return;
         }
         ArrayList<String> items = new ArrayList<>();
-        items.add("大小 · " + layout.size + " dp");
+        boolean side = selected >= 0 && selected < PlayerLayout.SIDE_BUTTON_COUNT;
+        int individualSize = side ? layout.sideSize[selected] : 0;
+        items.add(side ? "此按钮尺寸上限 · " + (individualSize == 0 ? "跟随布局" : individualSize + " dp")
+                : (layout.needsCustomLayer() ? "统一尺寸上限 · " : "侧边按钮尺寸上限 · ")
+                + (layout.size == PlayerLayout.DEFAULT_SIZE && !layout.needsCustomLayer()
+                ? "默认" : layout.size + " dp"));
         items.add("不透明度 · " + layout.opacity + "%");
         items.add("左右镜像");
         if (selected >= 0) items.add("与其他按钮换位");
         if (selected >= 0 && PlayerLayout.canHide(selected)) items.add(layout.hidden[selected] ? "显示按钮" : "隐藏按钮");
         new AdaptiveDialog.Builder(this).setTitle(selected < 0 ? "点选按钮可调整显隐" : name())
                 .setItems(items.toArray(new String[0]), (d, i) -> {
-                    if (i == 0) chooseValue(true, new int[]{24, 32, 38, 44, 48, 56});
+                    if (i == 0) {
+                        d.dismiss();
+                        if (side) chooseSideSize(selected);
+                        else chooseValue(true, new int[]{24, 32, 38, 44, 48, 56});
+                    }
                     else if (i == 1) chooseValue(false, new int[]{30, 50, 70, 85, 100});
                     else if (i == 2) change(() -> {
                         for (int j = 0; j < layout.x.length; j++) layout.x[j] = 1 - layout.x[j];
@@ -290,14 +299,29 @@ public class PlayerLayoutEditorActivity extends BaseActivity implements ButtonBo
         }).show();
     }
 
+    private void chooseSideSize(int index) {
+        int[] sizes = {0, 16, 20, 24, 28, 32, 38, 44, 48, 56};
+        String[] labels = new String[sizes.length];
+        labels[0] = "跟随布局";
+        for (int i = 1; i < sizes.length; i++) labels[i] = sizes[i] + " dp";
+        new AdaptiveDialog.Builder(this).setTitle(name() + " · 尺寸上限")
+                .setItems(labels, (d, i) -> {
+                    change(() -> layout.sideSize[index] = sizes[i]);
+                    d.dismiss();
+                }).show();
+    }
+
     private void chooseValue(boolean size, int[] values) {
         String[] labels = new String[values.length];
         for (int i = 0; i < values.length; i++) labels[i] = values[i] + (size ? " dp" : "%");
         new AdaptiveDialog.Builder(this).setTitle(size ? "最大按钮尺寸" : "按钮不透明度")
-                .setItems(labels, (d, i) -> change(() -> {
-                    if (size) layout.size = values[i];
-                    else layout.opacity = values[i];
-                })).show();
+                .setItems(labels, (d, i) -> {
+                    change(() -> {
+                        if (size) layout.size = values[i];
+                        else layout.opacity = values[i];
+                    });
+                    if (size) d.dismiss();
+                }).show();
     }
 
     private void save() {

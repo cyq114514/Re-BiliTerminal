@@ -21,6 +21,7 @@ import com.RobinNotBad.BiliClient.activity.settings.QookieLayoutEditorActivity;
 import com.RobinNotBad.BiliClient.ui.player.ButtonBoard;
 import com.RobinNotBad.BiliClient.ui.player.PlayerButtonLayer;
 import com.RobinNotBad.BiliClient.ui.player.PlayerLayout;
+import com.RobinNotBad.BiliClient.ui.player.PlayerSideButtonSizing;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 
@@ -116,6 +117,48 @@ public class PlayerLayoutEditorDeviceTest {
             if (hadStyle) edit.putInt(style, oldStyle);
             else edit.remove(style);
             edit.apply();
+        }
+    }
+
+    @Test public void sizeOnlyLeavesTheActualProgressBarAndOtherButtonsInPlace() {
+        try (ActivityScenario<PlayerLayoutEditorActivity> scenario = ActivityScenario.launch(PlayerLayoutEditorActivity.class)) {
+            scenario.onActivity(activity -> {
+                for (int layout : new int[]{R.layout.activity_player, R.layout.activity_player_legacy}) {
+                    View root = LayoutInflater.from(activity).inflate(layout, null);
+                    View progress = root.findViewById(R.id.videoprogress);
+                    View footer = root.findViewById(R.id.bottom_control);
+                    View target = root.findViewById(R.id.button_seek_back);
+                    View neighbor = root.findViewById(R.id.button_seek_forward);
+                    int width = activity.getResources().getDisplayMetrics().widthPixels;
+                    int height = activity.getResources().getDisplayMetrics().heightPixels;
+                    root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+                    root.layout(0, 0, width, height);
+                    Rect before = new Rect();
+                    footer.getHitRect(before);
+                    int progressTop = progress.getTop();
+                    int neighborTop = neighbor.getTop();
+                    Object targetParent = target.getParent();
+                    PlayerLayout sizingOnly = new PlayerLayout();
+                    sizingOnly.sideSize[0] = 16;
+                    assertFalse(sizingOnly.needsCustomLayer());
+                    PlayerSideButtonSizing sizing = new PlayerSideButtonSizing(root, sizingOnly, false);
+                    root.requestLayout();
+                    root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+                    root.layout(0, 0, width, height);
+                    assertTrue(target.getScaleX() < 1f);
+                    assertEquals(1f, neighbor.getScaleX(), 0f);
+                    assertSame(targetParent, target.getParent());
+                    assertEquals(progressTop, progress.getTop());
+                    assertEquals(neighborTop, neighbor.getTop());
+                    Rect after = new Rect();
+                    footer.getHitRect(after);
+                    assertEquals(before, after);
+                    sizing.restore();
+                    assertEquals(1f, target.getScaleX(), 0f);
+                }
+            });
         }
     }
 

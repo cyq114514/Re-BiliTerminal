@@ -25,6 +25,7 @@ public final class ButtonBoard extends View {
     private static final int[] DIAL_ICONS = {R.drawable.arrow_back, R.drawable.icon_plus_qookie,
             R.drawable.icon_more_square, R.drawable.icon_sound_add, R.drawable.player_icon_play,
             R.drawable.icon_sound_cut, R.drawable.icon_plus_qookie, R.drawable.icon_lock};
+    private final PlayerLayout defaultGeometry = new PlayerLayout();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Drawable[] icons = new Drawable[PlayerLayout.IDS.length];
     private final float[] cx = new float[icons.length], cy = new float[icons.length];
@@ -76,7 +77,9 @@ public final class ButtonBoard extends View {
             float ww = compact ? w : Math.min(w, h * (shape == 0 ? .8f : shape == 1 ? 1.8f : 1));
             float hh = compact ? h : Math.min(h, w * (shape == 0 ? 1.65f : shape == 1 ? .65f : 1));
             float pad = Math.min(8 * density, Math.min(w, h) / 30);
-            diameter = layout.diameter((int) (ww - 2 * pad), (int) (hh - 2 * pad), density);
+            // A size-only edit keeps the native button slots. The preview likewise keeps its grid.
+            PlayerLayout geometry = layout.needsCustomLayer() ? layout : defaultGeometry;
+            diameter = geometry.diameter((int) (ww - 2 * pad), (int) (hh - 2 * pad), density);
             left = (w - ww + diameter) / 2 + pad;
             top = (h - hh + diameter) / 2 + pad;
             travelX = Math.max(1, w - 2 * left);
@@ -111,8 +114,10 @@ public final class ButtonBoard extends View {
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(highlight ? ThemeManager.getPrimary() : ThemeManager.getSurfaceContainerHigh());
         if (!highlight && order == null) paint.setAlpha(layout.opacity * 255 / 100);
-        c.drawCircle(x, y, diameter * .48f, paint);
-        int half = Math.round(diameter * .27f);
+        int limit = order == null ? layout.sizeLimit(id, layout.needsCustomLayer()) : 0;
+        float visibleDiameter = limit == 0 ? diameter : Math.min(diameter, limit * density);
+        c.drawCircle(x, y, visibleDiameter * .48f, paint);
+        int half = Math.round(visibleDiameter * .27f);
         Drawable icon = icons[id];
         icon.setBounds(Math.round(x) - half, Math.round(y) - half, Math.round(x) + half, Math.round(y) + half);
         icon.setColorFilter(highlight ? ThemeManager.getOnPrimary() : ThemeManager.getOnSurface(),
