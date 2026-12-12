@@ -45,7 +45,7 @@ ui-smoke（每设备）:
     pm clear + 注入隔离 prefs（setup=true, telemetry=false, 教程已读, last_version）
     adb wake / stayon / 关动画 / 锁定方向
     冷启动 App（LauncherDefault）→ 截图 + Logcat
-    关闭模拟器联网（保留本地回环），运行冒烟和各设备专项，挂载 UiReportListener
+    在独立模拟器禁用 Wi-Fi 和移动数据，运行冒烟和各设备专项，挂载 UiReportListener
       → 设备侧写 TEST-ui-smoke.xml、截图 ui-shots/
     adb pull 截图/XML；抓全量 Logcat、crash buffer、dumpsys
     scripts/ui/visual-diff.py（基线存在时）
@@ -76,7 +76,7 @@ ui-smoke（每设备）:
 ### 离线专项回归
 
 - 所有矩阵设备：旧弹幕退出/切集（`DanmakuRetirementDeviceTest`）及前后台音频组件、搜索历史（`P2LifecycleDeviceTest`）。
-- 圆屏、方屏手表：卡片边缘动画与设置（`WearEdgeMotionDeviceTest`，按 AVD 形态传参）。
+- 圆屏、方屏手表：卡片边缘动画与设置（`WearEdgeMotionDeviceTest`，按 AVD 形态传参；转场保持关闭，只恢复系统属性动画比例以验证真实动效）。
 - 标准手机：Toy WebView 会话同步、域隔离与登出（`ToyCookieDeviceTest`，仅连接本地测试页，使用合成数据）。
 
 运行器退出异常、报告缺失或被选中的专项全部跳过，均不会记为通过；单个有明确设备限制的用例仍可按原规则跳过。
