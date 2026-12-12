@@ -23,6 +23,8 @@ def main():
     ap.add_argument("--run-url", default="")
     ap.add_argument("--commit", default="")
     ap.add_argument("--instrumentation-exit", type=int, default=0)
+    ap.add_argument("--expect-class", action="append", default=[])
+    ap.add_argument("--cold-start-failed", action="store_true")
     args = ap.parse_args()
     rd = Path(args.report_dir)
 
@@ -40,28 +42,49 @@ def main():
     total = 0
     suite_time = 0.0
     xml_file = rd / "TEST-ui-smoke.xml"
+    result = "INFRA_FAILED"
+    infra_reason = ""
     if xml_file.is_file():
-        root = ET.parse(xml_file).getroot()
-        suite = root.find("testsuite") if root.tag == "testsuites" else root
-        total = int(suite.get("tests", "0"))
-        failures = int(suite.get("failures", "0"))
-        errors = int(suite.get("errors", "0"))
-        skipped = int(suite.get("skipped", "0"))
-        suite_time = float(suite.get("time", "0") or 0)
-        for tc in suite.findall("testcase"):
-            f = tc.find("failure")
-            e = tc.find("error")
-            sk = tc.find("skipped")
-            tests.append({
-                "classname": tc.get("classname", ""),
-                "name": tc.get("name", ""),
-                "time": tc.get("time", ""),
-                "status": "FAIL" if (f is not None or e is not None) else ("SKIP" if sk is not None else "PASS"),
-                "message": (f.get("message") if f is not None else (e.get("message") if e is not None else "")),
-            })
-        result = "PASS" if failures == 0 and errors == 0 else "FAIL"
+        try:
+            root = ET.parse(xml_file).getroot()
+            suite = root.find("testsuite") if root.tag == "testsuites" else root
+            if suite is None or suite.tag != "testsuite":
+                raise ValueError("缺少 testsuite")
+            total = int(suite.get("tests", "0"))
+            failures = int(suite.get("failures", "0"))
+            errors = int(suite.get("errors", "0"))
+            skipped = int(suite.get("skipped", "0"))
+            suite_time = float(suite.get("time", "0") or 0)
+            for tc in suite.findall("testcase"):
+                f = tc.find("failure")
+                e = tc.find("error")
+                sk = tc.find("skipped")
+                tests.append({
+                    "classname": tc.get("classname", ""),
+                    "name": tc.get("name", ""),
+                    "time": tc.get("time", ""),
+                    "status": "FAIL" if (f is not None or e is not None) else ("SKIP" if sk is not None else "PASS"),
+                    "message": (f.get("message", "") if f is not None else (e.get("message", "") if e is not None else "")),
+                })
+            executed = {t["classname"] for t in tests if t["status"] != "SKIP"}
+            missing = sorted(set(args.expect_class) - executed)
+            if args.cold_start_failed:
+                result = "FAIL"
+                infra_reason = "启动入口失败，见 cold-start.txt"
+            elif failures or errors or any(t["status"] == "FAIL" for t in tests):
+                result = "FAIL"
+            elif args.instrumentation_exit:
+                infra_reason = f"仪器化退出码 {args.instrumentation_exit}"
+            elif not executed or total != len(tests):
+                infra_reason = "报告无实际用例，或用例数不完整"
+            elif missing:
+                infra_reason = "专项未执行：" + ", ".join(missing)
+            else:
+                result = "PASS"
+        except (ET.ParseError, OSError, ValueError) as e:
+            infra_reason = f"无法读取 JUnit XML：{e}"
     else:
-        result = "INFRA_FAILED"
+        infra_reason = "缺少 TEST-ui-smoke.xml"
 
     screenshots = sorted(p.name for p in (rd / "screenshots").glob("*.png")) if (rd / "screenshots").is_dir() else []
     diff_pages = frames.get("pages", []) if frames else []
@@ -73,6 +96,7 @@ def main():
         "label": args.label,
         "api": args.api,
         "result": result,
+        "infra_reason": infra_reason,
         "tests": total,
         "failures": failures,
         "errors": errors,
@@ -118,6 +142,7 @@ code{{background:#222;padding:2px 4px}}
 </style>
 <h1>UI 冒烟 · {esc(args.label)} ({esc(args.device_id)})</h1>
 <p class="{'ok' if result=='PASS' else 'bad'}"><b>{esc(result)}</b> · tests={total} failures={failures} errors={errors} skipped={skipped} · {suite_time:.1f}s</p>
+{f"<p>{esc(infra_reason)}</p>" if infra_reason else ""}
 <p>API {esc(args.api)} · model {esc(device.get('model'))} · sdk {esc(device.get('sdk'))} · {esc(device.get('wm_size'))} / {esc(device.get('wm_density'))} · commit <code>{esc(args.commit[:7])}</code> · <a href="{esc(args.run_url)}">run</a></p>
 <h2>用例</h2><table><tr><th>class</th><th>case</th><th>status</th><th>time</th><th>message</th></tr>{test_rows}</table>
 <h2>截图（{len(screenshots)}）</h2>{img_cards}
@@ -132,7 +157,9 @@ code{{background:#222;padding:2px 4px}}
           f"- 设备：API {args.api}，model {device.get('model','?')}，{device.get('wm_size','?')} @ {device.get('wm_density','?')}",
           f"- 截图：{len(screenshots)} 张；视觉差异：{len(diff_changed)} 页有像素变化，{len(diff_missing)} 页缺基线",
           f"- run：{args.run_url}"]
-    if result != "PASS":
+    if infra_reason:
+        md.append(f"- 运行异常：{infra_reason}")
+    if result == "FAIL":
         md.append("")
         md.append("失败用例：")
         for t in tests:
@@ -140,6 +167,8 @@ code{{background:#222;padding:2px 4px}}
                 md.append(f"- `{t['classname']}#{t['name']}`：{t['message']}")
     (rd / "job-summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print(f"report: {result} tests={total} failures={failures} screenshots={len(screenshots)}")
+    if infra_reason:
+        print(infra_reason)
     return 0 if result == "PASS" else (2 if result == "INFRA_FAILED" else 1)
 
 
