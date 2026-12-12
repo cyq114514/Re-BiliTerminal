@@ -5,6 +5,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
 import android.content.Context;
+import android.content.res.XmlResourceParser;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -15,6 +16,7 @@ import androidx.test.core.app.ApplicationProvider;
 import com.RobinNotBad.BiliClient.R;
 
 import org.junit.Test;
+import org.xmlpull.v1.XmlPullParser;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
@@ -85,6 +87,29 @@ public class PlayerLegacyLayoutInflationTest {
         assertNotNull(root.findViewById(R.id.card_bg));
         assertNull("旧版布局不应包含 1.4 新增的 bottom_text_bar（Java 侧已判空）",
                 root.findViewById(R.id.bottom_text_bar));
+    }
+
+    @Test
+    public void loadingTraceDismissUsesAFrameworkBackgroundAvailableOnKitKat() throws Exception {
+        String androidNamespace = "http://schemas.android.com/apk/res/android";
+        for (int layout : new int[]{R.layout.activity_player, R.layout.activity_player_legacy}) {
+            boolean found = false;
+            try (XmlResourceParser parser = noSwipe().getResources().getLayout(layout)) {
+                for (int event = parser.getEventType(); event != XmlPullParser.END_DOCUMENT; event = parser.next()) {
+                    if (event == XmlPullParser.START_TAG
+                            && parser.getAttributeResourceValue(androidNamespace, "id", 0) == R.id.loading_trace_hide) {
+                        // Theme.NoSwipe does not provide AppCompat's borderless background on KitKat.
+                        assertEquals("?" + android.R.attr.selectableItemBackground,
+                                parser.getAttributeValue(androidNamespace, "background"));
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            org.junit.Assert.assertTrue("Missing loading_trace_hide in layout " + layout, found);
+            View dismiss = inflate(noSwipe(), layout).findViewById(R.id.loading_trace_hide);
+            assertNotNull(dismiss.getBackground());
+        }
     }
 
     @Test
