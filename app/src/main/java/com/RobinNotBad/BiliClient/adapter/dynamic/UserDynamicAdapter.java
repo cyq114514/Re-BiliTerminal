@@ -231,7 +231,7 @@ public class UserDynamicAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
                     : primary));
             msgBtn.setBackgroundTintList(ColorStateList.valueOf(primary));
             favBtn.setBackgroundTintList(ColorStateList.valueOf(primary));
-            int onPrimary = ThemeManager.getOnPrimary();
+            int onPrimary = ThemeManager.getOnPrimaryText();
             followBtn.setTextColor(followed ? ThemeManager.getOnSurface() : onPrimary);
             msgBtn.setTextColor(onPrimary);
             favBtn.setTextColor(onPrimary);

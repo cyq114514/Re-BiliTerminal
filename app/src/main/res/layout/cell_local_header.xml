@@ -39,13 +39,9 @@
     <!-- 空态放在列表头内部：外部 emptyTip 是 centerVertical，会和固定的下载/听歌入口叠在一起 -->
     <TextView
         android:id="@+id/local_empty"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        style="@style/Widget.BiliClient.EmptyTip"
         android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
         android:layout_marginTop="12dp"
-        android:gravity="center"
         android:text="还没有视频缓存~"
-        android:textColor="@color/text_gray"
-        android:textSize="13sp"
         android:visibility="gone" />
 </LinearLayout>

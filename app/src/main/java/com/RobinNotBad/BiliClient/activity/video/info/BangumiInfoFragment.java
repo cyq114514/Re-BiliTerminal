@@ -14,6 +14,8 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -51,6 +53,17 @@ import java.util.List;
 import java.util.Map;
 
 public class BangumiInfoFragment extends Fragment {
+
+    private static void setExpandArrow(View arrow, boolean expanded) {
+        float rotation = expanded ? 180f : 0f;
+        int duration = DesignTokens.duration(DesignTokens.DURATION_ENTER_MS);
+        arrow.animate().cancel();
+        if (duration == 0) {
+            arrow.setRotation(rotation);
+        } else {
+            arrow.animate().rotation(rotation).setDuration(duration).start();
+        }
+    }
     private long mediaId;
     private int selectedSection = 0, selectedEpisode = 0;
     //全量选集弹窗内的组内倒序开关（1.3.3 反馈）：只影响弹窗展示，详情页列表不变
@@ -255,7 +268,7 @@ public class BangumiInfoFragment extends Fragment {
             evaluateHeader.setOnClickListener(v -> {
                 boolean isExpanded = evaluate.getVisibility() == View.VISIBLE;
                 evaluate.setVisibility(isExpanded ? View.GONE : View.VISIBLE);
-                evaluateArrow.animate().rotation(isExpanded ? 0 : 180).setDuration(200).start();
+                setExpandArrow(evaluateArrow, !isExpanded);
             });
         } else {
             evaluateHeader.setVisibility(View.GONE);
@@ -270,7 +283,7 @@ public class BangumiInfoFragment extends Fragment {
             staffHeader.setOnClickListener(v -> {
                 boolean isExpanded = staff.getVisibility() == View.VISIBLE;
                 staff.setVisibility(isExpanded ? View.GONE : View.VISIBLE);
-                staffArrow.animate().rotation(isExpanded ? 0 : 180).setDuration(200).start();
+                setExpandArrow(staffArrow, !isExpanded);
             });
         } else {
             staffHeader.setVisibility(View.GONE);

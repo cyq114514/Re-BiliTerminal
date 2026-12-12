@@ -79,11 +79,11 @@ public class RefreshMainActivity extends InstanceActivity {
         if (refreshButton != null) {
             refreshButton.setOnClickListener(v -> triggerRefresh());
             //显示开关（1.3.3 反馈：刷新按钮老是误触）；关闭后长按顶栏时间仍是刷新入口
-            boolean showRefresh = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true);
+            boolean showRefresh = shouldShowRefreshButton();
             refreshButton.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
             syncTitleMargin(showRefresh);
         }
-        //长按右上角时间 = 一键刷新（与刷新按钮等价）：按钮隐藏后仍有入口，也不再占地方
+        //长按时钟与刷新按钮等价：从列表顶部重新加载。
         View timeText = findViewById(R.id.timeText);
         if (timeText != null) timeText.setOnLongClickListener(v -> {
             triggerRefresh();
@@ -93,6 +93,10 @@ public class RefreshMainActivity extends InstanceActivity {
 
     private View refreshButton;
     private View pageTitle;
+
+    protected boolean shouldShowRefreshButton() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true);
+    }
 
     /**标题右留白随刷新按钮显隐：按钮在→预留芯片宽度；按钮不在→标题吃满宽度
      * （1.3.3 反馈：热门/热搜没有刷新按钮，标题却被布局里写死的 80dp 预留压窄）*/
@@ -139,7 +143,7 @@ public class RefreshMainActivity extends InstanceActivity {
         //注册了刷新回调才露出按钮：没注册的页面点了不会有任何反应；
         //显隐同时吃「显示主页刷新按钮」开关，避免开关关闭后被这里重新亮回来
         if (refreshButton != null) {
-            boolean showRefresh = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true);
+            boolean showRefresh = shouldShowRefreshButton();
             refreshButton.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
             syncTitleMargin(showRefresh);
         }

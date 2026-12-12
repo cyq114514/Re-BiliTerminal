@@ -149,7 +149,7 @@ public final class UiAlpha {
         boolean isButton = view instanceof MaterialButton;
         if (!isCard && !isButton && !isPillBackground(view)) return;
 
-        Integer applied = (Integer) view.getTag(R.id.ui_alpha_applied);
+        Long applied = (Long) view.getTag(R.id.ui_alpha_applied);
         int radiusDp = cardRadiusDp();
         int strokePercent = strokePercent();
         // 聊天消息通过发送方向表达语义，气泡底色由聊天主题提供。
@@ -162,9 +162,9 @@ public final class UiAlpha {
             return;
         }
 
-        //key 打包四项设置 + 玻璃开关：任一项变化都要重算（基数在 tag 里，重复应用不会累积衰减）
-        int key = (percent << 24) | (strokePercent << 16) | (radiusDp << 8)
-                | (cardColor == 0 ? 0 : 1) | (glass ? 0x40000000 : 0);
+        // 缓存包含完整卡片颜色；从一种自定义颜色换到另一种也必须重新计算。
+        long key = ((long) percent << 56) | ((long) strokePercent << 48) | ((long) radiusDp << 40)
+                | (glass ? 1L << 32 : 0) | (cardColor & 0xFFFFFFFFL);
         if (applied != null && applied == key) return;
 
         if (isCard) {
@@ -174,16 +174,7 @@ public final class UiAlpha {
                 base = card.getCardBackgroundColor();
                 view.setTag(R.id.ui_alpha_base_color, base);
             }
-            int baseColor = base.getDefaultColor();
-            int target = baseColor;
-            if (cardColor != 0) {
-                //用户选了半透明色就尊重它的 alpha，否则沿用卡片原底色的 alpha（#4D262626 的 30%）
-                int userAlpha = Color.alpha(cardColor);
-                target = (userAlpha == 0xFF ? (baseColor & 0xFF000000) : (userAlpha << 24))
-                        | (cardColor & 0x00FFFFFF);
-            }
-            if (glass) target = blendGlassFill(target);
-            card.setCardBackgroundColor(fade(target, percent));
+            card.setCardBackgroundColor(cardFill(base.getDefaultColor(), cardColor, glass, percent));
 
             Integer stroke = (Integer) view.getTag(R.id.ui_alpha_base_stroke);
             if (stroke == null) {
@@ -244,6 +235,29 @@ public final class UiAlpha {
         return percent;
     }
 
+    /** 与 MaterialCardView 同口径，供配色预览估算。 */
+    static int effectiveCardFill(int baseColor) {
+        return cardFill(baseColor, cardColor(), glassEnabled(), percent());
+    }
+
+    static int cardFill(int baseColor, int overrideColor, boolean glass, int percent) {
+        int target = baseColor;
+        if (overrideColor != 0) {
+            // 不透明自定义色沿用原卡片透明度；显式 ARGB 自定义透明度按其原值。
+            int alpha = overrideColor >>> 24;
+            target = (alpha == 0xFF ? (baseColor & 0xFF000000) : (alpha << 24))
+                    | (overrideColor & 0x00FFFFFF);
+        }
+        if (glass) {
+            target = (Math.round((target >>> 24) * 0.80f) << 24)
+                    | (lift((target >>> 16) & 0xFF, 8) << 16)
+                    | (lift((target >>> 8) & 0xFF, 8) << 8)
+                    | lift(target & 0xFF, 8);
+        }
+        return (Math.round((target >>> 24) * (100 - percent) / 100f) << 24)
+                | (target & 0x00FFFFFF);
+    }
+
     /** 卡片底色（ARGB），0 = 跟随默认 */
     private static int cardColor() {
         try {
@@ -260,18 +274,6 @@ public final class UiAlpha {
         } catch (Throwable t) {
             return false;
         }
-    }
-
-    /**
-     * 液态玻璃的卡片底：向白提亮 8%，alpha 压到 80%，透出背景的同时带一点高光感。
-     *
-     * <p>这是降级实现——minSdk 19 没有 RenderEffect，项目也不引 RenderScript，
-     * 所以没有实时模糊，只有颜色层面的玻璃感。
-     */
-    private static int blendGlassFill(int color) {
-        int alpha = Math.round(Color.alpha(color) * 0.80f);
-        return Color.argb(alpha, lift(Color.red(color), 8), lift(Color.green(color), 8),
-                lift(Color.blue(color), 8));
     }
 
     /** 液态玻璃的高光描边：向白提亮 45%，alpha 至少 24% */

@@ -129,6 +129,7 @@ public class BangumiActivity extends InstanceActivity {
             tabs[i].setToggleOnClick(false);
             //尺寸沿用改造前（30dp 高 / 13sp / 左右 14dp），只换承载控件与配色来源
             tabs[i].setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+            tabs[i].setMinHeight(dp(30));
             tabs[i].setPadding(dp(14), 0, dp(14), 0);
             tabs[i].setOnClickListener(v -> switchTab(idx));
         }
@@ -579,13 +580,14 @@ public class BangumiActivity extends InstanceActivity {
         chip.setText(text);
         //12sp→13sp、26dp→30dp：与顶栏 Tab 胶囊同一字号/触控档（此前字小面小，手表难点）
         chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        chip.setMinHeight(dp(30));
         chip.setPadding(dp(10), 0, dp(10), 0);
         //点选后整行会被 renderFilterRows() 重建，这里不能再自增选中态
         chip.setToggleOnClick(false);
         chip.setChecked(selected, false);
         chip.setOnClickListener(listener);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 0, dp(6), 0);
         chip.setLayoutParams(lp);
         return chip;

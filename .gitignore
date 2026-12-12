@@ -1,20 +1,36 @@
-*.iml
+# 构建产物与缓存（Gradle / AGP / CMake / JVM）
 .gradle
-/.idea/*
-.DS_Store
 /build
 build/
 /captures
 .externalNativeBuild
 .cxx
+*.hprof
+
+# IDE 与编辑器本地状态
+*.iml
+.idea/
+.vscode/
+
+# 操作系统生成文件
+.DS_Store
+Thumbs.db
+
+# 本机环境与签名材料（禁止入库；示例见 docs/development/environment.md）
 local.properties
 *.jks
 *.keystore
 *.p12
-.vscode/
-.androidide/*.apk
 
-/*.apk
+# 安装包（任何位置都不入库）
+*.apk
+
+# 官网/函数的本地部署状态与 Node 依赖
+.netlify/
+node_modules/
+
+# 日志与临时文件
+*.log
 
 # Python 缓存（CI 报告脚本本地调试产物，不入库）
 __pycache__/

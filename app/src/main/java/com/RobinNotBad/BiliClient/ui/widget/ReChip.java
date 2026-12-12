@@ -3,11 +3,9 @@ package com.RobinNotBad.BiliClient.ui.widget;
 import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.graphics.Rect;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewParent;
 
@@ -47,6 +45,7 @@ public class ReChip extends androidx.appcompat.widget.AppCompatTextView
     private boolean checked;
     private boolean toggleOnClick = true;
     private float fraction;
+    private View touchHost;
 
     @Nullable
     private OnCheckedChangeListener listener;
@@ -159,11 +158,18 @@ public class ReChip extends androidx.appcompat.widget.AppCompatTextView
         super.onAttachedToWindow();
         ThemeManager.addListener(this);
         applyVisual(checked ? 1f : 0f);
-        expandTouchTarget();
+        ViewParent parent = getParent();
+        if (parent instanceof View && ChipTouchTargets.install((View) parent, this)) {
+            touchHost = (View) parent;
+        }
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        if (touchHost != null) {
+            ChipTouchTargets.remove(touchHost, this);
+            touchHost = null;
+        }
         ThemeManager.removeListener(this);
         cancelAnimator();
         super.onDetachedFromWindow();
@@ -189,7 +195,7 @@ public class ReChip extends androidx.appcompat.widget.AppCompatTextView
         colorFillSelected = ThemeManager.getPrimary();
         colorStrokeSelected = ThemeManager.getPrimary();
         colorText = ThemeManager.getOnSurfaceVariant();
-        colorTextSelected = ThemeManager.getOnPrimary();
+        colorTextSelected = ThemeManager.getOnPrimaryText();
     }
 
     private StateLayerDrawable buildBackground() {
@@ -242,25 +248,5 @@ public class ReChip extends androidx.appcompat.widget.AppCompatTextView
         if (f >= 1f) return to;
         Integer mixed = (Integer) ARGB.evaluate(f, from, to);
         return mixed == null ? to : mixed;
-    }
-
-    /**
-     * 触摸目标补到 48dp：chip 视觉高度只有 28dp，手表/小屏上直接点容易点空。
-     * 只在父容器还没有被别处占用 TouchDelegate 时设置，避免踩掉 BaseActivity 的「⋮」代理。
-     */
-    private void expandTouchTarget() {
-        final int min = DesignTokens.dp(getContext(), DesignTokens.MIN_TOUCH_DP);
-        post(() -> {
-            if (getHeight() >= min || getWidth() <= 0) return;
-            ViewParent parent = getParent();
-            if (!(parent instanceof View)) return;
-            View host = (View) parent;
-            Rect hit = new Rect();
-            getHitRect(hit);
-            int expand = (min - hit.height()) / 2;
-            if (expand <= 0) return;
-            hit.inset(0, -expand);
-            host.setTouchDelegate(new TouchDelegate(hit, this));
-        });
     }
 }

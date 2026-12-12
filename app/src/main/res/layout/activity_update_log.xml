@@ -71,7 +71,8 @@
             android:paddingHorizontal="10dp"
             android:paddingTop="8dp"
             android:paddingBottom="12dp"
-            android:scrollbars="none">
+            android:scrollbars="vertical"
+            android:fadeScrollbars="false">
 
             <TextView
                 android:id="@+id/log_text"

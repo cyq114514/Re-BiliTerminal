@@ -333,7 +333,7 @@ public class MenuActivity extends BaseActivity {
         }
         int dotPosition = label.length() + 1;
         SpannableString withBadge = new SpannableString(label + " ● " + count);
-        withBadge.setSpan(new ForegroundColorSpan(ThemeManager.getError()), dotPosition,
+        withBadge.setSpan(new ForegroundColorSpan(ThemeManager.getUnreadIndicator()), dotPosition,
                 dotPosition + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         messageButton.setText(withBadge);
     }

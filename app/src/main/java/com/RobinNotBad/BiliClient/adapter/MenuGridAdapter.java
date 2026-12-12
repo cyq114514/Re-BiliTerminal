@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.adapter;
 
 import android.annotation.SuppressLint;
+import android.graphics.drawable.GradientDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -11,6 +12,8 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.ReColorScheme;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.ClickGuard;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
@@ -100,6 +103,10 @@ public class MenuGridAdapter extends RecyclerView.Adapter<MenuGridAdapter.MenuHo
         if (entry.badgeCount > 0) {
             holder.badge.setVisibility(View.VISIBLE);
             holder.badge.setText(String.valueOf(entry.badgeCount));
+            GradientDrawable bg = (GradientDrawable) holder.badge.getBackground().mutate();
+            int unread = ThemeManager.getUnreadIndicator();
+            bg.setColor(unread);
+            holder.badge.setTextColor(ReColorScheme.readableTextOnAccent(unread));
         } else {
             holder.badge.setVisibility(View.GONE);
         }

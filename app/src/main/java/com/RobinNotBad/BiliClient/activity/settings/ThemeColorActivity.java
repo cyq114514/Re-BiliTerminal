@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.ui.theme.ReColorScheme;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeContrast;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.BiliCardView;
@@ -339,6 +340,7 @@ public class ThemeColorActivity extends BaseActivity {
         if (previewButton != null) {
             //与「我的空间」关注按钮同一形态：主操作按钮吃主题色
             previewButton.setBackgroundTintList(ColorStateList.valueOf(primary));
+            previewButton.setTextColor(ReColorScheme.readableTextOnAccent(primary));
         }
 
         if (badge != null) {
@@ -347,6 +349,7 @@ public class ThemeColorActivity extends BaseActivity {
             shape.setColor(primary);
             shape.setCornerRadius(getResources().getDimension(R.dimen.badge_round));
             badge.setBackground(shape);
+            badge.setTextColor(ReColorScheme.readableTextOnAccent(primary));
         }
 
         if (highlightCard != null) {

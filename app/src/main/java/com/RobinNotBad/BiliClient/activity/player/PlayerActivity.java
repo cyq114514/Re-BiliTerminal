@@ -4754,8 +4754,37 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //左列 getY 含已有位移；右列用 getTop 做基准，反复调用不会越挪越远
             float targetCenter = left_control.getY() + leftHeight / 2f;
             float rightCenter = right_control.getTop() + rightHeight / 2f;
-            right_control.setTranslationY(targetCenter - rightCenter);
+            final float normalOffset = targetCenter - rightCenter;
+            right_control.setTranslationY(normalOffset);
+            adjustSquareWatchSideButtonPosition(normalOffset);
         });
+    }
+
+    /** 只补偿新版方表右侧三键的纵坐标，不移动「更多」弹层或改变命中区域的尺寸。 */
+    private void adjustSquareWatchSideButtonPosition(float columnOffset) {
+        View menuButton = findViewById(R.id.menu_btn);
+        if (menuButton == null || !(menuButton.getParent() instanceof View)) return;
+        View buttons = (View) menuButton.getParent();
+        if (buttons.getParent() != right_control) return;
+
+        float offset = 0f;
+        if (!qookie_layout && !com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundScreen(this)
+                && layout_top != null && bottom_control != null && buttons.getHeight() > 0) {
+            // getRealMetrics 的屏幕尺寸不随播放器布局或多窗口调整；
+            // 以小方形物理屏为限，不把手机的窄窗口当成方表。
+            DisplayMetrics real = new DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(real);
+            if (SquareWatchButtonPosition.isSmallSquare(real.widthPixels, real.heightPixels, real.density)) {
+                float buttonsTop = right_control.getTop() + columnOffset + buttons.getTop();
+                int gap = ToolsUtil.dp2px(2f);
+                offset = SquareWatchButtonPosition.offset(
+                        buttonsTop, buttonsTop + buttons.getHeight(),
+                        layout_top.getBottom() + gap, bottom_control.getTop() - gap,
+                        ToolsUtil.dp2px(4f));
+            }
+        }
+        // 基于布局坐标重算，不累计上次对内部按钮列的 translationY。
+        if (buttons.getTranslationY() != offset) buttons.setTranslationY(offset);
     }
 
     /**

@@ -62,11 +62,9 @@
 
             <TextView
                 android:id="@+id/noteEmpty"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                style="@style/Widget.BiliClient.EmptyTip"
                 android:layout_marginTop="12dp"
                 android:text="暂无笔记内容"
-                android:textSize="13sp"
                 android:visibility="gone" />
         </LinearLayout>
     </ScrollView>

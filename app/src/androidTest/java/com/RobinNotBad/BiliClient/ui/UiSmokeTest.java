@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -32,6 +33,7 @@ import com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.junit.After;
 import org.junit.Assume;
@@ -93,6 +95,7 @@ public class UiSmokeTest {
                 .putBoolean("usage_stats_enable", false)
                 .putString("usage_stats_last_day", today)
                 .putBoolean("player_ui_round", round)
+                .putBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true)
                 .putFloat("dpi", 1.0F);
         // 教程是独立 TutorialActivity；不预置已读会让它盖在目标页上，后续页面全部误判不可见。
         for (String tag : new String[]{"recommend", "video", "space", "update_install",
@@ -341,6 +344,9 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     TextView pageName = activity.findViewById(R.id.pageName);
                     if (pageName != null) assertTrue(name + "：pageName 不可见", pageName.isShown());
                     assertRoundSafe(name, activity);
+                    if (activity instanceof RecommendActivity) {
+                        assertRecommendRefreshControls(activity);
+                    }
                 });
                 return;
             }
@@ -372,6 +378,34 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         ArrayList<String> bad = new ArrayList<>();
         collectRoundBad(decor, activity, cx, cy, radius, tolerance, bad);
         assertTrue(name + "：圆屏出圆（>2dp）：" + bad, bad.isEmpty());
+
+        if (activity instanceof DownloadListActivity) {
+            assertRoundActionLabel(activity, R.id.btn_batch);
+        }
+    }
+
+    private void assertRecommendRefreshControls(Activity activity) {
+        View refresh = activity.findViewById(R.id.btn_refresh);
+        assertNotNull("推荐页缺少刷新控件", refresh);
+        if (ScreenProfile.isRoundLayoutEnabled(activity)) {
+            assertTrue("圆屏推荐页应隐藏易误触的一键刷新", refresh.getVisibility() == View.GONE);
+            assertTrue("圆屏推荐页应保留下拉刷新", activity.findViewById(R.id.swipeRefreshLayout).isEnabled());
+            assertTrue("圆屏推荐页应保留长按时钟刷新", activity.findViewById(R.id.timeText).isLongClickable());
+        } else {
+            assertTrue("方屏推荐页应显示已开启的一键刷新", refresh.isShown());
+        }
+    }
+
+    private void assertRoundActionLabel(Activity activity, int actionId) {
+        TextView action = activity.findViewById(actionId);
+        TextView title = activity.findViewById(R.id.pageName);
+        assertNotNull("圆屏顶栏没有操作按钮", action);
+        assertNotNull("圆屏顶栏没有标题", title);
+        assertTrue("圆屏顶栏操作按钮不可见", action.isShown());
+        assertTrue("操作按钮应完整显示在标题下方", action.getTop() >= title.getBottom());
+        int textWidth = action.getWidth() - action.getCompoundPaddingLeft() - action.getCompoundPaddingRight();
+        assertTrue("操作按钮文案被裁切：" + action.getText(),
+                textWidth >= Math.ceil(Layout.getDesiredWidth(action.getText(), action.getPaint())));
     }
 
     private void collectRoundBad(View view, Activity activity, int cx, int cy, int radius,

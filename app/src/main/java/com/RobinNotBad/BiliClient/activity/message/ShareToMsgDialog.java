@@ -24,6 +24,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.activity.settings.login.AppAuthActivity;
 import com.RobinNotBad.BiliClient.activity.user.FollowUsersActivity;
 import com.RobinNotBad.BiliClient.adapter.message.ShareUserAdapter;
@@ -189,6 +190,7 @@ public class ShareToMsgDialog extends BottomSheetDialogFragment {
 
         input = view.findViewById(R.id.share_input);
         sendButton = view.findViewById(R.id.share_send);
+        sendButton.setTextColor(ThemeManager.getOnPrimaryText());
         loadingTip = view.findViewById(R.id.share_loading);
         authButton = view.findViewById(R.id.btn_app_auth);
         authButton.setOnClickListener(v ->

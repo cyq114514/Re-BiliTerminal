@@ -10,6 +10,8 @@
   **Why:** 用户 2026-11-06 第二次纠正：加载时变成高亮色很突兀；此前两次的「选中态走强调色」做法作废。
   **How to apply:** 顶栏操作按钮都按这个灰卡片语言；强调色留给内容里最重要的按钮。
 
+- 圆屏推荐页点击标题打开菜单，下拉列表或长按时钟刷新。其他页面显示刷新、批量或选取本地视频按钮时，在标题下方居中，保留完整图标与文案。圆屏普通页面横向和纵向各至少留出 15% 的安全边距，较大的用户设置值照常生效。
+
 - **跟自定义主题的强调色不要写死在 XML selector 里**（对其它需要强调色的控件仍成立）：`ThemeApplier.applyBackground()` 只换 `ColorDrawable` 和 `@drawable/background_badge` 的 `GradientDrawable`，对 `StateListDrawable` 不生效。凡选中态要显示强调色的控件，必须在 Java 里用 `ThemeManager.getPrimary()` 重建 drawable，并注册 `OnThemeChangedListener`（改色页 `setSeed()` 不重启进程）。
 
 - **番剧分区所有独立页面统一「点标题栏返回」**，图标用 `arrow_back`。子页面用 `setTopbarExit()`（finish 回上一级）；**顶级主页 `BangumiActivity` 例外，用 `setMenuClick()` 打开导航菜单**——菜单跳转时会把自己 finish 掉，主页再 finish 就是直接退出应用。
@@ -46,7 +48,7 @@
 - **顶/底是 10dp 发丝描边卡片，但底色用 `@color/player_chrome_bg`（#B31C1C1C），不是 30% 卡片灰**：视频画面亮度不可控，`card_bg_new`/`card_bg_nested` 压到亮画面上会把白字变成低对比度。**Why:** 亮色视频帧实测白字读不清；结构、圆角、描边仍是卡片 token，只调整底的不透明度。
 - **播放键 = 38dp 主题强调色实心圆 + 深色 glyph**（`player_icon_play/pause`，不再自带旧灰圆环）；进度条/滑块 tint 也走 `ThemeManager.getPrimary()`。
 - **开关态图标统一走 `setPlayerToggleIcon()`**：开启=主题强调色，关闭=`textwhite` + alpha 0.5。旧资源里写死的 B 站蓝不再直接出现在界面上。
-- **浮层面板用 `dialog_bg`**（与 AdaptiveDialog 同款）+ 10dp + 0.5dp；选项 chip 用 `radius_chip` 14dp，选中强调色实心 + 白字，未选中 `player_chrome_bg`。选择器 item 用 TextView 版 `cell_player_chip`，不要换回 MaterialButton——`Theme.NoSwipe` 不是 MaterialComponents 后代。
+- **浮层面板用 `dialog_bg`**（与 AdaptiveDialog 同款）+ 10dp + 0.5dp；选项 chip 用 `radius_chip` 14dp，选中强调色实心 + 可读前景，未选中 `player_chrome_bg`。选择器 item 用 TextView 版 `cell_player_chip`，不要换回 MaterialButton——`Theme.NoSwipe` 不是 MaterialComponents 后代。
 - **圆屏（`player_ui_round`）不铺顶/底卡片**：圆边缘弦宽放不下；顶栏退回浮动文字 + 1px 阴影，底排上移并加宽侧边距、右列缩到 26dp。**Why:** 384 圆屏实测 5 键底排的外两键会掉出可视圆。
 - **不改按钮顺序、id、Click 与显隐逻辑**；视觉集中在 `PlayerActivity.applyPlayerVisualTheme()` 与 `setPlayerToggleIcon()`，浮层用 shape drawable，避免在 NoSwipe 主题下引入 Material 容器。
 
@@ -78,7 +80,7 @@
 
 - **组件不许再写死 RGB**：新代码一律 `ThemeManager.getPrimary()` / `getSecondary()` / `getSurfaceContainer()` …
   需要更细的档位用 `ThemeManager.getPrimaryPalette().tone(60)`（HCT 0~100 明度色阶）。
-- **默认主题逐像素不变**：`ReColorScheme.DEFAULT` 全是改造前常量，不走任何算法。
+- **默认主题逐像素不变**：`ReColorScheme.DEFAULT` 全是改造前常量，不走任何算法。 默认粉色实底、品牌色和图标口径不变；实底上的小字与数字角标另用可读前景，优先达到 4.5:1。
 - **`onPrimary` 自适应只发生在自定义主题**：自定义强调色配白字对比度 < 3.0 时自动改用同色系暗字；
   默认粉配白字（约 2.2:1）是既成视觉语言，**不改**。
 
