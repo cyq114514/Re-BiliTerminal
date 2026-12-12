@@ -69,3 +69,33 @@
 - `../architecture/risk-map.md`（高风险调用链全集）、`../architecture/data-flow.md`（播放链路时序）
 - `../audit/弹幕消失-排查报告-20261105.md`、`../更新日志.md`（1.2.3 / 1.2.4 / 1.3.5 / 1.3.8）
 - `../../app/AGENTS.md` §2（播放页强制约束）、`../development/commands.md`（构建与仪器化命令）
+## IJK DASH 实验包（仅 Debug）
+
+普通构建保留 `app/libs`。实验包使用 [BiliClassic 480e3a9](https://github.com/AktuelleKamera/BiliClassic/tree/480e3a95e84aad23737156babf6256a24a0a4f36/player/src/main/jniLibs) 的配套三库，参考该项目的 LocalStreamProxy 和 [IJK 分支](https://github.com/AktuelleKamera/ijkplayer) 的单文件 DASH 模式。未更换 Java 封装。原生库来自上游预编译产物，尚未复现其构建，发布前需另核对对应源码及许可。
+
+```sh
+./scripts/prepare-ijk-dash.sh
+./gradlew -PijkDash :app:assembleDebug
+```
+
+准备脚本可传已有 BiliClassic Git 仓库路径，须包含上述提交。产物在 `app/build`，执行 clean 后需重新准备。用 ARM64 模拟器时追加 `-PemuArm64`，此时仅补齐 IJK 的 ARM64 库，不能据此认定其他 JNI 功能都可用。
+
+- 选择内置播放器，普通投稿经 `PlayerApi.getOnlineVideo` 请求 fnval=4048，要求所选 qn 的 AVC 和普通 AAC。缺轨时取 MP4。清晰度切换、换 P 和互动视频跳转走相同选轨规则。没有自动码率切换。
+- `DashPlaybackProxy` 只监听回环地址，一个播放器对应一个随机路径。MPD 引用视频和音频两个本地端点，OkHttp 分别按源域设置媒体头、转发 Range，不转发重定向。IJK 报错后重新取一次 durl 并走单文件代理。释放播放器时关闭代理。
+- 实验包在整个进程中使用另一套 IJK 库。番剧、直播、短视频、后台音频等没有接入此代理，需单独回归 HTTPS 和解码能力。验证真实投稿时检查长视频拖动、清晰度切换、切 P、后台恢复、弹幕同步以及失效链接回退。
+
+### 原生仪器测试
+
+准备一个支持 HTTP Range 的本地服务，在同一目录提供 15 秒的 H.264 视频 `v.mp4` 和 AAC 音频 `a.mp4`（独立 fMP4 文件）。例如用 FFmpeg 生成测试素材：
+
+```sh
+ffmpeg -f lavfi -i testsrc2=s=160x90:r=15:d=15 -f lavfi -i sine=duration=15 \
+  -map 0:v -c:v libx264 -g 15 -movflags frag_keyframe+empty_moov+dash v.mp4 \
+  -map 1:a -c:a aac -movflags frag_keyframe+empty_moov+dash a.mp4
+adb reverse tcp:18936 tcp:18936
+./gradlew -PijkDash -PemuArm64 :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.RobinNotBad.BiliClient.service.DashPlaybackTest \
+  -Pandroid.testInstrumentationRunnerArguments.dashFixture=http://127.0.0.1:18936/
+```
+
+测试覆盖双轨识别、播放时钟、跳转至 9 秒和单文件打开。没有传入素材地址时不运行该专项测试。

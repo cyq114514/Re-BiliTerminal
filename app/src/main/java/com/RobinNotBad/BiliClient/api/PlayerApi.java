@@ -10,6 +10,8 @@ import androidx.core.content.FileProvider;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.AudioTrackPicker;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingPlayerChooseActivity;
 import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
@@ -298,6 +300,44 @@ public class PlayerApi {
             headers.put("Cookie", CookieGenerator.getCookieString(true));
         }
         return headers;
+    }
+
+    /** Only the internal UGC player can consume separate tracks. */
+    public static void getOnlineVideo(PlayerData data) throws IOException, JSONException {
+        if (BuildConfig.IJK_DASH && data.isVideo() && data.aid > 0 && data.cid > 0) {
+            data.dashData = null;
+            data.timeStamp = 0;
+            try {
+                getVideoDash(data, 4048);
+                if (data.dashData == null) return; // getVideoDash already obtained durl
+                if (selectPlaybackTracks(data)) return;
+            } catch (IOException | JSONException | RuntimeException unavailable) {
+                Logu.w("player", "DASH 取流失败，回退 MP4");
+            }
+            data.dashData = null;
+            data.audioUrl = "";
+            data.audioUrls.clear();
+            data.timeStamp = 0;
+        }
+        getVideo(data, false);
+    }
+
+    static boolean selectPlaybackTracks(PlayerData data) {
+        DashAudioStream audio = AudioTrackPicker.pick(data.dashData);
+        if (audio == null || audio.codecs == null || !audio.codecs.startsWith("mp4a")) return false;
+        ArrayList<String> sounds = buildMediaCandidates(audio.baseUrl, audio.backupUrl);
+        if (sounds.isEmpty()) return false;
+        for (DashVideoStream track : data.dashData.videoStreams) {
+            if (track.id != data.qn || track.codecid != 7) continue;
+            ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
+            if (pictures.isEmpty()) continue;
+            data.videoUrls = pictures;
+            data.videoUrl = pictures.get(0);
+            data.audioUrls = sounds;
+            data.audioUrl = sounds.get(0);
+            return true;
+        }
+        return false;
     }
 
     public static void getVideoDash(PlayerData playerData) throws IOException, JSONException {
@@ -747,6 +787,8 @@ public class PlayerApi {
         switch (playerChoice) {
             case "terminalPlayer":
                 intent.setClass(context, PlayerActivity.class);
+                if (BuildConfig.IJK_DASH && playerData.dashData != null)
+                    intent.putExtra("dashAudio", playerData.audioUrl);
                 intent.putExtra("url", playerData.videoUrl).putExtra("danmaku", playerData.danmakuUrl).putExtra("title", playerData.title).putExtra("aid", playerData.aid).putExtra("cid", playerData.cid).putExtra("mid", playerData.mid).putExtra("progress", playerData.progress).putExtra("live_mode", playerData.isLive()).putExtra("durationMs", playerData.durationMs);
                 //评论时间戳跳转：把强制进度与提示文案带进播放器，起播后跳到指定位置并提示成功
                 if (playerData.forceProgressMs > 0) {

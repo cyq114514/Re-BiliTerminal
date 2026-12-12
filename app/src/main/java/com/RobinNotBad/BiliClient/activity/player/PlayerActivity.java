@@ -59,6 +59,8 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.InteractionDebugActivity;
 import com.RobinNotBad.BiliClient.adapter.QualitySelectorAdapter;
 import com.RobinNotBad.BiliClient.adapter.ViewPointAdapter;
@@ -224,6 +226,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         finish();
     };
     private String video_url, danmaku_url;
+    private String dashAudio;
+    private DashPlaybackProxy dashProxy;
     //MediaSession 的类型被隔离在 MediaSessionHelper 里（API21+ 才加载）：
     //PlayerActivity 自身不能再出现 android.media.session.* 签名，否则 EventBus 反射会在 4.4 上崩
     private MediaSessionHelper mediaSessionHelper;
@@ -648,6 +652,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return false;
 
         video_url = intent.getStringExtra("url");
+        dashAudio = BuildConfig.IJK_DASH ? intent.getStringExtra("dashAudio") : null;
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
 
@@ -2232,6 +2237,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         finishPausedRepaint();
         awaitingPlaybackSurface = false;
         clearBuffering();
+        if (dashProxy != null) {
+            dashProxy.close();
+            dashProxy = null;
+        }
         final IjkMediaPlayer old = ijkPlayer;
         if (old == null) return;
         ijkPlayer = null;
@@ -2507,13 +2516,21 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
-                java.util.Map<String, String> headers = thirdPartyHeaders.isEmpty()
-                        ? PlayerApi.mediaHeadersFor(playUrl)
-                        : thirdPartyHeaders;
-                ijkPlayer.setDataSource(playUrl, headers);
+                if (BuildConfig.IJK_DASH && !isLiveMode && !isThirdPartyPlayback && epid == 0 && aid > 0 && cid > 0) {
+                    // Keep TLS and per-host headers in OkHttp, including the single-file fallback.
+                    dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio), videoDurationMs);
+                    ijkPlayer.setDataSource(dashProxy.url());
+                } else {
+                    ijkPlayer.setDataSource(playUrl, thirdPartyHeaders.isEmpty()
+                            ? PlayerApi.mediaHeadersFor(playUrl) : thirdPartyHeaders);
+                }
             } else
                 ijkPlayer.setDataSource(nowurl);
         } catch (IOException e) {
+            if (dashAudio != null) {
+                switchQuality(currentQuality, true);
+                return;
+            }
             e.printStackTrace();
         }
 
@@ -2589,6 +2606,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     + " | 第三方=" + isThirdPartyPlayback
                     + " | url=" + com.RobinNotBad.BiliClient.source.resolve.MediaUrls.summarize(video_url)
                     + " | 头=" + thirdPartyHeaders.keySet());
+            if (dashProxy != null && dashAudio != null) {
+                switchQuality(currentQuality, true);
+                return true;
+            }
             //第三方线路实测播不了：自动屏蔽，返回选集页后这条不会再出现，也不再为它等超时。
             //屏蔽有 12h 期限且可在选集页「恢复」，一次 CDN 抖动不会永久丢线路。
             if (isThirdPartyPlayback && !thirdChannelKey.isEmpty()) {
@@ -7824,7 +7845,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 playerData.currentPageIndex = currentPageIndex;
 
                 if (isOnlineVideo) {
-                    PlayerApi.getVideo(playerData, false);
+                    PlayerApi.getOnlineVideo(playerData);
                 } else {
                     runOnUiThread(() -> MsgUtil.showMsg("本地视频暂不支持切换分P"));
                     return;
@@ -7851,6 +7872,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     lastReportedProgressSec = -1;
                     lastReportedProgressMs = -1;
                     video_url = playerData.videoUrl;
+                    dashAudio = playerData.dashData == null ? null : playerData.audioUrl;
                     videoDurationMs = playerData.durationMs;
                     danmaku_url = playerData.danmakuUrl;
                     text_title.setText(newTitle);
@@ -7975,11 +7997,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void switchQuality(int newQuality) {
-        if (!isOnlineVideo || newQuality == currentQuality) {
+        switchQuality(newQuality, false);
+    }
+
+    private void switchQuality(int newQuality, boolean fallback) {
+        if (!isOnlineVideo || (!fallback && newQuality == currentQuality)) {
             return;
         }
 
-        MsgUtil.showMsg("正在切换清晰度...");
+        MsgUtil.showMsg(fallback ? "DASH 播放失败，正在切换 MP4" : "正在切换清晰度...");
 
         final int myToken = ++switchToken;
 
@@ -7995,13 +8021,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 playerData.cids = cids;
                 playerData.currentPageIndex = currentPageIndex;
 
-                PlayerApi.getVideo(playerData, false);
+                if (fallback) PlayerApi.getVideo(playerData, false);
+                else PlayerApi.getOnlineVideo(playerData);
 
                 runOnUiThread(() -> {
                     if (destroyed || myToken != switchToken)
                         return;
 
-                    final long currentPosition = video_now;
+                    final long currentPosition = fallback && !isPrepared ? progress_history : video_now;
 
                     //先摘掉播放状态再释放，避免进度定时器在 release 期间读到已释放实例
                     isPrepared = false;
@@ -8009,6 +8036,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     retirePlayer();
 
                     video_url = playerData.videoUrl;
+                    dashAudio = playerData.dashData == null ? null : playerData.audioUrl;
                     videoDurationMs = playerData.durationMs;
                     currentQuality = newQuality;
 
@@ -8033,7 +8061,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             } catch (Exception e) {
                 //同上：只留一句准确的失败提示（R4）
                 Logu.e("清晰度", "切换失败：" + e);
-                runOnUiThread(() -> MsgUtil.showMsg("清晰度切换失败"));
+                runOnUiThread(() -> {
+                    if (destroyed || myToken != switchToken) return;
+                    if (fallback) {
+                        playerError = true;
+                        isPlaying = false;
+                        loading_info.setVisibility(View.VISIBLE);
+                        loading_text0.setText("MP4 加载失败，请点播放键重试");
+                        anim_loading.stop();
+                        showcon();
+                    }
+                    MsgUtil.showMsg("清晰度切换失败");
+                });
             }
         });
     }
@@ -8550,7 +8589,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
                 }
                 
-                PlayerApi.getVideo(playerData, false);
+                PlayerApi.getOnlineVideo(playerData);
 
                 runOnUiThread(() -> {
                     if (destroyed)
@@ -8569,6 +8608,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                     cid = targetCid;
                     video_url = playerData.videoUrl;
+                    dashAudio = playerData.dashData == null ? null : playerData.audioUrl;
                     videoDurationMs = playerData.durationMs;
                     danmaku_url = playerData.danmakuUrl;
                     text_title.setText(newData.title);
