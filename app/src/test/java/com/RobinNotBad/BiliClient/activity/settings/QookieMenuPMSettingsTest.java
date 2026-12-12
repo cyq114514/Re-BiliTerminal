@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -65,7 +67,9 @@ public class QookieMenuPMSettingsTest {
     @Test
     public void pageStylePageHasNewSwitches() {
         List<SettingSection> s = SettingQookiePageActivity.buildSections(ctx());
-        assertTrue("应有视频卡片样式开关", hasId(s, SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE));
+        //视频卡片封面样式开关已按需求移到「设置 → 界面设置」，本页不再保留
+        assertFalse("封面卡片开关不应再留在 qookie 页面样式页",
+                hasId(s, SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE));
         assertTrue("应有随滚动刷新按钮开关", hasId(s, SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE));
         assertTrue("应有屏幕正中滚动开关", hasId(s, SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE));
         //半圆边缘已按用户要求移除
@@ -73,5 +77,19 @@ public class QookieMenuPMSettingsTest {
             assertTrue("不应残留半圆边缘开关",
                     x.id == null || !x.id.equals("qookie_half_circle_edge"));
         }
+    }
+
+    @Test
+    public void coverCardSwitchMovedToUiSettings() {
+        //「界面设置」页布局里应有封面卡片开关，且是一个可勾选的 SwitchMaterial
+        android.view.View root = android.view.LayoutInflater.from(
+                new androidx.appcompat.view.ContextThemeWrapper(
+                        ctx(), com.RobinNotBad.BiliClient.R.style.Theme_BiliClient))
+                .inflate(com.RobinNotBad.BiliClient.R.layout.activity_setting_ui, null);
+        android.view.View sw = root.findViewById(
+                com.RobinNotBad.BiliClient.R.id.switch_cover_card);
+        assertNotNull("界面设置页应有视频卡片封面样式开关", sw);
+        assertTrue("封面卡片开关应为 SwitchMaterial",
+                sw instanceof com.google.android.material.switchmaterial.SwitchMaterial);
     }
 }

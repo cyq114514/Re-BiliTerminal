@@ -164,6 +164,22 @@ public class SettingUIActivity extends BaseActivity {
                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, isChecked);
                 MsgUtil.showMsg(isChecked ? "已开启液态玻璃\n返回其他页面后生效" : "已关闭液态玻璃");
             });
+            //视频卡片封面样式（自 qookie 页面样式设置迁入「界面设置」）：
+            //即时写 SP，返回视频列表等页面重新 build 卡片时生效；封面样式本身仍需 qookie 主题全局开关开启。
+            SwitchMaterial coverCard = findViewById(R.id.switch_cover_card);
+            if (coverCard != null) {
+                coverCard.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false));
+                coverCard.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    //程序化 setState（如「恢复默认」拨回开关）与现状一致时忽略，避免多弹一次提示
+                    if (isChecked == SharedPreferencesUtil.getBoolean(
+                            SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false)) return;
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, isChecked);
+                    MsgUtil.showMsg(isChecked ? "已开启视频卡片封面样式\n返回视频列表生效"
+                            : "已关闭视频卡片封面样式");
+                });
+            }
+
             SwitchMaterial newUi = findViewById(R.id.switch_new_ui);
             newUi.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true));
             newUi.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -462,6 +478,10 @@ public class SettingUIActivity extends BaseActivity {
                                 if (cardStrokeInput != null) cardStrokeInput.setText("100");
                                 if (animScaleInput != null) animScaleInput.setText("100");
                                 if (liquidGlass != null) liquidGlass.setChecked(false);
+                                SharedPreferencesUtil.putBoolean(
+                                        SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false);
+                                SwitchMaterial coverCardReset = findViewById(R.id.switch_cover_card);
+                                if (coverCardReset != null) coverCardReset.setChecked(false);
                                 //主题配色一并恢复：#FE679A 及其派生色与原版完全一致
                                 ThemeManager.resetToDefault();
                                 updateBgImageState();
