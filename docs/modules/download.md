@@ -55,7 +55,7 @@
 3. 取任务 `getFirst:871`：优先上次 `firstDown` 行，被删则回退全表；只跳过 `state=error`（`:887`）。
 4. 现取流：播放地址不落库（几小时过期），每次下载现场取；候选来自 `PlayerApi.buildMediaCandidates`（官方 CDN 优先、PCDN 垫底）。
 5. 逐候选 `downFile` → `CompletedDownload`：每个响应写到目标同目录的随机临时文件，非空且完整时才替换。新缓存目录由可读标题与 B 站内容标识或第三方直链摘要组成；旧目录不迁移，仍可从本地列表打开。
-6. DASH：`downloadDashPair:600` 双轨下载 → `mergeAv:620` → 成功删临时双轨；失败返回 `ERR_UNKNOWN` 并提示重新下载。
+6. DASH：双轨在下载前检查 Android 版本；`downloadDashPair` 下载双轨后用 `mergeAv` 合并，按已处理数据量刷新进度，保存成品后才显示 100%。合并失败标为错误并说明原因；封面在媒体落盘后下载，不覆盖已有封面。
 7. 收尾 `:396-448`：确认无 `.DOWNLOADING` → 成功通知 → `deleteSection` → `refreshLocalList`；`finally` 里 `started=false`、`WORKER_RUNNING=false`、`stopSelf()`。
 
 ## 常见坑
