@@ -5,12 +5,9 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.os.Build;
-import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.ViewTreeObserver;
-import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
@@ -44,7 +41,7 @@ public final class WearEdgeCards extends RecyclerView.OnScrollListener
     private boolean posted;
 
     static void install(RecyclerView list) {
-        if (list.getTag(R.id.wear_edge_cards_controller) != null || !isSupported(list.getContext())
+        if (list.getTag(R.id.wear_edge_cards_controller) != null || !isSupported()
                 || !isActivityContentList(list)) return;
         WearEdgeCards controller = new WearEdgeCards(list);
         list.setTag(R.id.wear_edge_cards_controller, controller);
@@ -88,7 +85,7 @@ public final class WearEdgeCards extends RecyclerView.OnScrollListener
         boolean round = ScreenProfile.isRoundScreen(context);
         scaleAmount = strengthPercent(SharedPreferencesUtil.LIST_EDGE_SCALE, defaultScale(round), MAX_SCALE) / 100f;
         fadeAmount = strengthPercent(SharedPreferencesUtil.LIST_EDGE_FADE, defaultFade(round), MAX_FADE) / 100f;
-        enabled = Build.VERSION.SDK_INT >= 26 && isSupported(context)
+        enabled = Build.VERSION.SDK_INT >= 26
                 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false)
                 && DesignTokens.duration(DesignTokens.DURATION_STATE_MS) > 0
                 && ValueAnimator.areAnimatorsEnabled()
@@ -130,16 +127,13 @@ public final class WearEdgeCards extends RecyclerView.OnScrollListener
         prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener);
     }
 
-    public static boolean isSupported(Context context) {
-        if (Build.VERSION.SDK_INT < 26) return false;
-        if (context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH)) return true;
-        WindowManager wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
-        if (wm == null || wm.getDefaultDisplay() == null) return false;
-        DisplayMetrics dm = new DisplayMetrics();
-        wm.getDefaultDisplay().getRealMetrics(dm);
-        int longer = Math.max(dm.widthPixels, dm.heightPixels);
-        int shorter = Math.min(dm.widthPixels, dm.heightPixels);
-        return shorter > 0 && longer <= 280 * dm.density && longer <= shorter * 1.12f;
+    public static boolean isSupported() {
+        return supportsSdk(Build.VERSION.SDK_INT);
+    }
+
+    // 部分全安卓手表未声明 FEATURE_WATCH，调整显示密度也不应影响开关可见性。
+    static boolean supportsSdk(int sdk) {
+        return sdk >= Build.VERSION_CODES.O;
     }
 
     @Override public void onScrolled(@NonNull RecyclerView recycler, int dx, int dy) { schedule(); }

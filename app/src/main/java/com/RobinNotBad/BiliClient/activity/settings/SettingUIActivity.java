@@ -128,7 +128,7 @@ public class SettingUIActivity extends BaseActivity {
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100)));
 
             View edgeSettings = findViewById(R.id.list_edge_motion_settings);
-            if (!WearEdgeCards.isSupported(this)) edgeSettings.setVisibility(View.GONE);
+            if (!WearEdgeCards.isSupported()) edgeSettings.setVisibility(View.GONE);
             SwitchMaterial edgeMotion = findViewById(R.id.switch_list_edge_motion);
             SeekBar edgeScale = findViewById(R.id.list_edge_scale_slider);
             SeekBar edgeFade = findViewById(R.id.list_edge_fade_slider);
@@ -142,6 +142,12 @@ public class SettingUIActivity extends BaseActivity {
                     R.string.list_edge_motion_fade, SharedPreferencesUtil.LIST_EDGE_FADE,
                     defaultEdgeFade, WearEdgeCards.MAX_FADE);
             edgeMotion.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false));
+            String searchTitle = getIntent().getStringExtra(SettingSearchActivity.EXTRA_SCROLL_TITLE);
+            if (savedInstanceState == null && edgeSettings.getVisibility() == View.VISIBLE
+                    && searchTitle != null && searchTitle.startsWith(getString(R.string.list_edge_motion_title))) {
+                edgeMotion.post(() -> edgeMotion.requestRectangleOnScreen(
+                        new android.graphics.Rect(0, 0, edgeMotion.getWidth(), edgeMotion.getHeight()), true));
+            }
             edgeScale.setEnabled(edgeMotion.isChecked());
             edgeFade.setEnabled(edgeMotion.isChecked());
             edgeMotion.setOnCheckedChangeListener((button, enabled) -> {

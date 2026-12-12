@@ -470,7 +470,7 @@
     <string name="webview_unavailable_settings">打开系统设置</string>
     <string name="webview_unavailable_back">返回</string>
     <string name="list_edge_motion_title">列表卡片边缘动画</string>
-    <string name="list_edge_motion_summary">Android 8.0 及以上手表可用。竖向卡片滚到边缘时缩小、淡出；关闭界面动画时不生效。力度设为 0 即取消对应效果。</string>
+    <string name="list_edge_motion_summary">Android 8.0 及以上设备可用。竖向卡片滚到边缘时缩小、淡出；关闭界面动画时不生效。力度设为 0 即取消对应效果。</string>
     <string name="list_edge_motion_scale">边缘缩小幅度：%1$d%%</string>
     <string name="list_edge_motion_fade">边缘淡化幅度：%1$d%%</string>
     <string name="player_interaction_backtrack">回到上一次选择</string>

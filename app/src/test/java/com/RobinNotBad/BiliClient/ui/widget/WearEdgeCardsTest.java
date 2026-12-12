@@ -3,9 +3,17 @@ package com.RobinNotBad.BiliClient.ui.widget;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class WearEdgeCardsTest {
+    @Test public void supportDependsOnlyOnAndroidVersion() {
+        assertFalse(WearEdgeCards.supportsSdk(25));
+        assertTrue(WearEdgeCards.supportsSdk(26));
+        assertTrue(WearEdgeCards.supportsSdk(28));
+        assertTrue(WearEdgeCards.supportsSdk(33));
+    }
+
     @Test public void viewportCenterAndBandBoundaryStayUntouched() {
         assertEquals(0f, WearEdgeCards.edgeStrength(100, 0, 200, false, false), 0f);
         assertEquals(0f, WearEdgeCards.edgeStrength(30, 0, 200, false, false), 0f);
