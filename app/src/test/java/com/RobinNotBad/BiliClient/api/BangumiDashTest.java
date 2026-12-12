@@ -63,7 +63,22 @@ public class BangumiDashTest {
         assertTrue(data.audioUrls.isEmpty());
         assertEquals("", data.audioUrl);
         assertEquals(64, data.qn);
+        assertArrayEquals(new int[]{64}, data.qnValueList);
+        assertArrayEquals(new String[]{"720P"}, data.qnStrList);
         assertEquals(23000, data.progress);
+    }
+
+    @Test public void fileQualityRequiresMatchingLabelsAndValues() throws Exception {
+        PlayerData data = episode();
+        PlayerApi.getBangumi(data, false, false, url ->
+                v2(FILE.replace("quality:64", "quality:64,accept_quality:[80,64],accept_description:['高清']")));
+        assertArrayEquals(new int[]{64}, data.qnValueList);
+        assertArrayEquals(new String[]{"720P"}, data.qnStrList);
+
+        PlayerApi.getBangumi(data, false, false, url ->
+                v2(FILE.replace("quality:64", "quality:64,accept_quality:[64,16],accept_description:['高清','流畅']")));
+        assertArrayEquals(new int[]{64, 16}, data.qnValueList);
+        assertArrayEquals(new String[]{"高清", "流畅"}, data.qnStrList);
     }
 
     @Test public void missingAudioRetriesV2WithSingleFileAndKeepsProgress() throws Exception {

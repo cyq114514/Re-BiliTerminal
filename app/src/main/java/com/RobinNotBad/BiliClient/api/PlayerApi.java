@@ -523,6 +523,25 @@ public class PlayerApi {
         return result;
     }
 
+    private static void applyBangumiFileQuality(PlayerData data, PlayUrlData stream) {
+        if (stream.quality > 0) data.qn = stream.quality;
+        if (stream.accept_quality != null && !stream.accept_quality.isEmpty()
+                && stream.accept_description != null && stream.accept_description.size() == stream.accept_quality.size()
+                && !stream.accept_quality.contains(null) && !stream.accept_description.contains(null)) {
+            data.qnStrList = stream.accept_description.toArray(new String[0]);
+            data.qnValueList = new int[stream.accept_quality.size()];
+            for (int i = 0; i < data.qnValueList.length; i++) data.qnValueList[i] = stream.accept_quality.get(i);
+            return;
+        }
+        // 切换时播放器会保留旧列表，必须明确替换，避免继续展示上一条 DASH 流的档位。
+        String name = "当前画质";
+        for (Map.Entry<String, Integer> entry : PlaybackQualityPolicy.choices(true).entrySet()) {
+            if (entry.getValue() == stream.quality) name = entry.getKey();
+        }
+        data.qnStrList = new String[]{name};
+        data.qnValueList = new int[]{data.qn};
+    }
+
     private static boolean hasDurl(PlayUrlData stream) {
         return stream != null && stream.durl != null && !stream.durl.isEmpty()
                 && stream.durl.get(0) != null && stream.durl.get(0).url != null
@@ -620,19 +639,13 @@ public class PlayerApi {
             DurlItem file = stream.durl.get(0);
             playerData.videoUrls = buildMediaCandidates(file.url, file.backup_url);
             playerData.videoUrl = playerData.videoUrls.isEmpty() ? file.url : playerData.videoUrls.get(0);
-            if (stream.quality > 0) playerData.qn = stream.quality;
+            applyBangumiFileQuality(playerData, stream);
         }
         playerData.danmakuUrl = "https://comment.bilibili.com/" + playerData.cid + ".xml";
         playerData.cidHistory = playerData.cid;
         playerData.durationMs = stream.timelength;  //弹幕分段数按真实时长算（F4）
         //片头/片尾片段：随取流响应一起下发，直接交给播放器做跳过判定（派生的展示数据，取不到就是 null）
         playerData.clipInfoList = stream.clip_info_list;
-        if (playerData.dashData == null && stream.accept_description != null && stream.accept_quality != null) {
-            playerData.qnStrList = stream.accept_description.toArray(new String[0]);
-            int[] qnValueList = new int[stream.accept_quality.size()];
-            for (int i = 0; i < qnValueList.length; i++) qnValueList[i] = stream.accept_quality.get(i);
-            playerData.qnValueList = qnValueList;
-        }
         if (!resume) return;
         ProgressDiag.log("服务端进度", "epid=" + playerData.epid + "/服务端=" + confirmedEpid
                 + " v2 watch_progress=" + describeWatchProgress(watchProgress)
