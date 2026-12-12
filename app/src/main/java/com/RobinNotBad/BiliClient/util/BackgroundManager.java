@@ -19,6 +19,9 @@ import com.RobinNotBad.BiliClient.ui.theme.ImageSeeder;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 自定义背景底图：管理「选图 → 压缩存入私有目录 → 各页面铺底 → 暗度调节」。
@@ -81,9 +84,39 @@ public class BackgroundManager {
     private static final int MAX_EDGE = 1600;
     private static final Object TAG = new Object();
 
-    /** 进程内缓存：同一次运行内多个页面共用一张解码结果，避免每次 onCreate 都读盘解码 */
-    private static Bitmap cached;
-    private static String cachedPath;
+    // 解码全局串行，后续页面复用同一张图；页面读取快照不参与写锁。
+    private static final ExecutorService DECODER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "wallpaper-decode");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final Object FILE_COMMIT = new Object();
+    private static final DecodeCache<Bitmap> CACHE = new DecodeCache<>();
+
+    static final class DecodeCache<T> {
+        static final class Snapshot<T> {
+            final long generation;
+            final T value;
+            Snapshot(long generation, T value) {
+                this.generation = generation;
+                this.value = value;
+            }
+        }
+
+        private volatile Snapshot<T> current = new Snapshot<>(0, null);
+
+        Snapshot<T> read() { return current; }
+
+        synchronized void invalidate() {
+            current = new Snapshot<>(current.generation + 1, null);
+        }
+
+        synchronized boolean publish(long generation, T value) {
+            if (generation != current.generation || current.value != null) return false;
+            current = new Snapshot<>(generation, value);
+            return true;
+        }
+    }
 
     private BackgroundManager() {
     }
@@ -115,7 +148,9 @@ public class BackgroundManager {
     public static boolean importImage(Context context, Uri uri) {
         if (context == null || uri == null) return false;
         InputStream in = null;
-        FileOutputStream out = null;
+        File staging = null;
+        Bitmap bitmap = null;
+        final long requestVersion = CACHE.read().generation;
         try {
             //第一遍只读尺寸，用于算采样率
             BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -130,49 +165,47 @@ public class BackgroundManager {
             opts.inSampleSize = calcSampleSize(bounds.outWidth, bounds.outHeight, MAX_EDGE);
             opts.inPreferredConfig = Bitmap.Config.RGB_565;   //背景不做透明，RGB_565 省一半内存
             in = context.getContentResolver().openInputStream(uri);
-            Bitmap bitmap = BitmapFactory.decodeStream(in, null, opts);
+            bitmap = BitmapFactory.decodeStream(in, null, opts);
             if (bitmap == null) return false;
 
             File target = backgroundFile(context);
-            out = new FileOutputStream(target);
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out);
-            out.flush();
-
-            //主色提取顺手在这里做掉：位图已经在内存里，且本方法本来就在后台线程；
-            //落盘后开屏与全站强调色都能零成本读到（见 ThemeManager 的有效种子解析）
+            staging = File.createTempFile("wallpaper-", ".jpg", target.getParentFile());
+            try (FileOutputStream out = new FileOutputStream(staging)) {
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)) return false;
+            }
             int seed = ImageSeeder.extractSeed(bitmap);
             float luma = ImageSeeder.averageLuminance(bitmap);
-            bitmap.recycle();
 
-            SharedPreferencesUtil.putString(KEY_PATH, target.getAbsolutePath());
-            SharedPreferencesUtil.putInt(KEY_SEED, seed);
-            SharedPreferencesUtil.putFloat(KEY_LUMA, luma);
-            SharedPreferencesUtil.putBoolean(KEY_SEED_DONE, true);
-            SharedPreferencesUtil.putInt(KEY_SEED_VERSION, SEED_VERSION);
-            //换了图，缓存必须失效
-            resetCache();
+            // 文件替换与颜色记录一起发布，不把未写完的图片交给读者。
+            synchronized (FILE_COMMIT) {
+                if (CACHE.read().generation != requestVersion || !staging.renameTo(target)) return false;
+                CACHE.invalidate();
+                android.content.SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+                if (prefs != null) prefs.edit().putString(KEY_PATH, target.getAbsolutePath())
+                        .putInt(KEY_SEED, seed).putFloat(KEY_LUMA, luma)
+                        .putBoolean(KEY_SEED_DONE, true).putInt(KEY_SEED_VERSION, SEED_VERSION).apply();
+            }
             return true;
         } catch (Throwable e) {
             Logu.e("background", "导入背景图失败：" + e);
             return false;
         } finally {
             closeQuietly(in);
-            closeQuietly(out);
+            if (bitmap != null) bitmap.recycle();
+            if (staging != null) staging.delete();
         }
     }
 
-    /** 删除已保存的背景图并关闭开关 */
+    /** 删除已保存的背景图并关闭开关；由调用方安排在后台。 */
     public static void clear(Context context) {
-        File f = backgroundFile(context);
-        if (f.isFile() && !f.delete()) Logu.e("background", "删除背景图失败");
-        SharedPreferencesUtil.putString(KEY_PATH, "");
-        SharedPreferencesUtil.putBoolean(KEY_ENABLE, false);
-        //主色跟着图一起失效，否则删图后还会残留一个"来自背景图"的主题色
-        SharedPreferencesUtil.removeValue(KEY_SEED);
-        SharedPreferencesUtil.removeValue(KEY_LUMA);
-        SharedPreferencesUtil.removeValue(KEY_SEED_DONE);
-        SharedPreferencesUtil.removeValue(KEY_SEED_VERSION);
-        resetCache();
+        synchronized (FILE_COMMIT) {
+            File file = backgroundFile(context);
+            if (file.isFile() && !file.delete()) Logu.e("background", "删除背景图失败");
+            CACHE.invalidate();
+            android.content.SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+            if (prefs != null) prefs.edit().putString(KEY_PATH, "").putBoolean(KEY_ENABLE, false)
+                    .remove(KEY_SEED).remove(KEY_LUMA).remove(KEY_SEED_DONE).remove(KEY_SEED_VERSION).apply();
+        }
     }
 
     /**
@@ -210,13 +243,6 @@ public class BackgroundManager {
         return Math.max(0f, Math.min(1f, luma * (1f - dim)));
     }
 
-    private static void resetCache() {
-        synchronized (BackgroundManager.class) {
-            cached = null;
-            cachedPath = null;
-        }
-    }
-
     private static void closeQuietly(java.io.Closeable c) {
         if (c == null) return;
         try {
@@ -233,48 +259,41 @@ public class BackgroundManager {
         return Math.max(1, sample);
     }
 
-    /** 读取（并缓存）背景图；不可用或解码失败返回 null */
-    private static Bitmap getBitmap(Context context) {
-        File file = backgroundFile(context);
-        if (!file.isFile()) return null;
-        String path = file.getAbsolutePath();
-        synchronized (BackgroundManager.class) {
-            if (cached != null && !cached.isRecycled() && path.equals(cachedPath)) return cached;
-            try {
-                BitmapFactory.Options opts = new BitmapFactory.Options();
-                opts.inPreferredConfig = Bitmap.Config.RGB_565;
-                cached = BitmapFactory.decodeFile(path, opts);
-                cachedPath = path;
-                backfillSeedIfNeeded(cached);
-                return cached;
-            } catch (Throwable e) {
-                Logu.e("background", "解码背景图失败：" + e);
-                cached = null;
-                cachedPath = null;
-                return null;
+    /** 仅在单一解码线程读取磁盘，未变化的图片只解码一次。 */
+    private static DecodeCache.Snapshot<Bitmap> decode(Context context, long generation) {
+        DecodeCache.Snapshot<Bitmap> snapshot = CACHE.read();
+        if (snapshot.generation != generation || snapshot.value != null) return snapshot;
+        Bitmap bitmap = null;
+        boolean published = false;
+        try {
+            File file = backgroundFile(context);
+            if (!file.isFile()) return snapshot;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+            if (bitmap == null) return snapshot;
+            boolean seedNeeded = !SharedPreferencesUtil.getBoolean(KEY_SEED_DONE, false)
+                    || SharedPreferencesUtil.getInt(KEY_SEED_VERSION, 0) != SEED_VERSION;
+            int seed = seedNeeded ? ImageSeeder.extractSeed(bitmap) : 0;
+            float luminance = seedNeeded ? ImageSeeder.averageLuminance(bitmap) : -1f;
+            // 只在最后发布时加锁；耗时的解码和取色都在锁之外。
+            synchronized (FILE_COMMIT) {
+                published = CACHE.publish(generation, bitmap);
+                if (!published) return CACHE.read();
+                android.content.SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+                if (seedNeeded && prefs != null) {
+                    prefs.edit().putInt(KEY_SEED, seed).putFloat(KEY_LUMA, luminance)
+                            .putBoolean(KEY_SEED_DONE, true).putInt(KEY_SEED_VERSION, SEED_VERSION).apply();
+                }
+                return CACHE.read();
             }
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Logu.e("background", "解码背景图失败：" + e);
+            return CACHE.read();
+        } finally {
+            // 发布过的位图可能仍被可见页面使用，不回收。
+            if (bitmap != null && !published) bitmap.recycle();
         }
-    }
-
-    /**
-     * 老版本导入的图没有主色记录：解码本来就在后台线程，顺手补算一次。
-     *
-     * <p>补算结果要下次启动才生效（本次进程里主题色已经渲染完，中途换色只会让
-     * 光晕和文字色对不上，见 {@code ThemeManager.refreshSeed} 的说明）。
-     * 失败也写哨兵值，避免每次解码都重算一遍注定失败的量化。
-     */
-    private static void backfillSeedIfNeeded(Bitmap bitmap) {
-        if (bitmap == null || bitmap.isRecycled()) return;
-        //算过、且是当前算法算的，才跳过；旧版本存的颜色（哪怕当时算出来了）也要重算
-        if (SharedPreferencesUtil.getBoolean(KEY_SEED_DONE, false)
-                && SharedPreferencesUtil.getInt(KEY_SEED_VERSION, 0) == SEED_VERSION) return;
-        int seed = ImageSeeder.extractSeed(bitmap);
-        float luma = ImageSeeder.averageLuminance(bitmap);
-        SharedPreferencesUtil.putInt(KEY_SEED, seed);
-        SharedPreferencesUtil.putFloat(KEY_LUMA, luma);
-        SharedPreferencesUtil.putBoolean(KEY_SEED_DONE, true);
-        SharedPreferencesUtil.putInt(KEY_SEED_VERSION, SEED_VERSION);
-        Logu.d("background", "背景图主色计算完成：" + Integer.toHexString(seed) + "，亮度 " + luma);
     }
 
     /**
@@ -329,29 +348,27 @@ public class BackgroundManager {
      * <p>用主线程 Handler 而不是 {@code View.post}：后者在视图尚未 attach 时会把任务压进
      * 一个待执行队列，若这个 View 始终没被 attach 就永远不会执行。
      */
-    private static void loadInto(final ImageView image, Context context) {
+    private static void loadInto(ImageView image, Context context) {
         final Context appContext = context.getApplicationContext() != null
                 ? context.getApplicationContext() : context;
-        Bitmap cachedBitmap = peekCache(appContext);
-        if (cachedBitmap != null) {
-            image.setImageBitmap(cachedBitmap);
+        final DecodeCache.Snapshot<Bitmap> snapshot = CACHE.read();
+        if (snapshot.value != null) {
+            image.setImageBitmap(snapshot.value);
             return;
         }
-        CenterThreadPool.run(() -> {
-            final Bitmap bitmap = getBitmap(appContext);
-            if (bitmap == null) return;
-            new Handler(Looper.getMainLooper()).post(() -> image.setImageBitmap(bitmap));
+        final WeakReference<ImageView> owner = new WeakReference<>(image);
+        final long generation = snapshot.generation;
+        DECODER.execute(() -> {
+            if (owner.get() == null) return;
+            DecodeCache.Snapshot<Bitmap> result = decode(appContext, generation);
+            if (result.value == null || result.generation != generation) return;
+            new Handler(Looper.getMainLooper()).post(() -> {
+                ImageView view = owner.get();
+                if (view != null && view.getTag() == TAG && result == CACHE.read() && isEnabled()) {
+                    view.setImageBitmap(result.value);
+                }
+            });
         });
-    }
-
-    /** 只看进程内缓存、不触发解码：用于判断能否同步填图 */
-    private static Bitmap peekCache(Context context) {
-        File file = backgroundFile(context);
-        synchronized (BackgroundManager.class) {
-            if (cached != null && !cached.isRecycled()
-                    && file.getAbsolutePath().equals(cachedPath)) return cached;
-        }
-        return null;
     }
 
     /** 把暗度换算成黑色叠加强度。0 时清掉滤镜，让原图明亮显示 */
