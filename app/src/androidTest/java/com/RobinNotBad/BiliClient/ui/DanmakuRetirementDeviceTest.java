@@ -88,6 +88,41 @@ public class DanmakuRetirementDeviceTest {
         }
     }
 
+    @Test(timeout = 22000)
+    public void stuckRetirementStopsWaitingWithoutStartingAnotherEngine() throws Exception {
+        DanmakuView view = makeView();
+        SlowParser old = new SlowParser(16);
+        CountDownLatch oldPrepared = new CountDownLatch(1);
+        CountDownLatch stalePrepared = new CountDownLatch(1);
+        CountDownLatch discarded = new CountDownLatch(1);
+        EmptyParser pending = new EmptyParser() {
+            @Override public void release() {
+                discarded.countDown();
+                super.release();
+            }
+        };
+        try {
+            onMain(() -> prepare(view, old, oldPrepared));
+            assertTrue(oldPrepared.await(5, TimeUnit.SECONDS));
+            onMain(() -> {
+                view.resetForPlayback();
+                prepare(view, pending, stalePrepared);
+                view.start(0);
+            });
+            assertTrue(old.releasing.await(5, TimeUnit.SECONDS));
+            assertTrue("待启动解析器应该在超时后释放，而不是无期限轮询",
+                    discarded.await(9, TimeUnit.SECONDS));
+            assertEquals(1, stalePrepared.getCount());
+            onMain(() -> {
+                view.start(0);
+                assertNull("没有显式准备时不可绕过隔离", view.getHandler());
+            });
+        } finally {
+            old.allowRelease.countDown();
+            onMain(view::releaseForPlaybackEnd);
+        }
+    }
+
     private static DanmakuView makeView() {
         DanmakuView[] result = new DanmakuView[1];
         onMain(() -> {
@@ -121,11 +156,16 @@ public class DanmakuRetirementDeviceTest {
         final CountDownLatch releasing = new CountDownLatch(1);
         final CountDownLatch allowRelease = new CountDownLatch(1);
         final AtomicBoolean onMain = new AtomicBoolean();
+        final int maxHoldSeconds;
+
+        SlowParser() { this(7); }
+        SlowParser(int maxHoldSeconds) { this.maxHoldSeconds = maxHoldSeconds; }
+
         @Override public void release() {
             onMain.set(Looper.myLooper() == Looper.getMainLooper());
             releasing.countDown();
             try {
-                allowRelease.await(7, TimeUnit.SECONDS);
+                allowRelease.await(maxHoldSeconds, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }

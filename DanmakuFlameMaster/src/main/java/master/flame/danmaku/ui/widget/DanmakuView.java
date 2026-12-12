@@ -72,7 +72,9 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
     private BaseDanmakuParser deferredParser;
     private DanmakuContext deferredConfig;
     private Long deferredStart;
-    private long nextRetirementWarning;
+    private static final long RETIREMENT_TIMEOUT_MS = 6000L;
+    private long deferredDeadline;
+    private boolean requiresFreshPrepare;
     private final Runnable retryPrepare = this::prepareDeferred;
 
     private boolean isSurfaceCreated;
@@ -255,12 +257,17 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
         LIFECYCLE.removeCallbacks(retryPrepare);
         if (playbackReleased || deferredParser == null) return;
         if (isRetiring()) {
-            long now = android.os.SystemClock.uptimeMillis();
-            if (now >= nextRetirementWarning) {
-                android.util.Log.w(TAG, "弹幕旧会话尚未退出，新会话继续等待");
-                nextRetirementWarning = now + 5000;
+            long left = deferredDeadline - SystemClock.uptimeMillis();
+            if (left <= 0) {
+                // 旧 DFM 引擎的缓存是进程共享的，不能强行并行重启。
+                // 停止轮询和等待中的解析器；视频本身继续播放。以后显式 prepare 可重试。
+                requiresFreshPrepare = true;
+                deferredStart = null;
+                discardDeferredParser();
+                android.util.Log.w(TAG, "旧弹幕引擎释放超时；本次跳过弹幕，不中断视频");
+                return;
             }
-            LIFECYCLE.postDelayed(retryPrepare, 50);
+            LIFECYCLE.postDelayed(retryPrepare, Math.min(left, left > RETIREMENT_TIMEOUT_MS - 1000 ? 50 : 250));
             return;
         }
         BaseDanmakuParser parser = deferredParser;
@@ -316,11 +323,12 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
             releaseUnusedParser(parser);
             return;
         }
+        requiresFreshPrepare = false;
         if (handler == null && (isRetiring() || deferredParser != null || deferredStart != null)) {
             if (deferredParser != parser) discardDeferredParser();
             deferredParser = parser;
             deferredConfig = config;
-            nextRetirementWarning = android.os.SystemClock.uptimeMillis() + 2000;
+            deferredDeadline = SystemClock.uptimeMillis() + RETIREMENT_TIMEOUT_MS;
             prepareDeferred();
             return;
         }
@@ -541,7 +549,7 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
                 LIFECYCLE.post(() -> start(position));
                 return;
             }
-            if (playbackReleased) return;
+            if (playbackReleased || requiresFreshPrepare) return;
             if (isRetiring() || deferredParser != null) {
                 deferredStart = position;
                 return;
