@@ -13,13 +13,16 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.ArrayList;
+import java.util.List;
+import okhttp3.HttpUrl;
+import com.RobinNotBad.BiliClient.util.Logu;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -33,7 +36,7 @@ public final class DashPlaybackProxy implements Closeable {
     private final ServerSocket server;
     private final String path = "/" + UUID.randomUUID() + "/";
     private final String base;
-    private final String video, audio;
+    private final List<HttpUrl> video, audio;
     private final long duration;
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -42,12 +45,32 @@ public final class DashPlaybackProxy implements Closeable {
             .dns(new NetWorkUtil.Inet4Selector()).build();
 
     public DashPlaybackProxy(String video, String audio, long duration) throws IOException {
-        this.video = video;
-        this.audio = audio;
+        this(video, audio, duration, null, null);
+    }
+
+    public DashPlaybackProxy(String video, String audio, long duration,
+                             List<String> videos, List<String> audios) throws IOException {
+        this.video = candidates(video, videos);
+        this.audio = audio == null ? null : candidates(audio, audios);
         this.duration = duration;
         server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
         base = "http://127.0.0.1:" + server.getLocalPort() + path;
         new Thread(this::accept, "ijk-dash").start();
+    }
+
+    private static List<HttpUrl> candidates(String primary, List<String> backups) {
+        List<HttpUrl> result = new ArrayList<>();
+        List<String> urls = new ArrayList<>();
+        urls.add(primary);
+        if (backups != null) urls.addAll(backups);
+        for (String raw : urls) {
+            HttpUrl url = raw == null ? null : HttpUrl.parse(raw);
+            if (url == null) continue;
+            if (!url.isHttps() && NetWorkUtil.isBilibiliHost(url.host()))
+                url = url.newBuilder().scheme("https").build();
+            if (!result.contains(url)) result.add(url);
+        }
+        return result;
     }
 
     public String url() {
@@ -116,15 +139,45 @@ public final class DashPlaybackProxy implements Closeable {
         throw new IOException("HTTP header too long");
     }
 
-    private void forward(String url, String range, OutputStream out) throws IOException {
-        Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
-        for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url).entrySet())
-            request.header(h.getKey(), h.getValue());
-        if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
-        Call call = client.newCall(request.build());
-        if (server.isClosed()) return;
-        try (Response response = call.execute()) {
-            if (!response.isSuccessful() || response.body() == null) {
+    // Retry only before emitting headers. A partially written range must never
+    // be concatenated with a new response from another CDN.
+    private Response open(List<HttpUrl> urls, String range) {
+        String track = urls == video ? "video" : "audio";
+        for (int i = 0; i < urls.size(); i++) {
+            HttpUrl url = urls.get(i);
+            for (int hop = 0; hop <= 3; hop++) {
+                if (server.isClosed()) return null;
+                Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
+                for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url.toString()).entrySet())
+                    request.header(h.getKey(), h.getValue());
+                if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
+                Response response;
+                try {
+                    response = client.newCall(request.build()).execute();
+                } catch (IOException e) {
+                    if (!server.isClosed()) Logu.w("ijk-proxy", track + " #" + i + " " + e.getClass().getSimpleName());
+                    break;
+                }
+                if ((response.code() == 200 || response.code() == 206) && response.body() != null)
+                    return response;
+                try {
+                    Logu.w("ijk-proxy", track + " #" + i + " HTTP " + response.code());
+                    String location = response.header("Location");
+                    if (!response.isRedirect() || location == null) break;
+                    HttpUrl next = url.resolve(location);
+                    if (next == null || !next.isHttps() || !NetWorkUtil.isBilibiliHost(next.host())) break;
+                    url = next;
+                } finally {
+                    response.close();
+                }
+            }
+        }
+        return null;
+    }
+
+    private void forward(List<HttpUrl> urls, String range, OutputStream out) throws IOException {
+        try (Response response = open(urls, range)) {
+            if (response == null) {
                 write(out, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
                 return;
             }

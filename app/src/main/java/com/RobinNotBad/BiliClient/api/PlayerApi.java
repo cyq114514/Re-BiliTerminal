@@ -787,8 +787,13 @@ public class PlayerApi {
         switch (playerChoice) {
             case "terminalPlayer":
                 intent.setClass(context, PlayerActivity.class);
-                if (BuildConfig.IJK_DASH && playerData.dashData != null)
-                    intent.putExtra("dashAudio", playerData.audioUrl);
+                if (BuildConfig.IJK_DASH && (playerData.isVideo() || playerData.isBangumi())) {
+                    intent.putStringArrayListExtra("videoCandidates", playerData.videoUrls);
+                    if (playerData.dashData != null) {
+                        intent.putExtra("dashAudio", playerData.audioUrl);
+                        intent.putStringArrayListExtra("audioCandidates", playerData.audioUrls);
+                    }
+                }
                 intent.putExtra("url", playerData.videoUrl).putExtra("danmaku", playerData.danmakuUrl).putExtra("title", playerData.title).putExtra("aid", playerData.aid).putExtra("cid", playerData.cid).putExtra("mid", playerData.mid).putExtra("progress", playerData.progress).putExtra("live_mode", playerData.isLive()).putExtra("durationMs", playerData.durationMs);
                 //评论时间戳跳转：把强制进度与提示文案带进播放器，起播后跳到指定位置并提示成功
                 if (playerData.forceProgressMs > 0) {

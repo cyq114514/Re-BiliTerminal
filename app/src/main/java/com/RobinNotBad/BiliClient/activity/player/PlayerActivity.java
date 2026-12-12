@@ -227,6 +227,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     };
     private String video_url, danmaku_url;
     private String dashAudio;
+    private java.util.List<String> videoCandidates, audioCandidates;
+
+    private void adoptVideoSource(PlayerData data) {
+        video_url = data.videoUrl;
+        dashAudio = data.dashData == null ? null : data.audioUrl;
+        videoCandidates = data.videoUrls;
+        audioCandidates = data.audioUrls;
+    }
     private DashPlaybackProxy dashProxy;
     //MediaSession 的类型被隔离在 MediaSessionHelper 里（API21+ 才加载）：
     //PlayerActivity 自身不能再出现 android.media.session.* 签名，否则 EventBus 反射会在 4.4 上崩
@@ -652,6 +660,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return false;
 
         video_url = intent.getStringExtra("url");
+        videoCandidates = intent.getStringArrayListExtra("videoCandidates");
+        audioCandidates = intent.getStringArrayListExtra("audioCandidates");
         dashAudio = BuildConfig.IJK_DASH ? intent.getStringExtra("dashAudio") : null;
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
@@ -2516,9 +2526,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
-                if (BuildConfig.IJK_DASH && !isLiveMode && !isThirdPartyPlayback && epid == 0 && aid > 0 && cid > 0) {
+                if (BuildConfig.IJK_DASH && !isLiveMode && !isThirdPartyPlayback && (epid > 0 || (aid > 0 && cid > 0))) {
                     // Keep TLS and per-host headers in OkHttp, including the single-file fallback.
-                    dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio), videoDurationMs);
+                    dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio),
+                            videoDurationMs, videoCandidates, audioCandidates);
                     ijkPlayer.setDataSource(dashProxy.url());
                 } else {
                     ijkPlayer.setDataSource(playUrl, thirdPartyHeaders.isEmpty()
@@ -7871,8 +7882,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     //节流字段按cid区分语义：切P后必须重置，否则新P前15s的上报会被旧P的进度数值拦掉
                     lastReportedProgressSec = -1;
                     lastReportedProgressMs = -1;
-                    video_url = playerData.videoUrl;
-                    dashAudio = playerData.dashData == null ? null : playerData.audioUrl;
+                    adoptVideoSource(playerData);
                     videoDurationMs = playerData.durationMs;
                     danmaku_url = playerData.danmakuUrl;
                     text_title.setText(newTitle);
@@ -8035,8 +8045,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     isPlaying = false;
                     retirePlayer();
 
-                    video_url = playerData.videoUrl;
-                    dashAudio = playerData.dashData == null ? null : playerData.audioUrl;
+                    adoptVideoSource(playerData);
                     videoDurationMs = playerData.durationMs;
                     currentQuality = newQuality;
 
@@ -8607,8 +8616,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
 
                     cid = targetCid;
-                    video_url = playerData.videoUrl;
-                    dashAudio = playerData.dashData == null ? null : playerData.audioUrl;
+                    adoptVideoSource(playerData);
                     videoDurationMs = playerData.durationMs;
                     danmaku_url = playerData.danmakuUrl;
                     text_title.setText(newData.title);

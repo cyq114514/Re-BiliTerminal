@@ -35,6 +35,26 @@ public class DashPlaybackTest {
         }
     }
 
+    @Test public void retryFailedVideoAndAudioIndependently() throws Exception {
+        String base = InstrumentationRegistry.getArguments().getString("dashFixture");
+        assumeTrue(BuildConfig.IJK_DASH && base != null);
+        CountDownLatch prepared = new CountDownLatch(1);
+        try (DashPlaybackProxy proxy = new DashPlaybackProxy(base + "missing-video", base + "missing-audio",
+                15000, java.util.Collections.singletonList(base + "v.mp4"),
+                java.util.Collections.singletonList(base + "a.mp4"))) {
+            IjkMediaPlayer player = new IjkMediaPlayer();
+            try {
+                player.setOnPreparedListener(mp -> prepared.countDown());
+                player.setDataSource(proxy.url());
+                player.prepareAsync();
+                assertTrue("prepare using backup tracks", prepared.await(15, TimeUnit.SECONDS));
+                assertTrue("both backup tracks", player.getTrackInfo().length >= 2);
+            } finally {
+                player.release();
+            }
+        }
+    }
+
     @Test public void openBothTracksAndSeek() throws Exception {
         String base = InstrumentationRegistry.getArguments().getString("dashFixture");
         assumeTrue(BuildConfig.IJK_DASH && base != null);
