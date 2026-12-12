@@ -11,6 +11,7 @@ import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
 
 /** Moves the actual controls, so all playback, long-press and accessibility handlers survive. */
 public final class PlayerButtonLayer extends FrameLayout {
@@ -52,8 +53,8 @@ public final class PlayerButtonLayer extends FrameLayout {
         this.host = host;
         this.config = config;
         int gap = Math.round(4 * getResources().getDisplayMetrics().density);
-        int inset = round ? Math.round(Math.min(getResources().getDisplayMetrics().widthPixels,
-                getResources().getDisplayMetrics().heightPixels) * .15f) : gap;
+        int inset = round ? RoundGeometry.inscribedInsetPx(Math.min(getResources().getDisplayMetrics().widthPixels,
+                getResources().getDisplayMetrics().heightPixels)) : gap;
         setPadding(inset, gap, inset, gap);
         for (int i = 0; i < originals.length; i++) {
             View view = host.findViewById(PlayerLayout.IDS[i]);

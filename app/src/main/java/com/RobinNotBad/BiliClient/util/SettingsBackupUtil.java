@@ -300,6 +300,7 @@ public final class SettingsBackupUtil {
             "player_subtitle_text_size", "player_swipe_seek", "player_swipe_seek_scale",
             "player_ui_legacy_control", "player_ui_round", "player_ui_showDanmakuBtn",
             "player_ui_showPageBtn", "player_ui_showQualityBtn", "player_ui_showRotateBtn",
+            "cast_capsule", "local_cache_sort", "danmaku_auto_load_limit",
             "player_button_layouts_v1", "player_ui_style", "player_volume_gain", "pref_switch_danmaku", "privacy_mode",
             "private_msg_auto_read_enable", "private_msg_legacy_layout",
             "private_msg_unread_badge_enable", "private_msg_warn_enable", "quick_swipe_enable",

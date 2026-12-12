@@ -138,4 +138,14 @@ public class RoundGeometryTest {
         // 绝不能返回一个负数或让上层算出 0 宽内容区
         assertEquals(0, RoundGeometry.contentWidthForBand(W, H, 5f));
     }
+
+    @Test
+    public void inscribedInsetFitsSquareInsideCircle() {
+        // 384 直径：四边各让 384*(1-1/√2)/2 ≈ 56.2px，取整 57
+        assertEquals(57, RoundGeometry.inscribedInsetPx(384));
+        // 380 表盘 ≈ 55.6 → 56（RE 的 DisguiseRoundPadding 用的是同一公式）
+        assertEquals(56, RoundGeometry.inscribedInsetPx(380));
+        assertEquals(0, RoundGeometry.inscribedInsetPx(0));
+        assertEquals(0, RoundGeometry.inscribedInsetPx(-10));
+    }
 }
