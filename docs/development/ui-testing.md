@@ -47,7 +47,7 @@ ui-smoke（每设备）:
     冷启动 App（LauncherDefault）→ 截图 + Logcat
     在独立模拟器禁用 Wi-Fi 和移动数据，运行冒烟和各设备专项，挂载 UiReportListener
       → 设备侧写 TEST-ui-smoke.xml、截图 ui-shots/
-    adb pull 截图/XML；抓全量 Logcat、crash buffer、dumpsys
+    adb pull 截图；用 run-as 读取 app 私有目录中的 XML；收集 Logcat、crash buffer、dumpsys
     scripts/ui/visual-diff.py（基线存在时）
     scripts/ui/make-report.py（status.json / index.html / job-summary.md）
   upload artifact ui-report-<device>-api<API>-<run_number>（始终，14 天）
@@ -62,7 +62,7 @@ ui-smoke（每设备）:
 | `menuPage` | `MenuActivity` | 启动、`android.R.id.content` 可见且不越界、重建 |
 | `homeRecommendPage` | `RecommendActivity` | 同上 |
 | `bangumiPage` | `BangumiActivity` | 同上 |
-| `bgmDetailPage` | `BgmSubjectActivity`（bgmId=1） | 同上 |
+| `bgmDetailPage` | `BgmSubjectActivity`（预置模拟缓存条目，不依赖线上 ID） | 同上 |
 | `videoDetailPage` | `VideoInfoActivity`（aid=2） | 同上 |
 | `searchPage` | `SearchActivity` | 启动/可见；**不重建**（搜索页重建后无法回到 RESUMED，原因记录在测试代码） |
 | `downloadsPage` | `DownloadListActivity` | 启动、可见、重建 |
