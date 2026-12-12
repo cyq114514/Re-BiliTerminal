@@ -270,10 +270,8 @@ public class NetWorkUtil {
     }
 
     /**
-     * 指定 doctype 重试次数的 getJson。
-     * maxRetryTimes<=0 时走全局设置（api_retry_max_times，默认 5）。
-     * 已带自身重试/降级逻辑的接口（如评论的 WBI 主备双路）应传较小值（如 2），
-     * 否则外层 4 次 × 内层 5 次的乘法重试在弱网下会把一次加载拖到分钟级，表现为"列表卡死"。
+     * 指定 JSON GET 的总尝试次数（含首次请求），传 <= 0 时使用全局配置（默认 5）。
+     * 已带自身重试/降级逻辑的接口（如评论的 WBI 主备双路）可传较小值。
      */
     public static JSONObject getJson(String url, ArrayList<String> headers, int maxRetryTimes) throws IOException, JSONException {
         String bodyString = getBodyStringWithDoctypeRetry(url, headers, maxRetryTimes);
@@ -318,18 +316,20 @@ public class NetWorkUtil {
     }
 
     public static Response get(String url, ArrayList<String> headers, RedirectHandler redirectHandler) throws IOException {
+        return executeWithDoctypeRetry(getOkHttpInstance(), buildGetRequest(url, headers, redirectHandler));
+    }
+
+    private static Request buildGetRequest(String url, ArrayList<String> headers, RedirectHandler redirectHandler) {
         //URL 里可能带 csrf/wbi 等敏感 query，与 body 一样脱敏后再进日志
         Logu.d("get-url", maskSensitiveData(url));
-        OkHttpClient client = getOkHttpInstance();
         Request.Builder requestBuilder = new Request.Builder().url(url).get();
         for (int i = 0; i < headers.size(); i += 2)
             requestBuilder.addHeader(headers.get(i), headers.get(i + 1));
         if (redirectHandler != null) requestBuilder.tag(RedirectHandler.class, redirectHandler);
-        Request request = requestBuilder
+        return requestBuilder
                 //记录发出时的账号代际，切号后到达的旧账号响应不再回写 Cookie（见 saveCookiesFromResponse）
                 .tag(Long.class, accountGeneration)
                 .build();
-        return executeWithDoctypeRetry(client, request);
     }
 
     public static Response post(String url, String data, List<String> headers, String contentType) throws IOException {
@@ -426,25 +426,39 @@ public class NetWorkUtil {
         float intervalSeconds = SharedPreferencesUtil.getFloat(SharedPreferencesUtil.API_RETRY_INTERVAL_SECONDS, 0.1f);
         long intervalMillis = Math.max(0L, (long) (intervalSeconds * 1000));
 
+        OkHttpClient client = getOkHttpInstance();
+        Request request = buildGetRequest(url, headers, null);
         String latestBodyString = null;
-        for (int attempt = 1; attempt <= maxTimes; attempt++) {
-            try (ResponseBody body = get(url, headers).body()) {
-                if (body == null) {
-                    latestBodyString = null;
-                    continue;
+        for (int attempt = 0; attempt < maxTimes; attempt++) {
+            Response response = null;
+            IOException callFailure = null;
+            try {
+                // 这里直接执行一次 HTTP 调用；不能再走内部自带重试的 get()。
+                response = client.newCall(request).execute();
+            } catch (IOException e) {
+                if (attempt == maxTimes - 1 || Thread.currentThread().isInterrupted()) throw e;
+                callFailure = e;
+            }
+
+            if (response != null) {
+                // 保留读取响应体时发生的 IOException 行为，不把它误当作 HTML 软失败。
+                try (ResponseBody body = response.body()) {
+                    if (body == null) {
+                        latestBodyString = null;
+                        continue;
+                    }
+                    latestBodyString = body.string();
                 }
-                latestBodyString = body.string();
+                if (!isDoctypeResponse(latestBodyString)) return latestBodyString;
             }
 
-            if (!isDoctypeResponse(latestBodyString)) {
-                return latestBodyString;
-            }
-
-            if (attempt < maxTimes && intervalMillis > 0) {
+            if (Thread.currentThread().isInterrupted()) break;
+            if (attempt < maxTimes - 1 && intervalMillis > 0) {
                 try {
                     Thread.sleep(intervalMillis);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                    if (callFailure != null) throw callFailure;
                     break;
                 }
             }
