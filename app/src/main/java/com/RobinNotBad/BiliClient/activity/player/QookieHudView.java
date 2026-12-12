@@ -128,6 +128,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         void qookieToggleLoop();
         void qookieSleepTimer();
         void qookieJumpTime();
+        default void qookieInteractionBacktrack() {}
         void qookieShowInfo();
         void qookieToggleLock();
         void qookieBack();
@@ -188,6 +189,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //（原来是 icon_menu 三横线，和右下角「更多」按钮图标完全撞车）
             R.drawable.icon_danmaku_toggle, R.drawable.icon_rotate, R.drawable.icon_quality_hd};
     private float moreScroll = 0f;
+    private boolean interactionBacktrackAvailable;
     private float moreScrollMax() { return (float) Math.max(0, moreActions.size() - 1); }
     private float scrollDownY = -1f;
     private boolean scrollMoved = false;
@@ -429,7 +431,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     }
 
     private enum MoreAction { INFO, SEND, SUBTITLE, LOOP, SLEEP, JUMP, PAGE, AUTONEXT, VIEWPOINT,
-        DANMAKU, ROTATE, QUALITY }
+        DANMAKU, ROTATE, QUALITY, INTERACTION_BACKTRACK }
 
     /** 「更多」菜单功能：id（顺序串/隐藏串用）、中文名、默认是否启用。顺序即默认显示顺序。 */
     public static final String[] MORE_IDS = {"info", "send", "danmaku", "subtitle", "loop",
@@ -721,7 +723,16 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             if (ma == MoreAction.VIEWPOINT && (!viewpointAvailable || liveMode)) continue;
             moreActions.add(ma);
         }
+        // 首个位置仅在有可回溯的互动选择时出现；不挪动普通视频的菜单。
+        if (interactionBacktrackAvailable && !liveMode) moreActions.add(0, MoreAction.INTERACTION_BACKTRACK);
         if (moreScroll > moreScrollMax()) moreScroll = moreScrollMax();
+    }
+
+    public void setInteractionBacktrackAvailable(boolean available) {
+        if (interactionBacktrackAvailable == available) return;
+        interactionBacktrackAvailable = available;
+        rebuildMoreActions();
+        refreshMoreSlots();
     }
 
     /** 「更多」菜单配置：顺序串（逗号分隔 id）+ 隐藏串（逗号分隔 id）。空=默认。 */
@@ -750,6 +761,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case DANMAKU: return MORE_ICONS[9];
             case ROTATE: return MORE_ICONS[10];
             case QUALITY: return MORE_ICONS[11];
+            case INTERACTION_BACKTRACK: return R.drawable.icon_history;
             default: return R.drawable.icon_plus_qookie;
         }
     }
@@ -859,6 +871,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case DANMAKU: call(QookieActions::qookieToggleDanmaku); break;
             case ROTATE: call(QookieActions::qookieRotate); break;
             case QUALITY: call(QookieActions::qookieQuality); break;
+            case INTERACTION_BACKTRACK: call(QookieActions::qookieInteractionBacktrack); break;
         }
     }
 
@@ -940,6 +953,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                 //图标保持静止才丝滑跟手。
                 if (slotBoundIdx[i] != idx || slotBoundAction[i] != ma) {
                     b.setImageResource(moreActionIcon(ma));
+                    b.setContentDescription(ma == MoreAction.INTERACTION_BACKTRACK
+                            ? getResources().getString(R.string.player_interaction_backtrack) : null);
                     b.setTag(idx);
                     int plus = moreActionToPlus(ma);
                     applyButtonVisual(b, plus >= 0 ? plus : -1);

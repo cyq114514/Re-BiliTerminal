@@ -473,4 +473,6 @@
     <string name="list_edge_motion_summary">Android 8.0 及以上手表可用。竖向卡片滚到边缘时缩小、淡出；关闭界面动画时不生效。力度设为 0 即取消对应效果。</string>
     <string name="list_edge_motion_scale">边缘缩小幅度：%1$d%%</string>
     <string name="list_edge_motion_fade">边缘淡化幅度：%1$d%%</string>
+    <string name="player_interaction_backtrack">回到上一次选择</string>
+    <string name="player_interaction_backtrack_failed">无法回到选择点，已保留当前剧情</string>
 </resources>

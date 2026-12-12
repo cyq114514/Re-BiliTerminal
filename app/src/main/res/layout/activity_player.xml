@@ -347,6 +347,17 @@
                     android:paddingVertical="3dp">
 
                     <ImageButton
+                        android:id="@+id/interaction_backtrack_btn"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/player_interaction_backtrack"
+                        android:padding="6dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/icon_history"
+                        android:visibility="gone" />
+
+                    <ImageButton
                         android:id="@+id/danmaku_send_btn"
                         android:layout_width="30dp"
                         android:layout_height="30dp"

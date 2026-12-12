@@ -113,6 +113,7 @@ import com.google.android.material.snackbar.Snackbar;
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.DataInputStream;
@@ -597,7 +598,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private int[] qnValueList;
     private int currentQuality = 0;
 
-    private InteractionVideoData interactionData;
+    private volatile InteractionVideoData interactionData;
+    private final InteractionBacktrack interactionBacktrack = new InteractionBacktrack();
+    private InteractionBacktrack.Checkpoint pendingInteractionRewind;
+    private InteractionRewindOrigin rewindOrigin, pendingInteractionRecovery;
+    private boolean interactionBusy, isReopenedInteractionQuestion;
+    private int interactionRequest;
+    private long interactionQuestionPositionMs;
+    private View interactionBacktrackButton;
     private long interactionGraphVersion = 0;
     private long currentEdgeId = 0;
     private long initialEdgeId = 0;
@@ -1806,6 +1814,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
                 @Override public void qookieSleepTimer() { qookieTogglePopup(POPUP_SLEEP); }
                 @Override public void qookieJumpTime() { qookieTogglePopup(POPUP_JUMP); }
+                @Override public void qookieInteractionBacktrack() { rewindInteractionChoice(); }
                 @Override public void qookieShowInfo() { qookieTogglePopup(POPUP_INFO); }
                 @Override public void qookieToggleLock() { toggleQookieLock(); }
                 @Override public void qookieBack() { onBackPressed(); }
@@ -2284,6 +2293,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 MPPrepare(video_url);
             } catch (RuntimeException e) {
                 Logu.e("surface", "启动播放器失败：" + e);
+                if (rewindOrigin != null) {
+                    recoverInteractionOrigin();
+                    return;
+                }
+                pendingInteractionRecovery = null;
                 playerError = true;
                 if (isLiveMode) btn_control.setVisibility(View.VISIBLE);
                 loading_text0.setText("播放初始化失败，请点播放键重试");
@@ -2578,6 +2592,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         ijkPlayer.setOnErrorListener((iMediaPlayer, what, extra) -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return true;
+            if (rewindOrigin != null) {
+                runOnUiThread(() -> {
+                    if (iMediaPlayer == ijkPlayer && !destroyed) recoverInteractionOrigin();
+                });
+                return true;
+            }
+            // 原片段自己也无法重开时交回现有错误/重试界面，不持续锁住切 P/清晰度。
+            pendingInteractionRecovery = null;
             finishPausedRepaint();
             clearBuffering();
             String EReport = "播放器可能遇到错误！\n错误码：" + what + "\n附加：" + extra;
@@ -2876,7 +2898,22 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //无条件 start 会变成"后台/熄屏后开始出声"，与 playerPause 的暂停策略相悖（B-01）。
         //仅在前台（或用户主动开启后台播放）且没有主动暂停时才自动起播；
         //被拦下的，回前台由用户点播放。isPlaying/按钮态在这里回正，别等下一次 tick。
-        if ((!inBackground || SharedPreferencesUtil.getBoolean("player_background", false)) && !userPaused) {
+        if (pendingInteractionRewind != null) {
+            InteractionBacktrack.Checkpoint checkpoint = pendingInteractionRewind;
+            pendingInteractionRewind = null;
+            try {
+                reopenInteractionQuestion(checkpoint, false);
+                rewindOrigin = null;
+            } catch (RuntimeException e) {
+                if (rewindOrigin == null) throw e;
+                recoverInteractionOrigin();
+                return;
+            }
+        } else if (pendingInteractionRecovery != null) {
+            InteractionRewindOrigin original = pendingInteractionRecovery;
+            pendingInteractionRecovery = null;
+            restoreInteractionOrigin(original);
+        } else if ((!inBackground || SharedPreferencesUtil.getBoolean("player_background", false)) && !userPaused) {
             ijkPlayer.start();
         } else {
             isPlaying = false;
@@ -2892,6 +2929,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             updateMediaSessionPlaybackState();
         }
 
+        updateInteractionBacktrackVisibility();
         btn_control.setOnClickListener(view -> controlVideo());
         btn_subtitle.setOnClickListener(view -> CenterThreadPool.run(() -> downSubtitle(true)));
     }
@@ -4927,6 +4965,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void playerPause() {
+        playerPause(true);
+    }
+
+    /** 刚 onPrepared 尚未 start 时只同步暂停状态，不向 native 发送 pause。 */
+    private void playerPause(boolean pauseNative) {
         finishPausedRepaint();
         isPlaying = false;
         userPaused = true;
@@ -4934,7 +4977,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //用户主动暂停后，缓冲期的"待恢复"标记作废，避免缓冲结束时把弹幕又拉起来
         danmakuPausedByBuffering = false;
         if (ijkPlayer != null && isPrepared) {
-            ijkPlayer.pause();
+            if (pauseNative) ijkPlayer.pause();
             if (hasDanmaku && mDanmakuView != null) {
                 Logu.w("弹幕控制", "pause(用户暂停) 弹幕时钟=" + safeDanmakuTime());
                 mDanmakuView.pause();
@@ -6342,6 +6385,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //“更多”不是功能开关，收起态也保持全亮（helper 的 0.5 alpha 只给真正的关闭态）
             btn_menu.setAlpha(1f);
         });
+
+        interactionBacktrackButton = findViewById(R.id.interaction_backtrack_btn);
+        if (interactionBacktrackButton != null)
+            interactionBacktrackButton.setOnClickListener(view -> rewindInteractionChoice());
 
         findViewById(R.id.jump_time_btn).setOnClickListener(view -> showJumpTimeDialog());
         findViewById(R.id.sleep_timer_btn).setOnClickListener(view -> showSleepTimerDialog());
@@ -7768,6 +7815,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void switchToPage(int pageIndex) {
+        if (pendingInteractionRewind != null || pendingInteractionRecovery != null) return;
         if (!hasMultiplePages())
             return;
         if (pageIndex < 0 || pageIndex >= pagenames.size())
@@ -7856,6 +7904,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         btn_viewpoint.setVisibility(View.GONE);
                     }
 
+                    resetInteractionBacktracking();
                     interactionData = null;
                     currentEdgeId = 0;
                     currentQuestion = null;
@@ -7953,7 +8002,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void switchQuality(int newQuality) {
-        if (!isOnlineVideo || newQuality == currentQuality) {
+        if (!isOnlineVideo || newQuality == currentQuality
+                || pendingInteractionRewind != null || pendingInteractionRecovery != null) {
             return;
         }
 
@@ -8081,58 +8131,38 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     // 再往下就是互动视频的天下了
 
     private void loadInteractionVideo() {
-        CenterThreadPool.run(() -> {
-            try {
-                long graphVersion = PlayerApi.getInteractionGraphVersion(aid, cid);
-                if (graphVersion > 0) {
-                    interactionGraphVersion = graphVersion;
-                    Logu.d("互动视频", "检测到互动视频，graph_version: " + interactionGraphVersion + ", cid: " + cid);
-                    
-                    runOnUiThread(() -> {
-                        questionShown = false;
-                        currentQuestion = null;
-                        if (interactionChoiceLayout != null) {
-                            setInteractionChoicesVisible(false);
-                            interactionChoiceLayout.removeAllViews();
-                        }
-                    });
-                    
-                    long edgeId = 0;
-                    if (initialEdgeId > 0) {
-                        edgeId = initialEdgeId;
-                        initialEdgeId = 0;
-                    } else if (interactionData != null && currentEdgeId > 0) {
-                        edgeId = currentEdgeId;
-                    }
-                    
-                    interactionData = InteractionVideoApi.getEdgeInfo(aid, null, interactionGraphVersion, edgeId);
-                    if (interactionData != null) {
-                        currentEdgeId = interactionData.edgeId;
-                        Logu.d("互动视频", "成功加载互动视频数据，edge_id: " + currentEdgeId);
-                        runOnUiThread(() -> updateDebugButtonVisibility());
-                    }
-                } else {
-                    interactionData = null;
-                    currentEdgeId = 0;
-                    runOnUiThread(() -> {
-                        setInteractionChoicesVisible(false);
-                        questionShown = false;
-                        currentQuestion = null;
-                        updateDebugButtonVisibility();
-                    });
+        runOnUiThread(() -> {
+            if (destroyed || isFinishing()) return;
+            final long sourceAid = aid, sourceCid = cid;
+            final long edge = initialEdgeId > 0 ? initialEdgeId
+                    : interactionData != null ? currentEdgeId : 0;
+            initialEdgeId = 0;
+            final int request = interactionRequest;
+            CenterThreadPool.run(() -> {
+                long graph = 0;
+                InteractionVideoData result = null;
+                try {
+                    graph = PlayerApi.getInteractionGraphVersion(sourceAid, sourceCid);
+                    if (graph > 0) result = InteractionVideoApi.getEdgeInfo(sourceAid, null, graph, edge);
+                } catch (Exception e) {
+                    Logu.e("互动视频", "加载失败: " + e.getMessage());
                 }
-            } catch (Exception e) {
-                Logu.e("互动视频", "加载失败: " + e.getMessage());
-                e.printStackTrace();
-                interactionData = null;
-                currentEdgeId = 0;
+                final long loadedGraph = graph;
+                final InteractionVideoData loadedData = result;
                 runOnUiThread(() -> {
+                    if (destroyed || isFinishing() || aid != sourceAid || cid != sourceCid
+                            || request != interactionRequest) return;
+                    interactionGraphVersion = loadedGraph;
+                    interactionData = loadedData;
+                    currentEdgeId = loadedData != null ? loadedData.edgeId : 0;
+                    if (loadedData == null || loadedData.noBacktracking != 0) interactionBacktrack.clear();
                     setInteractionChoicesVisible(false);
-                    questionShown = false;
                     currentQuestion = null;
+                    if (interactionChoiceLayout != null) interactionChoiceLayout.removeAllViews();
                     updateDebugButtonVisibility();
+                    updateInteractionBacktrackVisibility();
                 });
-            }
+            });
         });
     }
 
@@ -8182,10 +8212,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         runOnUiThread(() -> {
             questionShown = true;
             currentQuestion = question;
+            interactionQuestionPositionMs = video_now;
             //新题默认展开选项（不继承上一题的手动收起状态）
             interactionChoicesHiddenByUser = false;
 
-            if (question.pauseVideo == 1 && isPlaying) {
+            if (question.pauseVideo == 1 && isPlaying && isPrepared) {
                 ijkPlayer.pause();
                 isPlaying = false;
                 btn_control.setImageResource(playIconRes(false));
@@ -8212,10 +8243,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 TextView choiceView = createChoiceView(choice);
                 //2×2 网格：每项占一列、等宽；外边距收窄避免两列挤出屏幕
                 android.widget.GridLayout.LayoutParams gp = new android.widget.GridLayout.LayoutParams();
-                gp.width = 0;
                 gp.height = android.widget.GridLayout.LayoutParams.WRAP_CONTENT;
-                gp.columnSpec = android.widget.GridLayout.spec(
-                        android.widget.GridLayout.UNDEFINED, 1f); // 权重均分、每列等宽
+                if (Build.VERSION.SDK_INT >= 21) {
+                    gp.width = 0;
+                    gp.columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f);
+                } else {
+                    gp.width = Math.max(1, screen_width / 2 - ToolsUtil.dp2px(8f));
+                    gp.columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED);
+                }
                 gp.setMargins(ToolsUtil.dp2px(4f), ToolsUtil.dp2px(5f),
                         ToolsUtil.dp2px(4f), ToolsUtil.dp2px(5f));
                 choiceView.setLayoutParams(gp);
@@ -8315,7 +8350,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 ToolsUtil.dp2px(10f), ToolsUtil.dp2px(14f));
         choiceView.setMaxLines(3);
         choiceView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        choiceView.setOnClickListener(v -> handleChoiceSelection(choice));
+        choiceView.setOnClickListener(v -> {
+            if (questionShown && currentQuestion != null && currentQuestion.choices.contains(choice))
+                handleChoiceSelection(choice);
+        });
         return choiceView;
     }
 
@@ -8466,178 +8504,326 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void handleChoiceSelection(InteractionVideoData.InteractionChoice choice) {
-        hideInteractionChoices();
-
-        if (choice.nativeAction != null && !choice.nativeAction.isEmpty()) {
-            executeNativeAction(choice.nativeAction);
-        }
-
+        if (interactionBusy || !isPrepared || destroyed || isFinishing() || interactionData == null) return;
+        final InteractionVideoData source = interactionData;
+        final InteractionVideoData.InteractionQuestion question = currentQuestion;
+        final boolean shouldResume = isReopenedInteractionQuestion
+                || (question != null && question.pauseVideo == 1);
+        final InteractionBacktrack.Checkpoint checkpoint = InteractionBacktrack.capture(
+                aid, cid, interactionGraphVersion, interactionQuestionPositionMs, source, question);
+        final long sourceAid = aid, sourceCid = cid, version = interactionGraphVersion;
+        final int mediaToken = switchToken;
+        final PlayerData target = choice.cid > 0 && choice.cid != sourceCid
+                ? interactionPageRequest(choice.cid, "") : null;
+        final int request = beginInteractionTransition();
         CenterThreadPool.run(() -> {
             try {
-                long targetEdgeId = choice.id;
-                InteractionVideoData newData = InteractionVideoApi.getEdgeInfo(aid, null, interactionGraphVersion, targetEdgeId);
-
-                if (newData == null) {
-                    runOnUiThread(() -> MsgUtil.showMsg("获取互动视频数据失败"));
-                    return;
+                InteractionVideoData newData =
+                        InteractionVideoApi.getEdgeInfo(sourceAid, null, version, choice.id);
+                if (newData == null) throw new IOException("互动节点为空");
+                if (target != null) {
+                    target.title = newData.title;
+                    fetchInteractionPage(target);
                 }
-
-                interactionData = newData;
-                currentEdgeId = newData.edgeId;
-
-                long targetCid = choice.cid;
-                if (targetCid > 0 && targetCid != cid) {
-                    jumpToInteractionPage(targetCid, newData);
-                } else {
-                    resumePlaybackIfPaused();
-                }
+                runOnUiThread(() -> {
+                    if (!finishInteractionRequest(request, mediaToken, source)) return;
+                    if (choice.nativeAction != null && !choice.nativeAction.isEmpty()) {
+                        executeNativeAction(choice.nativeAction);
+                    }
+                    interactionBacktrack.record(checkpoint, newData);
+                    hideInteractionChoices();
+                    isReopenedInteractionQuestion = false;
+                    if (target != null) {
+                        applyInteractionPage(target, newData, null);
+                    } else {
+                        interactionData = newData;
+                        currentEdgeId = newData.edgeId;
+                        updateDebugButtonVisibility();
+                        if (shouldResume && !isPlaying && !finishWatching
+                                && (!inBackground || SharedPreferencesUtil.getBoolean("player_background", false))) {
+                            playerResume();
+                        }
+                    }
+                    updateInteractionBacktrackVisibility();
+                });
             } catch (Exception e) {
                 Logu.e("互动视频", "处理选择失败: " + e.getMessage());
-                runOnUiThread(() -> MsgUtil.showMsg("处理选择失败: " + e.getMessage()));
+                runOnUiThread(() -> {
+                    if (finishInteractionRequest(request, mediaToken, source)) MsgUtil.showMsg("处理选择失败，请重试");
+                });
             }
         });
     }
 
     private void hideInteractionChoices() {
-        runOnUiThread(() -> {
-            setInteractionChoicesVisible(false);
-            questionShown = false;
-            currentQuestion = null;
-            //选完就把方向还原回横屏；没临时转过的话这里什么都不做
-            restoreLandscapeAfterInteraction();
-        });
+        setInteractionChoicesVisible(false);
+        currentQuestion = null;
+        restoreLandscapeAfterInteraction();
     }
 
-    private void jumpToInteractionPage(long targetCid, InteractionVideoData newData) {
+    private void resetInteractionBacktracking() {
+        interactionRequest++;
+        interactionBusy = false;
+        isReopenedInteractionQuestion = false;
+        pendingInteractionRewind = null;
+        rewindOrigin = null;
+        pendingInteractionRecovery = null;
+        interactionBacktrack.clear();
+        updateInteractionBacktrackVisibility();
+    }
+
+    private InteractionBacktrack.Checkpoint availableInteractionRewind() {
+        if (!isPrepared || playerError || isLiveMode || isAudioOnlyMode || interactionBusy || pendingInteractionRewind != null
+                || destroyed || isFinishing()) return null;
+        return interactionBacktrack.available(aid, interactionGraphVersion, interactionData);
+    }
+
+    private void updateInteractionBacktrackVisibility() {
+        boolean available = availableInteractionRewind() != null;
+        if (interactionBacktrackButton != null) {
+            int visibility = available ? View.VISIBLE : View.GONE;
+            if (interactionBacktrackButton.getVisibility() != visibility) {
+                interactionBacktrackButton.setVisibility(visibility);
+                clampQuickMenuWidth();
+            }
+        }
+        if (qookieHud != null) qookieHud.setInteractionBacktrackAvailable(available);
+    }
+
+    private int beginInteractionTransition() {
+        interactionBusy = true;
+        updateInteractionBacktrackVisibility();
+        return ++interactionRequest;
+    }
+
+    private boolean finishInteractionRequest(int request, int mediaToken, InteractionVideoData source) {
+        if (destroyed || isFinishing() || request != interactionRequest) return false;
+        interactionBusy = false;
+        updateInteractionBacktrackVisibility();
+        return mediaToken == switchToken && source == interactionData && isPrepared && !playerError;
+    }
+
+    private void rewindInteractionChoice() {
+        InteractionBacktrack.Checkpoint checkpoint = availableInteractionRewind();
+        if (checkpoint == null) return;
+        final InteractionVideoData source = interactionData;
+        final InteractionVideoData restored = checkpoint.restore();
+        if (qookieHud != null && qookieHud.isMoreOpened()) toggleQookieMore();
+        if (qookieHud == null && menu_opened && btn_menu != null) btn_menu.performClick();
+        if (checkpoint.cid == cid) {
+            interactionData = restored;
+            currentEdgeId = restored.edgeId;
+            reopenInteractionQuestion(checkpoint, true);
+            return;
+        }
+        final PlayerData target = interactionPageRequest(checkpoint.cid, restored.title);
+        final int mediaToken = switchToken;
+        final int request = beginInteractionTransition();
         CenterThreadPool.run(() -> {
             try {
-                PlayerData playerData = new PlayerData();
-                playerData.aid = aid;
-                playerData.cid = targetCid;
-                playerData.title = newData.title;
-                playerData.mid = mid;
-                playerData.qn = getTargetQuality();
-                
-                if (pagenames != null && cids != null) {
-                    playerData.pagenames = pagenames;
-                    playerData.cids = cids;
-                    int newPageIndex = cids.indexOf(targetCid);
-                    if (newPageIndex >= 0) {
-                        playerData.currentPageIndex = newPageIndex;
-                        currentPageIndex = newPageIndex;
-                    }
-                }
-                
-                PlayerApi.getVideo(playerData, false);
-
+                fetchInteractionPage(target);
                 runOnUiThread(() -> {
-                    if (destroyed)
-                        return;
-                    
-                    //先摘掉播放状态再释放播放器，避免进度定时器在 release 期间读到已释放实例
-                    isPrepared = false;
-                    isPlaying = false;
-
-                    retirePlayer();
-                    if (mDanmakuView != null) {
-                        Logu.w("弹幕控制", "release(互动跳转) 弹幕时钟=" + safeDanmakuTime() + " 新cid=" + targetCid);
-                        DanmakuView oldDanmaku = mDanmakuView;
-                        mDanmakuView = null;
-                        mContext = null;
-                        oldDanmaku.resetForPlayback();
+                    if (finishInteractionRequest(request, mediaToken, source)) {
+                        rewindOrigin = snapshotInteractionOrigin();
+                        hideInteractionChoices();
+                        applyInteractionPage(target, restored, checkpoint);
                     }
-
-                    cid = targetCid;
-                    video_url = playerData.videoUrl;
-                    videoDurationMs = playerData.durationMs;
-                    danmaku_url = playerData.danmakuUrl;
-                    final int danmakuGeneration = ++danmakuContentGeneration;
-                    text_title.setText(newData.title);
-                    videoTitle = newData.title;
-                    currentEdgeId = newData.edgeId;
-                    
-                    if (playerData.qnStrList != null && playerData.qnValueList != null) {
-                        qnStrList = playerData.qnStrList;
-                        qnValueList = playerData.qnValueList;
-                        currentQuality = playerData.qn;
-                    }
-                    
-                    loading_info.setVisibility(View.VISIBLE);
-                    anim_loading.start();
-                    loading_text0.setText("加载互动分P");
-                    finishWatching = false;
-                    progress_history = 0;
-                    //换视频/换分P要丢掉上一集的待执行弹幕跳转，否则新弹幕起来会跳到上一集的位置
-                    pendingDanmakuSeekMs = -1;
-                    subtitles = null;
-                    subtitleLinks = null;
-                    subtitle_selected = -1;
-                    viewPoints = null;
-                    viewPointAdapter = null;
-                    if (btn_viewpoint != null) {
-                        btn_viewpoint.setVisibility(View.GONE);
-                    }
-                    
-                    interactionData = newData;
-                    currentQuestion = null;
-                    questionShown = false;
-                    if (interactionChoiceLayout != null) {
-                        setInteractionChoicesVisible(false);
-                        interactionChoiceLayout.removeAllViews();
-                    }
-                    
-                    mDanmakuView = findViewById(R.id.sv_danmaku);
-
-                    //旧实例 release 完成后再重建：ijkSurface 单实例，两个 native 播放器不能同时挂同一 Surface
-                    runAfterPlayerReleased(() -> {
-                        if (destroyed) return;
-                        ijkPlayer = new IjkMediaPlayer();
-
-                        setDisplay();
-                    });
-
-                    layout_control.postDelayed(() -> CenterThreadPool.run(() -> {
-                        if (destroyed || danmakuGeneration != danmakuContentGeneration)
-                            return;
-                        
-                        runOnUiThread(() -> {
-                            loading_text0.setText("装填弹幕中");
-                            loading_text1.setText("(≧∇≦)");
-                        });
-                        
-                        if (isOnlineVideo) {
-                            danmakuFile = new File(getCacheDir(), "danmaku.xml");
-                            if (danmakuFile.exists()) {
-                                danmakuFile.delete();
-                            }
-                            downdanmu();
-                        }
-                        
-                        if (!destroyed && SharedPreferencesUtil.getBoolean("player_subtitle_autoshow", true)) {
-                            downSubtitle(false);
-                        }
-                        
-                        
-                        if (!destroyed && isOnlineVideo && aid > 0 && cid > 0 && SharedPreferencesUtil.getBoolean("player_show_viewpoints", false)) {
-                            loadViewPoints();
-                        }
-                    }), 60);
                 });
             } catch (Exception e) {
-                Logu.e("互动视频", "跳转失败: " + e.getMessage());
-                runOnUiThread(() -> MsgUtil.showMsg("跳转失败: " + e.getMessage()));
+                Logu.w("互动视频", "回溯取流失败: " + e.getClass().getSimpleName());
+                runOnUiThread(() -> {
+                    if (finishInteractionRequest(request, mediaToken, source))
+                        MsgUtil.showMsg(getString(R.string.player_interaction_backtrack_failed));
+                });
             }
         });
     }
 
-    private void resumePlaybackIfPaused() {
-        runOnUiThread(() -> {
-            if (currentQuestion != null && currentQuestion.pauseVideo == 1 && !isPlaying) {
-                //统一走 playerResume：它会把「用户暂停」标记清掉并把弹幕一起恢复；
-                //直接 ijkPlayer.start() 会漏掉弹幕恢复，选完选项后视频在走、弹幕却停着
-                playerResume();
-            }
+    private void reopenInteractionQuestion(InteractionBacktrack.Checkpoint checkpoint, boolean pauseNative) {
+        hideInteractionChoices();
+        finishWatching = false;
+        playerPause(pauseNative);
+        seekToPosition(checkpoint.positionMs);
+        isReopenedInteractionQuestion = true;
+        showInteractionQuestion(checkpoint.question);
+        interactionBacktrack.consume(checkpoint);
+        updateDebugButtonVisibility();
+        updateInteractionBacktrackVisibility();
+    }
+
+    /** 备用入口：取流虽成功但目标在首帧前报错时，重新打开原片段，不消耗回溯记录。 */
+    private InteractionRewindOrigin snapshotInteractionOrigin() {
+        PlayerData media = interactionPageRequest(cid, videoTitle);
+        media.currentPageIndex = currentPageIndex;
+        media.videoUrl = video_url;
+        media.durationMs = videoDurationMs;
+        media.danmakuUrl = danmaku_url;
+        media.qn = currentQuality;
+        media.qnStrList = qnStrList;
+        media.qnValueList = qnValueList;
+        return new InteractionRewindOrigin(media, interactionData, currentQuestion, video_now,
+                isPlaying, finishWatching, isReopenedInteractionQuestion);
+    }
+
+    private void recoverInteractionOrigin() {
+        InteractionRewindOrigin original = rewindOrigin;
+        if (original == null || destroyed || isFinishing()) return;
+        rewindOrigin = null;
+        pendingInteractionRecovery = original;
+        applyInteractionPage(original.media, original.data, null);
+        MsgUtil.showMsg("回溯片段无法播放，正在恢复原剧情");
+    }
+
+    private void restoreInteractionOrigin(InteractionRewindOrigin original) {
+        finishWatching = original.finished;
+        isReopenedInteractionQuestion = original.reopened;
+        if (original.playing && (!inBackground || SharedPreferencesUtil.getBoolean("player_background", false))) {
+            seekToPosition(original.positionMs);
+            ijkPlayer.start();
+        } else {
+            playerPause(false);
+            seekToPosition(original.positionMs);
+        }
+        if (original.question != null) showInteractionQuestion(original.question);
+    }
+
+    private static final class InteractionRewindOrigin {
+        final PlayerData media;
+        final InteractionVideoData data;
+        final InteractionVideoData.InteractionQuestion question;
+        final long positionMs;
+        final boolean playing, finished, reopened;
+
+        InteractionRewindOrigin(PlayerData media, InteractionVideoData data,
+                InteractionVideoData.InteractionQuestion question, long positionMs,
+                boolean playing, boolean finished, boolean reopened) {
+            this.media = media;
+            this.data = data;
+            this.question = question;
+            this.positionMs = positionMs;
+            this.playing = playing;
+            this.finished = finished;
+            this.reopened = reopened;
+        }
+    }
+
+    private PlayerData interactionPageRequest(long targetCid, String title) {
+        PlayerData playerData = new PlayerData();
+        playerData.aid = aid;
+        playerData.cid = targetCid;
+        playerData.title = title;
+        playerData.mid = mid;
+        playerData.qn = getTargetQuality();
+        playerData.currentPageIndex = currentPageIndex;
+        if (pagenames != null && cids != null) {
+            playerData.pagenames = pagenames;
+            playerData.cids = cids;
+            int newPageIndex = cids.indexOf(targetCid);
+            if (newPageIndex >= 0) playerData.currentPageIndex = newPageIndex;
+        }
+        return playerData;
+    }
+
+    private static void fetchInteractionPage(PlayerData target) throws IOException, JSONException {
+        PlayerApi.getVideo(target, false);
+        if (target.videoUrl == null || target.videoUrl.isEmpty()) throw new IOException("互动片段无播放地址");
+    }
+
+    /** 地址准备好后才接管播放器；复用现有单 Surface 的释放、建播和弹幕流程。 */
+    private void applyInteractionPage(PlayerData playerData, InteractionVideoData newData,
+                                      InteractionBacktrack.Checkpoint checkpoint) {
+        final int myToken = ++switchToken;
+        //先摘掉播放状态再释放播放器，避免进度定时器在 release 期间读到已释放实例
+        isPrepared = false;
+        isPlaying = false;
+
+        retirePlayer();
+        if (mDanmakuView != null) {
+            Logu.w("弹幕控制", "release(互动跳转) 弹幕时钟=" + safeDanmakuTime() + " 新cid=" + playerData.cid);
+            DanmakuView oldDanmaku = mDanmakuView;
+            mDanmakuView = null;
+            mContext = null;
+            oldDanmaku.resetForPlayback();
+        }
+
+        cid = playerData.cid;
+        currentPageIndex = playerData.currentPageIndex;
+        video_url = playerData.videoUrl;
+        videoDurationMs = playerData.durationMs;
+        danmaku_url = playerData.danmakuUrl;
+        final int danmakuGeneration = ++danmakuContentGeneration;
+        text_title.setText(newData.title);
+        videoTitle = newData.title;
+        currentEdgeId = newData.edgeId;
+
+        if (playerData.qnStrList != null && playerData.qnValueList != null) {
+            qnStrList = playerData.qnStrList;
+            qnValueList = playerData.qnValueList;
+            currentQuality = playerData.qn;
+        }
+
+        loading_info.setVisibility(View.VISIBLE);
+        anim_loading.start();
+        loading_text0.setText("加载互动分P");
+        finishWatching = false;
+        progress_history = 0;
+        //换视频/换分P要丢掉上一集的待执行弹幕跳转，否则新弹幕起来会跳到上一集的位置
+        pendingDanmakuSeekMs = -1;
+        subtitles = null;
+        subtitleLinks = null;
+        subtitle_selected = -1;
+        viewPoints = null;
+        viewPointAdapter = null;
+        if (btn_viewpoint != null) {
+            btn_viewpoint.setVisibility(View.GONE);
+        }
+
+        interactionData = newData;
+        pendingInteractionRewind = checkpoint;
+        updateInteractionBacktrackVisibility();
+        currentQuestion = null;
+        questionShown = false;
+        if (interactionChoiceLayout != null) {
+            setInteractionChoicesVisible(false);
+            interactionChoiceLayout.removeAllViews();
+        }
+
+        mDanmakuView = findViewById(R.id.sv_danmaku);
+
+        //旧实例 release 完成后再重建：ijkSurface 单实例，两个 native 播放器不能同时挂同一 Surface
+        runAfterPlayerReleased(() -> {
+            if (destroyed || myToken != switchToken) return;
+            ijkPlayer = new IjkMediaPlayer();
+
+            setDisplay();
         });
+
+        layout_control.postDelayed(() -> CenterThreadPool.run(() -> {
+            if (destroyed || myToken != switchToken || danmakuGeneration != danmakuContentGeneration)
+                return;
+
+            runOnUiThread(() -> {
+                loading_text0.setText("装填弹幕中");
+                loading_text1.setText("(≧∇≦)");
+            });
+
+            if (isOnlineVideo) {
+                danmakuFile = new File(getCacheDir(), "danmaku.xml");
+                if (danmakuFile.exists()) {
+                    danmakuFile.delete();
+                }
+                downdanmu();
+            }
+
+            if (!destroyed && SharedPreferencesUtil.getBoolean("player_subtitle_autoshow", true)) {
+                downSubtitle(false);
+            }
+
+
+            if (!destroyed && isOnlineVideo && aid > 0 && cid > 0 && SharedPreferencesUtil.getBoolean("player_show_viewpoints", false)) {
+                loadViewPoints();
+            }
+        }), 60);
     }
 
     private int getTargetQuality() {

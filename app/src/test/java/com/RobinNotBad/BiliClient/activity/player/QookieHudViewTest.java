@@ -81,6 +81,22 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void backtrackIsFirstInMoreOnlyWhenAChoiceCanBeReopened() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field actions = QookieHudView.class.getDeclaredField("moreActions");
+        actions.setAccessible(true);
+        java.util.List<?> items = (java.util.List<?>) actions.get(hud);
+        assertFalse(items.toString().contains("INTERACTION_BACKTRACK"));
+        hud.setInteractionBacktrackAvailable(true);
+        assertEquals("INTERACTION_BACKTRACK", items.get(0).toString());
+        hud.setLiveMode(true);
+        assertFalse(items.toString().contains("INTERACTION_BACKTRACK"));
+        hud.setLiveMode(false);
+        hud.setInteractionBacktrackAvailable(false);
+        assertFalse(items.toString().contains("INTERACTION_BACKTRACK"));
+    }
+
+    @Test
     public void hudConstructsAndLayoutsWithoutCrash() {
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
         // 模拟一个方形圆屏尺寸
