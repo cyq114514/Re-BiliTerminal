@@ -60,7 +60,7 @@
                 android:maxWidth="220dp"
                 android:text="听视频模式"
                 android:textColor="@color/textwhite"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <TextView
