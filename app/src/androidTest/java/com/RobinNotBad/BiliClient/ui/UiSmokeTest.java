@@ -400,6 +400,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             assertTrue("圆屏推荐页应隐藏易误触的一键刷新", refresh.getVisibility() == View.GONE);
             assertTrue("圆屏推荐页应保留下拉刷新", activity.findViewById(R.id.swipeRefreshLayout).isEnabled());
             assertTrue("圆屏推荐页应保留长按时钟刷新", activity.findViewById(R.id.timeText).isLongClickable());
+            assertTrue("圆屏推荐页应支持长按标题栏刷新", activity.findViewById(R.id.top).isLongClickable());
         } else {
             assertTrue("方屏推荐页应显示已开启的一键刷新", refresh.isShown());
         }

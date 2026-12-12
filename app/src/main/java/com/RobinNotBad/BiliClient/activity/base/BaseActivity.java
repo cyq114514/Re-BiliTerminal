@@ -886,7 +886,6 @@ public class BaseActivity extends AppCompatActivity {
                                 homeBtn.setVisibility(View.GONE);
                             }
 
-                            placeRoundTopbarAction(pagename, R.id.btn_refresh);
                             placeRoundTopbarAction(pagename, R.id.btn_batch);
                             placeRoundTopbarAction(pagename, R.id.local_video_btn);
                             Logu.d("round", "ok");

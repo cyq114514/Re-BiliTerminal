@@ -441,7 +441,7 @@
 
     <!-- 顶栏刷新胶囊 -->
     <string name="refresh">刷新</string>
-    <string name="desc_topbar_refresh">可下拉或长按顶栏时钟刷新。圆屏推荐页使用这两个手势，避免点菜单时误触刷新。</string>
+    <string name="desc_topbar_refresh">圆屏列表长按标题栏或下拉刷新，不显示刷新按钮。非圆屏可使用按钮、长按时钟或下拉刷新。</string>
 
     <!-- 动态详情：图文模式入口 -->
     <string name="dynamic_view_full">以图文模式查看（全文 / 多图）</string>
