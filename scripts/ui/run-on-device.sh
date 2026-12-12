@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 在已启动的模拟器上执行 UI 冒烟（由 reactivecircus/android-emulator-runner 的 script 调用）。
-# 输入（workflow env）：UI_DEVICE_ID/UI_LABEL/UI_API/UI_TARGET/UI_ARCH/UI_PROFILE/UI_AVD/UI_ROUND/UI_APK_DIR/UI_REPORT_DIR
+# 输入（workflow env）：UI_DEVICE_ID/UI_LABEL/UI_API/UI_TARGET/UI_ARCH/UI_PROFILE/UI_AVD/UI_ROUND/UI_SHAPE/UI_APK_DIR/UI_REPORT_DIR
 # 输出：$UI_REPORT_DIR 下 device-info、screenshots、ui-report/*.xml、logcat、instrumentation.txt、status.json、diff、index.html
 set -Eeuo pipefail
 
@@ -79,6 +79,14 @@ for perm in READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE; do
     adb shell pm grant "$PKG" "android.permission.$perm" >/dev/null 2>&1 || true
 done
 
+AAPT2=$(find "${ANDROID_HOME:-/opt/android-sdk}/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
+[ -n "$AAPT2" ] || { stage "找不到 aapt2"; exit 2; }
+TEST_PKG=$("$AAPT2" dump badging "$TEST_APK" 2>/dev/null | sed -n "s/package: name='\([^']*\)'.*/\1/p" | head -1)
+[ -n "$TEST_PKG" ] || { stage "无法解析 androidTest APK 包名"; exit 2; }
+stage "test package=$TEST_PKG"
+APP_VERSION=$("$AAPT2" dump badging "$APP_APK" 2>/dev/null | sed -n "s/^package: .*versionName='\([A-Za-z0-9._+-]*\)'.*$/\1/p")
+[ -n "$APP_VERSION" ] || { stage "无法解析 app APK 版本号"; exit 2; }
+
 stage "seed isolated UI prefs (no telemetry, skip setup)"
 ROUND_BOOL=false
 [ "$UI_ROUND" = "1" ] && ROUND_BOOL=true
@@ -93,7 +101,7 @@ cat > "$REPORT/prefs.xml" <<XML
     <boolean name="player_ui_round" value="$ROUND_BOOL" />
     <float name="dpi" value="1.0" />
     <!-- 避免首次菜单自动打开 UpdateLogActivity -->
-    <string name="last_version">1.3.9</string>
+    <string name="last_version">$APP_VERSION</string>
     <!-- 教程是独立 TutorialActivity；不预置已读会盖住目标页，导致后续 UI 测试误判 -->
     <int name="tutorial_ver_recommend" value="999" />
     <int name="tutorial_ver_video" value="999" />
@@ -124,7 +132,13 @@ adb shell settings put system ambient_enabled 0 >/dev/null 2>&1 || true
 
 stage "cold start app (real launcher alias)"
 adb logcat -c || true
-adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$PKG/.LauncherDefault" > "$REPORT/cold-start.txt" 2>&1 || true
+COLD_START_ARGS=()
+if ! adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+    -n "$PKG/com.RobinNotBad.BiliClient.LauncherDefault" > "$REPORT/cold-start.txt" 2>&1 \
+    || ! grep -q '^Status: ok' "$REPORT/cold-start.txt"; then
+    COLD_START_ARGS=(--cold-start-failed)
+    stage "冷启动失败，继续收集仪器化报告"
+fi
 sleep 6
 adb shell dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity' > "$REPORT/resumed-activity.txt" || true
 adb shell pidof "$PKG" > "$REPORT/pid.txt" 2>/dev/null || true
@@ -132,17 +146,40 @@ adb exec-out screencap -p > "$REPORT/screenshots/00-app-launch.png" 2>/dev/null 
 adb logcat -d -v threadtime > "$REPORT/logcat/00-cold-start.txt" 2>/dev/null || true
 adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
 
-AAPT2=$(find "${ANDROID_HOME:-/opt/android-sdk}/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
-[ -n "$AAPT2" ] || { stage "找不到 aapt2"; exit 2; }
-TEST_PKG=$("$AAPT2" dump badging "$TEST_APK" 2>/dev/null | sed -n "s/package: name='\([^']*\)'.*/\1/p" | head -1)
-[ -n "$TEST_PKG" ] || { stage "无法解析 androidTest APK 包名"; exit 2; }
-stage "test package=$TEST_PKG"
+# 只在 job 独占、已清空数据的模拟器上启动离线专项用例。禁用联网不影响 Toy 的 loopback。
+stage "prepare offline regression fixtures"
+adb shell svc wifi disable
+adb shell svc data disable
+TEST_PREFIX=com.RobinNotBad.BiliClient.ui
+TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest)
+TEST_ARGS=(-e p2_fixture 1)
+case "$UI_DEVICE_ID" in
+    round-watch|square-watch)
+        adb shell dumpsys battery unplug >/dev/null
+        TEST_CLASSES+=(WearEdgeMotionDeviceTest)
+        TEST_ARGS+=(-e shape "${UI_SHAPE:?缺少 UI_SHAPE}")
+        ;;
+    standard-phone)
+        TEST_CLASSES+=(ToyCookieDeviceTest)
+        TEST_ARGS+=(-e toy_fixture 1)
+        ;;
+esac
 
-stage "run instrumentation"
+QUALIFIED_CLASSES=()
+EXPECTED_ARGS=()
+for test_class in "${TEST_CLASSES[@]}"; do
+    QUALIFIED_CLASSES+=("$TEST_PREFIX.$test_class")
+    EXPECTED_ARGS+=(--expect-class "$TEST_PREFIX.$test_class")
+done
+TEST_CSV=$(IFS=,; echo "${QUALIFIED_CLASSES[*]}")
+
+# 若重复使用 host 报告目录，不允许上一轮 XML 使本轮未产出报告的运行通过。
+rm -f -- "$REPORT/TEST-ui-smoke.xml" "$REPORT/ui-report/TEST-ui-smoke.xml"
+stage "run instrumentation: $TEST_CSV"
 adb logcat -c || true
 set +e
-timeout 900 adb shell am instrument -w -r \
-    -e class com.RobinNotBad.BiliClient.ui.UiSmokeTest,com.RobinNotBad.BiliClient.ui.RoundLayoutDeviceTest \
+timeout 1200 adb shell am instrument -w -r \
+    -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1
 INSTRUMENT_EXIT=$?
@@ -170,6 +207,7 @@ python3 scripts/ui/visual-diff.py \
     --out "$REPORT/diff" > "$REPORT/diff-run.txt" 2>&1 || true
 
 stage "write status + HTML"
+REPORT_EXIT=0
 python3 scripts/ui/make-report.py \
     --report-dir "$REPORT" \
     --device-id "$UI_DEVICE_ID" \
@@ -177,16 +215,11 @@ python3 scripts/ui/make-report.py \
     --api "$UI_API" \
     --run-url "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
     --commit "${GITHUB_SHA:-}" \
-    --instrumentation-exit "$INSTRUMENT_EXIT" > "$REPORT/report-build.txt" 2>&1 || true
-
-# 失败判定：XML 存在且无 failure 才 PASS；XML 缺失视为测试基础设施/运行器失败。
-if [ ! -f "$REPORT/TEST-ui-smoke.xml" ]; then
-    stage "RESULT=INFRA_FAILED（没有 TEST-ui-smoke.xml）"
-    exit 4
-fi
-if grep -q '<failure' "$REPORT/TEST-ui-smoke.xml"; then
-    stage "RESULT=FAILED（存在失败用例）"
-    exit 1
-fi
-stage "RESULT=PASS"
-exit 0
+    --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
+cat "$REPORT/report-build.txt"
+case "$REPORT_EXIT" in
+    0) stage "RESULT=PASS" ;;
+    1) stage "RESULT=FAILED（存在失败用例）" ;;
+    *) stage "RESULT=INFRA_FAILED（仪器化未完成或专项未执行）" ;;
+esac
+exit "$REPORT_EXIT"
