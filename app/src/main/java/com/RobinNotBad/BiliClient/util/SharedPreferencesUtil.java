@@ -39,6 +39,7 @@ public class SharedPreferencesUtil {
     public static final String UI_CARD_COLOR = "ui_card_color";
     /** 动画速度（50-150，百分比），100 = 当前速度；小于 100 更慢 */
     public static final String UI_ANIM_SCALE = "ui_anim_scale";
+    public static final String RECOMMEND_EDGE_MOTION = "recommend_edge_motion";
     /** 液态玻璃（降级版：更强的半透明 + 高光描边，不含实时模糊），默认关闭 */
     public static final String UI_LIQUID_GLASS = "ui_liquid_glass";
     /** 右边缘左滑快捷面板（最近观看/历史/稍后再看/搜索） */

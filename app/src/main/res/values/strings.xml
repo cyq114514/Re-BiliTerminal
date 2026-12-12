@@ -469,4 +469,6 @@
     <string name="webview_unavailable_tip">系统 WebView 不可用\n请安装或启用 Android System WebView</string>
     <string name="webview_unavailable_settings">打开系统设置</string>
     <string name="webview_unavailable_back">返回</string>
+    <string name="recommend_edge_motion">推荐列表边缘动画（试验）</string>
+    <string name="recommend_edge_motion_summary">仅支持 Android 8 以上手表。滚到边缘时卡片轻微缩小变淡；关闭界面动画也会停用此效果。</string>
 </resources>

@@ -17,6 +17,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.WearEdgeCards;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
@@ -109,6 +110,17 @@ public class SettingUIActivity extends BaseActivity {
             animScaleInput = findViewById(R.id.ui_anim_scale_input);
             animScaleInput.setText(String.valueOf(
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100)));
+
+            SwitchMaterial recommendEdge = findViewById(R.id.switch_recommend_edge_motion);
+            if (WearEdgeCards.isSupported(this)) {
+                recommendEdge.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.RECOMMEND_EDGE_MOTION, false));
+                recommendEdge.setOnCheckedChangeListener((button, enabled) ->
+                        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.RECOMMEND_EDGE_MOTION, enabled));
+            } else {
+                recommendEdge.setVisibility(View.GONE);
+                findViewById(R.id.recommend_edge_motion_summary).setVisibility(View.GONE);
+            }
 
             //液态玻璃（降级版）：默认关闭，即时写 SP，返回其它页面生效
             liquidGlass = findViewById(R.id.switch_liquid_glass);
@@ -405,6 +417,7 @@ public class SettingUIActivity extends BaseActivity {
                                 SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_RADIUS, 10);
                                 SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_STROKE, 100);
                                 SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100);
+                                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.RECOMMEND_EDGE_MOTION, false);
                                 SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_COLOR, 0);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, false);
                                 if (cardRadiusInput != null) cardRadiusInput.setText("10");
