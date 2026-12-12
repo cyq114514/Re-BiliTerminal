@@ -8,7 +8,7 @@
 - **Re：哔哩终端（BiliTerminal）**：哔哩终端（BiliClient）的**非官方**二次开发分支，轻量第三方 B 站 Android 客户端；GPL-3.0。
 - 本项目**绝大部分改动由 AI 生成**（见 `readme.md` 的 Vibe Coding 声明）：注释与实现可能不完全对应，遇到矛盾以代码为准，改动取最小必要。
 - 规模（2026-12-12 实测，随代码演进会变）：`app/src/main/java` 523 个 Java 文件 / 113,245 行，`app/src/main/res` 393 个资源文件（含 174 个布局）；4 个 Gradle 模块；128 个 Activity 类、25 个 Fragment 类。
-- 版本：1.4.9 / versionCode 20261209（`app/build.gradle:41-42`）；应用包名 `com.RobinNotBad.BiliClient.re`（debug 变体再加 `.test`）。
+- 版本：1.5.0 / versionCode 20261212（`app/build.gradle`）；应用包名 `com.RobinNotBad.BiliClient.re`（debug 变体再加 `.test`）。
 
 ## 2. 技术栈与构建
 
