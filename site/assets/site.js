@@ -56,7 +56,7 @@
     if (heroVer) heroVer.textContent = 'v' + name;
 
     var sizeEl = $('dlSize');
-    if (sizeEl) sizeEl.textContent = humanSize(info.size) + ' · 单一安装包（armeabi-v7a + x86）';
+    if (sizeEl) sizeEl.textContent = humanSize(info.size) + ' · 正式版 APK（armeabi-v7a）';
 
     var main = $('dlMain');
     if (main) main.href = direct;
