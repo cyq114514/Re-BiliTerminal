@@ -161,6 +161,7 @@ import com.RobinNotBad.BiliClient.util.DanmakuTimestampUtil;
 import com.RobinNotBad.BiliClient.util.SegmentSkipController;
 import com.RobinNotBad.BiliClient.util.SegmentSkipMode;
 import master.flame.danmaku.ui.widget.DanmakuTouchHelper;
+import master.flame.danmaku.ui.widget.DanmakuView;
 import okio.Okio;
 import okio.Sink;
 import tv.danmaku.ijk.media.player.IMediaPlayer;
@@ -172,7 +173,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private volatile boolean destroyed = false;
 
     private volatile IjkMediaPlayer ijkPlayer;
-    private volatile IDanmakuView mDanmakuView;
+    private volatile DanmakuView mDanmakuView;
     private volatile DanmakuContext mContext;
 
     private SurfaceView surfaceView;
@@ -5275,13 +5276,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         cancelAllTimers();
 
-        //先释放弹幕再释放播放器：此时播放器对象仍然有效，DFM 线程不会踩到已释放的对象，
-        //release 内部的 join 才可能正常返回（弹幕侧已不再读播放器位置，见 streamDanmaku 回调注释）
         if (mDanmakuView != null) {
             Logu.w("弹幕控制", "release(退出播放页) 弹幕时钟=" + safeDanmakuTime());
-            mDanmakuView.release();
-            mDanmakuView = null;
         }
+        // 即使切集期间字段暂为空，也要取消对应 View 中排队的新解析器。
+        DanmakuView danmakuView = findViewById(R.id.sv_danmaku);
+        mDanmakuView = null;
+        mContext = null;
+        if (danmakuView != null) danmakuView.releaseForPlaybackEnd();
         //player 的 native release 移交 player-ops 线程（主线程同步 release 是 ANR 来源）；
         //ijkSurface.release() 只做引用计数递减，主线程原时序保留
         retirePlayer();
@@ -7842,8 +7844,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     retirePlayer();
                     if (mDanmakuView != null) {
                         Logu.w("弹幕控制", "release(切P) 弹幕时钟=" + safeDanmakuTime() + " 新cid=" + newCid);
-                        mDanmakuView.release();
+                        DanmakuView oldDanmaku = mDanmakuView;
                         mDanmakuView = null;
+                        mContext = null;
+                        oldDanmaku.resetForPlayback();
                     }
 
                     cid = newCid;
@@ -8563,8 +8567,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     retirePlayer();
                     if (mDanmakuView != null) {
                         Logu.w("弹幕控制", "release(互动跳转) 弹幕时钟=" + safeDanmakuTime() + " 新cid=" + targetCid);
-                        mDanmakuView.release();
+                        DanmakuView oldDanmaku = mDanmakuView;
                         mDanmakuView = null;
+                        mContext = null;
+                        oldDanmaku.resetForPlayback();
                     }
 
                     cid = targetCid;
