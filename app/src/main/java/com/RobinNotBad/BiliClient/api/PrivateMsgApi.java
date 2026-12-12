@@ -1,12 +1,8 @@
 package com.RobinNotBad.BiliClient.api;
 
-import android.content.Context;
-import android.text.SpannableStringBuilder;
-
 import com.RobinNotBad.BiliClient.model.PrivateMessage;
 import com.RobinNotBad.BiliClient.model.PrivateMsgSession;
 import com.RobinNotBad.BiliClient.model.UserInfo;
-import com.RobinNotBad.BiliClient.util.EmoteUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -19,7 +15,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Objects;
-import java.util.concurrent.ExecutionException;
 
 import okhttp3.Response;
 
@@ -383,22 +378,5 @@ public class PrivateMsgApi {
             }
         }
         return new String(s);
-    }
-
-    // 由于接口特殊性定制的textReplaceEmote
-    public static SpannableStringBuilder textReplaceEmote(String text, JSONArray emote, float scale, Context context) throws JSONException, ExecutionException, InterruptedException {
-        SpannableStringBuilder result = new SpannableStringBuilder(text);
-        if (emote != null && emote.length() > 0) {
-            for (int i = 0; i < emote.length(); i++) {    //遍历每一个表情包
-                JSONObject key = emote.getJSONObject(i);
-
-                String name = key.getString("text");
-                String emoteUrl = key.getString("url");
-                int size = key.getInt("size");  //B站十分贴心的帮你把表情包大小都写好了，快说谢谢蜀黍
-
-                EmoteUtil.replaceSingle(result, name, emoteUrl, size, scale, context);
-            }
-        }
-        return result;
     }
 }
