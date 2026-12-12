@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.AccentSurface;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.model.FollowTag;
 import com.RobinNotBad.BiliClient.model.UserInfo;
@@ -326,6 +327,7 @@ public class FollowGroupAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
             desc = itemView.findViewById(R.id.userDesc);
             avatar = itemView.findViewById(R.id.userAvatar);
             badge = itemView.findViewById(R.id.userBadge);
+            AccentSurface.bindBadge(badge);
         }
     }
 

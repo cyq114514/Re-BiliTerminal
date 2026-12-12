@@ -13,6 +13,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.AccentSurface;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
@@ -141,6 +142,7 @@ public class UserListAdapter extends RecyclerView.Adapter<UserListAdapter.Holder
             desc = itemView.findViewById(R.id.userDesc);
             avatar = itemView.findViewById(R.id.userAvatar);
             badge = itemView.findViewById(R.id.userBadge);
+            AccentSurface.bindBadge(badge);
             defaultNameColor = name.getTextColors().getDefaultColor();
             singleLineDesc = desc.getMaxLines() == 1;
         }

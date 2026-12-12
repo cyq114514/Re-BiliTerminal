@@ -52,6 +52,7 @@ import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.ui.theme.CardRippleGuard;
+import com.RobinNotBad.BiliClient.ui.theme.AccentSurface;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.ui.widget.AmbientBackground;
@@ -278,13 +279,7 @@ public class BaseActivity extends AppCompatActivity {
         try {
             ViewGroup decor = (ViewGroup) getWindow().getDecorView();
             View capsule = LayoutInflater.from(this).inflate(R.layout.view_audio_capsule, decor, false);
-            //胶囊底色跟随主题色：shape 里是实色打底，这里 setTint（SRC_IN 保留原 alpha 的 85% 观感）——
-            //此前硬编码旧版粉 #D9FB7299，自定义主题下胶囊永远是旧粉
-            android.graphics.drawable.Drawable capsuleBg = capsule.getBackground();
-            if (capsuleBg != null) {
-                capsuleBg.mutate().setTint(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary());
-                capsule.setBackground(capsuleBg);
-            }
+            AccentSurface.bindCapsule(capsule, R.id.capsuleText, R.id.capsuleIcon);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
             //水平居中：落在左侧标题与右侧时间之间；初始垂直位置在顶栏上方（4dp），
@@ -298,7 +293,7 @@ public class BaseActivity extends AppCompatActivity {
             //胶囊总宽上限 = 屏宽 38%：文字过长时省略，避免窄屏/大字号下被撑成一条横贯屏幕的横条，
             //把顶栏的标题和时钟挤掉（文本可用的宽度已扣掉 6dp×2 内边距 + 12dp 图标 + 4dp 间距）
             if (audioCapsuleText != null) {
-                int reserved = (int) (22 * getResources().getDisplayMetrics().density + 0.5f);
+                int reserved = (int) (28 * getResources().getDisplayMetrics().density + 0.5f);
                 int maxText = (int) (getResources().getDisplayMetrics().widthPixels * 0.38f) - reserved;
                 if (maxText > 0) audioCapsuleText.setMaxWidth(maxText);
             }
@@ -377,11 +372,7 @@ public class BaseActivity extends AppCompatActivity {
         try {
             ViewGroup decor = (ViewGroup) getWindow().getDecorView();
             View capsule = LayoutInflater.from(this).inflate(R.layout.view_cast_capsule, decor, false);
-            android.graphics.drawable.Drawable capsuleBg = capsule.getBackground();
-            if (capsuleBg != null) {
-                capsuleBg.mutate().setTint(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary());
-                capsule.setBackground(capsuleBg);
-            }
+            AccentSurface.bindCapsule(capsule, R.id.castCapsuleText, R.id.castCapsuleIcon);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
