@@ -152,10 +152,17 @@ adb exec-out screencap -p > "$REPORT/screenshots/00-app-launch.png" 2>/dev/null 
 adb logcat -d -v threadtime > "$REPORT/logcat/00-cold-start.txt" 2>/dev/null || true
 adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
 
-# 只在 job 独占、已清空数据的模拟器上启动离线专项用例。禁用联网不影响 Toy 的 loopback。
-stage "prepare offline regression fixtures"
-adb shell svc wifi disable
-adb shell svc data disable
+# Android 8 小屏机不跑 Toy WebView 回环用例；合成生命周期数据不依赖切换系统无线服务。
+# 保持原本的设备网络配置，仍执行所有小屏测试且仍校验 JUnit 报告。
+if [ "$UI_DEVICE_ID" = "small-phone" ]; then
+    stage "prepare regression fixtures (retain API 26 network configuration)"
+else
+    # 在需要离线环境的独占模拟器上分别记录两条命令。Toy 的 loopback 不受影响。
+    stage "prepare regression fixtures: disable Wi-Fi"
+    adb shell svc wifi disable
+    stage "prepare regression fixtures: disable mobile data"
+    adb shell svc data disable
+fi
 TEST_PREFIX=com.RobinNotBad.BiliClient.ui
 TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)

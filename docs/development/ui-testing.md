@@ -45,7 +45,7 @@ ui-smoke（每设备）:
     pm clear + 注入隔离 prefs（setup=true, telemetry=false, 教程已读, last_version）
     adb wake / stayon / 关动画 / 锁定方向
     冷启动 App（LauncherDefault）→ 截图 + Logcat
-    在独立模拟器禁用 Wi-Fi 和移动数据，运行冒烟和各设备专项，挂载 UiReportListener
+    手表和标准手机先关闭 Wi-Fi 和移动数据；API 26 小屏手机保留默认网络配置。所有设备运行冒烟和各自专项，挂载 UiReportListener
       → 设备侧写 TEST-ui-smoke.xml、截图 ui-shots/
     adb pull 截图；用 run-as 读取 app 私有目录中的 XML；收集 Logcat、crash buffer、dumpsys
     scripts/ui/visual-diff.py（基线存在时）
