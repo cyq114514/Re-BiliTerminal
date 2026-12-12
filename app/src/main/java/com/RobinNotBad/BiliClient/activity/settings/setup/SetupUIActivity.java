@@ -11,7 +11,7 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.settings.UIPreviewActivity;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
-import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.UiPadding;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
@@ -42,11 +42,10 @@ public class SetupUIActivity extends BaseActivity {
         boolean roundDefault = SharedPreferencesUtil.getBoolean("player_ui_round", false);
         round.setChecked(roundDefault);
         round.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            int padding = isChecked ? ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT : 0;
-            uiPaddingH.setText(String.valueOf(padding));
-            uiPaddingV.setText(String.valueOf(padding));
-            SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, isChecked);
-            if (isChecked) MsgUtil.showMsg("界面边距已更改\n可以手动微调喵");
+            UiPadding.switchRound(isChecked, uiPaddingH.getText().toString(), uiPaddingV.getText().toString());
+            uiPaddingH.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingH_percent", 0)));
+            uiPaddingV.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingV_percent", 0)));
+            if (isChecked) MsgUtil.showMsg("圆屏边距可单独调整");
         });
 
         findViewById(R.id.preview).setOnClickListener(view -> {
@@ -65,10 +64,8 @@ public class SetupUIActivity extends BaseActivity {
         });
 
         findViewById(R.id.reset).setOnClickListener(view -> {
-            SharedPreferencesUtil.putInt("paddingH_percent", 0);
-            SharedPreferencesUtil.putInt("paddingV_percent", 0);
+            UiPadding.reset();
             SharedPreferencesUtil.putFloat("dpi", 1.0f);
-            SharedPreferencesUtil.putBoolean("player_ui_round", false);
             uiScaleInput.setText("1.0");
             uiPaddingH.setText("0");
             uiPaddingV.setText("0");

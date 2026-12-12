@@ -8,11 +8,13 @@ import static org.junit.Assert.assertTrue;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 
+import androidx.lifecycle.Lifecycle;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -20,6 +22,8 @@ import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.settings.UIPreviewActivity;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 
 import org.junit.Assume;
@@ -119,6 +123,44 @@ public class RoundLayoutDeviceTest {
                         content.getPaddingLeft() >= profile.contentInsetH - dp(activity, 1));
             });
         }
+    }
+
+    @Test(timeout = 120000)
+    public void manualPaddingUpdatesOnReturn() {
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        int oldH = prefs.getInt("paddingH_percent", 0);
+        int oldV = prefs.getInt("paddingV_percent", 0);
+        boolean enabled = prefs.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false);
+        String mode = prefs.getString(ScreenProfile.KEY_MODE, null);
+        prefs.edit().putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true)
+                .putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_ROUND)
+                .putInt("paddingH_percent", 15).putInt("paddingV_percent", 15).apply();
+        try (ActivityScenario<UIPreviewActivity> scenario =
+                     ActivityScenario.launch(new Intent(context, UIPreviewActivity.class))) {
+            scenario.onActivity(activity -> assertPadding(activity, 15, 15));
+            scenario.moveToState(Lifecycle.State.CREATED);
+            prefs.edit().putInt("paddingH_percent", 5).putInt("paddingV_percent", 10).apply();
+            scenario.moveToState(Lifecycle.State.RESUMED);
+            scenario.onActivity(activity -> assertPadding(activity, 5, 10));
+            scenario.moveToState(Lifecycle.State.CREATED);
+            prefs.edit().putInt("paddingH_percent", 0).putInt("paddingV_percent", 0).apply();
+            scenario.moveToState(Lifecycle.State.RESUMED);
+            scenario.onActivity(activity -> assertPadding(activity, 0, 0));
+        } finally {
+            prefs.edit().putBoolean(ScreenProfile.KEY_ROUND_ENABLED, enabled)
+                    .putString(ScreenProfile.KEY_MODE, mode)
+                    .putInt("paddingH_percent", oldH).putInt("paddingV_percent", oldV).apply();
+        }
+    }
+
+    private static void assertPadding(Activity activity, int horizontal, int vertical) {
+        View content = activity.findViewById(android.R.id.content);
+        ScreenProfile.Profile profile = ScreenProfile.current(activity);
+        assertTrue(profile.roundUi);
+        assertEquals(profile.widthPx * horizontal / 100, content.getPaddingLeft());
+        assertEquals(content.getPaddingLeft(), content.getPaddingRight());
+        assertEquals(profile.heightPx * vertical / 100, content.getPaddingTop());
+        assertEquals(content.getPaddingTop(), content.getPaddingBottom());
     }
 
     /** 列表内容列必须落在圆内，滚到底部时最后一张卡片四角不能出圆 */

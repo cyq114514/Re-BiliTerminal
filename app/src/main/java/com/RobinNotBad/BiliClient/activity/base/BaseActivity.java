@@ -91,8 +91,8 @@ public class BaseActivity extends AppCompatActivity {
     protected ScreenProfile.Profile screenProfile;
     /** 是否按原版圆屏模式摆顶栏：沿用开关即生效，不再要求设备必须是圆屏 */
     private boolean roundUi;
-    /** 用户手设了「界面边距」时沿用旧逻辑：圆屏不再叠加自动内缩 */
-    private boolean customPaddingApplied;
+    private int appliedPaddingH = -1;
+    private int appliedPaddingV = -1;
 
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
     private View audioCapsule;
@@ -144,9 +144,6 @@ public class BaseActivity extends AppCompatActivity {
         if (isRestorablePage() && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.RESUME_PAGE_ENABLE, false))
             resumeToken = ResumePageUtil.push(this);
 
-        int paddingH_percent = SharedPreferencesUtil.getInt("paddingH_percent", 0);
-        int paddingV_percent = SharedPreferencesUtil.getInt("paddingV_percent", 0);
-
         //尺寸统一走 ScreenProfile 的物理口径：与 ScreenProfile.current() 同源，
         //避免「根布局按物理尺寸内缩、列表按 resources 尺寸内缩」两套基准
         DisplayMetrics metrics = getResources().getDisplayMetrics();
@@ -163,26 +160,7 @@ public class BaseActivity extends AppCompatActivity {
                 SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
         roundUi = screenProfile.specialPagesRound;
 
-        if (screenProfile.roundUi && roundContentInset()) {
-            // 圆屏普通页面至少保留圆弧安全边距，同时尊重更大的用户设置值。
-            int safePaddingPercent = ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT;
-            paddingH_percent = Math.max(paddingH_percent, safePaddingPercent);
-            paddingV_percent = Math.max(paddingV_percent, safePaddingPercent);
-        }
-
-        if (paddingH_percent != 0 || paddingV_percent != 0) {
-            Logu.d("debug", "调整边距");
-            int paddingH = scrW * paddingH_percent / 100;
-            int paddingT = scrH * paddingV_percent / 100;
-            int paddingB = paddingT;
-            window_width = scrW - paddingH * 2;
-            window_height = scrH - paddingT - paddingB;
-            applyContentPadding(paddingH, paddingT, paddingH, paddingB);
-            customPaddingApplied = true;
-        } else {
-            window_width = scrW;
-            window_height = scrH;
-        }
+        refreshContentPadding();
 
         // 随便加的
         int density;
@@ -534,15 +512,23 @@ public class BaseActivity extends AppCompatActivity {
         if (ambientBackground != null) ambientBackground.setBreathing(breathing);
     }
 
-    /** 圆屏普通页面使用安全边距下限，自行处理圆弧的全屏页继续使用自身布局。 */
-    protected boolean roundContentInset() {
-        String cls = getClass().getSimpleName();
+    private void refreshContentPadding() {
+        int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
+        int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
+        if (horizontal == appliedPaddingH && vertical == appliedPaddingV) return;
 
-        if ("PlayerActivity".equals(cls) || "ShortVideoPlayerActivity".equals(cls)
-                || "ImageViewerActivity".equals(cls)) return false;
-        //伪装计算器页刻意满屏（套边距反而露馅）。它 extends Activity 不经过本类，正常到不了这里，
-        //防御性按类名挡一道（instanceof 会因类型不相干直接编译失败）
-        return !"CalculatorActivity".equals(cls);
+        int x = screenProfile.widthPx * horizontal / 100;
+        int y = screenProfile.heightPx * vertical / 100;
+        window_width = screenProfile.widthPx - 2 * x;
+        window_height = screenProfile.heightPx - 2 * y;
+        // 首次零边距保留窗口原始布局，返回时允许把已有边距清零。
+        if (appliedPaddingH != -1 || horizontal != 0 || vertical != 0) {
+            Logu.d("debug", "调整边距");
+            applyContentPadding(x, y, x, y);
+        }
+        appliedPaddingH = horizontal;
+        appliedPaddingV = vertical;
+        roundAppliedOn = null;
     }
 
     /**
@@ -1005,6 +991,7 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        refreshContentPadding();
         pageStarted = true;
         if (castCapsuleHandler != null) castCapsuleHandler.post(castCapsuleRefresh);
         if (audioCapsuleTicker != null) audioCapsuleTicker.start(true);

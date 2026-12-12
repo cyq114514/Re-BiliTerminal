@@ -24,7 +24,7 @@
     <!-- 首次引导页的圆屏说明：设置页沿用详细版 desc_setting_ui_round，
          引导页只有 192dp 宽，长说明会占满首屏，这里用短版。 -->
     <string name="desc_setup_ui_round">开启后页面按圆屏布局；部分页面可能未完全适配。</string>
-    <string name="desc_setup_ui_padding">第一个输入框为横向边距，第二个输入框为纵向边距，单位百分比。\n出于保护，数值超过30不会保存。</string>
+    <string name="desc_setup_ui_padding">横向和纵向边距可填 0～30，单位为百分比。圆屏默认 15%，调小可能裁切边缘内容。</string>
     <string name="desc_setting_ui">有效范围为0.25~5.00（倍），建议每次仅进行轻微调节，调节后请预览页面，确认显示正常后完成修改，打开新页面后将会生效。\n注意：尽量不要调到两个最值处，否则你可能会后悔！若乱调此选项，导致应用无法正常使用的，请清除应用数据或卸载重装！</string>
     <string name="desc_setting_ui_density">最低72，建议每次仅进行轻微调节，调节后请预览页面，确认显示正常后完成修改，打开新页面后将会生效。\n若乱调此选项，导致应用无法正常使用的，请清除应用数据或卸载重装！\n注：此选项可能有其他问题，没有必要请不要修改。</string>
     <string name="desc_setting_ui_round">开启选项后，页面将会修改为圆屏布局。\n由于纯靠代码实现，有部分页面可能未适配，但这是目前最好且工作量最小的办法了。</string>
@@ -460,7 +460,7 @@
     <!-- qookie 主题全局开关上方简介（测试招募文案） -->
     <string name="desc_qookie_global_intro">目前，此主题处于测试阶段，不确定会有什么bug，但诚恳地邀请圆屏用户进行测试、反馈（反馈给@qcumber100的动态里！！）</string>
     <string name="stranger_message_warning">对方回复或互相关注前，私信发送数量可能受限。</string>
-    <string name="ui_padding_description" formatted="false">横向和纵向边距以百分比填写，最大 30%。按圆屏布局时，普通页面至少保留 15% 的安全边距。</string>
+    <string name="ui_padding_description" formatted="false">横向和纵向边距可填 0～30，单位为百分比。圆屏默认 15%，调小可能裁切边缘内容。</string>
     <string name="ui_background_dimness">暗度（0-100，越大越暗）</string>
     <string name="account_add_new">添加新账号</string>
     <string name="account_switch_empty">暂无已保存的账号\n登录后会自动保存账号凭证</string>
