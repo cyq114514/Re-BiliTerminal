@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.activity.cast;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageButton;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -41,7 +42,12 @@ public class CastRemoteActivity extends BaseActivity implements CastSession.List
             View content = findViewById(R.id.cast_remote_content);
             int x = Math.max(0, screenProfile.contentInsetH - (screenProfile.widthPx - window_width) / 2);
             int y = Math.max(0, screenProfile.contentInsetV - (screenProfile.heightPx - window_height) / 2);
-            content.setPadding(x, y, x, y);
+            // 让滚动窗口本身落在安全区内，滚动后首尾按钮也不会贴到圆弧外。
+            content.setPadding(0, 0, 0, 0);
+            View viewport = (View) content.getParent();
+            ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) viewport.getLayoutParams();
+            margins.setMargins(x, y, x, y);
+            viewport.setLayoutParams(margins);
         }
 
         stateText = findViewById(R.id.cast_remote_state);

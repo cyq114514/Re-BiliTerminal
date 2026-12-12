@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 投屏遥控器：只遥控电视端的播放，退出本页不会结束投屏 -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true">
@@ -17,7 +18,7 @@
             android:id="@+id/cast_remote_state"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="正在连接…"
+            android:text="@string/cast_connecting"
             android:textColor="@color/text_gray"
             android:textSize="12sp" />
 
@@ -29,7 +30,7 @@
             android:ellipsize="end"
             android:maxLines="2"
             android:textColor="@color/textwhite"
-            android:textSize="17sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
         <TextView
@@ -46,21 +47,21 @@
             android:id="@+id/cast_remote_seek"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="12dp"
             android:max="1000" />
 
         <TextView
             android:id="@+id/cast_remote_time"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="00:00 / 00:00"
+            android:text="@string/cast_time_initial"
             android:textColor="@color/text_gray"
             android:textSize="12sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="26dp"
+            android:layout_marginTop="12dp"
             android:gravity="center"
             android:orientation="horizontal">
 
@@ -71,8 +72,8 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:singleLine="true"
-                android:background="?android:attr/selectableItemBackground"
-                android:text="−10秒"
+                android:background="@drawable/sel_refresh_chip"
+                android:text="@string/cast_back_10"
                 android:textColor="@color/textwhite"
                 android:textSize="14sp" />
 
@@ -80,9 +81,11 @@
                 android:id="@+id/cast_remote_play"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
                 android:adjustViewBounds="true"
                 android:background="@drawable/player_play_bg"
-                android:contentDescription="播放或暂停"
+                android:contentDescription="@string/cast_play_pause"
                 android:padding="12dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/player_icon_play" />
@@ -94,48 +97,36 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:singleLine="true"
-                android:background="?android:attr/selectableItemBackground"
-                android:text="+10秒"
+                android:background="@drawable/sel_refresh_chip"
+                android:text="@string/cast_forward_10"
                 android:textColor="@color/textwhite"
                 android:textSize="14sp" />
 
         </LinearLayout>
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="22dp"
+        <TextView
+            android:id="@+id/cast_remote_stop"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/sel_refresh_chip"
+            android:drawablePadding="6dp"
             android:gravity="center"
-            android:orientation="horizontal">
-
-            <ImageButton
-                android:id="@+id/cast_remote_stop"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:adjustViewBounds="true"
-                android:background="@drawable/player_circle_bg"
-                android:contentDescription="停止投屏"
-                android:padding="14dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_audio_stop" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="停止投屏"
-                android:textColor="@color/text_gray"
-                android:textSize="12sp" />
-
-        </LinearLayout>
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="@string/cast_stop"
+            android:textColor="@color/textwhite"
+            android:textSize="14sp"
+            app:drawableStartCompat="@drawable/ic_audio_stop" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
+            android:layout_marginTop="12dp"
             android:gravity="center"
-            android:text="退出本页不会结束投屏，可用顶部胶囊回来"
-            android:textColor="@color/text_dim"
+            android:text="@string/cast_remote_hint"
+            android:textColor="@color/text_gray"
             android:textSize="11sp" />
 
     </LinearLayout>
