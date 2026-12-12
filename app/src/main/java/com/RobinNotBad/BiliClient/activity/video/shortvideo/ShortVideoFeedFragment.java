@@ -19,10 +19,6 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import androidx.activity.result.ActivityResult;
-import androidx.activity.result.ActivityResultCallback;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
@@ -36,11 +32,13 @@ import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.ListChooseActivity;
 import com.RobinNotBad.BiliClient.activity.message.ShareToMsgDialog;
 import com.RobinNotBad.BiliClient.api.LikeCoinFavApi;
+import com.RobinNotBad.BiliClient.event.VideoFavoriteEvent;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.api.ReplyApi;
 import com.RobinNotBad.BiliClient.api.ShortVideoFeedApi;
 import com.RobinNotBad.BiliClient.api.WatchLaterApi;
 import com.RobinNotBad.BiliClient.model.ShortVideoItem;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -48,6 +46,9 @@ import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
+
+import org.greenrobot.eventbus.EventBus;
+import org.greenrobot.eventbus.Subscribe;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -153,41 +154,40 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private boolean controlsVisible = true;
     private float normalSpeed = 1f;
 
-    /** 收藏夹选择页的回传码与 AddFavoriteActivity 一致：1=已添加，-1=取消收藏（0 表示没动） */
-    private static final int RESULT_FAV_ADDED = 1;
-    private static final int RESULT_FAV_DELETED = -1;
+    @Override
+    public void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        EventBus.getDefault().register(this);
+    }
 
-    /**
-     * 收藏必须等回传再改图标。
-     *
-     * <p>AddFavoriteActivity 是"用户在收藏夹列表里操作完才 setResult"的，
-     * 原来直接 startActivity 然后立刻写 faved=true/已收藏，取消选择也会变成已收藏。
-     */
-    private final ActivityResultLauncher<Intent> favLauncher = registerForActivityResult(
-            new ActivityResultContracts.StartActivityForResult(),
-            new ActivityResultCallback<ActivityResult>() {
-                @Override
-                public void onActivityResult(ActivityResult result) {
-                    int code = result.getResultCode();
-                    if (code != RESULT_FAV_ADDED && code != RESULT_FAV_DELETED) return;
-                    ShortVideoItem item = currentItem();
-                    ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
-                    if (item == null || holder == null) return;
-                    boolean faved = code == RESULT_FAV_ADDED;
-                    //收藏数跟着状态变化加减（真实数字要等下次拉信息流，这里只做即时反馈）
-                    if (item.favState != (faved ? 1 : 0)) {
-                        item.favoriteCount += faved ? 1 : -1;
-                        if (item.favoriteCount < 0) item.favoriteCount = 0;
-                    }
-                    item.favState = faved ? 1 : 0;
-                    holder.faved = faved;
-                    ToolsUtil.setVectorIcon(holder.iconFav, faved ? R.drawable.icon_fav_1 : R.drawable.icon_fav_0);
-                    holder.textFav.setText(item.favoriteCount > 0
-                            ? ShortVideoItem.formatCount(item.favoriteCount) : "收藏");
-                    showActionHint(faved ? "已收藏" : "已取消收藏");
-                }
+    @Override
+    public void onDestroy() {
+        EventBus.getDefault().unregister(this);
+        super.onDestroy();
+    }
+
+    @Subscribe
+    public void onVideoFavorite(VideoFavoriteEvent event) {
+        long mid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
+        for (int i = 0; i < items.size(); i++) {
+            ShortVideoItem item = items.get(i);
+            if (!event.matches(mid, item.aid)) continue;
+            // 即使已滑到下一条，也更新原视频。跨收藏夹增删只计算整体收藏状态变化。
+            if (!event.pending) {
+                item.favoriteCount = Math.max(0L, item.favoriteCount + event.countDelta);
+                item.favState = event.favoured ? 1 : 0;
             }
-    );
+            ShortVideoPagerAdapter.Holder holder = holderAt(i);
+            if (holder == null) continue;
+            holder.faved = event.favoured;
+            ToolsUtil.setVectorIcon(holder.iconFav, event.favoured ? R.drawable.icon_fav_1 : R.drawable.icon_fav_0);
+            holder.textFav.setText(item.favoriteCount > 0
+                    ? ShortVideoItem.formatCount(item.favoriteCount) : "收藏");
+            if (i == currentIndex && event.countDelta != 0) {
+                showActionHint(event.favoured ? "已收藏" : "已取消收藏");
+            }
+        }
+    }
 
     private final Runnable hideControlsRunnable = () -> setControlsVisible(false);
     private final Runnable progressRunnable = new Runnable() {
@@ -457,8 +457,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private void ensurePlayer() {
         if (player != null) return;
         try {
-            IjkMediaPlayer.loadLibrariesOnce(null);
-            player = new IjkMediaPlayer();
+            IjkBackend.loadLibraries();
+            player = IjkBackend.createPlayer();
             applyPlayerOptions(player);
         } catch (Throwable t) {
             //64 位进程 + 安装包里只有 32 位预编译 so 时 dlopen 会抛 UnsatisfiedLinkError
@@ -746,14 +746,14 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             if (TextUtils.isEmpty(raw)) return;
             final String url = ShortVideoFeedApi.upgradeMediaUrl(raw);
             try {
-                IjkMediaPlayer mp = new IjkMediaPlayer();
+                IjkMediaPlayer mp = IjkBackend.createPlayer();
                 // 提前登记，setDataSource/prepareAsync 失败时也由 releasePrebuffer 回收。
                 preloadPlayer = mp;
                 preloadPosition = position;
                 preloadKey = key;
                 preloadPrepared = false;
                 applyPlayerOptions(mp);
-                if (BuildConfig.IJK_DASH) {
+                if (IjkBackend.supportsDash()) {
                     preloadProxy = new DashPlaybackProxy(url, null, 0);
                     mp.setDataSource(preloadProxy.url());
                 } else {
@@ -967,7 +967,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             //必须带 Referer：B 站媒体 CDN 对缺 Referer 的请求会 403，表现就是 prepare 永远不回调。
             //Cookie 由 mediaHeadersFor 按域决定——第三方 PCDN 地址不再携带登录态
             String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
-            if (BuildConfig.IJK_DASH) {
+            if (IjkBackend.supportsDash()) {
                 activeProxy = new DashPlaybackProxy(mediaUrl, null, 0);
                 player.setDataSource(activeProxy.url());
             } else {
@@ -1377,10 +1377,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         }
         Intent intent = new Intent(getContext(), com.RobinNotBad.BiliClient.activity.video.info.AddFavoriteActivity.class);
         intent.putExtra("aid", item.aid);
-        //走 launcher 等回传：收藏夹选择页是"用户操作完才 setResult(1/-1)"的，
-        //v1 直接 startActivity 后立刻写"已收藏"，连取消选择都会显示成功
         try {
-            favLauncher.launch(intent);
+            startActivity(intent);
             showActionHint("已打开收藏夹，选一个收藏夹即可");
         } catch (Throwable e) {
             Logu.e("short-video", "打开收藏夹失败 aid=" + item.aid + "：" + e);

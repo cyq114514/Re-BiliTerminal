@@ -26,6 +26,7 @@ import com.RobinNotBad.BiliClient.util.CrashTrace;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.UiPadding;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
@@ -201,16 +202,11 @@ public class SettingUIActivity extends BaseActivity {
             SwitchMaterial round = findViewById(R.id.switch_round);
             round.setChecked(SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
             round.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                int padding = isChecked ? ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT : 0;
-                SharedPreferencesUtil.getSharedPreferences().edit()
-                        .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, isChecked)
-                        .putInt("paddingH_percent", padding)
-                        .putInt("paddingV_percent", padding)
-                        .apply();
-                uiPaddingH.setText(String.valueOf(padding));
-                uiPaddingV.setText(String.valueOf(padding));
+                UiPadding.switchRound(isChecked, uiPaddingH.getText().toString(), uiPaddingV.getText().toString());
+                uiPaddingH.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingH_percent", 0)));
+                uiPaddingV.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingV_percent", 0)));
                 updateRoundModeDesc(findViewById(R.id.switch_round_desc));
-                if (isChecked) MsgUtil.showMsg("界面边距已更改\n可以手动微调喵");
+                if (isChecked) MsgUtil.showMsg("圆屏边距可单独调整");
             });
             //三态布局策略：点说明文字弹选择（复用现有说明位，不新增控件，避免与视觉体系改造抢布局文件）
             TextView roundDesc = findViewById(R.id.switch_round_desc);
@@ -423,11 +419,9 @@ public class SettingUIActivity extends BaseActivity {
                             .setTitle("恢复默认界面设置")
                             .setMessage("将重置边距、缩放、圆屏适配与主题配色等全部界面设置，确定吗？")
                             .setPositiveButton("恢复", (dialog, which) -> {
-                                SharedPreferencesUtil.putInt("paddingH_percent", 0);
-                                SharedPreferencesUtil.putInt("paddingV_percent", 0);
+                                UiPadding.reset();
                                 SharedPreferencesUtil.putFloat("dpi", 1.0f);
                                 SharedPreferencesUtil.putInt("density", -1);
-                                SharedPreferencesUtil.putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false);
                                 SharedPreferencesUtil.putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO);
                                 updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                                 uiScaleInput.setText("1.0");
@@ -519,6 +513,35 @@ public class SettingUIActivity extends BaseActivity {
                 .show();
     }
 
+    @Override
+    protected void onPause() {
+        // 返回上一页时，onDestroy 晚于上一页的 onStart。
+        if (uiPaddingH != null && uiPaddingV != null) savePadding();
+        super.onPause();
+    }
+
+    private void savePadding() {
+        if (!uiPaddingH.getText().toString().isEmpty()) {
+            try {
+                int paddingH = Integer.parseInt(uiPaddingH.getText().toString());
+                if (paddingH >= 0 && paddingH <= 30) SharedPreferencesUtil.putInt("paddingH_percent", paddingH);
+                Logu.i("paddingH", uiPaddingH.getText().toString());
+            } catch (NumberFormatException e) {
+                Logu.i("paddingH", "非法输入已忽略：" + uiPaddingH.getText().toString());
+            }
+        }
+
+        if (!uiPaddingV.getText().toString().isEmpty()) {
+            try {
+                int paddingV = Integer.parseInt(uiPaddingV.getText().toString());
+                if (paddingV >= 0 && paddingV <= 30) SharedPreferencesUtil.putInt("paddingV_percent", paddingV);
+                Logu.i("paddingV", uiPaddingV.getText().toString());
+            } catch (NumberFormatException e) {
+                Logu.i("paddingV", "非法输入已忽略：" + uiPaddingV.getText().toString());
+            }
+        }
+    }
+
     private void save() {
         //三处数字输入都要防解析崩溃：numberDecimal 键盘仍可输入 "." / "1.2.3"，
         //且 save() 在 onDestroy 也会触发，输入非法值后直接退出页面同样会崩
@@ -535,25 +558,7 @@ public class SettingUIActivity extends BaseActivity {
             }
         }
 
-        if (!uiPaddingH.getText().toString().isEmpty()) {
-            try {
-                int paddingH = Integer.parseInt(uiPaddingH.getText().toString());
-                if (paddingH <= 30) SharedPreferencesUtil.putInt("paddingH_percent", paddingH);
-                Logu.i("paddingH", uiPaddingH.getText().toString());
-            } catch (NumberFormatException e) {
-                Logu.i("paddingH", "非法输入已忽略：" + uiPaddingH.getText().toString());
-            }
-        }
-
-        if (!uiPaddingV.getText().toString().isEmpty()) {
-            try {
-                int paddingV = Integer.parseInt(uiPaddingV.getText().toString());
-                if (paddingV <= 30) SharedPreferencesUtil.putInt("paddingV_percent", paddingV);
-                Logu.i("paddingV", uiPaddingV.getText().toString());
-            } catch (NumberFormatException e) {
-                Logu.i("paddingV", "非法输入已忽略：" + uiPaddingV.getText().toString());
-            }
-        }
+        savePadding();
 
         if (!density_input.getText().toString().isEmpty()) {
             try {

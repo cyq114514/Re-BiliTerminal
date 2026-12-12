@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.api.FavoriteApi;
+import com.RobinNotBad.BiliClient.event.VideoFavoriteEvent;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
@@ -21,6 +22,7 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.google.android.material.card.MaterialCardView;
 
+import org.greenrobot.eventbus.EventBus;
 import org.json.JSONException;
 
 import java.io.IOException;
@@ -37,9 +39,11 @@ public class FolderChooseAdapter extends RecyclerView.Adapter<FolderChooseAdapte
     /** 收藏夹 media_id 列表（v3 的 add/del 只认 media_id，传老 fid 会被服务端拒绝） */
     final ArrayList<Long> mediaIdList;
     final long aid;
-    boolean adding;
-    public boolean added;
-    public boolean changed;
+    private final long mid;
+    private final boolean initiallyFavoured;
+    private int pendingPosition = RecyclerView.NO_POSITION;
+    private boolean before;
+    private boolean changed;
 
     public FolderChooseAdapter(Context context, ArrayList<String> folderList, ArrayList<Long> mediaIdList,
                                ArrayList<Boolean> chooseState, long aid) {
@@ -48,6 +52,8 @@ public class FolderChooseAdapter extends RecyclerView.Adapter<FolderChooseAdapte
         this.mediaIdList = mediaIdList;
         this.chooseState = chooseState;
         this.aid = aid;
+        this.mid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
+        initiallyFavoured = chooseState.contains(true);
     }
 
     @NonNull
@@ -71,55 +77,79 @@ public class FolderChooseAdapter extends RecyclerView.Adapter<FolderChooseAdapte
 
         holder.itemView.setOnClickListener(view -> {
             int adapterPosition = holder.getAdapterPosition();
-            if (adapterPosition == RecyclerView.NO_POSITION || adding) return;
+            if (adapterPosition == RecyclerView.NO_POSITION) return;
             if (adapterPosition >= chooseState.size() || adapterPosition >= mediaIdList.size()) return;
 
-            adding = true;
-            //请求进行中保持强调色：此前 add 分支会把描边改灰，手表网络慢时会被误认为
-            //“没点上”，用户再点一次就会走到取消收藏分支，成功后反而变灰。
-            setCardView(cardView, true);
-
-            final boolean wasSelected = chooseState.get(adapterPosition);
-            final long mediaId = mediaIdList.get(adapterPosition);
+            if (!beginChange(adapterPosition)) return;
+            boolean selected = chooseState.get(adapterPosition);
+            long mediaId = mediaIdList.get(adapterPosition);
+            setCardView(cardView, selected);
 
             CenterThreadPool.run(() -> {
+                String error = null;
                 try {
-                    int result = wasSelected
+                    if (!sameAccount()) {
+                        CenterThreadPool.runOnUiThread(() -> completeChange("登录账号已切换"));
+                        return;
+                    }
+                    int result = !selected
                             ? FavoriteApi.deleteFavorite(aid, mediaId)
                             : FavoriteApi.addFavorite(aid, mediaId);
-
-                    if (result == 0) {
-                        runOnUi(() -> {
-                            chooseState.set(adapterPosition, !wasSelected);
-                            changed = true;
-                            if (!wasSelected) added = true;
-                            //只改点击时捕获的 cardView 不够：手表小屏上请求期间这一行可能已被
-                            //重绑/回收，回来时刷的是旧 View，可见行仍是灰色。按 position 通知
-                            //adapter 重绑，才能让当前可见行拿到强调色描边。
-                            notifyItemChanged(adapterPosition);
-                            if (!wasSelected && SharedPreferencesUtil.getBoolean("fav_single", false))
-                                ((Activity) context).finish();
-                        });
-                    } else {
-                        runOnUi(() -> {
-                            MsgUtil.showMsg((wasSelected ? "删除失败！错误码：" : "添加失败！错误码：") + result);
-                            //请求失败：state 没变，重绑回点击前的真实状态
-                            notifyItemChanged(adapterPosition);
-                        });
+                    if (result != 0) {
+                        error = (!selected ? "删除失败！错误码：" : "添加失败！错误码：") + result;
                     }
-                } catch (IOException | JSONException e) {
+                } catch (IOException | JSONException | RuntimeException e) {
                     Logu.e("收藏夹操作失败: " + e);
-                    runOnUi(() -> {
-                        MsgUtil.showMsg("操作失败，请检查网络");
-                        notifyItemChanged(adapterPosition);
-                    });
-                } finally {
-                    //异常/提前 return 都不能把 adding 留在 true，否则整页后续点击全部失效
-                    runOnUi(() -> adding = false);
+                    error = "操作失败，请检查网络";
                 }
+                String failure = error;
+                CenterThreadPool.runOnUiThread(() -> completeChange(failure));
             });
         });
+    }
 
+    private boolean sameAccount() {
+        return mid > 0 && mid == SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
+    }
+
+    boolean beginChange(int position) {
+        if (pendingPosition != RecyclerView.NO_POSITION || !sameAccount()) return false;
+        pendingPosition = position;
+        before = chooseState.contains(true);
+        chooseState.set(position, !chooseState.get(position));
+        publish(true);
+        return true;
+    }
+
+    private void publish(boolean pending) {
+        EventBus.getDefault().post(new VideoFavoriteEvent(mid, aid, before, chooseState.contains(true), pending));
+    }
+
+    // 用户可能已返回详情页。先同步结果，再判断是否仍能操作收藏夹页面。
+    void completeChange(String failure) {
+        int position = pendingPosition;
+        if (position == RecyclerView.NO_POSITION) return;
+        pendingPosition = RecyclerView.NO_POSITION;
+        Activity activity = (Activity) context;
+        if (!sameAccount()) {
+            if (!activity.isFinishing() && !activity.isDestroyed()) activity.finish();
+            return;
+        }
+        if (failure != null) {
+            chooseState.set(position, !chooseState.get(position));
+            MsgUtil.showMsg(failure);
+        } else {
+            changed = true;
+        }
+        publish(false);
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            if (failure == null) showChangeNotice();
+            return;
+        }
+        notifyItemChanged(position);
+        if (failure == null && chooseState.get(position) && SharedPreferencesUtil.getBoolean("fav_single", false)) {
+            activity.finish();
+        }
     }
 
     @Override
@@ -150,19 +180,10 @@ public class FolderChooseAdapter extends RecyclerView.Adapter<FolderChooseAdapte
         UiAlpha.refreshCard(cardView);
     }
 
-    /** 请求回来时页面可能已销毁；只在 Activity 还活着时切主线程。 */
-    private void runOnUi(Runnable action) {
-        if (!(context instanceof Activity)) return;
-        Activity activity = (Activity) context;
-        if (activity.isFinishing() || activity.isDestroyed()) return;
-        activity.runOnUiThread(action);
-    }
-
-    public boolean isAllDeleted() {
-        for (boolean b : chooseState) {
-            if (b)
-                return false;
-        }
-        return true;
+    public void showChangeNotice() {
+        if (pendingPosition != RecyclerView.NO_POSITION || !changed || !sameAccount() || !SharedPreferencesUtil.getBoolean("fav_notice", true)) return;
+        boolean favoured = chooseState.contains(true);
+        MsgUtil.showMsg(favoured == initiallyFavoured ? "更改成功" : favoured ? "添加成功" : "删除成功");
+        changed = false;
     }
 }

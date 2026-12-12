@@ -115,6 +115,9 @@ jobs:
       - name: 编译 Debug 包 + UI 测试 APK
         run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
 
+      - name: 校验调试包只包含新版 IJK
+        run: python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/debug/app-debug.apk armeabi-v7a x86
+
       - name: 上传 Debug 包与 UI 测试 APK
         uses: actions/upload-artifact@v4
         with:
@@ -466,6 +469,12 @@ jobs:
 
       - name: 构建 Release 包
         run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: 校验正式包只包含新版 IJK
+        run: |
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          python3 scripts/ijk-api19/verify-ijk-package.py "$APK" armeabi-v7a
 
       # P0：正式包必须真的签名，且 APK versionCode 与构建配置一致（防止签名/版本漂移）
       - name: 校验 Release 签名与 versionCode

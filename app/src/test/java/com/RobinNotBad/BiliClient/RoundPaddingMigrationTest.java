@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider;
 
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
+import com.RobinNotBad.BiliClient.util.UiPadding;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -96,5 +97,34 @@ public class RoundPaddingMigrationTest {
         assertEquals(0, sp.getInt(H, 0));
         assertEquals(0, sp.getInt(V, 0));
         assertTrue(sp.getBoolean(MIGRATED, false));
+    }
+
+    @Test
+    public void switchRestoresIndependentMarginsAndResetClearsThem() {
+        UiPadding.switchRound(true, "7", "8");
+        assertEquals(15, sp.getInt(H, -1));
+        assertEquals(15, sp.getInt(V, -1));
+        UiPadding.switchRound(false, "0", "30");
+        assertEquals(7, sp.getInt(H, -1));
+        assertEquals(8, sp.getInt(V, -1));
+        UiPadding.switchRound(true, "7", "8");
+        assertEquals(0, sp.getInt(H, -1));
+        assertEquals(30, sp.getInt(V, -1));
+        UiPadding.reset();
+        assertEquals(0, sp.getInt(H, -1));
+        assertEquals(0, sp.getInt(V, -1));
+        UiPadding.switchRound(true, "0", "0");
+        assertEquals(15, sp.getInt(H, -1));
+        assertEquals(15, sp.getInt(V, -1));
+    }
+
+    @Test
+    public void manualRoundPaddingSurvivesStartupMigration() {
+        UiPadding.switchRound(true, "0", "0");
+        assertTrue(sp.getBoolean("round_legacy_padding_applied", false));
+        sp.edit().putInt(H, 5).putInt(V, 3).apply();
+        BiliTerminal.migrateLegacyRoundPadding();
+        assertEquals(5, sp.getInt(H, -1));
+        assertEquals(3, sp.getInt(V, -1));
     }
 }

@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner;
 /**
  * 清晰度策略的合成规则：手动值优先，否则按网络取默认，网络分档非法时回退全局默认。
  *
- * <p>常规版保留三个档位，实验版另支持高帧率和高分辨率。-1 只作「跟随全局」占位，
+ * <p>旧系统保留三个档位，DASH 支持的系统另提供高帧率和高分辨率。-1 只作「跟随全局」占位，
  * 不是合法画质。
  */
 @RunWith(RobolectricTestRunner.class)
@@ -27,7 +27,7 @@ public class PlaybackQualityPolicyTest {
         assertFalse(PlaybackQualityPolicy.valid(PlaybackQualityPolicy.INHERIT));
         assertFalse(PlaybackQualityPolicy.valid(15));
         for (int qn : new int[]{32, 74, 112, 116, 120}) {
-            assertEquals(com.RobinNotBad.BiliClient.BuildConfig.IJK_DASH, PlaybackQualityPolicy.valid(qn));
+            assertEquals(IjkBackend.supportsDash(), PlaybackQualityPolicy.valid(qn));
             assertFalse(PlaybackQualityPolicy.choices(false).containsValue(qn));
             assertTrue(PlaybackQualityPolicy.choices(true).containsValue(qn));
         }

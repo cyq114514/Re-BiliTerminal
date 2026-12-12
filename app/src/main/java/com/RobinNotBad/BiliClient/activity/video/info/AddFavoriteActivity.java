@@ -22,8 +22,6 @@ public class AddFavoriteActivity extends RefreshListActivity {
     //media_id 列表（v3 增删收藏夹只认它，不再是老 fid）
     ArrayList<Long> mediaIdList = new ArrayList<>();
     long aid;
-    int RESULT_ADDED = 1;
-    int RESULT_DELETED = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -34,7 +32,8 @@ public class AddFavoriteActivity extends RefreshListActivity {
         Intent intent = getIntent();
         aid = intent.getLongExtra("aid", 0);
 
-        if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) {
+        long mid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
+        if (mid == 0) {
             MsgUtil.showMsg("还没有登录喵~");
             finish();
             return;
@@ -44,11 +43,16 @@ public class AddFavoriteActivity extends RefreshListActivity {
             try {
                 FavoriteApi.getFavoriteState(aid, folderList, mediaIdList, stateList);
 
-                adapter = new FolderChooseAdapter(this, folderList, mediaIdList, stateList, aid);
-
-                setAdapter(adapter);
-
-                setRefreshing(false);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (mid != SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0)) {
+                        finish();
+                        return;
+                    }
+                    adapter = new FolderChooseAdapter(this, folderList, mediaIdList, stateList, aid);
+                    setAdapter(adapter);
+                    setRefreshing(false);
+                });
             } catch (Exception e) {
                 loadFail(e);
             }
@@ -57,27 +61,7 @@ public class AddFavoriteActivity extends RefreshListActivity {
 
     @Override
     public void finish() {
-        if (adapter != null) {
-            if (adapter.added) {
-                setResult(RESULT_ADDED);
-            } else if (adapter.isAllDeleted()) {
-                setResult(RESULT_DELETED);
-            }
-        }
+        if (adapter != null) adapter.showChangeNotice();
         super.finish();
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (adapter != null) {
-            if (SharedPreferencesUtil.getBoolean("fav_notice", true)) {
-                if (adapter.added) MsgUtil.showMsg("添加成功");
-                else if (adapter.isAllDeleted()) MsgUtil.showMsg("删除成功");
-                else if (adapter.changed) MsgUtil.showMsg("更改成功");
-            }
-        }
-
-        super.onDestroy();
-
     }
 }

@@ -30,6 +30,7 @@ import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.DashAudioStream;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.AudioProgressStore;
 import com.RobinNotBad.BiliClient.util.AudioTrackPicker;
 import com.RobinNotBad.BiliClient.util.Logu;
@@ -921,7 +922,7 @@ public class AudioPlayerService extends Service {
         diag("prepareAndPlay local=" + local + " index=" + index + "/" + urls.size()
                 + " host=" + urlHost(source) + " src=" + urlTail(source));
         try {
-            IjkMediaPlayer mp = new IjkMediaPlayer();
+            IjkMediaPlayer mp = IjkBackend.createPlayer();
             // Claim ownership before options, data source or prepare can throw.
             player = mp;
             currentPlayer = mp;

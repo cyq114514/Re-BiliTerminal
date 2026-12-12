@@ -62,6 +62,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.player.PlayerLayout;
 import com.RobinNotBad.BiliClient.ui.player.PlayerButtonLayer;
 import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.InteractionDebugActivity;
@@ -592,7 +593,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean seekDragActive = false;
     private float seekDragStartX, seekDragStartY;
     private long seekDragStartPos, seekDragTargetPos, seekDragSpanMs;
-    private float video_origX, video_origY;
     private long timestamp_click;
     private long doubleTapSeekTimestamp;
     private boolean onLongClick = false;
@@ -719,7 +719,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         video_url = intent.getStringExtra("url");
         videoCandidates = intent.getStringArrayListExtra("videoCandidates");
         audioCandidates = intent.getStringArrayListExtra("audioCandidates");
-        dashAudio = BuildConfig.IJK_DASH ? intent.getStringExtra("dashAudio") : null;
+        dashAudio = IjkBackend.supportsDash() ? intent.getStringExtra("dashAudio") : null;
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
 
@@ -920,10 +920,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //最经典的原生崩溃点：so 加载失败直接 SIGSEGV/SIGILL，进不了任何 Java handler
         PlayerSentinel.stage("加载ijk库");
         try {
-            IjkMediaPlayer.loadLibrariesOnce(null);
+            IjkBackend.loadLibraries();
 
             //so 加载与 new 是连续两行，中间再打一次点区分不出阶段，白多一次同步落盘
-            ijkPlayer = new IjkMediaPlayer();
+            ijkPlayer = IjkBackend.createPlayer();
         } catch (Throwable t) {
             //安装包里只有 32 位预编译 so 时，64 位进程 dlopen 会抛
             //UnsatisfiedLinkError: "... is 32-bit instead of 64-bit"（线上 MEIZU 21 Pro / Android 16）。
@@ -1135,6 +1135,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         videoAspectMask = findViewById(R.id.video_aspect_mask);
         layout_video.addOnLayoutChangeListener((v, left, top, right, bottom,
                 oldLeft, oldTop, oldRight, oldBottom) -> {
+            videoMoveBy(0, 0);
             if (videoAspectKnown && isPrepared && video_width > 0 && video_height > 0
                     && right - left == video_width && bottom - top == video_height) {
                 videoAspectMask.setVisibility(View.GONE);
@@ -1259,7 +1260,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 boolean doubleTouch = pointerCount == 2;
 
                 // Logu.v("gesture", event.getEventTime() + "");
+                float previousScale = layout_video.getScaleX();
                 scaleGestureDetector.onTouchEvent(event);
+                // 原地捏合或关闭双指移动时不会进入拖动分支，缩放后也要立即校正偏移。
+                if (layout_video.getScaleX() != previousScale) videoMoveBy(0, 0);
 
                 //空降弹幕：干净的单击命中含时间点的弹幕时跳转，并吞掉这次单击（不切控制层）
                 if (action == MotionEvent.ACTION_UP && !gesture_moved && !gesture_scaled
@@ -1277,9 +1281,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 switch (action) {
                     case MotionEvent.ACTION_MOVE:
                         if (singleTouch) {
-                            if (gesture_scaling) {
-                                videoMoveBy(0, 0); // 防止单指缩放出框
-                            } else if (!(gesture_scaled && !doublemove_enabled)) {
+                            if (!gesture_scaling && !(gesture_scaled && !doublemove_enabled)) {
                                 float currentX = event.getX(0); // 单指移动
                                 float currentY = event.getY(0);
                                 //起步阈值：双击第二下的手指微抖不算拖动，否则画面会被挪走
@@ -1526,10 +1528,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** 复位画面：缩放归 1、位置回原始居中；同时清掉"可复位"标记，避免重复复位 */
     private void resetVideoZoom() {
         if (scaleGestureListener != null) scaleGestureListener.can_reset = false;
-        layout_video.setX(video_origX);
-        layout_video.setY(video_origY);
         layout_video.setScaleX(1.0f);
         layout_video.setScaleY(1.0f);
+        videoMoveBy(0, 0);
     }
 
     private float distanceFromDragStart(float x, float y) {
@@ -2604,7 +2605,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 liveReconnectDeferred = true;
                 return;
             }
-            ijkPlayer = new IjkMediaPlayer();
+            ijkPlayer = IjkBackend.createPlayer();
             setDisplay();
         });
     }
@@ -2653,7 +2654,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         } else {
             int hardware = SharedPreferencesUtil.getBoolean("player_codec", true) ? 1 : 0;
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", hardware);
-            if (BuildConfig.IJK_DASH && dashAudio != null)
+            if (IjkBackend.supportsDash() && dashAudio != null)
                 ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-hevc", hardware);
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
         }
@@ -2722,7 +2723,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
-                if (BuildConfig.IJK_DASH && !isLiveMode && !isThirdPartyPlayback && (epid > 0 || (aid > 0 && cid > 0))) {
+                if (IjkBackend.supportsDash() && !isLiveMode && !isThirdPartyPlayback && (epid > 0 || (aid > 0 && cid > 0))) {
                     // Keep TLS and per-host headers in OkHttp, including the single-file fallback.
                     dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio),
                             videoDurationMs, videoCandidates, audioCandidates);
@@ -3366,8 +3367,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         double fittedWidth = Math.min(availW, availH * aspect);
         video_width = Math.max(1, (int) Math.round(fittedWidth));
         video_height = Math.max(1, (int) Math.round(fittedWidth / aspect));
-        video_origX = (screen_width - video_width) / 2f;
-        video_origY = (screen_height - video_height) / 2f;
 
         //尺寸（含屏幕）都没变就不重排：回前台会主动补一次调用，重复设 layoutParams 会闪一下
         if (video_width == lastAppliedVideoWidth && video_height == lastAppliedVideoHeight
@@ -4750,7 +4749,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         loading_text0.setText("重新载入");
         runAfterPlayerReleased(() -> {
             if (destroyed || isFinishing()) return;
-            ijkPlayer = new IjkMediaPlayer();
+            ijkPlayer = IjkBackend.createPlayer();
             progress_history = resumePosition;
             setDisplay();
         });
@@ -5224,33 +5223,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void videoMoveBy(float dx, float dy) {
-        float x = dx + layout_video.getX();
-        float y = dy + layout_video.getY();
-
-        float width_delta = 0.5f * video_width * (layout_video.getScaleX() - 1f);
-        float height_delta = 0.5f * video_height * (layout_video.getScaleY() - 1f);
-        float video_x_min = video_origX - width_delta;
-        float video_x_max = video_origX + width_delta;
-        float video_y_min = video_origY - height_delta;
-        float video_y_max = video_origY + height_delta;
-
-        if (x < video_x_min)
-            x = video_x_min;
-        if (x > video_x_max)
-            x = video_x_max;
-        if (y < video_y_min)
-            y = video_y_min;
-        if (y > video_y_max)
-            y = video_y_max;
-
-        if (layout_video.getX() != x || layout_video.getY() != y) {
-            // Logu.v("gesture","moveto:" + x + "," + y);
-            layout_video.setX(x);
-            layout_video.setY(y);
-            if (!gesture_moved && (Math.abs(video_origX - x) > 5f || Math.abs(video_origY - y) > 5f)) {
-                gesture_moved = true;
-            }
-        }
+        // videoArea 由父布局居中，平移量以实际布局中心为基准，旋转后也无需换算屏幕坐标。
+        float x = PlayerViewportPolicy.clampOffset(layout_video.getTranslationX() + dx,
+                layout_video.getWidth(), layout_video.getScaleX());
+        float y = PlayerViewportPolicy.clampOffset(layout_video.getTranslationY() + dy,
+                layout_video.getHeight(), layout_video.getScaleY());
+        if (layout_video.getTranslationX() != x) layout_video.setTranslationX(x);
+        if (layout_video.getTranslationY() != y) layout_video.setTranslationY(y);
     }
 
     private void playerPause() {
@@ -7133,6 +7112,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 next = Math.max(1f, Math.min(5f, next));
                 layout_video.setScaleX(next);
                 layout_video.setScaleY(next);
+                videoMoveBy(0, 0);
                 if (scaleGestureListener != null) scaleGestureListener.can_reset = next != 1.0f;
                 autohideReset();
                 return true;
@@ -7837,7 +7817,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     runAfterPlayerReleased(() -> {
                         //页面可能已退出：对已销毁的窗口 setDisplay 会创建无人认领的播放器实例（native 泄漏）
                         if (destroyed || isFinishing()) return;
-                        ijkPlayer = new IjkMediaPlayer();
+                        ijkPlayer = IjkBackend.createPlayer();
                         progress_history = currentPosition;
 
                         setDisplay();
@@ -8232,7 +8212,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     //旧实例 release 完成后再重建：ijkSurface 单实例，两个 native 播放器不能同时挂同一 Surface
                     runAfterPlayerReleased(() -> {
                         if (destroyed || myToken != switchToken) return;
-                        ijkPlayer = new IjkMediaPlayer();
+                        ijkPlayer = IjkBackend.createPlayer();
 
                         setDisplay();
                     });
@@ -8433,7 +8413,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     //旧实例 release 完成后再重建（ijkSurface 单实例，见 runAfterPlayerReleased 注释）
                     runAfterPlayerReleased(() -> {
                         if (destroyed || myToken != switchToken) return;
-                        ijkPlayer = new IjkMediaPlayer();
+                        ijkPlayer = IjkBackend.createPlayer();
                         progress_history = currentPosition;
 
                         setDisplay();
@@ -9211,7 +9191,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //旧实例 release 完成后再重建：ijkSurface 单实例，两个 native 播放器不能同时挂同一 Surface
         runAfterPlayerReleased(() -> {
             if (destroyed || myToken != switchToken) return;
-            ijkPlayer = new IjkMediaPlayer();
+            ijkPlayer = IjkBackend.createPlayer();
 
             setDisplay();
         });
