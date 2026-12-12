@@ -20,6 +20,8 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.EmoteActivity;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
@@ -251,7 +253,7 @@ public class PrivateMsgActivity extends BaseActivity {
                                         public void run() {
                                             runOnUiThread(() -> {
                                                 if (!animVisible && layout_input != null) {
-                                                    layout_input.startAnimation(getViewAnimation(layout_input, true, true));
+                                                    setInputBoxVisible(layout_input, true);
                                                     animVisible = true;
                                                 }
                                             });
@@ -274,7 +276,7 @@ public class PrivateMsgActivity extends BaseActivity {
                                 if (animTimer != null) { animTimer.cancel(); animTimer = null; }
                                 if (animVisible && layout_input != null) {
                                     animVisible = false;
-                                    layout_input.startAnimation(getViewAnimation(layout_input, false, false));
+                                    setInputBoxVisible(layout_input, false);
                                 }
                             }
                         }
@@ -424,34 +426,40 @@ public class PrivateMsgActivity extends BaseActivity {
             }
         });
     }
-    //1在上面0在下面
-
-    private TranslateAnimation getViewAnimation(View view, boolean show_or_hide, boolean up_or_down) {
+    private void setInputBoxVisible(View view, boolean show) {
+        Animation previous = view.getAnimation();
+        if (previous != null) {
+            previous.setAnimationListener(null);
+            view.clearAnimation();
+        }
+        int duration = DesignTokens.duration(DesignTokens.DURATION_ENTER_MS);
+        if (duration == 0) {
+            view.setVisibility(show ? View.VISIBLE : View.GONE);
+            return;
+        }
         int height = view.getMeasuredHeight() + 2;
-        TranslateAnimation anim;
-        anim = new TranslateAnimation(0, 0,
-                (show_or_hide ? (up_or_down ? height : -height) : 0),
-                (show_or_hide ? 0 : (up_or_down ? -height : height)));
-        anim.setDuration(200);
-        AccelerateDecelerateInterpolator i = new AccelerateDecelerateInterpolator();
-        anim.setInterpolator(i);
+        // 展开和收起都从下边缘进出；只在真正收起时释放布局位置。
+        TranslateAnimation anim = new TranslateAnimation(0, 0, show ? height : 0, show ? 0 : height);
+        anim.setDuration(duration);
+        anim.setInterpolator(new AccelerateDecelerateInterpolator());
         anim.setFillAfter(true);
         anim.setAnimationListener(new Animation.AnimationListener() {
             @Override
             public void onAnimationStart(Animation animation) {
-                if (show_or_hide) view.setVisibility(View.VISIBLE);
+                if (show) view.setVisibility(View.VISIBLE);
             }
 
             @Override
             public void onAnimationEnd(Animation animation) {
-                if (!show_or_hide) view.setVisibility(View.GONE);
+                if (!show) view.setVisibility(View.GONE);
             }
 
             @Override
             public void onAnimationRepeat(Animation animation) {
             }
         });
-        return anim;
+        if (show) view.setVisibility(View.VISIBLE);
+        view.startAnimation(anim);
     }
 
     @Override

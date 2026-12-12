@@ -30,6 +30,8 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager.widget.ViewPager;
 
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SearchSortActivity;
@@ -1064,6 +1066,15 @@ public class SearchActivity extends InstanceActivity {
         float height = (rawHeight > 0 ? rawHeight : searchHeaderHeight) + ToolsUtil.dp2px(2f);
         final float fromY = header.getTranslationY();
         final float toY = show ? 0 : -height;
+        int duration = DesignTokens.duration(250);
+        if (duration == 0) {
+            header.setTranslationY(toY);
+            header.setVisibility(show ? View.VISIBLE : View.GONE);
+            viewPager.setTranslationY(0);
+            syncHeaderPadding();
+            if (show) header.post(this::syncHeaderPadding); //展开后重新量取真实头部高度
+            return;
+        }
 
         //展开先占回布局位（translation 不占位），内容让位由 padding 与 translationY 配合完成；
         //收起动画结束才 GONE
@@ -1080,7 +1091,7 @@ public class SearchActivity extends InstanceActivity {
 
         headerAnimating = true;
         ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(250);
+        animator.setDuration(duration);
         animator.addUpdateListener(animation -> {
             float t = (float) animation.getAnimatedValue();
             header.setTranslationY(fromY + (toY - fromY) * t);
