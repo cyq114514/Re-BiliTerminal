@@ -60,7 +60,7 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
             sectionList.add(new SettingSection("title", "日常操作", "", "", ""));
             sectionList.add(new SettingSection("switch", "长按复制", "copy_enable", context.getString(R.string.desc_copy_enable), "true"));
             sectionList.add(new SettingSection("switch", "显示主页刷新按钮", SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE,
-                    "关闭后主页顶栏不再显示刷新按钮；长按顶栏右上角的时间仍可刷新", "true"));
+                    context.getString(R.string.desc_topbar_refresh), "true"));
             //长按标题栏呼出菜单（非圆屏）：隐藏视频详情页的回首页小房子，改为长按标题栏弹菜单；
             //圆屏下小房子本就隐藏，不受影响。
             sectionList.add(new SettingSection("switch", "长按标题栏呼出菜单", SharedPreferencesUtil.HOME_LONG_PRESS_MENU,

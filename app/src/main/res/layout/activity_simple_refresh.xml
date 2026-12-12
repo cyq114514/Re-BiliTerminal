@@ -188,29 +188,32 @@
 
         </LinearLayout>
 
-        <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
-            android:id="@+id/swipeRefreshLayout"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView
-                android:id="@+id/recyclerView"
+            <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
+                android:id="@+id/swipeRefreshLayout"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent" />
+                android:layout_height="match_parent">
 
-        </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
+                <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView
+                    android:id="@+id/recyclerView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+            </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
+
+            <TextView
+                android:id="@+id/emptyTip"
+                style="@style/Widget.BiliClient.EmptyTip"
+                android:layout_gravity="center"
+                android:text="啥都木有~"
+                android:visibility="gone" />
+
+        </FrameLayout>
 
     </LinearLayout>
-
-    <!-- 高度必须 wrap_content：TextView 的 drawableTop 是贴着「视图上沿」画的，
-         而文字是按 gravity 居中的——高度撑满父容器时，图标跑到屏幕最顶上（压住标题栏），
-         文字却留在中间，看起来就是"图标和文字错位"。让视图自身按内容定高并整体居中即可 -->
-    <TextView
-        android:id="@+id/emptyTip"
-        style="@style/Widget.BiliClient.EmptyTip"
-        android:layout_centerVertical="true"
-        android:text="啥都木有~"
-        android:visibility="gone" />
 
 </RelativeLayout>

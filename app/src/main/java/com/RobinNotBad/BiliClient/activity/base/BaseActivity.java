@@ -152,6 +152,13 @@ public class BaseActivity extends AppCompatActivity {
                 SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
         roundUi = screenProfile.specialPagesRound;
 
+        if (screenProfile.roundUi && roundContentInset()) {
+            // 圆屏普通页面至少保留圆弧安全边距，同时尊重更大的用户设置值。
+            int safePaddingPercent = ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT;
+            paddingH_percent = Math.max(paddingH_percent, safePaddingPercent);
+            paddingV_percent = Math.max(paddingV_percent, safePaddingPercent);
+        }
+
         if (paddingH_percent != 0 || paddingV_percent != 0) {
             Logu.d("debug", "调整边距");
             int paddingH = scrW * paddingH_percent / 100;
@@ -414,14 +421,7 @@ public class BaseActivity extends AppCompatActivity {
         if (ambientBackground != null) ambientBackground.setBreathing(breathing);
     }
 
-    /**
-     * 圆屏内容区默认安全边距的页面级豁免口。
-     *
-     * <p>只豁免真正自己管圆屏布局的全屏页（播放器/短视频/看图），不再按 NoSwipe 主题一刀切：
-     * DialogActivity（免责声明等提示框）与 TutorialActivity 也挂 NoSwipe 主题，但它们没有
-     * 自己的圆屏布局，之前被误豁免后 0 内缩，标题直接顶到 12px、关闭按钮在首屏外。
-     * 伪装计算器页刻意满屏，继续挡掉。
-     */
+    /** 圆屏普通页面使用安全边距下限，自行处理圆弧的全屏页继续使用自身布局。 */
     protected boolean roundContentInset() {
         String cls = getClass().getSimpleName();
 
@@ -776,8 +776,9 @@ public class BaseActivity extends AppCompatActivity {
                                 homeBtn.setVisibility(View.GONE);
                             }
 
-                            //顶栏左右两端的动作按钮（刷新/听歌…）在圆屏上落在圆弧外，
-                            //再往下挪也放不进 68px 高的顶栏，这里不再逐个把按钮对齐到父容器左右。
+                            placeRoundTopbarAction(pagename, R.id.btn_refresh);
+                            placeRoundTopbarAction(pagename, R.id.btn_batch);
+                            placeRoundTopbarAction(pagename, R.id.local_video_btn);
                             Logu.d("round", "ok");
                         }
                     } catch (Throwable e) {
@@ -814,6 +815,18 @@ public class BaseActivity extends AppCompatActivity {
                         }
                     });
         }
+    }
+
+    /** 时钟居中后，其两侧放不下完整按钮。可见动作在标题下方单独占一行。 */
+    private void placeRoundTopbarAction(TextView title, int actionId) {
+        View action = findViewById(actionId);
+        if (action == null || action.getParent() != title.getParent()) return;
+        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, action.getLayoutParams().height);
+        params.addRule(RelativeLayout.BELOW, title.getId());
+        params.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        params.bottomMargin = getResources().getDimensionPixelSize(R.dimen.list_margin_vertical);
+        action.setLayoutParams(params);
     }
 
     /**
@@ -933,7 +946,7 @@ public class BaseActivity extends AppCompatActivity {
         //挂到内容容器上而不是 DecorView：内容容器带着「界面边距」的 padding，提示条才会跟着内缩，
         //不会掉进圆屏设备的下巴里（DecorView 现在没有 padding 了，见 applyContentPadding）
         View host = findViewById(android.R.id.content);
-        //贴弧列表随圆屏回退一并移除（1.4.2 口径）：容器 padding 不会被清零，提示条无需补余量
+        // 圆屏普通页面的安全边距也用于提示条，额外抬升保留给全屏页自己的布局。
         int bottomInset = 0;
         MsgUtil.processSnackEvent(event, host != null ? host : getWindow().getDecorView().getRootView(),
                 bottomInset);

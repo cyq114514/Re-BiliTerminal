@@ -441,6 +441,7 @@
 
     <!-- 顶栏刷新胶囊 -->
     <string name="refresh">刷新</string>
+    <string name="desc_topbar_refresh">可下拉或长按顶栏时钟刷新。圆屏推荐页使用这两个手势，避免点菜单时误触刷新。</string>
 
     <!-- 动态详情：图文模式入口 -->
     <string name="dynamic_view_full">以图文模式查看（全文 / 多图）</string>
@@ -459,4 +460,5 @@
     <!-- qookie 主题全局开关上方简介（测试招募文案） -->
     <string name="desc_qookie_global_intro">目前，此主题处于测试阶段，不确定会有什么bug，但诚恳地邀请圆屏用户进行测试、反馈（反馈给@qcumber100的动态里！！）</string>
     <string name="stranger_message_warning">对方回复或互相关注前，私信发送数量可能受限。</string>
+    <string name="ui_padding_description" formatted="false">横向和纵向边距以百分比填写，最大 30%。按圆屏布局时，普通页面至少保留 15% 的安全边距。</string>
 </resources>

@@ -28,6 +28,8 @@ import com.RobinNotBad.BiliClient.api.PrivateMsgApi;
 import com.RobinNotBad.BiliClient.helper.TutorialHelper;
 import com.RobinNotBad.BiliClient.model.PrivateMsgSession;
 import com.RobinNotBad.BiliClient.model.UserInfo;
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
@@ -42,7 +44,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 
-public class MessageActivity extends InstanceActivity {
+public class MessageActivity extends InstanceActivity implements ThemeManager.OnThemeChangedListener {
     private RecyclerView sessionsView;
     private SwipeRefreshLayout swipeRefreshLayout;
     private PrivateMsgSessionsAdapter sessionsAdapter;
@@ -385,6 +387,19 @@ public class MessageActivity extends InstanceActivity {
         replyBadge = wrapCellWithBadge(R.id.reply);
         likeBadge = wrapCellWithBadge(R.id.like);
         atBadge = wrapCellWithBadge(R.id.at);
+        ThemeManager.addListener(this);
+        onThemeChanged();
+    }
+
+    @Override
+    public void onThemeChanged() {
+        int primary = ThemeManager.getPrimary();
+        int onPrimary = ThemeManager.getOnPrimary();
+        for (TextView badge : new TextView[]{replyBadge, likeBadge, atBadge}) {
+            if (badge == null) continue;
+            ((GradientDrawable) badge.getBackground()).setColor(primary);
+            badge.setTextColor(onPrimary);
+        }
     }
 
     /**
@@ -408,16 +423,14 @@ public class MessageActivity extends InstanceActivity {
             holder.addView(cell);
 
             TextView badge = new TextView(this);
-            badge.setTextColor(Color.WHITE);
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, DesignTokens.FONT_BADGE_SP);
             badge.setGravity(Gravity.CENTER);
             badge.setIncludeFontPadding(false);
             badge.setMinWidth(ToolsUtil.dp2px(14));
             badge.setMinHeight(ToolsUtil.dp2px(14));
             badge.setPadding(ToolsUtil.dp2px(3), 0, ToolsUtil.dp2px(3), 0);
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(getResources().getColor(R.color.bili_pink));
-            bg.setCornerRadius(ToolsUtil.dp2px(8));
+            bg.setCornerRadius(getResources().getDimension(R.dimen.badge_round));
             badge.setBackground(bg);
             badge.setVisibility(View.GONE);
 
@@ -516,6 +529,7 @@ public class MessageActivity extends InstanceActivity {
 
     @Override
     protected void onDestroy() {
+        ThemeManager.removeListener(this);
         //Handler 里挂着本页引用，页面销毁要主动摘掉，别让胶囊的延时任务白等 6 秒
         removeUnreadBubble();
         super.onDestroy();

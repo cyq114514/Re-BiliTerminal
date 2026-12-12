@@ -55,7 +55,7 @@
         </item>
         <item>
             <type>0</type>
-            <text>一些列表划到顶部后可以下拉刷新（如推荐和评论区）</text>
+            <text>推荐和评论区划到顶部后可以下拉刷新。长按顶栏时钟也能刷新推荐。</text>
             <style>none</style>
             <color>#ffffff</color>
         </item>

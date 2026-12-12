@@ -108,10 +108,9 @@ static float cornerDepthForSize(float width, float height,
 
 | 入口 | 行为 |
 |---|---|
-| `onCreate` | 用 `ScreenProfile.current(this)` 得到快照，存为 `screenProfile` 字段；一次算好内容内缩 |
-| `setContentView(*)`（三个重载） | `applyRoundContentPadding()`：有顶栏 → 顶边距 0；无顶栏 → 补顶边距 |
-| `onStart` → `setRound()` | 顶栏重排（时钟/标题居中、隐藏小房子）；全部读 `screenProfile`，不再二次读 SP |
-| `roundContentInset()` | 页面级豁免口（播放器/短视频/看图/计算器），语义不变 |
+| `onCreate` | 生成 `screenProfile` 快照。圆屏普通页面的横纵边距分别取用户设置与 15% 中较大值，应用到 `android.R.id.content` |
+| `onStart` → `setRound()` | 居中时钟和标题，隐藏小房子。可见的刷新、批量和选取本地视频按钮在标题下方居中。圆屏推荐页通过下拉或长按时钟刷新 |
+| `roundContentInset()` | 自行适配圆弧的全屏页可豁免安全边距下限 |
 
 **禁止**：任何新页面再出现 `SharedPreferencesUtil.getBoolean("player_ui_round", ...)` 或 `getConfiguration().isScreenRound()` 的直接调用。
 

@@ -780,7 +780,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginHorizontal="2dp"
-                        android:text="第一个输入框为横向边距，第二个输入框为纵向边距，单位百分比。此选项可以用于圆屏适配。\n出于保护，数值超过30不会保存。"
+                        android:text="@string/ui_padding_description"
                         android:textSize="11sp" />
 
                 </LinearLayout>
