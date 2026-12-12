@@ -322,6 +322,7 @@ site/ netlify/ supabase/   官网静态页、Netlify Functions、控制台索引
 - [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) —— 番剧进度口径与动态侧部分接口实现参考。
 - [AktuelleKamera/ijkplayer](https://github.com/AktuelleKamera/ijkplayer) —— 当前原生播放内核的上游分支。
 - [bilibili/ijkplayer](https://github.com/bilibili/ijkplayer) —— IJK 播放器原始项目。
+- [wolfSSL](https://github.com/wolfSSL/wolfssl) —— IJK/FFmpeg 原生内核的 TLS 后端。Copyright © 2006–2026 wolfSSL Inc.；[GPLv3 许可证全文](app/src/main/res/raw/wolfssl_gpl_v3.txt)、[对应 wolfSSL 源码](https://github.com/wolfSSL/wolfssl/tree/3c5eead44904df64e6a5a1f4ebdce377d35a849a)、[本项目的原生库构建说明](docs/modules/player.md)。
 
 本分支为**非官方构建**，与哔哩哔哩（Bilibili）官方及上游项目均无隶属关系。
 使用中遇到的问题请**在本仓库提 Issue**，请勿反馈至官方或上游渠道。
