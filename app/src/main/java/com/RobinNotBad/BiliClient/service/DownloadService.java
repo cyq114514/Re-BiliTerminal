@@ -32,6 +32,7 @@ import com.RobinNotBad.BiliClient.source.play.HlsDownloader;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
 import com.RobinNotBad.BiliClient.util.MediaMerger;
@@ -40,7 +41,6 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import org.json.JSONException;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -53,13 +53,9 @@ import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.zip.Inflater;
 
 import okhttp3.HttpUrl;
 import okhttp3.Response;
-import okio.BufferedSink;
-import okio.Okio;
-import okio.Sink;
 
 public class DownloadService extends Service {
     public static volatile boolean started;
@@ -301,13 +297,7 @@ public class DownloadService extends Service {
                                 downSubtitles(task.aid, task.cid, path_single);
 
                                 toastState("下载弹幕");
-                                result = downDanmaku(url_danmaku, new File(path_single, "danmaku.xml"));
-                                if (result != NORMAL) {
-                                    failed = true;
-                                    exitCode = result;
-                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
-                                    continue;
-                                }
+                                downDanmaku(url_danmaku, new File(path_single, "danmaku.xml"));
                             }
 
                             // 根据下载类型选择下载内容
@@ -383,13 +373,7 @@ public class DownloadService extends Service {
                                 downSubtitles(task.aid, task.cid, path_page);
 
                                 toastState("下载弹幕");
-                                result = downDanmaku(url_danmaku, new File(path_page, "danmaku.xml"));
-                                if (result != NORMAL) {
-                                    failed = true;
-                                    exitCode = result;
-                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
-                                    continue;
-                                }
+                                downDanmaku(url_danmaku, new File(path_page, "danmaku.xml"));
                             }
 
                             // 根据下载类型选择下载内容
@@ -1044,39 +1028,17 @@ public class DownloadService extends Service {
         }
     }
 
-    private int downDanmaku(String danmaku, File danmakuFile) throws IOException {
-        //弹幕地址固定是 comment.bilibili.com，属于 B 站自有域，不允许走"第三方 PCDN"那档
+    private void downDanmaku(String danmaku, File danmakuFile) {
+        // 弹幕是可选内容：保留已有文件，并让主媒体在弹幕失败时继续下载。
         MediaSource source = resolveMediaSource(danmaku, false);
-        if (source == null) return ERR_NETWORK;
-        String safeUrl = source.url;
-        Response response;
-        try {
-            response = NetWorkUtil.get(safeUrl);
-        } catch (IOException e) {
-            return ERR_NETWORK;
+        if (source == null) return;
+        try (Response response = NetWorkUtil.get(source.url)) {
+            if (!response.isSuccessful() || response.body() == null) return;
+            LegacyDanmakuXml.write(response.body().byteStream(), response.body().contentLength(),
+                    danmakuFile, () -> started);
+        } catch (IOException | RuntimeException e) {
+            Logu.w("下载弹幕", "跳过不可用的弹幕：" + e.getClass().getSimpleName());
         }
-        BufferedSink bufferedSink = null;
-        try {
-            if (!danmakuFile.exists() && !danmakuFile.createNewFile())
-                return ERR_FILE;
-            else if (!danmakuFile.delete() || !danmakuFile.createNewFile())
-                return ERR_FILE;
-
-            Sink sink = Okio.sink(danmakuFile);
-            byte[] decompressBytes = decompress(Objects.requireNonNull(response.body()).bytes());// 调用解压函数进行解压，返回包含解压后数据的byte数组
-            bufferedSink = Okio.buffer(sink);
-            bufferedSink.write(decompressBytes);// 将解压后数据写入文件（sink）中
-            bufferedSink.close();
-        } catch (IOException e) {
-            return ERR_FILE;
-        } finally {
-            if (bufferedSink != null)
-                bufferedSink.close();
-            if (response.body() != null)
-                response.body().close();
-            response.close();
-        }
-        return NORMAL;
     }
 
     @Override
@@ -1116,36 +1078,6 @@ public class DownloadService extends Service {
         });
 
         super.onDestroy();
-    }
-
-    public static byte[] decompress(byte[] data) {
-        byte[] output;
-        Inflater decompresser = new Inflater(true);// 这个true是关键
-        decompresser.reset();
-        decompresser.setInput(data);
-        ByteArrayOutputStream o = new ByteArrayOutputStream(data.length);
-        try {
-            byte[] buf = new byte[2048];
-            while (!decompresser.finished()) {
-                //数据截断/损坏时 inflate 恒返回 0 且 finished() 恒 false，不 break 会 100% CPU 死循环卡死整个下载服务
-                if (decompresser.needsInput() || decompresser.needsDictionary()) break;
-                int i = decompresser.inflate(buf);
-                if (i == 0) break;
-                o.write(buf, 0, i);
-            }
-            output = o.toByteArray();
-        } catch (Exception e) {
-            output = data;
-            e.printStackTrace();
-        } finally {
-            try {
-                o.close();
-                decompresser.end();
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        }
-        return output;
     }
 
     /**

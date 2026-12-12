@@ -11,12 +11,13 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.api.AppInfoApi;
+import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
+import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -24,12 +25,8 @@ import java.io.InputStream;
 import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
-import java.util.zip.Inflater;
 
 import okhttp3.Response;
-import okio.BufferedSink;
-import okio.Okio;
-import okio.Sink;
 
 public class DownloadActivity extends BaseActivity {
 
@@ -184,69 +181,16 @@ public class DownloadActivity extends BaseActivity {
 
 
     private void downdanmu(String danmaku, File danmakuFile) {
-        try {
-            Response response = NetWorkUtil.get(danmaku,
-                    no_bili_headers ? AppInfoApi.customHeaders : NetWorkUtil.webHeaders);
-            BufferedSink bufferedSink = null;
-            try {
-                if (!danmakuFile.exists()) danmakuFile.createNewFile();
-                Sink sink = Okio.sink(danmakuFile);
-                byte[] decompressBytes = decompress(Objects.requireNonNull(response.body()).bytes());//调用解压函数进行解压，返回包含解压后数据的byte数组
-                bufferedSink = Okio.buffer(sink);
-                bufferedSink.write(decompressBytes);//将解压后数据写入文件（sink）中
-                bufferedSink.close();
-            } catch (Exception e) {
-                e.printStackTrace();
-                runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed()) finish();
-                });
-            } finally {
-                if (bufferedSink != null) {
-                    bufferedSink.close();
-                }
-            }
-            if (response.body() != null) response.body().close();
-            response.close();
-        } catch (IOException e) {
-            e.printStackTrace();
-            runOnUiThread(() -> {
-                if (canceled || isFinishing() || isDestroyed()) return;
-                MsgUtil.showMsg("弹幕下载失败！");
-                finish();
-            });
+        if (danmaku == null || danmaku.isEmpty() || canceled) return;
+        // 可选弹幕失败不能关闭下载页面或丢弃已经下载的主媒体。
+        try (Response response = NetWorkUtil.get(danmaku,
+                no_bili_headers ? AppInfoApi.customHeaders : NetWorkUtil.webHeaders)) {
+            if (!response.isSuccessful() || response.body() == null) return;
+            LegacyDanmakuXml.write(response.body().byteStream(), response.body().contentLength(),
+                    danmakuFile, () -> !canceled);
+        } catch (IOException | RuntimeException e) {
+            Logu.w("下载弹幕", "跳过不可用的弹幕：" + e.getClass().getSimpleName());
         }
-    }
-
-
-    public static byte[] decompress(byte[] data) {
-        byte[] output;
-        Inflater decompresser = new Inflater(true);//这个true是关键
-        decompresser.reset();
-        decompresser.setInput(data);
-        ByteArrayOutputStream o = new ByteArrayOutputStream(data.length);
-        try {
-            byte[] buf = new byte[2048];
-            while (!decompresser.finished()) {
-                //数据截断/损坏时 inflate 恒返回 0 且 finished() 恒 false，不 break 会 100% CPU 死循环
-                //（与 DownloadService.decompress 的既有防护对齐，此前只修了服务那条路径）
-                if (decompresser.needsInput() || decompresser.needsDictionary()) break;
-                int i = decompresser.inflate(buf);
-                if (i == 0) break;
-                o.write(buf, 0, i);
-            }
-            output = o.toByteArray();
-        } catch (Exception e) {
-            output = data;
-            e.printStackTrace();
-        } finally {
-            try {
-                o.close();
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
-        }
-        decompresser.end();
-        return output;
     }
 
     @Override
