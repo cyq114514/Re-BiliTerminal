@@ -70,4 +70,11 @@ public final class PlayerViewportPolicy {
     public static boolean isValid(int width, int height) {
         return width > 1 && height > 1;
     }
+
+    /** 以中心缩放时，每侧只允许平移放大后多出的那部分，保证原画面区域始终被覆盖。 */
+    public static float clampOffset(float offset, int size, float scale) {
+        if (size <= 0 || scale <= 1f) return 0f;
+        float limit = size * (scale - 1f) / 2f;
+        return Math.max(-limit, Math.min(limit, offset));
+    }
 }

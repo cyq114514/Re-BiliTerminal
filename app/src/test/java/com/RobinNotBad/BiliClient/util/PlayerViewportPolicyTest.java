@@ -60,4 +60,22 @@ public class PlayerViewportPolicyTest {
         assertFalse(PlayerViewportPolicy.isValid(-1, 100));
         assertTrue(PlayerViewportPolicy.isValid(2, 2));
     }
+
+    @Test
+    public void stationaryPinchBackFromEitherEdgeRecentersAtOriginalSize() {
+        for (int direction : new int[]{-1, 1}) {
+            float offset = PlayerViewportPolicy.clampOffset(direction * 3000f, 1080, 5f);
+            assertEquals(direction * 2160f, offset, 0f);
+            offset = PlayerViewportPolicy.clampOffset(offset, 1080, 2f);
+            assertEquals(direction * 540f, offset, 0f);
+            assertEquals(0f, PlayerViewportPolicy.clampOffset(offset, 1080, 1f), 0f);
+        }
+    }
+
+    @Test
+    public void resizePreservesValidPanAndClampsOnlyOverflow() {
+        assertEquals(30f, PlayerViewportPolicy.clampOffset(30f, 466, 1.5f), 0f);
+        assertEquals(-116.5f, PlayerViewportPolicy.clampOffset(-300f, 466, 1.5f), 0f);
+        assertEquals(0f, PlayerViewportPolicy.clampOffset(300f, 0, 2f), 0f);
+    }
 }
