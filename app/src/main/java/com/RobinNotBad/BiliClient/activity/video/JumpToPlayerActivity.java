@@ -177,6 +177,8 @@ public class JumpToPlayerActivity extends BaseActivity {
             Intent intent = new Intent();
             intent.setClass(this, DownloadActivity.class);
             intent.putExtra("type", download);
+            intent.putExtra("aid", playerData.aid);
+            intent.putExtra("cid", playerData.cid);
             intent.putExtra("link", playerData.videoUrl);
             intent.putExtra("danmaku", playerData.danmakuUrl);
             intent.putExtra("title", title);

@@ -1,10 +1,12 @@
 package com.RobinNotBad.BiliClient.model;
 
 import java.util.ArrayList;
+import java.io.File;
 
 public class LocalVideo {
     public String cover;
     public String title;
+    public File directory;
     public ArrayList<String> pageList;
     public ArrayList<String> videoFileList;
     public ArrayList<String> danmakuFileList;

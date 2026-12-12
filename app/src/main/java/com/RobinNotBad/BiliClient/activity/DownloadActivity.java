@@ -15,14 +15,13 @@ import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
+import com.RobinNotBad.BiliClient.util.CompletedDownload;
+import com.RobinNotBad.BiliClient.util.DownloadDestination;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
 
@@ -42,8 +41,6 @@ public class DownloadActivity extends BaseActivity {
     volatile float dldPercent = 0;
 
     int type;
-
-    boolean finish = false;
 
     //用户按返回后置位：读循环逐块检查它，做到"点了取消就真的停"
     volatile boolean canceled = false;
@@ -91,21 +88,20 @@ public class DownloadActivity extends BaseActivity {
                 downFile = new File(rootPath, FileUtil.getFileNameFromLink(link));
                 download(link, downFile, "下载文件中", true);
             } else {
-                String title = FileUtil.stringToFile(intent.getStringExtra("title"));
-
-                rootPath = FileUtil.getVideoDownloadPath();
-
-                if (type == 1) {
-                    downPath = new File(rootPath, title);
-                    rootPath = downPath;
+                String title = intent.getStringExtra("title");
+                String parent = type == 2 ? intent.getStringExtra("parent_title") : title;
+                long aid = intent.getLongExtra("aid", 0);
+                long cid = intent.getLongExtra("cid", 0);
+                downPath = DownloadDestination.media(FileUtil.getVideoDownloadPath(), parent,
+                        type == 2 ? title : null, aid, cid, 0, false, aid > 0 && cid > 0 ? "" : link);
+                rootPath = type == 2 ? downPath.getParentFile() : downPath;
+                if (!downPath.isDirectory() && !downPath.mkdirs()) {
+                    downloadFailed();
+                    return;
                 }
-                if (type == 2) {
-                    rootPath = new File(rootPath, FileUtil.stringToFile(intent.getStringExtra("parent_title")));
-                    downPath = new File(rootPath, title);
-                }
 
-                if (!downPath.exists()) downPath.mkdirs();
-
+                DownloadDestination.mark(rootPath);
+                if (!rootPath.equals(downPath)) DownloadDestination.mark(downPath);
                 String danmaku = intent.getStringExtra("danmaku");
                 String cover = intent.getStringExtra("cover");
                 File dmFile = new File(downPath, "danmaku.xml");
@@ -119,66 +115,38 @@ public class DownloadActivity extends BaseActivity {
 
     }
 
-    @SuppressLint("SetTextI18n")
     private void download(String url, File file, String desc, boolean exitOnFinish) {
+        if (canceled) return;
         dldText = desc;
-        InputStream inputStream = null;
-        FileOutputStream fileOutputStream = null;
+        CompletedDownload.Result result;
         try (Response response = NetWorkUtil.get(url,
                 no_bili_headers ? AppInfoApi.customHeaders : NetWorkUtil.webHeaders)) {
-            if (!file.exists()) file.createNewFile();
-            inputStream = Objects.requireNonNull(response.body()).byteStream();
-            fileOutputStream = new FileOutputStream(file);
-            int len;
-            byte[] bytes = new byte[1024 * 10];
-            long TotalFileSize = Objects.requireNonNull(response.body()).contentLength();
-            while ((len = inputStream.read(bytes)) != -1 && !canceled) {
-                fileOutputStream.write(bytes, 0, len);
-                long CompleteFileSize = file.length();
-                dldPercent = TotalFileSize > 0 ? 1.0f * CompleteFileSize / TotalFileSize : 0;
-            }
-            if (canceled) {
-                //页面已离开，静默收尾；文件由 onDestroy 统一清理
-                return;
-            }
-            if (exitOnFinish) {
-                //公共目录直写的文件媒体库不会自动收录，相册要等重启全盘扫描才可见：
-                //下载完成后显式触发一次媒体扫描（mime 传 null 由系统嗅探，兜住 CDN 带参数的扩展名）
-                //视频下载（exitOnFinish=true）同样走到这里：默认目录有 .nomedia 挡扫描，无副作用；
-                //用户关闭「不进相册」时视频也能立即进相册。仅封面下载（exitOnFinish=false）不触发
-                runOnUiThread(() -> MediaScannerConnection.scanFile(
-                        getApplicationContext(), new String[]{file.getAbsolutePath()}, null, null));
-                runOnUiThread(() -> MsgUtil.showMsg("下载完成"));
-                Timer timer = new Timer();
-                timer.schedule(new TimerTask() {
-                    @Override
-                    public void run() {
-                        finish = true;
-                        finish();
-                    }
-                }, 200);
-            }
-        } catch (IOException e) {
-            e.printStackTrace();
-            //取消场景静默；其余情况切主线程并判活，不再从后台线程直接 finish()
-            runOnUiThread(() -> {
-                if (canceled || isFinishing() || isDestroyed()) return;
-                MsgUtil.showMsg("下载失败");
-                finish();
-            });
-        } finally {
-            //中断/异常路径原来不关流，文件句柄和响应连接都泄漏
-            try {
-                if (inputStream != null) inputStream.close();
-            } catch (IOException ignored) {
-            }
-            try {
-                if (fileOutputStream != null) fileOutputStream.close();
-            } catch (IOException ignored) {
-            }
+            result = CompletedDownload.save(response, file, true, () -> !canceled,
+                    (done, total) -> dldPercent = total > 0 ? 1f * done / total : 0);
+        } catch (IOException | RuntimeException e) {
+            result = CompletedDownload.Result.FILE_ERROR;
         }
+        if (!exitOnFinish || canceled) return;
+        if (result != CompletedDownload.Result.OK) {
+            downloadFailed();
+            return;
+        }
+        runOnUiThread(() -> {
+            if (canceled || isFinishing() || isDestroyed()) return;
+            MediaScannerConnection.scanFile(getApplicationContext(),
+                    new String[]{file.getAbsolutePath()}, null, null);
+            MsgUtil.showMsg("下载完成");
+            finish();
+        });
     }
 
+    private void downloadFailed() {
+        runOnUiThread(() -> {
+            if (canceled || isFinishing() || isDestroyed()) return;
+            MsgUtil.showMsg("下载失败");
+            finish();
+        });
+    }
 
     private void downdanmu(String danmaku, File danmakuFile) {
         if (danmaku == null || danmaku.isEmpty() || canceled) return;
@@ -195,13 +163,9 @@ public class DownloadActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
-        //先置取消位再删文件：后台读循环会立刻退出，不会出现"用户以为取消、其实还在下整包流量"
         canceled = true;
         timer.cancel();
-        if (!finish) {
-            if (type != 0 && downPath != null) FileUtil.deleteFolder(downPath);
-            else if (downFile != null) downFile.delete();
-        }
+        // The transfer owns only its staging file, never the cache folder or old destination.
         super.onDestroy();
     }
 

@@ -29,6 +29,7 @@ import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
+import com.RobinNotBad.BiliClient.util.DownloadDestination;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.audio.AudioExportManager;
@@ -180,7 +181,8 @@ public class LocalListActivity extends InstanceActivity {
         for (File video : files) {
             if (video.isDirectory()) {
                 LocalVideo localVideo = new LocalVideo();
-                localVideo.title = video.getName();
+                localVideo.directory = video;
+                localVideo.title = DownloadDestination.label(video);
 
                 //作品层封面：B 站多集/单集与新版第三方单集都落在这里
                 File rootCover = new File(video, "cover.png");
@@ -238,7 +240,7 @@ public class LocalListActivity extends InstanceActivity {
                                         File childCover = new File(page, "cover.png");
                                         if (childCover.exists()) pageCover = childCover;
                                     }
-                                    localVideo.pageList.add(page.getName());
+                                    localVideo.pageList.add(DownloadDestination.label(page));
                                     localVideo.sizeList.add(pageMediaFile.length());
                                     localVideo.videoFileList.add(pageMediaFile.toString());
                                     localVideo.danmakuFileList.add(pageDanmakuFile.toString());
@@ -498,7 +500,8 @@ public class LocalListActivity extends InstanceActivity {
     private void deleteLocal(final LocalVideo target) {
         final int index = videoList.indexOf(target);
         if (index < 0) return;
-        final File file = new File(FileUtil.getVideoDownloadPath(), target.title);
+        final File file = target.directory;
+        if (file == null) return;
         videoList.remove(index);
         if (adapter != null) {
             adapter.notifyItemRemoved(index + 1);
