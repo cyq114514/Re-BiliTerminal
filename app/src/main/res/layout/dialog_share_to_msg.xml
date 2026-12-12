@@ -57,15 +57,22 @@
             android:textSize="12sp"
             android:visibility="gone" />
 
-        <TextView
+        <FrameLayout
             android:id="@+id/btn_close"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackground"
-            android:gravity="center"
-            android:text="✕"
-            android:textColor="@color/textwhite"
-            android:textSize="18sp" />
+            android:contentDescription="@string/share_close">
+
+            <!-- 复用加号矢量图；仅旋转图标，容器命中区域始终不变。 -->
+            <androidx.appcompat.widget.AppCompatImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:rotation="45"
+                app:srcCompat="@drawable/icon_plus_qookie" />
+        </FrameLayout>
     </LinearLayout>
 
     <LinearLayout
@@ -98,15 +105,14 @@
                 android:layout_width="48dp"
                 android:layout_height="48dp">
 
-                <TextView
+                <androidx.appcompat.widget.AppCompatImageView
                     android:layout_width="48dp"
                     android:layout_height="48dp"
                     android:layout_gravity="center"
                     android:background="@drawable/bg_share_more"
-                    android:gravity="center"
-                    android:text="+"
-                    android:textColor="@color/bili_pink"
-                    android:textSize="24sp" />
+                    android:importantForAccessibility="no"
+                    android:scaleType="center"
+                    app:srcCompat="@drawable/icon_plus_qookie" />
             </FrameLayout>
 
             <TextView

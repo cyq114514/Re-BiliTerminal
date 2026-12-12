@@ -575,20 +575,36 @@
                         android:layout_marginTop="2dp"
                         android:text="清除背景图" />
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="暗度（0-100，越大越暗）"
-                        android:textSize="13sp" />
-
-                    <EditText
-                        android:id="@+id/bg_image_dim"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:inputType="number"
-                        android:minWidth="50dp"
-                        android:textSize="12sp" />
+                        android:layout_marginTop="4dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:labelFor="@id/bg_image_dim"
+                            android:text="@string/ui_background_dimness"
+                            android:textSize="13sp" />
+
+                        <EditText
+                            android:id="@+id/bg_image_dim"
+                            style="@style/Widget.BiliClient.InlinePercentInput"
+                            android:layout_width="50dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="40dp" />
+
+                        <TextView
+                            android:layout_width="20dp"
+                            android:layout_height="wrap_content"
+                            android:gravity="end|center_vertical"
+                            android:text="@string/percent"
+                            android:textColor="@color/text_gray"
+                            android:textSize="13sp" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/bg_image_state"
@@ -695,6 +711,7 @@
 
                         <TextView
                             android:id="@+id/desc1"
+                            android:labelFor="@id/ui_padding_horizontal"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="横向"
@@ -705,11 +722,10 @@
 
                         <EditText
                             android:id="@+id/ui_padding_horizontal"
+                            style="@style/Widget.BiliClient.InlinePercentInput"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:inputType="number"
                             android:minHeight="40dp"
-                            android:textSize="13sp"
                             app:layout_constraintBottom_toBottomOf="parent"
                             app:layout_constraintEnd_toStartOf="@id/desc2"
                             app:layout_constraintStart_toEndOf="@+id/desc1"
@@ -739,6 +755,7 @@
 
                         <TextView
                             android:id="@+id/desc3"
+                            android:labelFor="@id/ui_padding_vertical"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="纵向"
@@ -749,15 +766,10 @@
 
                         <EditText
                             android:id="@+id/ui_padding_vertical"
+                            style="@style/Widget.BiliClient.InlinePercentInput"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:ems="10"
-                            android:inputType="number"
                             android:minHeight="40dp"
-                            android:textColor="@color/textwhite"
-                            android:textColorHint="@color/text_hint"
-                            android:textCursorDrawable="@drawable/cursor_drawable"
-                            android:textSize="13sp"
                             app:layout_constraintBottom_toBottomOf="parent"
                             app:layout_constraintEnd_toStartOf="@id/desc4"
                             app:layout_constraintStart_toEndOf="@+id/desc3"

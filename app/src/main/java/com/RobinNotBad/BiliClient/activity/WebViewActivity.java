@@ -14,15 +14,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
 import android.provider.Settings;
-import android.view.Gravity;
 import android.view.InflateException;
 import android.view.View;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
-import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -517,39 +514,13 @@ public class WebViewActivity extends BaseActivity {
 
     /** 系统 WebView 缺失/被禁用时的指引页，替代闪退 */
     private void showUnavailable(@Nullable String message) {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        int pad = (int) (24 * getResources().getDisplayMetrics().density);
-        root.setPadding(pad, pad, pad, pad);
-        root.setBackgroundColor(0xFF101012);
+        setContentView(R.layout.activity_webview_unavailable);
+        TextView tip = findViewById(R.id.webview_unavailable_tip);
+        if (message != null) tip.setText(message);
+        findViewById(R.id.webview_unavailable_settings).setOnClickListener(v -> openWebViewSettings());
 
-        TextView tip = new TextView(this);
-        tip.setText(message != null ? message : "系统 WebView 不可用\n请安装或启用 Android System WebView");
-        tip.setTextColor(0xFFEBE0E2);
-        tip.setTextSize(14);
-        tip.setGravity(Gravity.CENTER);
-        root.addView(tip);
-
-        Button settings = new Button(this);
-        settings.setText("打开系统设置");
-        settings.setOnClickListener(v -> openWebViewSettings());
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.topMargin = pad;
-        root.addView(settings, params);
-
-        //返回出口：本页没有常规顶栏返回键，且全局「禁用返回键」开关会让系统返回失效，
-        //用户曾因此在无 WebView 的页面上卡死只能强关软件。这里显式 finish() 兜底。
-        Button back = new Button(this);
-        back.setText("返回");
-        back.setOnClickListener(v -> finish());
-        LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        backParams.topMargin = pad / 2;
-        root.addView(back, backParams);
-
-        setContentView(root);
+        // 全局「禁用返回键」开启时，仍提供明确的退出入口。
+        findViewById(R.id.webview_unavailable_back).setOnClickListener(v -> finish());
     }
 
     private void openWebViewSettings() {

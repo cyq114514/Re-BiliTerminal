@@ -3,7 +3,6 @@ package com.RobinNotBad.BiliClient.activity.settings.login;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.ImageView;
@@ -68,22 +67,7 @@ public class AccountSwitchActivity extends BaseActivity {
     }
 
     private void addEmptyHint() {
-        MaterialCardView card = new MaterialCardView(this);
-        card.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        TextView text = new TextView(this);
-        text.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        text.setGravity(Gravity.CENTER);
-        text.setPadding(32, 48, 32, 48);
-        text.setText("暂无已保存的账号\n登录后会自动保存账号凭证");
-        text.setTextSize(13);
-        card.addView(text);
-
-        accountList.addView(card);
+        LayoutInflater.from(this).inflate(R.layout.item_account_empty, accountList);
         addNewAccountCard();
     }
 
@@ -168,28 +152,8 @@ public class AccountSwitchActivity extends BaseActivity {
     }
 
     private void addNewAccountCard() {
-        MaterialCardView card = new MaterialCardView(this);
-        card.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        TextView text = new TextView(this);
-        text.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (int) (35 * getResources().getDisplayMetrics().density)));
-        text.setPadding(16, 0, 16, 0);
-        text.setGravity(Gravity.CENTER_VERTICAL);
-        text.setText("添加新账号");
-        text.setTextAlignment(View.TEXT_ALIGNMENT_TEXT_START);
-        text.setTextSize(13);
-        text.setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.arrow_forward, 0);
-        card.addView(text);
-
-        card.setOnClickListener(v -> {
-            Intent intent = new Intent(this, LoginActivity.class);
-            startActivity(intent);
-        });
-
+        View card = LayoutInflater.from(this).inflate(R.layout.item_account_add, accountList, false);
+        card.setOnClickListener(v -> startActivity(new Intent(this, LoginActivity.class)));
         accountList.addView(card);
     }
 }

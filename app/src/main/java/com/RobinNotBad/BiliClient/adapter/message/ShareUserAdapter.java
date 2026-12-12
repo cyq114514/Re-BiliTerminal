@@ -105,7 +105,7 @@ public class ShareUserAdapter extends RecyclerView.Adapter<ShareUserAdapter.Hold
     public static class Holder extends RecyclerView.ViewHolder {
         final ImageView avatar;
         final TextView name;
-        final TextView check;
+        final ImageView check;
 
         public Holder(@NonNull View itemView) {
             super(itemView);

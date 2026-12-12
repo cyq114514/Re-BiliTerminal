@@ -461,4 +461,12 @@
     <string name="desc_qookie_global_intro">目前，此主题处于测试阶段，不确定会有什么bug，但诚恳地邀请圆屏用户进行测试、反馈（反馈给@qcumber100的动态里！！）</string>
     <string name="stranger_message_warning">对方回复或互相关注前，私信发送数量可能受限。</string>
     <string name="ui_padding_description" formatted="false">横向和纵向边距以百分比填写，最大 30%。按圆屏布局时，普通页面至少保留 15% 的安全边距。</string>
+    <string name="ui_background_dimness">暗度（0-100，越大越暗）</string>
+    <string name="account_add_new">添加新账号</string>
+    <string name="account_switch_empty">暂无已保存的账号\n登录后会自动保存账号凭证</string>
+    <string name="share_close">关闭分享面板</string>
+    <string name="share_target_selected">已选中</string>
+    <string name="webview_unavailable_tip">系统 WebView 不可用\n请安装或启用 Android System WebView</string>
+    <string name="webview_unavailable_settings">打开系统设置</string>
+    <string name="webview_unavailable_back">返回</string>
 </resources>

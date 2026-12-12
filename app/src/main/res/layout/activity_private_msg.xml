@@ -13,14 +13,11 @@
         android:paddingBottom="40dp" />
 
     <!-- 首屏拉取期间的加载指示：此前 msg_view 在数据回来前是空的，页面看起来"顿了一下但没有加载中" -->
-    <ProgressBar
+    <include
         android:id="@+id/msg_loading"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:clickable="false"
-        android:focusable="false"
-        android:indeterminate="true" />
+        layout="@layout/view_loading"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
     <RelativeLayout
         android:id="@+id/top"

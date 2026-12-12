@@ -71,30 +71,11 @@
         android:textSize="10sp"
         android:visibility="gone" />
 
-    <LinearLayout
+    <include
         android:id="@+id/loadingLayout"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:gravity="center"
-        android:orientation="vertical">
-
-        <ProgressBar
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:indeterminate="true" />
-
-        <TextView
-            android:id="@+id/loadingText"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:alpha="0.8"
-            android:text="加载短视频…"
-            android:textColor="@color/textwhite"
-            android:textSize="12sp" />
-
-    </LinearLayout>
+        layout="@layout/view_loading"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
     <LinearLayout
         android:id="@+id/errorLayout"

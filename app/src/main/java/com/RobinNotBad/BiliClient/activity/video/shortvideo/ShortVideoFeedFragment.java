@@ -105,7 +105,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     /** 当前 Surface 对应的 SurfaceTexture：用来判断"只是尺寸变了"还是真的换了一块 */
     private SurfaceTexture attachedTexture;
     private View loadingLayout, errorLayout, btnBack;
-    private TextView loadingText, errorText, textStatus, textPlayHint;
+    private TextView errorText, textStatus, textPlayHint;
 
     private final List<ShortVideoItem> items = new ArrayList<>();
     private final ShortVideoFeedApi.StoryFeedPager pager = new ShortVideoFeedApi.StoryFeedPager();
@@ -227,7 +227,6 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         setStatus("进入短视频页");   //开关关闭时这里会自动隐藏
         loadingLayout = view.findViewById(R.id.loadingLayout);
         errorLayout = view.findViewById(R.id.errorLayout);
-        loadingText = view.findViewById(R.id.loadingText);
         errorText = view.findViewById(R.id.errorText);
         btnBack = view.findViewById(R.id.btnBack);
 
@@ -559,7 +558,6 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         if (first) {
             loadingLayout.setVisibility(View.VISIBLE);
             errorLayout.setVisibility(View.GONE);
-            loadingText.setText("加载短视频…");
         }
         final boolean firstBatch = first;
         CenterThreadPool.run(() -> {

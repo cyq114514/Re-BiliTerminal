@@ -191,18 +191,10 @@
 
                         <EditText
                             android:id="@+id/ui_padding_horizontal"
+                            style="@style/Widget.BiliClient.InlinePercentInput"
                             android:layout_width="0dp"
                             android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:background="@null"
-                            android:gravity="end|center_vertical"
-                            android:inputType="number"
-                            android:paddingStart="4dp"
-                            android:paddingEnd="4dp"
-                            android:textColor="@color/textwhite"
-                            android:textColorHint="@color/text_hint"
-                            android:textCursorDrawable="@drawable/cursor_drawable"
-                            android:textSize="13sp" />
+                            android:layout_weight="1" />
 
                         <TextView
                             android:layout_width="20dp"
@@ -232,18 +224,10 @@
 
                         <EditText
                             android:id="@+id/ui_padding_vertical"
+                            style="@style/Widget.BiliClient.InlinePercentInput"
                             android:layout_width="0dp"
                             android:layout_height="match_parent"
                             android:layout_weight="1"
-                            android:background="@null"
-                            android:gravity="end|center_vertical"
-                            android:inputType="number"
-                            android:paddingStart="4dp"
-                            android:paddingEnd="4dp"
-                            android:textColor="@color/textwhite"
-                            android:textColorHint="@color/text_hint"
-                            android:textCursorDrawable="@drawable/cursor_drawable"
-                            android:textSize="13sp"
                             tools:ignore="HardcodedText,SpeakableTextPresentCheck,TouchTargetSizeCheck" />
 
                         <TextView

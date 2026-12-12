@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="64dp"
     android:layout_height="wrap_content"
     android:orientation="vertical"
@@ -20,17 +21,16 @@
             android:layout_gravity="center"
             android:contentDescription="头像" />
 
-        <TextView
+        <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/share_check"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_gravity="center"
             android:background="@drawable/bg_share_check"
-            android:gravity="center"
-            android:text="✓"
-            android:textColor="@color/textwhite"
-            android:textSize="20sp"
-            android:visibility="gone" />
+            android:contentDescription="@string/share_target_selected"
+            android:scaleType="center"
+            android:visibility="gone"
+            app:srcCompat="@drawable/icon_check" />
     </FrameLayout>
 
     <TextView
