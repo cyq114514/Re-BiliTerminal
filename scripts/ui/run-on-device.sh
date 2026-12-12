@@ -33,6 +33,12 @@ for _ in $(seq 1 60); do
     sleep 5
 done
 [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] || { stage "模拟器未完成启动"; exit 3; }
+# 此脚本会清空测试包数据；不可误用在 USB 真机上。
+if [ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != "1" ] \
+    && [ "$(adb shell getprop ro.boot.qemu | tr -d '\r')" != "1" ]; then
+    stage "拒绝在非模拟器设备执行"
+    exit 3
+fi
 
 stage "collect device info"
 {
@@ -156,6 +162,8 @@ TEST_ARGS=(-e p2_fixture 1)
 case "$UI_DEVICE_ID" in
     round-watch|square-watch)
         adb shell dumpsys battery unplug >/dev/null
+        # 边缘动效尊重系统「移除动画」；保留转场为 0，只恢复属性动画比例。
+        adb shell settings put global animator_duration_scale 1
         TEST_CLASSES+=(WearEdgeMotionDeviceTest)
         TEST_ARGS+=(-e shape "${UI_SHAPE:?缺少 UI_SHAPE}")
         ;;
