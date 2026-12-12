@@ -51,7 +51,7 @@
             android:minLines="2"
             android:text="@string/pagename_splash"
             android:textColor="@color/textwhite"
-            android:textSize="15sp" />
+            android:textSize="14sp" />
     </LinearLayout>
 
 </RelativeLayout>
