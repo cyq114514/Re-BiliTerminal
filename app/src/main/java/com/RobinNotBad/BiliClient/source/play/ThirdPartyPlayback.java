@@ -22,6 +22,7 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -125,7 +126,7 @@ public final class ThirdPartyPlayback {
         }
         if (autoSelect) {
             //自动模式不信任调用方的排序：上次成功过的排前面，其余保持原顺序稳定排序
-            usable.sort((left, right) ->
+            Collections.sort(usable, (left, right) ->
                     Long.compare(health.lastSuccess(right.id), health.lastSuccess(left.id)));
         }
         int mappedPreferred = 0;

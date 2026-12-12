@@ -32,7 +32,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -214,9 +214,11 @@ public class SourceAutoActivity extends InstanceActivity {
             SourceInfo info = infoById.get(entry.getKey());
             if (info != null) probeList.add(new Candidate(info, entry.getValue()));
         }
-        probeList.sort(Comparator
-                .comparingInt((Candidate c) -> SourceManager.get().penalty(c.info.id))
-                .thenComparingInt(c -> c.info.tier));
+        Collections.sort(probeList, (left, right) -> {
+            int byHealth = Integer.compare(SourceManager.get().penalty(left.info.id),
+                    SourceManager.get().penalty(right.info.id));
+            return byHealth != 0 ? byHealth : Integer.compare(left.info.tier, right.info.tier);
+        });
         if (probeList.size() > MAX_PROBE_SOURCES)
             probeList.subList(MAX_PROBE_SOURCES, probeList.size()).clear();
 

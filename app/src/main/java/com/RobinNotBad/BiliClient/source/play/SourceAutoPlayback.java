@@ -10,6 +10,7 @@ import com.RobinNotBad.BiliClient.source.model.SourceMedia;
 import com.RobinNotBad.BiliClient.source.model.SourceSubject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -115,7 +116,7 @@ public final class SourceAutoPlayback {
             }
             groups.addAll(bySource.values());
             //源顺序：健康度 → tier → 探测顺序；组内线路顺序交给 ThirdPartyPlayback 按 lastSuccess 排
-            groups.sort((left, right) -> {
+            Collections.sort(groups, (left, right) -> {
                 int byHealth = Integer.compare(
                         SourceManager.get().penalty(left.info.id),
                         SourceManager.get().penalty(right.info.id));
