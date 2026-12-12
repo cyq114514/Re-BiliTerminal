@@ -42,21 +42,29 @@ public final class CrashReportUtil {
 
     /** 是否上报。默认开启；用户关闭后写入 false。 */
     public static boolean isEnabled() {
-        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.CRASH_REPORT_ENABLE, true);
+        if (SharedPreferencesUtil.getSharedPreferences() == null) return false;
+        // 明确关闭始终优先（包括首次显示说明之前）；未知/损坏的配置不发报告。
+        return !SharedPreferencesUtil.getSharedPreferences().contains(SharedPreferencesUtil.CRASH_REPORT_ENABLE)
+                ? !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.CRASH_REPORT_ASKED, false)
+                : SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.CRASH_REPORT_ENABLE, false);
     }
 
-    /** 设置页开关：只写偏好，捕获侧在每次崩溃时实时读取。 */
+    /** 设置页开关：捕获与发送都实时读取同一个偏好。 */
     public static void setEnabled(Context context, boolean enabled) {
         SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.CRASH_REPORT_ENABLE, enabled);
+        if (!enabled) CrashUploader.cancelUploads();
     }
 
     /**
-     * 注册偏好监听，只为「主动触发崩溃」这个一次性开关服务。
+     * 监听测试开关，以及设置页/设置导入关闭上报。
      */
     public static void registerPreferenceListener(Context context) {
         SharedPreferences preferences = SharedPreferencesUtil.getSharedPreferences();
         if (listener != null || preferences == null) return;
         listener = (sharedPreferences, key) -> {
+            if ((key == null || SharedPreferencesUtil.CRASH_REPORT_ENABLE.equals(key)) && !isEnabled()) {
+                CrashUploader.cancelUploads();
+            }
             if (KEY_DEBUG_CRASH.equals(key) && sharedPreferences.getBoolean(key, false)) {
                 triggerTestCrash();
             }
@@ -77,11 +85,9 @@ public final class CrashReportUtil {
         Activity host = hostRef == null ? null : hostRef.get();
         if (host != null && !host.isFinishing() && !host.isDestroyed()) return;
 
-        //更早版本里明确拒绝过的用户：不强行打开，只做告知
-        boolean optedOut = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.CRASH_REPORT_ASKED, false)
-                && !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.CRASH_REPORT_ENABLE, false);
-        if (!optedOut) {
-            SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.CRASH_REPORT_ENABLE, true);
+        boolean optedOut = !isEnabled();
+        if (!optedOut && !SharedPreferencesUtil.getSharedPreferences().contains(SharedPreferencesUtil.CRASH_REPORT_ENABLE)) {
+            setEnabled(activity.getApplicationContext(), true);
         }
 
         hostRef = new java.lang.ref.WeakReference<>(activity);
