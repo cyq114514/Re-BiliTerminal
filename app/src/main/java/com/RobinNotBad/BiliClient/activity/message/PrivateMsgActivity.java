@@ -42,7 +42,6 @@ import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -60,7 +59,6 @@ public class PrivateMsgActivity extends BaseActivity {
     private boolean messageHistoryLoaded;
 
     List<PrivateMessage> list = Collections.synchronizedList(new ArrayList<>());
-    JSONArray emoteArray = new JSONArray();
     RecyclerView msgView;
     /** 首屏加载指示：数据回来前 msg_view 是空的，用户看到的是"顿一下但没有加载中" */
     View msgLoading;
@@ -218,9 +216,8 @@ public class PrivateMsgActivity extends BaseActivity {
                 allMsg = PrivateMsgApi.getPrivateMsg(uid, 50, 0, 0);
                 list = PrivateMsgApi.getPrivateMsgList(allMsg);
                 Collections.reverse(list);
-                emoteArray = PrivateMsgApi.getEmoteJsonArray(allMsg);
                 //talkerUid 传给适配器：长按撤回时作为 gRPC SendMsg 的接收方
-                adapter = new PrivateMsgAdapter(list, emoteArray, this, uid);
+                adapter = new PrivateMsgAdapter(list, PrivateMsgApi.getEmoteJsonArray(allMsg), this, uid);
                 
                 runOnUiThread(() -> {
                     if (destroyed || isFinishing()) return;
@@ -531,11 +528,7 @@ public class PrivateMsgActivity extends BaseActivity {
                 JSONObject msgResult = PrivateMsgApi.getPrivateMsg(uid, 50, lastSeqno, 0);
                 ArrayList<PrivateMessage> newList = PrivateMsgApi.getPrivateMsgList(msgResult);
                 if (!newList.isEmpty()) {
-                    //原先循环条件与循环体各解析一次表情数组：N 条新消息就要重复解析 2N 次
-                    JSONArray newEmotes = PrivateMsgApi.getEmoteJsonArray(msgResult);
-                    for (int i = 0; i < newEmotes.length(); ++i) {
-                        emoteArray.put(newEmotes.getJSONObject(i));
-                    }
+                    adapter.addEmotes(PrivateMsgApi.getEmoteJsonArray(msgResult));
                     Collections.reverse(newList);
                     runOnUiThread(() -> {
                         if (destroyed || adapter == null) return;
@@ -593,11 +586,7 @@ public class PrivateMsgActivity extends BaseActivity {
                     ArrayList<PrivateMessage> newList = PrivateMsgApi.getPrivateMsgList(allMsg);
                     Collections.reverse(newList);
 
-                    //同上：表情数组只解析一次，避免循环内重复解析
-                    JSONArray moreEmotes = PrivateMsgApi.getEmoteJsonArray(allMsg);
-                    for (int i = 0; i < moreEmotes.length(); ++i) {
-                        emoteArray.put(moreEmotes.getJSONObject(i));
-                    }
+                    adapter.addEmotes(PrivateMsgApi.getEmoteJsonArray(allMsg));
 
                     runOnUiThread(() -> {
                         if (destroyed) return;

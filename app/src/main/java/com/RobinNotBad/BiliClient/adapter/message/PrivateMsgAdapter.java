@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
 import android.util.Log;
@@ -24,7 +26,6 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.CopyTextActivity;
 import com.RobinNotBad.BiliClient.activity.ImageViewerActivity;
 import com.RobinNotBad.BiliClient.api.ImGrpcApi;
-import com.RobinNotBad.BiliClient.api.PrivateMsgApi;
 import com.RobinNotBad.BiliClient.model.PrivateMessage;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
@@ -34,6 +35,7 @@ import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
+import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.DecodeFormat;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
@@ -46,11 +48,19 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
 
 public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.ViewHolder> {
     private final List<PrivateMessage> mPrivateMsgList;
     private long selfUid = -1;
-    private final JSONArray emoteArray;
+    private final PrivateMsgEmotes emotes = new PrivateMsgEmotes();
+    private final Executor emoteWorker;
+    private final Executor emoteUi;
+    private final EmoteRenderer emoteRenderer;
+
+    interface EmoteRenderer {
+        SpannableStringBuilder render(String text, List<PrivateMsgEmotes.Entry> matches, Context context);
+    }
     private final Context context;
     /** 会话对方 uid（撤回时作为 gRPC SendMsg 的接收方）；由 PrivateMsgActivity 传入 */
     private final long talkerUid;
@@ -68,6 +78,8 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         final ImageView picMsg;
         final ImageView videoCover;
         final LinearLayout root;
+        // 只有主线程推进代次；后台只读取以跳过仍在队列中、已经失效的任务。
+        private volatile long bindVersion;
 
         public ViewHolder(View view) {
             super(view);
@@ -87,10 +99,29 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
     }
 
     public PrivateMsgAdapter(List<PrivateMessage> msgList, JSONArray emoteArray, Context context, long talkerUid) {
+        this(msgList, emoteArray, context, talkerUid, CenterThreadPool::run,
+                new Handler(Looper.getMainLooper())::post, PrivateMsgEmotes::render);
+    }
+
+    PrivateMsgAdapter(List<PrivateMessage> msgList, JSONArray emoteArray, Context context, long talkerUid,
+                      Executor emoteWorker, Executor emoteUi, EmoteRenderer emoteRenderer) {
         this.mPrivateMsgList = msgList;
         this.context = context;
-        this.emoteArray = emoteArray;
         this.talkerUid = talkerUid;
+        this.emoteWorker = emoteWorker;
+        this.emoteUi = emoteUi;
+        this.emoteRenderer = emoteRenderer;
+        addEmotes(emoteArray);
+    }
+
+    public void addEmotes(JSONArray items) {
+        emotes.merge(items);
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull ViewHolder holder) {
+        ++holder.bindVersion;
+        super.onViewRecycled(holder);
     }
 
     @Override
@@ -103,6 +134,7 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
     @SuppressLint("SetTextI18n")
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+        final long bind = ++holder.bindVersion;
         if (position < 0 || position >= mPrivateMsgList.size())
             return;
         PrivateMessage msg = mPrivateMsgList.get(position);
@@ -176,18 +208,20 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                     try {
                         String textContent = msg.content.getString("content");
                         holder.textContentTv.setText(textContent);
-                        CenterThreadPool.run(() -> {
-                            try {
-                                SpannableStringBuilder contentWithEmote = PrivateMsgApi.textReplaceEmote(textContent,
-                                        emoteArray, 1f, context);
-                                if (holder.getAdapterPosition() == position) {
-                                    ((Activity) context)
-                                            .runOnUiThread(() -> holder.textContentTv.setText(contentWithEmote));
-                                }
-                            } catch (Exception err) {
-                                Log.e("PrivateMsgAdapter", err.toString());
-                            }
-                        });
+                        List<PrivateMsgEmotes.Entry> matches = emotes.match(textContent);
+                        if (!matches.isEmpty()) {
+                            emoteWorker.execute(() -> {
+                                if (holder.bindVersion != bind || !ToolsUtil.isHostAlive(context)) return;
+                                SpannableStringBuilder content = emoteRenderer.render(textContent, matches, context);
+                                emoteUi.execute(() -> {
+                                    // 插入/删除会改变 position，而 ViewHolder 复用不一定改变 position。
+                                    // 在最终 UI 回调内验证这一轮绑定，而不是在线程池读取旧下标。
+                                    if (holder.bindVersion == bind && ToolsUtil.isHostAlive(context)) {
+                                        holder.textContentTv.setText(content);
+                                    }
+                                });
+                            });
+                        }
                     } catch (JSONException e) {
                         Log.e("PrivateMsgAdapter", e.toString());
                     }
