@@ -16,6 +16,7 @@ import com.RobinNotBad.BiliClient.model.VipInfo;
 import com.RobinNotBad.BiliClient.service.DownloadService;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.MediaMerger;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
@@ -176,6 +177,11 @@ public class QualityChooserActivity extends BaseActivity {
                                                 return;
                                             }
                                             String audioUrl = dashData.audioUrl != null ? dashData.audioUrl : "";
+                                            if (!audioUrl.isEmpty() && !MediaMerger.supportsBFrameMuxing()) {
+                                                runOnUiThread(() -> MsgUtil.showMsg(
+                                                        "此清晰度需 Android 7.1 以上合并音视频，请选普通清晰度缓存"));
+                                                return;
+                                            }
                                             PlayerApi.startDownloadingDash(videoInfo, page, targetQn, audioUrl);
                                             runOnUiThread(this::finish);
                                         } catch (Exception e) {

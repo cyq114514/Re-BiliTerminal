@@ -24,7 +24,7 @@ import java.nio.ByteBuffer;
  * </ul>
  *
  * <p>失败时（找不到轨道、编码不被 MediaMuxer 支持、空间不足、被中止）返回非 {@link #RESULT_OK}，
- * 调用方应当保留原来的双文件继续用，<b>不要因此判定下载失败</b>。
+ * 调用方负责处理源文件；本方法不会改动源文件。
  *
  * <p>注意：{@link MediaMuxer} 无法写入杜比全景声（ec-3/eac3）与无损 FLAC 音轨；
  * 选流时已经优先选 AVC + AAC，正常路径不会撞上。
@@ -75,6 +75,10 @@ public final class MediaMerger {
         return sdkInt >= MIN_SDK_B_FRAME_MUXING;
     }
 
+    public static boolean supportsBFrameMuxing() {
+        return supportsBFrameMuxing(Build.VERSION.SDK_INT);
+    }
+
     public interface ProgressListener {
         void onProgress(float ratio);
     }
@@ -89,13 +93,13 @@ public final class MediaMerger {
      * @param onProgress 合并进度回调，参数为 0..1 的比例；可为 null
      * @param shouldStop 返回 true 时中止合并；可为 null
      * @return {@link #RESULT_OK} 成功；{@link #RESULT_STOPPED} 被中止；其它值为失败/跳过，
-     *         此时 mergedFile 已被清理，调用方应保留源文件
+     *         合并中途的失败产物会被清理；调用方应使用独立的临时输出路径
      */
     public static int mergeAv(File videoFile, File audioFile, File mergedFile,
                               ProgressListener onProgress, StopChecker shouldStop) {
         // 必须在任何 MediaMuxer 使用之前拦下：API 25 以下写 B 帧是 native 崩溃，进程直接消失，
         // 走不到下面 try-catch 的失败兜底，也就没有「保留源文件/提示重新下载」的机会。
-        if (!supportsBFrameMuxing(Build.VERSION.SDK_INT)) {
+        if (!supportsBFrameMuxing()) {
             Logu.e(TAG, "合并跳过：Android " + Build.VERSION.RELEASE + "（API " + Build.VERSION.SDK_INT
                     + "）的 MediaMuxer 不支持 B 帧");
             return RESULT_UNSUPPORTED;

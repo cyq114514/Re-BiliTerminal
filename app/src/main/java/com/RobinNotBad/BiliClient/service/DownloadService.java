@@ -95,6 +95,11 @@ public class DownloadService extends Service {
     private static final int ERR_FILE = -3;
     private static final int ERR_DATABASE = -4;
     private static final int ERR_UNKNOWN = -7;
+    private static final int ERR_DASH_UNSUPPORTED = -8;
+    private static final int ERR_DASH_NO_SPACE = -9;
+    private static final int ERR_DASH_NO_TRACK = -10;
+    private static final int ERR_DASH_MERGE = -11;
+    private static final int ERR_DASH_PUBLISH = -12;
 
     private volatile boolean stopping;
 
@@ -187,6 +192,7 @@ public class DownloadService extends Service {
                 long mediaDurationMs = 0;   //歌词匹配用：本条的媒体时长（取流时拿到）
                 //第三方源直链：不取 B 站流、不带 B 站 Cookie，地址与请求头都在任务里（见 startDownloadThird）
                 final boolean thirdCache = task.isThirdCache();
+                final boolean dashCache = "video_dash".equals(task.downloadType);
 
                 // 获取视频链接（候选列表：官方 CDN 优先、PCDN 垫底，见 PlayerApi.buildMediaCandidates）
                 List<String> urls_video, urls_audio;
@@ -211,7 +217,7 @@ public class DownloadService extends Service {
                         if (urls_audio.isEmpty() && task.audioUrl != null && !task.audioUrl.isEmpty())
                             urls_audio.add(task.audioUrl);
                         urls_video = null; // 仅音频模式不需要视频
-                    } else if ("video_dash".equals(task.downloadType)) {
+                    } else if (dashCache) {
                         // DASH 双流下载（1080P 高码率/4K 等 durl 拿不到的清晰度）：
                         // 视频、音频各下一份后在本地 remux 成单个 MP4
                         PlayerApi.getVideoDash(data);
@@ -261,12 +267,22 @@ public class DownloadService extends Service {
                     continue;
                 }
 
+                // 已入队或重试的任务也要在写封面、拉双轨之前检查。
+                if (dashCache && urls_audio != null && !urls_audio.isEmpty()
+                        && !MediaMerger.supportsBFrameMuxing()) {
+                    failed = true;
+                    exitCode = ERR_DASH_UNSUPPORTED;
+                    setState(task.id, "error");
+                    continue;
+                }
+
                 try {
                     setState(task.id, "downloading");
                     percent = 0;
                     refreshDownloadList();
 
                     File file_sign = null;
+                    File dashCover = null;
 
                     int result;
 
@@ -291,19 +307,20 @@ public class DownloadService extends Service {
                                 continue;
                             }
 
-                            toastState("下载封面");
-                            //第三方单集的媒体目录是「作品/集」，而缓存列表只读「作品/cover.png」；
-                            //由 DownloadSection.coverFile 统一决定落点（B 站条目不受影响）
+                            // 第三方封面属于作品目录；DASH 封面延后到可播放文件落盘之后。
                             File coverFile = task.coverFile(path_single);
-                            result = thirdCache
-                                    ? downloadThirdCover(task, coverFile)
-                                    : downFile(task.url_cover, coverFile);
-                            //第三方封面来自源站/图片代理，随时可能 403：少一张封面不该让整集作废
-                            if (result != NORMAL && !thirdCache) {
-                                failed = true;
-                                exitCode = result;
-                                setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
-                                continue;
+                            if (!dashCache) {
+                                toastState("下载封面");
+                                result = thirdCache
+                                        ? downloadThirdCover(task, coverFile)
+                                        : downFile(task.url_cover, coverFile);
+                                // 第三方封面失败不影响媒体。
+                                if (result != NORMAL && !thirdCache) {
+                                    failed = true;
+                                    exitCode = result;
+                                    setState(task.id, "error");
+                                    continue;
+                                }
                             }
 
                             // 仅音频模式不下载字幕和弹幕；第三方源没有 cid/弹幕地址，同样跳过
@@ -346,6 +363,8 @@ public class DownloadService extends Service {
                                 }
                             }
 
+                            if (dashCache) dashCover = coverFile;
+
                             //第三方源：把弹弹play 弹幕一并存进本集目录，离线播放才有弹幕。
                             //没配 AppSecret 时 available() 为 false，这里静默跳过（不影响下载）
                             if (thirdCache) saveThirdDanmaku(task, path_single);
@@ -372,9 +391,9 @@ public class DownloadService extends Service {
                                 continue;
                             }
 
-                            toastState("下载封面");
                             File cover_multi = new File(path_parent, "cover.png");
-                            if (!cover_multi.exists()) {
+                            if (!dashCache && !cover_multi.exists()) {
+                                toastState("下载封面");
                                 result = downFile(task.url_cover, cover_multi);
                                 if (result != NORMAL) {
                                     failed = true;
@@ -422,6 +441,7 @@ public class DownloadService extends Service {
                                 }
                             }
 
+                            if (dashCache) dashCover = cover_multi;
                             break;
                         default:
                             failed = true;
@@ -448,6 +468,8 @@ public class DownloadService extends Service {
 
                     refreshLocalList();
                     section = null;
+                    // 可播放文件已发布，取消或下载不到封面都不能让它重新变成失败任务。
+                    if (dashCover != null && saveDashCover(task.url_cover, dashCover)) refreshLocalList();
                 } catch (IOException e) {
                     failed = true;
                     exitCode = ERR_FILE;
@@ -477,6 +499,21 @@ public class DownloadService extends Service {
                         break;
                     case ERR_DATABASE:
                         exitMessage = "下载失败，数据库错误";
+                        break;
+                    case ERR_DASH_UNSUPPORTED:
+                        exitMessage = "合并音视频需要 Android 7.1 以上，请选普通清晰度缓存";
+                        break;
+                    case ERR_DASH_NO_SPACE:
+                        exitMessage = "合并音视频失败：空间不足，请清理空间或选择较低清晰度";
+                        break;
+                    case ERR_DASH_NO_TRACK:
+                        exitMessage = "合并音视频失败：找不到可用的音轨或视频轨";
+                        break;
+                    case ERR_DASH_MERGE:
+                        exitMessage = "合并音视频失败：文件不完整或格式不兼容，可试普通清晰度";
+                        break;
+                    case ERR_DASH_PUBLISH:
+                        exitMessage = "音视频已合并，但保存视频文件失败";
                         break;
                     default:
                         exitMessage = "下载失败，未知错误";
@@ -663,7 +700,7 @@ public class DownloadService extends Service {
         File videoTmp = new File(targetDir, "video_dash_tmp.mp4");
         File audioTmp = new File(targetDir, "audio_dash_tmp.m4a");
         File merged = new File(targetDir, "video.mp4");
-        File mergedPart = File.createTempFile(".dash-", ".mp4", targetDir);
+        File mergedPart = null;
         try {
             toastState("下载视频");
             int result = downFile(urls_video, videoTmp, true);
@@ -672,7 +709,7 @@ public class DownloadService extends Service {
             if (urls_audio == null || urls_audio.isEmpty()) {
                 //无音轨（极少见）：视频临时文件直接转正
                 if (!transferActive()) return ERR_UNKNOWN;
-                if (!videoTmp.renameTo(merged)) return ERR_FILE;
+                if (!videoTmp.renameTo(merged)) return ERR_DASH_PUBLISH;
                 return NORMAL;
             }
 
@@ -680,24 +717,43 @@ public class DownloadService extends Service {
             int audioResult = downFile(urls_audio, audioTmp, true);
             if (audioResult != NORMAL) return audioResult;
 
+            mergedPart = File.createTempFile(".dash-", ".mp4", targetDir);
             toastState("合并音视频");
-            int mergeResult = MediaMerger.mergeAv(videoTmp, audioTmp, mergedPart, null, () -> !transferActive());
+            int mergeResult = MediaMerger.mergeAv(videoTmp, audioTmp, mergedPart,
+                    ratio -> percent = dashMergePercent(ratio), () -> !transferActive());
             if (mergeResult != MediaMerger.RESULT_OK) {
                 Logu.e("download", "DASH 合并失败（" + mergeResult + "）");
-                if (mergeResult == MediaMerger.RESULT_UNSUPPORTED) {
-                    // API 25 以下 MediaMuxer 不支持 B 帧，重试同样失败，不误导用户反复重新下载
-                    MsgUtil.showMsg("系统版本过低（需 Android 7.1 以上），无法合并音视频，该视频无法下载");
-                } else {
-                    MsgUtil.showMsg("音视频合并失败（" + mergeResult + "），请重新下载");
+                switch (mergeResult) {
+                    case MediaMerger.RESULT_UNSUPPORTED: return ERR_DASH_UNSUPPORTED;
+                    case MediaMerger.RESULT_NO_SPACE: return ERR_DASH_NO_SPACE;
+                    case MediaMerger.RESULT_NO_TRACK: return ERR_DASH_NO_TRACK;
+                    case MediaMerger.RESULT_STOPPED: return ERR_UNKNOWN;
+                    default: return ERR_DASH_MERGE;
                 }
-                return ERR_UNKNOWN;
             }
             if (!transferActive()) return ERR_UNKNOWN;
-            return mergedPart.length() > 0 && mergedPart.renameTo(merged) ? NORMAL : ERR_FILE;
+            if (mergedPart.length() <= 0 || !mergedPart.renameTo(merged)) return ERR_DASH_PUBLISH;
+            percent = 1f;
+            return NORMAL;
         } finally {
-            mergedPart.delete();
+            if (mergedPart != null) mergedPart.delete();
             videoTmp.delete();
             audioTmp.delete();
+        }
+    }
+
+    // 尚未写完 MP4 文件尾或发布最终文件时，不提前显示 100%。
+    static float dashMergePercent(float ratio) {
+        return Math.max(0f, Math.min(.99f, ratio));
+    }
+
+    private boolean saveDashCover(String url, File cover) {
+        if (!transferActive() || (cover.isFile() && cover.length() > 0)) return false;
+        try {
+            return downFile(url, cover) == NORMAL;
+        } catch (IOException | RuntimeException ignored) {
+            // 封面为可选内容，不能让已保存的媒体变成失败任务。
+            return false;
         }
     }
 
