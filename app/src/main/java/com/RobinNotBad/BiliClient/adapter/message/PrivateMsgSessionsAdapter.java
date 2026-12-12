@@ -26,6 +26,7 @@ import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.ui.widget.RadiusBackgroundSpan;
 import com.RobinNotBad.BiliClient.api.PrivateMsgApi;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.PrivateNicknameView;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
@@ -80,7 +81,7 @@ public class PrivateMsgSessionsAdapter
     @NonNull
     @Override
     public PrivateMsgSessionsHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(this.context).inflate(R.layout.cell_user_list, parent, false);
+        View view = LayoutInflater.from(this.context).inflate(R.layout.cell_private_msg_session, parent, false);
         return new PrivateMsgSessionsHolder(view);
     }
 
@@ -141,6 +142,7 @@ public class PrivateMsgSessionsAdapter
             String nameWithTop = msgContent.isTop() ? "（置顶）" + displayName : displayName;
             boolean showUnread = msgContent.unread > 0 && SharedPreferencesUtil.getBoolean(
                     SharedPreferencesUtil.PRIVATE_MSG_UNREAD_BADGE_ENABLE, false);
+            boolean marqueeEnabled = SharedPreferencesUtil.getBoolean("marquee_enable", true);
             if (showUnread) {
                 //未读标识放在最前面（用户名与置顶之前），圆角背景 span 覆盖角标文字
                 SpannableStringBuilder nameStr = new SpannableStringBuilder();
@@ -151,9 +153,9 @@ public class PrivateMsgSessionsAdapter
                                 com.RobinNotBad.BiliClient.ui.theme.ReColorScheme.readableTextOnAccent(unread), unread),
                         1, nameStr.length(), Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
                 nameStr.append(nameWithTop);
-                holder.nameText.setText(nameStr);
+                holder.nickname.bind(nameStr, marqueeEnabled);
             } else {
-                holder.nameText.setText(nameWithTop);
+                holder.nickname.bind(nameWithTop, marqueeEnabled);
             }
 
             if (avatarUrl != null && !avatarUrl.isEmpty()) {
@@ -273,13 +275,13 @@ public class PrivateMsgSessionsAdapter
 
     public static class PrivateMsgSessionsHolder extends RecyclerView.ViewHolder {
         final ImageView avatarView;
-        final TextView nameText;
+        final PrivateNicknameView nickname;
         final TextView contentText;
 
         public PrivateMsgSessionsHolder(View itemView) {
             super(itemView);
             avatarView = itemView.findViewById(R.id.userAvatar);
-            nameText = itemView.findViewById(R.id.userName);
+            nickname = itemView.findViewById(R.id.privateNickname);
             contentText = itemView.findViewById(R.id.userDesc);
         }
 
