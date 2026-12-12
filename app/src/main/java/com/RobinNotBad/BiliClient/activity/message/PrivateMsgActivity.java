@@ -163,8 +163,9 @@ public class PrivateMsgActivity extends BaseActivity {
         //solid 色。mutate() 避免污染 drawable 共享缓存；从设置页换主题返回会重建本页，能吃到新色
         android.graphics.drawable.GradientDrawable sendBg =
                 (android.graphics.drawable.GradientDrawable) sendBtn.getBackground().mutate();
-        sendBg.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary());
+        sendBg.setColor(ThemeManager.getPrimary());
         sendBtn.setBackground(sendBg);
+        sendBtn.setColorFilter(ThemeManager.getOnPrimaryText());
         //动画目标用外层 box：2×2 功能面板展开时滚动，面板跟输入行一起藏、一起回
         layout_input = findViewById(R.id.layout_input_box);
 

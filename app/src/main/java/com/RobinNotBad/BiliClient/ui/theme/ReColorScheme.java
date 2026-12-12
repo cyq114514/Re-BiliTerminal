@@ -251,6 +251,16 @@ public final class ReColorScheme {
 
     // ------------------------------------------------------------------ 可读性工具
 
+    /** 不透明强调底上的小字；不改变原 onPrimary 的图标/品牌口径。 */
+    public static int readableTextOnAccent(int accent) {
+        int dark = SURFACE_VARIANT;
+        if (contrastRatio(ON_SURFACE, accent) >= 4.5d) return ON_SURFACE;
+        if (contrastRatio(dark, accent) >= 4.5d) return dark;
+        // 过渡色可能同时不适合两种品牌前景，用对比度更高的黑/白兜底。
+        return contrastRatio(SURFACE, accent) >= contrastRatio(0xFFFFFFFF, accent)
+                ? SURFACE : 0xFFFFFFFF;
+    }
+
     /**
      * WCAG 相对对比度（1~21）。纯 Java 实现，不依赖 {@code android.graphics.ColorUtils}，
      * 便于在 JVM 单元测试里直接验证。

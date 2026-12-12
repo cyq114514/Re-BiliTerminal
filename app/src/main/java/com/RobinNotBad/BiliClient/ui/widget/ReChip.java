@@ -195,7 +195,7 @@ public class ReChip extends androidx.appcompat.widget.AppCompatTextView
         colorFillSelected = ThemeManager.getPrimary();
         colorStrokeSelected = ThemeManager.getPrimary();
         colorText = ThemeManager.getOnSurfaceVariant();
-        colorTextSelected = ThemeManager.getOnPrimary();
+        colorTextSelected = ThemeManager.getOnPrimaryText();
     }
 
     private StateLayerDrawable buildBackground() {

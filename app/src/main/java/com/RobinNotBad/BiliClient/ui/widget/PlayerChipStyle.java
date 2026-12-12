@@ -29,7 +29,8 @@ public final class PlayerChipStyle {
 
     public static void apply(TextView chip, boolean selected) {
         if (chip == null) return;
-        chip.setTextColor(ContextCompat.getColor(chip.getContext(), R.color.textwhite));
+        chip.setTextColor(selected ? ThemeManager.getOnPrimaryText()
+                : ContextCompat.getColor(chip.getContext(), R.color.textwhite));
         if (selected) {
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(chip.getResources().getDimension(R.dimen.radius_chip));

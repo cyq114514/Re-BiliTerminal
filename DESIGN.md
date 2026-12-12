@@ -48,7 +48,7 @@
 - **顶/底是 10dp 发丝描边卡片，但底色用 `@color/player_chrome_bg`（#B31C1C1C），不是 30% 卡片灰**：视频画面亮度不可控，`card_bg_new`/`card_bg_nested` 压到亮画面上会把白字变成低对比度。**Why:** 亮色视频帧实测白字读不清；结构、圆角、描边仍是卡片 token，只调整底的不透明度。
 - **播放键 = 38dp 主题强调色实心圆 + 深色 glyph**（`player_icon_play/pause`，不再自带旧灰圆环）；进度条/滑块 tint 也走 `ThemeManager.getPrimary()`。
 - **开关态图标统一走 `setPlayerToggleIcon()`**：开启=主题强调色，关闭=`textwhite` + alpha 0.5。旧资源里写死的 B 站蓝不再直接出现在界面上。
-- **浮层面板用 `dialog_bg`**（与 AdaptiveDialog 同款）+ 10dp + 0.5dp；选项 chip 用 `radius_chip` 14dp，选中强调色实心 + 白字，未选中 `player_chrome_bg`。选择器 item 用 TextView 版 `cell_player_chip`，不要换回 MaterialButton——`Theme.NoSwipe` 不是 MaterialComponents 后代。
+- **浮层面板用 `dialog_bg`**（与 AdaptiveDialog 同款）+ 10dp + 0.5dp；选项 chip 用 `radius_chip` 14dp，选中强调色实心 + 可读前景，未选中 `player_chrome_bg`。选择器 item 用 TextView 版 `cell_player_chip`，不要换回 MaterialButton——`Theme.NoSwipe` 不是 MaterialComponents 后代。
 - **圆屏（`player_ui_round`）不铺顶/底卡片**：圆边缘弦宽放不下；顶栏退回浮动文字 + 1px 阴影，底排上移并加宽侧边距、右列缩到 26dp。**Why:** 384 圆屏实测 5 键底排的外两键会掉出可视圆。
 - **不改按钮顺序、id、Click 与显隐逻辑**；视觉集中在 `PlayerActivity.applyPlayerVisualTheme()` 与 `setPlayerToggleIcon()`，浮层用 shape drawable，避免在 NoSwipe 主题下引入 Material 容器。
 
@@ -80,7 +80,7 @@
 
 - **组件不许再写死 RGB**：新代码一律 `ThemeManager.getPrimary()` / `getSecondary()` / `getSurfaceContainer()` …
   需要更细的档位用 `ThemeManager.getPrimaryPalette().tone(60)`（HCT 0~100 明度色阶）。
-- **默认主题逐像素不变**：`ReColorScheme.DEFAULT` 全是改造前常量，不走任何算法。
+- **默认主题逐像素不变**：`ReColorScheme.DEFAULT` 全是改造前常量，不走任何算法。 默认粉色实底、品牌色和图标口径不变；实底上的小字与数字角标另用可读前景，优先达到 4.5:1。
 - **`onPrimary` 自适应只发生在自定义主题**：自定义强调色配白字对比度 < 3.0 时自动改用同色系暗字；
   默认粉配白字（约 2.2:1）是既成视觉语言，**不改**。
 

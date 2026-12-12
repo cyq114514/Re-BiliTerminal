@@ -3,7 +3,6 @@ package com.RobinNotBad.BiliClient.adapter.message;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Color;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -48,9 +47,6 @@ public class PrivateMsgSessionsAdapter
     final ArrayList<PrivateMsgSession> sessionsList;
     final HashMap<Long, UserInfo> userMap;
     private final int cardRoundRadius;
-    private static final int BADGE_TEXT_COLOR = Color.WHITE;
-    //未读徽章底色走主题色：不能是 static final（构造时机晚于类加载），改实例字段（批次6）
-    private final int badgeBgColor = ThemeManager.getPrimary();
     private static final String BADGE_TEXT = "  未读 ";
     /** 置顶/删除成功后的回调，宿主用它重拉会话列表（服务端才是唯一真相） */
     private Runnable onSessionsChanged;
@@ -149,8 +145,10 @@ public class PrivateMsgSessionsAdapter
                 //未读标识放在最前面（用户名与置顶之前），圆角背景 span 覆盖角标文字
                 SpannableStringBuilder nameStr = new SpannableStringBuilder();
                 nameStr.append(BADGE_TEXT);
+                int unread = ThemeManager.getUnreadIndicator();
                 nameStr.setSpan(
-                        new RadiusBackgroundSpan(1, cardRoundRadius, BADGE_TEXT_COLOR, badgeBgColor),
+                        new RadiusBackgroundSpan(1, cardRoundRadius,
+                                com.RobinNotBad.BiliClient.ui.theme.ReColorScheme.readableTextOnAccent(unread), unread),
                         1, nameStr.length(), Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
                 nameStr.append(nameWithTop);
                 holder.nameText.setText(nameStr);

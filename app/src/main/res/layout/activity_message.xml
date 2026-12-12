@@ -109,7 +109,7 @@
                                     android:layout_width="12dp"
                                     android:layout_height="12dp"
                                     android:src="@drawable/arrow_forward"
-                                    app:tint="@color/text_dim" />
+                                    app:tint="@color/text_gray" />
                             </LinearLayout>
 
                             <View
@@ -155,7 +155,7 @@
                                     android:layout_width="12dp"
                                     android:layout_height="12dp"
                                     android:src="@drawable/arrow_forward"
-                                    app:tint="@color/text_dim" />
+                                    app:tint="@color/text_gray" />
                             </LinearLayout>
 
                         </LinearLayout>
@@ -207,7 +207,7 @@
                                     android:layout_width="12dp"
                                     android:layout_height="12dp"
                                     android:src="@drawable/arrow_forward"
-                                    app:tint="@color/text_dim" />
+                                    app:tint="@color/text_gray" />
                             </LinearLayout>
 
                             <View
@@ -253,7 +253,7 @@
                                     android:layout_width="12dp"
                                     android:layout_height="12dp"
                                     android:src="@drawable/arrow_forward"
-                                    app:tint="@color/text_dim" />
+                                    app:tint="@color/text_gray" />
                             </LinearLayout>
 
                         </LinearLayout>
@@ -303,7 +303,7 @@
                                     android:layout_width="12dp"
                                     android:layout_height="12dp"
                                     android:src="@drawable/arrow_forward"
-                                    app:tint="@color/text_dim" />
+                                    app:tint="@color/text_gray" />
                             </LinearLayout>
                         </LinearLayout>
 

@@ -393,8 +393,8 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
 
     @Override
     public void onThemeChanged() {
-        int primary = ThemeManager.getPrimary();
-        int onPrimary = ThemeManager.getOnPrimary();
+        int primary = ThemeManager.getUnreadIndicator();
+        int onPrimary = com.RobinNotBad.BiliClient.ui.theme.ReColorScheme.readableTextOnAccent(primary);
         for (TextView badge : new TextView[]{replyBadge, likeBadge, atBadge}) {
             if (badge == null) continue;
             ((GradientDrawable) badge.getBackground()).setColor(primary);
@@ -456,6 +456,9 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
             badge.setVisibility(View.GONE);
             return;
         }
+        int unread = ThemeManager.getUnreadIndicator();
+        ((GradientDrawable) badge.getBackground()).setColor(unread);
+        badge.setTextColor(com.RobinNotBad.BiliClient.ui.theme.ReColorScheme.readableTextOnAccent(unread));
         badge.setText(count > 99 ? "99+" : String.valueOf(count));
         badge.setVisibility(View.VISIBLE);
     }

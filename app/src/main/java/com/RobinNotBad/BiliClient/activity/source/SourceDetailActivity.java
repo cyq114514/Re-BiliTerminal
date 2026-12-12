@@ -351,7 +351,7 @@ public class SourceDetailActivity extends InstanceActivity {
         chip.setGravity(Gravity.CENTER);
         chip.setPadding(dp(12), 0, dp(12), 0);
         chip.setBackground(chipBackground(selected));
-        chip.setTextColor(selected ? 0xFFFFFFFF : getResources().getColor(R.color.text_gray));
+        chip.setTextColor(selected ? ThemeManager.getOnPrimaryText() : ThemeManager.getOnSurfaceVariant());
         chip.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
@@ -474,7 +474,9 @@ public class SourceDetailActivity extends InstanceActivity {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setShape(GradientDrawable.RECTANGLE);
         drawable.setCornerRadius(dp(14));
-        drawable.setColor(selected ? ThemeManager.getPrimary() : 0x15000000);
+        drawable.setColor(selected ? ThemeManager.getPrimary() : ThemeManager.getSurfaceContainer());
+        if (!selected) drawable.setStroke(getResources().getDimensionPixelSize(R.dimen.card_stroke_new),
+                ThemeManager.getOutlineVariant());
         return drawable;
     }
 

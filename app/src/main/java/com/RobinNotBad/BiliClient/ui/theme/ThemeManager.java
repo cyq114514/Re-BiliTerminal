@@ -139,6 +139,15 @@ public final class ThemeManager {
         return getScheme().onPrimary;
     }
 
+    public static int getOnPrimaryText() {
+        return ReColorScheme.readableTextOnAccent(getPrimary());
+    }
+
+    /** 未读不是错误；与主题强调色同源，仍保留独立语义入口。 */
+    public static int getUnreadIndicator() {
+        return getPrimary();
+    }
+
     public static int getSecondary() {
         return getScheme().secondary;
     }
