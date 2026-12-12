@@ -173,7 +173,10 @@ public class SearchFragment extends Fragment {
 
     public void showEmptyView(boolean empty) {
         if (emptyView != null) {
-            runOnUiThread(() -> emptyView.setVisibility(empty ? View.VISIBLE : View.GONE));
+            runOnUiThread(() -> {
+                emptyView.setOnClickListener(null);
+                emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
+            });
         }
     }
 
@@ -181,10 +184,38 @@ public class SearchFragment extends Fragment {
     public void showEmptyView(String message) {
         if (emptyView != null) {
             runOnUiThread(() -> {
+                emptyView.setOnClickListener(null);
                 emptyView.setText(message);
                 emptyView.setVisibility(View.VISIBLE);
             });
         }
+    }
+
+    /**
+     * 失败态：文案 + 点击重试。
+     *
+     * <p>原来失败只弹一句 toast 与静态文案，用户唯一的出口是退出重搜；
+     * 这里把空态本身变成重试入口。pages 只有搜索页在用，其他列表的失败态不受影响。
+     */
+    public void showRetryView(String message) {
+        if (emptyView == null) return;
+        runOnUiThread(() -> {
+            emptyView.setText(message);
+            emptyView.setVisibility(View.VISIBLE);
+            emptyView.setOnClickListener(v -> retryRefresh());
+        });
+    }
+
+    /**
+     * 失败态重试：绕开 refreshable 状态机。
+     *
+     * <p>{@link #refresh()} 在第一次加载后就把 refreshable 置 false，失败时再点会被直接挡掉，
+     * 用户看到的是"点了没反应"。这里先把它放回可刷新态再走同一条链路。
+     */
+    public void retryRefresh() {
+        if (refreshListener == null) return;
+        refreshable = true;
+        refresh();
     }
 
     public boolean isRefreshing() {

@@ -38,11 +38,13 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
 import com.RobinNotBad.BiliClient.activity.user.HistoryActivity;
 import com.RobinNotBad.BiliClient.activity.user.WatchLaterActivity;
 import com.RobinNotBad.BiliClient.api.HistoryApi;
+import com.RobinNotBad.BiliClient.cast.CastSession;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
 import com.RobinNotBad.BiliClient.event.NetworkRestoredEvent;
 import com.RobinNotBad.BiliClient.model.ApiResult;
@@ -97,6 +99,14 @@ public class BaseActivity extends AppCompatActivity {
     private TextView audioCapsuleText;
     private ForegroundTicker audioCapsuleTicker;
     private boolean pageStarted;
+
+    //顶部投屏悬浮胶囊（投屏会话活跃时显示，点击进入遥控器；可在设置里关闭）
+    private View castCapsule;
+    private TextView castCapsuleText;
+    private Handler castCapsuleHandler;
+    private Runnable castCapsuleRefresh;
+    /** 胶囊默认垂直位置（顶栏底边下方），与音频胶囊叠加时在此基础上再下移 */
+    private int castCapsuleBaseTop = -1;
 
     //右边缘左滑快捷面板：GestureDetector 只“旁听”事件，不消费，页面原有滑动不受影响
     private GestureDetector quickSwipeDetector;
@@ -251,6 +261,7 @@ public class BaseActivity extends AppCompatActivity {
         super.setContentView(layoutResID);
         applyThemeColors();
         installAudioCapsule();
+        installCastCapsule();
     }
 
     @Override
@@ -258,6 +269,7 @@ public class BaseActivity extends AppCompatActivity {
         super.setContentView(view);
         applyThemeColors();
         installAudioCapsule();
+        installCastCapsule();
     }
 
     @Override
@@ -265,6 +277,7 @@ public class BaseActivity extends AppCompatActivity {
         super.setContentView(view, params);
         applyThemeColors();
         installAudioCapsule();
+        installCastCapsule();
     }
 
     /**
@@ -358,6 +371,110 @@ public class BaseActivity extends AppCompatActivity {
                 String text = AudioQueue.get().positionText();
                 if (AudioPlayerService.isResolving()) text = "…" + text;
                 if (!TextUtils.equals(audioCapsuleText.getText(), text)) audioCapsuleText.setText(text);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------------------------------------------------------- 投屏胶囊
+
+    /**
+     * 顶部投屏悬浮胶囊：投屏会话活跃时显示，点击进入遥控器。
+     *
+     * <p>与音频胶囊用同一套挂载方式（DecorView + 1.5s 定时刷新），两者同时存在时上下叠放，
+     * 不会互相遮挡。开关在「内置播放器设置 → 投屏状态胶囊」，关掉只影响胶囊，不影响投屏本身。
+     */
+    private void installCastCapsule() {
+        if (castCapsule != null) {
+            //asyncInflate 场景：真内容 setContentView 后要重新定位
+            repositionCastCapsule();
+            return;
+        }
+        String cls = getClass().getSimpleName();
+        //遥控器页自身有完整控制；全屏页（播放器/音频/短视频/启动页）不挂，避免压住画面顶部
+        if ("CastRemoteActivity".equals(cls) || "PlayerActivity".equals(cls)
+                || "SplashActivity".equals(cls) || "AudioPlayerActivity".equals(cls)
+                || "ShortVideoPlayerActivity".equals(cls) || "AudioQueueActivity".equals(cls)) return;
+        try {
+            ViewGroup decor = (ViewGroup) getWindow().getDecorView();
+            View capsule = LayoutInflater.from(this).inflate(R.layout.view_cast_capsule, decor, false);
+            android.graphics.drawable.Drawable capsuleBg = capsule.getBackground();
+            if (capsuleBg != null) {
+                capsuleBg.mutate().setTint(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary());
+                capsule.setBackground(capsuleBg);
+            }
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            lp.setMargins(0, (int) (4 * getResources().getDisplayMetrics().density + 0.5f), 0, 0);
+            decor.addView(capsule, lp);
+            castCapsule = capsule;
+            castCapsuleText = capsule.findViewById(R.id.castCapsuleText);
+            repositionCastCapsule();
+            capsule.setOnClickListener(v -> {
+                if (CastSession.get().isCasting())
+                    startActivity(new Intent(this, CastRemoteActivity.class));
+            });
+
+            castCapsuleHandler = new Handler(Looper.getMainLooper());
+            castCapsuleRefresh = new Runnable() {
+                @Override
+                public void run() {
+                    refreshCastCapsule();
+                    if (castCapsuleHandler != null) castCapsuleHandler.postDelayed(this, 1500);
+                }
+            };
+            if (pageStarted) castCapsuleHandler.post(castCapsuleRefresh);
+        } catch (Throwable t) {
+            Logu.e("cast-capsule", "安装投屏胶囊失败：" + t);
+        }
+    }
+
+    private void repositionCastCapsule() {
+        if (castCapsule == null) return;
+        View capsule = castCapsule;
+        ViewGroup decor = (ViewGroup) getWindow().getDecorView();
+        float density = getResources().getDisplayMetrics().density;
+        capsule.post(() -> {
+            if (castCapsule != capsule || isDestroyed()) return;
+            int top = (int) (4 * density + 0.5f);
+            View topBar = findViewById(R.id.top);
+            if (topBar != null && topBar.getHeight() > 0) {
+                int[] topLoc = new int[2];
+                topBar.getLocationOnScreen(topLoc);
+                int[] decorLoc = new int[2];
+                decor.getLocationOnScreen(decorLoc);
+                top = topLoc[1] - decorLoc[1] + topBar.getHeight() + (int) (2 * density + 0.5f);
+            }
+            castCapsuleBaseTop = top;
+            applyCastCapsuleOffset();
+        });
+    }
+
+    /** 音频胶囊也在时，投屏胶囊让到它下面，避免两个胶囊叠在一起 */
+    private void applyCastCapsuleOffset() {
+        if (castCapsule == null || castCapsuleBaseTop < 0) return;
+        float density = getResources().getDisplayMetrics().density;
+        int offset = 0;
+        if (audioCapsule != null && audioCapsule.getVisibility() == View.VISIBLE)
+            offset = (int) (40 * density + 0.5f);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) castCapsule.getLayoutParams();
+        int target = castCapsuleBaseTop + offset;
+        if (lp.topMargin != target) {
+            lp.topMargin = target;
+            castCapsule.setLayoutParams(lp);
+        }
+    }
+
+    private void refreshCastCapsule() {
+        if (castCapsule == null) return;
+        try {
+            boolean enabled = SharedPreferencesUtil.getBoolean("cast_capsule", true);
+            boolean visible = enabled && CastSession.get().isCasting();
+            castCapsule.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (visible) {
+                if (castCapsuleText != null) castCapsuleText.setText("投屏中");
+                applyCastCapsuleOffset();
             }
         } catch (Throwable ignored) {
         }
@@ -889,6 +1006,7 @@ public class BaseActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         pageStarted = true;
+        if (castCapsuleHandler != null) castCapsuleHandler.post(castCapsuleRefresh);
         if (audioCapsuleTicker != null) audioCapsuleTicker.start(true);
         if (!(this instanceof InstanceActivity)) setTopbarExit();
         setRound();
@@ -919,6 +1037,7 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         pageStarted = false;
+        if (castCapsuleHandler != null) castCapsuleHandler.removeCallbacks(castCapsuleRefresh);
         if (audioCapsuleTicker != null) audioCapsuleTicker.stop();
         super.onStop();
     }

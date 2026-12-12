@@ -158,8 +158,8 @@ public class ImageViewerActivity extends BaseActivity {
                             .load(GlideUtil.url_hq(imageList.get(position)))  //让b站自己压缩一下以加速获取
                             .transition(GlideUtil.getTransitionOptions())
                             //限宽不设高：B 站高清档 CDN 图本身 ≤1024w 不受影响，兜住外站/afdian 超大原图；
-                            //高度保持原图，长图放大依旧清晰
-                            .override(1024, Target.SIZE_ORIGINAL)
+                            //高度保持原图，长图放大依旧清晰。宽度上限按进程堆分档（低内存机 640）
+                            .override(com.RobinNotBad.BiliClient.util.ImageDisplayPolicy.viewerDecodeWidth(), Target.SIZE_ORIGINAL)
                             .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
                             .into(photoView);
                 } catch (OutOfMemoryError e) {

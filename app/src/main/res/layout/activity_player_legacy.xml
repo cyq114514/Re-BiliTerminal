@@ -403,6 +403,16 @@
                         android:scaleType="fitXY"
                         android:src="@drawable/icon_time" />
 
+                    <ImageButton
+                        android:id="@+id/cast_btn"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:adjustViewBounds="true"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="投屏到电视"
+                        android:scaleType="fitXY"
+                        android:src="@drawable/icon_cast" />
+
                 </LinearLayout>
 
             </HorizontalScrollView>

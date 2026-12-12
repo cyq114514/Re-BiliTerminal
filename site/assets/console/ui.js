@@ -686,6 +686,7 @@
                 state.launches = res.rows;
                 state.launchTruncated = res.truncated;
                 renderHeadStats();
+                renderAndroidPanel();
                 renderDauPanel();
                 renderVersionPanel();
             }).catch(function (err) {
@@ -1082,12 +1083,12 @@
     function androidRowModel(b, selected, sub) {
         var pick = (b.sdk != null && b.version) ? b.version : '';
         return {
-            cls: sub ? 'sub' : '',
+            cls: 'sys' + (sub ? ' sub' : ''),
             name: b.sdk == null ? '未知系统' : 'Android ' + (b.version || '?') + ' · API ' + b.sdk,
             width: Math.max(2, b.ratio * 100).toFixed(1),
-            num: num(b.count),
+            num: num(b.count) + ' 台',
             pct: (Math.round(b.ratio * 1000) / 10) + '%',
-            dev: b.devices == null ? '—' : num(b.devices) + ' 台',
+            dev: null,
             pick: pick,
             active: pick && selected.length === 1 && selected[0] === pick
         };
@@ -1120,30 +1121,31 @@
     }
 
     /**
-     * Android 版本分布面板：数据来自统计扫描（state.scanRows），不额外发请求。
+     * 活跃设备 Android 版本分布面板：数据来自活跃打点（state.launches），与崩溃筛选无关。
      *
-     * <p>口径必须写清楚：PostgREST 聚合被禁用（PGRST123），这里是「最近 N 条样本」的占比，
-     * 不是全量精确占比 —— 所以 meta 里带上样本量与截断标记，与「独立问题数/设备数」同口径。
+     * <p>口径与「活跃设备版本分布」一致：近 30 天窗口、每台设备只归它最新一条 launch 的
+     * 系统版本，各版本设备数相加 = 活跃设备总数，占比之和 = 100%。样本被 3000 条上限截断时
+     * meta 标注，和日活/版本面板同口径。
      */
     function renderAndroidPanel() {
         var host = $('androidDist');
         if (!host) return;
 
-        if (!state.scanLoaded) {
-            host.innerHTML = '<div class="dist-empty">统计加载中…</div>';
+        var rows = state.launches;
+        if (rows == null) {
+            host.innerHTML = '<div class="dist-empty">活跃打点加载中…</div>';
             setText('androidMeta', '');
             return;
         }
 
-        var rows = state.scanRows || [];
-        var stats = CC.androidVersionStats(rows, ANDROID_TOP_N);
+        var stats = CC.androidActiveStats(rows, ANDROID_TOP_N);
         setText('androidMeta', stats.total
-            ? '共 ' + num(stats.versionCount) + ' 个版本 · 基于最近 ' + num(rows.length) + ' 条'
-                + (state.scanTruncated ? '（已截断）' : '')
+            ? '共 ' + num(stats.versionCount) + ' 个版本 · 活跃设备 ' + num(stats.total) + ' 台'
+                + (state.launchTruncated ? ' · 样本已截断' : '')
             : '');
 
         if (!stats.total) {
-            host.innerHTML = '<div class="dist-empty">当前筛选内没有可统计的记录</div>';
+            host.innerHTML = '<div class="dist-empty">近 30 天没有活跃打点</div>';
             return;
         }
 
@@ -1151,12 +1153,12 @@
         host.innerHTML = stats.buckets.map(function (b) {
             if (b.other) {
                 return distRowHtml({
-                    cls: 'other',
+                    cls: 'sys other',
                     name: '其他（' + b.other + ' 个版本）',
                     width: Math.max(2, b.ratio * 100).toFixed(1),
-                    num: num(b.count),
+                    num: num(b.count) + ' 台',
                     pct: (Math.round(b.ratio * 1000) / 10) + '%',
-                    dev: '—',
+                    dev: null,
                     toggle: 'android',
                     expanded: state.expanded.android
                 }) + (state.expanded.android ? subRowsHtml(stats.others, selected, 'android') : '');

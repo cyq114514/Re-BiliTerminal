@@ -62,11 +62,16 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.player.PlayerLayout;
 import com.RobinNotBad.BiliClient.ui.player.PlayerButtonLayer;
 import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.InteractionDebugActivity;
+import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.adapter.QualitySelectorAdapter;
 import com.RobinNotBad.BiliClient.adapter.ViewPointAdapter;
+import com.RobinNotBad.BiliClient.api.CastApi;
 import com.RobinNotBad.BiliClient.api.ConfInfoApi;
+import com.RobinNotBad.BiliClient.cast.CastDeviceDialog;
+import com.RobinNotBad.BiliClient.cast.CastSession;
 import com.RobinNotBad.BiliClient.helper.MediaSessionHelper;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
@@ -81,6 +86,7 @@ import com.RobinNotBad.BiliClient.api.InteractionVideoApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.api.VideoInfoApi;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
+import com.RobinNotBad.BiliClient.model.Collection;
 import com.RobinNotBad.BiliClient.model.DanmakuElem;
 import com.RobinNotBad.BiliClient.model.DmSegMobileReply;
 import com.RobinNotBad.BiliClient.model.HighEnergyData;
@@ -88,6 +94,7 @@ import com.RobinNotBad.BiliClient.model.InteractionVideoData;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.Subtitle;
 import com.RobinNotBad.BiliClient.model.SubtitleLink;
+import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.model.ViewPoint;
 import com.RobinNotBad.BiliClient.service.PlaybackService;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
@@ -243,6 +250,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean isPlaying, isPrepared, hasDanmaku,
             isOnlineVideo, isLiveMode, isSeeking, isDanmakuVisible;
     private boolean menu_opened = false;
+    /**
+     * 本页是否发起过投屏。
+     *
+     * <p>发起过之后不再写本地进度：手机端是暂停状态，退出播放页时报的位置是"投屏前"的旧位置，
+     * 会把电视上已经看到的进度覆盖回去。投屏期间的观看进度留给后续版本用电视位置上报。
+     */
+    private boolean castStarted = false;
     private boolean isAudioOnlyMode = false;
     private boolean isLocalAudioFile = false; // 标记是否为本地音频文件
 
@@ -288,6 +302,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** 暂停态跳转的目标位置：部分 ijk 版本对"暂停中 seek"只记住不落地，恢复播放前再补一次 */
     private long pendingPausedSeekMs = -1;
     private long progress_history;
+    /**
+     * 「从指定时刻起播」的目标（毫秒，0 = 没有）。来自评论区时间戳、章节这类用户明确点的时间点，
+     * 与观看历史不是一回事：优先级更高，且只在第一次 onPrepared 用一次。
+     */
+    private long pendingExplicitSeekMs;
+
     private String progress_str;
     /** 评论时间戳跳转的专属提示；非空时起播后跳到指定位置并显示它，用完清空 */
     private String pendingProgressHint;
@@ -343,6 +363,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     //「新版弹幕获取失败」提示只弹一次：downdanmu() 会在每次 onPrepared 上重跑
     //（换P/换清晰度/重试都会触发），每次都弹就变成"一直弹窗"
     private boolean danmakuFallbackTipShown = false;
+
+    /** 超大弹幕保护的阈值（条）：只在设置里打开「超大弹幕保护」时生效，默认不改变行为 */
+    private static final int DANMAKU_AUTO_LOAD_LIMIT = 5000;
+    /** 已因保护跳过自动加载，等用户点弹幕按钮手动加载 */
+    private boolean danmakuLoadSuppressed = false;
+    /** 本次装载是用户手动点出来的：不再受保护阈值拦截 */
+    private boolean danmakuManualLoadRequested = false;
+    /** 当前弹幕分段拉取的取消令牌：退出播放页时取消，不再请求剩余分段 */
+    private volatile RequestCancellation danmakuCancellation;
 
     /**
      * 空降弹幕的样式：琥珀金 + 「[跳]」前缀 + 字号放大 15%。
@@ -424,6 +453,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     //落点校正与卡顿纠偏共用的最小有效偏差：实测两个时钟差低于它时弹幕其实没偏，
     //此时 seek 只会白白清一次屏（真机观测到启动期 431ms"卡顿"的误触发）
     private static final long DANMAKU_REALIGN_MIN_DRIFT_MS = 800;
+    //===== 跳转落地保持（对齐 RE 2026-12-05 的 SeekSettleHoldPolicy 判据）=====
+    /** 读数离目标在这个范围以内就算"已落地"，与弹幕落点容差同一量级 */
+    private static final int SEEK_HOLD_TOLERANCE_MS = 3000;
+    /** 最多钉多久：seek 真失败时不能一直骗自己，超时就认账 */
+    private static final long SEEK_HOLD_MAX_MS = 4000L;
+    /** 最近一次用户跳转的目标位置（负数 = 没有待落地的跳转） */
+    private long seekHoldTargetMs = -1L;
+    /** 发起跳转时的位置：用来判断读数是否还在起点那一侧 */
+    private long seekHoldFromMs;
+    /** 保持截止时刻（elapsedRealtime 口径） */
+    private long seekHoldUntilWall;
     //单次 seek 会话里落点校正的最多次数：连纠这么多次仍不收敛就判定"seek 修不掉这条偏移"
     private static final int DANMAKU_LANDING_MAX_CORRECTIONS = 2;
     //落点校正窗口截止时刻：seekDanmakuTo 里刷新，progressTimer 的 tick 里消费
@@ -563,6 +603,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean finishWatching = false;
     //播放器错误态：onError 置位，点播放按钮触发重新载入（见 controlVideo / retryAfterPlayerError）
     private boolean playerError = false;
+    /**
+     * 本次会话是否已经因为硬解失败降级过软解，以及降级是否生效。
+     *
+     * <p>只降一次：软解也失败就说明不是解码器的问题，再降只会掩盖真实错误（对齐 BiliClassic
+     * 的 SYSTEM→IJK_SOFT 单次降级，那边用的是 mAllowDecoderFallback）。
+     */
+    private boolean decodeFallbackTried = false;
+    private boolean decodeFallbackActive = false;
     private boolean loop_enabled;
     private boolean auto_next_enabled = false;
 
@@ -731,6 +779,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             pendingProgressHint = intent.getStringExtra("progress_hint");
         }
         Logu.d("history", String.valueOf(progress_history));
+        //显式定位只读一次 Intent：后续 onPrepared（切P/换清晰度）复用同一 Intent，不能再取一遍
+        pendingExplicitSeekMs = intent.getLongExtra("seek_to_ms", 0L);
 
         //本地缓存视频断点续播：在线视频走服务端历史，本地视频从视频目录的 .video_meta.json 读。
         //隐私模式不读不写，保持“不记录观看”语义；开关默认开。
@@ -769,6 +819,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qnStrList = intent.getStringArrayExtra("qnStrList");
             qnValueList = intent.getIntArrayExtra("qnValueList");
             currentQuality = intent.getIntExtra("currentQuality", NetworkPlaybackQuality.defaultQuality(this));
+        }
+
+        //投屏只支持 B 站在线视频与番剧：直播（FLV/DASH）、本地文件、第三方源都没有可投的片源
+        if (!isOnlineVideo || isLiveMode || isThirdPartyPlayback) {
+            View castButton = findViewById(R.id.cast_btn);
+            if (castButton != null) castButton.setVisibility(View.GONE);
         }
 
         return true;
@@ -1740,6 +1796,76 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 .show();
     }
 
+    /**
+     * 投屏入口：已在投屏就直接回遥控器，否则搜索同一局域网内的电视。
+     *
+     * <p>只支持 B 站在线视频与番剧：直播是 FLV/DASH，电视端吃不下；本地文件电视也拿不到；
+     * 第三方源没有 B 站 cid，取不到 TV 接口的片源。
+     */
+    private void showCastDevices() {
+        if (CastSession.get().isCasting()) {
+            startActivity(new Intent(this, CastRemoteActivity.class));
+            return;
+        }
+        if (!isOnlineVideo || isLiveMode) {
+            MsgUtil.showMsg("直播和本地视频暂不支持投屏");
+            return;
+        }
+        if (isThirdPartyPlayback) {
+            MsgUtil.showMsg("第三方源暂不支持投屏");
+            return;
+        }
+        if (aid == 0 && epid == 0) {
+            MsgUtil.showMsg("当前视频没有可投屏的稿件信息");
+            return;
+        }
+
+        final long castAid = aid, castCid = cid, castEpid = epid;
+        final int castQn = currentQuality;
+        final String castTitle = videoTitle;
+        final long castDuration = video_all;
+        final long castPosition = video_now;
+
+        new CastDeviceDialog(this, device -> {
+            MsgUtil.showMsg("正在准备投屏…");
+            CenterThreadPool.run(() -> {
+                try {
+                    CastApi.CastSource source = CastApi.getCastSource(castAid, castCid, castEpid, castQn);
+                    long duration = source.durationMs > 0 ? source.durationMs : castDuration;
+                    // 分段片源只能播第一段：进度条按第一段时长算，避免拖到电视播不到的位置
+                    if (source.segments > 1 && source.firstSegmentMs > 0)
+                        duration = source.firstSegmentMs;
+                    final long castMediaDuration = duration;
+                    final int segmentCount = source.segments;
+                    final long firstSegmentMs = source.firstSegmentMs;
+                    CastSession.get().start(device, source.url, castTitle, castMediaDuration, castPosition,
+                            new CastSession.ResultCallback() {
+                                @Override
+                                public void onSuccess() {
+                                    castStarted = true;
+                                    if (isPlaying) playerPause();
+                                    if (segmentCount > 1) {
+                                        long minutes = firstSegmentMs / 60000;
+                                        MsgUtil.showMsgLong("该视频分成 " + segmentCount
+                                                + " 段，电视上只会播放第一段"
+                                                + (minutes > 0 ? "（约 " + minutes + " 分钟）" : ""));
+                                    }
+                                    MsgUtil.showMsg("已投屏到 " + device.displayName());
+                                    startActivity(new Intent(PlayerActivity.this, CastRemoteActivity.class));
+                                }
+
+                                @Override
+                                public void onError(String message) {
+                                    MsgUtil.showMsgLong(message);
+                                }
+                            });
+                } catch (Exception e) {
+                    MsgUtil.showMsgLong("投屏失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage()));
+                }
+            });
+        });
+    }
+
     private void applySleepTimer(int minutes) {
         if (mainHandler != null) mainHandler.removeCallbacks(sleepTimerRunnable);
         if (minutes <= 0) {
@@ -2483,6 +2609,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
     }
 
+    /** 本机设置 + 本次会话的降级状态共同决定是否硬解 */
+    private boolean hardwareDecodeEnabled() {
+        return !decodeFallbackActive && SharedPreferencesUtil.getBoolean("player_codec", true);
+    }
+
+    /**
+     * 加载页回显「本次实际请求的解码方式 + 机型 + 系统版本」。
+     *
+     * <p>老设备上「有声音没画面/黑屏」的排障第一步就是确认硬解还是软解生效了；
+     * 此前只能靠用户自己回忆设置里打开了什么。用本方法而不是直接读设置项，是因为
+     * 硬解失败降级后设置值仍是"硬解"，回显设置值会误导（BiliClassic 犯过同样的错）。
+     */
+    private String decoderStageText() {
+        String decoder;
+        if (isAudioOnlyMode) decoder = "仅音频";
+        else if (decodeFallbackActive) decoder = "软解（硬解失败已降级）";
+        else decoder = hardwareDecodeEnabled() ? "硬解" : "软解";
+        return decoder + " · " + Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE;
+    }
+
     private void setDisplay() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             IjkMediaPlayer player = ijkPlayer;
@@ -2561,7 +2707,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         //重试路径恢复加载占位：错误态曾把转圈藏掉、文案换成错误提示，每次重新载入统一复位（X-08）
         runOnUiThread(() -> {
-            loading_text0.setText(isLiveMode ? "载入直播中" : "载入视频中");
+            loading_text0.setText((isLiveMode ? "载入直播中" : "载入视频中") + "\n" + decoderStageText());
             View circle = findViewById(R.id.circle);
             if (circle != null) circle.setVisibility(View.VISIBLE);
         });
@@ -2636,6 +2782,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 ijkPlayer.start();
             } else if (auto_next_enabled && hasMultiplePages() && currentPageIndex < pagenames.size() - 1) {
                 switchToPage(currentPageIndex + 1);
+            } else if (auto_next_enabled && canFollowCollection()) {
+                //「自动连播」打开时，这条视频属于某个 UGC 合集就接合集里的下一集。
+                //此前只认多P，合集里的第 5 集播完就停，用户还得回详情页自己找第 6 集
+                maybePlayNextCollectionEpisode();
             } else {
                 isPlaying = false;
                 userPaused = true;   //播完之后再横滑：弹幕不能跟着跑起来
@@ -2694,6 +2844,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     });
                     return true;
                 }
+            }
+            //硬解失败自动降级软解（只降一次）：低端设备/个别编码上硬解会直接报错，
+            //此前用户只能自己进设置关掉硬解再回来重播。直播与第三方线路不在这里降级——
+            //直播重连代价高、第三方线路该走换线逻辑
+            if (!decodeFallbackTried && hardwareDecodeEnabled()
+                    && !isLiveMode && !isAudioOnlyMode && !isThirdPartyPlayback) {
+                decodeFallbackTried = true;
+                decodeFallbackActive = true;
+                Logu.w("ijk-err", "硬解失败，降级软解重试一次");
+                if (!destroyed) MsgUtil.showMsgLong("硬解播放失败，已改用软解重试");
+                retryAfterPlayerError();
+                return true;
             }
             //原来返回 false，错误会继续走到 onCompletion 被当成“播放完毕”，用户会误以为视频播完了；
             //改为标记错误态并提示，点播放按钮重新载入重试（controlVideo 里分发）
@@ -2786,6 +2948,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //再被新位置拽回来（两次可见跳变）。这里连同"变化检测"一起复位
         video_now = 0;
         video_now_last = -1;
+        //重建播放器（换清晰度/切P/切听视频）后旧的跳转目标已无意义，不清掉会把进度钉在上一实例的位置
+        seekHoldTargetMs = -1L;
+        //换P/换清晰度后按新视频重新判定超大弹幕保护（手动加载只对当前这一集有效）
+        danmakuLoadSuppressed = false;
+        danmakuManualLoadRequested = false;
         video_all = (int) ijkPlayer.getDuration();
 
         //软件旋屏（兼容方案）下系统方向被固定在竖屏，横屏画面全靠 View 自己转；
@@ -2827,6 +2994,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             btn_danmaku.setOnClickListener(view -> {
                 if (mDanmakuView == null)
                     return;
+                //超大弹幕保护跳过过自动装载：这里当成「手动加载」入口，而不是开关可见性
+                if (danmakuLoadSuppressed) {
+                    danmakuLoadSuppressed = false;
+                    danmakuManualLoadRequested = true;
+                    CenterThreadPool.run(this::downdanmu);
+                    return;
+                }
                 if (isDanmakuVisible) {
                     Logu.w("弹幕控制", "hide(用户点关闭弹幕) 弹幕时钟=" + safeDanmakuTime());
                     mDanmakuView.hide();
@@ -2922,6 +3096,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         seekbar_progress.setMax(video_all);
         progress_str = StringUtil.toTime(video_all / 1000);
+
+        //显式定位（评论区时间戳 / 章节起播）：优先级最高，压过观看历史与「从上次位置播放」开关，
+        //也不受下面「>5 秒才跳」的过滤——评论区里 0:02 这种短时间戳也是用户明确指的。
+        //只取用一次：切P/换清晰度会再走一次 onPrepared，不清零会把用户反复拽回同一秒
+        if (pendingExplicitSeekMs > 0) {
+            progress_history = pendingExplicitSeekMs;
+            pendingExplicitSeekMs = 0L;
+            pendingProgressHint = "已跳转到指定位置";
+        }
 
         if (isAudioOnlyMode) {
             updateAudioOnlyUI();
@@ -3232,6 +3415,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     if (destroyed || player == null || !isPrepared || !isPlaying || isSeeking) return;
                     int position = (int) player.getCurrentPosition();
                     if (player != ijkPlayer) return;
+                    if (shouldHoldSeekPosition(position)) return;
+                    seekHoldTargetMs = -1L;
                     video_now = position;
                     if (video_now_last != video_now) { // 检测进度是否在变动
                         video_now_last = video_now;
@@ -3356,6 +3541,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 番剧(epid!=0)走心跳接口，普通视频走 history/report，与 JumpToPlayerActivity 的退出上报口径一致。
      */
     private void maybeReportProgress() {
+        if (castStarted || CastSession.get().isCasting()) return;
         if (!isOnlineVideo || isLiveMode) return;
         if (!canReportProgress()) return;
         if (Math.abs((long) video_now - lastReportedProgressMs) < PROGRESS_REPORT_INTERVAL_MS) return;
@@ -3371,6 +3557,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 表现就是"看完了但观看记录与续播进度没更新"。
      */
     private void reportProgressNow(boolean force) {
+        if (castStarted || CastSession.get().isCasting()) return;
         if (!isOnlineVideo || isLiveMode) return;
         if (!canReportProgress()) return;
         //看完之后再退出/切后台：必须继续报 -1（已看完），否则会把"已看完"覆盖成"看到最后一秒"，
@@ -3816,7 +4003,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (!isCurrentDanmaku(generation, requestCid)) return;
             Logu.d("新版弹幕", "开始获取新版弹幕，aid=" + requestAid + ", cid=" + requestCid);
 
-            DanmakuApi.DanmakuSegments downloaded = DanmakuApi.getAllVideoDanmakuWithRaw(requestAid, requestCid, estimatedDuration);
+            RequestCancellation token = new RequestCancellation();
+            danmakuCancellation = token;
+            if (!isCurrentDanmaku(generation, requestCid)) return;
+            DanmakuApi.DanmakuSegments downloaded = DanmakuApi.getAllVideoDanmakuWithRaw(requestAid, requestCid, estimatedDuration, token);
 
             if (downloaded.parsed.isEmpty()) {
                 Logu.w("新版弹幕", "未获取到弹幕，尝试使用旧版接口");
@@ -3858,6 +4048,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      */
     private void streamDanmakuOnUi(int generation, long requestCid, List<DmSegMobileReply> segments) {
         if (!isCurrentDanmaku(generation, requestCid)) return;
+        if (!danmakuManualLoadRequested && shouldSuppressDanmakuLoad(segments)) {
+            runOnUiThread(() -> {
+                if (!isCurrentDanmaku(generation, requestCid)) return;
+                danmakuLoadSuppressed = true;
+                MsgUtil.showMsg("弹幕超过 5000 条，已跳过自动加载；点弹幕按钮可加载");
+            });
+            return;
+        }
         // 此方法由请求/缓存线程调用。摊平和稳定排序先做完，UI 只挂载现成台账。
         DanmakuFeedController preparedFeed = isDanmakuFeedMode()
                 ? DanmakuFeedController.fromSegments(segments) : null;
@@ -3876,6 +4074,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
             }
         });
+    }
+
+    /**
+     * 这批弹幕是否该被「超大弹幕保护」拦下。
+     *
+     * <p>判据只有两条：开关打开 + 总条数超过阈值。条数按分段里的 elems 求和，
+     * 与最终台账的条数一致（分段之间不重叠）。
+     */
+    private boolean shouldSuppressDanmakuLoad(List<DmSegMobileReply> segments) {
+        if (!SharedPreferencesUtil.getBoolean("danmaku_auto_load_limit", false)) return false;
+        if (segments == null) return false;
+        int total = 0;
+        for (DmSegMobileReply segment : segments) {
+            if (segment == null || segment.elems == null) continue;
+            total += segment.elems.size();
+            if (total > DANMAKU_AUTO_LOAD_LIMIT) return true;
+        }
+        return false;
     }
 
     /**
@@ -5321,6 +5537,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         restoreMutedMediaVolume();
         //走到这里说明是正常销毁（原生崩溃根本执行不到 onDestroy），哨兵可以收工了
         PlayerSentinel.finish();
+        //停掉弹幕分段拉取：已取消后，后台线程拉完当前这一段就会退出循环
+        RequestCancellation pendingDanmaku = danmakuCancellation;
+        if (pendingDanmaku != null) pendingDanmaku.cancel();
         //音量键的长按计时器挂在主线程 Handler 上，页面销毁必须撤掉
         if (volumeKeyHelper != null) volumeKeyHelper.cancel();
         //部分设备/ROM 会在页面启动阶段先回调一次 onDestroy（isFinishing=false）：
@@ -6467,6 +6686,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         findViewById(R.id.jump_time_btn).setOnClickListener(view -> showJumpTimeDialog());
         findViewById(R.id.sleep_timer_btn).setOnClickListener(view -> showSleepTimerDialog());
+        View castButton = findViewById(R.id.cast_btn);
+        if (castButton != null) castButton.setOnClickListener(view -> showCastDevices());
 
         layout_card_bg.setOnClickListener(view -> {
             layout_card_bg.setVisibility(View.GONE);
@@ -6920,12 +7141,32 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         return super.onGenericMotionEvent(event);
     }
 
+    /**
+     * 这一帧的播放器读数要不要被「钉在目标位置」挡住。
+     *
+     * <p>判据不看"过了多久"，而看<b>读数在哪一侧</b>：读数已贴住目标 → 已落地，接受；
+     * 读数仍在起点那一侧（正向跳转还没前进到目标 / 反向跳转还没退到目标）→ 没落地，钉住；
+     * 读数越过目标 → 播放器确实到了别处，接受。超过 {@link #SEEK_HOLD_MAX_MS} 也不再钉。
+     */
+    private boolean shouldHoldSeekPosition(int rawMs) {
+        if (seekHoldTargetMs < 0) return false;
+        if (SystemClock.elapsedRealtime() >= seekHoldUntilWall) return false;
+        if (Math.abs(rawMs - seekHoldTargetMs) <= SEEK_HOLD_TOLERANCE_MS) return false;
+        return seekHoldTargetMs >= seekHoldFromMs ? rawMs < seekHoldTargetMs : rawMs > seekHoldTargetMs;
+    }
+
     private void seekToPosition(long position) {
         if (!isLiveMode && ijkPlayer != null && isPrepared) {
             finishPausedRepaint();
             if (position < 0) position = 0;
             int duration = video_all > 0 ? video_all : (int) Math.max(0, currentDurationMs());
             if (duration > 0 && position > duration) position = duration;
+
+            //记录这一次跳转"还没落地"：progressChange 的 tick 会据此把读数钉住，
+            //避免进度条先弹回拖动前、等解码器重定位完再跳（本地大文件/慢存储上尤其明显）
+            seekHoldFromMs = video_now;
+            seekHoldTargetMs = position;
+            seekHoldUntilWall = SystemClock.elapsedRealtime() + SEEK_HOLD_MAX_MS;
 
             //seek 期间先停掉纠偏：250ms tick 会拿旧播放位置与新弹幕时钟比较，
             //可能误判成"卡顿"或"落点偏差"。此前只有进度条拖动会置 isSeeking，
@@ -8046,6 +8287,69 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     auto_next_enabled ? R.drawable.icon_auto_next_on : R.drawable.icon_auto_next_off,
                     auto_next_enabled);
         }
+    }
+
+    /**
+     * 这条视频值不值得去查它所属的合集。
+     *
+     * <p>本地缓存/直播/第三方线路没有 UGC 合集；番剧连的是剧集列表（epid/seasonId），
+     * 选集由番剧自己那套链路管，这里不接管。
+     */
+    private boolean canFollowCollection() {
+        return isOnlineVideo && !isLiveMode && !isThirdPartyPlayback && epid == 0 && aid > 0;
+    }
+
+    /**
+     * 合集自动接下一集（对齐 RE 2026-12-05 的 CollectionAutoPlayPolicy）。
+     *
+     * <p>只在用户主动打开「自动连播」时生效（默认关），因此不会改变默认行为；
+     * 下一集用现有「跳转播放」链路另起一个播放页，而不是在当前实例里重置二十多个字段——
+     * 换 aid 意味着取流/弹幕/选集/上报全部要重建，走已验证过的入口风险最低。
+     */
+    private void maybePlayNextCollectionEpisode() {
+        final long currentAid = aid;
+        CenterThreadPool.run(() -> {
+            try {
+                VideoInfo current = VideoInfoApi.getVideoInfo(currentAid);
+                Collection.Episode next = nextCollectionEpisode(current, currentAid);
+                if (next == null || next.aid <= 0 || destroyed) return;
+                VideoInfo nextInfo = VideoInfoApi.getVideoInfo(next.aid);
+                if (nextInfo == null || nextInfo.cids == null || nextInfo.cids.isEmpty()) return;
+                PlayerData data = nextInfo.toPlayerData(0);
+                data.progress = 0;
+                runOnUiThread(() -> {
+                    if (destroyed || isFinishing()) return;
+                    MsgUtil.showMsg("自动连播合集下一集");
+                    PlayerApi.startGettingUrl(data);
+                    finish();
+                });
+            } catch (Throwable t) {
+                //连播是锦上添花：接口失败就正常停在片尾，不弹错误打扰用户
+                Logu.e("合集连播", t.toString());
+            }
+        });
+    }
+
+    /**
+     * 当前稿件在所属合集里的下一集；不在合集里、已是最后一集、或合集数据缺失时返回 null。
+     *
+     * <p>合集可能分多个 section，这里把所有分段的剧集摊平成一条顺序列表再定位——
+     * 与合集页「全部分段连成一条」的口径一致。
+     */
+    private static Collection.Episode nextCollectionEpisode(VideoInfo info, long currentAid) {
+        if (info == null || info.collection == null || info.collection.sections == null) return null;
+        ArrayList<Collection.Episode> episodes = new ArrayList<>();
+        for (Collection.Section section : info.collection.sections) {
+            if (section != null && section.episodes != null) episodes.addAll(section.episodes);
+        }
+        if (episodes.size() <= 1) return null;
+        for (int i = 0; i < episodes.size(); i++) {
+            Collection.Episode episode = episodes.get(i);
+            if (episode != null && episode.aid == currentAid) {
+                return i + 1 < episodes.size() ? episodes.get(i + 1) : null;
+            }
+        }
+        return null;
     }
 
     private void showQualitySelectorCard() {

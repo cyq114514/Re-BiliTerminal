@@ -318,13 +318,23 @@ public final class ThemeApplier {
     /**
      * 把 ColorStateList 里"选中态"的 RGB 换成新色，alpha 与其他态保持原值。
      * 原始列表为空（主题没给 tint）时返回 null，交由调用方保持原样。
+     *
+     * <p>查询必须带全 {@code state_enabled}：{@link ColorStateList} 只校验列表项里写出的位，
+     * 只查 {@code {state_checked}} 会命中 {@code {-state_enabled}} 那一项，把禁用色的 alpha
+     * 带到选中态上。本方法返回的新列表正是三态结构，若同一控件被二次着色（例如页面自己又补了
+     * 一次 tint），旧写法会让滑块在一个来回里掉到 50% 透明，同一页出现两种观感
+     * （2026-12-05 界面设置页反馈）。改成显式三态查询后重复调用结果不变。
      */
     private static ColorStateList replaceCheckedColor(ColorStateList source, int newRgb) {
         if (source == null) return null;
-        final int[] checked = {android.R.attr.state_checked};
-        int checkedColor = source.getColorForState(checked, 0);
+        int checkedColor = source.getColorForState(
+                new int[]{android.R.attr.state_enabled, android.R.attr.state_checked}, 0);
+        if (checkedColor == 0) {
+            //兼容只有 {state_checked} 一项的极简列表（部分设备/版本的 Material 开关）
+            checkedColor = source.getColorForState(new int[]{android.R.attr.state_checked}, 0);
+        }
         if (checkedColor == 0) return null;
-        int normalColor = source.getColorForState(new int[]{}, checkedColor);
+        int normalColor = source.getColorForState(new int[]{android.R.attr.state_enabled}, checkedColor);
         int disabledColor = source.getColorForState(new int[]{-android.R.attr.state_enabled}, normalColor);
 
         int newChecked = (checkedColor & 0xFF000000) | (newRgb & 0x00FFFFFF);
