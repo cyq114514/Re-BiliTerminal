@@ -90,6 +90,7 @@ jobs:
           ./scripts/check-links.sh
           ./scripts/validate-ci.sh
           ./scripts/check-tests.sh
+          python3 -B -m unittest discover -s scripts/ui -p 'test_*.py'
 
   # Job B：Debug 编译。编译失败必须让 job 失败；产物与日志用于定位。
   build:

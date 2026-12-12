@@ -31,7 +31,10 @@ import com.RobinNotBad.BiliClient.source.model.SourceMedia;
 import com.RobinNotBad.BiliClient.source.play.HlsDownloader;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
+import com.RobinNotBad.BiliClient.util.CompletedDownload;
+import com.RobinNotBad.BiliClient.util.DownloadDestination;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
 import com.RobinNotBad.BiliClient.util.MediaMerger;
@@ -40,26 +43,19 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import org.json.JSONException;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.zip.Inflater;
 
 import okhttp3.HttpUrl;
 import okhttp3.Response;
-import okio.BufferedSink;
-import okio.Okio;
-import okio.Sink;
 
 public class DownloadService extends Service {
     public static volatile boolean started;
@@ -99,6 +95,12 @@ public class DownloadService extends Service {
     private static final int ERR_FILE = -3;
     private static final int ERR_DATABASE = -4;
     private static final int ERR_UNKNOWN = -7;
+
+    private volatile boolean stopping;
+
+    private boolean transferActive() {
+        return started && !stopping;
+    }
 
     public DownloadService() {
     }
@@ -174,7 +176,7 @@ public class DownloadService extends Service {
         CenterThreadPool.run(() -> {
             try {
             boolean failed = false;
-            while (!failed && started) {
+            while (!failed && transferActive()) {
                 DownloadSection section_tmp = getFirst();
                 if (section_tmp == null)
                     break;
@@ -272,8 +274,17 @@ public class DownloadService extends Service {
                         case "video_single": // 单集视频
                             File path_single = task.getPath();
 
-                            file_sign = new File(path_single, ".DOWNLOADING");
-                            if (!file_sign.exists() && !file_sign.createNewFile()) {
+                            if (!path_single.isDirectory() && !path_single.mkdirs()) {
+                                failed = true;
+                                exitCode = ERR_FILE;
+                                setState(task.id, "error");
+                                continue;
+                            }
+                            DownloadDestination.mark(path_single);
+                            if (path_single.getParentFile() != null && task.child != null && !task.child.isEmpty())
+                                DownloadDestination.mark(path_single.getParentFile());
+                            file_sign = startMarker(path_single);
+                            if (file_sign == null) {
                                 failed = true;
                                 exitCode = ERR_FILE;
                                 setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
@@ -301,13 +312,7 @@ public class DownloadService extends Service {
                                 downSubtitles(task.aid, task.cid, path_single);
 
                                 toastState("下载弹幕");
-                                result = downDanmaku(url_danmaku, new File(path_single, "danmaku.xml"));
-                                if (result != NORMAL) {
-                                    failed = true;
-                                    exitCode = result;
-                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
-                                    continue;
-                                }
+                                downDanmaku(url_danmaku, new File(path_single, "danmaku.xml"));
                             }
 
                             // 根据下载类型选择下载内容
@@ -357,8 +362,10 @@ public class DownloadService extends Service {
                                 continue;
                             }
 
-                            file_sign = new File(path_page, ".DOWNLOADING");
-                            if (!file_sign.exists() && !file_sign.createNewFile()) {
+                            DownloadDestination.mark(path_parent);
+                            DownloadDestination.mark(path_page);
+                            file_sign = startMarker(path_page);
+                            if (file_sign == null) {
                                 failed = true;
                                 exitCode = ERR_FILE;
                                 setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
@@ -383,13 +390,7 @@ public class DownloadService extends Service {
                                 downSubtitles(task.aid, task.cid, path_page);
 
                                 toastState("下载弹幕");
-                                result = downDanmaku(url_danmaku, new File(path_page, "danmaku.xml"));
-                                if (result != NORMAL) {
-                                    failed = true;
-                                    exitCode = result;
-                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
-                                    continue;
-                                }
+                                downDanmaku(url_danmaku, new File(path_page, "danmaku.xml"));
                             }
 
                             // 根据下载类型选择下载内容
@@ -422,20 +423,27 @@ public class DownloadService extends Service {
                             }
 
                             break;
+                        default:
+                            failed = true;
+                            exitCode = ERR_DATABASE;
+                            setState(task.id, "error");
+                            continue;
                     }
 
-                    //仅音频缓存：把歌词一并写进缓存目录，听歌模式离线时直接读（2026-11-21 反馈）
-                    final DownloadSection doneSection = task;
-                    final long doneDuration = mediaDurationMs;
-                    if (doneSection.isAudioOnly()) {
-                        CenterThreadPool.run(() -> saveLyricsToCache(doneSection, doneDuration));
+                    if (!transferActive()) break;
+                    if (file_sign != null && file_sign.exists() && !file_sign.delete()) {
+                        failed = true;
+                        exitCode = ERR_FILE;
+                        setState(task.id, "error");
+                        continue;
                     }
 
+                    if (task.isAudioOnly()) {
+                        final long duration = mediaDurationMs;
+                        final File destination = file_sign.getParentFile();
+                        CenterThreadPool.run(() -> saveLyricsToCache(task, destination, duration));
+                    }
                     notifyCompletion("下载成功：\n" + task.name_short, (int) task.id);
-
-                    if (file_sign != null && file_sign.exists())
-                        file_sign.delete();
-
                     deleteSection(task.id);
 
                     refreshLocalList();
@@ -450,7 +458,10 @@ public class DownloadService extends Service {
             section = null;
             refreshDownloadList();
 
-            if (!failed) {
+            if (stopping) {
+                exitCode = ERR_UNKNOWN;
+                exitMessage = "下载已停止";
+            } else if (!failed) {
                 exitCode = NORMAL;
                 exitMessage = "全部下载完成";
             } else
@@ -652,6 +663,7 @@ public class DownloadService extends Service {
         File videoTmp = new File(targetDir, "video_dash_tmp.mp4");
         File audioTmp = new File(targetDir, "audio_dash_tmp.m4a");
         File merged = new File(targetDir, "video.mp4");
+        File mergedPart = File.createTempFile(".dash-", ".mp4", targetDir);
         try {
             toastState("下载视频");
             int result = downFile(urls_video, videoTmp, true);
@@ -659,6 +671,7 @@ public class DownloadService extends Service {
 
             if (urls_audio == null || urls_audio.isEmpty()) {
                 //无音轨（极少见）：视频临时文件直接转正
+                if (!transferActive()) return ERR_UNKNOWN;
                 if (!videoTmp.renameTo(merged)) return ERR_FILE;
                 return NORMAL;
             }
@@ -668,7 +681,7 @@ public class DownloadService extends Service {
             if (audioResult != NORMAL) return audioResult;
 
             toastState("合并音视频");
-            int mergeResult = MediaMerger.mergeAv(videoTmp, audioTmp, merged, null, () -> !started);
+            int mergeResult = MediaMerger.mergeAv(videoTmp, audioTmp, mergedPart, null, () -> !transferActive());
             if (mergeResult != MediaMerger.RESULT_OK) {
                 Logu.e("download", "DASH 合并失败（" + mergeResult + "）");
                 if (mergeResult == MediaMerger.RESULT_UNSUPPORTED) {
@@ -679,8 +692,10 @@ public class DownloadService extends Service {
                 }
                 return ERR_UNKNOWN;
             }
-            return NORMAL;
+            if (!transferActive()) return ERR_UNKNOWN;
+            return mergedPart.length() > 0 && mergedPart.renameTo(merged) ? NORMAL : ERR_FILE;
         } finally {
+            mergedPart.delete();
             videoTmp.delete();
             audioTmp.delete();
         }
@@ -694,7 +709,7 @@ public class DownloadService extends Service {
     }
 
     /**
-     * 下载播放媒体（视频/音频）：逐个候选地址尝试，带 Range 断点续传。
+     * 下载播放媒体（视频/音频）：逐个候选地址独立下载，验证完成后再替换。
      *
      * <p>候选列表由 {@link PlayerApi#buildMediaCandidates} 整理：官方 CDN 在前、PCDN 在后。
      * 任何一个候选成功即返回，全部失败才报 ERR_NETWORK —— 这样既不会被自家域名校验拦死，
@@ -707,7 +722,7 @@ public class DownloadService extends Service {
         if (urls == null || urls.isEmpty()) return ERR_NETWORK;
         int lastResult = ERR_NETWORK;
         for (int i = 0; i < urls.size(); i++) {
-            if (!started) return ERR_UNKNOWN;
+            if (!transferActive()) return ERR_UNKNOWN;
             MediaSource source = resolveMediaSource(urls.get(i), fromPlayUrl);
             if (source == null) {
                 Logu.w("download", "候选 " + (i + 1) + "/" + urls.size() + " 被域名策略拒绝");
@@ -761,7 +776,7 @@ public class DownloadService extends Service {
             return NORMAL;
         }
         //下载被取消（started=false）时不要再发起兜底查询，否则用户点了取消还要多等一次网络
-        if (result == ERR_UNKNOWN || !started) return result;
+        if (result == ERR_UNKNOWN || !transferActive()) return result;
 
         //源站封面可能过期/防盗链/代理抽风：按作品名去 Bangumi 兜一张再试一次。
         String fallback = resolveThirdCover(section.title, "");
@@ -770,8 +785,6 @@ public class DownloadService extends Service {
         //同一地址已经试过反代 + 直连两条路，原样重试没有意义
         if (fallback.isEmpty() || fallback.equals(url)) return result;
 
-        //两次请求的是不同图片，不能把上一次的半截文件当续传起点
-        if (file.exists() && !file.delete()) return result;
         int retry = downloadThirdCoverUrl(section, file, fallback);
         Logu.w("download", "封面兜底下载结果=" + retry + " size=" + file.length());
         return retry;
@@ -846,13 +859,16 @@ public class DownloadService extends Service {
 
         File segments = new File(dir, "segments");
         File target = new File(dir, "video.mp4");
+        if (target.isFile() && target.length() > 0
+                && !new File(dir, ".DOWNLOADING").exists()) return NORMAL;
         toastState("下载分片");
         Logu.w("download", "第三方 HLS host=" + parsed.host() + " 头=" + media.headers.keySet());
         int result = HlsDownloader.download(media, target, segments, (done, total) -> {
             if (total > 0) percent = Math.min(0.999f, 1f * done / total);
-        }, () -> !started);
+        }, () -> !transferActive());
 
         if (result == HlsDownloader.RESULT_OK) {
+            if (!transferActive() || !target.isFile() || target.length() == 0) return ERR_FILE;
             deleteRecursively(segments);
             return NORMAL;
         }
@@ -950,143 +966,53 @@ public class DownloadService extends Service {
      */
     private int downloadFrom(MediaSource source, File file, Map<String, String> override) throws IOException {
         ArrayList<String> headers = buildDownloadHeaders(source.trusted, override);
-
-        long existing = file.exists() ? file.length() : 0;
-        boolean resume = existing > 0;
-        if (resume) {
-            headers.add("Range");
-            headers.add("bytes=" + existing + "-");
-        }
-
-        Response response;
-        try {
-            response = NetWorkUtil.get(source.url, headers);
+        String name = file.getName();
+        boolean binary = name.endsWith(".mp4") || name.endsWith(".m4a") || name.endsWith(".png");
+        try (Response response = NetWorkUtil.get(source.url, headers)) {
+            CompletedDownload.Result result = CompletedDownload.save(response, file, binary,
+                    this::transferActive, (done, total) -> percent = total > 0 ? 1f * done / total : 0);
+            switch (result) {
+                case OK: return NORMAL;
+                case CANCELED: return ERR_UNKNOWN;
+                case FILE_ERROR: return ERR_FILE;
+                default:
+                    Logu.e("download", "响应无完整文件 HTTP " + response.code() + " host=" + hostOf(source.url));
+                    return ERR_NETWORK;
+            }
         } catch (IOException e) {
             return ERR_NETWORK;
-        }
-
-        InputStream inputStream = null;
-        FileOutputStream fileOutputStream = null;
-        try {
-            int code = response.code();
-            boolean append;
-            if (resume && code == 206) {
-                append = true;
-            } else if (resume && code == 416) {
-                //Range 超出文件末尾：本地那份其实已经完整
-                response.close();
-                return NORMAL;
-            } else if (response.isSuccessful()) {
-                //200：服务端忽略了 Range（或不支持续传）→ 从头覆盖写
-                append = false;
-                existing = 0;
-            } else {
-                //B 站错误响应多为 JSON：不校验状态码会把错误页写进 video.mp4，本地列表显示可播放
-                Logu.e("download", "HTTP " + code + " host=" + hostOf(source.url));
-                response.close();
-                //403/412 多为地址过期，换下一个候选比原地重试更有意义
-                return ERR_NETWORK;
-            }
-
-            if (!append) {
-                if (file.exists() && !file.delete()) return ERR_FILE;
-                if (!file.createNewFile()) return ERR_FILE;
-            } else if (!file.exists() && !file.createNewFile()) {
-                return ERR_FILE;
-            }
-
-            if (response.body() == null) {
-                //没有响应体（服务端异常/被拦截）：当网络错误处理，交给下一个候选
-                return ERR_NETWORK;
-            }
-            long bodyLength = response.body().contentLength();
-            long total = bodyLength > 0 ? existing + bodyLength : -1;
-            percent = (total > 0 && existing > 0) ? 1f * existing / total : 0;
-
-            inputStream = Objects.requireNonNull(response.body()).byteStream();
-            fileOutputStream = new FileOutputStream(file, append);
-            int len;
-            byte[] bytes = new byte[1024 * 10];
-            long written = existing;
-            while ((len = inputStream.read(bytes)) != -1 && started) {
-                fileOutputStream.write(bytes, 0, len);
-                written += len;
-                //长度未知（chunked/-1）时不算百分比，避免负数/NaN
-                if (total > 0) percent = 1f * written / total;
-            }
-            fileOutputStream.flush();
-            if (!started) return ERR_UNKNOWN;
-
-            //完整性校验：PCDN 节点偶尔提前断流，长度对不上就判本次候选失败，
-            //交给下一个候选（或下次下载从断点续传）
-            if (total > 0 && file.length() < total) {
-                Logu.e("download", "长度不足 " + file.length() + "/" + total + " host=" + hostOf(source.url));
-                return ERR_FILE;
-            }
-            return NORMAL;
-        } catch (IOException e) {
-            return ERR_FILE;
-        } finally {
-            if (inputStream != null) {
-                try {
-                    inputStream.close();
-                } catch (IOException ignored) {
-                }
-            }
-            if (fileOutputStream != null) {
-                try {
-                    fileOutputStream.close();
-                } catch (IOException ignored) {
-                }
-            }
-            if (response.body() != null) response.body().close();
-            response.close();
         }
     }
 
-    private int downDanmaku(String danmaku, File danmakuFile) throws IOException {
-        //弹幕地址固定是 comment.bilibili.com，属于 B 站自有域，不允许走"第三方 PCDN"那档
-        MediaSource source = resolveMediaSource(danmaku, false);
-        if (source == null) return ERR_NETWORK;
-        String safeUrl = source.url;
-        Response response;
-        try {
-            response = NetWorkUtil.get(safeUrl);
-        } catch (IOException e) {
-            return ERR_NETWORK;
-        }
-        BufferedSink bufferedSink = null;
-        try {
-            if (!danmakuFile.exists() && !danmakuFile.createNewFile())
-                return ERR_FILE;
-            else if (!danmakuFile.delete() || !danmakuFile.createNewFile())
-                return ERR_FILE;
+    private static File startMarker(File dir) throws IOException {
+        File marker = new File(dir, ".DOWNLOADING");
+        // A refresh must not hide an earlier complete cache while an atomic replacement is attempted.
+        if (new File(dir, "video.mp4").isFile() || new File(dir, "audio.m4a").isFile()
+                || marker.isFile() || marker.createNewFile()) return marker;
+        return null;
+    }
 
-            Sink sink = Okio.sink(danmakuFile);
-            byte[] decompressBytes = decompress(Objects.requireNonNull(response.body()).bytes());// 调用解压函数进行解压，返回包含解压后数据的byte数组
-            bufferedSink = Okio.buffer(sink);
-            bufferedSink.write(decompressBytes);// 将解压后数据写入文件（sink）中
-            bufferedSink.close();
-        } catch (IOException e) {
-            return ERR_FILE;
-        } finally {
-            if (bufferedSink != null)
-                bufferedSink.close();
-            if (response.body() != null)
-                response.body().close();
-            response.close();
+    private void downDanmaku(String danmaku, File danmakuFile) {
+        // 弹幕是可选内容：保留已有文件，并让主媒体在弹幕失败时继续下载。
+        MediaSource source = resolveMediaSource(danmaku, false);
+        if (source == null) return;
+        try (Response response = NetWorkUtil.get(source.url)) {
+            if (!response.isSuccessful() || response.body() == null) return;
+            LegacyDanmakuXml.write(response.body().byteStream(), response.body().contentLength(),
+                    danmakuFile, this::transferActive);
+        } catch (IOException | RuntimeException e) {
+            Logu.w("下载弹幕", "跳过不可用的弹幕：" + e.getClass().getSimpleName());
         }
-        return NORMAL;
     }
 
     @Override
     public void onDestroy() {
         Logu.d("结束");
 
-        //只有"用户主动取消"（stopService）时 started 才仍为 true：worker 正常/异常收尾都会先把它
-        //置 false 再 stopSelf。原实现无条件清理目录，会把"下载失败待重试"的半成品也一并删掉，
-        //在双 worker 场景下更会删掉另一个 worker 正在写的目录（表现为"下载到一半自己没了"）
+        // Worker normal/error shutdown clears started before stopSelf. Never delete a cache
+        // directory on cancel: it may already contain valid media from a previous download.
         final boolean canceledByUser = started;
+        stopping = true;
         started = false;
         percent = -1;
         state = null;
@@ -1106,46 +1032,15 @@ public class DownloadService extends Service {
 
         CenterThreadPool.run(() -> {
             if (pendingSection != null && canceledByUser) {
-                //用户取消：残留条目恢复为可重试状态并清理半成品
-                //（异常退出不删：失败的条目已由 worker 置 error，留着文件供下次续传）
+                // A task does not own its destination directory or previously published media.
+                // Each transfer removes only its own staged file as it stops.
                 setState(pendingSection.id, "none");
-                FileUtil.deleteFolder(pendingSection.getPath());
             }
             notifyExit(exitMessage);
             refreshDownloadList();
         });
 
         super.onDestroy();
-    }
-
-    public static byte[] decompress(byte[] data) {
-        byte[] output;
-        Inflater decompresser = new Inflater(true);// 这个true是关键
-        decompresser.reset();
-        decompresser.setInput(data);
-        ByteArrayOutputStream o = new ByteArrayOutputStream(data.length);
-        try {
-            byte[] buf = new byte[2048];
-            while (!decompresser.finished()) {
-                //数据截断/损坏时 inflate 恒返回 0 且 finished() 恒 false，不 break 会 100% CPU 死循环卡死整个下载服务
-                if (decompresser.needsInput() || decompresser.needsDictionary()) break;
-                int i = decompresser.inflate(buf);
-                if (i == 0) break;
-                o.write(buf, 0, i);
-            }
-            output = o.toByteArray();
-        } catch (Exception e) {
-            output = data;
-            e.printStackTrace();
-        } finally {
-            try {
-                o.close();
-                decompresser.end();
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        }
-        return output;
     }
 
     /**
@@ -1155,7 +1050,7 @@ public class DownloadService extends Service {
      * 并落盘，离线播放直接读本地（2026-11-21 反馈：缓存音频后无网没有歌词）。
      * 失败静默：没写成时播放侧仍会按联网逻辑再试。
      */
-    private void saveLyricsToCache(DownloadSection done, long durationMs) {
+    private void saveLyricsToCache(DownloadSection done, File destination, long durationMs) {
         if (done == null || done.cid <= 0) return;
         try {
             VideoCard card = new VideoCard();
@@ -1166,7 +1061,7 @@ public class DownloadService extends Service {
             LyricProvider.Lyrics lyrics = LyricProvider.load(
                     this, card, (int) Math.min(Integer.MAX_VALUE, durationMs));
             if (lyrics != null && !lyrics.isEmpty()) {
-                LyricProvider.writeLocal(done.getPath(), lyrics);
+                LyricProvider.writeLocal(destination, lyrics);
             }
         } catch (Throwable ignored) {
         }
@@ -1280,11 +1175,6 @@ public class DownloadService extends Service {
                         new Object[]{"video_single", "none", aid, cid, qn, title, "", GlideUtil.url(cover),
                                 "video_pgc", "", epid, seasonId, seasonType});
 
-                File path = FileUtil.getVideoDownloadPath(title, null);
-                path.mkdirs();
-                File sign = new File(path, ".DOWNLOADING");
-                if (!sign.exists()) sign.createNewFile();
-
                 MsgUtil.showMsg("已添加番剧缓存");
                 start(-1);
             } catch (Exception e) {
@@ -1366,11 +1256,6 @@ public class DownloadService extends Service {
                                 hls ? "third_hls" : "third_mp4", "", 0L, 0L, 0, url,
                                 headers == null ? "" : headers});
 
-                File path = FileUtil.getVideoDownloadPath(title, child);
-                path.mkdirs();
-                File sign = new File(path, ".DOWNLOADING");
-                if (!sign.exists()) sign.createNewFile();
-
                 MsgUtil.showMsg("已添加缓存任务");
                 start(-1);
             } catch (Exception e) {
@@ -1401,13 +1286,6 @@ public class DownloadService extends Service {
                         "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
                         new Object[]{"video_single", "none", aid, cid, qn, title, "", GlideUtil.url(cover),
                                 downloadType, audioUrl});
-
-                File path_single = FileUtil.getVideoDownloadPath(title, null);
-                path_single.mkdirs();
-
-                File file_sign = new File(path_single, ".DOWNLOADING");
-                if (!file_sign.exists())
-                    file_sign.createNewFile();
 
                 String msg = "audio_only".equals(downloadType) ? "已添加音频下载" : "已添加下载";
                 MsgUtil.showMsg(msg);
@@ -1442,13 +1320,6 @@ public class DownloadService extends Service {
                         "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
                         new Object[]{"video_multi", "none", aid, cid, qn, parent, child, GlideUtil.url(cover),
                                 downloadType, audioUrl});
-
-                File path_page = FileUtil.getVideoDownloadPath(parent, child);
-                path_page.mkdirs();
-
-                File file_sign = new File(path_page, ".DOWNLOADING");
-                if (!file_sign.exists())
-                    file_sign.createNewFile();
 
                 String msg = "audio_only".equals(downloadType) ? "已添加音频下载" : "已添加下载";
                 MsgUtil.showMsg(msg);
@@ -1514,18 +1385,16 @@ public class DownloadService extends Service {
                 }
                 if (exists) continue;
 
-                File path = FileUtil.getVideoDownloadPath(item.title, null);
+                File path = DownloadDestination.media(FileUtil.getVideoDownloadPath(), item.title, null,
+                        item.aid, item.cid, 0, "audio_only".equals(downloadType), "");
                 //本地已有同类型产物：不重复占空间（换清晰度重下请走单条下载）
-                if (new File(path, doneName).exists()) continue;
+                if (new File(path, doneName).isFile() && !new File(path, ".DOWNLOADING").exists()) continue;
 
                 database.execSQL(
                         "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
                         new Object[]{"video_single", "none", item.aid, item.cid, qn, item.title, "",
                                 GlideUtil.url(item.cover), downloadType, null});
 
-                path.mkdirs();
-                File sign = new File(path, ".DOWNLOADING");
-                if (!sign.exists()) sign.createNewFile();
                 added++;
             }
             if (added > 0) {
@@ -1578,8 +1447,11 @@ public class DownloadService extends Service {
                         skipped++;
                         continue;
                     }
-                    File path = FileUtil.getVideoDownloadPath(parent, child);
-                    if (path.exists() && !new File(path, ".DOWNLOADING").exists()) {
+                    boolean audio = "audio_only".equals(downloadType);
+                    File path = DownloadDestination.media(FileUtil.getVideoDownloadPath(), parent, child,
+                            aid, cid, 0, audio, "");
+                    if (new File(path, audio ? "audio.m4a" : "video.mp4").isFile()
+                            && !new File(path, ".DOWNLOADING").exists()) {
                         skipped++;
                         continue;
                     }
@@ -1587,9 +1459,6 @@ public class DownloadService extends Service {
                             "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
                             new Object[]{"video_multi", "none", aid, cid, qn, parent, child,
                                     GlideUtil.url(cover), downloadType, ""});
-                    path.mkdirs();
-                    File sign = new File(path, ".DOWNLOADING");
-                    if (!sign.exists()) sign.createNewFile();
                     added++;
                 }
                 if (added > 0) {

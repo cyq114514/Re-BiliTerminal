@@ -11,7 +11,6 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 
 import java.util.ArrayList;
-import java.util.List;
 
 //历史记录
 //2023-08-18
@@ -19,91 +18,71 @@ import java.util.List;
 
 public class HistoryActivity extends RefreshListActivity {
 
-    private ApiResult lastResult = new ApiResult();
-    private ArrayList<VideoCard> videoList;
+    private final HistoryPageState pages = new HistoryPageState();
+    private final ArrayList<VideoCard> videoList = new ArrayList<>();
     private VideoCardAdapter videoCardAdapter;
-
-    //代际守卫：滚动触发的"加载更多"可能在上一次在途时再次被触发（setRefreshing 是
-    //post 到主线程的，isRefreshing 挡不住连续回调），共享的 lastResult 游标被并发
-    //getHistory 交叉读写会导致重复/漏条目
-    private volatile boolean loading = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
         setPageName("历史记录");
-
         recyclerView.setHasFixedSize(true);
-
-        videoList = new ArrayList<>();
-
-        //注册下拉刷新：基类默认禁用且此前从未注册，加载失败后只能退出重进（D-01/X-03）
-        setOnRefreshListener(this::loadHistory);
-        loadHistory();
+        setOnRefreshListener(() -> requestPage(true));
+        requestPage(true);
     }
 
-    private void loadHistory() {
-        if (loading) return;
-        loading = true;
+    // 入口（下拉刷新、滚到底、网络恢复）均由列表主线程分发。
+    private void requestPage(boolean refresh) {
+        if (isDestroyed() || isFinishing()) return;
+        HistoryPageState.Request request = pages.begin(refresh);
+        if (request == null) return;
+        setRefreshing(true);
         CenterThreadPool.run(() -> {
+            // 后台只构建自己的临时列表，不能修改已经被 RecyclerView 使用的数据。
+            ArrayList<VideoCard> rows = new ArrayList<>();
             try {
-                lastResult = HistoryApi.getHistory(lastResult, videoList);
-                if (lastResult.code == 0) {
-                    runOnUiThread(() -> {
-                        if (videoCardAdapter == null) {
-                            videoCardAdapter = new VideoCardAdapter(this, videoList);
-                            setOnLoadMoreListener(this::continueLoading);
-                            setAdapter(videoCardAdapter);
-                        } else {
-                            videoCardAdapter.notifyDataSetChanged();
-                        }
-                    });
-                    if (lastResult.isBottom) {
-                        setBottom(true);
-                    }
-                    setRefreshing(false);
-                    //空历史此前从不调 showEmptyView，整页纯空白（D-01）
-                    if (videoList.isEmpty()) showEmptyView("这里还什么都没有~");
-                    else hideEmptyView();
-                } else {
-                    //失败也要关圈：此前只弹 toast，初始转圈永久卡住（D-01）
-                    setRefreshing(false);
-                    if (videoList.isEmpty()) showEmptyView("加载失败：" + lastResult.message + "\n下拉可重试");
-                    MsgUtil.showMsg(lastResult.message);
-                }
+                ApiResult result = HistoryApi.getHistory(request.cursor, rows);
+                runOnUiThread(() -> deliver(request, result, rows, null));
             } catch (Exception e) {
-                loadFail(e);
-                if (videoList.isEmpty()) showEmptyView("加载失败，请检查网络后下拉重试");
-            } finally {
-                loading = false;
+                runOnUiThread(() -> deliver(request, null, rows, e));
             }
         });
     }
 
-    private void continueLoading(int page) {
-        if (loading) return;
-        loading = true;
-        CenterThreadPool.run(() -> {
-            try {
-                List<VideoCard> list = new ArrayList<>();
-                ApiResult result = HistoryApi.getHistory(lastResult, list);
-                if (result.code == 0) {
-                    lastResult = result;
-                    runOnUiThread(() -> {
-                        videoList.addAll(list);
-                        videoCardAdapter.notifyItemRangeInserted(videoList.size() - list.size(), list.size());
-                    });
-                    if (result.isBottom) {
-                        setBottom(true);
-                    }
-                }
-                setRefreshing(false);
-            } catch (Exception e) {
-                loadFail(e);
-            } finally {
-                loading = false;
+    private void deliver(HistoryPageState.Request request, ApiResult result,
+                         ArrayList<VideoCard> rows, Exception failure) {
+        if (isDestroyed() || isFinishing() || !pages.finish(request, result)) return;
+        setRefreshing(false);
+        if (failure != null || result == null || result.code != 0) {
+            if (!request.refresh) page = Math.max(1, page - 1);
+            if (videoList.isEmpty()) {
+                String reason = result == null || result.message == null || result.message.isEmpty()
+                        ? "请检查网络后下拉重试" : result.message + "\n下拉可重试";
+                showEmptyView("加载失败：" + reason);
             }
-        });
+            if (failure != null) report(failure);
+            else if (result != null && result.message != null && !result.message.isEmpty())
+                MsgUtil.showMsg(result.message);
+            return;
+        }
+
+        if (request.refresh) {
+            page = 1;
+            videoList.clear();
+        }
+        int start = videoList.size();
+        videoList.addAll(rows);
+        setBottom(result.isBottom);
+        if (videoCardAdapter == null) {
+            videoCardAdapter = new VideoCardAdapter(this, videoList);
+            setOnLoadMoreListener(ignored -> requestPage(false));
+            setAdapter(videoCardAdapter);
+        } else if (request.refresh) {
+            videoCardAdapter.notifyDataSetChanged();
+        } else if (!rows.isEmpty()) {
+            videoCardAdapter.notifyItemRangeInserted(start, rows.size());
+        }
+        if (videoList.isEmpty()) showEmptyView("这里还什么都没有~");
+        else hideEmptyView();
     }
 }

@@ -30,6 +30,7 @@ import com.RobinNotBad.BiliClient.activity.video.BangumiActivity;
 import com.RobinNotBad.BiliClient.activity.video.BgmSubjectActivity;
 import com.RobinNotBad.BiliClient.activity.video.RecommendActivity;
 import com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity;
+import com.RobinNotBad.BiliClient.api.BgmCache;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
@@ -153,9 +154,17 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
 
     @Test(timeout = 180000)
     public void bgmDetailPage() {
-        Intent intent = new Intent(context, BgmSubjectActivity.class);
-        intent.putExtra("bgmId", 1L);
-        smokePage("bgm-detail", BgmSubjectActivity.class, intent);
+        // 固定走应用真实缓存和渲染路径，不让线上 subject=1 的响应抢先关闭待重建页面。
+        long fixtureId = 2_000_000_001L;
+        String fixtureKey = "subject_" + fixtureId;
+        BgmCache.put(fixtureKey, "{\"id\":2000000001,\"name\":\"UI smoke fixture\",\"type\":2}");
+        try {
+            Intent intent = new Intent(context, BgmSubjectActivity.class);
+            intent.putExtra("bgmId", fixtureId);
+            smokePage("bgm-detail", BgmSubjectActivity.class, intent);
+        } finally {
+            BgmCache.remove(fixtureKey);
+        }
     }
 
     @Test(timeout = 180000)

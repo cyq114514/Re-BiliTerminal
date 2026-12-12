@@ -18,11 +18,9 @@ import com.RobinNotBad.BiliClient.model.DownloadSection;
 import com.RobinNotBad.BiliClient.service.DownloadService;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
-import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 
-import java.io.File;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -105,15 +103,7 @@ public class DownloadListActivity extends RefreshListActivity {
                 }
             }
 
-            //type 脏数据（非 video_*）时 getPath 会回退到相册目录，
-            //不加类型校验会递归删光整个"哔哩终端"图片目录
-            if (delete.type != null && delete.type.contains("video")) {
-                File folder = delete.getPath();
-                if (folder != null && folder.exists()) {
-                    FileUtil.deleteFolder(folder);
-                }
-            }
-
+            // Removing a queue row must never recursively remove published media.
             DownloadService.deleteSection(delete.id);
 
             MsgUtil.showMsg("删除成功");
@@ -228,13 +218,6 @@ public class DownloadListActivity extends RefreshListActivity {
             int ok = 0;
             for (DownloadSection s : targets) {
                 try {
-                    //同 deleteSection 的类型校验：脏数据下 getPath 会回退到相册目录
-                    if (s.type != null && s.type.contains("video")) {
-                        File folder = s.getPath();
-                        if (folder != null && folder.exists()) {
-                            FileUtil.deleteFolder(folder);
-                        }
-                    }
                     DownloadService.deleteSection(s.id);
                     ok++;
                 } catch (Exception e) {

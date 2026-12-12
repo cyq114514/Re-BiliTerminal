@@ -2,11 +2,13 @@ package com.RobinNotBad.BiliClient.activity.settings;
 
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.DisplayMetrics;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -17,6 +19,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.WearEdgeCards;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
@@ -60,6 +63,20 @@ public class SettingUIActivity extends BaseActivity {
                     });
                 });
             });
+
+    private void bindEdgeSlider(SeekBar slider, TextView label, int format, String key, int fallback, int maximum) {
+        slider.setMax(maximum);
+        slider.setProgress(WearEdgeCards.strengthPercent(key, fallback, maximum));
+        label.setText(getString(format, slider.getProgress()));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                label.setText(getString(format, progress));
+                if (fromUser) SharedPreferencesUtil.putInt(key, progress);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+    }
 
     @SuppressLint({"MissingInflatedId", "SetTextI18n", "InflateParams"})
     @Override
@@ -109,6 +126,29 @@ public class SettingUIActivity extends BaseActivity {
             animScaleInput = findViewById(R.id.ui_anim_scale_input);
             animScaleInput.setText(String.valueOf(
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100)));
+
+            View edgeSettings = findViewById(R.id.list_edge_motion_settings);
+            if (!WearEdgeCards.isSupported(this)) edgeSettings.setVisibility(View.GONE);
+            SwitchMaterial edgeMotion = findViewById(R.id.switch_list_edge_motion);
+            SeekBar edgeScale = findViewById(R.id.list_edge_scale_slider);
+            SeekBar edgeFade = findViewById(R.id.list_edge_fade_slider);
+            boolean edgeRound = ScreenProfile.isRoundScreen(this);
+            int defaultEdgeScale = WearEdgeCards.defaultScale(edgeRound);
+            int defaultEdgeFade = WearEdgeCards.defaultFade(edgeRound);
+            bindEdgeSlider(edgeScale, findViewById(R.id.list_edge_scale_label),
+                    R.string.list_edge_motion_scale, SharedPreferencesUtil.LIST_EDGE_SCALE,
+                    defaultEdgeScale, WearEdgeCards.MAX_SCALE);
+            bindEdgeSlider(edgeFade, findViewById(R.id.list_edge_fade_label),
+                    R.string.list_edge_motion_fade, SharedPreferencesUtil.LIST_EDGE_FADE,
+                    defaultEdgeFade, WearEdgeCards.MAX_FADE);
+            edgeMotion.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false));
+            edgeScale.setEnabled(edgeMotion.isChecked());
+            edgeFade.setEnabled(edgeMotion.isChecked());
+            edgeMotion.setOnCheckedChangeListener((button, enabled) -> {
+                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, enabled);
+                edgeScale.setEnabled(enabled);
+                edgeFade.setEnabled(enabled);
+            });
 
             //液态玻璃（降级版）：默认关闭，即时写 SP，返回其它页面生效
             liquidGlass = findViewById(R.id.switch_liquid_glass);
@@ -342,12 +382,19 @@ public class SettingUIActivity extends BaseActivity {
                 }
             });
             findViewById(R.id.btn_bg_clear).setOnClickListener(view -> {
-                BackgroundManager.clear(SettingUIActivity.this);
-                //clear() 已删掉主色记录，这里让主题色立即回到手选值/默认粉
-                ThemeManager.refreshSeed();
-                bgSwitch.setChecked(false);
-                updateBgImageState();
-                MsgUtil.showMsg("已清除背景图\n返回其他页面即可看到效果");
+                view.setEnabled(false);
+                Context appContext = getApplicationContext();
+                CenterThreadPool.run(() -> {
+                    BackgroundManager.clear(appContext);
+                    runOnUiThread(() -> {
+                        ThemeManager.refreshSeed();
+                        if (isDestroyed() || isFinishing()) return;
+                        view.setEnabled(true);
+                        bgSwitch.setChecked(false);
+                        updateBgImageState();
+                        MsgUtil.showMsg("已清除背景图\n返回其他页面即可看到效果");
+                    });
+                });
             });
 
             findViewById(R.id.preview).setOnClickListener(view -> {
@@ -405,6 +452,14 @@ public class SettingUIActivity extends BaseActivity {
                                 SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_RADIUS, 10);
                                 SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_STROKE, 100);
                                 SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100);
+                                SharedPreferencesUtil.getSharedPreferences().edit()
+                                        .putBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false)
+                                        .remove(SharedPreferencesUtil.LIST_EDGE_SCALE)
+                                        .remove(SharedPreferencesUtil.LIST_EDGE_FADE).apply();
+                                edgeMotion.setChecked(false);
+                                boolean roundDefault = ScreenProfile.isRoundScreen(SettingUIActivity.this);
+                                edgeScale.setProgress(WearEdgeCards.defaultScale(roundDefault));
+                                edgeFade.setProgress(WearEdgeCards.defaultFade(roundDefault));
                                 SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_COLOR, 0);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, false);
                                 if (cardRadiusInput != null) cardRadiusInput.setText("10");

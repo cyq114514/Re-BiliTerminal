@@ -56,6 +56,7 @@ import com.RobinNotBad.BiliClient.ui.widget.AmbientBackground;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.AsyncLayoutInflaterX;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
@@ -94,8 +95,8 @@ public class BaseActivity extends AppCompatActivity {
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
     private View audioCapsule;
     private TextView audioCapsuleText;
-    private Handler audioCapsuleHandler;
-    private Runnable audioCapsuleRefresh;
+    private ForegroundTicker audioCapsuleTicker;
+    private boolean pageStarted;
 
     //右边缘左滑快捷面板：GestureDetector 只“旁听”事件，不消费，页面原有滑动不受影响
     private GestureDetector quickSwipeDetector;
@@ -314,15 +315,9 @@ public class BaseActivity extends AppCompatActivity {
                     startActivity(new Intent(this, AudioPlayerActivity.class));
             });
 
-            audioCapsuleHandler = new Handler(Looper.getMainLooper());
-            audioCapsuleRefresh = new Runnable() {
-                @Override
-                public void run() {
-                    refreshAudioCapsule();
-                    if (audioCapsuleHandler != null) audioCapsuleHandler.postDelayed(this, 1500);
-                }
-            };
-            audioCapsuleHandler.post(audioCapsuleRefresh);
+            audioCapsuleTicker = new ForegroundTicker(1500, this::refreshAudioCapsule);
+            refreshAudioCapsule();
+            if (pageStarted) audioCapsuleTicker.start(false);
         } catch (Throwable t) {
             Logu.e("audio-capsule", "安装音频胶囊失败：" + t);
         }
@@ -357,11 +352,12 @@ public class BaseActivity extends AppCompatActivity {
         if (audioCapsule == null) return;
         try {
             boolean visible = AudioPlayerService.isRunning();
-            audioCapsule.setVisibility(visible ? View.VISIBLE : View.GONE);
+            int visibility = visible ? View.VISIBLE : View.GONE;
+            if (audioCapsule.getVisibility() != visibility) audioCapsule.setVisibility(visibility);
             if (visible && audioCapsuleText != null) {
                 String text = AudioQueue.get().positionText();
                 if (AudioPlayerService.isResolving()) text = "…" + text;
-                audioCapsuleText.setText(text);
+                if (!TextUtils.equals(audioCapsuleText.getText(), text)) audioCapsuleText.setText(text);
             }
         } catch (Throwable ignored) {
         }
@@ -892,6 +888,8 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        pageStarted = true;
+        if (audioCapsuleTicker != null) audioCapsuleTicker.start(true);
         if (!(this instanceof InstanceActivity)) setTopbarExit();
         setRound();
         //每次回到前台都补一次（幂等）：装饰层若被系统摘掉/重建，这里能把它补回去
@@ -919,14 +917,17 @@ public class BaseActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStop() {
+        pageStarted = false;
+        if (audioCapsuleTicker != null) audioCapsuleTicker.stop();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         if (isRestorablePage()) ResumePageUtil.pop(this, resumeToken);
-        //胶囊随页面销毁停止轮询（音频播放本身由 Service 承担，不受影响）
-        if (audioCapsuleHandler != null) {
-            audioCapsuleHandler.removeCallbacksAndMessages(null);
-            audioCapsuleHandler = null;
-        }
-        audioCapsuleRefresh = null;
+        if (audioCapsuleTicker != null) audioCapsuleTicker.stop();
+        audioCapsuleTicker = null;
         super.onDestroy();
         if (eventBusInit) {
             EventBus.getDefault().unregister(this);

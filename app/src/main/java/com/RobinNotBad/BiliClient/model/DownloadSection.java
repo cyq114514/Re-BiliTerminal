@@ -4,6 +4,7 @@ import android.database.Cursor;
 
 import com.RobinNotBad.BiliClient.source.model.SourceMedia;
 import com.RobinNotBad.BiliClient.util.FileUtil;
+import com.RobinNotBad.BiliClient.util.DownloadDestination;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.io.File;
@@ -99,13 +100,11 @@ public class DownloadSection {
     }
 
     public File getPath() {
-        if (type.contains("video")) {
-            File path = FileUtil.getVideoDownloadPath(title, child);
-            if (!path.exists())
-                path.mkdirs();
-            return path;
-        } else
-            return FileUtil.getPicturePath();
+        if ("video_single".equals(type) || "video_multi".equals(type)) {
+            return DownloadDestination.media(FileUtil.getVideoDownloadPath(), title, child, aid, cid,
+                    epid, isAudioOnly(), isThirdCache() ? mediaUrl : "");
+        }
+        return FileUtil.getPicturePath();
     }
 
     /**

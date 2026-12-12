@@ -43,9 +43,10 @@ public class EpisodeCardAdapter extends RecyclerView.Adapter<EpisodeCardAdapter.
 
     @SuppressLint("NotifyDataSetChanged")
     public void setSelectedItemIndex(int index) {
-        int previous = this.selectedItemIndex;
-        this.selectedItemIndex = index;
-        notifyItemChanged(previous);
+        if (index < 0 || index >= getItemCount() || selectedItemIndex == index) return;
+        int previous = selectedItemIndex;
+        selectedItemIndex = index;
+        if (previous >= 0 && previous < getItemCount()) notifyItemChanged(previous);
         notifyItemChanged(index);
     }
 
@@ -107,12 +108,16 @@ public class EpisodeCardAdapter extends RecyclerView.Adapter<EpisodeCardAdapter.
         }
 
         holder.itemView.setOnClickListener(v -> {
-            int previous = selectedItemIndex;
-            selectedItemIndex = position;
-            notifyItemChanged(previous);
-            notifyItemChanged(position);
-            if (listener != null) listener.onItemClick(position);
+            int current = holder.getAdapterPosition();
+            if (!matchesBinding(episodeList, current, episode)) return;
+            setSelectedItemIndex(current);
+            if (listener != null) listener.onItemClick(current);
         });
+    }
+
+    static boolean matchesBinding(List<Bangumi.Episode> episodes, int current, Bangumi.Episode bound) {
+        return bound != null && episodes != null && current >= 0 && current < episodes.size()
+                && episodes.get(current) == bound;
     }
 
     private static int colorOfBadge(String badge) {

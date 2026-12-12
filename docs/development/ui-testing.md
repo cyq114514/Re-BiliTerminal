@@ -45,9 +45,9 @@ ui-smoke（每设备）:
     pm clear + 注入隔离 prefs（setup=true, telemetry=false, 教程已读, last_version）
     adb wake / stayon / 关动画 / 锁定方向
     冷启动 App（LauncherDefault）→ 截图 + Logcat
-    am instrument -e class UiSmokeTest -e listener UiReportListener
+    手表和标准手机先关闭 Wi-Fi 和移动数据；API 26 小屏手机保留默认网络配置。所有设备运行冒烟和各自专项，挂载 UiReportListener
       → 设备侧写 TEST-ui-smoke.xml、截图 ui-shots/
-    adb pull 截图/XML；抓全量 Logcat、crash buffer、dumpsys
+    adb pull 截图；用 run-as 读取 app 私有目录中的 XML；收集 Logcat、crash buffer、dumpsys
     scripts/ui/visual-diff.py（基线存在时）
     scripts/ui/make-report.py（status.json / index.html / job-summary.md）
   upload artifact ui-report-<device>-api<API>-<run_number>（始终，14 天）
@@ -62,7 +62,7 @@ ui-smoke（每设备）:
 | `menuPage` | `MenuActivity` | 启动、`android.R.id.content` 可见且不越界、重建 |
 | `homeRecommendPage` | `RecommendActivity` | 同上 |
 | `bangumiPage` | `BangumiActivity` | 同上 |
-| `bgmDetailPage` | `BgmSubjectActivity`（bgmId=1） | 同上 |
+| `bgmDetailPage` | `BgmSubjectActivity`（预置模拟缓存条目，不依赖线上 ID） | 同上 |
 | `videoDetailPage` | `VideoInfoActivity`（aid=2） | 同上 |
 | `searchPage` | `SearchActivity` | 启动/可见；**不重建**（搜索页重建后无法回到 RESUMED，原因记录在测试代码） |
 | `downloadsPage` | `DownloadListActivity` | 启动、可见、重建 |
@@ -71,7 +71,15 @@ ui-smoke（每设备）:
 | `favoriteFolderPage` | `FavoriteFolderListActivity` | 游客未登录也能启动、空态可见、重建 |
 | `rotationSmoke` | 设置页横屏 | **仅手机设备**（Wear skip）；验证横竖屏切换 |
 
-辅助判断：`android.R.id.content` 作为根视图（避免页面隐藏/替换 topbar 的误报），`pageName` 存在时校验可见，失败时 dump window hierarchy 与当前包名。单测有 180s 超时；instrumentation 总超时 900s。
+辅助判断：`android.R.id.content` 作为根视图（避免页面隐藏/替换 topbar 的误报），`pageName` 存在时校验可见，失败时 dump window hierarchy 与当前包名。单测有 180s 超时；instrumentation 总超时 1200s。
+
+### 离线专项回归
+
+- 所有矩阵设备：旧弹幕退出/切集（`DanmakuRetirementDeviceTest`）及前后台音频组件、搜索历史（`P2LifecycleDeviceTest`）。
+- 圆屏、方屏手表：卡片边缘动画与设置（`WearEdgeMotionDeviceTest`，按 AVD 形态传参；转场保持关闭，只恢复系统属性动画比例以验证真实动效）。
+- 标准手机：Toy WebView 会话同步、域隔离与登出（`ToyCookieDeviceTest`，仅连接本地测试页，使用合成数据）。
+
+运行器退出异常、报告缺失或被选中的专项全部跳过，均不会记为通过；单个有明确设备限制的用例仍可按原规则跳过。
 
 ### 暂不自动化（NOT COVERED）
 

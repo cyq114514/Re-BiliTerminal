@@ -44,6 +44,11 @@ public class DanmakuFeedController {
         this.ledger = ledger == null ? new ArrayList<DanmakuElem>() : ledger;
     }
 
+    /** 在请求线程预先构建，交给渲染线程后不再改动台账列表。 */
+    static DanmakuFeedController fromSegments(List<DmSegMobileReply> segments) {
+        return new DanmakuFeedController(Collections.unmodifiableList(flatten(segments)));
+    }
+
     /**
      * 把分段响应摊平成一条按时间升序的台账。
      *
@@ -54,13 +59,14 @@ public class DanmakuFeedController {
         if (segments == null) return out;
         for (DmSegMobileReply seg : segments) {
             if (seg == null || seg.elems == null || seg.elems.isEmpty()) continue;
-            out.addAll(seg.elems);
+            for (DanmakuElem elem : seg.elems) {
+                if (elem != null) out.add(elem);
+            }
         }
         //Collections.sort 是稳定排序；这里也只是把分段拼接后的乱序理回时间序
         Collections.sort(out, new Comparator<DanmakuElem>() {
             @Override
             public int compare(DanmakuElem a, DanmakuElem b) {
-                if (a == null || b == null) return 0;
                 return Integer.compare(a.progress, b.progress);
             }
         });

@@ -46,51 +46,85 @@ public final class ShortVideoFeedApi {
         return NetworkPlaybackQuality.defaultQuality(BiliTerminal.context);
     }
 
-    /**
-     * 取播放地址（结果缓存在 item 上）：与分页无关，静态方法供播放页直接调用。
-     *
-     * @return null 表示成功；否则是失败原因（会显示在短视频页的调试状态行上）
-     */
-    public static String fetchVideoUrl(ShortVideoItem item) {
-        if (item == null) return "item 为空";
-        if (!item.videoUrlList.isEmpty() || !TextUtils.isEmpty(item.videoUrl)) return null;
+    /** 整份取流结果一次性发布；后台不直接改动列表正在显示的条目。 */
+    public static final class StreamResult {
+        public final long cid;
+        public final String error;
+        private final String videoUrl;
+        private final List<String> candidates;
+        private final String danmakuUrl;
+        private final String[] qualities;
+        private final int[] qualityValues;
+        private final int selectedQuality;
 
-        //信息流偶尔只下发 aid 不给 cid（老竖屏形态）：先用 view 接口把 cid 补上。
-        //不补的话 playurl 必然失败，用户看到的就是一条接一条的"获取播放地址失败"
-        if (item.cid <= 0) {
-            try {
-                com.RobinNotBad.BiliClient.model.VideoInfo info =
-                        com.RobinNotBad.BiliClient.api.VideoInfoApi.getVideoInfo(item.aid);
-                if (info != null && info.cids != null && !info.cids.isEmpty() && info.cids.get(0) > 0) {
-                    item.cid = info.cids.get(0);
-                    Logu.d(TAG, "补 cid 成功 aid=" + item.aid + " cid=" + item.cid);
-                }
-            } catch (Exception e) {
-                Logu.e(TAG, "补 cid 失败 aid=" + item.aid + "：" + e.getMessage());
-            }
-            if (item.cid <= 0) return "这条视频没有 cid，无法取流";
+        private StreamResult(long cid, String error, PlayerData data, int quality) {
+            this.cid = cid;
+            this.error = error;
+            this.videoUrl = data == null ? "" : data.videoUrl;
+            this.candidates = data == null || data.videoUrls == null
+                    ? java.util.Collections.emptyList() : new ArrayList<>(data.videoUrls);
+            this.danmakuUrl = data == null ? null : data.danmakuUrl;
+            this.qualities = data == null || data.qnStrList == null ? null : data.qnStrList.clone();
+            this.qualityValues = data == null || data.qnValueList == null ? null : data.qnValueList.clone();
+            this.selectedQuality = pickQuality(quality, qualityValues);
         }
 
-        int qn = defaultPlayQuality();
-        PlayerData playerData = new PlayerData();
-        playerData.aid = item.aid;
-        playerData.cid = item.cid;
-        playerData.qn = qn;
+        public static StreamResult success(long cid, PlayerData data, int quality) {
+            return new StreamResult(cid, null, data, quality);
+        }
+
+        public static StreamResult failure(String error) {
+            return new StreamResult(0, error, null, 0);
+        }
+
+        public boolean isSuccess() {
+            return error == null;
+        }
+
+        public String firstUrl() {
+            return candidates.isEmpty() ? videoUrl : candidates.get(0);
+        }
+
+        public void applyTo(ShortVideoItem item) {
+            item.cid = cid;
+            item.videoUrl = videoUrl;
+            // 保持 PlayerApi 选出的候选顺序；播放器的换线路/软解兜底不变。
+            item.videoUrlList = new ArrayList<>(candidates);
+            item.danmakuUrl = danmakuUrl;
+            item.qnStrList = qualities == null ? null : qualities.clone();
+            item.qnValueList = qualityValues == null ? null : qualityValues.clone();
+            item.currentQuality = selectedQuality;
+        }
+    }
+
+    /** 补 cid 与取流共用调用时的 aid/cid/清晰度快照。 */
+    public static StreamResult fetchVideoUrl(long aid, long cid, int quality) {
+        if (cid <= 0) {
+            try {
+                com.RobinNotBad.BiliClient.model.VideoInfo info = VideoInfoApi.getVideoInfo(aid);
+                if (info != null && info.cids != null && !info.cids.isEmpty() && info.cids.get(0) > 0) {
+                    cid = info.cids.get(0);
+                    Logu.d(TAG, "补 cid 成功 aid=" + aid + " cid=" + cid);
+                }
+            } catch (Exception e) {
+                Logu.e(TAG, "补 cid 失败 aid=" + aid + "：" + e.getMessage());
+            }
+            if (cid <= 0) return StreamResult.failure("这条视频没有 cid，无法取流");
+        }
+
+        PlayerData data = new PlayerData();
+        data.aid = aid;
+        data.cid = cid;
+        data.qn = quality;
         try {
-            PlayerApi.getVideo(playerData, false);
-            item.videoUrl = playerData.videoUrl;
-            //候选地址（官方 CDN 优先、PCDN 兜底）：播放器失败时按下标逐个换
-            item.videoUrlList = playerData.videoUrls == null
-                    ? new ArrayList<String>() : new ArrayList<>(playerData.videoUrls);
-            item.danmakuUrl = playerData.danmakuUrl;
-            item.qnStrList = playerData.qnStrList;
-            item.qnValueList = playerData.qnValueList;
-            item.currentQuality = pickQuality(qn, playerData.qnValueList);
-            Logu.d(TAG, "取流成功 aid=" + item.aid + " qn=" + item.currentQuality);
-            return TextUtils.isEmpty(item.videoUrl) ? "playurl 返回了空地址" : null;
+            PlayerApi.getVideo(data, false);
+            StreamResult result = StreamResult.success(cid, data, quality);
+            if (TextUtils.isEmpty(result.firstUrl())) return StreamResult.failure("playurl 返回了空地址");
+            Logu.d(TAG, "取流成功 aid=" + aid + " qn=" + result.selectedQuality);
+            return result;
         } catch (Exception e) {
-            Logu.e(TAG, "取流失败 aid=" + item.aid + "：" + e.getMessage());
-            return e.getClass().getSimpleName() + ": " + e.getMessage();
+            Logu.e(TAG, "取流失败 aid=" + aid + "：" + e.getMessage());
+            return StreamResult.failure(e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 

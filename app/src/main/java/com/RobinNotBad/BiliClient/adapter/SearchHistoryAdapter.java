@@ -47,21 +47,26 @@ public class SearchHistoryAdapter extends RecyclerView.Adapter<SearchHistoryAdap
     public void onBindViewHolder(@NonNull BtnListHolder holder, int position) {
         if (position < 0 || position >= historyList.size())
             return;
-        holder.show(historyList.get(position));
+        String bound = historyList.get(position);
+        holder.show(bound);
 
         holder.itemView.setOnClickListener(view -> {
-            if (clickListener != null) {
-                clickListener.onItemClick(position);
+            int current = holder.getAdapterPosition();
+            if (clickListener != null && matchesCurrentHistory(current, bound)) {
+                clickListener.onItemClick(current);
             }
         });
 
         holder.itemView.setOnLongClickListener(view -> {
-            if (longClickListener != null) {
-                longClickListener.onItemLongClick(position);
-                return true;
-            } else
-                return false;
+            int current = holder.getAdapterPosition();
+            if (longClickListener == null || !matchesCurrentHistory(current, bound)) return false;
+            longClickListener.onItemLongClick(current);
+            return true;
         });
+    }
+
+    private boolean matchesCurrentHistory(int position, String bound) {
+        return position >= 0 && position < historyList.size() && bound.equals(historyList.get(position));
     }
 
     @Override

@@ -1,81 +1,96 @@
 package com.RobinNotBad.BiliClient.util;
 
 import android.os.Build;
+import android.os.SystemClock;
 import android.webkit.CookieManager;
-import android.webkit.WebView;
+
+import androidx.core.util.Consumer;
+
+import java.util.ArrayDeque;
 
 /**
- * 把 App 当前的 B 站 Cookie 同步给系统 WebView。
- *
- * <p>内置 WebView 打开 B 站网页（Toy / 投稿申诉等）时，网页里的接口请求走的是 WebView 自己的
- * Cookie 存储，不是 {@code NetWorkUtil}。不同步的话，用户在 App 里已登录、网页里仍是未登录：
- * 云存档、关注/粉丝相关玩法、结果卡片都拿不到账号。
- *
- * <p>口径与 {@link CookieGenerator#getCookieString()} 完全一致（隐私模式下本就不带登录 Cookie，
- * 网页里也保持未登录）。只在打开网页前同步一次；退出登录/凭证失效时由
- * {@link #clear()} 清掉 WebView 里的旧会话，避免 App 已登出、网页还带着旧 SESSDATA。
+ * 内置网页与 App 共用 B 站登录态。Cookie 存储操作按顺序在后台执行，首个网页请求等同步完成。
  */
 public final class WebViewCookieSync {
 
-    /** 只写 B 站域：不要把登录 Cookie 塞进任意第三方网页 */
-    private static final String[] BILI_HOSTS = {
-            "https://www.bilibili.com",
-            "https://m.bilibili.com",
-            "https://api.bilibili.com",
-            "https://t.bilibili.com",
-            "https://space.bilibili.com",
-            "https://live.bilibili.com",
-    };
+    // 一个 Domain Cookie 已经覆盖 bilibili.com 及其子域，只需要一个 HTTPS 写入入口。
+    private static final String BILI_COOKIE_ORIGIN = "https://bilibili.com";
+    private static final ArrayDeque<Runnable> PENDING = new ArrayDeque<>();
+    private static boolean draining;
+    private static volatile long clearGeneration;
 
     private WebViewCookieSync() {
     }
 
-    /** 打开网页前调用：接受 Cookie + 写入当前账号 Cookie + flush（API 21+） */
-    public static void sync(WebView webView) {
-        try {
-            CookieManager manager = CookieManager.getInstance();
-            manager.setAcceptCookie(true);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                manager.setAcceptThirdPartyCookies(webView, true);
+    public static void sync(Consumer<CookieManager> onReady) {
+        long generation = clearGeneration;
+        enqueue(() -> {
+            long started = SystemClock.uptimeMillis();
+            Logu.d("webview", "开始同步网页 Cookie");
+            CookieManager manager = null;
+            try {
+                manager = CookieManager.getInstance();
+                manager.setAcceptCookie(true);
+                apply(manager, CookieGenerator.getCookieString());
+            } catch (RuntimeException | LinkageError e) {
+                Logu.e("webview", "同步网页 Cookie 失败：" + e.getClass().getSimpleName());
+            } finally {
+                // setCookie 已更新 WebView 内的 Cookie 存储。首个请求无需等待同步刷盘。
+                Logu.d("webview", "网页 Cookie 同步耗时 " + (SystemClock.uptimeMillis() - started) + "ms");
+                CookieManager initializedManager = manager;
+                CenterThreadPool.runOnUiThread(() -> {
+                    // 期间登出时，首个请求应当等清理以及后续登录态同步完成。
+                    if (generation == clearGeneration) onReady.accept(initializedManager);
+                    else sync(onReady);
+                });
             }
-            apply(manager, CookieGenerator.getCookieString(), BILI_HOSTS);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                manager.flush();
-            }
-        } catch (Throwable t) {
-            //WebView/CookieManager 个别 ROM 上会在主线程抛异常；同步失败只影响网页登录态，不能连累打开页面
-            Logu.e("webview", "同步 Cookie 失败：" + t);
-        }
+        }, false);
     }
 
-    /** 退出登录 / 凭证失效时清空 WebView 会话（API 19/20 走已废弃的 removeAllCookie） */
+    /** 退出登录或凭证失效时清空网页会话；与打开网页时的写入保持调用顺序。 */
     public static void clear() {
-        try {
-            CookieManager manager = CookieManager.getInstance();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                manager.removeAllCookies(null);
-                manager.flush();
-            } else {
+        enqueue(() -> {
+            try {
+                CookieManager manager = CookieManager.getInstance();
+                // 后台同步删除，确保队列中的下一次写入在删除完成以后执行。
                 manager.removeAllCookie();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) manager.flush();
+            } catch (RuntimeException | LinkageError e) {
+                Logu.e("webview", "清除网页 Cookie 失败：" + e.getClass().getSimpleName());
             }
-        } catch (Throwable ignored) {
+        }, true);
+    }
+
+    private static void enqueue(Runnable operation, boolean clearsCookies) {
+        synchronized (PENDING) {
+            if (clearsCookies) clearGeneration++;
+            PENDING.addLast(operation);
+            if (draining) return;
+            draining = true;
+        }
+        CenterThreadPool.run(WebViewCookieSync::drain);
+    }
+
+    private static void drain() {
+        while (true) {
+            Runnable operation;
+            synchronized (PENDING) {
+                operation = PENDING.pollFirst();
+                if (operation == null) {
+                    draining = false;
+                    return;
+                }
+            }
+            operation.run();
         }
     }
 
-    /**
-     * 把 {@code name=value; name2=value2} 形式的 Cookie 串逐条写进 CookieManager。
-     *
-     * <p>包级可见便于单测直接喂固定 Cookie 串，不走 SharedPreferences。
-     */
-    static void apply(CookieManager manager, String rawCookies, String[] hosts) {
-        if (manager == null || rawCookies == null || rawCookies.isEmpty() || hosts == null) return;
-        String[] pairs = rawCookies.split("; ");
-        for (String host : hosts) {
-            for (String pair : pairs) {
-                //值里可能带等号（base64 填充），只要求 name 非空，不能按 indexOf('=') == -1 过滤
-                if (pair.isEmpty() || pair.indexOf('=') <= 0) continue;
-                manager.setCookie(host, pair + "; domain=.bilibili.com; path=/");
-            }
+    static void apply(CookieManager manager, String rawCookies) {
+        if (rawCookies == null || rawCookies.isEmpty()) return;
+        for (String token : rawCookies.split(";")) {
+            String pair = token.trim();
+            if (pair.indexOf('=') <= 0) continue;
+            manager.setCookie(BILI_COOKIE_ORIGIN, pair + "; domain=.bilibili.com; path=/");
         }
     }
 }

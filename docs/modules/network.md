@@ -48,8 +48,8 @@
 
 1. 单例 `INSTANCE`（`:63`，`AtomicReference` 双检）一次构建：`followRedirects(false)`（`:81`）+ 手动跟跳拦截器（`:86-136`）+ `CookieSaveInterceptor`（`:137`，实现在 `:861-870`）+ `Inet4Selector`（`:65-77`）+ 8s 连接 / 16s 读 / 8s ping（`:139-141`）。
 2. 跟跳只允许 https 且目标属于 `isBilibiliHost`（`:120`）；`b23.tv` 不跟，只回传 location 给调用方（`:111-115`）。
-3. 请求入口：`getJson/getJsonNoCookie/getJsonPrivacy`（`:264-310`）、`post/postJson`（`:335-368`）→ `executeWithDoctypeRetry`（`:379`）：返回 HTML/非 JSON 的"软失败"自动重试，GET 重试、POST 不重试（`:382-384`）。
-4. 重试参数来自设置项：`API_RETRY_MAX_TIMES`（默认 5）/`API_RETRY_INTERVAL_SECONDS`（默认 0.1s，`:381-383`）。
+3. 请求入口：`getJson/getJsonNoCookie/getJsonPrivacy` 对连接 I/O 异常和识别为 doctype 的响应共用一份总尝试预算（含首次请求）；不调用自带重试的原始 `get`。原始 `get` 保持已有恢复行为并返回原响应体；`post/postJson` 不重试。
+4. 重试参数来自设置项：`API_RETRY_MAX_TIMES`（默认 5）/`API_RETRY_INTERVAL_SECONDS`（默认 0.1s）；JSON 可指定较小的总尝试次数。
 5. Cookie 写入域：有 `Domain` 属性时必须 `bilibili.com` 后缀匹配；无 `Domain` 时来源必须 `isApiHost`（`:680`）——CDN 域（hdslb/bilivideo/akamai）只用于媒体头与跟跳，**不许写会话**（`:597-610`）。
 6. `bili_jct` 轮换时同步 SP `csrf`，与 Cookie 同锁写入（`:643-649`），否则写操作一律 `-111`。
 7. 切号代际：请求发出时打 `accountGeneration` tag，回写前校验，丢弃旧账号的迟到 `Set-Cookie`（`:565-587`）。

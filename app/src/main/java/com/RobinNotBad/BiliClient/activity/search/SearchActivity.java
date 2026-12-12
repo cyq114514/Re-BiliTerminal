@@ -44,15 +44,13 @@ import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
-import com.RobinNotBad.BiliClient.util.JsonUtil;
+import com.RobinNotBad.BiliClient.util.SearchHistoryStore;
 import com.RobinNotBad.BiliClient.util.LinkUrlUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
-import org.json.JSONArray;
-import org.json.JSONException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -283,18 +281,8 @@ public class SearchActivity extends InstanceActivity {
                 return false;
             });
 
-            try {
-                searchHistory = JsonUtil.jsonToArrayList(
-                        new JSONArray(SharedPreferencesUtil.getString(SharedPreferencesUtil.search_history, "[]")),
-                        false);
-            } catch (JSONException e) {
-                runOnUiThread(() -> MsgUtil.err(e));
-                searchHistory = new ArrayList<>();
-            }
+            searchHistory = SearchHistoryStore.load();
             searchHistoryAdapter = new SearchHistoryAdapter(this, searchHistory);
-            //Adapter 在 onBindViewHolder 时把当时的 position 快照进点击闭包，列表随后被
-            //remove / notifyItemMoved 改短时，旧 itemView 的闭包会带着过期下标（线上越界 2 例）。
-            //下标的有效性必须在消费端再判一次，不能只依赖绑定时的检查。
             searchHistoryAdapter.setOnClickListener(position -> {
                 if (position < 0 || position >= searchHistory.size()) return;
                 String historyKeyword = searchHistory.get(position);
@@ -308,9 +296,7 @@ public class SearchActivity extends InstanceActivity {
                 MsgUtil.showMsg("删除成功");
                 searchHistory.remove(position);
                 searchHistoryAdapter.notifyItemRemoved(position);
-                searchHistoryAdapter.notifyItemRangeChanged(position, searchHistory.size() - position);
-                SharedPreferencesUtil.putString(SharedPreferencesUtil.search_history,
-                        new JSONArray(searchHistory).toString());
+                SearchHistoryStore.save(searchHistory);
             });
             historyRecyclerview.setLayoutManager(new CustomLinearManager(this));
             historyRecyclerview.setAdapter(searchHistoryAdapter);
@@ -781,9 +767,10 @@ public class SearchActivity extends InstanceActivity {
                 .setTitle("清空搜索记录")
                 .setMessage("确定清空全部 " + searchHistory.size() + " 条搜索记录吗？")
                 .setPositiveButton("清空", (dialog, which) -> {
+                    int count = searchHistory.size();
                     searchHistory.clear();
-                    searchHistoryAdapter.notifyDataSetChanged();
-                    SharedPreferencesUtil.putString(SharedPreferencesUtil.search_history, "[]");
+                    searchHistoryAdapter.notifyItemRangeRemoved(0, count);
+                    SearchHistoryStore.save(searchHistory);
                     setHistoryPanelVisible(false);
                     MsgUtil.showMsg("已清空");
                 })
@@ -875,34 +862,18 @@ public class SearchActivity extends InstanceActivity {
                     keywordInput.clearFocus();
                 });
 
-                if (!searchHistory.contains(str)) {
-                    try {
-                        searchHistory.add(0, str);
-                        SharedPreferencesUtil.putString(SharedPreferencesUtil.search_history,
-                                new JSONArray(searchHistory).toString());
-                        runOnUiThread(() -> {
-                            searchHistoryAdapter.notifyItemInserted(0);
-                            searchHistoryAdapter.notifyItemRangeChanged(0, searchHistory.size());
-                            historyRecyclerview.scrollToPosition(0);
-                        });
-                    } catch (Exception e) {
-                        runOnUiThread(() -> MsgUtil.err(e));
+                int oldCount = searchHistory.size();
+                int previous = SearchHistoryStore.record(searchHistory, str);
+                if (previous != 0) {
+                    if (previous < 0) {
+                        searchHistoryAdapter.notifyItemInserted(0);
+                        if (oldCount == SearchHistoryStore.LIMIT)
+                            searchHistoryAdapter.notifyItemRemoved(SearchHistoryStore.LIMIT);
+                    } else {
+                        searchHistoryAdapter.notifyItemMoved(previous, 0);
                     }
-                } else {
-                    try {
-                        int pos = searchHistory.indexOf(str);
-                        searchHistory.remove(str);
-                        searchHistory.add(0, str);
-                        SharedPreferencesUtil.putString(SharedPreferencesUtil.search_history,
-                                new JSONArray(searchHistory).toString());
-                        runOnUiThread(() -> {
-                            searchHistoryAdapter.notifyItemMoved(pos, 0);
-                            searchHistoryAdapter.notifyItemRangeChanged(0, searchHistory.size());
-                            historyRecyclerview.scrollToPosition(0);
-                        });
-                    } catch (Exception e) {
-                        runOnUiThread(() -> MsgUtil.err(e));
-                    }
+                    historyRecyclerview.scrollToPosition(0);
+                    SearchHistoryStore.save(searchHistory);
                 }
 
                 try {

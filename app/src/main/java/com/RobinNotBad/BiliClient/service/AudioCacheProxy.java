@@ -5,6 +5,8 @@ import android.util.Log;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.NetworkCallScope;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -55,20 +57,62 @@ public final class AudioCacheProxy {
     private static final int BUFFER_SIZE = 64 * 1024;
 
     private static volatile AudioCacheProxy instance;
+    private static final String CACHE_DIRECTORY = "audio_cache_v2";
+    private static final AudioCacheMaintenance MAINTENANCE = new AudioCacheMaintenance(
+            Executors.newSingleThreadExecutor(task -> {
+                Thread thread = new Thread(task, "audio-cache-maintenance");
+                thread.setDaemon(true);
+                return thread;
+            }));
 
-    /** 取进程内单例；已启动失败时返回的实例 {@link #localUrl} 会返回 null，调用方回退直连 */
+    private static boolean cacheDisabled() {
+        return !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, true);
+    }
+
+    static void cleanWhenDisabled(Context context) {
+        final Context app = context.getApplicationContext();
+        MAINTENANCE.purgeWhenDisabled(AudioCacheProxy::cacheDisabled, () -> {
+            try {
+                File dir = new File(app.getCacheDir(), CACHE_DIRECTORY);
+                File[] files = dir.listFiles();
+                if (files == null && dir.exists()) return false;
+                boolean done = true;
+                if (files != null) {
+                    for (File file : files) {
+                        if (!cacheDisabled()) return false;
+                        if (!file.delete() && file.exists()) done = false;
+                    }
+                }
+                AudioCacheProxy proxy = instance;
+                if (proxy != null) proxy.tracks.clear();
+                return done;
+            } catch (Exception failure) {
+                Log.w(TAG, "清理音频缓存失败", failure);
+                return false;
+            }
+        });
+    }
+
+    /** 清理中或关闭时不等待磁盘，返回 null 让播放走已有的直连路径。 */
     public static AudioCacheProxy get(Context context) {
-        AudioCacheProxy proxy = instance;
-        if (proxy == null) {
-            synchronized (AudioCacheProxy.class) {
-                proxy = instance;
-                if (proxy == null) {
-                    proxy = new AudioCacheProxy(context.getApplicationContext());
-                    instance = proxy;
+        if (cacheDisabled() || !MAINTENANCE.tryUse()) return null;
+        try {
+            if (cacheDisabled()) return null;
+            MAINTENANCE.markReenabled();
+            AudioCacheProxy proxy = instance;
+            if (proxy == null) {
+                synchronized (AudioCacheProxy.class) {
+                    proxy = instance;
+                    if (proxy == null) {
+                        proxy = new AudioCacheProxy(context.getApplicationContext());
+                        instance = proxy;
+                    }
                 }
             }
+            return proxy;
+        } finally {
+            MAINTENANCE.endUse();
         }
-        return proxy;
     }
 
     private static final class Track {
@@ -106,15 +150,20 @@ public final class AudioCacheProxy {
     private int consecutiveFailures;
 
     private AudioCacheProxy(Context context) {
-        cacheDir = new File(context.getCacheDir(), "audio_cache_v2");
+        cacheDir = new File(context.getCacheDir(), CACHE_DIRECTORY);
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             Log.w(TAG, "缓存目录创建失败: " + cacheDir);
         }
         startServer();
         //索引重建要扫缓存目录，放到后台：本类可能在主线程 get()，不能让磁盘 IO 卡住起播
         Thread indexer = new Thread(() -> {
-            rebuildIndex();
-            enforceLimit();
+            if (!MAINTENANCE.tryUse()) return;
+            try {
+                rebuildIndex();
+                enforceLimit();
+            } finally {
+                MAINTENANCE.endUse();
+            }
         }, "audio-proxy-index");
         indexer.setDaemon(true);
         indexer.start();
@@ -129,25 +178,31 @@ public final class AudioCacheProxy {
      * @param sourceUrl 原始播放地址
      */
     public String localUrl(long cid, String sourceUrl) {
-        if (circuitOpen || port <= 0 || cid <= 0 || sourceUrl == null || sourceUrl.isEmpty()) return null;
-        track(cid, sourceUrl);
-        return "http://127.0.0.1:" + port + "/a?cid=" + cid;
+        if (circuitOpen || port <= 0 || cid <= 0 || sourceUrl == null || sourceUrl.isEmpty()
+                || cacheDisabled() || !MAINTENANCE.tryUse()) return null;
+        try {
+            track(cid, sourceUrl);
+            return "http://127.0.0.1:" + port + "/a?cid=" + cid;
+        } finally {
+            MAINTENANCE.endUse();
+        }
     }
 
-    /** 预取下一首的开头 1.5MB，让切歌时第一段直接从磁盘出 */
-    public void prefetch(long cid, String sourceUrl) {
-        if (port <= 0 || cid <= 0 || sourceUrl == null) return;
-        final Track track = track(cid, sourceUrl);
-        pool.execute(() -> {
-            try {
-                long prefix = track.prefix();
-                if (prefix >= PREFETCH_BYTES) return;
-                appendAndCopy(track, prefix, PREFETCH_BYTES - 1, null);
-                diag("预取完成 cid=" + cid + " 已缓存=" + track.prefix() + " 总长=" + track.total);
-            } catch (Throwable e) {
-                diag("预取失败 cid=" + cid + " : " + e);
-            }
-        });
+    /** 在服务有界预取线程中读首段，不占本地音频 HTTP 播放连接池。 */
+    void prefetch(long cid, String sourceUrl, NetworkCallScope scope) {
+        if (port <= 0 || cid <= 0 || sourceUrl == null || scope.isCancelled()
+                || cacheDisabled() || !MAINTENANCE.tryUse()) return;
+        try {
+            Track track = track(cid, sourceUrl);
+            long prefix = track.prefix();
+            if (prefix >= PREFETCH_BYTES) return;
+            appendAndCopy(track, prefix, PREFETCH_BYTES - 1, null, scope);
+            if (!scope.isCancelled()) diag("预取完成 cid=" + cid + " 已缓存=" + track.prefix());
+        } catch (IOException e) {
+            if (!scope.isCancelled()) diag("预取失败 cid=" + cid + " : " + e);
+        } finally {
+            MAINTENANCE.endUse();
+        }
     }
 
     /** 当前正在播的 cid：LRU 清理时保护它 */
@@ -209,7 +264,9 @@ public final class AudioCacheProxy {
     }
 
     private void handle(Socket socket) {
+        boolean cacheUse = !cacheDisabled() && MAINTENANCE.tryUse();
         try {
+            if (!cacheUse) return;
             socket.setSoTimeout(20000);
             InputStream in = socket.getInputStream();
             OutputStream out = new BufferedOutputStream(socket.getOutputStream(), BUFFER_SIZE);
@@ -247,6 +304,7 @@ public final class AudioCacheProxy {
         } catch (Throwable e) {
             diag("请求失败: " + e);
         } finally {
+            if (cacheUse) MAINTENANCE.endUse();
             try {
                 socket.close();
             } catch (Throwable ignored) {
@@ -287,7 +345,7 @@ public final class AudioCacheProxy {
 
         //② 缓存没覆盖的部分回源续传（同时把数据补进缓存）
         if (last > cachedEnd) {
-            appendAndCopy(track, cachedEnd + 1, last, out);
+            appendAndCopy(track, cachedEnd + 1, last, out, null);
         }
     }
 
@@ -346,11 +404,13 @@ public final class AudioCacheProxy {
     // ==================== 缓存读写 ====================
 
     /** 从 from 开始拉取到 to（含），可同时写给客户端；用于预取与续传 */
-    private void appendAndCopy(Track track, long from, long to, OutputStream out) throws IOException {
+    private void appendAndCopy(Track track, long from, long to, OutputStream out, NetworkCallScope scope) throws IOException {
         if (from > to) return;
         Response response = null;
         try {
-            response = NetWorkUtil.getOkHttpInstance().newCall(buildRequest(track.url, from, to)).execute();
+            Request request = buildRequest(track.url, from, to);
+            response = (scope == null ? NetWorkUtil.getOkHttpInstance().newCall(request)
+                    : scope.newCall(NetWorkUtil.getOkHttpInstance(), request)).execute();
             ResponseBody body = response.body();
             if (!response.isSuccessful() || body == null) {
                 throw new IOException("upstream " + response.code());

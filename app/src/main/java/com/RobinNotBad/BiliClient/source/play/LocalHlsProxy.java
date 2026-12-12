@@ -5,6 +5,7 @@ import com.RobinNotBad.BiliClient.source.resolve.MediaUrls;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -247,17 +248,38 @@ public final class LocalHlsProxy {
                 writeError(out, 502, "segment too large");
                 return;
             }
-            byte[] bytes = body.bytes();
             String contentType = response.header("Content-Type", "application/octet-stream");
-            if (HlsPlaylist.isPlaylist(contentType, bytes)) {
+            BufferedInputStream input = new BufferedInputStream(HlsPayload.bounded(body, MAX_FORWARD_BYTES));
+            // 只探测播放列表签名所需的前 16B，不把媒体分片读成完整数组。
+            input.mark(16);
+            byte[] prefix = new byte[16];
+            int size = 0;
+            while (size < prefix.length) {
+                int n = input.read(prefix, size, prefix.length - size);
+                if (n < 0) break;
+                size += n;
+            }
+            input.reset();
+            if (HlsPlaylist.isPlaylist(contentType, prefix)) {
+                byte[] playlist;
+                try {
+                    playlist = HlsPayload.readSmall(HlsPayload.bounded(
+                            input, body.contentLength(), HlsPayload.MAX_PLAYLIST));
+                } catch (IOException e) {
+                    writeError(out, 502, "playlist unavailable");
+                    return;
+                }
                 HlsRouteTable.Session session = table.newSessionWithId(
                         "sub" + token, route.url, route.headers);
-                String rewritten = HlsPlaylist.rewrite(new String(bytes, "UTF-8"), route.url,
+                String rewritten = HlsPlaylist.rewrite(new String(playlist, "UTF-8"), route.url,
                         absolute -> localForwardUrl(table.routeFor(absolute, session)));
                 table.register(session);
                 writeOk(out, "application/vnd.apple.mpegurl", rewritten.getBytes("UTF-8"));
             } else {
-                writeOk(out, contentType, bytes);
+                long length = body.contentLength();
+                writeOkHeaders(out, contentType, length);
+                HlsPayload.copy(input, out, null, length < 0);
+                out.flush();
             }
         } finally {
             if (response != null) response.close();
@@ -275,7 +297,8 @@ public final class LocalHlsProxy {
         try {
             ResponseBody body = response.body();
             if (!response.isSuccessful() || body == null) return null;
-            return new String(body.bytes(), "UTF-8");
+            return new String(HlsPayload.readSmall(
+                    HlsPayload.bounded(body, HlsPayload.MAX_PLAYLIST)), "UTF-8");
         } finally {
             response.close();
         }
@@ -283,14 +306,19 @@ public final class LocalHlsProxy {
 
     private static void writeOk(OutputStream out, String contentType, byte[] bytes)
             throws IOException {
-        StringBuilder head = new StringBuilder(128);
-        head.append("HTTP/1.1 200 OK\r\n")
-                .append("Content-Type: ").append(contentType).append("\r\n")
-                .append("Content-Length: ").append(bytes.length).append("\r\n")
-                .append("Connection: close\r\n\r\n");
-        out.write(head.toString().getBytes("US-ASCII"));
+        writeOkHeaders(out, contentType, bytes.length);
         out.write(bytes);
         out.flush();
+    }
+
+    private static void writeOkHeaders(OutputStream out, String contentType, long size) throws IOException {
+        StringBuilder head = new StringBuilder(128);
+        head.append("HTTP/1.1 200 OK\r\n")
+                .append("Content-Type: ").append(contentType).append("\r\n");
+        if (size >= 0) head.append("Content-Length: ").append(size).append("\r\n");
+        else head.append("Transfer-Encoding: chunked\r\n");
+        head.append("Connection: close\r\n\r\n");
+        out.write(head.toString().getBytes("US-ASCII"));
     }
 
     private static void writeError(OutputStream out, int code, String message) throws IOException {
