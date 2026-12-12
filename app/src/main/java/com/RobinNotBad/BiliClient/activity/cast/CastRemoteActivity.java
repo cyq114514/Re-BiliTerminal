@@ -1,7 +1,9 @@
 package com.RobinNotBad.BiliClient.activity.cast;
 
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageButton;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -9,6 +11,7 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.cast.CastSession;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 
 import java.util.Locale;
@@ -20,7 +23,7 @@ import java.util.Locale;
  * <b>退出本页不会结束投屏</b>——会话在 {@link CastSession} 里，胶囊还在，
  * 想回来随时点胶囊。只有点"停止投屏"才会让电视停下来。
  */
-public class CastRemoteActivity extends BaseActivity implements CastSession.Listener {
+public class CastRemoteActivity extends BaseActivity implements CastSession.Listener, ThemeManager.OnThemeChangedListener {
 
     private TextView stateText, titleText, deviceText, timeText;
     private SeekBar seekBar;
@@ -34,6 +37,18 @@ public class CastRemoteActivity extends BaseActivity implements CastSession.List
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_cast_remote);
+
+        if (screenProfile.specialPagesRound) {
+            View content = findViewById(R.id.cast_remote_content);
+            int x = Math.max(0, screenProfile.contentInsetH - (screenProfile.widthPx - window_width) / 2);
+            int y = Math.max(0, screenProfile.contentInsetV - (screenProfile.heightPx - window_height) / 2);
+            // 让滚动窗口本身落在安全区内，滚动后首尾按钮也不会贴到圆弧外。
+            content.setPadding(0, 0, 0, 0);
+            View viewport = (View) content.getParent();
+            ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) viewport.getLayoutParams();
+            margins.setMargins(x, y, x, y);
+            viewport.setLayoutParams(margins);
+        }
 
         stateText = findViewById(R.id.cast_remote_state);
         titleText = findViewById(R.id.cast_remote_title);
@@ -102,11 +117,23 @@ public class CastRemoteActivity extends BaseActivity implements CastSession.List
     @Override
     protected void onStart() {
         super.onStart();
+        ThemeManager.addListener(this);
+        onThemeChanged();
         CastSession.get().addListener(this);
     }
 
     @Override
+    public void onThemeChanged() {
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(ThemeManager.getPrimary());
+        playButton.setBackground(circle);
+        playButton.setColorFilter(ThemeManager.getOnPrimaryText());
+    }
+
+    @Override
     protected void onStop() {
+        ThemeManager.removeListener(this);
         CastSession.get().removeListener(this);
         super.onStop();
     }
