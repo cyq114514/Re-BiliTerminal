@@ -99,25 +99,18 @@ public class LocalPageChooseActivity extends BaseActivity {
             if (longClickPosition == position && timestamp - longClickTimestamp < 4000) {
                 //列表增删与 notify 必须在主线程同序完成：旧实现在后台线程删数据、主线程提前 notify，
                 //RecyclerView 布局状态与 Adapter 数据量失序，滑动时抛 IndexOutOfBoundsException
-                String pageName = pageList.get(position);
+                File pagePath = new File(videoFileList.get(position)).getParentFile();
                 pageList.remove(position);
                 videoFileList.remove(position);
                 danmakuFileList.remove(position);
                 adapter.notifyItemRemoved(position);
                 adapter.notifyItemRangeChanged(position, pageList.size() - position);
-                boolean empty = pageList.isEmpty();
-
+                // Keep any siblings, including downloads not currently shown in the page list.
                 CenterThreadPool.run(() -> {
-                    File workPath = FileUtil.getVideoDownloadPath();
-                    File videoPath = new File(workPath, title);
-                    File pagePath = new File(videoPath, pageName);
-
                     FileUtil.deleteFolder(pagePath);
-                    if (empty)
-                        FileUtil.deleteFolder(videoPath);
+                    MsgUtil.showMsg(pagePath != null && !pagePath.exists()
+                            ? "删除成功" : "删除失败，请检查存储权限");
                 });
-
-                MsgUtil.showMsg("删除成功");
                 longClickPosition = -1;
 
                 deleted = true;
