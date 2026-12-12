@@ -2457,8 +2457,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", 48); // 跳过所有视频帧
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
         } else {
-            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec",
-                    (SharedPreferencesUtil.getBoolean("player_codec", true) ? 1 : 0));
+            int hardware = SharedPreferencesUtil.getBoolean("player_codec", true) ? 1 : 0;
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", hardware);
+            if (BuildConfig.IJK_DASH && dashAudio != null)
+                ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-hevc", hardware);
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
         }
 
@@ -8047,7 +8049,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                     adoptVideoSource(playerData);
                     videoDurationMs = playerData.durationMs;
-                    currentQuality = newQuality;
+                    currentQuality = playerData.qn;
 
                     if (playerData.qnStrList != null && playerData.qnValueList != null) {
                         qnStrList = playerData.qnStrList;

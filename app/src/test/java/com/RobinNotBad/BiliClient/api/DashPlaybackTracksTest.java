@@ -40,6 +40,18 @@ public class DashPlaybackTracksTest {
         assertTrue(PlayerApi.selectPlaybackTracks(data));
         assertEquals(video.baseUrl, data.videoUrl);
         assertEquals(audio.baseUrl, data.audioUrl);
+        DashVideoStream premium = new DashVideoStream();
+        premium.id = 112;
+        premium.codecid = 7;
+        premium.baseUrl = "https://example.org/high.m4s";
+        data.dashData.videoStreams.add(premium);
+        data.dashData.videoStreams.add(video);
+        data.qn = 120;
+        assertTrue(PlayerApi.selectPlaybackTracks(data));
+        assertEquals(112, data.qn);
+        assertEquals(premium.baseUrl, data.videoUrl);
+        assertArrayEquals(new int[]{112, 80}, data.qnValueList);
+        assertArrayEquals(new String[]{"1080P 高码率", "1080P"}, data.qnStrList);
         data.dashData.audioStreams.clear();
         assertFalse(PlayerApi.selectPlaybackTracks(data));
     }
