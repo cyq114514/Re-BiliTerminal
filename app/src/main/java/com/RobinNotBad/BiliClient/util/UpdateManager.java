@@ -42,7 +42,7 @@ import okhttp3.ResponseBody;
 /**
  * 应用内自动检查更新（数据源：本仓库 cyq114514/Re-BiliTerminal 的 GitHub Releases）。
  *
- * 三通道设计（按探测顺序）：
+ * 版本元数据来源（按默认探测顺序）：
  * - 首通道：官网 Netlify 反代的 update.json。它由境外服务器代取 release 资产，绕开
  *   「github.com 能连、release 资产域连不上」的国内网络现状（2026-11-28 无代理实测：
  *   GitHub 直连 update.json 3/3 超时 25s，官网 0.7~1.3s 返回同一份内容）。官网只提供
@@ -52,7 +52,8 @@ import okhttp3.ResponseBody;
  *   可被 ghproxy 系镜像整体前缀代理，且不占 api.github.com 的 60 次/小时限流。
  * - 兜底通道：GitHub Releases API（releases/latest），从 release 说明里的
  *   <!--ReBiliTerminal-update versionCode=... sha256=...--> 元数据注释解析版本号。
- *   老版本 release 两者皆无时 versionCode 为 0，自动检查静默跳过，手动检查给出说明。
+ *   老版本 release 两者皆无时 versionCode 为 0。
+ * - 最后兜底：GitHub Pages 静态快照可能晚于 Release 部署，只在实时源没有可用信息时使用。
  *
  * 镜像：为国内网络环境提供可选镜像前缀（只重写 github.com 开头的 URL，applyMirror），
  * 默认直连。镜像列表放任用户选择而非硬编码，公共镜像可用性经常变化。
@@ -88,8 +89,9 @@ public class UpdateManager {
      * 该地址不在 github.com 域下，{@link #applyMirror(String, String)} 不会重写它。
      */
     public static final String OFFICIAL_UPDATE_JSON_URL = "https://re-biliterminal.netlify.app/api/update.json";
+    static final String PAGES_UPDATE_JSON_URL = "https://cyq114514.github.io/Re-BiliTerminal/api/update.json";
     private static final String RELEASE_API = "https://api.github.com/repos/" + REPO_OWNER_SLASH_NAME + "/releases/latest";
-    private static final String RELEASE_LATEST_DOWNLOAD_DIR = "https://github.com/" + REPO_OWNER_SLASH_NAME + "/releases/latest/download/";
+    private static final String RELEASE_DOWNLOAD_DIR = "https://github.com/" + REPO_OWNER_SLASH_NAME + "/releases/download/";
     private static final String USER_AGENT = "Re-BiliTerminal-UpdateCheck";
     /**安装包文件名前缀（实际文件名为 前缀-版本号.apk：避免旧版本残留包被误认为本次下载完成）*/
     private static final String APK_FILE_PREFIX = "Re-BiliTerminal-update";
@@ -134,6 +136,8 @@ public class UpdateManager {
     /**用户点过"忽略此版本"的版本名（每次发现新版本只会提示一次）*/
     private static final String KEY_SKIPPED_VERSION = "update_skipped_version";
 
+    private static final Pattern ASSET_PATH_SEGMENT = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
+    private static final Pattern SHA256_VALUE = Pattern.compile("[0-9a-fA-F]{64}");
     private static final Pattern VERSION_CODE_PATTERN = Pattern.compile("versionCode\\s*=\\s*(\\d+)");
     private static final Pattern SHA256_PATTERN = Pattern.compile("sha256\\s*=\\s*([0-9a-fA-F]{64})");
 
@@ -295,7 +299,7 @@ public class UpdateManager {
     }
 
     /**
-     * 拉取最新版本信息：官网反代 → update.json 直连/镜像 → Releases API 兜底。
+     * 拉取最新版本信息：官网反代 → update.json 直连/镜像 → Releases API → Pages 静态兜底。
      * 网络失败抛 IOException；全部通道都拿不到版本元数据时返回 versionCode=0 的
      * {@link UpdateInfo}（isUsable()==false，只够展示"发布页/日志"，无法自动比较版本）。
      */
@@ -316,7 +320,8 @@ public class UpdateManager {
         //首要通道：官网反代。无代理的国内网络下它比 GitHub 直连快一个数量级甚至唯一可用，
         //拿到可用元数据就直接返回——绝大多数用户本来就"没有新版"，不该为此等镜像探测。
         //用户可在「更新源」里显式关掉（选直连 / 某个镜像），此时完全按原顺序探测。
-        if (isOfficialFirstEnabled()) {
+        boolean officialFirst = isOfficialFirstEnabled();
+        if (officialFirst) {
             if (listener != null) listener.onTrying("官网");
             try {
                 info = fetchViaOfficialSite();
@@ -351,13 +356,38 @@ public class UpdateManager {
             return info;
         }
         if (listener != null) listener.onTrying("GitHub API");
+        IOException apiError = null;
         try {
             info = fetchViaApi();
         } catch (IOException e) {
-            throw new IOException(e.getMessage() + "（update.json 源均失败，最后：" + lastSourceError + "）", e);
+            apiError = e;
+        }
+
+        // Pages 是发布后的静态快照，不能挡住实时源的新版本。明确选择直连/镜像时不探测官网。
+        if (officialFirst && (info == null || !info.isUsable()
+                || (info.size <= 0 && !hasSha256(info)))) {
+            if (listener != null) listener.onTrying("GitHub Pages");
+            try {
+                UpdateInfo snapshot = fetchUpdateJsonFrom(PAGES_UPDATE_JSON_URL,
+                        shortProbeClient(), officialDownloadPrefix());
+                if (snapshot != null) {
+                    cachedInfo = snapshot;
+                    return snapshot;
+                }
+            } catch (IOException e) {
+                Logu.d("update", "GitHub Pages 源失败：" + e.getMessage());
+            }
+        }
+        if (apiError != null) {
+            throw new IOException(apiError.getMessage()
+                    + "（update.json 源均失败，最后：" + lastSourceError + "）", apiError);
         }
         cachedInfo = info;
         return info;
+    }
+
+    private static boolean hasSha256(UpdateInfo info) {
+        return info.sha256 != null && SHA256_VALUE.matcher(info.sha256).matches();
     }
 
     /**源的展示名：空串 = 直连，镜像取 host*/
@@ -440,12 +470,18 @@ public class UpdateManager {
                 info.sha256 = json.optString("sha256", null);
                 info.size = json.optLong("size", -1);
                 String fileName = json.optString("fileName", "");
-                //unsigned 包无法覆盖安装：视为没有可用更新资产，走 API 兜底（同样会过滤）
-                if (info.versionName.isEmpty() || fileName.isEmpty() || fileName.toLowerCase(Locale.ROOT).contains("unsigned"))
-                    return null;
-                info.apkUrl = applyMirror(downloadPrefix, RELEASE_LATEST_DOWNLOAD_DIR + fileName);
+                // 发布资产按 tag 固定。静态快照或缓存旧了，也绝不能下载 latest 的另一版 APK。
+                long parsedVersion = VersionNameUtil.parse(info.versionName);
+                if (info.versionName.isEmpty() || !ASSET_PATH_SEGMENT.matcher(info.tagName).matches()
+                        || !ASSET_PATH_SEGMENT.matcher(fileName).matches()
+                        || !fileName.toLowerCase(Locale.ROOT).endsWith(".apk")
+                        || fileName.toLowerCase(Locale.ROOT).contains("unsigned")
+                        || (info.versionCode <= 0 && parsedVersion < 0)
+                        || (info.size <= 0 && !hasSha256(info))) return null;
+                if (!hasSha256(info)) info.sha256 = null;
+                info.apkUrl = applyMirror(downloadPrefix, RELEASE_DOWNLOAD_DIR + info.tagName + "/" + fileName);
                 return info;
-            } catch (org.json.JSONException e) {
+            } catch (org.json.JSONException | NumberFormatException e) {
                 return null;   //内容异常当资产缺失处理，走 API 兜底
             }
         }
@@ -512,7 +548,8 @@ public class UpdateManager {
             if (shaMatcher.find()) sha256 = shaMatcher.group(1);
         }
         info.versionCode = versionCode;
-        info.sha256 = sha256;
+        if (sha256 != null) info.sha256 = sha256;
+        if (!hasSha256(info)) info.sha256 = null;
         return info;
     }
 
