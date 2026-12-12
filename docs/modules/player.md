@@ -105,8 +105,10 @@ Android 6.0 及以上请求 DASH，缺档或播放失败继续回退单文件。
 
 ### 源码重建与包校验
 
-原生库来自 [AktuelleKamera/ijkplayer 0ed5e6a](https://github.com/AktuelleKamera/ijkplayer/commit/0ed5e6a44b32a706afc14764e3c28b23192f606a)
-和固定版本 WolfSSL，以 API 19 为 JNI 兼容目标。在 Linux x86_64 使用官方 NDK r10e 归档
+原生库来自 [AktuelleKamera/ijkplayer fcd780d](https://github.com/AktuelleKamera/ijkplayer/commit/fcd780d737aa71ff4bd50f23353b77f73ab6a655)
+和固定版本 WolfSSL，以 API 19 为 JNI 兼容目标。此版本包含大尺寸 YUV 纹理渲染和 EGL 恢复修复。
+入库的 ARMv7、x86 库使用 macOS 版 NDK r10e（Rosetta）构建，沿用项目兼容补丁和 FFmpeg 配置。
+在 Linux x86_64 使用官方 NDK r10e 归档
 （SHA-256：`ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c`）可重建：
 
 ```sh

@@ -22,7 +22,7 @@ mkdir -p "$dest"
 dest="$(cd "$dest" && pwd)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/rebili-ijk-api19.XXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
-ijk=0ed5e6a44b32a706afc14764e3c28b23192f606a
+ijk=fcd780d737aa71ff4bd50f23353b77f73ab6a655
 wolf=3c5eead44904df64e6a5a1f4ebdce377d35a849a
 checkout() {
     git init -q "$1"
