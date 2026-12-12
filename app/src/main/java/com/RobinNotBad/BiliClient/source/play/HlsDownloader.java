@@ -38,8 +38,7 @@ import okhttp3.ResponseBody;
  * → 按顺序拼接成一个文件。AES-128 分片在这里本地解密；fMP4 的 {@code EXT-X-MAP} init 段
  * 拼在最前面。
  *
- * <p><b>为什么自己写而不复用播放链路</b>：{@link LocalHlsProxy} 是 loopback 转发（读进内存
- * 直接写 socket，永不落盘），且会话上限 8 条、超限淘汰会中途断流，不能当下载器用。
+ * <p><b>为什么自己写而不复用播放链路</b>：{@link LocalHlsProxy} 是 loopback 流式转发（不落盘），且会话上限 8 条、超限淘汰会中途断流，不能当下载器用。
  * 可以复用的是它背后的 {@link HlsPlaylist#rewrite}（把相对地址绝对化、识别 KEY/MAP）。
  *
  * <p><b>产物容器</b>：普通 TS 分片拼出来的是 MPEG-TS 流；{@code ijkplayer} 按内容探测能正常播，
@@ -333,6 +332,13 @@ public final class HlsDownloader {
         AtomicInteger cursor = new AtomicInteger();
         AtomicInteger failure = new AtomicInteger(RESULT_OK);
         int threads = Math.min(PARALLEL, Math.max(1, playlist.segments.size()));
+        // 加密路径保留现有填充兼容性，限制为一个缓冲解密作业；明文仍可并行流式下载。
+        for (Key key : playlist.keys) {
+            if (key != null && key.aes128) {
+                threads = 1;
+                break;
+            }
+        }
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         try {
             for (int i = 0; i < threads; i++) {
@@ -436,21 +442,29 @@ public final class HlsDownloader {
         int last = RESULT_NETWORK;
         for (int attempt = 0; attempt <= SEGMENT_RETRY; attempt++) {
             if (cancel.cancelled()) return RESULT_CANCEL;
+            File partial = new File(target.getParentFile(), target.getName() + ".part");
             try {
-                byte[] data = fetchBytes(url, headers);
-                if (data.length == 0) {
-                    last = RESULT_NETWORK;
-                    continue;
-                }
                 if (key != null && key.aes128) {
+                    byte[] data = fetchBytes(url, headers, MAX_SEGMENT_BYTES);
+                    if (data.length == 0) continue;
+                    if (cancel.cancelled()) return RESULT_CANCEL;
                     data = decrypt(data, key, seq, headers);
                     if (data == null) return RESULT_UNSUPPORTED;
+                    try (FileOutputStream out = new FileOutputStream(partial, false)) {
+                        out.write(data);
+                    }
+                } else {
+                    try (Response response = openResponse(url, headers);
+                         FileOutputStream out = new FileOutputStream(partial, false)) {
+                        long transferred = HlsPayload.copy(HlsPayload.bounded(response.body(),
+                                MAX_SEGMENT_BYTES), out, cancel::cancelled, false);
+                        if (transferred == 0) continue;
+                    }
                 }
-                try (FileOutputStream out = new FileOutputStream(target, false)) {
-                    out.write(data);
-                }
-                return RESULT_OK;
+                if (cancel.cancelled()) return RESULT_CANCEL;
+                return partial.renameTo(target) ? RESULT_OK : RESULT_FILE;
             } catch (IOException e) {
+                if (cancel.cancelled()) return RESULT_CANCEL;
                 last = RESULT_NETWORK;
                 if (attempt == SEGMENT_RETRY) {
                     markError("分片下载失败：host=" + hostOf(url) + " " + e.getMessage());
@@ -460,6 +474,8 @@ public final class HlsDownloader {
                 Logu.e(DOWNLOAD_TAG, "分片处理失败：" + t.getClass().getSimpleName());
                 markError("分片处理失败：" + t.getClass().getSimpleName());
                 return RESULT_UNSUPPORTED;
+            } finally {
+                partial.delete();
             }
         }
         return last;
@@ -524,7 +540,7 @@ public final class HlsDownloader {
             if (cached != null) return cached;
         }
         try {
-            byte[] key = fetchBytes(uri, headers);
+            byte[] key = fetchBytes(uri, headers, 16);
             if (key.length != 16) return null;
             synchronized (KEY_CACHE) {
                 KEY_CACHE.put(uri, key);
@@ -537,10 +553,16 @@ public final class HlsDownloader {
     }
 
     private static String fetchText(String url, Map<String, String> headers) throws IOException {
-        return new String(fetchBytes(url, headers), StandardCharsets.UTF_8);
+        return new String(fetchBytes(url, headers, HlsPayload.MAX_PLAYLIST), StandardCharsets.UTF_8);
     }
 
-    private static byte[] fetchBytes(String url, Map<String, String> headers) throws IOException {
+    private static byte[] fetchBytes(String url, Map<String, String> headers, long limit) throws IOException {
+        try (Response response = openResponse(url, headers)) {
+            return HlsPayload.readSmall(HlsPayload.bounded(response.body(), limit));
+        }
+    }
+
+    private static Response openResponse(String url, Map<String, String> headers) throws IOException {
         String reject = UrlGuard.check(url);
         if (reject != null) throw new IOException("地址被安全检查拒绝：" + reject);
         Request.Builder builder;
@@ -564,7 +586,11 @@ public final class HlsDownloader {
                 //403/404 的响应体往往就是"哪里不对"的唯一线索（防盗链页/JSON 错误）
                 String snippet = "";
                 try {
-                    if (body != null) snippet = body.string();
+                    if (body != null) {
+                        byte[] prefix = new byte[80];
+                        int count = body.byteStream().read(prefix);
+                        if (count > 0) snippet = new String(prefix, 0, count, StandardCharsets.UTF_8);
+                    }
                 } catch (Throwable ignored) {
                 }
                 if (snippet.length() > 80) snippet = snippet.substring(0, 80) + "…";
@@ -573,10 +599,9 @@ public final class HlsDownloader {
                         + (snippet.isEmpty() ? "" : " body=" + snippet));
             }
             if (body == null) throw new IOException("空响应体");
-            if (body.contentLength() > MAX_SEGMENT_BYTES) throw new IOException("分片过大");
-            byte[] bytes = body.bytes();
-            if (bytes.length > MAX_SEGMENT_BYTES) throw new IOException("分片过大");
-            return bytes;
+            Response ready = response;
+            response = null; // 交由调用方的 try-with-resources 关闭。
+            return ready;
         } catch (IOException e) {
             throw e;
         } catch (Throwable t) {
