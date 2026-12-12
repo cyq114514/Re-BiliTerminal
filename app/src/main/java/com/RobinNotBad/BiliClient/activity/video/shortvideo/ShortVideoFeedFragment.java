@@ -86,7 +86,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private static final float BOOST_SPEED = 2f;
     /** 剩余几条时预取下一批 */
     private static final int LOAD_MORE_THRESHOLD = 3;
-    /** 提前预取播放地址的条数（结果缓存在 item 上，翻页时省一轮取流） */
+    /** 提前预取播放地址的条数（结果只缓存在当前视图会话） */
     private static final int PREFETCH_AHEAD = 2;
     /** 起播超时：冷连接（DNS+TLS+moov+解码器）慢一点也要给足，v1 的 8 秒对弱网太紧 */
     private static final long PREPARE_TIMEOUT_MS = 15000;
@@ -108,6 +108,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private TextView errorText, textStatus, textPlayHint;
 
     private final List<ShortVideoItem> items = new ArrayList<>();
+    private ShortVideoStreamRequests streamRequests;
     private final ShortVideoFeedApi.StoryFeedPager pager = new ShortVideoFeedApi.StoryFeedPager();
 
     private IjkMediaPlayer player;
@@ -139,6 +140,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
      * 不挂 Surface 只 prepare；翻页命中则直接换实例，任何异常回落常规起播路径 */
     private IjkMediaPlayer preloadPlayer;
     private int preloadPosition = -1;
+    private ShortVideoStreamRequests.Key preloadKey;
     private boolean preloadPrepared = false;
     /** 预缓冲代次：释放/换绑后，迟到的回调与后台任务一律作废 */
     private int preloadToken = 0;
@@ -208,6 +210,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         super.onViewCreated(view, savedInstanceState);
         //onDestroyView 之后视图可能被重新创建：状态必须复位，否则 destroyed 会一直是 true
         destroyed = false;
+        streamRequests = new ShortVideoStreamRequests(CenterThreadPool::run, handler::post,
+                key -> ShortVideoFeedApi.fetchVideoUrl(key.aid, key.cid, key.quality));
+        currentIndex = -1;
+        loadingFeed = false;
+        relatedLoading = false;
         prepared = false;
         surfaceReady = false;
         recyclerView = view.findViewById(R.id.recyclerView);
@@ -560,10 +567,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             errorLayout.setVisibility(View.GONE);
         }
         final boolean firstBatch = first;
+        final ShortVideoStreamRequests session = streamRequests;
         CenterThreadPool.run(() -> {
             final List<ShortVideoItem> batch = pager.fetchPage();
             handler.post(() -> {
-                if (destroyed) return;
+                if (destroyed || streamRequests != session) return;
                 loadingFeed = false;
                 if (batch.isEmpty()) {
                     if (firstBatch && items.isEmpty()) {
@@ -579,6 +587,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 int start = items.size();
                 if (firstBatch) {
                     //重试/刷新：旧列表可能是半截失败数据，先清掉再加，避免出现重复页
+                    if (streamRequests != null) streamRequests.clearWindow();
+                    releasePrebuffer();
                     items.clear();
                     start = 0;
                 }
@@ -606,11 +616,12 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private void loadRelated(long anchorAid) {
         if (relatedLoading || destroyed) return;
         relatedLoading = true;
+        final ShortVideoStreamRequests session = streamRequests;
         MsgUtil.showMsg("正在为你推荐相关视频…");
         CenterThreadPool.run(() -> {
             final List<ShortVideoItem> batch = pager.fetchRelated(anchorAid);
             handler.post(() -> {
-                if (destroyed) return;
+                if (destroyed || streamRequests != session) return;
                 relatedLoading = false;
                 if (batch.isEmpty()) {
                     feedEnded = true;
@@ -642,9 +653,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         hidePlayHint();
         //每换一条：操作栏先亮一下，3.5 秒后自动收起（双击仍可随时叫出来）
         setControlsVisible(true);
-        playCurrent(position);
-        prefetchUpcoming(position);
-        armPrebuffer(position + 1);
+        int quality = ShortVideoFeedApi.defaultPlayQuality();
+        prefetchUpcoming(position, quality);
+        playCurrent(position, quality);
+        armPrebuffer(position + 1, quality);
         maybeLoadMore();
         if (getActivity() instanceof ShortVideoPlayerActivity) {
             ((ShortVideoPlayerActivity) getActivity()).onFeedAnchorChanged();
@@ -652,59 +664,54 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     private void playCurrent(int position) {
+        playCurrent(position, ShortVideoFeedApi.defaultPlayQuality());
+    }
+
+    private ShortVideoStreamRequests.Key streamKey(ShortVideoItem item, int quality) {
+        return new ShortVideoStreamRequests.Key(item.aid, Math.max(0, item.cid), quality);
+    }
+
+    private void playCurrent(int position, int quality) {
+        final ShortVideoStreamRequests session = streamRequests;
+        if (session == null || position < 0 || position >= items.size()) return;
         ShortVideoItem item = items.get(position);
-        //每一条都从「第一个候选地址 + 硬解」重新开始试
+        ShortVideoStreamRequests.Key key = streamKey(item, quality);
         candidateIndex = 0;
         softDecodeTried = false;
         forceSoftDecode = false;
         firstFrameShown = false;
         showPlayHint("正在加载…");
-        if (item.videoUrlList.isEmpty() && TextUtils.isEmpty(item.videoUrl)) {
-            ShortVideoPagerAdapter.Holder holder = holderAt(position);
-            if (holder != null) holder.setBuffering(true);
-            setStatus("取流中 aid=" + item.aid + " cid=" + item.cid);
-            final int target = ++playToken;
-            CenterThreadPool.run(() -> {
-                final String error = ShortVideoFeedApi.fetchVideoUrl(item);
-                handler.post(() -> {
-                    if (destroyed || target != playToken || currentIndex != position) return;
-                    if (error != null || (item.videoUrlList.isEmpty() && TextUtils.isEmpty(item.videoUrl))) {
-                        ShortVideoPagerAdapter.Holder h = holderAt(position);
-                        if (h != null) h.setBuffering(false);
-                        //取流失败不再自动跳下一条：停在当前这条，点提示就能重试
-                        setStatus("取流失败：" + error);
-                        showPlayHint("取流失败：" + error + "，点击重试");
-                        MsgUtil.showMsg("获取播放地址失败");
-                        return;
-                    }
-                    startPlayback(item, position);
-                });
-            });
-            return;
-        }
-        if (trySwapPrebuffer(position)) return;
-        startPlayback(item, position);
+        ShortVideoPagerAdapter.Holder holder = holderAt(position);
+        if (holder != null) holder.setBuffering(true);
+        setStatus("取流中 aid=" + item.aid + " cid=" + item.cid);
+        final int target = ++playToken;
+        session.requestCurrent(key, result -> {
+            if (destroyed || session != streamRequests || target != playToken || currentIndex != position
+                    || currentItem() != item) return;
+            if (!result.isSuccess()) {
+                ShortVideoPagerAdapter.Holder h = holderAt(position);
+                if (h != null) h.setBuffering(false);
+                setStatus("取流失败：" + result.error);
+                showPlayHint("取流失败：" + result.error + "，点击重试");
+                MsgUtil.showMsg("获取播放地址失败");
+                return;
+            }
+            result.applyTo(item);
+            if (!trySwapPrebuffer(position, key)) startPlayback(item, position);
+        });
     }
 
     // ---------------------------------------------------------------- 预取与预缓冲
 
-    /**
-     * 预取后面几条的播放地址：{@link ShortVideoFeedApi#fetchVideoUrl} 的结果缓存在
-     * item 上，翻页时 {@link #playCurrent} 直接命中，省掉「补 cid + 取流」一轮网络。
-     * 只补还没有地址的条目，取流失败静默（真翻到那条时走原有失败处理）。
-     */
-    private void prefetchUpcoming(int fromPosition) {
+    private void prefetchUpcoming(int fromPosition, int quality) {
+        ShortVideoStreamRequests session = streamRequests;
+        if (session == null) return;
+        List<ShortVideoStreamRequests.Key> upcoming = new ArrayList<>(PREFETCH_AHEAD);
         for (int i = fromPosition + 1; i <= fromPosition + PREFETCH_AHEAD && i < items.size(); i++) {
-            final ShortVideoItem item = items.get(i);
-            if (item == null) continue;
-            if (!item.videoUrlList.isEmpty() || !TextUtils.isEmpty(item.videoUrl)) continue;
-            CenterThreadPool.run(() -> {
-                try {
-                    ShortVideoFeedApi.fetchVideoUrl(item);
-                } catch (Throwable ignored) {
-                }
-            });
+            ShortVideoItem item = items.get(i);
+            if (item != null) upcoming.add(streamKey(item, quality));
         }
+        session.setUpcoming(upcoming);
     }
 
     private boolean prebufferEnabled() {
@@ -717,59 +724,56 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
      * （见类注释），所以放在实验室开关后面、默认关闭；任何一步失败都静默回落
      * 「纯预取地址」模式，不影响正常播放。
      */
-    private void armPrebuffer(int position) {
+    private void armPrebuffer(int position, int quality) {
         releasePrebuffer();
-        if (position < 0 || position >= items.size()) return;
-        if (!prebufferEnabled() || destroyed) return;
+        final ShortVideoStreamRequests session = streamRequests;
+        if (session == null || position < 0 || position >= items.size() || !prebufferEnabled() || destroyed) return;
         final ShortVideoItem item = items.get(position);
         if (item == null) return;
+        final ShortVideoStreamRequests.Key key = streamKey(item, quality);
         final int token = ++preloadToken;
-        CenterThreadPool.run(() -> {
+        session.requestPrebuffer(key, result -> {
+            if (destroyed || session != streamRequests || token != preloadToken || preloadPlayer != null
+                    || position >= items.size() || items.get(position) != item || !result.isSuccess()) return;
+            final String raw = result.firstUrl();
+            if (TextUtils.isEmpty(raw)) return;
+            final String url = ShortVideoFeedApi.upgradeMediaUrl(raw);
             try {
-                if (destroyed || token != preloadToken) return;
-                if (item.videoUrlList.isEmpty() && TextUtils.isEmpty(item.videoUrl)) {
-                    String err = ShortVideoFeedApi.fetchVideoUrl(item);
-                    if (err != null) return;
-                }
-                if (destroyed || token != preloadToken) return;
-                final String raw = !item.videoUrlList.isEmpty() ? item.videoUrlList.get(0) : item.videoUrl;
-                if (TextUtils.isEmpty(raw)) return;
-                final String url = ShortVideoFeedApi.upgradeMediaUrl(raw);
-                handler.post(() -> {
-                    if (destroyed || token != preloadToken || preloadPlayer != null) return;
-                    try {
-                        IjkMediaPlayer mp = new IjkMediaPlayer();
-                        applyPlayerOptions(mp);
-                        mp.setDataSource(url, PlayerApi.mediaHeadersFor(url));
-                        mp.setOnPreparedListener(x -> {
-                            if (x == mp && token == preloadToken && !destroyed) {
-                                preloadPrepared = true;
-                                Logu.d(TAG, "预缓冲就绪 pos=" + preloadPosition);
-                            }
-                        });
-                        mp.setOnErrorListener((x, what, extra) -> {
-                            Logu.d(TAG, "预缓冲失败 what=" + what);
-                            releasePrebuffer();
-                            return true;
-                        });
-                        preloadPlayer = mp;
-                        preloadPosition = position;
-                        preloadPrepared = false;
-                        mp.prepareAsync();
-                        Logu.d(TAG, "预缓冲启动 pos=" + position);
-                    } catch (Throwable e) {
-                        Logu.d(TAG, "预缓冲启动失败：" + e);
-                        releasePrebuffer();
+                IjkMediaPlayer mp = new IjkMediaPlayer();
+                // 提前登记，setDataSource/prepareAsync 失败时也由 releasePrebuffer 回收。
+                preloadPlayer = mp;
+                preloadPosition = position;
+                preloadKey = key;
+                preloadPrepared = false;
+                applyPlayerOptions(mp);
+                mp.setDataSource(url, PlayerApi.mediaHeadersFor(url));
+                mp.setOnPreparedListener(x -> {
+                    if (x == preloadPlayer && token == preloadToken && !destroyed) {
+                        preloadPrepared = true;
+                        Logu.d(TAG, "预缓冲就绪 pos=" + preloadPosition);
                     }
                 });
-            } catch (Throwable ignored) {
+                mp.setOnErrorListener((x, what, extra) -> {
+                    if (x == preloadPlayer && token == preloadToken) {
+                        Logu.d(TAG, "预缓冲失败 what=" + what);
+                        releasePrebuffer();
+                    }
+                    return true;
+                });
+                mp.prepareAsync();
+                Logu.d(TAG, "预缓冲启动 pos=" + position);
+            } catch (Throwable e) {
+                Logu.d(TAG, "预缓冲启动失败：" + e);
+                releasePrebuffer();
             }
         });
     }
 
     /** 丢弃预缓冲实例（同 dropPlayer：release 可能阻塞，扔后台做）。代次先作废，迟到回调全灭。 */
     private void releasePrebuffer() {
+        if (streamRequests != null) streamRequests.clearPrebuffer();
         preloadPosition = -1;
+        preloadKey = null;
         preloadPrepared = false;
         preloadToken++;
         final IjkMediaPlayer old = preloadPlayer;
@@ -792,14 +796,16 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
      * 省掉一次完整的 reset+prepare（弱网下这是数秒级的差距）。状态必须完全
      * 对得上才走这条路；换实例出任何异常都清场回落常规 startPlayback。
      */
-    private boolean trySwapPrebuffer(int position) {
-        if (preloadPlayer == null || !preloadPrepared || preloadPosition != position) return false;
+    private boolean trySwapPrebuffer(int position, ShortVideoStreamRequests.Key key) {
+        if (preloadPlayer == null || !preloadPrepared || preloadPosition != position || !key.equals(preloadKey))
+            return false;
         final IjkMediaPlayer mp = preloadPlayer;
         final int token = ++playToken;
         try {
             preloadToken++;   // outstanding 的后台取流/迟到回调全部作废
             preloadPlayer = null;
             preloadPosition = -1;
+            preloadKey = null;
             preloadPrepared = false;
             dropPlayer();     //旧实例后台 release，不做 reset（避免被卡死的 native 读线程拖住）
             player = mp;
@@ -910,8 +916,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 showPlayHint("播放器初始化超时，点击重试");
                 return;
             }
+            final int surfaceToken = playToken;
             textureView.postDelayed(() -> {
-                if (!destroyed && currentIndex == position) startPlayback(item, position);
+                if (!destroyed && surfaceToken == playToken && currentIndex == position && currentItem() == item)
+                    startPlayback(item, position);
             }, 200);
             return;
         }
@@ -1469,6 +1477,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private void removeCurrent() {
         if (currentIndex < 0 || currentIndex >= items.size()) return;
         int target = Math.min(currentIndex, items.size() - 2);
+        if (streamRequests != null) streamRequests.clearWindow();
+        releasePrebuffer();
         items.remove(currentIndex);
         adapter.notifyItemRemoved(currentIndex);
         playToken++;
@@ -1546,6 +1556,9 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     @Override
     public void onDestroyView() {
         destroyed = true;
+        playToken++;
+        if (streamRequests != null) streamRequests.close();
+        streamRequests = null;
         cancelWatchdog();
         handler.removeCallbacksAndMessages(null);
         //先摘 Surface 再异步 release：release 可能被卡住的 native 读线程拖住，不能占着 UI 线程；
