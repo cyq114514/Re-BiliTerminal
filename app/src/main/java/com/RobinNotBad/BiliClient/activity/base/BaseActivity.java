@@ -839,7 +839,8 @@ public class BaseActivity extends AppCompatActivity {
             TextView clock = findViewById(R.id.timeText);
             pagename.setMaxLines(1);
             pagename.setEllipsize(TextUtils.TruncateAt.END);
-            if (screenProfile != null && screenProfile.specialPagesRound) {
+            if (screenProfile != null && screenProfile.specialPagesRound
+                    && !(topBar instanceof com.RobinNotBad.BiliClient.ui.widget.CacheTopBar)) {
                 if (clock == null) {
                     //布局没有 timeText（如投票/音频页旧版顶栏）：圆屏重排依赖时钟居中，
                     //缺它就跳过整套重排（返回箭头/标题维持原位置）
@@ -878,7 +879,6 @@ public class BaseActivity extends AppCompatActivity {
                             }
 
                             placeRoundTopbarAction(pagename, R.id.download_actions);
-                            placeRoundTopbarAction(pagename, R.id.local_video_btn);
                             Logu.d("round", "ok");
                         }
                     } catch (Throwable e) {

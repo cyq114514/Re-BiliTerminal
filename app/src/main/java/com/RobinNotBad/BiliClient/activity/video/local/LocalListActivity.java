@@ -17,6 +17,8 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.widget.CacheTopBar;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
 import com.RobinNotBad.BiliClient.adapter.video.LocalVideoAdapter;
@@ -92,7 +94,7 @@ public class LocalListActivity extends InstanceActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         audioOnlyMode = getIntent().getBooleanExtra(EXTRA_AUDIO_ONLY, false);
-        setContentView(R.layout.activity_simple_main_refresh);
+        setContentView(R.layout.activity_local_list);
         setMenuClick();
         if (savedInstanceState != null)
             searchQuery = savedInstanceState.getString(LocalListSearch.STATE_QUERY, "");
@@ -134,17 +136,6 @@ public class LocalListActivity extends InstanceActivity {
             sortBtn.setOnClickListener(v -> showSortDialog());
         }
 
-        //主页面只剩「选择视频」一颗 chip，听歌模式页没有 chip：标题右留白按模式收窄
-        View pageTitle = findViewById(R.id.pageName);
-        if (pageTitle != null) {
-            android.view.ViewGroup.LayoutParams lp = pageTitle.getLayoutParams();
-            if (lp instanceof android.view.ViewGroup.MarginLayoutParams) {
-                int endDp = audioOnlyMode ? 0 : (sortBtn != null ? 132 : 80);
-                ((android.view.ViewGroup.MarginLayoutParams) lp).setMarginEnd(
-                        (int) (endDp * getResources().getDisplayMetrics().density + 0.5f));
-            }
-        }
-
         if (!FileUtil.checkStoragePermission()) {
             FileUtil.requestStoragePermission(this);
         }
@@ -183,6 +174,14 @@ public class LocalListActivity extends InstanceActivity {
         recyclerView.setAdapter(adapter);
         started = true;
         refresh();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        CacheTopBar top = findViewById(R.id.top);
+        top.setGeometry(ScreenProfile.isRoundLayoutEnabled(this),
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TIME_CENTER_TITLE, false));
     }
 
     @Override
