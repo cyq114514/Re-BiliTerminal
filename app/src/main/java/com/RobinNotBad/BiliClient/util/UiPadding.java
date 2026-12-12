@@ -34,6 +34,16 @@ public final class UiPadding {
         }
     }
 
+    /** Restore only the active margins. The other layout's saved values stay intact. */
+    public static int restoreCurrentDefaults(boolean roundLayout) {
+        int value = roundLayout ? ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT : 0;
+        SharedPreferencesUtil.getSharedPreferences().edit()
+                .putInt("paddingH_percent", value)
+                .putInt("paddingV_percent", value)
+                .apply();
+        return value;
+    }
+
     public static void reset() {
         SharedPreferencesUtil.getSharedPreferences().edit()
                 .remove(OTHER_H).remove(OTHER_V)

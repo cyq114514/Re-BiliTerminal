@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 
 import androidx.test.core.app.ApplicationProvider;
 
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import com.RobinNotBad.BiliClient.util.UiPadding;
@@ -125,6 +126,34 @@ public class RoundPaddingMigrationTest {
         UiPadding.reset();
         assertEquals(0, sp.getInt(H, -1));
         assertEquals(0, sp.getInt(V, -1));
+        UiPadding.switchRound(true, "0", "0");
+        assertEquals(5, sp.getInt(H, -1));
+        assertEquals(5, sp.getInt(V, -1));
+    }
+
+    @Test
+    public void restoringCurrentMarginsRetainsModeAndOtherLayout() {
+        UiPadding.switchRound(true, "7", "9");
+        sp.edit().putInt(H, 15).putInt(V, 15)
+                .putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_ROUND)
+                .putFloat("dpi", 1.25f).apply();
+        BiliTerminal.migrateLegacyRoundPadding();
+        assertEquals(15, sp.getInt(H, -1));
+
+        assertEquals(5, UiPadding.restoreCurrentDefaults(true));
+        assertEquals(5, sp.getInt(H, -1));
+        assertEquals(5, sp.getInt(V, -1));
+        assertTrue(sp.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
+        assertEquals(ScreenProfile.MODE_NAME_ROUND, sp.getString(ScreenProfile.KEY_MODE, ""));
+        assertEquals(1.25f, sp.getFloat("dpi", 1), 0f);
+
+        UiPadding.switchRound(false, "5", "5");
+        assertEquals(7, sp.getInt(H, -1));
+        assertEquals(9, sp.getInt(V, -1));
+        assertEquals(0, UiPadding.restoreCurrentDefaults(false));
+        assertEquals(0, sp.getInt(H, -1));
+        assertEquals(0, sp.getInt(V, -1));
+
         UiPadding.switchRound(true, "0", "0");
         assertEquals(5, sp.getInt(H, -1));
         assertEquals(5, sp.getInt(V, -1));
