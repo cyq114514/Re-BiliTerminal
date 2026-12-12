@@ -1,0 +1,61 @@
+diff --git a/android/contrib/tools/ffmpeg/build-legacy.sh b/android/contrib/tools/ffmpeg/build-legacy.sh
+index 1202f15..081a110 100644
+--- a/android/contrib/tools/ffmpeg/build-legacy.sh
++++ b/android/contrib/tools/ffmpeg/build-legacy.sh
+@@ -63 +63 @@ case "$FF_ARCH" in
+-        ARCH_FLAGS="--arch=arm --cpu=cortex-a8 --enable-neon --enable-thumb"
++        ARCH_FLAGS="--arch=arm --cpu=cortex-a8 --disable-neon --enable-thumb"
+@@ -199,0 +200 @@ if [ ! -f ffbuild/config.mak ] || [ ! -f ffbuild/ff448-key ] ||
++        --extra-libs="${WOLFSSL_LIB:+$WOLFSSL_LIB -lm -pthread}" \
+@@ -221,4 +222,3 @@ fi
+-if grep -E '^#define CONFIG_.*VP9.* 1$' config.h; then
+-    echo "Unexpected VP9 component in the lite build" >&2
+-    exit 1
+-fi
++for component in VP8_DECODER VP9_DECODER VP9_PARSER MATROSKA_DEMUXER H263_DECODER MPEG4_DECODER; do
++    grep -qx "#define CONFIG_${component} 1" config.h || exit 1
++done
+@@ -252,0 +253,5 @@ ls -l "$PREFIX/libijkffmpeg.so"
++
++for header in avc.h avio_internal.h flv.h id3v2.h internal.h metadata.h os_support.h url.h; do
++    cp -f "$FF_SOURCE/libavformat/$header" "$PREFIX/include/libavformat/$header"
++done
++cp -f "$FF_SOURCE/libavutil/thread.h" "$PREFIX/include/libavutil/thread.h"
+diff --git a/android/contrib/tools/ffmpeg/lite-extra.args b/android/contrib/tools/ffmpeg/lite-extra.args
+index 72948bc..8785eee 100644
+--- a/android/contrib/tools/ffmpeg/lite-extra.args
++++ b/android/contrib/tools/ffmpeg/lite-extra.args
+@@ -2,2 +1,0 @@
+---disable-decoder=vp9
+---disable-parser=vp9
+@@ -4,0 +3 @@
++--enable-bsf=vp9_raw_reorder,vp9_superframe_split
+diff --git a/android/contrib/tools/ffmpeg/wolfssl-user-settings.h b/android/contrib/tools/ffmpeg/wolfssl-user-settings.h
+index c2267e7..b211e2d 100644
+--- a/android/contrib/tools/ffmpeg/wolfssl-user-settings.h
++++ b/android/contrib/tools/ffmpeg/wolfssl-user-settings.h
+@@ -28,0 +29 @@
++#define WOLFSSL_IP_ALT_NAME
+diff --git a/config/module-lite.sh b/config/module-lite.sh
+index 48e77ad..f6bf8de 100755
+--- a/config/module-lite.sh
++++ b/config/module-lite.sh
+@@ -257,0 +258,6 @@ export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --disable-bzlib"
++
++# Re-BiliTerminal parity lab; not a shipping profile.
++export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=vp6,vp6a,vp6f,vp8,vp9,opus,h263,h263i,h263p,mpeg4,flv"
++export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-parser=vp8,vp9,opus,h263,mpeg4video"
++export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-demuxer=matroska,webm_dash_manifest,live_flv"
++export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-protocol=rtmps,rtmpts,rtmpe,rtmpte"
+diff --git a/ijkmedia/ijkplayer/ff_ffplay.c b/ijkmedia/ijkplayer/ff_ffplay.c
+index 4caddc8..3d8996d 100755
+--- a/ijkmedia/ijkplayer/ff_ffplay.c
++++ b/ijkmedia/ijkplayer/ff_ffplay.c
+@@ -79 +78,0 @@
+-#include <stdatomic.h>
+@@ -1081 +1080 @@ static void video_image_display2(FFPlayer *ffp)
+-            int latest_video_seek_load_serial = __atomic_exchange_n(&(is->latest_video_seek_load_serial), -1, memory_order_seq_cst);
++            int latest_video_seek_load_serial = __atomic_exchange_n(&(is->latest_video_seek_load_serial), -1, __ATOMIC_SEQ_CST);
+@@ -3059 +3058 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
+-        int latest_audio_seek_load_serial = __atomic_exchange_n(&(is->latest_audio_seek_load_serial), -1, memory_order_seq_cst);
++        int latest_audio_seek_load_serial = __atomic_exchange_n(&(is->latest_audio_seek_load_serial), -1, __ATOMIC_SEQ_CST);

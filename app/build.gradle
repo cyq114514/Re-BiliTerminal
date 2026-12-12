@@ -6,7 +6,19 @@ int betaVer = 0 //如果为0则是正式版
 
 // Keep the experimental native set confined to explicit Debug builds.
 def ijkDash = project.hasProperty('ijkDash')
-def dashLibs = layout.buildDirectory.dir("ijk-dash")
+// Release candidate packages legacy IJK and a separately named DASH set side by side.
+def ijkDashDual = project.hasProperty('ijkDashDual')
+// A single locally rebuilt API 19 set, under the original JNI filenames.
+def ijkApi19 = project.hasProperty('ijkApi19')
+if (ijkApi19 && (ijkDash || ijkDashDual || project.hasProperty('emuArm64'))) {
+    throw new GradleException("-PijkApi19 cannot be combined with DASH sidecars or -PemuArm64")
+}
+if (ijkDash && ijkDashDual) throw new GradleException("Choose either -PijkDash or -PijkDashDual")
+
+// Use only explicitly rebuilt libraries for this local acceptance lane.
+def ijkDashUpstream = project.hasProperty('ijkDashUpstream')
+if (ijkDashUpstream && !ijkDashDual) throw new GradleException("-PijkDashUpstream requires -PijkDashDual")
+def dashLibs = layout.buildDirectory.dir(ijkDashUpstream ? "ijk-dash-source" : "ijk-dash")
 def dashJni = tasks.register("stageDashJni", Sync) {
     from("libs") { exclude "**/libijk*.so" }
     from(dashLibs) { include "**/libijk*.so" }
@@ -17,6 +29,45 @@ def dashJni = tasks.register("stageDashJni", Sync) {
                 if (!dashLibs.get().file("${abi}/libijk${lib}.so").asFile.isFile())
                     throw new GradleException("Run ./scripts/prepare-ijk-dash.sh before -PijkDash")
             }
+        }
+    }
+}
+
+def sidecarTasks = [:]
+if (ijkDashDual) {
+    def debugSidecarAbis = ['armeabi-v7a', 'x86'] + (project.hasProperty('emuArm64') ? ['arm64-v8a'] : [])
+    [debug: debugSidecarAbis, release: ['armeabi-v7a']].each { variant, abis ->
+        def output = layout.buildDirectory.dir("dash-sidecar/${variant}")
+        def tool = rootProject.file('scripts/stage-ijk-dash-sidecar.py')
+        def variantTitle = variant.capitalize()
+        sidecarTasks[variant] = tasks.register("stage${variantTitle}DashSidecar", Exec) {
+            inputs.file(tool)
+            inputs.dir(dashLibs)
+            inputs.property('abis', abis.join(','))
+            inputs.property('fromSource', ijkDashUpstream)
+            outputs.dir(output)
+            commandLine(['python3', tool.absolutePath, dashLibs.get().asFile.absolutePath,
+                         output.get().asFile.absolutePath] + (ijkDashUpstream ? ['--upstream'] : []) + abis)
+        }
+    }
+}
+
+def api19Tasks = [:]
+if (ijkApi19) {
+    def input = layout.buildDirectory.dir("ijk-api19")
+    def script = rootProject.file('scripts/ijk-api19/stage-ijk-api19.py')
+    [debug: ['armeabi-v7a', 'x86'], release: ['armeabi-v7a']].each { variant, abis ->
+        def output = layout.buildDirectory.dir("ijk-api19-jni/${variant}")
+        api19Tasks[variant] = tasks.register("stage${variant.capitalize()}IjkApi19", Exec) {
+            inputs.files(script, rootProject.file('scripts/stage-ijk-dash-sidecar.py'),
+                         rootProject.file('scripts/ijk-api19/ijk-api19-parity.patch'))
+            inputs.dir(input)
+            inputs.dir(layout.projectDirectory.dir("libs"))
+            inputs.property('abis', abis.join(','))
+            outputs.dir(output)
+            commandLine(['python3', '-B', script.absolutePath, input.get().asFile.absolutePath,
+                         layout.projectDirectory.dir("libs").asFile.absolutePath,
+                         output.get().asFile.absolutePath] + abis)
         }
     }
 }
@@ -42,7 +93,7 @@ android {
 
     sourceSets {
         main{
-            jniLibs.srcDirs = ijkDash ? [] : ['libs']
+            jniLibs.srcDirs = (ijkDash || ijkApi19) ? [] : ['libs']
             java {
                 exclude '**/GeetestUtil.java'
             }
@@ -54,8 +105,20 @@ android {
         sourceSets.debug.jniLibs.srcDir(layout.buildDirectory.dir("dash-jni"))
     }
 
+    if (ijkDashDual) {
+        sourceSets.release.jniLibs.srcDir(layout.buildDirectory.dir("dash-sidecar/release"))
+        sourceSets.debug.jniLibs.srcDir(layout.buildDirectory.dir("dash-sidecar/debug"))
+    }
+
+    if (ijkApi19) {
+        sourceSets.release.jniLibs.srcDir(layout.buildDirectory.dir("ijk-api19-jni/release"))
+        sourceSets.debug.jniLibs.srcDir(layout.buildDirectory.dir("ijk-api19-jni/debug"))
+    }
+
     defaultConfig {
-        buildConfigField "boolean", "IJK_DASH", "false"
+        buildConfigField "boolean", "IJK_DASH", (ijkDashDual || ijkApi19).toString()
+        buildConfigField "boolean", "IJK_API19_CANDIDATE", ijkApi19.toString()
+        buildConfigField "boolean", "IJK_DASH_DUAL", ijkDashDual.toString()
         //作为独立分支使用的新包名，与上游哔哩终端互不覆盖、可共存
         applicationId "com.RobinNotBad.BiliClient.re"
         minSdk 19
@@ -69,7 +132,9 @@ android {
         }
 
         multiDexEnabled true
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner project.hasProperty('kitkatIjkTest')
+                ? "com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest"
+                : "androidx.test.runner.AndroidJUnitRunner"
 
         // NDK 27 不再提供 API 19 的 sysroot：LAME 只用基础 libc，用 21 编即可（minSdk 仍 19）
         externalNativeBuild {
@@ -148,7 +213,7 @@ android {
             }
         }
         debug {
-            buildConfigField "boolean", "IJK_DASH", ijkDash.toString()
+            buildConfigField "boolean", "IJK_DASH", (ijkDash || ijkDashDual || ijkApi19).toString()
             buildConfigField "boolean", "BETA", String.valueOf(betaVer > 0)
             //测试包独立包名：与正式版同名共存、不覆盖用户数据，方便对照 UI 改动。
             //所有组件名、FileProvider authority 都走 ${applicationId} / getPackageName()，
@@ -274,4 +339,17 @@ tasks.withType(Test).configureEach {
 
 if (ijkDash) {
     tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(dashJni) }
+}
+
+if (ijkDashDual) {
+    sidecarTasks.each { variant, stage ->
+        tasks.matching { it.name == "pre${variant.capitalize()}Build" }.configureEach { dependsOn(stage) }
+    }
+}
+
+
+if (ijkApi19) {
+    api19Tasks.each { variant, stage ->
+        tasks.matching { it.name == "pre${variant.capitalize()}Build" }.configureEach { dependsOn(stage) }
+    }
 }

@@ -464,8 +464,31 @@ jobs:
           # 打印时抹掉敏感值，保留键名供排查
           sed -E 's/(KEY_PASSWORD|ALIAS_PASSWORD|BGM_PROXY_AUTH|BGM_RB_SECRET|DANDAN_APP_ID|DANDAN_APP_SECRET)=.*/\1=***/' local.properties
 
+      # 签名和发布不变。候选通过兼容与来源核对后，才由维护者启用仓库变量。
+      - name: 准备正式包 DASH 原生库
+        if: vars.RELEASE_DASH_DUAL == 'true'
+        run: ./scripts/prepare-ijk-dash.sh
+
       - name: 构建 Release 包
-        run: ./gradlew :app:assembleRelease --stacktrace
+        env:
+          RELEASE_DASH_DUAL: ${{ vars.RELEASE_DASH_DUAL }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$RELEASE_DASH_DUAL" = true ]; then flags+=(-PijkDashDual); fi
+          ./gradlew "${flags[@]}" :app:assembleRelease --stacktrace
+
+      - name: 校验正式 DASH 包保留两套 32 位播放器
+        if: vars.RELEASE_DASH_DUAL == 'true'
+        run: |
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          entries=$(zipinfo -1 "$APK")
+          for prefix in ijk rbd; do
+            for part in ffmpeg sdl player; do
+              grep -Fxq "lib/armeabi-v7a/lib${prefix}${part}.so" <<< "$entries"
+            done
+          done
 
       # P0：正式包必须真的签名，且 APK versionCode 与构建配置一致（防止签名/版本漂移）
       - name: 校验 Release 签名与 versionCode

@@ -11,6 +11,7 @@ import androidx.core.content.FileProvider;
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.AudioTrackPicker;
 import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
 import com.RobinNotBad.BiliClient.util.DashDecoderSupport;
@@ -307,7 +308,7 @@ public class PlayerApi {
 
     /** Only the internal UGC player can consume separate tracks. */
     public static void getOnlineVideo(PlayerData data) throws IOException, JSONException {
-        if (BuildConfig.IJK_DASH && data.isVideo() && data.aid > 0 && data.cid > 0) {
+        if (IjkBackend.supportsDash() && data.isVideo() && data.aid > 0 && data.cid > 0) {
             data.dashData = null;
             data.timeStamp = 0;
             try {
@@ -434,7 +435,7 @@ public class PlayerApi {
         PlayUrlData data = resp.data;
         playerData.durationMs = data.timelength;  //弹幕分段数按真实时长算（F4）
         if (data.durl == null || data.durl.isEmpty()) throw new JSONException("durl is empty");
-        if (BuildConfig.IJK_DASH && !download && data.quality > 0) playerData.qn = data.quality;
+        if (IjkBackend.supportsDash() && !download && data.quality > 0) playerData.qn = data.quality;
         playerData.videoUrls = buildMediaCandidates(data.durl.get(0).url, data.durl.get(0).backup_url);
         playerData.videoUrl = playerData.videoUrls.isEmpty() ? data.durl.get(0).url : playerData.videoUrls.get(0);
         playerData.cidHistory = data.last_play_cid; playerData.progress = PlayerProgressRules.adoptLastPlayTime(data.last_play_cid, playerData.cid, data.last_play_time);
@@ -816,7 +817,7 @@ public class PlayerApi {
         switch (playerChoice) {
             case "terminalPlayer":
                 intent.setClass(context, PlayerActivity.class);
-                if (BuildConfig.IJK_DASH && (playerData.isVideo() || playerData.isBangumi())) {
+                if (IjkBackend.supportsDash() && (playerData.isVideo() || playerData.isBangumi())) {
                     intent.putStringArrayListExtra("videoCandidates", playerData.videoUrls);
                     if (playerData.dashData != null) {
                         intent.putExtra("dashAudio", playerData.audioUrl);

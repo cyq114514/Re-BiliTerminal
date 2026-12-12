@@ -98,6 +98,71 @@
 - `DashPlaybackProxy` 只监听回环地址，一个播放器对应一个随机路径。MPD 引用视频和音频两个本地端点，OkHttp 分别按源域设置媒体头、转发 Range，只跟随 B 站白名单域的 HTTPS 重定向（最多 3 跳），每跳重算媒体头。上游响应失败时，在写出本地响应头前尝试同轨备用地址。IJK 报错后重新取一次 durl 并走单文件代理。释放播放器时关闭代理。
 - 实验包在整个进程中使用另一套 IJK 库。B 站番剧和短视频（含预缓冲）通过单文件代理播放，短视频继续使用原有候选地址重试和硬解回退。直播、第三方源和后台音频等没有接入此代理，需单独回归 HTTPS 和解码能力。验证真实投稿时检查长视频拖动、清晰度切换、切 P、后台恢复、弹幕同步以及失效链接回退。
 
+### 正式包候选：DASH 与旧播放器共存
+
+`-PijkDashDual` 是独立验收开关。它保留 `app/libs` 原库，以及现有正式包名、签名和 `armeabi-v7a` ABI；
+另从经 SHA-256 校验的 BiliClassic 固定提交构建产物生成 `librbd{ffmpeg,sdl,player}.so`。
+生成仅改动 ELF 的动态库名称及三库之间的依赖名，源码仓库里的旧库和提取的原始库不被修改。
+视频、短视频、听歌共用一个 IJK 工厂，一个进程只选择一套 JNI。Android 4.4–5.x 仍加载原库、请求普通视频；
+Android 6.0 以上的候选包可请求 DASH，片源或播放出错时保留现有单文件回退。不会依输出文件名误报官方已启用。
+
+```sh
+./scripts/prepare-ijk-dash.sh
+./gradlew -PijkDashDual :app:assembleRelease
+./gradlew -PijkDashDual -PemuArm64 :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+普通 tag 发布沿用原签名链路；仓库变量 `RELEASE_DASH_DUAL=true` 只在签名发布 job 中选择双库构建，并检查两套库都进包。
+默认不启用，也不改已发布版本。启用前需核对替代库对应的源码、编译配置及 LGPL/GPL 分发说明，并在 32 位 Android
+和 Android 4.4/5.x 上补装机以及普通视频、番剧、短视频、直播、听歌、缓存回归。ARM64 仪器包只用于验证新库的实际播放，
+不是覆盖正式 32 位 APK 的替代测试。`-PijkDashDual` 与原 `-PijkDash` 实验开关互斥。
+
+### 从上游源码重建（本地验收）
+
+独立开关 `-PijkDashDual -PijkDashUpstream` 使用 [AktuelleKamera/ijkplayer 0ed5e6a](https://github.com/AktuelleKamera/ijkplayer/commit/0ed5e6a44b32a706afc14764e3c28b23192f606a)
+与 WolfSSL 5.9.4 的固定源码提交，保留 VP9 软解及常见的 VP9 + Opus WebM 组合。它不改旧库，也不切换 CI 的发布输入。
+新版编译使用 API 21 sysroot，只在 Android 6.0+ 选择。不能据此替代旧设备版本：上游配置仍与原库有差异，例如 VP8
+及部分旧 MPEG-4 视频编解码器；WolfSSL 的证书信任来源也不等同于原来的 OpenSSL。
+
+```sh
+export ANDROID_HOME=/path/to/android-sdk # 安装 NDK 27.0.12077973
+./scripts/prepare-ijk-upstream.sh armv7a
+./gradlew -PijkDashDual -PijkDashUpstream :app:assembleRelease
+# Debug 需同时准备 x86；ARM64 模拟器再加 arm64 和 -PemuArm64。
+./scripts/prepare-ijk-upstream.sh x86
+./scripts/prepare-ijk-upstream.sh arm64
+./gradlew -PijkDashDual -PijkDashUpstream -PemuArm64 :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+准备脚本用本项目已有的 NDK r27 重建原生三库，构建产物及校验清单放在 `app/build/ijk-dash-source/`。生产包仍需
+旧系统真机、32 位功能、实际 HTTPS 播放与第三方依赖许可核验，不因语法、编译或 ARM64 测试通过而自动启用。
+
+### Android 4.4 对照构建（Linux 实验）
+
+默认播放器、现有双库开关与签名发布流程均不受影响。在 Linux x86_64 上，用官方归档的 NDK r10e
+（Linux zip 的 SHA-256：`ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c`）可以单独重建
+用于 KitKat 对照的库。脚本固定 IJKPlayer 与 WolfSSL 的源码提交，并记录各 ABI 的有效 FFmpeg 配置和校验值。
+
+```sh
+export ANDROID_NDK_R10E=/path/to/android-ndk-r10e
+./scripts/ijk-api19/prepare-ijk-api19-lab.sh x86 app/build/ijk-api19
+./scripts/ijk-api19/prepare-ijk-api19-lab.sh armv7a app/build/ijk-api19
+```
+
+构建保留 VP6/VP8/VP9、H.263、MPEG‑4 Part 2、FLV、HLS 和 WebM；JNI 目标 API 19，ARMv7 实验版不要求 NEON。
+Linux 与打包主机可以不同；完整复制输出的 ABI 目录、校验清单和构建说明到打包主机的 `app/build/ijk-api19`。
+显式测试时可把这些库按原有文件名打进 APK：Debug 需要 ARMv7 与 x86 产物，Release 只需要 ARMv7。
+
+```sh
+./gradlew -PijkApi19 :app:assembleDebug :app:assembleRelease
+./gradlew -PijkApi19 -PkitkatIjkTest :app:assembleDebugAndroidTest
+```
+
+打包前检查 SHA-256、源提交、补丁、ELF 架构及依赖名；其它原生库照常打包。`-PijkApi19` 禁止与
+双库开关或 `-PemuArm64` 混用。单库候选在 Android 4.4/5.x 仍请求单文件，在 Android 6.0 及以上可以验证 DASH。
+旧系统测试可传入 `-e legacyExpectedSdk 21` 验证 API 21，默认仍为 API 19。全量替换仍需验证实际 HTTPS/直播、
+播放器回退和老设备性能；该选项不接入默认打包或发版。
+
 ### 原生仪器测试
 
 准备一个支持 HTTP Range 的本地服务，在同一目录提供 15 秒的 H.264 视频 `v.mp4` 和 AAC 音频 `a.mp4`（独立 fMP4 文件）。例如用 FFmpeg 生成测试素材：
@@ -113,6 +178,27 @@ adb reverse tcp:18936 tcp:18936
 ```
 
 测试覆盖双轨识别、播放时钟、跳转至 9 秒、单文件打开和双轨首选地址返回 404 后的备用地址切换。没有传入素材地址时不运行该专项测试。
+上游源码候选可用相同的 Range 服务另提供 VP9 + Opus 的 WebM，并额外设置
+`-Pandroid.testInstrumentationRunnerArguments.vp9Fixture=http://127.0.0.1:18936/vp9.webm`。
+这个回归主动关闭 MediaCodec 并检查 FFmpeg 确实解出 VP9 帧。`vp9.webm` 可用同一 `testsrc2` 和
+`sine` 作为输入，指定 `-c:v libvpx-vp9 -c:a libopus -shortest` 生成。
+
+#### Android 4.4 兼容验收
+
+在带 x86 镜像的 Android 4.4（API 19）模拟器上，用同一个 Range 服务提供 H.264 MP4。API 19
+没有 `adb reverse`，原生 Android 模拟器访问宿主机使用 `10.0.2.2`。测试依赖 Dalvik 的原生
+Instrumentation，避免 AndroidX runner 在应用初始化前无法加载 tracing 类。
+
+```sh
+./gradlew -PijkDashDual -PijkDashUpstream -PkitkatIjkTest :app:assembleDebug :app:assembleDebugAndroidTest
+adb -s <api19-serial> install --no-streaming -r -t app/build/outputs/apk/debug/app-debug.apk
+adb -s <api19-serial> install --no-streaming -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s <api19-serial> shell am instrument -w -r -e kitkatFixture http://10.0.2.2:18936/v.mp4 \
+  com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest
+```
+
+该用例验证双库包在 KitKat 关闭 DASH 并实际加载原 `libijkplayer.so`，走软件解码且播放进度前进。
+它不验证现代旁路库能在旧系统加载，也不替代 ARMv7 真机验证。
 
 ## 播放器按钮布局
 

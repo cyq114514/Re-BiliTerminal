@@ -33,7 +33,7 @@ public final class PlaybackQualityPolicy {
     }
 
     private static final java.util.Set<Integer> SUPPORTED = new java.util.HashSet<>(
-            choices(com.RobinNotBad.BiliClient.BuildConfig.IJK_DASH).values());
+            choices(IjkBackend.supportsDash()).values());
 
     public static boolean valid(int quality) {
         return SUPPORTED.contains(quality);
