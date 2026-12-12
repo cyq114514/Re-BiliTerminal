@@ -166,12 +166,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     /** 全部圆周按钮按 id 索引，便于顺序串/显隐配置（与 BUTTON_IDS 对应）。 */
     private final ImageButton[] orbitButtons = new ImageButton[BUTTON_IDS.length];
 
-    // 「更多」展开弧槽：5 槽（2 缓冲 + 3 可见），端点 -38°/46°，可见 -17°/4°/25°
-    private static final int[] MORE_SLOT_ANGLES = {-38, -17, 4, 25, 46};
+    // 「更多」展开弧槽：5 槽（2 缓冲 + 3 可见），对称布置在 ±38° 的固定按钮之间
+    private static final int[] MORE_SLOT_ANGLES = {-34, -17, 0, 17, 34};
     private static final int MORE_VISIBLE = 3;
     private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
-    private static final float SLOT_STEP_DEG = 21f;
-    private static final float SLOT_VISIBLE_EDGE = 30f;
+    private static final float SLOT_STEP_DEG = 17f;
+    private static final float SLOT_VISIBLE_EDGE = 17f;
     private ImageButton[] moreSlots;
     private final float[] slotAngles = new float[MORE_SLOT_COUNT];
     /** 槽位当前绑定的功能缓存：滚动逐帧只在「功能真的变了」时才重设图标/背景，
@@ -946,11 +946,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                     slotBoundIdx[i] = idx;
                     slotBoundAction[i] = ma;
                 }
-                float alpha = 1f;
-                if (angle < -SLOT_VISIBLE_EDGE)
-                    alpha = Math.max(0f, 1f - (-SLOT_VISIBLE_EDGE - angle) / 8f);
-                else if (angle > SLOT_VISIBLE_EDGE)
-                    alpha = Math.max(0f, 1f - (angle - SLOT_VISIBLE_EDGE) / 16f);
+                // 滚动到固定按钮前退出命中区域，避免半透明槽位截获点击。
+                float alpha = Math.max(0f, Math.min(1f, SLOT_VISIBLE_EDGE + 1f - Math.abs(angle)));
                 b.setAlpha(alpha);
                 b.setVisibility(alpha <= 0.01f ? View.INVISIBLE : View.VISIBLE);
             } else {
@@ -988,9 +985,15 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //此前 30*scale 偏小+背景滤镜问题导致"就剩一个小点"
             placeOnOrbit(btn, buttonAngles[i], d, d);
         }
-        // 更多弧槽
-        for (int i = 0; i < MORE_SLOT_COUNT; i++)
-            placeOnOrbit(moreSlots[i], slotAngles[i], d, d);
+        // 以竖向触控矩形计算间隙。既要避开 ±38° 固定键，也要避开相邻的滚动槽。
+        int gap = (int) (orbitR * (Math.sin(Math.toRadians(38)) - Math.sin(Math.toRadians(18))));
+        int slotRadius = Math.max(1, Math.min(gap - btnR, (int) (orbitR * 0.14f)));
+        for (int i = 0; i < MORE_SLOT_COUNT; i++) {
+            ImageButton slot = moreSlots[i];
+            int pad = slotRadius / 3;
+            slot.setPadding(pad, pad, pad, pad);
+            placeOnOrbit(slot, slotAngles[i], slotRadius * 2, slotRadius * 2);
+        }
         // 展开区滚动覆盖层：覆盖整段展开弧(-38°~38° 及轨道内外缘)的外接矩形。
         // 覆盖到轨道内缘(圆心方向)与外缘(半径外扩一个按钮)，让「按钮之间」「按钮与轨道
         // 边缘之间」的空白都能滚。它是最底层子 View，圆周/弧槽按钮在其上层，不挡点击；
@@ -1102,7 +1105,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     }
 
     public void setMoreOpened(boolean opened) {
+        if (opened && isLocked) return;
         this.moreOpened = opened;
+        if (!opened) removeCallbacks(crownIdle);
         if (opened) {
             moreScroll = 0f;
         }
@@ -1114,7 +1119,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     /** 表冠（旋转编码器）滚动更多展开区：一格对应一个槽位；返回 true 表示已消费。 */
     public boolean onCrownScroll(float axisValue) {
-        if (!moreOpened || isLocked) return false;
+        if (!moreOpened || isLocked || getVisibility() != VISIBLE) return false;
         //AXIS_SCROLL 正值/负值对应上下；把一格映射成约一个槽位的滚动量
         setScrollOffset(moreScroll - axisValue);
         call(host -> host.qookieScrollActive(true));
@@ -1139,6 +1144,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     public void setLocked(boolean locked) {
         this.isLocked = locked;
+        if (locked) setMoreOpened(false);
         removeCallbacks(hideLockHint);
         int hidden = locked ? View.GONE : View.VISIBLE;
         if (locked) {

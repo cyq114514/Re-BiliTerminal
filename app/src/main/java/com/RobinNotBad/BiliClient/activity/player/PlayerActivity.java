@@ -1177,6 +1177,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             boolean doublemove_enabled = SharedPreferencesUtil.getBoolean("player_doublemove", true);
 
             layout_control.setOnTouchListener((v, event) -> {
+                if (consumeLockedTouch(event)) return true;
                 if (doubleTapGestureDetector != null) {
                     doubleTapGestureDetector.onTouchEvent(event);
                 }
@@ -1326,6 +1327,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             });
         } else {
             layout_control.setOnTouchListener((view, motionEvent) -> {
+                if (consumeLockedTouch(motionEvent)) return true;
                 if (doubleTapGestureDetector != null) {
                     doubleTapGestureDetector.onTouchEvent(motionEvent);
                 }
@@ -1369,6 +1371,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
         // 这个管长按开始
         layout_control.setOnLongClickListener(view -> {
+            if (qookieLocked) return true;
             if (SharedPreferencesUtil.getBoolean("player_longclick", true) && ijkPlayer != null && isPlaying
                     && !isLiveMode) {
                 if (!onLongClick && !gesture_click_disabled) {
@@ -1389,6 +1392,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return false;
         });
 
+    }
+
+    // 子控件（解锁键）优先分发；画面上的其余手势在进入双击、缩放、横滑和长按前截断。
+    private boolean consumeLockedTouch(MotionEvent event) {
+        if (!qookieLocked || qookieHud == null) return false;
+        if (event.getActionMasked() == MotionEvent.ACTION_UP) qookieHud.peekLockButton();
+        return true;
     }
 
     private void autohideReset() {
@@ -1839,9 +1849,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     if (btn_rotate != null) btn_rotate.performClick();
                 }
                 @Override public void qookieQuality() {
-                    if (btn_quality != null && btn_quality.getVisibility() == View.VISIBLE)
-                        btn_quality.performClick();
-                    else MsgUtil.showMsg("直播无清晰度选项");
+                    if (isLiveMode) MsgUtil.showMsg("直播无清晰度选项");
+                    else if (!isOnlineVideo || isThirdPartyPlayback) MsgUtil.showMsg("当前视频不支持切换清晰度");
+                    else showQualitySelectorCard();
                 }
                 @Override public void qookieCapAction() {
                     int cap = SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
@@ -2039,6 +2049,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void toggleQookieLock() {
         qookieLocked = !qookieLocked;
         if (qookieHud != null) {
+            doubleTapPending = false;
+            seekDragActive = false;
+            gesture_click_disabled = false;
             qookieHud.setLocked(qookieLocked);
             //锁定态锁头要一直可见，不能被自动隐藏；解锁后恢复常规自动隐藏节奏
             qookieHud.animate().cancel();
@@ -2096,6 +2109,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qookieEdgeBar.setVisibility((!show || qookieLocked) ? View.VISIBLE : View.GONE);
         if (qookieHud != null && !qookieLocked) {
             qookieHud.animate().cancel();
+            if (!show && qookieHud.isMoreOpened()) qookieHud.setMoreOpened(false);
             if (show) {
                 if (qookieHud.getVisibility() != View.VISIBLE) {
                     qookieHud.setAlpha(0f);
@@ -6828,6 +6842,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     public boolean onGenericMotionEvent(MotionEvent event) {
         if (event.getAction() == MotionEvent.ACTION_SCROLL
                 && event.getSource() == android.view.InputDevice.SOURCE_ROTARY_ENCODER) {
+            if (qookieLocked) return true;
             //qookie 更多菜单展开时：表冠优先滚动右侧更多列表，绝不缩放视频（用户要求）
             if (qookie_layout && qookieHud != null && qookieHud.isMoreOpened()) {
                 float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
@@ -7906,11 +7921,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     subtitles = null;
                     subtitleLinks = null;
                     subtitle_selected = -1;
-                    viewPoints = null;
-                    viewPointAdapter = null;
-                    if (btn_viewpoint != null) {
-                        btn_viewpoint.setVisibility(View.GONE);
-                    }
+                    resetViewPoints();
 
                     interactionData = null;
                     currentEdgeId = 0;
@@ -8091,24 +8102,42 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private List<ViewPoint> viewPoints;
     private ViewPointAdapter viewPointAdapter;
 
+    // 只随内容切换递增，同一 P 的清晰度切换不应作废正在返回的分段。
+    private volatile int viewPointGeneration;
+
+    private void resetViewPoints() {
+        viewPointGeneration++;
+        viewPoints = null;
+        viewPointAdapter = null;
+        if (btn_viewpoint != null) btn_viewpoint.setVisibility(View.GONE);
+        if (qookieHud != null) qookieHud.setViewpointAvailable(false);
+        if (card_viewpoint_selector != null && card_viewpoint_selector.getVisibility() == View.VISIBLE) {
+            card_viewpoint_selector.setVisibility(View.GONE);
+            layout_card_bg.setVisibility(View.GONE);
+        }
+    }
+
     private void loadViewPoints() {
+        final int generation = viewPointGeneration;
+        final long requestedAid = aid, requestedCid = cid;
         CenterThreadPool.run(() -> {
             try {
-                Logu.d("视频分段", "开始加载分段数据 aid=" + aid + " cid=" + cid);
-                viewPoints = PlayerApi.getViewPoints(aid, cid);
-
-                if (viewPoints != null && !viewPoints.isEmpty()) {
-                    runOnUiThread(() -> {
-                        if (!destroyed && btn_viewpoint != null) {
-                            btn_viewpoint.setVisibility(View.VISIBLE);
-                            btn_viewpoint.setOnClickListener(view -> showViewPointSelectorCard());
-                            Logu.d("视频分段", "成功加载 " + viewPoints.size() + " 个分段");
-                        }
-                        if (!destroyed && qookieHud != null) qookieHud.setViewpointAvailable(true);
-                    });
-                } else {
-                    Logu.d("视频分段", "未获取到分段数据");
-                }
+                Logu.d("视频分段", "开始加载分段数据 aid=" + requestedAid + " cid=" + requestedCid);
+                List<ViewPoint> loaded = PlayerApi.getViewPoints(requestedAid, requestedCid);
+                runOnUiThread(() -> {
+                    if (destroyed || generation != viewPointGeneration || aid != requestedAid || cid != requestedCid) return;
+                    if (loaded == null || loaded.isEmpty()) {
+                        Logu.d("视频分段", "未获取到分段数据");
+                        return;
+                    }
+                    viewPoints = loaded;
+                    if (btn_viewpoint != null) {
+                        btn_viewpoint.setVisibility(View.VISIBLE);
+                        btn_viewpoint.setOnClickListener(view -> showViewPointSelectorCard());
+                    }
+                    if (qookieHud != null) qookieHud.setViewpointAvailable(true);
+                    Logu.d("视频分段", "成功加载 " + loaded.size() + " 个分段");
+                });
             } catch (Exception e) {
                 Logu.e("视频分段", "加载失败: " + e.getMessage());
                 e.printStackTrace();
@@ -8126,7 +8155,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 viewPointAdapter = new ViewPointAdapter();
                 viewPointAdapter.setLegacyStyle(legacy_control_layout);
                 viewPointAdapter.setData(viewPoints);
+                final int generation = viewPointGeneration;
                 viewPointAdapter.setOnItemClickListener(index -> {
+                    if (generation != viewPointGeneration || viewPoints == null) return;
                     layout_card_bg.setVisibility(View.GONE);
                     card_viewpoint_selector.setVisibility(View.GONE);
                     if (index >= 0 && index < viewPoints.size()) {
@@ -8641,11 +8672,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     subtitles = null;
                     subtitleLinks = null;
                     subtitle_selected = -1;
-                    viewPoints = null;
-                    viewPointAdapter = null;
-                    if (btn_viewpoint != null) {
-                        btn_viewpoint.setVisibility(View.GONE);
-                    }
+                    resetViewPoints();
                     
                     interactionData = newData;
                     currentQuestion = null;
