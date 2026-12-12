@@ -180,6 +180,18 @@ public class SettingUIActivity extends BaseActivity {
                 });
             }
 
+            //封面卡片「仅在推荐页启用」：即时写 SP
+            SwitchMaterial coverOnlyRec = findViewById(R.id.switch_cover_only_recommend);
+            if (coverOnlyRec != null) {
+                coverOnlyRec.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false));
+                coverOnlyRec.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    if (isChecked == SharedPreferencesUtil.getBoolean(
+                            SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false)) return;
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, isChecked);
+                });
+            }
+
             SwitchMaterial newUi = findViewById(R.id.switch_new_ui);
             newUi.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true));
             newUi.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -482,6 +494,10 @@ public class SettingUIActivity extends BaseActivity {
                                         SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false);
                                 SwitchMaterial coverCardReset = findViewById(R.id.switch_cover_card);
                                 if (coverCardReset != null) coverCardReset.setChecked(false);
+                                SharedPreferencesUtil.putBoolean(
+                                        SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false);
+                                SwitchMaterial coverOnlyRecReset = findViewById(R.id.switch_cover_only_recommend);
+                                if (coverOnlyRecReset != null) coverOnlyRecReset.setChecked(false);
                                 //主题配色一并恢复：#FE679A 及其派生色与原版完全一致
                                 ThemeManager.resetToDefault();
                                 updateBgImageState();

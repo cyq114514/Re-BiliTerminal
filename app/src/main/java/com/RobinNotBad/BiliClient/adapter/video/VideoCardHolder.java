@@ -38,7 +38,9 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         duration = itemView.findViewById(R.id.text_duration);
         progressLine = itemView.findViewById(R.id.progress_line);
         cover = itemView.findViewById(R.id.img_cover);
-        coverStyle = VideoCardAdapter.coverStyleEnabled();
+        //是否为封面布局由实际布局决定（封面布局有独有遮罩 cover_shade）：
+        //这样不管开关状态如何变化，复用视图都不会错配。
+        coverStyle = itemView.findViewById(R.id.cover_shade) != null;
         if (coverStyle && cover instanceof com.RobinNotBad.BiliClient.ui.widget.RatioImageView) {
             ((com.RobinNotBad.BiliClient.ui.widget.RatioImageView) cover).setRatio(GlideUtil.COVER_RATIO);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);

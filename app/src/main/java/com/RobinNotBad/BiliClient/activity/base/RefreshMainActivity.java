@@ -75,17 +75,13 @@ public class RefreshMainActivity extends InstanceActivity {
         });
         ImageAutoLoadScrollListener.install(recyclerView);
 
-        //顶栏一键刷新按钮：与下拉刷新等价，另外把列表滚回顶部。
-        //用户诉求原文：推荐流往下翻多了没有想看的内容，得先点别的入口再切回首页才有新内容
+        //顶栏固定刷新按钮已由「嵌入列表顶部、随页面滚动的刷新 chip」取代：
+        //两者同时显示会造成刷新按钮重复（动态/推荐等主页），这里强制隐藏固定按钮，
+        //仍保留长按顶栏时间这一刷新入口。
         refreshButton = findViewById(R.id.btn_refresh);
         pageTitle = findViewById(R.id.pageName);
-        if (refreshButton != null) {
-            refreshButton.setOnClickListener(v -> triggerRefresh());
-            //显示开关（1.3.3 反馈：刷新按钮老是误触）；关闭后长按顶栏时间仍是刷新入口
-            boolean showRefresh = shouldShowRefreshButton();
-            refreshButton.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
-            syncTitleMargin(showRefresh);
-        }
+        if (refreshButton != null) refreshButton.setVisibility(View.GONE);
+        syncTitleMargin(false);
         //长按时钟与刷新按钮等价：从列表顶部重新加载。
         View timeText = findViewById(R.id.timeText);
         if (timeText != null) timeText.setOnLongClickListener(v -> {
@@ -147,13 +143,7 @@ public class RefreshMainActivity extends InstanceActivity {
         refreshListener = listener;
         swipeRefreshLayout.setOnRefreshListener(listener);
         swipeRefreshLayout.setEnabled(true);
-        //注册了刷新回调才露出按钮：没注册的页面点了不会有任何反应；
-        //显隐同时吃「显示主页刷新按钮」开关，避免开关关闭后被这里重新亮回来
-        if (refreshButton != null) {
-            boolean showRefresh = shouldShowRefreshButton();
-            refreshButton.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
-            syncTitleMargin(showRefresh);
-        }
+        //固定刷新按钮已让位给随滚动 chip，此处不再把它重新亮回来（避免刷新按钮重复）
         //随滚动刷新按钮：注册了回调且开关打开才显示
         boolean show = refreshListener != null
                 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE, true);

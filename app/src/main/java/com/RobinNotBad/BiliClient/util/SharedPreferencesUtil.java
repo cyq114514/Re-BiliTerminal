@@ -129,8 +129,10 @@ public class SharedPreferencesUtil {
     /** 发私信键滚动隐藏的累计距离阈值（dp），数值项：默认 48 */
     public static final String QOOKIE_PM_HIDE_THRESHOLD_DP = "qookie_pm_hide_threshold_dp";
     // ---- qookie 页面样式设置 ----
-    /** 视频卡片样式：开=封面铺满整卡+顶部渐变黑罩+单行滚动标题；关闭保持原版左图右文。默认关 */
+    /** 视频卡片样式：开=封面铺满整卡+顶部渐变黑罩+单行滚动标题；关闭保持原版左图右文。默认关。不再要求 qookie 主题 */
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
+    /** 封面卡片「仅在推荐页启用」：开=只在推荐页用封面卡片样式，其它页面仍原版左图右文；默认关 */
+    public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
     /** 下拉刷新页顶部随滚动的刷新按钮显示开关。默认开 */
     public static final String REFRESH_SCROLL_BUTTON_ENABLE = "refresh_scroll_button_enable";
     /** 所有列表页从屏幕正中间开始滚动、最下方内容也能滚到屏幕正中。默认开 */

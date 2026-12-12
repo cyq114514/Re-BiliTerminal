@@ -240,6 +240,7 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterScroll();
     }
 
     @Override
@@ -248,6 +249,7 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterScroll();
     }
 
     @Override
@@ -256,6 +258,18 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterScroll();
+    }
+
+    /**
+     * 页面样式：让主列表从屏幕正中间开始滚动、末项也能滚到屏幕正中。
+     * 统一放在 setContentView 里，覆盖所有页面（含评论详情、视频详情等不继承
+     * RefreshListActivity/Fragment/MainActivity 的页面）。只作用于 {@code R.id.recyclerView}
+     * 且为垂直列表，horizontal/嵌套横滑列表不受影响；开关关闭时自动还原。
+     */
+    private void applyScreenCenterScroll() {
+        com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll
+                .applyFromRoot(getWindow().getDecorView());
     }
 
     /**
@@ -1008,6 +1022,8 @@ public class BaseActivity extends AppCompatActivity {
         if (audioCapsuleTicker != null) audioCapsuleTicker.start(true);
         if (!(this instanceof InstanceActivity)) setTopbarExit();
         setRound();
+        //屏幕正中滚动：每次回前台重算（幂等），设置页切换开关后返回即时生效
+        applyScreenCenterScroll();
         //每次回到前台都补一次（幂等）：装饰层若被系统摘掉/重建，这里能把它补回去
         installAmbient();
         if (eventBusEnabled() && !eventBusInit) {

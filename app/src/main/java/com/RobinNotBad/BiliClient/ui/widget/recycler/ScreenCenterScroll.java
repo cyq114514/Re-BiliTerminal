@@ -1,7 +1,9 @@
 package com.RobinNotBad.BiliClient.ui.widget.recycler;
 
 import android.view.View;
+import android.view.ViewGroup;
 
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
@@ -19,9 +21,13 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
  * {@link SharedPreferencesUtil#SCREEN_CENTER_SCROLL_ENABLE} 控制，默认开。
  *
  * <p>② 刷新按钮预留：随滚动刷新 chip 是叠在列表顶部（layout_gravity=top）的悬浮层，
- * 若列表顶部无 padding，chip 会压住第一张卡片。顶部 padding 恒预留 {@link #CHIP_RESERVE_DP}，
- * 让 chip 有自己的「座位」。该预留与屏幕正中所需 padding 取较大值（不累加）：
- * 屏幕正中开时预留被更大的正中 padding 覆盖，关时至少留 chip 空间，始终不重合。
+ * 若列表顶部无 padding，chip 会压住第一张卡片。仅当列表同一父容器里确有 chip 时，顶部
+ * padding 预留 {@link #CHIP_RESERVE_DP}，让 chip 有自己的「座位」；无 chip 的详情/设置页
+ * 不预留，避免顶部空白。该预留与屏幕正中所需 padding 取较大值（不累加）。
+ *
+ * <p>③ 覆盖范围：三个 Refresh 基类各自 apply，其余页面由 BaseActivity 的 setContentView /
+ * onStart 统一 {@link #applyFromRoot(View)}，只作用于垂直列表（横向/嵌套横滑不参与）。
+ * 屏幕正中关闭且无 chip 时还原到原始 padding，开关切换即时生效。
  *
  * <p>幂等：效果前的原始 padding 存 {@code R.id.screen_center_original_padding}，
  * 重复调用从原始值重算，不累加。
@@ -69,25 +75,64 @@ public final class ScreenCenterScroll {
         return Math.round(viewHeight * 0.4f);
     }
 
+    /**
+     * 从整个页面根 View 找主列表 {@code R.id.recyclerView} 并应用。
+     * 供 BaseActivity 的 setContentView 统一调用，覆盖所有不继承三个 Refresh 基类的页面
+     * （评论详情、视频详情等）。只对垂直列表生效，横向/小列表不受影响。
+     */
+    public static void applyFromRoot(View root) {
+        if (root == null) return;
+        View list = root.findViewById(R.id.recyclerView);
+        if (list instanceof RecyclerView) apply((RecyclerView) list);
+    }
+
+    /** 仅当列表同一父容器里有刷新 chip 时才预留顶部空间，避免给无 chip 的页面留空白。 */
     private static int chipReservePx(RecyclerView list) {
+        boolean hasChip = false;
+        android.view.ViewParent p = list.getParent();
+        if (p instanceof ViewGroup) {
+            hasChip = ((ViewGroup) p).findViewById(R.id.scroll_refresh_chip) != null;
+        }
+        if (!hasChip) return 0;
         float density = list.getResources().getDisplayMetrics().density;
         return Math.round(CHIP_RESERVE_DP * density);
     }
 
+    /** 只有垂直线性/网格列表才做屏幕正中滚动；横向列表跳过。 */
+    private static boolean isVerticalList(RecyclerView list) {
+        RecyclerView.LayoutManager lm = list.getLayoutManager();
+        if (!(lm instanceof LinearLayoutManager)) return false;
+        return ((LinearLayoutManager) lm).getOrientation() == LinearLayoutManager.VERTICAL;
+    }
+
+    /** 延迟重试上限：setContentView 早期调用时，等子类 setLayoutManager + 布局完成 */
+    private static final int MAX_RETRY = 30;
+
     /**
-     * 应用统一顶部 padding。列表尚未布局完成时 post 一次，布局好后再算。
-     * 注意：即使屏幕正中开关关闭，也要保留 chip 预留空间，否则 chip 压住第一张卡片。
+     * 应用统一 padding：屏幕正中 +（有 chip 时）顶部预留。
+     * 未布局或 LayoutManager 未就绪时 post 重试，布局好后再算。
      */
     public static void apply(final RecyclerView list) {
         if (list == null) return;
-        if (list.getWidth() <= 0 || list.getHeight() <= 0) {
-            list.post(() -> applyWhenLaidOut(list));
+        //未布局或 LayoutManager 还没设置（异步加载页面在回调里才 setLayoutManager）：
+        //post 到下一帧重试，直到就绪，否则 isVerticalList 会误判为 false 而永久跳过。
+        if (list.getWidth() <= 0 || list.getHeight() <= 0 || list.getLayoutManager() == null) {
+            Object tag = list.getTag(R.id.screen_center_retry_count);
+            int tries = tag instanceof Integer ? (Integer) tag : 0;
+            if (tries >= MAX_RETRY) return;
+            final int next = tries + 1;
+            list.setTag(R.id.screen_center_retry_count, next);
+            list.post(() -> apply(list));
             return;
         }
+        list.setTag(R.id.screen_center_retry_count, null);
         applyWhenLaidOut(list);
     }
 
     private static void applyWhenLaidOut(RecyclerView list) {
+        //非垂直列表（横向 chips、嵌套横滑）不参与，避免被加 padding 破坏布局
+        if (!isVerticalList(list)) return;
+
         int[] original = originalPadding(list);
         int reserve = chipReservePx(list);
 
@@ -108,6 +153,11 @@ public final class ScreenCenterScroll {
         }
 
         int padTop = combineTopPadding(centerTop, reserve);
+        //屏幕正中关且无 chip 预留：无需任何 padding，还原到原始值（开关关闭即时生效）
+        if (padTop == 0 && centerBottom == 0) {
+            restore(list);
+            return;
+        }
         list.setClipToPadding(false);
         list.setPadding(original[0], original[1] + padTop, original[2], original[3] + centerBottom);
     }

@@ -104,16 +104,33 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         this.highlightKeyword = keyword;
     }
 
-    /** qookie 视频卡片样式：开=封面铺满整卡，关闭=原版左图右文 */
+    /** 视频卡片封面样式是否启用（不再依赖 qookie 主题全局开关）。默认关 */
     public static boolean coverStyleEnabled() {
-        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false)
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false);
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false);
+    }
+
+    /**
+     * 结合当前页面判断最终是否用封面卡片样式：
+     * 封面样式开，且未开「仅在推荐页」限制、或当前页面就是推荐页时生效。
+     * 「仅推荐页」用类名判断，避免把 MainActivity 内的推荐 Fragment 也算进来时误判——
+     * 这里按 Activity 简单类名判断即可（推荐页为 RecommendActivity）。
+     */
+    public static boolean coverStyleEnabled(Context context) {
+        if (!coverStyleEnabled()) return false;
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false))
+            return true;
+        return context != null && isRecommendPage(context);
+    }
+
+    private static boolean isRecommendPage(Context context) {
+        String name = context.getClass().getSimpleName();
+        return "RecommendActivity".equals(name);
     }
 
     @NonNull
     @Override
     public VideoCardHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        int layout = coverStyleEnabled() ? R.layout.cell_video_list_cover : R.layout.cell_video_list;
+        int layout = coverStyleEnabled(this.context) ? R.layout.cell_video_list_cover : R.layout.cell_video_list;
         View view = LayoutInflater.from(this.context).inflate(layout, parent, false);
         return new VideoCardHolder(view);
     }
