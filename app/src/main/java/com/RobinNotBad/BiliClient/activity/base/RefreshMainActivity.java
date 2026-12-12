@@ -72,23 +72,9 @@ public class RefreshMainActivity extends InstanceActivity {
         });
         ImageAutoLoadScrollListener.install(recyclerView);
 
-        //顶栏一键刷新按钮：与下拉刷新等价，另外把列表滚回顶部。
-        //用户诉求原文：推荐流往下翻多了没有想看的内容，得先点别的入口再切回首页才有新内容
         refreshButton = findViewById(R.id.btn_refresh);
         pageTitle = findViewById(R.id.pageName);
-        if (refreshButton != null) {
-            refreshButton.setOnClickListener(v -> triggerRefresh());
-            //显示开关（1.3.3 反馈：刷新按钮老是误触）；关闭后长按顶栏时间仍是刷新入口
-            boolean showRefresh = shouldShowRefreshButton();
-            refreshButton.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
-            syncTitleMargin(showRefresh);
-        }
-        //长按时钟与刷新按钮等价：从列表顶部重新加载。
-        View timeText = findViewById(R.id.timeText);
-        if (timeText != null) timeText.setOnLongClickListener(v -> {
-            triggerRefresh();
-            return true;
-        });
+        bindRefreshActions();
     }
 
     private View refreshButton;
@@ -112,6 +98,45 @@ public class RefreshMainActivity extends InstanceActivity {
             pageTitle.setLayoutParams(lp);
         }
     }
+    private void bindRefreshActions() {
+        boolean round = getScreenProfile().specialPagesRound;
+        boolean show = bindRefreshActions(refreshButton, findViewById(R.id.top),
+                findViewById(R.id.timeText), round, shouldShowRefreshButton(),
+                refreshListener == null ? null : this::triggerRefresh);
+        if (refreshButton != null) syncTitleMargin(show);
+    }
+
+    static boolean bindRefreshActions(View button, View titleBar, View clock,
+                                      boolean round, boolean showButton, Runnable refresh) {
+        boolean show = refresh != null && !round && showButton;
+        if (button != null) {
+            button.setVisibility(show ? View.VISIBLE : View.GONE);
+            button.setOnClickListener(show ? v -> refresh.run() : null);
+        }
+        View.OnLongClickListener action = refresh == null ? null : v -> {
+            refresh.run();
+            return true;
+        };
+        // Bind only the long click; a tap still uses the page's existing menu/back handler.
+        if (round && titleBar != null) setRefreshLongClick(titleBar, action);
+        // Preserve the old clock shortcut on both shapes, including when the button is disabled.
+        if (clock != null) setRefreshLongClick(clock, action);
+        return show;
+    }
+
+    private static void setRefreshLongClick(View view, View.OnLongClickListener action) {
+        view.setOnLongClickListener(action);
+        view.setLongClickable(action != null);
+        if (action != null) {
+            androidx.core.view.ViewCompat.replaceAccessibilityAction(view,
+                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+                    view.getResources().getString(R.string.refresh), (v, args) -> action.onLongClick(v));
+        } else {
+            androidx.core.view.ViewCompat.removeAccessibilityAction(view,
+                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_LONG_CLICK);
+        }
+    }
+
     private SwipeRefreshLayout.OnRefreshListener refreshListener;
 
     /**
@@ -139,14 +164,8 @@ public class RefreshMainActivity extends InstanceActivity {
     public void setOnRefreshListener(SwipeRefreshLayout.OnRefreshListener listener) {
         refreshListener = listener;
         swipeRefreshLayout.setOnRefreshListener(listener);
-        swipeRefreshLayout.setEnabled(true);
-        //注册了刷新回调才露出按钮：没注册的页面点了不会有任何反应；
-        //显隐同时吃「显示主页刷新按钮」开关，避免开关关闭后被这里重新亮回来
-        if (refreshButton != null) {
-            boolean showRefresh = shouldShowRefreshButton();
-            refreshButton.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
-            syncTitleMargin(showRefresh);
-        }
+        swipeRefreshLayout.setEnabled(listener != null);
+        bindRefreshActions();
     }
 
     public void setRefreshing(boolean bool) {

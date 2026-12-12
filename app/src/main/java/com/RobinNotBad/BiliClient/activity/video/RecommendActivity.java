@@ -57,12 +57,6 @@ public class RecommendActivity extends RefreshMainActivity {
     }
 
     @Override
-    protected boolean shouldShowRefreshButton() {
-        // 圆屏推荐页用下拉或长按时钟刷新，避免点标题打开菜单时误碰刷新。
-        return !getScreenProfile().specialPagesRound && super.shouldShowRefreshButton();
-    }
-
-    @Override
     protected void onResume() {
         super.onResume();
         //自动检查更新：推荐页是新版默认首页，回到这里时触发
