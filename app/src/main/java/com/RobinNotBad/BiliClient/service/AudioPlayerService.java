@@ -922,6 +922,8 @@ public class AudioPlayerService extends Service {
                 + " host=" + urlHost(source) + " src=" + urlTail(source));
         try {
             IjkMediaPlayer mp = new IjkMediaPlayer();
+            // Claim ownership before options, data source or prepare can throw.
+            player = mp;
             currentPlayer = mp;
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "vn", 1);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", 48);
@@ -1118,7 +1120,6 @@ public class AudioPlayerService extends Service {
                 }
             }
             mp.prepareAsync();
-            player = mp;
             positionMs = 0;
             durationMs = 0;
             notifyState();
@@ -1147,6 +1148,8 @@ public class AudioPlayerService extends Service {
             startupWatchdog = watchdog;
             mainHandler.postDelayed(watchdog, STARTUP_WATCHDOG_MS);
         } catch (Throwable t) {
+            // Detach failed instances even when falling back to buffering, without waiting on JNI.
+            releasePlayer();
             diag("创建播放器失败: " + t);
             if (!local && index + 1 < urls.size()) {
                 prepareAndPlay(urls, item, false, index + 1);
