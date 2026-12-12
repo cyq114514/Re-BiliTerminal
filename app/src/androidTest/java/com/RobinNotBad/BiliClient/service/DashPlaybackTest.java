@@ -71,8 +71,12 @@ public class DashPlaybackTest {
             player.prepareAsync();
             assertTrue("VP9 WebM prepare", prepared.await(15, TimeUnit.SECONDS));
             assertEquals(IjkMediaPlayer.FFP_PROPV_DECODER_AVCODEC, player.getVideoDecoder());
-            assertEquals("vp9", player.getMediaInfo().mVideoDecoderImpl.trim());
-            assertEquals("opus", player.getMediaInfo().mAudioDecoderImpl.trim());
+            String videoDecoder = player.getMediaInfo().mVideoDecoderImpl;
+            String audioDecoder = player.getMediaInfo().mAudioDecoderImpl;
+            assertEquals("VP9 video decoder; vp9Fixture must contain a VP9 video track",
+                    "vp9", videoDecoder == null ? null : videoDecoder.trim());
+            assertEquals("Opus audio decoder; vp9Fixture must contain an Opus audio track",
+                    "opus", audioDecoder == null ? null : audioDecoder.trim());
             player.start();
             long deadline = SystemClock.elapsedRealtime() + 5000;
             while (player.getVideoDecodeFramesPerSecond() <= 0 && SystemClock.elapsedRealtime() < deadline) {

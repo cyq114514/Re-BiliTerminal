@@ -180,8 +180,16 @@ adb reverse tcp:18936 tcp:18936
 测试覆盖双轨识别、播放时钟、跳转至 9 秒、单文件打开和双轨首选地址返回 404 后的备用地址切换。没有传入素材地址时不运行该专项测试。
 上游源码候选可用相同的 Range 服务另提供 VP9 + Opus 的 WebM，并额外设置
 `-Pandroid.testInstrumentationRunnerArguments.vp9Fixture=http://127.0.0.1:18936/vp9.webm`。
-这个回归主动关闭 MediaCodec 并检查 FFmpeg 确实解出 VP9 帧。`vp9.webm` 可用同一 `testsrc2` 和
-`sine` 作为输入，指定 `-c:v libvpx-vp9 -c:a libopus -shortest` 生成。
+这个回归主动关闭 MediaCodec，检查 VP9、Opus 解码器以及实际解出的 VP9 帧。旧系统矩阵的纯视频
+样片不能直接用于此用例；用 `ffprobe` 确认样片同时包含视频和音频轨：
+
+```sh
+ffmpeg -f lavfi -i testsrc2=s=176x144:r=15:d=4 -f lavfi -i sine=frequency=523:sample_rate=48000 \
+  -map 0:v:0 -map 1:a:0 -c:v libvpx-vp9 -c:a libopus -shortest vp9.webm
+ffprobe -v error -show_entries stream=codec_name,codec_type -of csv=p=0 vp9.webm
+# vp9,video
+# opus,audio
+```
 
 #### Android 4.4 兼容验收
 
