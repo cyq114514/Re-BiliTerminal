@@ -149,6 +149,56 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void fadingMoreSlotsNeverOverlapFixedOrAdjacentButtons() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field slotsField = QookieHudView.class.getDeclaredField("moreSlots");
+        Field orbitField = QookieHudView.class.getDeclaredField("orbitButtons");
+        slotsField.setAccessible(true);
+        orbitField.setAccessible(true);
+        ImageButton[] slots = (ImageButton[]) slotsField.get(hud);
+        ImageButton[] orbitButtons = (ImageButton[]) orbitField.get(hud);
+        java.lang.reflect.Method offset = QookieHudView.class.getDeclaredMethod("setScrollOffset", float.class);
+        offset.setAccessible(true);
+        hud.setMoreOpened(true);
+        boolean sawFade = false;
+        for (int[] size : new int[][]{{160, 160}, {240, 280}, {384, 384}, {800, 480}}) {
+            int width = View.MeasureSpec.makeMeasureSpec(size[0], View.MeasureSpec.EXACTLY);
+            int height = View.MeasureSpec.makeMeasureSpec(size[1], View.MeasureSpec.EXACTLY);
+            for (int step = 0; step <= 64; step++) {
+                offset.invoke(hud, 1f + step / 64f);
+                hud.measure(width, height);
+                hud.layout(0, 0, size[0], size[1]);
+                for (int i = 0; i < slots.length; i++) {
+                    ImageButton slot = slots[i];
+                    if (slot.getVisibility() != View.VISIBLE) continue;
+                    assertTrue(slot.getWidth() > 0);
+                    android.graphics.Rect area = new android.graphics.Rect();
+                    slot.getHitRect(area);
+                    sawFade |= slot.getAlpha() > 0f && slot.getAlpha() < 1f;
+                    for (ImageButton fixed : orbitButtons) {
+                        if (fixed != null && fixed.getVisibility() == View.VISIBLE) {
+                            assertTouchRectsDisjoint(area, fixed);
+                        }
+                    }
+                    for (int j = i + 1; j < slots.length; j++) {
+                        if (slots[j].getVisibility() == View.VISIBLE) {
+                            assertTouchRectsDisjoint(area, slots[j]);
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue("at least one fading slot was laid out", sawFade);
+    }
+
+    private static void assertTouchRectsDisjoint(android.graphics.Rect area, View other) {
+        android.graphics.Rect bounds = new android.graphics.Rect();
+        other.getHitRect(bounds);
+        assertFalse("overlapping hit targets: " + area + " and " + bounds,
+                android.graphics.Rect.intersects(area, bounds));
+    }
+
+    @Test
     public void circleFillsShortSide() throws Exception {
         // 外圆即屏幕：圆屏半径应为短边一半（不是 viewBox 440 缩放到 175/440）。
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
