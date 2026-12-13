@@ -28,6 +28,7 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.adapter.dynamic.DynamicHolder;
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder;
 import com.RobinNotBad.BiliClient.api.DynamicApi;
+import com.RobinNotBad.BiliClient.util.DynamicSchedule;
 import com.RobinNotBad.BiliClient.api.EmoteApi;
 import com.RobinNotBad.BiliClient.api.ImageApi;
 import com.RobinNotBad.BiliClient.model.Dynamic;
@@ -78,7 +79,7 @@ public class SendDynamicActivity extends BaseActivity {
     //发布选项状态
     private boolean privatePub = false;
     private boolean closeComment = false;
-    private String timerPubTime = null;
+    private Long timerPubTime = null;
     private TextView optVisibilityText, optCommentText, optTimerText;
 
     //编辑模式（>0时为编辑已有文字动态）
@@ -179,12 +180,7 @@ public class SendDynamicActivity extends BaseActivity {
                 optCommentText.setText(closeComment ? "关闭评论" : "允许评论");
             });
             optTimer.setOnClickListener(view -> {
-                if (timerPubTime != null) {
-                    timerPubTime = null;
-                    optTimerText.setText("定时发布：关");
-                    return;
-                }
-                showTimerDatePicker();
+                if (!sending) showTimerOptions();
             });
 
 
@@ -195,6 +191,7 @@ public class SendDynamicActivity extends BaseActivity {
                         MsgUtil.showMsg("正在发送中");
                         return;
                     }
+                    if (editId == 0 && !checkSchedule(timerPubTime)) return;
                     String text = editText.getText().toString();
                     if (editId != 0) {
                         //编辑已有动态
@@ -238,6 +235,8 @@ public class SendDynamicActivity extends BaseActivity {
                         //发送缓冲（用户反馈 2026-11-07）：3 秒内同一目标只放行一次
                         if (!SendGuard.tryAcquire("dynamic_send")) return;
                         sending = true;
+                        final Long scheduledAt = timerPubTime;
+                        final String options = buildOptionsJson();
                         MsgUtil.showMsg("正在上传图片...");
                         CenterThreadPool.run(() -> {
                             try {
@@ -258,8 +257,12 @@ public class SendDynamicActivity extends BaseActivity {
                                 if (bundle != null) result.putExtras(bundle);
                                 result.putExtra("text", text);
                                 result.putExtra("pics", pics.toString());
-                                result.putExtra("options", buildOptionsJson());
+                                result.putExtra("options", options);
                                 runOnUiThread(() -> {
+                                    if (!checkSchedule(scheduledAt)) {
+                                        sending = false;
+                                        return;
+                                    }
                                     setResult(RESULT_OK, result);
                                     finish();
                                 });
@@ -333,6 +336,43 @@ public class SendDynamicActivity extends BaseActivity {
         TerminalContext.getInstance().setForwardContent(null);
     }
 
+    private void showTimerOptions() {
+        String[] choices = {"10 分钟后", "30 分钟后", "1 小时后", "2 小时后",
+                "明天中午", "自定义时间", "关闭定时"};
+        int[] delayMinutes = {10, 30, 60, 120};
+        new AdaptiveDialog.Builder(this)
+                .setTitle("定时发布")
+                .setItems(choices, (dialog, index) -> {
+                    if (index < delayMinutes.length) {
+                        applySchedule(System.currentTimeMillis() / 1000L + delayMinutes[index] * 60L);
+                    } else if (index == 4) {
+                        Calendar tomorrow = Calendar.getInstance();
+                        tomorrow.add(Calendar.DAY_OF_MONTH, 1);
+                        tomorrow.set(Calendar.HOUR_OF_DAY, 12);
+                        tomorrow.set(Calendar.MINUTE, 0);
+                        tomorrow.set(Calendar.SECOND, 0);
+                        tomorrow.set(Calendar.MILLISECOND, 0);
+                        applySchedule(tomorrow.getTimeInMillis() / 1000L);
+                    } else if (index == 5) {
+                        showTimerDatePicker();
+                    } else {
+                        timerPubTime = null;
+                        optTimerText.setText("定时发布：关");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private boolean applySchedule(long scheduledAt) {
+        if (!checkSchedule(scheduledAt)) return false;
+        timerPubTime = scheduledAt;
+        String label = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
+                .format(new java.util.Date(scheduledAt * 1000L));
+        optTimerText.setText("定时发布：" + label);
+        return true;
+    }
+
     /**
      * 定时发布选择器（适配审计 20261107 P1-5）：原生 DatePickerDialog/TimePickerDialog
      * 不跟应用内 density 覆盖缩放（「界面大小」放大后按钮被顶出屏），圆表四角还会被表圈裁，
@@ -397,23 +437,20 @@ public class SendDynamicActivity extends BaseActivity {
                     picked.add(Calendar.DAY_OF_MONTH, dayOffset);
                     picked.set(Calendar.HOUR_OF_DAY, hourPicker.getValue());
                     picked.set(Calendar.MINUTE, minutePicker.getValue());
-                    //B站限制：6分钟后～7天内（与原校验一致）；无效则重开时间选择
-                    long diff = picked.getTimeInMillis() - System.currentTimeMillis();
-                    if (diff < 5 * 60 * 1000L) {
-                        MsgUtil.showMsg("定时时间至少要在6分钟后喵~");
-                        showTimerTimePicker(now, dayOffset);
-                        return;
-                    }
-                    if (diff > 7 * 24 * 3600 * 1000L) {
-                        MsgUtil.showMsg("定时时间不能超过7天喵~");
-                        showTimerTimePicker(now, dayOffset);
-                        return;
-                    }
-                    timerPubTime = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(picked.getTime());
-                    optTimerText.setText("定时发布：" + timerPubTime);
+                    picked.set(Calendar.SECOND, 0);
+                    picked.set(Calendar.MILLISECOND, 0);
+                    long scheduledAt = picked.getTimeInMillis() / 1000L;
+                    if (!applySchedule(scheduledAt)) showTimerTimePicker(now, dayOffset);
                 })
                 .setNegativeButton("上一步", (dialog, which) -> showTimerDatePicker())
                 .show();
+    }
+
+    private boolean checkSchedule(Long scheduledAt) {
+        DynamicSchedule.Status status = DynamicSchedule.validate(scheduledAt, System.currentTimeMillis() / 1000L);
+        if (status == DynamicSchedule.Status.TOO_SOON) MsgUtil.showMsg("定时时间至少要在6分钟后");
+        if (status == DynamicSchedule.Status.TOO_LATE) MsgUtil.showMsg("定时时间不能超过7天");
+        return status == DynamicSchedule.Status.VALID;
     }
 
     private TextView makePickerLabel(String text) {
