@@ -23,8 +23,10 @@
     <item name="screen_center_original_padding" type="id" />
     <!-- 屏幕正中滚动：保存进入本效果前的 clipToPadding，还原时按原值恢复（测52/P3-1） -->
     <item name="screen_center_original_clip" type="id" />
-    <!-- 屏幕正中滚动：存一次性布局就绪监听对象，非 null 即已挂（测52/P3-2，取代旧的帧数重试计数） -->
+    <!-- 屏幕正中滚动：存常驻监听对象（布局变化 + 适配器数据变化），非 null 即已挂 -->
     <item name="screen_center_retry_count" type="id" />
+    <!-- 屏幕正中滚动：存上一次实际施加的 padding，用于幂等短路，防止 setPadding→布局→重算死循环（测27） -->
+    <item name="screen_center_applied" type="id" />
     <!-- 老设备按压缩放：标记已挂触摸反馈，避免 ViewHolder 复用/重复 install -->
     <item name="press_feedback_installed" type="id" />
     <item name="wear_edge_cards_controller" type="id" />

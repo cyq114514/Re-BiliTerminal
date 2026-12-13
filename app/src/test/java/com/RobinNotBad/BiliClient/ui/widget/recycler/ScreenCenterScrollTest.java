@@ -70,4 +70,24 @@ public class ScreenCenterScrollTest {
         assertEquals(0, ScreenCenterScroll.estimateCardHeight(-100));
         assertEquals(200, ScreenCenterScroll.estimateCardHeight(500)); // 40%
     }
+
+    @Test
+    public void chipReserveOnlyWhenChipPresent() {
+        //测27：chip 是 swipeRefreshLayout 的兄弟（非列表直接兄弟），旧版只看直接父容器
+        //导致预留恒为 0、刷新按钮压住下方内容。策略：同一内容容器里有 chip 就预留。
+        int reserve = 126; // 42dp * density 3
+        assertEquals(126, ScreenCenterScroll.chipReserve(true, reserve));
+        assertEquals(0, ScreenCenterScroll.chipReserve(false, reserve));
+        assertEquals(0, ScreenCenterScroll.chipReserve(true, -5));
+    }
+
+    @Test
+    public void chipReserveStillAppliesWhenCenterScrollOff() {
+        //屏幕正中关闭（centerPadding=0）时，chip 预留仍须生效，否则 chip 压第一张卡片
+        assertEquals(126, ScreenCenterScroll.combineTopPadding(0,
+                ScreenCenterScroll.chipReserve(true, 126)));
+        //无 chip 且正中关闭：顶 padding 为 0，列表回到原始位置
+        assertEquals(0, ScreenCenterScroll.combineTopPadding(0,
+                ScreenCenterScroll.chipReserve(false, 126)));
+    }
 }

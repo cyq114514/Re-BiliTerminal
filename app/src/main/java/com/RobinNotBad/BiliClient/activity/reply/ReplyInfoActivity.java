@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.event.ReplyEvent;
 import com.RobinNotBad.BiliClient.model.ContentType;
 import com.RobinNotBad.BiliClient.model.Reply;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -114,6 +115,9 @@ public class ReplyInfoActivity extends BaseActivity {
                         replyAdapter.isDetail = true;
                         setOnSortSwitch();
                         recyclerView.setLayoutManager(new CustomLinearManager(this));
+                        //评论详情是异步加载页面：数据/布局就绪后必须显式接入屏幕正中滚动，
+                        //否则 BaseActivity 在 setContentView 早期 apply 时列表尚未就绪，首屏不居中
+                        ScreenCenterScroll.apply(recyclerView);
                         recyclerView.setAdapter(replyAdapter);
                         recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
                             @Override
