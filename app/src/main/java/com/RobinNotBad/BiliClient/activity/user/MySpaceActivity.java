@@ -31,7 +31,7 @@ public class MySpaceActivity extends InstanceActivity {
 
     private ImageView userAvatar;
     private TextView userName, userFans, userExp;
-    private MaterialCardView myInfo, follow, watchLater, favorite, bangumi, history, creative, vip, loginRecord, coinLog, expLog, editSign, logout;
+    private MaterialCardView myInfo, follow, watchLater, favorite, bangumi, history, blacklist, creative, vip, loginRecord, coinLog, expLog, editSign, logout;
 
     private boolean confirmLogout = false;
     private UserInfo currentUserInfo;
@@ -58,6 +58,7 @@ public class MySpaceActivity extends InstanceActivity {
             favorite = findViewById(R.id.favorite);
             bangumi = findViewById(R.id.bangumi);
             history = findViewById(R.id.history);
+            blacklist = findViewById(R.id.blacklist);
             creative = findViewById(R.id.creative);
             vip = findViewById(R.id.vip);
             loginRecord = findViewById(R.id.login_record);
@@ -88,6 +89,8 @@ public class MySpaceActivity extends InstanceActivity {
             favorite.setOnClickListener(view -> startActivity(new Intent(MySpaceActivity.this, FavoriteFolderListActivity.class)));
             bangumi.setOnClickListener(view -> startActivity(new Intent(MySpaceActivity.this, FollowingBangumisActivity.class)));
             history.setOnClickListener(view -> startActivity(new Intent(MySpaceActivity.this, HistoryActivity.class)));
+
+            blacklist.setOnClickListener(view -> startActivity(new Intent(this, BlacklistActivity.class)));
 
             creative.setOnClickListener(view -> startActivity(new Intent(MySpaceActivity.this, CreativeCenterActivity.class)));
             if (!SharedPreferencesUtil.getBoolean("creative_enable", true))
@@ -180,7 +183,7 @@ public class MySpaceActivity extends InstanceActivity {
     /** 圆形按钮版：按界面设置控制每个按钮下方名字是否显示；长名字由 MarqueeTextView 滚动。 */
     private void applyRoundLabelVisibility() {
         boolean show = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MYSPACE_SHOW_LABELS, true);
-        MaterialCardView[] cards = {follow, watchLater, favorite, bangumi, history, creative,
+        MaterialCardView[] cards = {follow, watchLater, favorite, bangumi, history, blacklist, creative,
                 vip, loginRecord, coinLog, expLog, editSign, logout};
         for (MaterialCardView card : cards) {
             if (card == null) continue;
