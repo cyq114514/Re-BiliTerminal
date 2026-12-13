@@ -108,9 +108,11 @@ public class BiliTerminal extends Application {
             //必须在任何 getFloat/getLong 之前做类型自愈（含修复已损坏的旧安装）。
             SettingsBackupUtil.repairTypes(SharedPreferencesUtil.sharedPreferences);
 
-            if (SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false)) {
+            //只在「真的按圆屏布局走」时补/迁边距：强制方屏（round_ui_mode=square）的用户
+            //明确要方屏，而 refreshContentPadding 不看圆/方，15% 照样会把所有页面压窄。
+            if (shouldApplyRoundPaddingDefaults(this)) {
                 migrateLegacyRoundPadding();
-                if (ScreenProfile.isRoundLayoutEnabled(this)) initializeRoundPadding();
+                initializeRoundPadding();
             }
 
             context = getFitDisplayContext(this);
@@ -428,6 +430,17 @@ public class BiliTerminal extends Application {
             SharedPreferencesUtil.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
         }
         SharedPreferencesUtil.putBoolean("round_15_default_migration_applied", true);
+    }
+
+    /**
+     * 启动时是否该补/迁圆屏默认边距。
+     *
+     * <p>判据不能用 {@code KEY_ROUND_ENABLED}（圆屏适配总开关）：强制方屏（{@code round_ui_mode=square}）
+     * 的用户总开关仍是 true，但布局是方的，15% 边距会把所有页面压窄。这里与
+     * {@link ScreenProfile#isRoundLayoutEnabled} 保持同一口径（= specialPagesRound）。
+     */
+    static boolean shouldApplyRoundPaddingDefaults(android.content.Context context) {
+        return ScreenProfile.isRoundLayoutEnabled(context);
     }
 
     /**

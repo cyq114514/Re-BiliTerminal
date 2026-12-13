@@ -208,4 +208,47 @@ public class RoundPaddingMigrationTest {
         assertEquals(5, sp.getInt(H, -1));
         assertEquals(5, sp.getInt(V, -1));
     }
+
+    /**
+     * 启动时的边距补/迁只在「真的按圆屏布局走」时执行。
+     *
+     * <p>回归背景：判据原先只看圆屏适配总开关 {@code player_ui_round}。圆屏设备上把布局
+     * 强制成方屏（{@code round_ui_mode=square}）的用户总开关仍是 true，于是迁移照跑、边距被
+     * 改成 15%/15%，而 {@code refreshContentPadding} 不看圆/方，方屏布局下所有页面都被压窄。
+     */
+    @Test
+    public void forcedSquareModeSkipsRoundDefaults() {
+        sp.edit()
+                .putBoolean(com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_ROUND_ENABLED, true)
+                .putString(com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_MODE,
+                        com.RobinNotBad.BiliClient.util.ScreenProfile.MODE_NAME_SQUARE)
+                .commit();
+        assertFalse("强制方屏不该补/迁 15% 边距",
+                BiliTerminal.shouldApplyRoundPaddingDefaults(
+                        ApplicationProvider.getApplicationContext()));
+    }
+
+    @Test
+    public void roundLayoutStillGetsRoundDefaults() {
+        sp.edit()
+                .putBoolean(com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_ROUND_ENABLED, true)
+                .putString(com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_MODE,
+                        com.RobinNotBad.BiliClient.util.ScreenProfile.MODE_NAME_ROUND)
+                .commit();
+        assertTrue("强制圆屏要拿到 15% 默认边距",
+                BiliTerminal.shouldApplyRoundPaddingDefaults(
+                        ApplicationProvider.getApplicationContext()));
+    }
+
+    @Test
+    public void roundSwitchOffSkipsRoundDefaults() {
+        sp.edit()
+                .putBoolean(com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_ROUND_ENABLED, false)
+                .putString(com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_MODE,
+                        com.RobinNotBad.BiliClient.util.ScreenProfile.MODE_NAME_ROUND)
+                .commit();
+        assertFalse("没开圆屏适配就不该动边距",
+                BiliTerminal.shouldApplyRoundPaddingDefaults(
+                        ApplicationProvider.getApplicationContext()));
+    }
 }
