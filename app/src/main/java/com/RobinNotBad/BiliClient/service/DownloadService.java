@@ -174,12 +174,13 @@ public class DownloadService extends Service {
         exitMessage = null;
         latestCacheIntent = null;
         startNotifyProgress();
+        final boolean summarizeFailures = SharedPreferencesUtil.getBoolean(DownloadFailureSummary.PREF_KEY, false);
 
         CenterThreadPool.run(() -> {
             boolean queueDrained = false;
+            int skippedLinks = 0;
             try {
             boolean failed = false;
-            int skippedLinks = 0;
             while (!failed && transferActive()) {
                 DownloadSection section_tmp = getFirst();
                 if (section_tmp == null) {
@@ -252,8 +253,10 @@ public class DownloadService extends Service {
                     skippedLinks++;
                     String reason = e instanceof PlayerApi.DownloadQualityUnavailable
                             ? e.getMessage() : "下载链接获取失败";
-                    notifyResult("下载失败", reason + "：\n" + task.name_short,
-                            (int) (task.id % 100) + 100, queueIntent);
+                    if (DownloadFailureSummary.reportIndividualLinkFailure(summarizeFailures)) {
+                        notifyResult("下载失败", reason + "：\n" + task.name_short,
+                                (int) (task.id % 100) + 100, queueIntent);
+                    }
                     section = null;
                     refreshDownloadList();
                     continue;
@@ -502,6 +505,11 @@ public class DownloadService extends Service {
                 section = null;
                 refreshDownloadList();
             } finally {
+                // The drained-queue message already includes skipped links. Append that count
+                // only when a later terminal failure would otherwise hide earlier failures.
+                if (!queueDrained && !stopping && exitMessage != null) {
+                    exitMessage = DownloadFailureSummary.onTerminalFailure(summarizeFailures, skippedLinks, exitMessage);
+                }
                 //无论正常/异常/被取消，都必须复位状态并让服务退出，否则前台通知常驻
                 started = false;
                 WORKER_RUNNING.set(false);
