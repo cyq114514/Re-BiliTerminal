@@ -21,12 +21,6 @@ import com.google.android.material.card.MaterialCardView;
 
 public class SettingMainActivity extends InstanceActivity {
 
-    @Override
-    protected boolean needsRoundSafeContentViewport() {
-        return true;
-    }
-
-
     //回声洞已读进度持久化在 egg_seen_count，翻页与重置都在 EchoCaveActivity 里
 
     private int refreshTutorialClick = 0;
@@ -37,6 +31,7 @@ public class SettingMainActivity extends InstanceActivity {
         super.onCreate(savedInstanceState);
 
         asyncInflate(R.layout.activity_setting_main, ((layoutView, id) -> {
+            protectRoundScrollEnds(findViewById(R.id.scrollView));
             Log.e("debug", "进入设置页");
 
             //搜索设置项

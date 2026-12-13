@@ -13,6 +13,7 @@ import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ScrollView;
 
 import androidx.lifecycle.Lifecycle;
 import androidx.recyclerview.widget.RecyclerView;
@@ -98,30 +99,17 @@ public class RoundLayoutDeviceTest {
         return deviceIsRound();
     }
 
-    /**
-     * 内容区实际内缩必须不小于几何安全区——主菜单是首页，一进来就能验。
-     *
-     * <p>改造前「界面边距」5%/3% 会覆盖几何值，384 圆表上内容被撑到 346px，卡片四角出圆；
-     * 这里直接卡住实际 padding，回归时能立刻发现。
-     */
     @Test(timeout = 120000)
-    public void contentAreaRespectsSafeColumn() {
+    public void menuKeepsUserMarginsOnRoundScreen() {
         Assume.assumeTrue("仅按圆屏排版时执行", ScreenProfile.current(context).roundUi);
-        try (ActivityScenario<MenuActivity> scenario =
-                     ActivityScenario.launch(new Intent(context, MenuActivity.class))) {
-            SystemClock.sleep(2500);
-            scenario.onActivity(activity -> {
-                View content = activity.findViewById(android.R.id.content);
-                assertNotNull("找不到内容容器", content);
-                ScreenProfile.Profile profile = profileOf(activity);
-                int usable = content.getWidth() - content.getPaddingLeft() - content.getPaddingRight();
-                assertTrue("内容区可用宽度 " + usable + "px 超过安全列宽 "
-                                + profile.contentWidth + "px（卡片四角会出圆）",
-                        usable <= profile.contentWidth + dp(activity, 1));
-                assertTrue("内容区左内缩 " + content.getPaddingLeft()
-                                + "px 小于几何安全区 " + profile.contentInsetH + "px",
-                        content.getPaddingLeft() >= profile.contentInsetH - dp(activity, 1));
-            });
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        int oldH = prefs.getInt("paddingH_percent", 0);
+        int oldV = prefs.getInt("paddingV_percent", 0);
+        prefs.edit().putInt("paddingH_percent", 0).putInt("paddingV_percent", 5).commit();
+        try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(MenuActivity.class)) {
+            scenario.onActivity(activity -> assertPadding(activity, 0, 5));
+        } finally {
+            prefs.edit().putInt("paddingH_percent", oldH).putInt("paddingV_percent", oldV).commit();
         }
     }
 
@@ -163,80 +151,75 @@ public class RoundLayoutDeviceTest {
         assertEquals(content.getPaddingTop(), content.getPaddingBottom());
     }
 
-    /** 列表内容列必须落在圆内，滚到底部时最后一张卡片四角不能出圆 */
     @Test(timeout = 120000)
-    public void listEdgesStayInsideCircle() {
+    public void gridMenuFirstAndLastButtonsStayReachable() {
+        verifyMenuEnds(true);
+    }
+
+    @Test(timeout = 120000)
+    public void classicMenuFirstAndLastButtonsStayReachable() {
+        verifyMenuEnds(false);
+    }
+
+    private void verifyMenuEnds(boolean grid) {
         Assume.assumeTrue("仅按圆屏排版时执行", ScreenProfile.current(context).roundUi);
-        try (ActivityScenario<MenuActivity> scenario =
-                     ActivityScenario.launch(new Intent(context, MenuActivity.class))) {
-            SystemClock.sleep(2500);
-            //第一步只发滚动：scrollToPosition 仅登记 pendingScrollPosition，真正落位在下一帧 layout
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        boolean oldDesign = prefs.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, false);
+        int oldH = prefs.getInt("paddingH_percent", 0);
+        int oldV = prefs.getInt("paddingV_percent", 0);
+        prefs.edit().putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, grid)
+                .putInt("paddingH_percent", 0).putInt("paddingV_percent", 0).commit();
+        try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(MenuActivity.class)) {
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             scenario.onActivity(activity -> {
-                RecyclerView list = activity.findViewById(R.id.menu_grid);
-                Assume.assumeNotNull("该页面没有菜单网格（旧版菜单），跳过", list);
-                if (list.getAdapter() != null && list.getAdapter().getItemCount() > 0) {
-                    list.scrollToPosition(list.getAdapter().getItemCount() - 1);
-                }
+                assertPadding(activity, 0, 0);
+                ViewGroup list = activity.findViewById(grid ? R.id.menu_grid : R.id.menu_scroll);
+                assertEquals(View.VISIBLE, list.getVisibility());
+                assertFalse(list.getClipToPadding());
+                assertTrue("圆弧底部需要预留空间", list.getPaddingBottom() > 0);
+                assertTargetInsideCircle(activity, edgeView(list, grid, false));
+                if (grid) ((RecyclerView) list).scrollBy(0, 10_000);
+                else ((ScrollView) list).fullScroll(View.FOCUS_DOWN);
             });
-            //等待必须留在 instrumentation 线程：onActivity 的 lambda 跑在主线程，原来把 sleep(600)
-            //写在 lambda 里会把主线程一起堵住，滚动后的那一帧 layout 永远等不到，断言量到的是
-            //滚动前首屏；而贴弧滚动的首屏底部本来就会露出一截被圆弧裁掉的下一行（DESIGN.md
-            //「圆屏底部安全余量的口径」2026-11-28 定稿），出圆是设计内形态而不是回归。
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             SystemClock.sleep(600);
             scenario.onActivity(activity -> {
-                RecyclerView list = activity.findViewById(R.id.menu_grid);
-                assertNotNull("滚动后菜单网格丢失", list);
-                assertChildrenInsideCircle(activity, list);
+                ViewGroup list = activity.findViewById(grid ? R.id.menu_grid : R.id.menu_scroll);
+                assertFalse("已滚到最后一个菜单项", list.canScrollVertically(1));
+                assertTargetInsideCircle(activity, edgeView(list, grid, true));
             });
+        } finally {
+            prefs.edit().putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, oldDesign)
+                    .putInt("paddingH_percent", oldH).putInt("paddingV_percent", oldV).commit();
         }
     }
 
-    // ------------------------------------------------------------------ 辅助
-
-    private static ScreenProfile.Profile profileOf(Activity activity) {
-        if (activity instanceof com.RobinNotBad.BiliClient.activity.base.BaseActivity) {
-            ScreenProfile.Profile profile =
-                    ((com.RobinNotBad.BiliClient.activity.base.BaseActivity) activity).getScreenProfile();
-            if (profile != null) return profile;
+    private static View edgeView(ViewGroup list, boolean grid, boolean last) {
+        if (grid) {
+            RecyclerView recycler = (RecyclerView) list;
+            assertNotNull(recycler.getAdapter());
+            int index = last ? recycler.getAdapter().getItemCount() - 1 : 0;
+            RecyclerView.ViewHolder holder = recycler.findViewHolderForAdapterPosition(index);
+            assertNotNull("首尾菜单项应已布局", holder);
+            return holder.itemView;
         }
-        return ScreenProfile.current(activity);
-    }
-
-    /**
-     * 四角出圆判定。
-     *
-     * <p>这里内联而不是调用 {@code RoundGeometry.maxCornerDepth}：仓库里既有记录显示
-     * 测试 APK 引用该工具类会 ClassNotFoundException（见 {@link UiSmokeTest} 中的注释），
-     * 四角判定只有四行，内联的成本远低于一次 CI 全红。
-     */
-    private static void assertChildrenInsideCircle(Activity activity, ViewGroup group) {
-        View root = activity.getWindow().getDecorView();
-        int cx = root.getWidth() / 2;
-        int cy = root.getHeight() / 2;
-        int radius = Math.min(root.getWidth(), root.getHeight()) / 2;
-        float tolerance = dp(activity, 1);
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (child.getVisibility() != View.VISIBLE) continue;
-            Rect rect = new Rect();
-            if (!child.getGlobalVisibleRect(rect) || rect.isEmpty()) continue;
-            float depth = maxCornerDepth(rect, cx, cy, radius);
-            assertFalse("列表项四角出圆 " + Math.round(depth) + "px：" + rect.toShortString(),
-                    depth > tolerance);
+        ViewGroup column = (ViewGroup) list.getChildAt(0);
+        for (int i = 0; i < column.getChildCount(); i++) {
+            View child = column.getChildAt(last ? column.getChildCount() - 1 - i : i);
+            if (child.isClickable() && child.getVisibility() == View.VISIBLE) return child;
         }
+        throw new AssertionError("经典菜单缺少可操作项");
     }
 
-    private static float maxCornerDepth(Rect rect, int cx, int cy, int radius) {
-        float max = 0f;
-        max = Math.max(max, (float) Math.hypot(rect.left - cx, rect.top - cy));
-        max = Math.max(max, (float) Math.hypot(rect.right - cx, rect.top - cy));
-        max = Math.max(max, (float) Math.hypot(rect.left - cx, rect.bottom - cy));
-        max = Math.max(max, (float) Math.hypot(rect.right - cx, rect.bottom - cy));
-        return max - radius;
-    }
-
-    private static int dp(Context context, float value) {
-        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    private static void assertTargetInsideCircle(MenuActivity activity, View target) {
+        int[] pos = new int[2];
+        target.getLocationOnScreen(pos);
+        Rect rect = new Rect();
+        assertTrue("首尾菜单项应可见", target.getGlobalVisibleRect(rect));
+        assertEquals("首尾菜单项垂直方向不被滚动容器裁掉", target.getHeight(), rect.height());
+        ScreenProfile.Profile profile = activity.getScreenProfile();
+        double distance = Math.hypot(pos[0] + target.getWidth() / 2.0 - profile.widthPx / 2.0,
+                pos[1] + target.getHeight() / 2.0 - profile.heightPx / 2.0);
+        assertTrue("按钮的点击中心应落在圆内", distance < Math.min(profile.widthPx, profile.heightPx) / 2.0);
     }
 }

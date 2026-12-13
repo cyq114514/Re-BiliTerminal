@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.activity.base;
 
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -77,6 +78,15 @@ public class RefreshListActivity extends BaseActivity {
                 }
             }
         });
+    }
+
+    /** 圆屏列表保留完整滚动宽度，固定空态提示只占图文所需区域。 */
+    protected final void protectRoundListContent() {
+        protectRoundScrollEnds(recyclerView);
+        if (!getScreenProfile().roundUi) return;
+        ViewGroup.LayoutParams params = emptyView.getLayoutParams();
+        params.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        emptyView.setLayoutParams(params);
     }
 
     public void setAdapter(RecyclerView.Adapter<?> adapter) {

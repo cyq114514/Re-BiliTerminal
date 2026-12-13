@@ -68,12 +68,6 @@ import java.util.Objects;
 
 public class MenuActivity extends BaseActivity {
 
-    @Override
-    protected boolean needsRoundSafeContentViewport() {
-        return true;
-    }
-
-
     private String from;
     private MaterialButton dynamicButton;
     private MaterialButton messageButton;
@@ -139,6 +133,8 @@ public class MenuActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_menu);
+        protectRoundScrollEnds(findViewById(R.id.menu_grid));
+        protectRoundScrollEnds(findViewById(R.id.menu_scroll));
 
         //先注册再读未读数：后台任务可能在 onCreate 期间就把新值写进来，避免读到旧值又漏掉通知
         SharedPreferences badgePrefs = SharedPreferencesUtil.getSharedPreferences();

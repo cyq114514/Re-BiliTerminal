@@ -38,12 +38,6 @@ import java.util.Set;
 
 public class FavoriteVideoListActivity extends RefreshListActivity {
 
-    @Override
-    protected boolean needsRoundSafeContentViewport() {
-        return true;
-    }
-
-
     private long mid;
     private long fid;
     /** v3 内容接口（x/v3/fav/resource/list）只认 media_id，fid 仅作兜底换算 */
@@ -69,6 +63,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        protectRoundListContent();
 
         Intent intent = getIntent();
         mid = intent.getLongExtra("mid", 0);

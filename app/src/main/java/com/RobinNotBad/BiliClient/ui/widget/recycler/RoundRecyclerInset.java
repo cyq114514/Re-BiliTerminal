@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.ui.widget.recycler;
 
+import android.view.ViewGroup;
+
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
@@ -8,10 +10,8 @@ import com.RobinNotBad.BiliClient.util.ScreenProfile;
 /**
  * 圆屏列表适配：把列表的内容列与首尾边界收进圆内。
  *
- * <p><b>为什么是「只收缩、不放大」</b>：全站内容区已经由
- * {@code BaseActivity} 按几何反解加了安全内缩，列表继承下来通常<b>已经在圆内</b>。
- * 本类只负责补两类缺口——自绘 Fragment 里自撑满屏的列表、以及 XML 里自带 padding
- * 却没人按圆形校正的列表。已经安全的列表一律不动，保证已上线页面逐像素不变。
+ * <p>菜单等页面通过 bindScrollEnds 只调整首尾留白，保留用户设置的内容宽度。
+ * 需要同时约束列宽的列表可使用 apply。
  *
  * <p><b>为什么不照抄 Orbit 的缩放/透视</b>：{@code TransformingLazyColumn} 靠随滚动位置
  * 改变缩放与透明度来「贴合圆弧」，那会动到玻璃卡片的背景透明度与描边观感
@@ -33,6 +33,18 @@ public final class RoundRecyclerInset {
      * @param profile      {@link ScreenProfile#current(android.content.Context)} 或页面快照
      */
     public static void apply(RecyclerView recyclerView, ScreenProfile.Profile profile) {
+        apply(recyclerView, profile, true);
+    }
+
+    /** 在首次布局前绑定，列表尺寸或顶栏高度变化时重新计算，滚动时不重排。 */
+    public static void bindScrollEnds(ViewGroup list, ScreenProfile.Profile profile) {
+        if (list == null || profile == null || !profile.roundUi) return;
+        list.setClipToPadding(false);
+        list.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) ->
+                apply(list, profile, false));
+    }
+
+    private static void apply(ViewGroup recyclerView, ScreenProfile.Profile profile, boolean limitWidth) {
         if (recyclerView == null) return;
 
         int[] original = (int[]) recyclerView.getTag(R.id.round_list_original_padding);
@@ -65,7 +77,7 @@ public final class RoundRecyclerInset {
 
         //横向：内容列宽超过安全列宽才收，多出来的左右均分
         int contentWidth = width - padLeft - padRight;
-        if (contentWidth > profile.contentWidth) {
+        if (limitWidth && contentWidth > profile.contentWidth) {
             int extra = contentWidth - profile.contentWidth;
             padLeft += extra / 2;
             padRight += extra - extra / 2;
@@ -81,8 +93,14 @@ public final class RoundRecyclerInset {
             int listBottom = location[1] + height;
             int overTop = bandTop - listTop;
             int overBottom = listBottom - bandBottom;
-            if (overTop > 0) padTop += overTop;
-            if (overBottom > 0) padBottom += overBottom;
+            if (limitWidth) {
+                // Keep the established behavior of existing callers of apply().
+                padTop += Math.max(0, overTop);
+                padBottom += Math.max(0, overBottom);
+            } else {
+                padTop = Math.max(padTop, overTop);
+                padBottom = Math.max(padBottom, overBottom);
+            }
         }
 
         if (padLeft == recyclerView.getPaddingLeft()
