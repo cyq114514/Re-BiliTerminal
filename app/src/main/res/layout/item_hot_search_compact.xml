@@ -51,13 +51,12 @@
             android:textColor="@color/text_gray" />
     </LinearLayout>
 
-    <TextView
+    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
         android:id="@+id/keywordText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:ellipsize="end"
-        android:maxLines="3"
         android:textSize="14sp"
         android:textColor="@color/textwhite" />
 
