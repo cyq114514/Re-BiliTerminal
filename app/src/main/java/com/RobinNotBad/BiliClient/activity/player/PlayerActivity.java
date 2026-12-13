@@ -82,6 +82,7 @@ import com.RobinNotBad.BiliClient.api.VideoPollApi;
 import com.RobinNotBad.BiliClient.model.VideoPoll;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
+import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
 import com.RobinNotBad.BiliClient.util.PlayerSeekPolicies;
 import com.RobinNotBad.BiliClient.util.PlayerViewportPolicy;
 import com.RobinNotBad.BiliClient.util.VideoMetaManager;
@@ -248,6 +249,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void adoptVideoSource(PlayerData data) {
         video_url = data.videoUrl;
+        actualQuality = data.actualQn;
+        currentQuality = actualQuality > 0 ? actualQuality : data.qn;
+        if (data.requestedQn > 0) requestedQuality = data.requestedQn;
         dashAudio = data.dashData == null ? null : data.audioUrl;
         videoCandidates = data.videoUrls;
         audioCandidates = data.audioUrls;
@@ -672,6 +676,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private String[] qnStrList;
     private int[] qnValueList;
     private int currentQuality = 0;
+    private int requestedQuality = -1, actualQuality = 0;
+    private int lastNotifiedRequest, lastNotifiedActual;
+
+    private void maybeShowQualityDowngrade() {
+        if (!PlaybackQualityPolicy.isKnownDowngrade(requestedQuality, actualQuality)
+                || (lastNotifiedRequest == requestedQuality && lastNotifiedActual == actualQuality)) return;
+        lastNotifiedRequest = requestedQuality;
+        lastNotifiedActual = actualQuality;
+        MsgUtil.showMsg(getString(R.string.playback_quality_downgraded,
+                PlaybackQualityPolicy.qualityLabel(requestedQuality), PlaybackQualityPolicy.qualityLabel(actualQuality)));
+    }
 
     private volatile InteractionVideoData interactionData;
     private final InteractionBacktrack interactionBacktrack = new InteractionBacktrack();
@@ -836,6 +851,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (intent.hasExtra("qnStrList") && intent.hasExtra("qnValueList")) {
             qnStrList = intent.getStringArrayExtra("qnStrList");
             qnValueList = intent.getIntArrayExtra("qnValueList");
+        }
+        requestedQuality = intent.getIntExtra("requestedQuality", -1);
+        actualQuality = intent.getIntExtra("actualQuality", 0);
+        if (actualQuality > 0) {
+            currentQuality = actualQuality;
+        } else if (intent.hasExtra("currentQuality") || qnValueList != null) {
             currentQuality = intent.getIntExtra("currentQuality", NetworkPlaybackQuality.defaultQuality(this));
         }
 
@@ -2255,16 +2276,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         sb.append("CID：").append(cid).append("\n");
         if (epid != 0) sb.append("EP号：").append(epid).append("\n");
         sb.append("时长：").append(progress_str != null ? progress_str : "-").append("\n");
-        //currentQuality 是 qn 值（如 64/32），不是数组下标——按 qnValueList 反查下标再取文案，
-        //直接 qnStrList[currentQuality] 会数组越界崩溃。
-        String qualityName = "-";
-        if (qnStrList != null && qnValueList != null && qnStrList.length == qnValueList.length) {
-            for (int i = 0; i < qnValueList.length; i++) {
-                if (qnValueList[i] == currentQuality) { qualityName = qnStrList[i]; break; }
-            }
-        }
-        sb.append("清晰度：").append(qualityName).append("\n");
-        sb.append("画质值(qn)：").append(currentQuality);
+        String qualityName = PlaybackQualityPolicy.qualityLabel(actualQuality);
+        sb.append("清晰度：").append(qualityName == null ? "-" : qualityName).append("\n");
+        sb.append("画质值(qn)：").append(actualQuality > 0 ? Integer.toString(actualQuality) : "-");
         Dialog d = new AdaptiveDialog.Builder(this)
                 .setTitle("视频详细信息")
                 .setMessage(sb.toString())
@@ -2977,6 +2991,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         waitingForFrame = false;
                         Logu.i("ijk-load", "首帧 ms=" + (SystemClock.elapsedRealtime() - prepareStarted));
                         PlayerSentinel.stage("首帧就绪");
+                        maybeShowQualityDowngrade();
                     }
                     changeVideoSize();
                 }
@@ -8221,7 +8236,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 playerData.cid = newCid;
                 playerData.title = newTitle;
                 playerData.mid = mid;
-                playerData.qn = NetworkPlaybackQuality.defaultQuality(this);
+                playerData.requestedQn = NetworkPlaybackQuality.preferredQuality(this);
+                playerData.qn = PlaybackQualityPolicy.effective(playerData.requestedQn);
                 playerData.pagenames = pagenames;
                 playerData.cids = cids;
                 playerData.currentPageIndex = currentPageIndex;
@@ -8265,11 +8281,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     text_title.setText(newTitle);
                     videoTitle = newTitle;
 
-                    if (playerData.qnStrList != null && playerData.qnValueList != null) {
-                        qnStrList = playerData.qnStrList;
-                        qnValueList = playerData.qnValueList;
-                        currentQuality = playerData.qn;
-                    }
+                    qnStrList = playerData.qnStrList;
+                    qnValueList = playerData.qnValueList;
 
                     loading_info.setVisibility(View.VISIBLE);
                     anim_loading.start();
@@ -8428,7 +8441,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             RecyclerView qualitySelectorRecycler = findViewById(R.id.quality_selector_list);
             QualitySelectorAdapter adapter = new QualitySelectorAdapter();
             adapter.setLegacyStyle(legacy_control_layout);
-            adapter.setData(qnStrList, qnValueList, currentQuality);
+            adapter.setData(qnStrList, qnValueList, actualQuality);
             adapter.setOnItemClickListener(index -> {
                 layout_card_bg.setVisibility(View.GONE);
                 card_quality_selector.setVisibility(View.GONE);
@@ -8530,6 +8543,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         playerData.title = text_title.getText().toString();
         playerData.mid = mid;
         playerData.qn = newQuality;
+        playerData.requestedQn = recovery && requestedQuality > 0 ? requestedQuality : newQuality;
+        if (!recovery) lastNotifiedRequest = lastNotifiedActual = 0;
         playerData.pagenames = pagenames;
         playerData.cids = cids;
         playerData.currentPageIndex = currentPageIndex;
@@ -8560,12 +8575,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                     adoptVideoSource(playerData);
                     videoDurationMs = playerData.durationMs;
-                    currentQuality = playerData.qn;
-
-                    if (playerData.qnStrList != null && playerData.qnValueList != null) {
-                        qnStrList = playerData.qnStrList;
-                        qnValueList = playerData.qnValueList;
-                    }
+                    qnStrList = playerData.qnStrList;
+                    qnValueList = playerData.qnValueList;
 
                     loading_info.setVisibility(View.VISIBLE);
                     anim_loading.start();
@@ -9392,11 +9403,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         videoTitle = newData.title;
         currentEdgeId = newData.edgeId;
 
-        if (playerData.qnStrList != null && playerData.qnValueList != null) {
-            qnStrList = playerData.qnStrList;
-            qnValueList = playerData.qnValueList;
-            currentQuality = playerData.qn;
-        }
+        qnStrList = playerData.qnStrList;
+        qnValueList = playerData.qnValueList;
 
         loading_info.setVisibility(View.VISIBLE);
         anim_loading.start();

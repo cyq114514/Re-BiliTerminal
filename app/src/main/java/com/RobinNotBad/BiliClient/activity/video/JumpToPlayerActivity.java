@@ -127,7 +127,12 @@ public class JumpToPlayerActivity extends BaseActivity {
 
         download = intent.getIntExtra("download", 0);
 
-        playerData.qn = playerData.qn != -1 ? playerData.qn : NetworkPlaybackQuality.defaultQuality(this);
+        if (playerData.qn == -1) {
+            playerData.requestedQn = NetworkPlaybackQuality.preferredQuality(this);
+            playerData.qn = com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy.effective(playerData.requestedQn);
+        } else if (playerData.requestedQn <= 0) {
+            playerData.requestedQn = playerData.qn;
+        }
 
         requestVideo();
     }

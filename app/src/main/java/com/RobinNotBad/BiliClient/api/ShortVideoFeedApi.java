@@ -7,7 +7,6 @@ import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.ShortVideoItem;
 import com.RobinNotBad.BiliClient.util.DeviceIdentity;
-import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -41,11 +40,6 @@ public final class ShortVideoFeedApi {
     private ShortVideoFeedApi() {
     }
 
-    /** 「视频设置 → 分辨率」里保存的清晰度；老用户没有该键时用 16（360P） */
-    public static int defaultPlayQuality() {
-        return NetworkPlaybackQuality.defaultQuality(BiliTerminal.context);
-    }
-
     /** 整份取流结果一次性发布；后台不直接改动列表正在显示的条目。 */
     public static final class StreamResult {
         public final long cid;
@@ -57,7 +51,7 @@ public final class ShortVideoFeedApi {
         private final int[] qualityValues;
         private final int selectedQuality;
 
-        private StreamResult(long cid, String error, PlayerData data, int quality) {
+        private StreamResult(long cid, String error, PlayerData data) {
             this.cid = cid;
             this.error = error;
             this.videoUrl = data == null ? "" : data.videoUrl;
@@ -66,15 +60,15 @@ public final class ShortVideoFeedApi {
             this.danmakuUrl = data == null ? null : data.danmakuUrl;
             this.qualities = data == null || data.qnStrList == null ? null : data.qnStrList.clone();
             this.qualityValues = data == null || data.qnValueList == null ? null : data.qnValueList.clone();
-            this.selectedQuality = pickQuality(quality, qualityValues);
+            this.selectedQuality = data == null ? 0 : data.actualQn;
         }
 
-        public static StreamResult success(long cid, PlayerData data, int quality) {
-            return new StreamResult(cid, null, data, quality);
+        public static StreamResult success(long cid, PlayerData data) {
+            return new StreamResult(cid, null, data);
         }
 
         public static StreamResult failure(String error) {
-            return new StreamResult(0, error, null, 0);
+            return new StreamResult(0, error, null);
         }
 
         public boolean isSuccess() {
@@ -118,7 +112,7 @@ public final class ShortVideoFeedApi {
         data.qn = quality;
         try {
             PlayerApi.getVideo(data, false);
-            StreamResult result = StreamResult.success(cid, data, quality);
+            StreamResult result = StreamResult.success(cid, data);
             if (TextUtils.isEmpty(result.firstUrl())) return StreamResult.failure("playurl 返回了空地址");
             Logu.d(TAG, "取流成功 aid=" + aid + " qn=" + result.selectedQuality);
             return result;
@@ -141,20 +135,6 @@ public final class ShortVideoFeedApi {
         if (NetWorkUtil.isBilibiliHost(parsed.host()))
             return parsed.newBuilder().scheme("https").build().toString();
         return url;
-    }
-
-    /** playurl 的 qn 只是首选值：按响应里的 accept_quality 还原实际能拿到的最高档 */
-    private static int pickQuality(int requested, int[] available) {
-        if (available == null || available.length == 0) return requested;
-        int best = Integer.MIN_VALUE;
-        int lowest = Integer.MAX_VALUE;
-        for (int q : available) {
-            if (q <= 0) continue;
-            if (q < lowest) lowest = q;
-            if (q <= requested && q > best) best = q;
-        }
-        if (best != Integer.MIN_VALUE) return best;
-        return lowest != Integer.MAX_VALUE ? lowest : requested;
     }
 
     /** 请求头：UA / Referer / Cookie / Buvid / Display-ID */
