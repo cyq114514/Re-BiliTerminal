@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/player_panel_bg"
+    android:orientation="vertical"
+    android:paddingStart="6dp"
+    android:paddingTop="5dp"
+    android:paddingEnd="6dp">
+
+    <TextView android:id="@+id/player_battery_offer_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textColor="@color/textwhite"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <TextView android:id="@+id/player_battery_offer_switch"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="44dp"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center"
+            android:text="@string/player_battery_offer_switch"
+            android:textColor="@color/textwhite"
+            android:textSize="13sp" />
+
+        <TextView android:id="@+id/player_battery_offer_dismiss"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="44dp"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center"
+            android:text="@string/player_battery_offer_dismiss"
+            android:textColor="@color/textwhite"
+            android:textSize="13sp" />
+    </LinearLayout>
+</LinearLayout>

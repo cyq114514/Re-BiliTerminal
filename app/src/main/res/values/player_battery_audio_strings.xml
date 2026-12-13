@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_battery_offer_title">低电量时建议听视频</string>
+    <string name="player_battery_offer_desc">开启低电量提醒后，普通视频低于该电量阈值时可点一下切到听视频并保留进度。不会自动切换，也不改变通知。</string>
+    <string name="player_battery_offer_text">剩余 %1$d%% 电量</string>
+    <string name="player_battery_offer_switch">听视频</string>
+    <string name="player_battery_offer_dismiss">稍后</string>
+    <string name="player_battery_offer_switching">切换到听视频模式</string>
+    <string name="player_battery_offer_failed">听视频模式切换失败，请重试</string>
+</resources>

@@ -644,6 +644,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private TextView batteryText;
     //电量广播只在 onStart~onStop 之间注册/注销：不常驻、不轮询，也不改系统状态栏
     private boolean batteryReceiverRegistered = false;
+    private final PlayerBatteryAudioPolicy batteryAudioPolicy = new PlayerBatteryAudioPolicy();
+    private int batteryOfferPercent = -1;
+    private boolean batteryOfferCharging;
+    private long batteryOfferOrdinaryAid, batteryOfferOrdinaryCid;
+    private View batteryAudioOffer;
+    private IjkMediaPlayer batteryOfferPlayer;
+    private int batteryOfferMediaToken;
+    private IjkMediaPlayer batteryAudioSeekPlayer;
+    private long batteryAudioSeekMs = -1;
+    private final Runnable expireBatteryAudioOffer = this::hideBatteryAudioOffer;
+
     private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -656,6 +667,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
                     || status == BatteryManager.BATTERY_STATUS_FULL;
             updateBatteryUi(percent, charging);
+            batteryOfferPercent = PlayerBatteryAudioPolicy.percent(level, scale);
+            batteryOfferCharging = charging || intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+            maybeOfferBatteryAudio();
         }
     };
 
@@ -2212,6 +2226,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 倍速走 showPlayerPanel/hidePlayerPanel（View），定时/跳转/详情走 AdaptiveDialog（Dialog）。
      */
     private void qookieTogglePopup(int kind) {
+        hideBatteryAudioOffer();
         //同类已开 → 关掉
         if (kind == POPUP_SPEED) {
             if (qookieOpenPanel != null && qookieOpenPanel.getVisibility() == View.VISIBLE) {
@@ -2272,6 +2287,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** 锁定/解锁 qookie 控制层：锁定后只留锁头可点（点它解锁），其余隐藏防误触。 */
     private boolean qookieLocked = false;
     private void toggleQookieLock() {
+        hideBatteryAudioOffer();
         qookieLocked = !qookieLocked;
         if (qookieHud != null) {
             doubleTapPending = false;
@@ -2506,6 +2522,116 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** 电量 UI：只显示百分比（充电时追加 +；不引入新权限，也不做后台轮询）。
      *  电池图形已删（用户反馈 2026-11-07：时间/图形/数字叠在一起） */
     @SuppressLint("SetTextI18n")
+    private boolean batteryAudioOfferEnabled() {
+        return SharedPreferencesUtil.getBoolean(PlayerBatteryAudioPolicy.KEY_OPT_IN, false)
+                && SharedPreferencesUtil.getBoolean("battery_low_alert_enable", true);
+    }
+
+    private boolean batteryAudioEligible() {
+        return !destroyed && !isFinishing() && !inBackground && !isLiveMode && isOnlineVideo
+                && !isBangumi && epid == 0 && !isThirdPartyPlayback && aid > 0 && cid > 0
+                && aid == batteryOfferOrdinaryAid && cid == batteryOfferOrdinaryCid
+                && !isAudioOnlyMode && !isLocalAudioFile && !castStarted && !CastSession.get().isCasting()
+                && isPrepared && isPlaying && ijkPlayer != null && video_all > 0
+                && !playerError && !finishWatching && !isSeeking && !isBuffering && !refreshingSource
+                && !qookieLocked && !questionShown && !interactionBusy && interactionData == null
+                && currentEdgeId == 0 && initialEdgeId == 0
+                && (layout_card_bg == null || layout_card_bg.getVisibility() != View.VISIBLE);
+    }
+
+    private void maybeOfferBatteryAudio() {
+        final boolean enabled = batteryAudioOfferEnabled();
+        final int threshold = com.RobinNotBad.BiliClient.util.BatteryLowAlert.thresholdPercent();
+        final boolean eligible = enabled && mainHandler != null && batteryAudioEligible();
+        boolean newlyOffered = batteryAudioPolicy.claim(enabled, eligible, batteryOfferPercent,
+                batteryOfferCharging, threshold);
+        if (!PlayerBatteryAudioPolicy.canOffer(enabled, eligible, batteryOfferPercent, batteryOfferCharging, threshold)) {
+            hideBatteryAudioOffer();
+        } else if (newlyOffered) {
+            RelativeLayout root = findViewById(R.id.root_layout);
+            if (root == null) return;
+            batteryAudioOffer = getLayoutInflater().inflate(R.layout.player_battery_audio_offer, root, false);
+            int screenWidth = root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels;
+            int offerWidth = Math.min(ToolsUtil.dp2px(232), Math.round(screenWidth * (screen_round ? 0.68f : 0.80f)));
+            RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+                    offerWidth, RelativeLayout.LayoutParams.WRAP_CONTENT);
+            params.addRule(RelativeLayout.CENTER_IN_PARENT);
+            TextView message = batteryAudioOffer.findViewById(R.id.player_battery_offer_text);
+            message.setText(getString(R.string.player_battery_offer_text, batteryOfferPercent));
+            batteryAudioOffer.findViewById(R.id.player_battery_offer_switch)
+                    .setOnClickListener(view -> acceptBatteryAudioOffer());
+            batteryAudioOffer.findViewById(R.id.player_battery_offer_dismiss)
+                    .setOnClickListener(view -> hideBatteryAudioOffer());
+            batteryOfferPlayer = ijkPlayer;
+            batteryOfferMediaToken = switchToken;
+            root.addView(batteryAudioOffer, params);
+            mainHandler.postDelayed(expireBatteryAudioOffer, PlayerBatteryAudioPolicy.OFFER_MS);
+        }
+    }
+
+    private void hideBatteryAudioOffer() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            final View oldOffer = batteryAudioOffer;
+            if (oldOffer != null) runOnUiThread(() -> {
+                if (batteryAudioOffer == oldOffer) hideBatteryAudioOffer();
+            });
+            return;
+        }
+        if (mainHandler != null) mainHandler.removeCallbacks(expireBatteryAudioOffer);
+        if (batteryAudioOffer != null && batteryAudioOffer.getParent() instanceof ViewGroup) {
+            ((ViewGroup) batteryAudioOffer.getParent()).removeView(batteryAudioOffer);
+        }
+        batteryAudioOffer = null;
+        batteryOfferPlayer = null;
+    }
+
+    private void acceptBatteryAudioOffer() {
+        int threshold = com.RobinNotBad.BiliClient.util.BatteryLowAlert.thresholdPercent();
+        boolean valid = batteryAudioOffer != null && batteryOfferPlayer == ijkPlayer
+                && batteryOfferMediaToken == switchToken && PlayerBatteryAudioPolicy.canOffer(
+                batteryAudioOfferEnabled(), batteryAudioEligible(), batteryOfferPercent, batteryOfferCharging, threshold);
+        hideBatteryAudioOffer();
+        if (!valid) return;
+        final long position = PlayerBatteryAudioPolicy.resumeMs(video_now, video_all);
+        final int requestedToken = ++switchToken;
+        if (hasDanmaku && mDanmakuView != null) mDanmakuView.pause();
+        isPrepared = false;
+        isPlaying = false;
+        retirePlayer();
+        isAudioOnlyMode = true;
+        loading_info.setVisibility(View.VISIBLE);
+        anim_loading.start();
+        loading_text0.setText(R.string.player_battery_offer_switching);
+        updateAudioOnlyButton();
+        updateAudioOnlyUI();
+
+        // Queue recreation only after retiring the old instance on the existing native FIFO.
+        runAfterPlayerReleased(() -> {
+            if (destroyed || isFinishing() || requestedToken != switchToken) return;
+            try {
+                ijkPlayer = IjkBackend.createPlayer();
+                progress_history = position;
+                batteryAudioSeekPlayer = ijkPlayer;
+                batteryAudioSeekMs = position;
+                setDisplay();
+            } catch (RuntimeException failure) {
+                batteryAudioSeekPlayer = null;
+                batteryAudioSeekMs = -1;
+                retirePlayer();
+                isAudioOnlyMode = false;
+                playerError = true;
+                updateAudioOnlyButton();
+                updateAudioOnlyUI();
+                syncPlaybackButtonVisibility();
+                if (btn_control != null) btn_control.setImageResource(playIconRes(false));
+                if (qookieHud != null) qookieHud.setPlaying(false);
+                loading_info.setVisibility(View.GONE);
+                anim_loading.stop();
+                MsgUtil.showMsg(getString(R.string.player_battery_offer_failed));
+            }
+        });
+    }
+
     private void updateBatteryUi(int percent, boolean charging) {
         String txt = percent + "%" + (charging ? "+" : "");
         if (batteryText != null) {
@@ -2544,6 +2670,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * native release 在 player-ops 线程执行。release 内部含 stop 的清理动作，
      * 不必再单独调 stop（少一次 native join，阻塞面减半）。*/
     private void retirePlayer() {
+        hideBatteryAudioOffer();
+        batteryAudioSeekPlayer = null;
+        batteryAudioSeekMs = -1;
         startup.cancel();
         waitingForFrame = false;
         cancelTextureResumeProbe();
@@ -3341,7 +3470,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         boolean jumpFromComment = pendingProgressHint != null && !pendingProgressHint.isEmpty();
         //评论时间戳跳转是用户明确指定的位置，不受「从上次位置播放」开关影响
-        if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
+        if (mediaPlayer == batteryAudioSeekPlayer) {
+            long audioTarget = PlayerBatteryAudioPolicy.resumeMs(batteryAudioSeekMs, video_all);
+            batteryAudioSeekPlayer = null;
+            batteryAudioSeekMs = -1;
+            if (audioTarget > 0) ijkPlayer.seekTo(audioTarget);
+        } else if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
                 ijkPlayer.seekTo(progress_history);
                 seekDanmakuTo(progress_history, "START");
@@ -3414,6 +3548,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         updateInteractionBacktrackVisibility();
         loadVideoPolls();
+        maybeOfferBatteryAudio();
         btn_subtitle.setOnClickListener(view -> CenterThreadPool.run(() -> downSubtitle(true)));
     }
 
@@ -5494,6 +5629,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     /** 刚 onPrepared 尚未 start 时只同步暂停状态，不向 native 发送 pause。 */
     private void playerPause(boolean pauseNative) {
+        hideBatteryAudioOffer();
         finishPausedRepaint();
         isPlaying = false;
         userPaused = true;
@@ -5712,6 +5848,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
+        hideBatteryAudioOffer();
         pausedLocalForegroundPlayer = null;
         cancelTextureResumeProbe();
         finishPausedRepaint();
@@ -5793,6 +5930,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onDestroy() {
+        hideBatteryAudioOffer();
         startup.cancel();
         if (videoPollDialog != null) videoPollDialog.dismiss();
         finishPausedRepaint();
@@ -7081,6 +7219,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 只做 alpha/scale，时长走 DesignTokens（关闭界面动画时直接落终态）。
      */
     private void showPlayerPanel(View root) {
+        hideBatteryAudioOffer();
         if (root == null) return;
         //面板必须盖在 qookie HUD / 边缘进度条之上：这三个 View 都是运行时 addView 到
         //control_layout 末尾的，Z 序高于 XML 里的倍速/音量面板，会导致「进度条图层跑到
@@ -7143,6 +7282,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     /** 播放器底部浮卡片（选集/画质/分段/字幕/弹幕发送）统一的进入动效 */
     private void showFloatingCard(View card) {
+        hideBatteryAudioOffer();
         if (layout_card_bg == null || card == null) return;
         layout_card_bg.animate().cancel();
         card.animate().cancel();
@@ -8083,6 +8223,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void toggleAudioOnlyMode() {
+        hideBatteryAudioOffer();
         boolean oldMode = isAudioOnlyMode;
         isAudioOnlyMode = !isAudioOnlyMode;
         // 不保存状态，仅在当前播放会话中切换
@@ -8904,14 +9045,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             final int request = interactionRequest;
             CenterThreadPool.run(() -> {
                 long graph = 0;
+                boolean resolvedGraph = false;
                 InteractionVideoData result = null;
                 try {
                     graph = PlayerApi.getInteractionGraphVersion(sourceAid, sourceCid);
+                    resolvedGraph = true;
                     if (graph > 0) result = InteractionVideoApi.getEdgeInfo(sourceAid, null, graph, edge);
                 } catch (Exception e) {
                     Logu.e("互动视频", "加载失败: " + e.getMessage());
                 }
                 final long loadedGraph = graph;
+                final boolean ordinaryVideo = resolvedGraph && graph == 0;
                 final InteractionVideoData loadedData = result;
                 runOnUiThread(() -> {
                     if (destroyed || isFinishing() || aid != sourceAid || cid != sourceCid
@@ -8919,6 +9063,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     interactionGraphVersion = loadedGraph;
                     interactionData = loadedData;
                     currentEdgeId = loadedData != null ? loadedData.edgeId : 0;
+                    batteryOfferOrdinaryAid = ordinaryVideo ? sourceAid : 0;
+                    batteryOfferOrdinaryCid = ordinaryVideo ? sourceCid : 0;
+                    maybeOfferBatteryAudio();
                     if (loadedData == null || loadedData.noBacktracking != 0) interactionBacktrack.clear();
                     setInteractionChoicesVisible(false);
                     currentQuestion = null;

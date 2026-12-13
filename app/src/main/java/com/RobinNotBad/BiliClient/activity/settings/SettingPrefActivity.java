@@ -111,6 +111,9 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
                     "电量低于阈值时发一条通知提醒充电；插上电或回到阈值以上后才会再次提醒", "true"));
             sectionList.add(new SettingSection("choose", "低电量阈值", "battery_low_threshold",
                     "电量掉到这个值以下才提醒", "3", new String[]{"5%", "10%", "15%", "20%", "30%"}));
+            sectionList.add(new SettingSection("switch", context.getString(R.string.player_battery_offer_title),
+                    com.RobinNotBad.BiliClient.activity.player.PlayerBatteryAudioPolicy.KEY_OPT_IN,
+                    context.getString(R.string.player_battery_offer_desc), "false"));
             sectionList.add(new SettingSection("title", "视觉与动画", "", "", ""));
             sectionList.add(new SettingSection("switch", "请求JPG格式图片", "image_request_jpg",
                     context.getString(R.string.desc_img_request_jpg), "false"));
