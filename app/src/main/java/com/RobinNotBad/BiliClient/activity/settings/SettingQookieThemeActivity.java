@@ -25,7 +25,7 @@ public class SettingQookieThemeActivity extends RefreshListActivity {
      * 类型，只渲染成一条 1dp 横线，文案根本看不到；换成 text 行真正显示。
      */
     public static final String THEME_INTRO =
-            "本主题仍处于施工阶段，目前仅支持播放器（别的还在优化，未落地），"
+            "本主题仍处于施工阶段，目前仅支持播放器、私信与菜单（别的还在优化，未落地），"
                     + "诚恳邀请所有圆屏用户参加测试，有任何问题或者建议请到@qcumber100任意动态评论区提出（私信容易被顶掉）";
 
     /** qcumber100 的 B 站 mid，与关于页维护者卡片一致（见 AboutActivity）。 */

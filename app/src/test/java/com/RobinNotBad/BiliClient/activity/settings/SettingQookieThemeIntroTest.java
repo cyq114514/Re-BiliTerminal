@@ -26,7 +26,8 @@ public class SettingQookieThemeIntroTest {
     public void introContainsRequiredText() {
         String intro = SettingQookieThemeActivity.THEME_INTRO;
         assertTrue("简介应说明施工阶段", intro.contains("本主题仍处于施工阶段"));
-        assertTrue("简介应说明仅支持播放器", intro.contains("目前仅支持播放器"));
+        assertTrue("简介应说明已支持播放器、私信与菜单",
+                intro.contains("目前仅支持播放器、私信与菜单"));
         assertTrue("简介应说明别的还在优化", intro.contains("别的还在优化，未落地"));
         assertTrue("简介应邀请圆屏用户测试", intro.contains("诚恳邀请所有圆屏用户参加测试"));
         assertTrue("简介应指名反馈入口", intro.contains("@qcumber100任意动态评论区提出"));
