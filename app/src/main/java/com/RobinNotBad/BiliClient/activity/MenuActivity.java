@@ -119,6 +119,7 @@ public class MenuActivity extends BaseActivity {
     public static final Map<String, Pair<String, Class<? extends InstanceActivity>>> btnNames = new LinkedHashMap<>() {{
         put("recommend", new Pair<>("推荐", RecommendActivity.class));
         put("bangumi", new Pair<>("番剧", BangumiActivity.class));
+        put("movie", new Pair<>("电影", com.RobinNotBad.BiliClient.activity.video.MovieActivity.class));
         put("short_video", new Pair<>("短视频", ShortVideoPlayerActivity.class));
         put("popular", new Pair<>("热门", PopularActivity.class));
         put("hotsearch", new Pair<>("热搜", HotSearchActivity.class));
@@ -179,6 +180,7 @@ public class MenuActivity extends BaseActivity {
 
         //入口开关：默认值见各项第二个参数，用户可在「设置 → 菜单」里关掉
         if (!SharedPreferencesUtil.getBoolean("menu_bangumi", true)) btnList.remove("bangumi");
+        if (!SharedPreferencesUtil.getBoolean("menu_movie", false)) btnList.remove("movie");
         if (!SharedPreferencesUtil.getBoolean("menu_short_video", true)) btnList.remove("short_video");
         if (!SharedPreferencesUtil.getBoolean("menu_popular", true)) btnList.remove("popular");
         if (!SharedPreferencesUtil.getBoolean("menu_hotsearch", true)) btnList.remove("hotsearch");
@@ -501,6 +503,8 @@ public class MenuActivity extends BaseActivity {
                 return R.drawable.icon_home;
             case "bangumi":
                 return R.drawable.icon_bangumi;
+            case "movie":
+                return R.drawable.icon_play_16;
             case "short_video":
                 return R.drawable.icon_play_16;
             case "popular":
@@ -670,6 +674,7 @@ public class MenuActivity extends BaseActivity {
         return new ArrayList<>() {{
             add("recommend");
             add("bangumi");
+            add("movie");
             add("short_video");
             add("popular");
             add("hotsearch");

@@ -28,6 +28,7 @@ public class SettingMenuActivity extends BaseActivity {
             //布局里本来就有「显示番剧」，但这里一直漏绑定：开关既读不到当前值也写不进配置，
             //菜单那边的 menu_bangumi 判断形同虚设
             bindSwitch(menu_bangumi = findViewById(R.id.menu_bangumi), "menu_bangumi", true);
+            bindSwitch(findViewById(R.id.menu_movie), "menu_movie", false);
             bindSwitch(menu_short_video = findViewById(R.id.menu_short_video), "menu_short_video", true);
             bindSwitch(menu_popular = findViewById(R.id.menu_popular), "menu_popular", true);
             bindSwitch(menu_hotsearch = findViewById(R.id.menu_hotsearch), "menu_hotsearch", true);

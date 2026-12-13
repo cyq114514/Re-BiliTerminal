@@ -73,6 +73,20 @@
                 android:layout_height="wrap_content">
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/menu_movie"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@android:color/transparent"
+                    android:paddingStart="16dp"
+                    android:text="@string/movie_directory_menu_toggle" />
+
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/menu_short_video"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

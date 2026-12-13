@@ -675,6 +675,11 @@
             android:label="番剧"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.video.MovieActivity"
+            android:exported="false"
+            android:label="@string/movie_directory_title"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.video.BgmSubjectActivity"
             android:exported="false"
             android:label="番剧详情"
