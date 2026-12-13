@@ -1,15 +1,18 @@
 package com.RobinNotBad.BiliClient.activity.video.local;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.appcompat.view.ContextThemeWrapper;
@@ -20,7 +23,9 @@ import com.RobinNotBad.BiliClient.ui.widget.CacheTopBar;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
@@ -60,20 +65,34 @@ public class CacheTopBarLayoutTest {
         TextView title = bar.findViewById(R.id.pageName);
         TextView sort = bar.findViewById(R.id.local_sort_btn);
         TextView video = bar.findViewById(R.id.local_video_btn);
-        // InstanceActivity binds the menu click to the title's enclosing toolbar.
-        bar.setOnClickListener(v -> {});
-        sort.setOnClickListener(v -> {});
-        video.setOnClickListener(v -> {});
-        assertTouchTarget(bar, title, bar);
-        assertTouchTarget(bar, sort, sort);
-        assertTouchTarget(bar, video, video);
+        // Android can defer the pressed visual state in a ViewGroup. Verify clicks
+        // delivered on UP in an attached window, not intermediate drawable state.
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            ((ViewGroup) bar.getParent()).removeView(bar);
+            var host = new android.widget.FrameLayout(controller.get());
+            host.addView(bar, new android.widget.FrameLayout.LayoutParams(96, ViewGroup.LayoutParams.WRAP_CONTENT));
+            controller.get().setContentView(host);
+            measure(bar, 96);
+            assertTrue(bar.isAttachedToWindow());
 
-        measure(bar, 360);
-        assertFullLabel(sort);
-        assertFullLabel(video);
-        assertNotNull(sort.getCompoundDrawablesRelative()[0]);
-        assertNotNull(video.getCompoundDrawablesRelative()[0]);
-        assertTrue(video.getRight() < bar.findViewById(R.id.timeText).getLeft());
+            int[] clicks = {0, 0, 0};
+            bar.setOnClickListener(v -> clicks[0]++);
+            sort.setOnClickListener(v -> clicks[1]++);
+            video.setOnClickListener(v -> clicks[2]++);
+            clickCenter(bar, title);
+            org.junit.Assert.assertArrayEquals(new int[]{1, 0, 0}, clicks);
+            clickCenter(bar, sort);
+            org.junit.Assert.assertArrayEquals(new int[]{1, 1, 0}, clicks);
+            clickCenter(bar, video);
+            org.junit.Assert.assertArrayEquals(new int[]{1, 1, 1}, clicks);
+
+            measure(bar, 360);
+            assertFullLabel(sort);
+            assertFullLabel(video);
+            assertNotNull(sort.getCompoundDrawablesRelative()[0]);
+            assertNotNull(video.getCompoundDrawablesRelative()[0]);
+            assertTrue(video.getRight() < bar.findViewById(R.id.timeText).getLeft());
+        }
     }
 
     @Test
@@ -123,20 +142,19 @@ public class CacheTopBarLayoutTest {
                         >= android.text.Layout.getDesiredWidth(label.getText(), label.getPaint()));
     }
 
-    private static void assertTouchTarget(CacheTopBar bar, View bounds, View expected) {
+    private static void clickCenter(CacheTopBar bar, View bounds) {
         float x = (bounds.getLeft() + bounds.getRight()) / 2f;
         float y = (bounds.getTop() + bounds.getBottom()) / 2f;
-        MotionEvent down = MotionEvent.obtain(100, 100, MotionEvent.ACTION_DOWN, x, y, 0);
-        MotionEvent cancel = MotionEvent.obtain(100, 120, MotionEvent.ACTION_CANCEL, x, y, 0);
+        long now = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
+        MotionEvent up = MotionEvent.obtain(now, now, MotionEvent.ACTION_UP, x, y, 0);
         try {
-            assertTrue(expected.isClickable());
             assertTrue(bar.dispatchTouchEvent(down));
-            assertTrue("touch reaches intended view " + expected.getId(), expected.isPressed());
-            if (expected != bar) assertFalse("action touch must not open menu", bar.isPressed());
-            bar.dispatchTouchEvent(cancel);
+            assertTrue(bar.dispatchTouchEvent(up));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
         } finally {
             down.recycle();
-            cancel.recycle();
+            up.recycle();
         }
     }
 
