@@ -597,6 +597,9 @@ public class DownloadService extends Service {
         java.lang.ref.WeakReference<DownloadListActivity> ref = DownloadListActivity.weakRef;
         DownloadListActivity page = ref == null ? null : ref.get();
         if (page != null) page.refreshList();
+        InstanceActivity top = BiliTerminal.getInstanceActivityOnTop();
+        if (top instanceof LocalListActivity && !top.isDestroyed())
+            ((LocalListActivity) top).refreshQueueFailureCount();
     }
 
     private void refreshLocalList() {
@@ -1153,6 +1156,16 @@ public class DownloadService extends Service {
         } finally {
             if (cursor != null)
                 cursor.close();
+        }
+    }
+
+    /** Read only. A missing snapshot is not the same as a confirmed zero failures. */
+    public static int queueFailureCount() {
+        try {
+            return DownloadSqlHelper.countFailed(getDownloadDbHelper().getReadableDatabase());
+        } catch (RuntimeException e) {
+            Logu.w("download", "读取下载队列计数失败: " + e.getClass().getSimpleName());
+            return -1;
         }
     }
 
