@@ -360,7 +360,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
                                         com.RobinNotBad.BiliClient.util.FileUtil.requestStoragePermission(activity);
                                         return;
                                     }
-                                    activity.startActivity(new Intent(activity,
+                                    activity.startActivity(new android.content.Intent(activity,
                                             com.RobinNotBad.BiliClient.activity.video.QualityChooserActivity.class)
                                             .putExtra("aid", card.aid)
                                             .putExtra("bvid", card.bvid)
