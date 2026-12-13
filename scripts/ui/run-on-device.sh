@@ -313,4 +313,26 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request 
     fi
 fi
 if (( REPORT_EXIT != 0 )); then exit "$REPORT_EXIT"; fi
-exit "$FIXTURE_EXIT"
+if (( FIXTURE_EXIT != 0 )); then exit "$FIXTURE_EXIT"; fi
+# Insert after the normal REPORT_EXIT and FIXTURE_EXIT checks, before the final success exit.
+if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request &&
+      "${GITHUB_HEAD_REF:-}" == test/api19-cache-ab &&
+      ( "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone ) ]]; then
+    AB_REPORT="$REPORT/api19-cache-ab"
+    mkdir -p "$AB_REPORT"
+    AB_EXIT=0
+    if (( SECONDS > 600 )); then
+        echo 'Not verified: ordinary device checks exhausted the A/B budget' | tee "$AB_REPORT/run.txt"
+        AB_EXIT=2
+    else
+        timeout --kill-after=15s 1040s bash scripts/ui/api19-cache-ab/run-hosted.sh "$AB_REPORT" \
+            2>&1 | tee "$AB_REPORT/run.txt" || AB_EXIT=$?
+    fi
+    if (( AB_EXIT != 0 )); then
+        printf '\n- API19 A/B not verified (exit %s); see api19-cache-ab/run.txt.\n' "$AB_EXIT" >>"$REPORT/job-summary.md"
+        exit "$AB_EXIT"
+    fi
+    printf '\n- API19 A/B role finished; baseline results are observations, see api19-cache-ab/device/summary.txt.\n' >>"$REPORT/job-summary.md"
+fi
+
+exit 0

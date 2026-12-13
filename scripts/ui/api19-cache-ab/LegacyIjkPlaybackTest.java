@@ -1,0 +1,317 @@
+package com.RobinNotBad.BiliClient.service;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import android.view.TextureView;
+import android.view.SurfaceView;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Test-only overlay for the existing platform Instrumentation runner on KitKat Dalvik. */
+public final class LegacyIjkPlaybackTest extends Instrumentation {
+    private static final String NS = "com.RobinNotBad.BiliClient.";
+    private static final String LOCAL = NS + "activity.video.local.LocalListActivity";
+    private static final String PLAYER = NS + "activity.player.PlayerActivity";
+    private static final String AUDIO = NS + "activity.player.AudioPlayerActivity";
+    private static final String CHOOSE = NS + "activity.settings.SettingPlayerChooseActivity";
+    private static final int FRAME_POSITION = 1200;
+    private static final String[] KEYS = {"player", "player_display", "player_codec", "player_background",
+            "player_local_resume", "player_autolandscape", "ui_landscape", "dev_player_rotate_software"};
+    private Bundle args;
+    private Context context;
+    private ClassLoader loader;
+    private File evidence;
+    private String mode;
+    private long renderPosition = -1;
+
+    @Override public void onCreate(Bundle arguments) {
+        args = arguments;
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        int resultCode = Activity.RESULT_CANCELED;
+        SharedPreferences opts = null;
+        Map<String, ?> previous = null;
+        try {
+            check(Build.VERSION.SDK_INT == 19, "requires stock API19");
+            mode = args.getString("abMode");
+            check("audio".equals(mode) || "texture".equals(mode) || "surface".equals(mode)
+                    || "route".equals(mode), "invalid mode");
+            context = getTargetContext();
+            loader = context.getClassLoader();
+            evidence = new File(context.getFilesDir(), "ab19-evidence");
+            check(evidence.isDirectory() || evidence.mkdirs(), "evidence storage unavailable");
+            waitForIdleSync();
+            opts = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+            previous = opts.getAll();
+            SharedPreferences.Editor edit = opts.edit().putBoolean("player_display", !"surface".equals(mode))
+                    .putBoolean("player_codec", false).putBoolean("player_background", false)
+                    .putBoolean("player_local_resume", false).putBoolean("player_autolandscape", false)
+                    .putBoolean("ui_landscape", false).putBoolean("dev_player_rotate_software", false);
+            if ("route".equals(mode)) edit.remove("player"); else edit.putString("player", "terminalPlayer");
+            check(edit.commit(), "could not set fixture preferences");
+            if ("audio".equals(mode)) audio();
+            else if ("route".equals(mode)) route();
+            else renderer();
+            result.putString("stream", "\nAB_RESULT " + mode + " PASS"
+                    + (renderPosition >= 0 ? " actual=" + renderPosition : "") + "\n");
+            resultCode = Activity.RESULT_OK;
+        } catch (Throwable error) {
+            android.util.Log.w("AB19Fixture", "Synthetic fixture observation failed", error);
+            result.putString("stream", "\nAB_RESULT " + mode + " FAIL " + error + "\n");
+        } finally {
+            try {
+                if (opts != null && previous != null) {
+                    SharedPreferences.Editor restore = opts.edit();
+                    for (String k : KEYS) {
+                        Object value = previous.get(k);
+                        if (value instanceof Boolean) restore.putBoolean(k, (Boolean) value);
+                        else if (value instanceof String) restore.putString(k, (String) value);
+                        else if (value == null) restore.remove(k);
+                    }
+                    restore.commit();
+                }
+            } finally { finish(resultCode, result); }
+        }
+    }
+
+    private Activity local() {
+        Intent intent = new Intent().setClassName(context.getPackageName(), LOCAL)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return startActivitySync(intent);
+    }
+
+    private Activity enter(Activity from, String label, String expected, String evidenceName) throws Exception {
+        ActivityMonitor monitor = addMonitor(expected, null, false);
+        try {
+            View entry = awaitEntry(from, label);
+            screenshot(evidenceName);
+            tap(entry, "cache entry " + label);
+            Activity activity = monitor.waitForActivityWithTimeout(7000);
+            check(activity != null, "did not reach " + expected);
+            waitForIdleSync();
+            return activity;
+        } finally { removeMonitor(monitor); }
+    }
+
+    private void audio() throws Exception {
+        Activity cache = local();
+        Activity player = null;
+        try {
+            player = enter(cache, "听视频", AUDIO, "audio-cache-entry");
+            final Activity active = player;
+            Class<?> service = loader.loadClass(NS + "service.AudioPlayerService");
+            Method playing = service.getMethod("isPlaying");
+            Method clock = service.getMethod("getPositionMs");
+            waitFor(() -> Boolean.TRUE.equals(playing.invoke(null)) && position(clock, null) >= 400,
+                    10000, "cached audio queue did not start");
+            screenshot("audio-controls");
+            View toggle = ui(() -> active.findViewById(id(active, "btnPlay")));
+            tap(toggle, "pause must be visible without scrolling");
+            waitFor(() -> Boolean.FALSE.equals(playing.invoke(null)), 2500, "tap did not pause");
+            long stopped = position(clock, null);
+            SystemClock.sleep(1000);
+            check(Math.abs(position(clock, null) - stopped) <= 180, "pause did not hold the audio clock");
+            screenshot("audio-paused");
+            tap(toggle, "resume must remain tappable");
+            waitFor(() -> Boolean.TRUE.equals(playing.invoke(null)) && position(clock, null) > stopped + 300,
+                    4000, "tap did not resume advancing audio");
+            screenshot("audio-resumed");
+        } finally {
+            if (player != null) {
+                try { loader.loadClass(NS + "service.AudioPlayerService").getMethod("stopService", Context.class)
+                        .invoke(null, context); }
+                finally { end(player); }
+            }
+            end(cache);
+        }
+    }
+
+    private void route() throws Exception {
+        Activity cache = local();
+        Activity player = null;
+        ActivityMonitor chooser = addMonitor(CHOOSE, null, false);
+        try {
+            try {
+                player = enter(cache, "AB19-FIXTURE", PLAYER, "route-cache-entry");
+            } catch (AssertionError error) {
+                screenshot("route-failure");
+                if (chooser.getHits() > 0) throw new AssertionError("cache opened player chooser with no preference set");
+                throw error;
+            }
+            Activity active = player;
+            waitFor(() -> nativePosition(active) >= 400, 12000, "cache fallback did not start");
+            screenshot("route-player");
+            check(!context.getSharedPreferences("default", Context.MODE_PRIVATE).contains("player"),
+                    "cache fallback overwrote selected player preference");
+        } finally {
+            Activity chooserActivity = chooser.getLastActivity();
+            removeMonitor(chooser);
+            if (chooserActivity != null) end(chooserActivity);
+            if (player != null) end(player);
+            end(cache);
+        }
+    }
+
+    private void renderer() throws Exception {
+        Activity cache = local();
+        Activity player = null;
+        try {
+            player = enter(cache, "AB19-FIXTURE", PLAYER, mode + "-cache-entry");
+            final Activity active = player;
+            waitFor(() -> nativePosition(active) >= 300, 12000, "local player clock did not advance");
+            boolean texture = "texture".equals(mode);
+            Object view = field(active, texture ? "textureView" : "surfaceView");
+            check(texture ? view instanceof TextureView : view instanceof SurfaceView, "wrong actual renderer");
+            ui(() -> { call(active, "seekToPosition", long.class, (long) FRAME_POSITION); return null; });
+            // Both renderers request 1200 ms in the same magenta interval, and actual
+            // paused clocks are logged. Do not compare mismatched clocks silently.
+            waitFor(() -> Math.abs(nativePosition(active) - FRAME_POSITION) <= 200,
+                    4500, "clock did not reach requested comparison position");
+            ui(() -> { call(active, "playerPause", null, null); return null; });
+            long paused = nativePosition(active);
+            SystemClock.sleep(350);
+            Bitmap frame = screenshot(mode + "-1200ms");
+            try {
+                check(Math.abs(paused - FRAME_POSITION) <= 250, "paused clock outside requested tolerance: " + paused);
+                check(Math.abs(nativePosition(active) - paused) <= 180, "native clock did not stay paused");
+                check(magenta(frame), "synthetic magenta frame not observed in compositor");
+                renderPosition = paused;
+                log("AB_RENDER " + mode + " requested=" + FRAME_POSITION + " actual=" + paused);
+            } finally { frame.recycle(); }
+        } finally {
+            if (player != null) end(player);
+            end(cache);
+        }
+    }
+
+    private Bitmap screenshot(String name) throws Exception {
+        Bitmap image = getUiAutomation().takeScreenshot();
+        check(image != null, "compositor screenshot unavailable: " + name);
+        try (FileOutputStream output = new FileOutputStream(new File(evidence, name + ".png"))) {
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, output), "could not write PNG");
+        }
+        return image;
+    }
+
+    private static boolean magenta(Bitmap image) {
+        int w = image.getWidth(), h = image.getHeight();
+        int hit = 0, samples = 0;
+        for (int y = h * 40 / 100; y < h * 60 / 100; y += 3) {
+            for (int x = w * 35 / 100; x < w * 65 / 100; x += 3) {
+                int p = image.getPixel(x, y);
+                if (Color.red(p) > 165 && Color.green(p) < 90 && Color.blue(p) > 165) hit++;
+                samples++;
+            }
+        }
+        return samples > 0 && hit * 4 >= samples * 3;
+    }
+
+    private View awaitEntry(Activity activity, String name) throws Exception {
+        final AtomicReference<View> found = new AtomicReference<>();
+        waitFor(() -> { found.set(ui(() -> find(activity.getWindow().getDecorView(), name))); return found.get() != null; },
+                8500, "cache card missing: " + name);
+        return found.get();
+    }
+
+    private static View find(View view, String name) {
+        if (view instanceof TextView && name.contentEquals(((TextView) view).getText()) && view.isShown()) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View candidate = find(group.getChildAt(i), name);
+                if (candidate != null) return candidate;
+            }
+        }
+        return null;
+    }
+
+    private void tap(View view, String why) throws Exception {
+        check(view != null, "missing " + why);
+        Rect rect = ui(() -> {
+            Rect visible = new Rect();
+            if (!view.isShown() || !view.getLocalVisibleRect(visible)) return visible;
+            int[] location = new int[2];
+            view.getLocationOnScreen(location);
+            visible.offset(location[0], location[1]);
+            return visible;
+        });
+        int min = Math.round(20f * context.getResources().getDisplayMetrics().density);
+        check(rect.width() >= min && rect.height() >= min, "not tappable: " + why + " " + rect);
+        long now = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, rect.exactCenterX(), rect.exactCenterY(), 0);
+        MotionEvent up = MotionEvent.obtain(now, now + 35, MotionEvent.ACTION_UP, rect.exactCenterX(), rect.exactCenterY(), 0);
+        try { sendPointerSync(down); sendPointerSync(up); }
+        finally { down.recycle(); up.recycle(); }
+    }
+
+    private static int id(Activity activity, String name) {
+        return activity.getResources().getIdentifier(name, "id", activity.getPackageName());
+    }
+    private long nativePosition(Activity player) throws Exception {
+        return ui(() -> {
+            Object backend = field(player, "ijkPlayer");
+            if (backend == null) return 0L;
+            return position(backend.getClass().getMethod("getCurrentPosition"), backend);
+        });
+    }
+    private static long position(Method clock, Object target) throws Exception {
+        return ((Number) clock.invoke(target)).longValue();
+    }
+    private static Object field(Activity activity, String name) throws Exception {
+        Field f = activity.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(activity);
+    }
+    private static void call(Activity activity, String name, Class<?> argType, Object value) throws Exception {
+        Method method = argType == null ? activity.getClass().getDeclaredMethod(name)
+                : activity.getClass().getDeclaredMethod(name, argType);
+        method.setAccessible(true);
+        if (argType == null) method.invoke(activity); else method.invoke(activity, value);
+    }
+    private void end(Activity activity) { runOnMainSync(activity::finish); }
+
+    private interface Condition { boolean get() throws Exception; }
+    private interface Computation<T> { T get() throws Exception; }
+    private static void waitFor(Condition condition, long timeout, String why) throws Exception {
+        long deadline = SystemClock.elapsedRealtime() + timeout;
+        do {
+            if (condition.get()) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError(why);
+    }
+    private <T> T ui(Computation<T> task) throws Exception {
+        AtomicReference<T> result = new AtomicReference<>();
+        AtomicReference<Exception> error = new AtomicReference<>();
+        runOnMainSync(() -> {
+            try { result.set(task.get()); } catch (Exception failure) { error.set(failure); }
+        });
+        if (error.get() != null) throw error.get();
+        return result.get();
+    }
+    private static void check(boolean allowed, String why) {
+        if (!allowed) throw new AssertionError(why);
+    }
+    private static void log(String line) { android.util.Log.i("AB19Fixture", line); }
+}
