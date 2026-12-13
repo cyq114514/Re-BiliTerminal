@@ -86,6 +86,9 @@ public class OpusContentAdapter extends RecyclerView.Adapter<OpusContentAdapter.
             case OpusParagraph.TYPE_DYNAMIC:
                 view = LayoutInflater.from(this.context).inflate(R.layout.cell_dynamic_child, parent, false);
                 break;
+            case OpusParagraph.TYPE_CODE:
+                view = LayoutInflater.from(this.context).inflate(R.layout.cell_article_textview, parent, false);
+                break;
             case OpusParagraph.TYPE_TEXT:
             case OpusParagraph.TYPE_TEXT_BLOCKQUOTE:
             case OpusParagraph.TYPE_TEXT_OPUS:
@@ -352,6 +355,14 @@ public class OpusContentAdapter extends RecyclerView.Adapter<OpusContentAdapter.
 
             case OpusParagraph.TYPE_ARTICLE:
 
+                break;
+
+            case OpusParagraph.TYPE_CODE:
+                TextView codeView = holder.itemView.findViewById(R.id.textView);
+                Object code = paragraphs[realPosition].content;
+                codeView.setTypeface(android.graphics.Typeface.MONOSPACE);
+                codeView.setText(code instanceof CharSequence ? (CharSequence) code : "");
+                StringUtil.setCopy(codeView);
                 break;
 
             case OpusParagraph.TYPE_TEXT:

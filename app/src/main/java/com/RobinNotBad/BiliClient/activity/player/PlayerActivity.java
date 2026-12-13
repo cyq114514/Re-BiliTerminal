@@ -1309,7 +1309,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         
         if (scaleEnabled) {
-            scaleGestureListener = new ViewScaleGestureListener(layout_video);
+            Runnable zoomBoundaryHaptic = SharedPreferencesUtil.getBoolean("player_zoom_boundary_haptic", false)
+                    ? () -> {
+                        if (!qookieLocked) PressFeedback.haptic(layout_video);
+                    } : null;
+            scaleGestureListener = new ViewScaleGestureListener(layout_video, zoomBoundaryHaptic);
             scaleGestureDetector = new ScaleGestureDetector(this, scaleGestureListener);
 
             boolean doublemove_enabled = SharedPreferencesUtil.getBoolean("player_doublemove", true);

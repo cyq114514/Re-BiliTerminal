@@ -44,6 +44,27 @@ public class BackgroundManager {
     public static final String KEY_PATH = "bg_image_path";
     /** 暗度：0-100，越大越暗 */
     public static final String KEY_DIM = "bg_image_dim";
+    public static final String KEY_FIT = "bg_image_fit";
+
+    public static WallpaperFit getFit() {
+        return WallpaperFit.fromId(SharedPreferencesUtil.getInt(KEY_FIT, WallpaperFit.COVER.id));
+    }
+
+    public static void setFit(WallpaperFit fit) {
+        SharedPreferencesUtil.putInt(KEY_FIT, fit.id);
+    }
+
+    /** Update only this existing presentation; never re-read source files or decode another bitmap. */
+    public static void refreshFit(ViewGroup decor) {
+        if (!isInstalledOn(decor)) return;
+        applyFit((ImageView) decor.getChildAt(0));
+    }
+
+    private static void applyFit(ImageView image) {
+        ImageView.ScaleType type = getFit() == WallpaperFit.CONTAIN
+                ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP;
+        if (image.getScaleType() != type) image.setScaleType(type);
+    }
     /**
      * 背景图主色（主题色种子）：导入时算一次落盘，冷启动零解码开销。
      * <p>0/缺省 = 没有可用颜色；是否已经算过看 {@link #KEY_SEED_DONE}。
@@ -322,6 +343,7 @@ public class BackgroundManager {
         //同一页面重复调用时不要叠多张（配置变更/切页都可能再走一次 onCreate）
         if (decor.getChildCount() > 0 && decor.getChildAt(0).getTag() == TAG) {
             ImageView existing = (ImageView) decor.getChildAt(0);
+            applyFit(existing);
             applyDim(existing);
             if (existing.getDrawable() == null) loadInto(existing, activity);
             return true;
@@ -329,8 +351,7 @@ public class BackgroundManager {
 
         ImageView image = new ImageView(activity);
         image.setTag(TAG);
-        //CENTER_CROP：圆屏与异形屏下用居中裁切，不拉伸变形
-        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        applyFit(image);
         applyDim(image);
         decor.addView(image, 0, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
