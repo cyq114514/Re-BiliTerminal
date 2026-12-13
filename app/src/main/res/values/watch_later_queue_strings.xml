@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="watch_later_play_item">播放这条</string>
+    <string name="watch_later_play_queue">从这条按列表连播</string>
+    <string name="watch_later_video_details">视频详情</string>
+    <string name="watch_later_remove">移出稍后再看</string>
+    <string name="watch_later_remove_confirm">将从稍后再看移除“%1$s”。</string>
+    <string name="watch_later_remove_positive">移除</string>
+    <string name="watch_later_play_failed">视频暂时无法播放</string>
+    <string name="watch_later_loading_next">正在加载稍后再看的下一条</string>
+    <string name="watch_later_next_failed">下一条加载失败，点击重试或返回退出</string>
+</resources>

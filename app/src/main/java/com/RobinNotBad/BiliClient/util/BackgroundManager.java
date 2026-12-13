@@ -156,8 +156,22 @@ public class BackgroundManager {
         return new File(context.getFilesDir(), FILE_NAME);
     }
 
+    private static File backgroundFileForSlot(Context context, int slot) {
+        return slot == WallpaperRotation.ORIGINAL ? backgroundFile(context) : WallpaperLibrary.file(context, slot);
+    }
+
     public static boolean hasImage(Context context) {
-        return backgroundFile(context).isFile();
+        int slot = WallpaperLibrary.getActiveSlot();
+        return backgroundFileForSlot(context, slot).isFile()
+                || (slot != WallpaperRotation.ORIGINAL && backgroundFile(context).isFile());
+    }
+
+    private static Bitmap decodeFile(Context context, int slot) {
+        File file = backgroundFileForSlot(context, slot);
+        if (!file.isFile()) return null;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inPreferredConfig = Bitmap.Config.RGB_565;
+        return BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
     }
 
     /**
@@ -240,6 +254,8 @@ public class BackgroundManager {
      */
     public static int getSeed() {
         if (!isEnabled()) return 0;
+        int slot = WallpaperLibrary.getActiveSlot();
+        if (slot != WallpaperRotation.ORIGINAL) return WallpaperLibrary.seed(slot);
         //算法升级后旧主色作废：先回退默认配色，等解码时重算，下一次启动换成新颜色
         if (SharedPreferencesUtil.getInt(KEY_SEED_VERSION, 0) != SEED_VERSION) return 0;
         int seed = SharedPreferencesUtil.getInt(KEY_SEED, 0);
@@ -258,7 +274,9 @@ public class BackgroundManager {
      */
     public static float getEffectiveLuminance() {
         if (!isEnabled()) return -1f;
-        float luma = SharedPreferencesUtil.getFloat(KEY_LUMA, -1f);
+        int slot = WallpaperLibrary.getActiveSlot();
+        float luma = slot == WallpaperRotation.ORIGINAL
+                ? SharedPreferencesUtil.getFloat(KEY_LUMA, -1f) : WallpaperLibrary.luma(slot);
         if (luma < 0f) return -1f;
         float dim = getDim() / 100f;
         return Math.max(0f, Math.min(1f, luma * (1f - dim)));
@@ -287,20 +305,21 @@ public class BackgroundManager {
         Bitmap bitmap = null;
         boolean published = false;
         try {
-            File file = backgroundFile(context);
-            if (!file.isFile()) return snapshot;
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
-            bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+            int selectedSlot = WallpaperLibrary.getActiveSlot();
+            WallpaperDecodeFallback.Result<Bitmap> decoded = WallpaperDecodeFallback.decode(
+                    selectedSlot, slot -> decodeFile(context, slot));
+            bitmap = decoded.value;
             if (bitmap == null) return snapshot;
-            boolean seedNeeded = !SharedPreferencesUtil.getBoolean(KEY_SEED_DONE, false)
-                    || SharedPreferencesUtil.getInt(KEY_SEED_VERSION, 0) != SEED_VERSION;
+            boolean seedNeeded = decoded.slot == WallpaperRotation.ORIGINAL
+                    && (!SharedPreferencesUtil.getBoolean(KEY_SEED_DONE, false)
+                    || SharedPreferencesUtil.getInt(KEY_SEED_VERSION, 0) != SEED_VERSION);
             int seed = seedNeeded ? ImageSeeder.extractSeed(bitmap) : 0;
             float luminance = seedNeeded ? ImageSeeder.averageLuminance(bitmap) : -1f;
             // 只在最后发布时加锁；耗时的解码和取色都在锁之外。
             synchronized (FILE_COMMIT) {
                 published = CACHE.publish(generation, bitmap);
                 if (!published) return CACHE.read();
+                if (decoded.slot != selectedSlot) WallpaperLibrary.useOriginalForCurrentProcess();
                 android.content.SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
                 if (seedNeeded && prefs != null) {
                     prefs.edit().putInt(KEY_SEED, seed).putFloat(KEY_LUMA, luminance)
@@ -417,6 +436,9 @@ public class BackgroundManager {
     /** 供设置页展示当前状态用 */
     public static String describeState(Context context) {
         if (!isEnabled()) return "未启用";
+        int slot = WallpaperLibrary.getActiveSlot();
+        if (slot != WallpaperRotation.ORIGINAL)
+            return context.getString(R.string.wallpaper_library_active, slot);
         return hasImage(context) ? "已设置底图，暗度 " + getDim() + "%" : "已启用但还没有选择图片";
     }
 }

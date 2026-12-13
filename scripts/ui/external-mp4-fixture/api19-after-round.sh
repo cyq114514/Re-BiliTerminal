@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Temporary #74 evidence probe. Keep the API30 action-owned emulator alive.
+set -Eeuo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request &&
+   "${UI_DEVICE_ID:-}" == round-watch ]] || { echo "PR round runner only"; exit 2; }
+: "${RUNNER_TEMP:?}"
+: "${ANDROID_HOME:=${ANDROID_SDK_ROOT:-}}"
+: "${ANDROID_HOME:?}"
+apk="$1"
+report="$2"
+[[ -f "$apk" && "$apk" = /* ]] || { echo "Exact Debug APK required"; exit 2; }
+mkdir -p "$report"
+report="$(cd "$report" && pwd)"
+
+image='system-images;android-19;default;x86'
+serial=emulator-5556
+primary="${ANDROID_SERIAL:-emulator-5554}"
+# The fixture's caller receives only a scoped serial; never use the runner's default adb target.
+[[ "$primary" != "$serial" && "$primary" =~ ^emulator-[0-9]+$ ]]
+[[ "$(adb -s "$primary" shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
+[[ "$(adb -s "$primary" shell getprop ro.build.version.sdk | tr -d '\r')" == 30 ]]
+command -v ss >/dev/null
+if adb devices | grep -Eq "^$serial[[:space:]]" ||
+   ss -H -ltn '( sport = :5556 or sport = :5557 )' | grep -q .; then
+    echo "Secondary AVD ports are already occupied"; exit 2
+fi
+[[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] || { echo "KVM unavailable"; exit 2; }
+available="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
+free_disk="$(df -Pm "$ANDROID_HOME" | awk 'NR==2 {print $4}')"
+[[ "${available:-0}" -ge 2621440 && "${free_disk:-0}" -ge 4096 ]] ||
+    { echo "Not enough free RAM or SDK disk for a second AVD"; exit 2; }
+
+sdkmanager="$(command -v sdkmanager)"
+avdmanager="$(command -v avdmanager)"
+emulator="$ANDROID_HOME/emulator/emulator"
+[[ -x "$emulator" ]] || { echo "Existing official emulator missing"; exit 2; }
+if [[ ! -s "$ANDROID_HOME/system-images/android-19/default/x86/system.img" ]]; then
+    # Only add this official image to the disposable hosted SDK; leave emulator/platform versions alone.
+    timeout --kill-after=10s 180s "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "$image" </dev/null
+fi
+[[ -s "$ANDROID_HOME/system-images/android-19/default/x86/system.img" ]] ||
+    { echo "Official KitKat image was not installed"; exit 2; }
+
+work="$(mktemp -d "$RUNNER_TEMP/pr74-api19.XXXXXX")"
+avd="pr74-api19-${work##*.}"
+export ANDROID_AVD_HOME="$work"
+pid=
+cleanup() {
+    set +e
+    if [[ -n "$pid" ]]; then
+        if kill -0 "$pid" 2>/dev/null; then
+            timeout 6s adb -s "$serial" emu kill >/dev/null 2>&1
+            kill "$pid" 2>/dev/null
+            for ((i=0; i<4; i++)); do
+                kill -0 "$pid" 2>/dev/null || break
+                sleep 1
+            done
+            kill -KILL "$pid" 2>/dev/null
+        fi
+        wait "$pid" 2>/dev/null
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+printf 'no\n' | timeout --kill-after=5s 45s "$avdmanager" create avd --name "$avd" --package "$image" --path "$work/$avd.avd"
+"$emulator" -avd "$avd" -port 5556 -no-window -noaudio -no-boot-anim -no-snapshot \
+    -gpu swiftshader_indirect -accel on -memory 1024 -cores 1 \
+    >"$report/emulator.txt" 2>&1 &
+pid=$!
+ready=0
+for ((attempt=0; attempt<55; attempt++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    if [[ "$(timeout 2s adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+        ready=1; break
+    fi
+    sleep 4
+done
+[[ "$ready" == 1 ]] || { echo "Official API19 emulator did not boot; see emulator.txt"; exit 2; }
+[[ "$(timeout 5s adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" == 19 ]]
+[[ "$(timeout 5s adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
+timeout 60s adb -s "$serial" install "$apk"
+timeout 8s adb -s "$serial" shell input keyevent 82
+ANDROID_SERIAL="$serial" EXPECTED_API=19 OUT_DIR="$report" \
+    timeout --kill-after=10s 145s bash scripts/ui/external-mp4-fixture/run.sh
