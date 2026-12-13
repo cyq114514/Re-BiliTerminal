@@ -300,12 +300,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean pausedForegroundRepaint;
     private boolean pausedRepaintWaitForTexture;
     private boolean pausedRepaintSeekSettled;
+    private final PausedSurfaceRenderTail pausedSurfaceRenderTail = new PausedSurfaceRenderTail();
     private long textureFrameSerial;
     private Runnable textureResumeProbe;
     private boolean awaitingPlaybackSurface;
     private IjkMediaPlayer pausedRepaintPlayer;
     private long foregroundRepaintResumePosition = -1;
     private IjkMediaPlayer mutedAfterRepaintPauseFailure;
+    private IjkMediaPlayer mutedAfterSurfaceRenderTail;
     private final Runnable finishPausedRepaintCallback = this::finishPausedRepaint;
     private final Runnable pausedRepaintTimeout = this::finishPausedRepaint;
     private boolean livePausedForBackground;
@@ -2692,6 +2694,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         finishPausedRepaint();
         foregroundRepaintResumePosition = -1;
         mutedAfterRepaintPauseFailure = null;
+        mutedAfterSurfaceRenderTail = null;
         awaitingPlaybackSurface = false;
         clearBuffering();
         if (dashProxy != null) {
@@ -2802,6 +2805,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         pausedRepaintPlayer = ijkPlayer;
         pausedForegroundRepaint = confirmForegroundFrame;
         pausedRepaintWaitForTexture = confirmForegroundFrame && useTextureView();
+        pausedSurfaceRenderTail.begin(Build.VERSION.SDK_INT,
+                confirmForegroundFrame && isLocalVideoForResume(),
+                !useTextureView() && surfaceView != null && surfaceView.isShown());
         pausedRepaintSeekSettled = false;
         try {
             pausedRepaintPlayer.setVolume(0, 0);
@@ -2817,17 +2823,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void onPausedRepaintSeekComplete(IMediaPlayer player) {
         if (player != pausedRepaintPlayer) return;
         if (pausedForegroundRepaint) {
-            // seek 完成不等于画面到达：等 TextureView 更新或 SurfaceView 渲染事件。
+            // seek 完成不等于画面到达，继续等实际纹理更新或 Surface 的一次短补帧。
             pausedRepaintSeekSettled = true;
+            if (pausedSurfaceRenderTail.afterSeek()) queuePausedSurfaceRenderTail();
             return;
         }
         mainHandler.removeCallbacks(finishPausedRepaintCallback);
         mainHandler.postDelayed(finishPausedRepaintCallback, 180);
     }
 
+    private void queuePausedSurfaceRenderTail() {
+        // IJK 的 seek-render 事件表示尝试输出，并不保证 Surface 已有一帧可显示。
+        // 只让静音解码短暂多提交几帧，绝不重置原有 2 秒硬上限。
+        mainHandler.postDelayed(finishPausedRepaintCallback, PausedSurfaceRenderTail.DRAIN_MS);
+    }
+
     private void finishPausedRepaint() {
         IjkMediaPlayer repainting = pausedRepaintPlayer;
         if (repainting == null) return;
+        boolean keepMutedUntilPlay = pausedSurfaceRenderTail.isActive();
+        pausedSurfaceRenderTail.clear();
         pausedRepaintPlayer = null;
         pausedForegroundRepaint = false;
         pausedRepaintWaitForTexture = false;
@@ -2835,6 +2850,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         mainHandler.removeCallbacks(finishPausedRepaintCallback);
         mainHandler.removeCallbacks(pausedRepaintTimeout);
         if (repainting != ijkPlayer) return;
+        // 原生 pause 经队列异步处理：短补帧结束后不要抢在 pause 生效前恢复音量。
+        if (keepMutedUntilPlay) mutedAfterSurfaceRenderTail = repainting;
         try {
             repainting.pause();
             mutedAfterRepaintPauseFailure = null;
@@ -3095,7 +3112,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         ijkPlayer.setOnSeekCompleteListener(this::onPausedRepaintSeekComplete);
         ijkPlayer.setOnCompletionListener(iMediaPlayer -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return;
-            if (iMediaPlayer == pausedRepaintPlayer) {
+            // 回到暂停画面时补帧可能碰到片尾；迟到的 native 完成事件也不能触发循环/连播。
+            if (PausedSurfaceRenderTail.isRepaintCompletion(iMediaPlayer == pausedRepaintPlayer,
+                    iMediaPlayer == mutedAfterSurfaceRenderTail, isPlaying)) {
                 finishPausedRepaint();
                 return;
             }
@@ -3266,8 +3285,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     || what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START) {
                 hasRenderedVideo = true;
                 if (mp == pausedRepaintPlayer) {
-                    if (pausedRepaintWaitForTexture) pausedRepaintSeekSettled = true;
-                    else finishPausedRepaint();
+                    if (pausedRepaintWaitForTexture) {
+                        pausedRepaintSeekSettled = true;
+                    } else if (pausedSurfaceRenderTail.isActive()) {
+                        if (what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START
+                                && pausedSurfaceRenderTail.afterRenderAttempt()) {
+                            queuePausedSurfaceRenderTail();
+                        }
+                    } else {
+                        finishPausedRepaint();
+                    }
                 }
                 if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     if (waitingForFrame) {
@@ -5266,7 +5293,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      */
     private void applyVolumeGain() {
         if (ijkPlayer != null && ijkPlayer != pausedRepaintPlayer
-                && ijkPlayer != mutedAfterRepaintPauseFailure) {
+                && ijkPlayer != mutedAfterRepaintPauseFailure && ijkPlayer != mutedAfterSurfaceRenderTail) {
             try {
                 ijkPlayer.setVolume(volumeGain, volumeGain);
             } catch (Throwable t) {
@@ -5729,8 +5756,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
             pendingPausedSeekMs = -1;
             foregroundRepaintResumePosition = -1;
-            if (mutedAfterRepaintPauseFailure == ijkPlayer) {
+            if (mutedAfterRepaintPauseFailure == ijkPlayer || mutedAfterSurfaceRenderTail == ijkPlayer) {
                 mutedAfterRepaintPauseFailure = null;
+                mutedAfterSurfaceRenderTail = null;
                 applyVolumeGain();
             }
             ijkPlayer.start();
