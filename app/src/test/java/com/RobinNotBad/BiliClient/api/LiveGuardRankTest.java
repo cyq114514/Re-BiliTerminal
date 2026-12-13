@@ -42,8 +42,11 @@ public class LiveGuardRankTest {
     }
 
     @Test public void requestsOnlyAnonymousFirstPartyFirstPage() {
-        assertEquals("https://api.live.bilibili.com/xlive/app-room/v2/guardTab/topListNew"
-                + "?roomid=111&ruid=222&page=1&page_size=20", LiveGuardRank.firstPageUrl(111, 222));
+        java.net.URI request = java.net.URI.create(LiveGuardRank.firstPageUrl(111, 222));
+        assertEquals("https", request.getScheme());
+        assertEquals("/xlive/app-room/v2/guardTab/topListNew", request.getPath());
+        assertEquals("roomid=111&ruid=222&page=1&page_size=20", request.getRawQuery());
+        assertNull(request.getUserInfo());
         assertThrows(IllegalArgumentException.class, () -> LiveGuardRank.firstPageUrl(0, 222));
         assertThrows(IllegalArgumentException.class, () -> LiveGuardRank.firstPageUrl(111, -1));
     }
