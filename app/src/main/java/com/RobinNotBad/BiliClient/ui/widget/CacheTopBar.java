@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.ui.widget;
 
 import android.content.Context;
+import android.graphics.drawable.Drawable;
+import android.text.Layout;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.View;
@@ -11,8 +13,9 @@ import com.RobinNotBad.BiliClient.R;
 
 /** Prioritizes the cache menu title; actions wrap only when they do not fit safely. */
 public final class CacheTopBar extends ViewGroup {
-    private View title;
+    private TextView title;
     private TextView clock, sort, video;
+    private Drawable sortIcon, videoIcon;
     private float defaultClockSize;
     private boolean round, centerTime, splitActions;
     private int gap, side, headerHeight, actionHeight, contentWidth;
@@ -30,6 +33,8 @@ public final class CacheTopBar extends ViewGroup {
         defaultClockSize = clock.getTextSize();
         sort = findViewById(R.id.local_sort_btn);
         video = findViewById(R.id.local_video_btn);
+        sortIcon = sort.getCompoundDrawablesRelative()[0];
+        videoIcon = video.getCompoundDrawablesRelative()[0];
     }
 
     public void setGeometry(boolean round, boolean centerTime) {
@@ -51,37 +56,39 @@ public final class CacheTopBar extends ViewGroup {
         gap = dp(6);
         contentWidth = Math.max(0, w - side * 2);
         int actionWidth = round ? Math.round(contentWidth * .94f) : contentWidth;
-        measureChildAtMost(title, contentWidth);
-        measureChildAtMost(clock, contentWidth);
-        measureActionNatural(sort);
-        measureActionNatural(video);
-        int tw = width(title), cw = width(clock);
-        int half = (contentWidth - cw) / 2 - gap;
-        singleHeader = !round && (centerTime ? tw <= half : tw + gap + cw <= contentWidth);
+        int titleWidth = desiredLabelWidth(title);
+        int clockWidth = desiredLabelWidth(clock);
+        measureAtMost(title, titleWidth, contentWidth);
+        measureAtMost(clock, clockWidth, contentWidth);
+        int half = (contentWidth - clockWidth) / 2 - gap;
+        singleHeader = !round && titleWidth <= contentWidth && clockWidth <= contentWidth
+                && (centerTime ? titleWidth <= half
+                : titleWidth + gap + clockWidth <= contentWidth);
 
-        int normalPadding = dp(10);
-        int normalIconGap = dp(6);
-        int actionCount = (width(sort) > 0 ? 1 : 0) + (width(video) > 0 ? 1 : 0);
-        int normalWidth = actionsWidth() + spacingDifference(sort, normalPadding, normalIconGap)
-                + spacingDifference(video, normalPadding, normalIconGap);
-        inlineActions = singleHeader && actionCount > 0 && (centerTime
-                ? normalWidth <= half : tw + gap + normalWidth + gap + cw <= contentWidth);
-        int actionPadding = normalPadding;
-        int iconGap = normalIconGap;
-        if (!inlineActions && normalWidth > actionWidth && actionCount > 0) {
-            // Keep the two actions on one row at common watch sizes, while allowing
-            // exceptionally narrow windows or enlarged fonts to use separate rows.
+        int padding = dp(10);
+        int iconGap = dp(6);
+        int sortWidth = desiredActionWidth(sort, sortIcon, padding, iconGap);
+        int videoWidth = desiredActionWidth(video, videoIcon, padding, iconGap);
+        int normalWidth = combinedActionsWidth(sortWidth, videoWidth);
+        inlineActions = singleHeader && normalWidth > 0 && (centerTime
+                ? normalWidth <= half
+                : titleWidth + gap + normalWidth + gap + clockWidth <= contentWidth);
+        if (!inlineActions && normalWidth > actionWidth) {
+            // Keep a single action row when reducing decorative padding is sufficient.
             iconGap = dp(3);
-            int excess = Math.max(0, normalWidth - actionWidth - (normalIconGap - iconGap) * actionCount);
-            int paddingUnits = actionCount * 2;
-            actionPadding = Math.max(dp(2), normalPadding - (excess + paddingUnits - 1) / paddingUnits);
+            int compactWidth = combinedActionsWidth(
+                    desiredActionWidth(sort, sortIcon, padding, iconGap),
+                    desiredActionWidth(video, videoIcon, padding, iconGap));
+            int units = (sortWidth > 0 && videoWidth > 0) ? 4 : 2;
+            int excess = Math.max(0, compactWidth - actionWidth);
+            padding = Math.max(dp(2), padding - (excess + units - 1) / units);
         }
-        applyActionSpacing(sort, actionPadding, iconGap);
-        applyActionSpacing(video, actionPadding, iconGap);
-        measureChildAtMost(sort, actionWidth);
-        measureChildAtMost(video, actionWidth);
+        // Choose from unellipsized widths before measurement. Measuring a TextView that
+        // already has an ellipsized Layout can otherwise reuse that truncated width.
+        sortWidth = measureAction(sort, sortIcon, padding, iconGap, actionWidth);
+        videoWidth = measureAction(video, videoIcon, padding, iconGap, actionWidth);
         int aw = actionsWidth();
-        splitActions = !inlineActions && aw > actionWidth;
+        splitActions = !inlineActions && combinedActionsWidth(sortWidth, videoWidth) > actionWidth;
         headerHeight = singleHeader
                 ? Math.max(height(title), height(clock)) : height(clock) + dp(2) + height(title);
         if (inlineActions) headerHeight = Math.max(headerHeight, Math.max(height(sort), height(video)));
@@ -131,35 +138,49 @@ public final class CacheTopBar extends ViewGroup {
         view.layout(left, y, left + width(view), y + height(view));
     }
 
-    private static void measureActionNatural(View view) {
-        if (view.getVisibility() == GONE) return;
-        int unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
-        view.measure(unspecified, unspecified);
+    private static int textWidth(TextView view) {
+        return (int) Math.ceil(Layout.getDesiredWidth(view.getText(), view.getPaint()));
     }
 
-    private static int spacingDifference(TextView view, int normalPadding, int normalIconGap) {
-        return view.getVisibility() == GONE ? 0
-                : normalPadding * 2 - view.getPaddingLeft() - view.getPaddingRight()
-                + normalIconGap - view.getCompoundDrawablePadding();
+    private static int desiredLabelWidth(TextView view) {
+        if (view.getVisibility() == GONE) return 0;
+        return Math.max(view.getMinimumWidth(), textWidth(view)
+                + view.getCompoundPaddingLeft() + view.getCompoundPaddingRight());
     }
 
-    private static void applyActionSpacing(TextView view, int padding, int iconGap) {
-        if (view.getVisibility() == GONE) return;
-        if (view.getPaddingLeft() != padding || view.getPaddingRight() != padding) {
+    private static int desiredActionWidth(TextView view, Drawable icon, int padding, int iconGap) {
+        if (view.getVisibility() == GONE) return 0;
+        int iconWidth = icon == null ? 0 : icon.getBounds().width() + iconGap;
+        return Math.max(view.getMinimumWidth(), textWidth(view) + padding * 2 + iconWidth);
+    }
+
+    private static int measureAction(TextView view, Drawable icon, int padding, int iconGap, int limit) {
+        if (view.getVisibility() == GONE) return 0;
+        int desired = desiredActionWidth(view, icon, padding, iconGap);
+        // If even a dedicated row cannot contain icon + label, keep the label, not the icon.
+        Drawable shown = desired <= limit ? icon : null;
+        if (view.getCompoundDrawablesRelative()[0] != shown)
+            view.setCompoundDrawablesRelative(shown, null, null, null);
+        if (view.getPaddingLeft() != padding || view.getPaddingRight() != padding)
             view.setPadding(padding, view.getPaddingTop(), padding, view.getPaddingBottom());
-        }
         if (view.getCompoundDrawablePadding() != iconGap) view.setCompoundDrawablePadding(iconGap);
+        desired = desiredActionWidth(view, shown, padding, iconGap);
+        measureAtMost(view, desired, limit);
+        return desired;
     }
 
-    private void measureChildAtMost(View view, int width) {
-        if (view.getVisibility() != GONE) {
-            view.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST),
+    private static void measureAtMost(View view, int desiredWidth, int limit) {
+        if (view.getVisibility() != GONE)
+            view.measure(MeasureSpec.makeMeasureSpec(Math.min(desiredWidth, limit), MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-        }
+    }
+
+    private int combinedActionsWidth(int sortWidth, int videoWidth) {
+        return sortWidth + videoWidth + (sortWidth > 0 && videoWidth > 0 ? gap : 0);
     }
 
     private int actionsWidth() {
-        return width(sort) + width(video) + (width(sort) > 0 && width(video) > 0 ? gap : 0);
+        return combinedActionsWidth(width(sort), width(video));
     }
 
     private static int width(View v) {

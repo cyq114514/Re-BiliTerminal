@@ -294,10 +294,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean stoppedInBackground;
     private boolean checkTextureOnPlay;
     private boolean hasTextureFrame;
+    private boolean hasRenderedVideo;
+    private IjkMediaPlayer pausedLocalForegroundPlayer;
+    private boolean pausedForegroundRepaint;
+    private boolean pausedRepaintWaitForTexture;
+    private boolean pausedRepaintSeekSettled;
     private long textureFrameSerial;
     private Runnable textureResumeProbe;
     private boolean awaitingPlaybackSurface;
     private IjkMediaPlayer pausedRepaintPlayer;
+    private long foregroundRepaintResumePosition = -1;
+    private IjkMediaPlayer mutedAfterRepaintPauseFailure;
     private final Runnable finishPausedRepaintCallback = this::finishPausedRepaint;
     private final Runnable pausedRepaintTimeout = this::finishPausedRepaint;
     private boolean livePausedForBackground;
@@ -657,6 +664,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     /** qookie 圆形表盘 HUD：仅 PLAYER_UI_STYLE==2 时创建并覆盖到控制层上 */
     private boolean qookie_layout;
+    private CompactSquarePlayerChrome compactSquarePlayerChrome;
+    private boolean compactSquareChromeEnabled;
     private PlayerButtonLayer buttonLayer;
     private PlayerSideButtonSizing sideButtonSizing;
     private String appliedButtonProfile;
@@ -2306,7 +2315,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void applyButtonProfile() {
         if (qookie_layout || layout_control == null) return;
         String profile = PlayerLayout.profile(legacy_control_layout, screen_round, screen_width > screen_height);
-        if (profile.equals(appliedButtonProfile)) return;
+        if (profile.equals(appliedButtonProfile)) {
+            updateCompactSquareChrome();
+            return;
+        }
         appliedButtonProfile = profile;
         if (sideButtonSizing != null) {
             sideButtonSizing.restore();
@@ -2318,7 +2330,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             seekColumnButtonSizePx = -1;
         }
         PlayerLayout layout = PlayerLayout.read(profile);
-        if (layout == null) return;
+        if (layout == null) {
+            updateCompactSquareChrome();
+            return;
+        }
         // Only actual layout edits should move views out of their original rows.
         boolean customLayer = layout.needsCustomLayer();
         if (customLayer) {
@@ -2326,6 +2341,30 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             buttonLayer.setVisibility(controlsShown ? View.VISIBLE : View.GONE);
         }
         sideButtonSizing = new PlayerSideButtonSizing(layout_control, layout, customLayer);
+        updateCompactSquareChrome();
+    }
+
+    private void updateCompactSquareChrome() {
+        boolean enable = false;
+        if (!legacy_control_layout && !qookie_layout && !screen_round && !screen_landscape
+                && getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE
+                && screen_width <= screen_height && buttonLayer == null
+                && !com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundScreen(this)) {
+            DisplayMetrics real = new DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(real);
+            enable = SquareWatchButtonPosition.isCompactWatchRectangle(real.widthPixels, real.heightPixels, real.density);
+        }
+        if (enable == compactSquareChromeEnabled) return;
+        if (compactSquarePlayerChrome == null) {
+            compactSquarePlayerChrome = new CompactSquarePlayerChrome(right_control, text_progress);
+        }
+        compactSquareChromeEnabled = enable;
+        compactSquarePlayerChrome.setEnabled(enable);
+        View menu = findViewById(R.id.menu_btn);
+        if (menu != null && menu.getParent() instanceof View
+                && menu.getParent().getParent() == right_control) {
+            ((View) menu.getParent()).setTranslationY(0f);
+        }
     }
 
     private void fadeControls(boolean show) {
@@ -2489,8 +2528,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         waitingForFrame = false;
         cancelTextureResumeProbe();
         hasTextureFrame = false;
+        hasRenderedVideo = false;
+        pausedLocalForegroundPlayer = null;
         checkTextureOnPlay = false;
         finishPausedRepaint();
+        foregroundRepaintResumePosition = -1;
+        mutedAfterRepaintPauseFailure = null;
         awaitingPlaybackSurface = false;
         clearBuffering();
         if (dashProxy != null) {
@@ -2586,16 +2629,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     // IJK needs to run the decoder briefly to queue a frame for a replacement Surface.
     private void repaintPausedFrame() {
+        repaintPausedFrame(false);
+    }
+
+    private void repaintPausedFrame(boolean confirmForegroundFrame) {
         if (destroyed || inBackground || !isPrepared || isPlaying || isLiveMode
                 || isAudioOnlyMode || !hasPlaybackSurface() || ijkPlayer == null) return;
         finishPausedRepaint();
-        long target = video_all > 0 ? Math.min(video_now, video_all - 1L) : video_now;
-        if (pendingPausedSeekMs < 0) pendingPausedSeekMs = target;
+        long position = pendingPausedSeekMs >= 0 ? pendingPausedSeekMs : video_now;
+        long target = video_all > 0 ? Math.min(position, video_all - 1L) : position;
+        // 静帧可以让 native 时间走几帧，下次明确开播时回到原位；不改用户的跳转请求。
+        if (confirmForegroundFrame) foregroundRepaintResumePosition = target;
+        else if (pendingPausedSeekMs < 0) pendingPausedSeekMs = target;
         pausedRepaintPlayer = ijkPlayer;
+        pausedForegroundRepaint = confirmForegroundFrame;
+        pausedRepaintWaitForTexture = confirmForegroundFrame && useTextureView();
+        pausedRepaintSeekSettled = false;
         try {
             pausedRepaintPlayer.setVolume(0, 0);
             pausedRepaintPlayer.seekTo(target);
-            mainHandler.postDelayed(pausedRepaintTimeout, 1500);
+            mainHandler.postDelayed(pausedRepaintTimeout, confirmForegroundFrame ? 2000 : 1500);
             pausedRepaintPlayer.start();
         } catch (RuntimeException e) {
             Logu.e("surface", "暂停帧重绘失败：" + e);
@@ -2605,6 +2658,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void onPausedRepaintSeekComplete(IMediaPlayer player) {
         if (player != pausedRepaintPlayer) return;
+        if (pausedForegroundRepaint) {
+            // seek 完成不等于画面到达：等 TextureView 更新或 SurfaceView 渲染事件。
+            pausedRepaintSeekSettled = true;
+            return;
+        }
         mainHandler.removeCallbacks(finishPausedRepaintCallback);
         mainHandler.postDelayed(finishPausedRepaintCallback, 180);
     }
@@ -2613,12 +2671,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         IjkMediaPlayer repainting = pausedRepaintPlayer;
         if (repainting == null) return;
         pausedRepaintPlayer = null;
+        pausedForegroundRepaint = false;
+        pausedRepaintWaitForTexture = false;
+        pausedRepaintSeekSettled = false;
         mainHandler.removeCallbacks(finishPausedRepaintCallback);
         mainHandler.removeCallbacks(pausedRepaintTimeout);
         if (repainting != ijkPlayer) return;
         try {
             repainting.pause();
+            mutedAfterRepaintPauseFailure = null;
         } catch (RuntimeException e) {
+            // 未确认已暂停时宁可维持静音，不能让仅为补帧的内部 start 漏出声音。
+            mutedAfterRepaintPauseFailure = repainting;
             Logu.e("surface", "暂停帧重绘结束时暂停失败：" + e);
         }
         applyVolumeGain();
@@ -2626,7 +2690,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void scheduleSurfaceRecovery() {
         if (destroyed || inBackground || mainHandler == null) return;
-        if (isLiveMode ? !shouldReconnectLive() : !surfaceNeedsRebind || isAudioOnlyMode) return;
+        if (isLiveMode ? !shouldReconnectLive()
+                : isAudioOnlyMode || (!surfaceNeedsRebind && pausedLocalForegroundPlayer == null)) return;
         mainHandler.removeCallbacks(recoverSurfaceRunnable);
         mainHandler.postDelayed(recoverSurfaceRunnable, 250);
     }
@@ -2644,13 +2709,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (shouldReconnectLive()) reconnectLiveAfterBackground();
             return;
         }
-        if (!surfaceNeedsRebind || ijkPlayer == null || awaitingPlaybackSurface) return;
+        if (ijkPlayer == null || awaitingPlaybackSurface) return;
+        boolean pausedLocalForeground = pausedLocalForegroundPlayer == ijkPlayer
+                && !isPlaying && isPrepared && !playerError && !finishWatching && !isAudioOnlyMode && !castStarted;
+        // 同一次回前台只消费一次；真 Surface 丢失仍走已有的恢复路径。
+        pausedLocalForegroundPlayer = null;
+        if (!surfaceNeedsRebind && !pausedLocalForeground) return;
         try {
             attachPlaybackSurface();
             surfaceNeedsRebind = false;
             if (!isPrepared || playerError) return;
             if (!isPlaying) {
-                repaintPausedFrame();
+                repaintPausedFrame(pausedLocalForeground);
             } else if (useTextureView() && hasTextureFrame) {
                 // TextureView 可以确认新帧，先让原播放继续；只在仍没收到帧时补 seek。
                 watchTextureResume(true);
@@ -2742,21 +2812,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         return !decodeFallbackActive && SharedPreferencesUtil.getBoolean("player_codec", true);
     }
 
-    /**
-     * 加载页回显「本次实际请求的解码方式 + 机型 + 系统版本」。
-     *
-     * <p>老设备上「有声音没画面/黑屏」的排障第一步就是确认硬解还是软解生效了；
-     * 此前只能靠用户自己回忆设置里打开了什么。用本方法而不是直接读设置项，是因为
-     * 硬解失败降级后设置值仍是"硬解"，回显设置值会误导（BiliClassic 犯过同样的错）。
-     */
-    private String decoderStageText() {
-        String decoder;
-        if (isAudioOnlyMode) decoder = "仅音频";
-        else if (decodeFallbackActive) decoder = "软解（硬解失败已降级）";
-        else decoder = hardwareDecodeEnabled() ? "硬解" : "软解";
-        return decoder + " · " + Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE;
-    }
-
     private void setDisplay() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             IjkMediaPlayer player = ijkPlayer;
@@ -2837,7 +2892,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         //重试路径恢复加载占位：错误态曾把转圈藏掉、文案换成错误提示，每次重新载入统一复位（X-08）
         runOnUiThread(() -> {
-            loading_text0.setText((isLiveMode ? "载入直播中" : "载入视频中") + "\n" + decoderStageText());
+            loading_text0.setText(isLiveMode ? "载入直播中" : "载入视频中");
             View circle = findViewById(R.id.circle);
             if (circle != null) circle.setVisibility(View.VISIBLE);
         });
@@ -3044,7 +3099,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (mp != ijkPlayer || destroyed) return false;
             if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START
                     || what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START) {
-                if (mp == pausedRepaintPlayer) finishPausedRepaint();
+                hasRenderedVideo = true;
+                if (mp == pausedRepaintPlayer) {
+                    if (pausedRepaintWaitForTexture) pausedRepaintSeekSettled = true;
+                    else finishPausedRepaint();
+                }
                 if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     if (waitingForFrame) {
                         waitingForFrame = false;
@@ -5000,7 +5059,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * <p>换清晰度/换P/切听视频模式都会重建播放器实例，所以 onPrepared 里要重新调一次。
      */
     private void applyVolumeGain() {
-        if (ijkPlayer != null && ijkPlayer != pausedRepaintPlayer) {
+        if (ijkPlayer != null && ijkPlayer != pausedRepaintPlayer
+                && ijkPlayer != mutedAfterRepaintPauseFailure) {
             try {
                 ijkPlayer.setVolume(volumeGain, volumeGain);
             } catch (Throwable t) {
@@ -5171,8 +5231,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //两列都放得下时仍取左列尺寸，保持 1.4.4 的左右一致。
         int rightSize = buttonHeight;
         if (right_control != null && bottom_control != null) {
-            int rightAvailable = bottom_control.getTop() - layout_top.getBottom();
-            if (rightAvailable > 0) {
+            int rightAvailable = (compactSquareChromeEnabled ? anchor : bottom_control).getTop()
+                    - layout_top.getBottom();
+            if (compactSquareChromeEnabled) {
+                View menu = findViewById(R.id.menu_btn);
+                if (menu != null && menu.getParent() instanceof LinearLayout) {
+                    LinearLayout rowsView = (LinearLayout) menu.getParent();
+                    int count = 0, margins = 0;
+                    for (int i = 0; i < rowsView.getChildCount(); i++) {
+                        View child = rowsView.getChildAt(i);
+                        if (child.getVisibility() == View.GONE) continue;
+                        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) child.getLayoutParams();
+                        count++;
+                        margins += lp.topMargin + lp.bottomMargin;
+                    }
+                    int preferred = buttonHeight < ToolsUtil.dp2px(28f)
+                            ? ToolsUtil.dp2px(32f) : buttonHeight;
+                    rightSize = SquareWatchButtonPosition.fitRows(rightAvailable, preferred, count, margins);
+                }
+            } else if (rightAvailable > 0) {
                 int rightBudget = rightAvailable - ToolsUtil.dp2px(4f);
                 //右列三键 + 两段 4dp 间距；和左列一样留 16dp 下限
                 int rightMax = Math.max(ToolsUtil.dp2px(16f),
@@ -5200,10 +5277,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 这里按两列实测中心把右列整体平移过去（圆屏/旧版各有自己的摆法，不动）。
      */
     private void alignSideColumns() {
-        if (buttonLayer != null || screen_round || legacy_control_layout) return;
+        if (buttonLayer != null || screen_round || legacy_control_layout || compactSquareChromeEnabled) return;
         if (left_control == null || right_control == null) return;
         right_control.post(() -> {
-            if (buttonLayer != null || left_control == null || right_control == null) return;
+            if (buttonLayer != null || compactSquareChromeEnabled || left_control == null || right_control == null) return;
             int leftHeight = left_control.getHeight();
             int rightHeight = right_control.getHeight();
             if (leftHeight <= 0 || rightHeight <= 0) return;
@@ -5436,12 +5513,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (ijkPlayer != null && isPrepared) {
             //暂停期间的跳转可能只在暂停态"记了个位置"：start() 之前补发一次，
             //保证恢复后画面从用户拖动的位置继续，而不是回到暂停前的位置
-            if (pendingPausedSeekMs >= 0) {
+            long resumePosition = pendingPausedSeekMs >= 0 ? pendingPausedSeekMs : foregroundRepaintResumePosition;
+            if (resumePosition >= 0) {
                 try {
-                    ijkPlayer.seekTo(pendingPausedSeekMs);
+                    ijkPlayer.seekTo(resumePosition);
                 } catch (Throwable ignored) {
                 }
-                pendingPausedSeekMs = -1;
+            }
+            pendingPausedSeekMs = -1;
+            foregroundRepaintResumePosition = -1;
+            if (mutedAfterRepaintPauseFailure == ijkPlayer) {
+                mutedAfterRepaintPauseFailure = null;
+                applyVolumeGain();
             }
             ijkPlayer.start();
             if (!inBackground && checkTextureOnPlay) {
@@ -5607,6 +5690,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
+        pausedLocalForegroundPlayer = null;
         cancelTextureResumeProbe();
         finishPausedRepaint();
         if (!SharedPreferencesUtil.getBoolean("player_background", false)) {
@@ -5628,12 +5712,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         inBackground = false;
         //回到前台，后台播放通知没有存在的意义了
         PlaybackService.stop(this);
-        scheduleSurfaceRecovery();
-        if (stoppedInBackground && !surfaceNeedsRebind && hasTextureFrame) {
-            if (isPlaying) watchTextureResume(false);
-            else checkTextureOnPlay = true; // 暂停时不探测、不起播；等用户自己点继续。
+        if (stoppedInBackground) {
+            if (!isPlaying && (hasRenderedVideo || hasTextureFrame) && isLocalVideoForResume()) {
+                // 部分设备返回后 Surface 仍 valid、没有 destroyed 回调，已暂停的后缓冲却丢了。
+                // 只对已出过画面的缓存视频，在真正离开页面后补一次静音帧。
+                pausedLocalForegroundPlayer = ijkPlayer;
+            } else if (!surfaceNeedsRebind && hasTextureFrame) {
+                if (isPlaying) watchTextureResume(false);
+                else checkTextureOnPlay = true;
+            }
         }
         stoppedInBackground = false;
+        scheduleSurfaceRecovery();
         //回前台补算一次画面尺寸：切后台期间 Surface/窗口可能已重建，而布局还停在
         //onPrepared 当时算出的结果上（表现是「载入中切后台再回来画面比例奇怪」）。
         //等窗口重新布局完再算；尺寸没变时 changeVideoSize 内部会直接跳过，不会闪
@@ -6778,6 +6868,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     hasTextureFrame = true;
                     textureFrameSerial++;
                     cancelTextureResumeProbe();
+                    if (pausedRepaintPlayer == ijkPlayer && pausedRepaintWaitForTexture
+                            && pausedRepaintSeekSettled) {
+                        finishPausedRepaint();
+                    }
                 }
             });
             layout_video.addView(textureView, params);
@@ -7318,6 +7412,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void seekToPosition(long position) {
         if (!isLiveMode && ijkPlayer != null && isPrepared) {
             finishPausedRepaint();
+            foregroundRepaintResumePosition = -1;
+            pausedLocalForegroundPlayer = null;
             if (position < 0) position = 0;
             int duration = video_all > 0 ? video_all : (int) Math.max(0, currentDurationMs());
             if (duration > 0 && position > duration) position = duration;
