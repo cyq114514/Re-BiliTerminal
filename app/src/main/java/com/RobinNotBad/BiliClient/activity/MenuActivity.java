@@ -72,12 +72,6 @@ import java.util.Objects;
 
 public class MenuActivity extends BaseActivity {
 
-    @Override
-    protected boolean needsRoundSafeContentViewport() {
-        return true;
-    }
-
-
     private String from;
     private MaterialButton dynamicButton;
     private MaterialButton messageButton;
@@ -199,6 +193,7 @@ public class MenuActivity extends BaseActivity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 
         boolean newUi = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true);
+        allowRoundEdgeScroll(findViewById(newUi ? R.id.menu_grid : R.id.menu_scroll));
         int dynamicUpdateNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         int messageUpdateNum = MessageApi.getMenuUnreadCount();
 
@@ -213,9 +208,15 @@ public class MenuActivity extends BaseActivity {
             int menuColumns = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 2);
             if (menuColumns != 2 && menuColumns != 3) menuColumns = 2;
             menuGrid.setLayoutManager(new CustomGridManager(this, menuColumns));
-            //圆屏 + 3 列时格子很窄，布局里固定的 48dp 图标会被裁切（自查遗留项）；
-            //收窄到 40dp 并保留内边距，方屏或 2 列仍用布局默认值。
-            int menuIconSizeDp = (menuColumns == 3 && com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundUi(this)) ? 40 : 0;
+            // 160dp 圆表三列时，每格扣除左右留白后不足 40dp。
+            int menuIconSizeDp = 0;
+            if (menuColumns == 3 && getScreenProfile().roundUi) {
+                int gridWidth = window_width - menuGrid.getPaddingLeft() - menuGrid.getPaddingRight();
+                int cellPadding = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+                int available = gridWidth / menuColumns - 2 * cellPadding;
+                menuIconSizeDp = Math.max(32, Math.min(40,
+                        (int) (available / getResources().getDisplayMetrics().density)));
+            }
             //菜单是静态内容：关掉默认 item 动画避免 notifyDataSetChanged 时整格交叉淡入，
             //setHasFixedSize 减少不必要的整表布局请求，低配手表上更顺
             menuGrid.setItemAnimator(null);

@@ -10,6 +10,7 @@ import android.os.SystemClock;
 import android.text.Layout;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.RecyclerView;
@@ -515,6 +516,10 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                         && rect.height() >= root.getHeight() * 0.98f;
                 if (!fullScreen) {
                     float depth = maxCornerDepth(rect, cx, cy, radius);
+                    if (depth > tolerance && (activity instanceof MenuActivity
+                            || activity instanceof SettingMainActivity)) {
+                        depth = depthAfterScroll(view, cx, cy, radius, depth);
+                    }
                     if (depth > tolerance) {
                         String id = "";
                         try {
@@ -536,6 +541,27 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 if (out.size() >= 8) return;
             }
         }
+    }
+
+    /** 旧菜单和设置项可滚动。实际滚到圆心再判四角，固定件保持原判定。 */
+    private static float depthAfterScroll(View view, int cx, int cy, int radius, float original) {
+        for (android.view.ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+            if (!(parent instanceof ScrollView)) continue;
+            ScrollView scroll = (ScrollView) parent;
+            int oldY = scroll.getScrollY();
+            int[] location = new int[2];
+            view.getLocationOnScreen(location);
+            try {
+                scroll.scrollBy(0, location[1] + view.getHeight() / 2 - cy);
+                Rect rect = new Rect();
+                if (!view.getGlobalVisibleRect(rect) || rect.height() != view.getHeight()
+                        || rect.width() != view.getWidth()) return original;
+                return maxCornerDepth(rect, cx, cy, radius);
+            } finally {
+                scroll.scrollTo(scroll.getScrollX(), oldY);
+            }
+        }
+        return original;
     }
 
     private static boolean hasRecyclerViewAncestor(View view) {
