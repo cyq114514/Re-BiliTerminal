@@ -18,6 +18,7 @@ import java.util.ArrayList;
 public class SearchVideoFragment extends SearchFragment {
     private ArrayList<VideoCard> videoCardList = new ArrayList<>();
     private VideoCardAdapter videoCardAdapter;
+    private final SearchVideoIds videoIds = new SearchVideoIds();
 
     public SearchVideoFragment() {
     }
@@ -35,6 +36,7 @@ public class SearchVideoFragment extends SearchFragment {
     public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
+        videoIds.clear();
         videoCardList = new ArrayList<>();
         videoCardAdapter = new VideoCardAdapter(requireContext(), videoCardList);
         videoCardAdapter.setHighlightKeyword(keyword);
@@ -102,12 +104,15 @@ public class SearchVideoFragment extends SearchFragment {
     /**页面追加与到底判断（从 continueLoading 抽出，两条接口分支共用）。 */
     private void appendPage(int myGeneration, ArrayList<VideoCard> list) {
         Log.d("debug-size", String.valueOf(list.size()));
-        if (list.size() == 0) setBottom(true);
-        else CenterThreadPool.runOnUiThread(() -> {
-            if (myGeneration != loadGeneration) return;
+        CenterThreadPool.runOnUiThread(() -> {
+            if (myGeneration != loadGeneration || !isAdded() || getView() == null) return;
             int lastSize = videoCardList.size();
-            videoCardList.addAll(list);
-            videoCardAdapter.notifyItemRangeInserted(lastSize, videoCardList.size() - lastSize);
+            for (VideoCard card : list) {
+                if (videoIds.accept(card.type, card.bvid)) videoCardList.add(card);
+            }
+            int inserted = videoCardList.size() - lastSize;
+            if (inserted == 0) setBottom(true);
+            else videoCardAdapter.notifyItemRangeInserted(lastSize, inserted);
         });
     }
 
@@ -120,6 +125,7 @@ public class SearchVideoFragment extends SearchFragment {
             this.videoCardAdapter.setHighlightKeyword(keyword);
             int size_old = this.videoCardList.size();
             this.videoCardList.clear();
+            videoIds.clear();
             if (size_old != 0) this.videoCardAdapter.notifyItemRangeRemoved(0, size_old);
             CenterThreadPool.run(() -> continueLoading(page));
         });
