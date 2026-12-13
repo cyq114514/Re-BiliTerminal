@@ -149,8 +149,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 import master.flame.danmaku.controller.DrawHandler;
@@ -1134,7 +1132,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void startInitialPlayer(int generation) {
-        runAfterPlayerReleased(() -> {
+        final Runnable start = () -> {
             if (destroyed || isFinishing() || generation != danmakuContentGeneration
                     || ijkPlayer != null) return;
             PlayerSentinel.stage("加载ijk库");
@@ -1149,7 +1147,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 return;
             }
             setDisplay();
-        });
+        };
+        if (canRefreshSource()) {
+            onlineReleaseWait.await(start, () -> {
+                if (destroyed || isFinishing() || generation != danmakuContentGeneration
+                        || ijkPlayer != null) return;
+                onOnlinePlayerReleaseTimeout();
+            });
+        } else {
+            runAfterPlayerReleased(start);
+        }
     }
 
     private void findview() {
@@ -2668,12 +2675,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     // 改为捕获引用置空后投递到本线程执行；静态共享保证全进程只此一条线程（32 位进程的
     // 线程/栈地址空间红线，见 pthread OOM 事故）。单线程 FIFO 同时保证顺序：
     // 旧实例 release 完成（归还 ijkSurface）之后，才允许经 runAfterPlayerReleased 重建新实例。
-    private static final ExecutorService PLAYER_OPS = Executors.newSingleThreadExecutor(r -> {
+    private static final java.util.concurrent.ThreadPoolExecutor PLAYER_OPS =
+            new java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
         Thread t = new Thread(r, "player-ops");
         t.setDaemon(true);
         t.setPriority(Thread.NORM_PRIORITY - 1);
         return t;
     });
+
+    private final PlaybackReleaseWait onlineReleaseWait = new PlaybackReleaseWait(PLAYER_OPS,
+            new PlaybackReleaseWait.UiQueue() {
+                private final Handler handler = new Handler(Looper.getMainLooper());
+                @Override public void post(Runnable callback) { handler.post(callback); }
+                @Override public void postDelayed(Runnable callback, long delayMs) {
+                    handler.postDelayed(callback, delayMs);
+                }
+                @Override public void remove(Runnable callback) { handler.removeCallbacks(callback); }
+            });
 
     /**回收当前播放器：立即置空字段（后续主线程代码与各定时器读到的都是 null），
      * native release 在 player-ops 线程执行。release 内部含 stop 的清理动作，
@@ -5982,6 +6001,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     @Override
     protected void onDestroy() {
         hideBatteryAudioOffer();
+        onlineReleaseWait.cancel();
         startup.cancel();
         if (videoPollDialog != null) videoPollDialog.dismiss();
         finishPausedRepaint();
@@ -8872,7 +8892,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
+    private void onOnlinePlayerReleaseTimeout() {
+        Logu.w("ijk-load", "等待旧播放器释放超时");
+        PlayerSentinel.stage("等待旧播放器释放超时");
+        showSourceError("播放器资源尚未释放");
+    }
+
     private void showSourceError(String reason) {
+        onlineReleaseWait.cancel();
         refreshingSource = false;
         if (isPrepared) progress_history = video_now;
         isPrepared = isPlaying = false;
@@ -8898,6 +8925,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (!isOnlineVideo || refreshingSource || (!recovery && newQuality == currentQuality)
                 || pendingInteractionRewind != null || pendingInteractionRecovery != null) return;
 
+        onlineReleaseWait.cancel();
         final int myToken = ++switchToken;
         final long requestStart = SystemClock.elapsedRealtime();
         if (recovery) {
@@ -8972,15 +9000,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     anim_loading.start();
                     loading_text0.setText(recovery ? "重新载入" : "切换清晰度中");
 
-                    //旧实例 release 完成后再重建（ijkSurface 单实例，见 runAfterPlayerReleased 注释）
-                    runAfterPlayerReleased(() -> {
-                        if (destroyed || myToken != switchToken) return;
+                    // URL request has completed; waiting for native release is a separate stage.
+                    if (canRefreshSource()) startup.cancel();
+                    Runnable restart = () -> {
+                        if (destroyed || isFinishing() || myToken != switchToken) return;
                         ijkPlayer = IjkBackend.createPlayer();
                         refreshingSource = false;
                         startup.cancel();
                         progress_history = currentPosition;
                         setDisplay();
-                    });
+                    };
+                    if (canRefreshSource()) {
+                        onlineReleaseWait.await(restart, () -> {
+                            if (destroyed || isFinishing() || myToken != switchToken) return;
+                            ++switchToken;
+                            onOnlinePlayerReleaseTimeout();
+                        });
+                    } else {
+                        runAfterPlayerReleased(restart);
+                    }
                 });
             } catch (Exception e) {
                 //同上：只留一句准确的失败提示（R4）
