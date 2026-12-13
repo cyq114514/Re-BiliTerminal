@@ -19,6 +19,8 @@ public class PlayerData implements Parcelable {
     public String videoUrl = "";
     public String danmakuUrl = "";
     public int qn = -1;
+    /** 用户希望的档位，以及服务端确认/选轨后的实际档位（0 = 未知）。 */
+    public int requestedQn = -1, actualQn = 0;
     public String[] qnStrList;
     public int[] qnValueList;
     public long aid;
@@ -159,6 +161,8 @@ public class PlayerData implements Parcelable {
         progressHint = rawHint != null ? rawHint : "";
         //静音起播标记：与 writeToParcel 末尾同序（追加字段只能加在最后）
         muteOnStart = in.readInt() == 1;
+        requestedQn = in.readInt();
+        actualQn = in.readInt();
         // dashData不序列化，下载时会重新获取
     }
 
@@ -218,6 +222,8 @@ public class PlayerData implements Parcelable {
         dest.writeString(progressHint != null ? progressHint : "");
         //静音起播标记：与读取侧末尾同序
         dest.writeInt(muteOnStart ? 1 : 0);
+        dest.writeInt(requestedQn);
+        dest.writeInt(actualQn);
         // dashData不序列化，下载时会重新获取
     }
 

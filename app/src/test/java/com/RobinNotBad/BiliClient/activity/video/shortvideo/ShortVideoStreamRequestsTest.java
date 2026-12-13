@@ -18,6 +18,20 @@ import java.util.Deque;
 import java.util.List;
 
 public class ShortVideoStreamRequestsTest {
+    @Test public void displayedQualityUsesOnlyTheReturnedStreamQuality() {
+        PlayerData data = new PlayerData();
+        data.qn = 32;
+        data.qnValueList = new int[]{80, 32, 16};
+        data.actualQn = 16;
+        ShortVideoItem item = new ShortVideoItem();
+        StreamResult.success(91, data).applyTo(item);
+        assertEquals(16, item.currentQuality);
+
+        data.actualQn = 0;
+        StreamResult.success(91, data).applyTo(item);
+        assertEquals(0, item.currentQuality);
+    }
+
     @Test
     public void currentAndPrebufferJoinInFlightPrefetchAndShareCache() {
         Fixture f = new Fixture();
@@ -168,7 +182,7 @@ public class ShortVideoStreamRequestsTest {
                     data.videoUrl = "https://example.invalid/media";
                     data.videoUrls = new ArrayList<>(Collections.singletonList(data.videoUrl));
                     data.qnValueList = new int[]{key.quality};
-                    return StreamResult.success(key.cid > 0 ? key.cid : 91, data, key.quality);
+                    return StreamResult.success(key.cid > 0 ? key.cid : 91, data);
                 });
 
         ShortVideoStreamRequests.Completion record(String label) {

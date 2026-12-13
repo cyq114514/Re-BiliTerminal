@@ -17,6 +17,15 @@ import org.robolectric.RobolectricTestRunner;
 @RunWith(RobolectricTestRunner.class)
 public class PlaybackQualityPolicyTest {
 
+    @Test public void onlyKnownDowngradesAreAnnounced() {
+        assertTrue(PlaybackQualityPolicy.isKnownDowngrade(32, 16));
+        assertFalse(PlaybackQualityPolicy.isKnownDowngrade(32, 0));
+        assertFalse(PlaybackQualityPolicy.isKnownDowngrade(32, 32));
+        assertFalse(PlaybackQualityPolicy.isKnownDowngrade(32, 64));
+        assertEquals("480P", PlaybackQualityPolicy.qualityLabel(32));
+        assertEquals("360P", PlaybackQualityPolicy.qualityLabel(16));
+    }
+
     @Test
     public void validOnlyAcceptsSupportedQualityLevels() {
         assertTrue(PlaybackQualityPolicy.valid(16));

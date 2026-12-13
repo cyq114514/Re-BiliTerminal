@@ -36,6 +36,8 @@ import com.RobinNotBad.BiliClient.event.VideoFavoriteEvent;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.api.ReplyApi;
 import com.RobinNotBad.BiliClient.api.ShortVideoFeedApi;
+import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
+import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
 import com.RobinNotBad.BiliClient.api.WatchLaterApi;
 import com.RobinNotBad.BiliClient.model.ShortVideoItem;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
@@ -138,6 +140,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private boolean forceSoftDecode = false;
     /** 首帧是否已经真的画出来了（MEDIA_INFO_VIDEO_RENDERING_START） */
     private boolean firstFrameShown = false;
+    private int desiredQuality, notifiedDesired, notifiedActual;
 
     /** 实验性预缓冲（实验室开关 short_video_prebuffer）：下一条的第二播放器实例，
      * 不挂 Surface 只 prepare；翻页命中则直接换实例，任何异常回落常规起播路径 */
@@ -548,6 +551,16 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         cancelWatchdog();
         firstFrameShown = true;
         hidePlayHint();
+        ShortVideoItem playing = currentItem();
+        if (playing != null && shellActive && isResumed()
+                && PlaybackQualityPolicy.isKnownDowngrade(desiredQuality, playing.currentQuality)
+                && (desiredQuality != notifiedDesired || playing.currentQuality != notifiedActual)) {
+            notifiedDesired = desiredQuality;
+            notifiedActual = playing.currentQuality;
+            MsgUtil.showMsg(getString(R.string.playback_quality_downgraded,
+                    PlaybackQualityPolicy.qualityLabel(notifiedDesired),
+                    PlaybackQualityPolicy.qualityLabel(notifiedActual)));
+        }
         setStatus("首帧已出 aid=" + (currentItem() == null ? 0 : currentItem().aid));
         ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
         if (holder != null) {
@@ -660,9 +673,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         hidePlayHint();
         //每换一条：操作栏先亮一下，3.5 秒后自动收起（双击仍可随时叫出来）
         setControlsVisible(true);
-        int quality = ShortVideoFeedApi.defaultPlayQuality();
+        int preferred = NetworkPlaybackQuality.preferredQuality(getContext());
+        int quality = PlaybackQualityPolicy.effective(preferred);
         prefetchUpcoming(position, quality);
-        playCurrent(position, quality);
+        playCurrent(position, quality, preferred);
         armPrebuffer(position + 1, quality);
         maybeLoadMore();
         if (getActivity() instanceof ShortVideoPlayerActivity) {
@@ -671,18 +685,20 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     private void playCurrent(int position) {
-        playCurrent(position, ShortVideoFeedApi.defaultPlayQuality());
+        int preferred = NetworkPlaybackQuality.preferredQuality(getContext());
+        playCurrent(position, PlaybackQualityPolicy.effective(preferred), preferred);
     }
 
     private ShortVideoStreamRequests.Key streamKey(ShortVideoItem item, int quality) {
         return new ShortVideoStreamRequests.Key(item.aid, Math.max(0, item.cid), quality);
     }
 
-    private void playCurrent(int position, int quality) {
+    private void playCurrent(int position, int quality, int preferred) {
         final ShortVideoStreamRequests session = streamRequests;
         if (session == null || position < 0 || position >= items.size()) return;
         ShortVideoItem item = items.get(position);
         ShortVideoStreamRequests.Key key = streamKey(item, quality);
+        desiredQuality = preferred;
         candidateIndex = 0;
         softDecodeTried = false;
         forceSoftDecode = false;

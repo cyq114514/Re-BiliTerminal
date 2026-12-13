@@ -49,6 +49,7 @@ public class BangumiDashTest {
         assertEquals("https://example.org/v.m4s", data.videoUrl);
         assertEquals("https://example.org/a.m4s", data.audioUrl);
         assertEquals(2, data.audioUrls.size());
+        assertEquals(80, data.actualQn);
         assertArrayEquals(new int[]{80}, data.qnValueList);
         assertEquals(23000, data.progress);
         assertEquals(120000, data.durationMs);
@@ -63,9 +64,23 @@ public class BangumiDashTest {
         assertTrue(data.audioUrls.isEmpty());
         assertEquals("", data.audioUrl);
         assertEquals(64, data.qn);
+        assertEquals(64, data.actualQn);
         assertArrayEquals(new int[]{64}, data.qnValueList);
         assertArrayEquals(new String[]{"720P"}, data.qnStrList);
         assertEquals(23000, data.progress);
+    }
+
+    @Test public void playbackFallbackKeepsRequestedAndActualLevelsSeparate() throws Exception {
+        PlayerData data = episode();
+        data.qn = data.requestedQn = 32;
+        PlayerApi.getBangumi(data, true, false, url -> {
+            assertTrue(url.contains("qn=32"));
+            return v2(url.contains("fnval=4048")
+                    ? TRACKS.replace("id:80", "id:16") : FILE);
+        });
+        assertEquals(32, data.requestedQn);
+        assertEquals(16, data.actualQn);
+        assertEquals(16, data.qn);
     }
 
     @Test public void fileQualityRequiresMatchingLabelsAndValues() throws Exception {

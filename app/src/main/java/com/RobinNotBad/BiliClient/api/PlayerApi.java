@@ -363,6 +363,7 @@ public class PlayerApi {
         }
         if (selected == 0) return false;
         data.qn = selected;
+        data.actualQn = selected;
         data.qnStrList = names.toArray(new String[0]);
         data.qnValueList = new int[values.size()];
         for (int i = 0; i < values.size(); i++) data.qnValueList[i] = values.get(i);
@@ -444,7 +445,8 @@ public class PlayerApi {
         PlayUrlData data = resp.data;
         playerData.durationMs = data.timelength;  //弹幕分段数按真实时长算（F4）
         if (data.durl == null || data.durl.isEmpty()) throw new JSONException("durl is empty");
-        if (IjkBackend.supportsDash() && !download && data.quality > 0) playerData.qn = data.quality;
+        playerData.actualQn = data.quality > 0 ? data.quality : 0;
+        if (IjkBackend.supportsDash() && !download && playerData.actualQn > 0) playerData.qn = playerData.actualQn;
         playerData.videoUrls = buildMediaCandidates(data.durl.get(0).url, data.durl.get(0).backup_url);
         playerData.videoUrl = playerData.videoUrls.isEmpty() ? data.durl.get(0).url : playerData.videoUrls.get(0);
         playerData.cidHistory = data.last_play_cid; playerData.progress = PlayerProgressRules.adoptLastPlayTime(data.last_play_cid, playerData.cid, data.last_play_time);
@@ -528,7 +530,8 @@ public class PlayerApi {
     }
 
     private static void applyBangumiFileQuality(PlayerData data, PlayUrlData stream) {
-        if (stream.quality > 0) data.qn = stream.quality;
+        data.actualQn = stream.quality > 0 ? stream.quality : 0;
+        if (data.actualQn > 0) data.qn = data.actualQn;
         if (stream.accept_quality != null && !stream.accept_quality.isEmpty()
                 && stream.accept_description != null && stream.accept_description.size() == stream.accept_quality.size()
                 && !stream.accept_quality.contains(null) && !stream.accept_description.contains(null)) {
@@ -564,6 +567,7 @@ public class PlayerApi {
     static void getBangumi(PlayerData playerData, boolean dash, boolean resume, PgcRequest request)
             throws IOException, JSONException {
         clearDash(playerData);
+        playerData.actualQn = 0;
         String session = ToolsUtil.md5(String.valueOf(System.currentTimeMillis() - SystemClock.currentThreadTimeMillis()));
         //season_type 用调用方带来的真实值：硬编码 1 在「国创/电视剧/综艺」等分区会让服务端
         //按错误的剧集类型取流，可能干脆不返回 play_view_business_info.user_status.watch_progress，
@@ -930,7 +934,14 @@ public class PlayerApi {
                 if (playerData.clipInfoList != null && !playerData.clipInfoList.isEmpty())
                     intent.putParcelableArrayListExtra("clipInfoList",
                             new ArrayList<>(playerData.clipInfoList));
-                if (playerData.qnStrList != null && playerData.qnValueList != null) { intent.putExtra("qnStrList", playerData.qnStrList).putExtra("qnValueList", playerData.qnValueList).putExtra("currentQuality", playerData.qn); }
+                if (playerData.qnStrList != null && playerData.qnValueList != null) {
+                    intent.putExtra("qnStrList", playerData.qnStrList).putExtra("qnValueList", playerData.qnValueList);
+                }
+                if (playerData.isVideo() || playerData.isBangumi()) {
+                    intent.putExtra("currentQuality", playerData.qn)
+                            .putExtra("actualQuality", playerData.actualQn)
+                            .putExtra("requestedQuality", playerData.requestedQn);
+                }
                 //静音起播：随本次播放请求传递，播放页只认这一个来源（不再读一次性 SP）
                 if (playerData.muteOnStart) intent.putExtra("mute_on_start", true);
                 if (playerData.pagenames != null && playerData.cids != null && playerData.pagenames.size() > 1) {
