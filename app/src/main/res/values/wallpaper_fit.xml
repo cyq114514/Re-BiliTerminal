@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallpaper_fit_title">背景图适配方式</string>
+    <string name="wallpaper_fit_current">背景图：%1$s</string>
+    <string-array name="wallpaper_fit_options">
+        <item>填满（默认）</item>
+        <item>适应（保留整张图）</item>
+    </string-array>
+</resources>

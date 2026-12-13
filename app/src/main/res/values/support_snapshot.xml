@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pagename_support_snapshot">本机诊断摘要</string>
+    <string name="support_snapshot_summary">先预览版本和屏幕等基本信息，再自行选择分享方式；不会上传日志。</string>
+    <string name="support_snapshot_preview">下方是全部分享内容。不会包含账号、设备标识、网址、日志或崩溃堆栈，也不会自动发送。</string>
+    <string name="support_snapshot_share">选择分享方式</string>
+    <string name="support_snapshot_no_receiver">系统没有可用的分享方式</string>
+</resources>

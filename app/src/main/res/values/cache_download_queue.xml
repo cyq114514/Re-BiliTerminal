@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cache_download_queue">下载列表</string>
+    <string name="cache_download_queue_with_failures">下载列表 · %1$d 项失败</string>
+</resources>
