@@ -2,10 +2,12 @@ package com.RobinNotBad.BiliClient.ui.widget;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.os.Build;
 import android.util.AttributeSet;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.ColorUtils;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
@@ -19,12 +21,15 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
  * 于是刷新时看到的是「白色实心圆 + 一个小色点」——在氛围背景/深色列表上非常刺眼，
  * 关闭系统动画或弱网首帧时最明显（2026-11-28 手机 AVD 截图复现）。
  *
- * <p>做法：构造时把进度圆底设为透明；新版美学下圆环走 {@link ThemeManager#getPrimary()}
- * 并监听换色（旧版主题保持平台默认白色圆环，观感与改造前一致）。
- * 不新增绘制、不改变测量/触摸逻辑；Activity 里的 {@code SwipeRefreshLayout} 类型仍然成立。
+ * <p>Android 5.0+ 保持透明圆底。旧系统的 AndroidX 进度圈由旧版绘制路径渲染，
+ * 留下深色实底和高对比圆环，避免透明圆底、暗色强调色或缩放进场首帧看起来完全没有提示。
+ * 不改变测量、手势或刷新回调；Activity 里的 {@code SwipeRefreshLayout} 类型仍然成立。
  */
 public class ReSwipeRefreshLayout extends SwipeRefreshLayout
         implements ThemeManager.OnThemeChangedListener {
+
+    private static final int LEGACY_DISC_COLOR = 0xFF262626;
+    private static final double MIN_INDICATOR_CONTRAST = 3.0;
 
     private boolean listening;
 
@@ -39,8 +44,9 @@ public class ReSwipeRefreshLayout extends SwipeRefreshLayout
     }
 
     private void init() {
-        // 透明圆底：只留主题色圆环。API19 也走 support 库的 setBackgroundColor 实现。
-        setProgressBackgroundColorSchemeColor(Color.TRANSPARENT);
+        boolean legacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP;
+        setProgressBackgroundColorSchemeColor(legacy ? LEGACY_DISC_COLOR : Color.TRANSPARENT);
+        if (legacy) setColorSchemeColors(Color.WHITE);
         applyThemeColor();
         startListening();
     }
@@ -49,10 +55,27 @@ public class ReSwipeRefreshLayout extends SwipeRefreshLayout
         try {
             if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)) {
                 setColorSchemeColors(ThemeManager.getPrimary());
+            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+                setColorSchemeColors(Color.WHITE);
             }
         } catch (Throwable ignored) {
             //主题未初始化时保持平台默认色：颜色不跟随不应连累刷新
         }
+    }
+
+    @Override
+    public void setColorSchemeColors(int... colors) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP && colors.length > 0) {
+            // Some pages still set the accent explicitly, so keep the fallback on this path too.
+            colors = colors.clone();
+            for (int i = 0; i < colors.length; i++) colors[i] = readableLegacyColor(colors[i]);
+        }
+        super.setColorSchemeColors(colors);
+    }
+
+    static int readableLegacyColor(int accent) {
+        return ColorUtils.calculateContrast(accent, LEGACY_DISC_COLOR) >= MIN_INDICATOR_CONTRAST
+                ? accent : Color.WHITE;
     }
 
     private void startListening() {

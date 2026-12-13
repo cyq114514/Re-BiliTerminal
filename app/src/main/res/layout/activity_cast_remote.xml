@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 投屏遥控器：只遥控电视端的播放，退出本页不会结束投屏 -->
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <include layout="@layout/view_subpage_topbar" />
+
+<ScrollView
+    android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true">
+    android:fillViewport="true"
+    android:layout_below="@id/top">
 
     <LinearLayout
         android:id="@+id/cast_remote_content"
@@ -132,3 +139,4 @@
     </LinearLayout>
 
 </ScrollView>
+</RelativeLayout>

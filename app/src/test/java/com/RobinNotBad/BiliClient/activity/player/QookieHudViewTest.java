@@ -52,6 +52,30 @@ import org.robolectric.annotation.GraphicsMode;
 public class QookieHudViewTest {
 
     @Test
+    public void optionalPlaybackButtonSurvivesLockingAndCanReturnForRetry() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field playField = QookieHudView.class.getDeclaredField("btnPlay");
+        playField.setAccessible(true);
+        View play = (View) playField.get(hud);
+        assertEquals(View.VISIBLE, play.getVisibility());
+
+        hud.setPlaybackButtonHidden(true);
+        assertEquals(View.GONE, play.getVisibility());
+        hud.setLocked(true);
+        hud.setLocked(false);
+        assertEquals(View.GONE, play.getVisibility());
+
+        hud.setPlaybackButtonHidden(false);
+        assertEquals(View.VISIBLE, play.getVisibility());
+        hud.setLocked(true);
+        hud.setPlaybackButtonHidden(true);
+        hud.setPlaybackButtonHidden(false);
+        assertEquals(View.GONE, play.getVisibility());
+        hud.setLocked(false);
+        assertEquals(View.VISIBLE, play.getVisibility());
+    }
+
+    @Test
     public void plusActionConstantsMatchArrayIndices() {
         String[] a = QookieHudView.PLUS_ACTIONS;
         assertEquals(19, a.length);

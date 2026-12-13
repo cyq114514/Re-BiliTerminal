@@ -192,6 +192,9 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 "字幕相对默认位置的竖直偏移，单位 dp；正数上移、负数下移，重进播放页生效", "0"));
 
         sectionList.add(new SettingSection("title", "播放页按钮", "", "", ""));
+        sectionList.add(new SettingSection("switch", "隐藏播放/暂停按钮", SharedPreferencesUtil.PLAYER_HIDE_PLAY_BUTTON,
+                "只隐藏点播的播放/暂停按钮，不挪动其他按钮。双击画面中央仍可播放或暂停，播放失败时会显示重试按钮。",
+                "false"));
         sectionList.add(new SettingSection("open", "播放器布局编辑器", PlayerLayoutEditorActivity.class.getName(),
                 "拖动按钮、交换位置，分别保存各样式和屏幕方向的布局", ""));
         sectionList.add(new SettingSection("switch", "显示旋转按钮", "player_ui_showRotateBtn", "", "true"));

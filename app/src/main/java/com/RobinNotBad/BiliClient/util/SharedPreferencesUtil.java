@@ -74,6 +74,7 @@ public class SharedPreferencesUtil {
      */
     public static final String PLAYER_UI_STYLE = "player_ui_style";
     public static final String PLAYER_LAYOUTS = "player_button_layouts_v1";
+    public static final String PLAYER_HIDE_PLAY_BUTTON = "player_hide_play_button";
     /** qookie 圆盘左上加号(-38°)绑定的功能下标，见 QookieHudView.PLUS_ACTIONS */
     public static final String PLAYER_QOOKIE_PLUS_TOP = "player_qookie_plus_top";
     /** qookie 圆盘左下加号(142°)绑定的功能下标，见 QookieHudView.PLUS_ACTIONS */

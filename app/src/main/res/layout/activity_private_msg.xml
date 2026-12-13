@@ -12,12 +12,16 @@
         android:paddingTop="24dp"
         android:paddingBottom="40dp" />
 
-    <!-- 首屏拉取期间的加载指示：此前 msg_view 在数据回来前是空的，页面看起来"顿了一下但没有加载中" -->
-    <include
+    <!-- 私信首屏只显示加载插画，保留无障碍提示，不叠加可见的「加载中…」文案。 -->
+    <ImageView
         android:id="@+id/msg_loading"
-        layout="@layout/view_loading"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_width="160dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:adjustViewBounds="true"
+        android:contentDescription="@string/loading_hint"
+        android:scaleType="fitCenter"
+        android:src="@mipmap/loading_2233" />
 
     <RelativeLayout
         android:id="@+id/top"

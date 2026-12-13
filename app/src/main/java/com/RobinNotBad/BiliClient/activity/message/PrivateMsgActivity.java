@@ -61,7 +61,7 @@ public class PrivateMsgActivity extends BaseActivity {
 
     List<PrivateMessage> list = Collections.synchronizedList(new ArrayList<>());
     RecyclerView msgView;
-    /** 首屏加载指示：数据回来前 msg_view 是空的，用户看到的是"顿一下但没有加载中" */
+    /** 首屏加载插画；不显示额外加载文案。 */
     View msgLoading;
     EditText contentEt;
     //hint 跑马灯覆盖层（2026-11-14 反馈）：未输入且未聚焦时展示长文案滚动
@@ -231,7 +231,7 @@ public class PrivateMsgActivity extends BaseActivity {
                     msgView.setAdapter(adapter);
                     messageHistoryLoaded = true;
                     updateStrangerMessageWarning();
-                    //列表已上屏，同帧收掉首屏转圈：避免"转圈先停、消息后到"的空窗
+                    //列表已上屏，同帧收掉首屏加载插画，避免中间出现空窗
                     if (msgLoading != null) msgLoading.setVisibility(View.GONE);
                     msgView.addOnScrollListener(new RecyclerView.OnScrollListener() {
                         @Override

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The pre-21 vector rasterizer turns a referenced fillColor black. Use centered,
+         pre-rendered glyphs for the modern video HUD on Android 4.4 only. -->
+    <item type="drawable" name="player_volume_down">@drawable/player_volume_down_kitkat</item>
+    <item type="drawable" name="player_volume_up">@drawable/player_volume_up_kitkat</item>
+</resources>

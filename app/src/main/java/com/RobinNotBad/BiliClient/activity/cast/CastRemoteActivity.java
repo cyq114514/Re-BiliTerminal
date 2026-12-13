@@ -37,6 +37,7 @@ public class CastRemoteActivity extends BaseActivity implements CastSession.List
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_cast_remote);
+        setPageName(getString(R.string.pagename_cast_remote));
 
         if (screenProfile.specialPagesRound) {
             View content = findViewById(R.id.cast_remote_content);
@@ -48,6 +49,15 @@ public class CastRemoteActivity extends BaseActivity implements CastSession.List
             ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) viewport.getLayoutParams();
             margins.setMargins(x, y, x, y);
             viewport.setLayoutParams(margins);
+            View topbar = findViewById(R.id.top);
+            topbar.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> v.post(() -> {
+                // The title already takes up part of the top safe inset; don't add it twice.
+                int remainingTop = Math.max(0, y - v.getHeight());
+                if (margins.topMargin != remainingTop) {
+                    margins.topMargin = remainingTop;
+                    viewport.setLayoutParams(margins);
+                }
+            }));
         }
 
         stateText = findViewById(R.id.cast_remote_state);
