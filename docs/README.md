@@ -96,6 +96,7 @@
 | [变更记录-圆屏参考RE-20261205.md](变更记录-圆屏参考RE-20261205.md) | 圆屏画面尺寸 / 伪装页内缩 / 尺寸来源三项参考实现的取舍、独立提交与回滚 |
 | [变更记录-控制台安卓版本分布改活跃设备-20261205.md](变更记录-控制台安卓版本分布改活跃设备-20261205.md) | 控制台「Android 版本分布」由崩溃事件口径改为活跃设备口径：只改前端、不动 App 与表结构 |
 | [变更记录-同步上游v1.5.1保留四类-20261213.md](变更记录-同步上游v1.5.1保留四类-20261213.md) | 改圆屏边距 / 同步上游 / 移植 qookie 播放器·私信·菜单·封面卡片前：基线选择、保留与丢弃清单、强制 15% 的根因与回滚 |
+| [变更记录-qookie图标配色与边距豁免-20261213.md](变更记录-qookie图标配色与边距豁免-20261213.md) | 改 qookie「更多」弧槽配色、私信/菜单是否吃界面边距、封面卡片标题字号、圆屏启用询问前：五条反馈的根因、SP 键、验证与回滚 |
 | [audit/ui-full-audit-20261128/UI_FULL_AUDIT.md](audit/ui-full-audit-20261128/UI_FULL_AUDIT.md) | 全项目 UI 巡检底册：页面/布局/Fragment 清单、四形态实测覆盖与问题分级（2026-11-28） |
 | [audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md](audit/ui-full-audit-20261128/DEVICE_COMPATIBILITY.md) | 圆屏 / 方屏 / 词典笔 / 手机四形态适配报告、屏幕参数与未验证项 |
 | [audit/ui-full-audit-20261128/UI_TEST_RESULTS.md](audit/ui-full-audit-20261128/UI_TEST_RESULTS.md) | 本轮实测记录：AVD 配置、ABI 临时口径、构建/单测/冒烟结果、截图与 Logcat |
