@@ -326,7 +326,7 @@ public final class SettingsBackupUtil {
             "ui_splashtext", "update_check_on_start", "usage_stats_enable", "usage_stats_last_day",
             "video_summary_note_enable", "wbi_mixin_key",
             //以下为定义在别的类常量里、同样被 SP 读写使用的键（第二遍扫描补漏）
-            "account_list", "app_buvid", "audio_progress_state", "bg_image_dim", "bg_image_enable",
+            "account_list", "app_buvid", "audio_progress_state", "bg_image_dim", "bg_image_enable", "bg_image_fit",
             "bg_image_luma", "bg_image_path", "bg_image_seed", "bg_image_seed_done", "bg_image_seed_ver",
             "bgm_device_id", "bgm_local_follow", "calc_haptic", "cookie_refresh_last_auth_fail",
             "cookie_refresh_last_check", "crash_fp_index", "crash_report_device_id",

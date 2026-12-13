@@ -228,6 +228,7 @@ public class SettingSearchActivity extends BaseActivity {
         add(list, AboutActivity.class, "关于",
                 "开发者模式", "回声洞", "清除教程进度");
 
+        add(list, SettingUIActivity.class, "界面设置", "背景图适配方式");
         return list;
     }
 

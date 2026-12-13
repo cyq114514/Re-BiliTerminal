@@ -22,6 +22,7 @@ import com.RobinNotBad.BiliClient.ui.widget.WearEdgeCards;
 import com.RobinNotBad.BiliClient.util.RoundQookie;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
+import com.RobinNotBad.BiliClient.util.WallpaperFit;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder;
 import com.RobinNotBad.BiliClient.util.CrashTrace;
@@ -388,6 +389,20 @@ public class SettingUIActivity extends BaseActivity {
                 updateBgImageState();
             });
 
+            TextView bgFitButton = findViewById(R.id.btn_bg_fit);
+            updateBgFit();
+            bgFitButton.setOnClickListener(v -> {
+                String[] options = getResources().getStringArray(R.array.wallpaper_fit_options);
+                new AdaptiveDialog.Builder(this)
+                        .setTitle(R.string.wallpaper_fit_title)
+                        .setSingleChoiceItems(options, BackgroundManager.getFit().id, (dialog, which) -> {
+                            BackgroundManager.setFit(WallpaperFit.fromId(which));
+                            updateBgFit();
+                            dialog.dismiss();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            });
             bgDimInput = findViewById(R.id.bg_image_dim);
             bgDimInput.setText(String.valueOf(BackgroundManager.getDim()));
 
@@ -463,7 +478,9 @@ public class SettingUIActivity extends BaseActivity {
                                 newUi.setChecked(true);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.BANGUMI_SHOW_RECOMMEND, true);
                                 bangumiRecommend.setChecked(true);
-                                //背景图本身不清除（那是用户自己的图片资产），只把暗度恢复默认
+                                //背景图资产不清除，只恢复暗度和填充方式。
+                                BackgroundManager.setFit(WallpaperFit.COVER);
+                                updateBgFit();
                                 SharedPreferencesUtil.putInt(BackgroundManager.KEY_DIM, 30);
                                 if (bgDimInput != null) bgDimInput.setText("30");
                                 //卡片外观四项也回到默认（圆角 10dp / 描边 100 / 动画 100% / 底色跟随默认）
@@ -691,6 +708,16 @@ public class SettingUIActivity extends BaseActivity {
     }
 
     /** 刷新背景设置的状态文案：让用户能区分"没启用"和"启用了但还没选图" */
+    private void updateBgFit() {
+        TextView bgFitButton = findViewById(R.id.btn_bg_fit);
+        if (bgFitButton == null) return;
+        String[] options = getResources().getStringArray(R.array.wallpaper_fit_options);
+        bgFitButton.setText(getString(R.string.wallpaper_fit_current, options[BackgroundManager.getFit().id]));
+        View decor = getWindow().getDecorView();
+        if (decor instanceof android.view.ViewGroup)
+            BackgroundManager.refreshFit((android.view.ViewGroup) decor);
+    }
+
     private void updateBgImageState() {
         if (bgImageState == null) return;
         String text = BackgroundManager.describeState(this);
