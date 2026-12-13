@@ -226,7 +226,9 @@ public class SettingSearchActivity extends BaseActivity {
         addPage(list, UpdateLogActivity.class, "更新日志");
         addPage(list, AboutActivity.class, "关于");
         add(list, AboutActivity.class, "关于",
-                "开发者模式", "回声洞", "清除教程进度");
+                "开发者模式", "回声洞");
+        add(list, TutorialManagerActivity.class, getString(R.string.pagename_tutorial_manager),
+                getString(R.string.pagename_tutorial_manager), "清除教程进度", "重置翻页提示");
 
         return list;
     }

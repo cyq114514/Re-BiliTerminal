@@ -281,6 +281,7 @@
     <string name="pagename_splash">正在连接……</string>
     <string name="pagename_test">测试页面</string>
     <string name="pagename_tutorial">教程</string>
+    <string name="pagename_tutorial_manager">教程管理</string>
     <string name="pagename_update">更新</string>
 
     <string name="zero">0</string>

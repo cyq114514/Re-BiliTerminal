@@ -15,7 +15,6 @@ import com.RobinNotBad.BiliClient.activity.settings.login.LoginActivity;
 import com.RobinNotBad.BiliClient.activity.settings.login.SpecialLoginActivity;
 import com.RobinNotBad.BiliClient.api.AppInfoApi;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
-import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.card.MaterialCardView;
 
@@ -23,7 +22,6 @@ public class SettingMainActivity extends InstanceActivity {
 
     //回声洞已读进度持久化在 egg_seen_count，翻页与重置都在 EchoCaveActivity 里
 
-    private int refreshTutorialClick = 0;
 
     @SuppressLint({"MissingInflatedId", "InflateParams"})
     @Override
@@ -186,19 +184,8 @@ public class SettingMainActivity extends InstanceActivity {
 
 
 
-            //清除教程进度
-            MaterialCardView refreshTutorial = findViewById(R.id.refresh_tutorial);
-            refreshTutorial.setOnClickListener(view -> {
-                if (refreshTutorialClick++ > 0) {
-                    refreshTutorialClick = 0;
-
-                    for (int i = 0; i < getResources().getStringArray(R.array.tutorial_list).length; i++) {
-                        SharedPreferencesUtil.removeValue("tutorial_ver_" + getResources().getStringArray(R.array.tutorial_list)[i]);
-                    }
-
-                    MsgUtil.showMsg("教程进度已清除");
-                } else MsgUtil.showMsg("再点一次清除");
-            });
+            findViewById(R.id.refresh_tutorial).setOnClickListener(view ->
+                    startActivity(new Intent(this, TutorialManagerActivity.class)));
 
             MaterialCardView test = findViewById(R.id.test);    //用于测试
             test.setVisibility(SharedPreferencesUtil.getBoolean("developer", false) ? View.VISIBLE : View.GONE);
