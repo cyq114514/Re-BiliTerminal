@@ -422,7 +422,13 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     TextView pageName = activity.findViewById(R.id.pageName);
                     // 菜单页例外：qookie 轮盘铺满全屏，顶部标题栏（R.id.top 含 pageName）会被
                     // setupWheelMenu 一律 GONE 掉，否则与轮盘外圈重叠。页名不可见是设计，不是缺陷。
-                    if (pageName != null && !name.startsWith("menu"))
+                    //
+                    // 判据用「标题栏是否真的被隐藏 + 当前是不是菜单页」，不再用场景名字符串前缀：
+                    // 改场景名、或别的页面也隐藏标题栏时，前缀写法会静默放行本该失败的断言。
+                    View topBar = activity.findViewById(R.id.top);
+                    boolean topBarHidden = topBar != null && topBar.getVisibility() != View.VISIBLE;
+                    boolean topBarHiddenByDesign = topBarHidden && activity instanceof MenuActivity;
+                    if (pageName != null && !topBarHiddenByDesign)
                         assertTrue(name + "：pageName 不可见", pageName.isShown());
                     assertRoundSafe(name, activity);
                     if (activity instanceof RecommendActivity) {

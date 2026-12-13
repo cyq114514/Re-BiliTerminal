@@ -142,7 +142,6 @@ public class SharedPreferencesUtil {
     public static final String PRIVACY_MODE = "privacy_mode";
     //主页顶栏刷新按钮显示开关（1.3.3）：已废弃（测52）——顶栏固定按钮让位给随滚动 chip，
     //该键不再有任何读取方，设置项与文案已删除；保留常量仅为兼容老备份导入（备份白名单仍收录此键）。
-    //刷新入口现在由 REFRESH_SCROLL_BUTTON_ENABLE 控制。
     public static final String TOPBAR_REFRESH_ENABLE = "topbar_refresh_enable";
     //视频详情页的「视频摘要」「笔记」两个入口按钮总开关：有反馈嫌它们碍眼（无笔记的稿件尤其），给个显示/隐藏
     public static final String VIDEO_SUMMARY_NOTE_ENABLE = "video_summary_note_enable";

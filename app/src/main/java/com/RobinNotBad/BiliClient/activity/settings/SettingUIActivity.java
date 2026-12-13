@@ -39,6 +39,12 @@ public class SettingUIActivity extends BaseActivity {
     private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
     /** 封面卡片标题字号（sp），空/越界不保存 */
     private EditText coverTitleSizeInput;
+    /**
+     * 控件是否已就绪。onDestroy 会调 save() 落盘，而 save() 直接读控件文本——
+     * 旧实现拿 {@code uiScaleInput != null} 当守卫，等于让一个无关控件决定整页是否保存：
+     * 谁删掉那个输入框，字号、卡片样式等所有设置就都不再落盘。
+     */
+    private boolean viewsReady = false;
     private SwitchMaterial liquidGlass;
     private EditText bgDimInput;
     private SwitchMaterial bgSwitch;
@@ -520,6 +526,9 @@ public class SettingUIActivity extends BaseActivity {
             scrollView.setFocusable(true);
             scrollView.setFocusableInTouchMode(true);
             scrollView.requestFocus();
+
+            //控件全部就位：onDestroy 的 save() 从这里之后才允许落盘
+            viewsReady = true;
         });
     }
 
@@ -597,6 +606,7 @@ public class SettingUIActivity extends BaseActivity {
     }
 
     private void save() {
+        if (!viewsReady) return; //控件没建好（比如 onCreate 提前崩）不落盘，也不 NPE
         //三处数字输入都要防解析崩溃：numberDecimal 键盘仍可输入 "." / "1.2.3"，
         //且 save() 在 onDestroy 也会触发，输入非法值后直接退出页面同样会崩
         if (!uiScaleInput.getText().toString().isEmpty()) {
@@ -685,10 +695,14 @@ public class SettingUIActivity extends BaseActivity {
         if (coverTitleSizeInput != null && !coverTitleSizeInput.getText().toString().isEmpty()) {
             try {
                 int size = Integer.parseInt(coverTitleSizeInput.getText().toString());
-                if (size >= com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder.COVER_TITLE_SIZE_MIN
-                        && size <= com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder.COVER_TITLE_SIZE_MAX) {
-                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE, size);
-                }
+                //越界按范围夹住并回写输入框：旧实现静默丢弃，输入 25 会一直显示 25，
+                //用户以为生效了，实际还是旧字号。回写后输入框显示的就是真正会用的值。
+                int clamped = Math.max(
+                        com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder.COVER_TITLE_SIZE_MIN,
+                        Math.min(com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder.COVER_TITLE_SIZE_MAX,
+                                size));
+                if (clamped != size) coverTitleSizeInput.setText(String.valueOf(clamped));
+                SharedPreferencesUtil.putInt(SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE, clamped);
             } catch (NumberFormatException e) {
                 Logu.i("ui_cover_title", "非法输入已忽略：" + coverTitleSizeInput.getText().toString());
             }
@@ -719,7 +733,7 @@ public class SettingUIActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
-        if (uiScaleInput != null) save();
+        save();
         super.onDestroy();
     }
 }
