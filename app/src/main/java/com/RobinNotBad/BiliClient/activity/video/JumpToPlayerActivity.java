@@ -1,6 +1,5 @@
 package com.RobinNotBad.BiliClient.activity.video;
 
-import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.os.Bundle;
@@ -133,33 +132,87 @@ public class JumpToPlayerActivity extends BaseActivity {
         requestVideo();
     }
 
-    @SuppressLint("SetTextI18n")
+    private int requestId;
+    private final Runnable addressTimeout = () -> {
+        if (isFinishing() || isDestroyed()) return;
+        ++requestId;
+        addressFailed("获取播放地址超时", "timeout");
+    };
+
+    private void addressFailed(String reason, String category) {
+        PlayerSentinel.finish();
+        Logu.w("ijk-load", "取流失败 " + category);
+        textView.setText(reason + "\n点击重试，返回退出");
+        textView.setOnClickListener(view -> {
+            PlayerSentinel.beginOrContinue("重新取流");
+            requestVideo();
+        });
+    }
+
+    // 超时的网络任务可能稍后写回结果，每次请求独立持有播放参数。
+    static PlayerData copyForRequest(PlayerData original) {
+        android.os.Parcel parcel = android.os.Parcel.obtain();
+        try {
+            original.writeToParcel(parcel, 0);
+            parcel.setDataPosition(0);
+            return PlayerData.CREATOR.createFromParcel(parcel);
+        } finally {
+            parcel.recycle();
+        }
+    }
+
     private void requestVideo() {
         PlayerSentinel.stage("解析播放地址");
+        final boolean internal = download == 0 && "terminalPlayer".equals(
+                SharedPreferencesUtil.getString("player", "null"));
+        int token = ++requestId;
+        PlayerData request = internal ? copyForRequest(playerData) : playerData;
+        if (internal) {
+            if (token > 1) request.timeStamp = 0;
+            textView.setOnClickListener(null);
+            textView.setText(R.string.text_getting_video);
+            textView.postDelayed(addressTimeout, 25_000);
+        }
+        long start = android.os.SystemClock.elapsedRealtime();
         CenterThreadPool.run(() -> {
-
             try {
-                if (download == 0 && "terminalPlayer".equals(SharedPreferencesUtil.getString("player", "null")))
-                    PlayerApi.getOnlineVideo(playerData);
-                else if (playerData.isBangumi()) PlayerApi.getBangumi(playerData);
-                else PlayerApi.getVideo(playerData, download != 0);
-
+                if (internal) PlayerApi.getOnlineVideo(request);
+                else if (request.isBangumi()) PlayerApi.getBangumi(request);
+                else PlayerApi.getVideo(request, download != 0);
+            } catch (IOException | JSONException | RuntimeException e) {
+                runOnUiThread(() -> {
+                    if (token != requestId || isFinishing() || isDestroyed()) return;
+                    textView.removeCallbacks(addressTimeout);
+                    String reason = e instanceof IOException ? "网络错误，请检查网络连接"
+                            : "视频获取失败，请检查播放权限或稍后再试";
+                    if (internal) addressFailed(reason, e.getClass().getSimpleName());
+                    else {
+                        PlayerSentinel.finish();
+                        setClickExit(reason);
+                    }
+                });
+                return;
+            }
+            runOnUiThread(() -> {
+                if (token != requestId || isFinishing() || isDestroyed()) return;
+                textView.removeCallbacks(addressTimeout);
+                playerData = request;
+                Logu.i("ijk-load", "地址就绪 ms=" + (android.os.SystemClock.elapsedRealtime() - start));
                 PlayerSentinel.stage("地址已就绪");
                 Logu.d("history", String.valueOf(playerData.progress));
-                jump();
-            } catch (IOException e) {
-                PlayerSentinel.finish();
-                setClickExit("网络错误！\n请检查你的网络连接是否正常");
-            } catch (JSONException e) {
-                PlayerSentinel.finish();
-                setClickExit("视频获取失败！\n可能的原因：\n1.本视频仅大会员可播放\n2.视频获取接口失效\n\n清除应用数据也许可以解决" + e.getMessage());
-                e.printStackTrace();
-            } catch (ActivityNotFoundException e) {
-                PlayerSentinel.finish();
-                setClickExit("跳转失败！\n请安装对应的播放器\n或在设置中选择正确的播放器\n或将 Re：哔哩终端 和播放器同时更新到最新版本");
-                e.printStackTrace();
-            }
+                try {
+                    jump();
+                } catch (ActivityNotFoundException e) {
+                    PlayerSentinel.finish();
+                    setClickExit("跳转失败！\n请安装对应的播放器或更新到最新版本");
+                }
+            });
         });
+    }
+
+    @Override protected void onDestroy() {
+        if (textView != null) textView.removeCallbacks(addressTimeout);
+        super.onDestroy();
     }
 
     private void jump() {

@@ -1,0 +1,78 @@
+package com.RobinNotBad.BiliClient.service;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+
+import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.URL;
+import java.util.Collections;
+
+import static org.junit.Assert.assertEquals;
+
+@RunWith(RobolectricTestRunner.class)
+public class DashPlaybackProxyTest {
+    @Test public void bothTracksUseBackupAndKeepRangeWhenPrimaryFails() throws Exception {
+        try (ServerSocket cdn = new ServerSocket()) {
+            cdn.bind(new InetSocketAddress("127.0.0.1", 0));
+            cdn.setSoTimeout(5000);
+            FutureTask<Void> replies = new FutureTask<>(() -> {
+                respond(cdn, "/expired", -1);
+                respond(cdn, "/video", 7);
+                respond(cdn, "/expired", -1);
+                respond(cdn, "/audio", 9);
+                return null;
+            });
+            new Thread(replies, "test-cdn").start();
+            String base = "http://127.0.0.1:" + cdn.getLocalPort();
+            try (DashPlaybackProxy proxy = new DashPlaybackProxy(base + "/expired", base + "/expired",
+                    10000, Collections.singletonList(base + "/video"),
+                    Collections.singletonList(base + "/audio"))) {
+                assertTrack(proxy.url().replace("manifest.mpd", "video.mp4"), 7);
+                assertTrack(proxy.url().replace("manifest.mpd", "audio.m4a"), 9);
+                replies.get(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private static void respond(ServerSocket server, String path, int value) throws Exception {
+        try (Socket socket = server.accept()) {
+            socket.setSoTimeout(5000);
+            BufferedReader input = new BufferedReader(new InputStreamReader(
+                    socket.getInputStream(), StandardCharsets.US_ASCII));
+            assertEquals("GET " + path + " HTTP/1.1", input.readLine());
+            String range = null;
+            for (String line; (line = input.readLine()) != null && !line.isEmpty();) {
+                if (line.startsWith("Range: ")) range = line.substring(7);
+            }
+            assertEquals("bytes=2-2", range);
+            String status = value < 0 ? "403 Forbidden\r\nContent-Length: 0"
+                    : "206 Partial Content\r\nContent-Range: bytes 2-2/3\r\nContent-Length: 1";
+            socket.getOutputStream().write(("HTTP/1.1 " + status + "\r\nConnection: close\r\n\r\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+            if (value >= 0) socket.getOutputStream().write(value);
+        }
+    }
+
+    private static void assertTrack(String url, int expected) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
+        connection.setRequestProperty("Range", "bytes=2-2");
+        try {
+            assertEquals(206, connection.getResponseCode());
+            assertEquals("bytes 2-2/3", connection.getHeaderField("Content-Range"));
+            assertEquals(expected, connection.getInputStream().read());
+        } finally {
+            connection.disconnect();
+        }
+    }
+}
