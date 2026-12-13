@@ -202,7 +202,8 @@ public class SettingSearchActivity extends BaseActivity {
         add(list, SettingUIActivity.class, "界面设置",
                 "界面大小", "左右留白", "上下留白", "强制屏幕密度", "新版美学设计",
                 "番剧页显示推荐", "圆屏适配", "横屏模式", "背景图", "背景图暗度", "恢复默认界面设置",
-                "卡片圆角", "卡片描边", "描边明显度", "动画速度", "界面动画速度", "卡片颜色", "卡片底色");
+                "卡片圆角", "卡片描边", "描边明显度", "动画速度", "界面动画速度", "卡片颜色", "卡片底色",
+                "视频卡片封面样式", "封面样式仅在推荐页启用", "封面卡片标题字号");
         if (WearEdgeCards.isSupported()) {
             add(list, SettingUIActivity.class, "界面设置",
                     getString(R.string.list_edge_motion_title) + "（卡片缩放、边缘淡化）");

@@ -5,6 +5,7 @@ import android.content.Context;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
@@ -18,11 +19,17 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 
 import java.util.Locale;
 
 public class VideoCardHolder extends RecyclerView.ViewHolder {
+    /** 封面卡片标题默认字号（与 cell_video_list_cover.xml 的 13sp 一致）；设置-界面设置可调 */
+    public static final int COVER_TITLE_SIZE_DEFAULT = 13;
+    /** 可调范围：再小压在封面上的白字就读不出来了，再大会盖掉半个封面 */
+    public static final int COVER_TITLE_SIZE_MIN = 10;
+    public static final int COVER_TITLE_SIZE_MAX = 24;
     TextView title, upName, viewCount, duration;
     ProgressBar progressLine;
     ImageView cover;
@@ -41,11 +48,23 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         //是否为封面布局由实际布局决定（封面布局有独有遮罩 cover_shade）：
         //这样不管开关状态如何变化，复用视图都不会错配。
         coverStyle = itemView.findViewById(R.id.cover_shade) != null;
+        if (coverStyle) {
+            //标题字号只对封面卡片样式生效（左图右文的老布局仍用 XML 里的字号）
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, coverTitleSize());
+        }
         if (coverStyle && cover instanceof com.RobinNotBad.BiliClient.ui.widget.RatioImageView) {
             ((com.RobinNotBad.BiliClient.ui.widget.RatioImageView) cover).setRatio(GlideUtil.COVER_RATIO);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         }
         PressFeedback.install(itemView);
+    }
+
+    /** 封面卡片标题字号（sp）：缺省取 13，越界按范围夹住——SP 可能被备份文件改坏 */
+    public static int coverTitleSize() {
+        int size = SharedPreferencesUtil.getInt(
+                SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE, COVER_TITLE_SIZE_DEFAULT);
+        if (size < COVER_TITLE_SIZE_MIN) return COVER_TITLE_SIZE_MIN;
+        return Math.min(size, COVER_TITLE_SIZE_MAX);
     }
 
     public void showVideoCard(VideoCard videoCard, Context context) {

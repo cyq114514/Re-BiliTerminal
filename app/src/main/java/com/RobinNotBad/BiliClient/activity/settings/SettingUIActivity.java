@@ -37,6 +37,8 @@ public class SettingUIActivity extends BaseActivity {
     private EditText panelAlphaInput;
     private EditText rotaryRecyclerInput, rotaryScrollInput;
     private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
+    /** 封面卡片标题字号（sp），空/越界不保存 */
+    private EditText coverTitleSizeInput;
     private SwitchMaterial liquidGlass;
     private EditText bgDimInput;
     private SwitchMaterial bgSwitch;
@@ -184,6 +186,13 @@ public class SettingUIActivity extends BaseActivity {
                     MsgUtil.showMsg(isChecked ? "已开启视频卡片封面样式\n返回视频列表生效"
                             : "已关闭视频卡片封面样式");
                 });
+            }
+
+            //封面卡片标题字号：与上面两个开关同一张卡片，返回视频列表重新建 holder 时生效
+            coverTitleSizeInput = findViewById(R.id.ui_cover_title_size_input);
+            if (coverTitleSizeInput != null) {
+                coverTitleSizeInput.setText(String.valueOf(
+                        com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder.coverTitleSize()));
             }
 
             //封面卡片「仅在推荐页启用」：即时写 SP
@@ -495,6 +504,9 @@ public class SettingUIActivity extends BaseActivity {
                                 if (cardRadiusInput != null) cardRadiusInput.setText("10");
                                 if (cardStrokeInput != null) cardStrokeInput.setText("100");
                                 if (animScaleInput != null) animScaleInput.setText("100");
+                                if (coverTitleSizeInput != null)
+                                    coverTitleSizeInput.setText(String.valueOf(
+                                            com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder.COVER_TITLE_SIZE_DEFAULT));
                                 if (liquidGlass != null) liquidGlass.setChecked(false);
                                 //主题配色一并恢复：#FE679A 及其派生色与原版完全一致
                                 ThemeManager.resetToDefault();
@@ -668,6 +680,17 @@ public class SettingUIActivity extends BaseActivity {
                 }
             } catch (NumberFormatException e) {
                 Logu.i("ui_card_stroke", "非法输入已忽略：" + cardStrokeInput.getText().toString());
+            }
+        }
+        if (coverTitleSizeInput != null && !coverTitleSizeInput.getText().toString().isEmpty()) {
+            try {
+                int size = Integer.parseInt(coverTitleSizeInput.getText().toString());
+                if (size >= com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder.COVER_TITLE_SIZE_MIN
+                        && size <= com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder.COVER_TITLE_SIZE_MAX) {
+                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE, size);
+                }
+            } catch (NumberFormatException e) {
+                Logu.i("ui_cover_title", "非法输入已忽略：" + coverTitleSizeInput.getText().toString());
             }
         }
         if (animScaleInput != null && !animScaleInput.getText().toString().isEmpty()) {

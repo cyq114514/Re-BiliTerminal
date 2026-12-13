@@ -930,6 +930,28 @@
                         android:text="默认关闭。开启后封面卡片样式只在推荐页生效，其它视频列表仍用原版左图右文；需先打开上面的视频卡片封面样式开关。"
                         android:textSize="11sp" />
 
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="封面卡片标题字号（10-24）"
+                        android:textSize="14sp" />
+
+                    <EditText
+                        android:id="@+id/ui_cover_title_size_input"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:minWidth="50dp"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="单位 sp，默认 13，越界按 10/24 夹住。只改封面卡片样式下的视频标题；返回其他页面生效。"
+                        android:textSize="11sp" />
+
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
