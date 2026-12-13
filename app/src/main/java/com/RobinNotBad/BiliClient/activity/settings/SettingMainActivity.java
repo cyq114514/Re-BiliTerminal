@@ -21,12 +21,6 @@ import com.google.android.material.card.MaterialCardView;
 
 public class SettingMainActivity extends InstanceActivity {
 
-    @Override
-    protected boolean needsRoundSafeContentViewport() {
-        return true;
-    }
-
-
     //回声洞已读进度持久化在 egg_seen_count，翻页与重置都在 EchoCaveActivity 里
 
     private int refreshTutorialClick = 0;
@@ -39,8 +33,18 @@ public class SettingMainActivity extends InstanceActivity {
         asyncInflate(R.layout.activity_setting_main, ((layoutView, id) -> {
             Log.e("debug", "进入设置页");
 
+            allowRoundEdgeScroll(findViewById(R.id.scrollView));
             //搜索设置项
             MaterialCardView searchSetting = findViewById(R.id.searchSetting);
+            if (getScreenProfile().roundUi && searchSetting.getChildCount() > 0) {
+                // The card still owns the full hit target; only the label needs a compact bound.
+                View searchLabel = searchSetting.getChildAt(0);
+                android.view.ViewGroup.MarginLayoutParams params =
+                        (android.view.ViewGroup.MarginLayoutParams) searchLabel.getLayoutParams();
+                params.width = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+                params.setMarginStart(params.getMarginStart() + Math.round(getScreenProfile().widthPx * 0.07f));
+                searchLabel.setLayoutParams(params);
+            }
             searchSetting.setOnClickListener(view ->
                     startActivity(new Intent(this, SettingSearchActivity.class)));
 

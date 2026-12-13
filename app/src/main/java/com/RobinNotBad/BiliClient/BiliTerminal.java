@@ -104,10 +104,7 @@ public class BiliTerminal extends Application {
             //必须在任何 getFloat/getLong 之前做类型自愈（含修复已损坏的旧安装）。
             SettingsBackupUtil.repairTypes(SharedPreferencesUtil.sharedPreferences);
 
-            if (SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false)) {
-                migrateLegacyRoundPadding();
-                if (ScreenProfile.isRoundLayoutEnabled(this)) initializeRoundPadding();
-            }
+            if (ScreenProfile.isRoundLayoutEnabled(this)) initializeRoundPadding();
 
             context = getFitDisplayContext(this);
 
@@ -388,25 +385,4 @@ public class BiliTerminal extends Application {
         if (missingV) editor.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
         editor.apply();
     }
-
-    /** 旧版默认 5%/3% 迁至 5%/5%，已迁移或自行调整的设置保持不变。 */
-    static void migrateLegacyRoundPadding() {
-        if (SharedPreferencesUtil.getBoolean("round_15_migration_applied", false)) return;
-        if (isLegacyDefaultPadding(
-                SharedPreferencesUtil.getInt("paddingH_percent", 0),
-                SharedPreferencesUtil.getInt("paddingV_percent", 0))) {
-            SharedPreferencesUtil.putInt("paddingH_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
-            SharedPreferencesUtil.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
-        }
-        SharedPreferencesUtil.putBoolean("round_15_migration_applied", true);
-    }
-
-    /**
-     * 是否旧版自动填入的默认边距（水平 5% / 垂直 3%）。用户手改过的其它组合一律返回 false。
-     * 抽成纯方法便于 JVM 单测钉住「只迁旧默认值、不碰手改值」。
-     */
-    static boolean isLegacyDefaultPadding(int paddingH, int paddingV) {
-        return paddingH == 5 && paddingV == 3;
-    }
-
 }

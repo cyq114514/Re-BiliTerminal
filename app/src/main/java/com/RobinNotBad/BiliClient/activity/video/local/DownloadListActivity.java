@@ -29,11 +29,6 @@ import java.util.Set;
 
 public class DownloadListActivity extends RefreshListActivity {
 
-    @Override
-    protected boolean needsRoundSafeContentViewport() {
-        return true;
-    }
-
     public static volatile WeakReference<DownloadListActivity> weakRef;
     private DownloadAdapter adapter;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -55,7 +50,9 @@ public class DownloadListActivity extends RefreshListActivity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        fitRoundEmptyTip();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        allowRoundEdgeScroll(recyclerView);
         setPageName("下载列表");
         if (savedInstanceState != null)
             searchQuery = savedInstanceState.getString(LocalListSearch.STATE_QUERY, "");
@@ -320,7 +317,9 @@ public class DownloadListActivity extends RefreshListActivity {
             if (!searchQuery.isEmpty()) {
                 showEmptyView(getString(R.string.local_list_search_no_results));
             } else {
-                if (!emptyTipShown) MsgUtil.showMsg("下载列表为空");
+                // The inline state already communicates this on round displays; don't cover it
+                // with a second message anchored to the cut-off bottom arc.
+                if (!emptyTipShown && !getScreenProfile().roundUi) MsgUtil.showMsg("下载列表为空");
                 showEmptyView("下载列表为空");
             }
             emptyTipShown = true;

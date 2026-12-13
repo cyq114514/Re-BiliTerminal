@@ -26,6 +26,7 @@ import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.AudioProgressStore;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -37,12 +38,6 @@ import java.util.Set;
 //2026-10-31 新增收藏时间/播放量/投稿时间排序（服务端 order 参数）与多选批量取消收藏
 
 public class FavoriteVideoListActivity extends RefreshListActivity {
-
-    @Override
-    protected boolean needsRoundSafeContentViewport() {
-        return true;
-    }
-
 
     private long mid;
     private long fid;
@@ -80,7 +75,10 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         if (folderName == null) folderName = "";
         readOnly = intent.getBooleanExtra("readOnly", false);
 
+        allowRoundEdgeScroll(recyclerView);
+        fitRoundEmptyTip();
         setPageName(folderName);
+        fitRoundListTitle();
 
         videoList = new ArrayList<>();
         videoCardAdapter = new VideoCardAdapter(this, videoList);
@@ -91,6 +89,20 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         setupSortBar();
         setupAudioQueueEntry();
         reloadFromFirst();
+    }
+
+    /** 只限制标题，保留返回箭头和原有的末尾省略行为。 */
+    private void fitRoundListTitle() {
+        if (!screenProfile.roundUi) return;
+        TextView title = findViewById(R.id.pageName);
+        title.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            int[] position = new int[2];
+            view.getLocationInWindow(position);
+            int distance = Math.abs(screenProfile.heightPx / 2 - position[1]);
+            int width = RoundGeometry.maxHeightForWidth(screenProfile.heightPx,
+                    screenProfile.widthPx, 2 * distance);
+            if (width > 0 && title.getMaxWidth() != width) title.setMaxWidth(width);
+        });
     }
 
     /** 音频播放入口：独立一行放在排序条上方（不改通用布局，仅本页面态可见） */

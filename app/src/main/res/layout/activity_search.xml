@@ -149,7 +149,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="1dp"
             android:scrollbars="none"
             android:visibility="gone">
 
@@ -157,7 +157,7 @@
                 android:id="@+id/search_tabs"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:minHeight="48dp"
+                android:minHeight="36dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="2dp" />

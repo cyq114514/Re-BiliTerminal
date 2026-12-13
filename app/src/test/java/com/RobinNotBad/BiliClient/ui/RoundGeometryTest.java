@@ -34,13 +34,17 @@ public class RoundGeometryTest {
     private static final float BAND = 0.65f;
 
     @Test
-    public void safeViewportUsesTheShortAxisAndCentersTheContent() {
-        int x = RoundGeometry.centeredInscribedInsetPx(384, 384);
+    public void scrollEndsUseAvailableRowWidthWithoutNarrowingIt() {
+        int x = RoundGeometry.inscribedInsetPx(384);
         assertEquals(57, x);
         assertTrue(RoundGeometry.cornerDepthForSize(384 - 2 * x, 384 - 2 * x, 192, 192, 192) <= 0f);
-        assertEquals(105, RoundGeometry.centeredInscribedInsetPx(480, 384));
-        assertEquals(57, RoundGeometry.centeredInscribedInsetPx(384, 480));
-        assertEquals(0, RoundGeometry.centeredInscribedInsetPx(384, 0));
+        for (int size : new int[]{160, 192, 320, 384, 480}) {
+            int rowWidth = size - 12;
+            int inset = RoundGeometry.verticalInsetForWidth(size, size, rowWidth);
+            assertTrue(RoundGeometry.cornerDepthForSize(rowWidth, size - 2 * inset,
+                    size / 2, size / 2, size / 2) <= 0f);
+        }
+        assertEquals(0, RoundGeometry.verticalInsetForWidth(384, 0, 128));
     }
 
     @Test
