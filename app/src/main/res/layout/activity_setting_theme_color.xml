@@ -265,6 +265,13 @@
                         android:visibility="gone" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_ambient_placement"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/ambient_glow_position_title" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_preview"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
