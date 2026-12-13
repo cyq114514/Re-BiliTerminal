@@ -489,6 +489,7 @@ public class SettingUIActivity extends BaseActivity {
                                 coverTitleSizeInput.setText(String.valueOf(VideoCardHolder.COVER_TITLE_SIZE_DEFAULT));
                                 saveCoverTitleSize();
                                 //主题配色一并恢复：#FE679A 及其派生色与原版完全一致
+                                SharedPreferencesUtil.removeValue(ThemeManager.KEY_AMBIENT_PLACEMENT);
                                 ThemeManager.resetToDefault();
                                 updateBgImageState();
                                 MsgUtil.showMsg("恢复完成\n主题配色已恢复默认");

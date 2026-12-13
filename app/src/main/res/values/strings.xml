@@ -281,6 +281,7 @@
     <string name="pagename_splash">正在连接……</string>
     <string name="pagename_test">测试页面</string>
     <string name="pagename_tutorial">教程</string>
+    <string name="pagename_tutorial_manager">教程管理</string>
     <string name="pagename_update">更新</string>
 
     <string name="zero">0</string>
@@ -516,4 +517,7 @@
     <string name="blacklist_confirm">确定解除对「%1$s」的拉黑？</string>
     <string name="blacklist_unblocked">已解除拉黑</string>
     <string name="blacklist_unblock_failed">解除拉黑失败，请刷新黑名单确认状态</string>
+    <string name="audio_ab_set_a">A–B 复读：设 A 点</string>
+    <string name="audio_ab_set_b">A %1$s · 设 B 点（长按取消）</string>
+    <string name="audio_ab_stop">%1$s–%2$s · 关闭复读</string>
 </resources>

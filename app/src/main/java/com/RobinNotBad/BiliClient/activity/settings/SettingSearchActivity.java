@@ -211,7 +211,7 @@ public class SettingSearchActivity extends BaseActivity {
                 "内置播放器", "凉腕播放器", "小电视播放器", "默认清晰度",
                 "移动数据清晰度", "Wi-Fi 清晰度");
         add(list, ThemeColorActivity.class, "主题配色",
-                "主题颜色", "自定义颜色", "恢复默认配色");
+                "主题颜色", "自定义颜色", "恢复默认配色", "背景光晕位置");
         addPage(list, com.RobinNotBad.BiliClient.activity.privacy.PrivacyLockSettingsActivity.class, "隐私与伪装");
         add(list, com.RobinNotBad.BiliClient.activity.privacy.PrivacyLockSettingsActivity.class, "隐私与伪装",
                 "启动密码锁", "设置/修改密码", "图标伪装成计算器", "忘密码兜底入口");
@@ -226,7 +226,9 @@ public class SettingSearchActivity extends BaseActivity {
         addPage(list, UpdateLogActivity.class, "更新日志");
         addPage(list, AboutActivity.class, "关于");
         add(list, AboutActivity.class, "关于",
-                "开发者模式", "回声洞", "清除教程进度");
+                "开发者模式", "回声洞");
+        add(list, TutorialManagerActivity.class, getString(R.string.pagename_tutorial_manager),
+                getString(R.string.pagename_tutorial_manager), "清除教程进度", "重置翻页提示");
 
         return list;
     }

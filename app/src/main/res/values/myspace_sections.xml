@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="myspace_customize_entries">我的页面入口</string>
+    <string name="myspace_customize_summary">调整「我的」页面入口顺序，可收纳到「更多」</string>
+    <string name="myspace_entries_primary">主列表</string>
+    <string name="myspace_entries_more">更多</string>
+    <string name="myspace_entries_reset">恢复默认入口</string>
+    <string name="myspace_entry_up">向上移动</string>
+    <string name="myspace_entry_down">向下移动</string>
+    <string name="myspace_entry_to_primary">移回主列表</string>
+    <string name="myspace_entry_to_more">移到更多</string>
+</resources>

@@ -11,12 +11,11 @@ import androidx.constraintlayout.utils.widget.ImageFilterView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.helper.TutorialHelper;
+import com.RobinNotBad.BiliClient.helper.TutorialProgress;
 import com.RobinNotBad.BiliClient.model.Tutorial;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.button.MaterialButton;
 
-import java.util.Locale;
-import java.util.Objects;
 
 public class TutorialActivity extends BaseActivity {
 
@@ -29,7 +28,12 @@ public class TutorialActivity extends BaseActivity {
 
             Intent intent = getIntent();
 
-            Tutorial tutorial = Objects.requireNonNull(TutorialHelper.loadTutorial(getResources().getXml(intent.getIntExtra("xml_id", R.xml.tutorial_recommend))));
+            Tutorial tutorial = TutorialHelper.loadTutorial(
+                    getResources().getXml(intent.getIntExtra("xml_id", R.xml.tutorial_recommend)));
+            if (tutorial == null) {
+                finish();
+                return;
+            }
 
             ((TextView) findViewById(R.id.text_title)).setText(tutorial.name);
             ((TextView) findViewById(R.id.content)).setText(TutorialHelper.loadText(tutorial.content));
@@ -48,7 +52,14 @@ public class TutorialActivity extends BaseActivity {
             close_btn.setText("已阅");
             close_btn.setEnabled(true);
             close_btn.setOnClickListener(view -> {
-                SharedPreferencesUtil.putInt("tutorial_ver_" + intent.getStringExtra("tag"), intent.getIntExtra("version", -1));
+                String tag = intent.getStringExtra("tag");
+                int version = intent.getIntExtra("version", -1);
+                if (tag != null && version > 0) {
+                    String key = TutorialProgress.guideKey(tag);
+                    int current = SharedPreferencesUtil.getInt(key, -1);
+                    int acknowledged = TutorialProgress.acknowledgedVersion(current, version);
+                    if (acknowledged != current) SharedPreferencesUtil.putInt(key, acknowledged);
+                }
                 finish();
             });
 
@@ -61,5 +72,6 @@ public class TutorialActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
+        if (getIntent().getIntExtra("version", -1) < 0) finish();
     }
 }

@@ -4,7 +4,10 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -15,6 +18,7 @@ import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteFolderListActiv
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
 import com.RobinNotBad.BiliClient.model.UserInfo;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -26,12 +30,26 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.request.RequestOptions;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.button.MaterialButton;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 public class MySpaceActivity extends InstanceActivity {
 
     private ImageView userAvatar;
     private TextView userName, userFans, userExp;
     private MaterialCardView myInfo, follow, watchLater, favorite, bangumi, history, blacklist, creative, vip, loginRecord, coinLog, expLog, editSign, logout;
+
+    private final Map<String, MaterialCardView> entryCards = new LinkedHashMap<>();
+    private final Map<MaterialCardView, ViewGroup> originalParents = new LinkedHashMap<>();
+    private final Map<MaterialCardView, ViewGroup.LayoutParams> originalParams = new LinkedHashMap<>();
+    private final List<LinearLayout> roundRows = new ArrayList<>();
+    private final List<View> addedViews = new ArrayList<>();
+    private LinearLayout entriesRoot;
+    private String appliedSections = "";
 
     private boolean confirmLogout = false;
     private UserInfo currentUserInfo;
@@ -132,6 +150,8 @@ public class MySpaceActivity extends InstanceActivity {
 
             //圆形按钮版：按设置控制名字显示，长名字交给 MarqueeTextView 滚动
             applyRoundLabelVisibility();
+            initEntrySections();
+            applyEntrySections();
 
             loadUserInfo();
 
@@ -140,6 +160,106 @@ public class MySpaceActivity extends InstanceActivity {
             scrollView.setFocusableInTouchMode(true);
             scrollView.requestFocus();
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyEntrySections();
+    }
+
+    private void initEntrySections() {
+        MaterialCardView[] cards = {follow, watchLater, favorite, bangumi, history, creative,
+                vip, loginRecord, coinLog, expLog, editSign, blacklist};
+        if (!(myInfo.getParent() instanceof LinearLayout)) return;
+        entriesRoot = (LinearLayout) myInfo.getParent();
+        for (int i = 0; i < cards.length; i++) {
+            MaterialCardView card = cards[i];
+            entryCards.put(MySpaceSections.KNOWN.get(i), card);
+            rememberEntryParent(card);
+        }
+        rememberEntryParent(logout);
+    }
+
+    private void rememberEntryParent(MaterialCardView card) {
+        ViewGroup parent = (ViewGroup) card.getParent();
+        originalParents.put(card, parent);
+        originalParams.put(card, card.getLayoutParams());
+        if (parent != entriesRoot && parent instanceof LinearLayout && !roundRows.contains(parent))
+            roundRows.add((LinearLayout) parent);
+    }
+
+    private void detach(View view) {
+        if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+    }
+
+    private void applyEntrySections() {
+        if (entriesRoot == null) return;
+        String saved = MySpaceSections.decode(SharedPreferencesUtil.getString(MySpaceSections.PREF, "")).encode();
+        if (saved.equals(appliedSections)) return; // Default has no layout work.
+        appliedSections = saved;
+        for (View added : addedViews) detach(added);
+        addedViews.clear();
+        for (MaterialCardView card : originalParents.keySet()) detach(card);
+
+        if (saved.isEmpty()) {
+            for (Map.Entry<MaterialCardView, ViewGroup> entry : originalParents.entrySet()) {
+                MaterialCardView card = entry.getKey();
+                entry.getValue().addView(card, originalParams.get(card));
+            }
+            for (LinearLayout row : roundRows) row.setVisibility(View.VISIBLE);
+            return;
+        }
+
+        MySpaceSections sections = MySpaceSections.decode(saved);
+        int placed = 0;
+        for (String key : sections.primary) {
+            MaterialCardView card = entryCards.get(key);
+            if (card == null || card.getVisibility() == View.GONE) continue;
+            ViewGroup parent = roundRows.isEmpty() ? entriesRoot : roundRows.get(placed / 3);
+            parent.addView(card, originalParams.get(card));
+            placed++;
+        }
+        for (LinearLayout row : roundRows)
+            row.setVisibility(row.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+
+        List<String> more = new ArrayList<>();
+        for (String key : sections.more) {
+            MaterialCardView card = entryCards.get(key);
+            if (card != null && card.getVisibility() != View.GONE) more.add(key);
+        }
+        if (!more.isEmpty()) {
+            MaterialButton button = new MaterialButton(this);
+            button.setText(R.string.myspace_entries_more);
+            button.setOnClickListener(v -> showMoreEntries(more));
+            addTrailingView(button);
+        }
+
+        if (roundRows.isEmpty()) {
+            entriesRoot.addView(logout, originalParams.get(logout));
+        } else {
+            LinearLayout logoutRow = new LinearLayout(this);
+            logoutRow.setGravity(Gravity.CENTER_HORIZONTAL);
+            logoutRow.setWeightSum(3f);
+            logoutRow.addView(logout, originalParams.get(logout));
+            addTrailingView(logoutRow);
+        }
+    }
+
+    private void addTrailingView(View view) {
+        entriesRoot.addView(view, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addedViews.add(view);
+    }
+
+    private void showMoreEntries(List<String> keys) {
+        String[] labels = new String[keys.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = MySpaceSections.label(keys.get(i));
+        new AdaptiveDialog.Builder(this)
+                .setTitle(R.string.myspace_entries_more)
+                .setItems(labels, (dialog, which) -> entryCards.get(keys.get(which)).performClick())
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 拉取当前用户信息刷新头部；失败时给出可见错误态与重试入口（D-02） */
