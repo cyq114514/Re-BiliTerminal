@@ -218,7 +218,8 @@ public class SettingSearchActivity extends BaseActivity {
                 "启动密码锁", "设置/修改密码", "图标伪装成计算器", "忘密码兜底入口");
         add(list, SettingMenuActivity.class, "菜单设置",
                 "显示“番剧”", "显示“短视频”", "显示“热门”", "显示“热搜”", "显示“直播”",
-                "显示“入站必刷”", "显示“全站排行榜”", "显示“时间线”");
+                "显示“入站必刷”", "显示“全站排行榜”", "显示“时间线”", "菜单已启用与未启用", "更多入口", "设置启动首页",
+                "显示“电影”", "显示“关注投稿”");
         addPage(list, SortSettingActivity.class, "菜单排序");
         addPage(list, SearchSortActivity.class, "搜索类别排序");
         addPage(list, UpdateActivity.class, "检查更新");
