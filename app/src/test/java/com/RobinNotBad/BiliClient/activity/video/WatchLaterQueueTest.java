@@ -31,6 +31,23 @@ public class WatchLaterQueueTest {
     }
 
     @Test
+    public void acceptsOnlyAnExplicitForegroundCompletionAndAdvancesFromTheCurrentVideo() {
+        assertTrue(WatchLaterQueue.shouldAdvanceOnCompletion(true, true, true, true));
+        assertFalse(WatchLaterQueue.shouldAdvanceOnCompletion(false, true, true, true));
+        assertFalse(WatchLaterQueue.shouldAdvanceOnCompletion(true, false, true, true));
+        assertFalse(WatchLaterQueue.shouldAdvanceOnCompletion(true, true, false, true));
+        assertFalse(WatchLaterQueue.shouldAdvanceOnCompletion(true, true, true, false));
+
+        long[] queue = WatchLaterQueue.fromSelected(Arrays.asList(11L, 42L, 13L, 14L), 42);
+        assertEquals(0, WatchLaterQueue.nextAfterPlayerResult(queue, 42, true, false, true));
+        assertEquals(0, WatchLaterQueue.nextAfterPlayerResult(queue, 42, false, true, true));
+        assertEquals(0, WatchLaterQueue.nextAfterPlayerResult(queue, 42, true, true, false));
+        assertEquals(13, WatchLaterQueue.nextAfterPlayerResult(queue, 42, true, true, true));
+        assertEquals(14, WatchLaterQueue.nextAfterPlayerResult(queue, 13, true, true, true));
+        assertEquals(0, WatchLaterQueue.nextAfterPlayerResult(queue, 14, true, true, true));
+    }
+
+    @Test
     public void keepsLargeWatchLaterListsWithinTheIntentBudget() {
         ArrayList<Long> aids = new ArrayList<>();
         for (long aid = 1; aid <= 1000; aid++) aids.add(aid);

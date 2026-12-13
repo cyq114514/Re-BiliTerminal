@@ -48,10 +48,11 @@ public class JumpToPlayerActivity extends BaseActivity {
             int code = o.getResultCode();
             Intent result = o.getData();
             Logu.d("进度回调", "onActivityResult");
-            if (playerData != null && code == RESULT_OK && result != null
-                    && result.getBooleanExtra(WatchLaterQueue.EXTRA_ADVANCE, false)
-                    && "terminalPlayer".equals(SharedPreferencesUtil.getString("player", "null"))) {
-                long nextAid = WatchLaterQueue.next(watchLaterQueue, playerData.aid);
+            if (playerData != null) {
+                long nextAid = WatchLaterQueue.nextAfterPlayerResult(watchLaterQueue, playerData.aid,
+                        code == RESULT_OK,
+                        result != null && result.getBooleanExtra(WatchLaterQueue.EXTRA_ADVANCE, false),
+                        "terminalPlayer".equals(SharedPreferencesUtil.getString("player", "null")));
                 if (nextAid > 0) {
                     // 旧播放器已负责退出上报；复用这个跳转页，避免每一条都在任务栈追加一层。
                     prepareWatchLaterItem(nextAid);

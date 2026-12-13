@@ -36,6 +36,18 @@ public final class WatchLaterQueue {
         return false;
     }
 
+    /** Completion-only gate: ordinary, paused-in-background or exhausted sessions do not advance. */
+    public static boolean shouldAdvanceOnCompletion(boolean autoNext, boolean active,
+                                                     boolean hasNext, boolean foreground) {
+        return autoNext && active && hasNext && foreground;
+    }
+
+    /** Used by the jump page on an Activity result; ordinary returns must not advance the queue. */
+    static long nextAfterPlayerResult(long[] items, long currentAid, boolean success,
+                                      boolean advanceSignaled, boolean usesBuiltIn) {
+        return success && advanceSignaled && usesBuiltIn ? next(items, currentAid) : 0;
+    }
+
     public static long next(long[] items, long currentAid) {
         if (items == null || items.length > MAX_ITEMS || currentAid <= 0) return 0;
         for (int i = 0; i < items.length - 1; i++) {

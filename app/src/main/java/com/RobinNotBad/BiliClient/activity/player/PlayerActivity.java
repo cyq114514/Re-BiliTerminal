@@ -3000,7 +3000,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 ijkPlayer.start();
             } else if (auto_next_enabled && hasMultiplePages() && currentPageIndex < pagenames.size() - 1) {
                 switchToPage(currentPageIndex + 1);
-            } else if (auto_next_enabled && watchLaterQueue && watchLaterHasNext && watchLaterForeground) {
+            } else if (com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue.shouldAdvanceOnCompletion(
+                    auto_next_enabled, watchLaterQueue, watchLaterHasNext, watchLaterForeground)) {
                 // 当前稿件的分 P 优先播完。整稿完成后返回原跳转页，重建下一条的播放身份与取流。
                 reportProgressNow(true);
                 watchLaterAdvance = true;
