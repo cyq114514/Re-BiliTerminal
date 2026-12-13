@@ -54,120 +54,41 @@
             android:paddingVertical="2dp"
             android:orientation="vertical">
 
-            <com.google.android.material.card.MaterialCardView
+            <TextView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:text="@string/menu_sections_enabled"
+                android:textStyle="bold" />
 
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/menu_bangumi"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@android:color/transparent"
-                    android:paddingStart="16dp"
-                    android:text="显示“番剧”" />
-
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.card.MaterialCardView
+            <LinearLayout
+                android:id="@+id/menu_enabled_items"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
 
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/menu_short_video"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@android:color/transparent"
-                    android:paddingStart="16dp"
-                    android:text="显示“短视频”" />
-
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.card.MaterialCardView
+            <TextView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:text="@string/menu_sections_disabled"
+                android:textStyle="bold" />
 
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/menu_popular"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@android:color/transparent"
-                    android:paddingStart="16dp"
-                    android:text="显示“热门”" />
-
-            </com.google.android.material.card.MaterialCardView>
-
-
-            <com.google.android.material.card.MaterialCardView
+            <LinearLayout
+                android:id="@+id/menu_disabled_items"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
 
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/menu_hotsearch"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@android:color/transparent"
-                    android:paddingStart="16dp"
-                    android:text="显示“热搜”" />
-
-            </com.google.android.material.card.MaterialCardView>
-
-
-            <com.google.android.material.card.MaterialCardView
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/menu_show_hidden"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:text="@string/menu_sections_show_more" />
 
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/menu_live"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@android:color/transparent"
-                    android:paddingStart="16dp"
-                    android:text="显示“直播”" />
-
-            </com.google.android.material.card.MaterialCardView>
-
-
-            <com.google.android.material.card.MaterialCardView
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/menu_pick_startup"
+                android:text="@string/menu_sections_startup"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/menu_precious"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@android:color/transparent"
-                    android:paddingStart="16dp"
-                    android:text="显示“入站必刷”" />
-
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/menu_ranking"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@android:color/transparent"
-                    android:paddingStart="16dp"
-                    android:text="显示“全站排行榜”" />
-
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/menu_timeline"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@android:color/transparent"
-                    android:paddingStart="16dp"
-                    android:text="显示“时间线”" />
-
-            </com.google.android.material.card.MaterialCardView>
+                android:layout_height="wrap_content" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/sort"

@@ -7,7 +7,6 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Log;
-import android.util.Pair;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
@@ -28,12 +27,12 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PrivacyLockUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.MenuVisibility;
 
 import org.json.JSONException;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
@@ -352,31 +351,15 @@ public class SplashActivity extends Activity {
         });
     }
 
-    /** 菜单排序里的第一个入口（原逻辑原样搬出来，行为不变） */
+    /** First visible destination from the saved menu order. */
     private String firstActivityFromMenuSort() {
-        String firstActivity = null;
         String sortConf = SharedPreferencesUtil.getString(SharedPreferencesUtil.MENU_SORT, "");
-        if (!TextUtils.isEmpty(sortConf)) {
-            String[] splitName = sortConf.split(";");
-            for (String name : splitName) {
-                if (!MenuActivity.btnNames.containsKey(name)) {
-                    for (Map.Entry<String, Pair<String, Class<? extends InstanceActivity>>> entry : MenuActivity.btnNames.entrySet()) {
-                        firstActivity = entry.getKey();
-                        break;
-                    }
-                } else {
-                    firstActivity = name;
-                }
-                break;
-            }
-        } else {
-            for (Map.Entry<String, Pair<String, Class<? extends InstanceActivity>>> entry : MenuActivity.btnNames.entrySet()) {
-                firstActivity = entry.getKey();
-                break;
-            }
+        boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+        for (String name : sortConf.split(";")) {
+            if (MenuActivity.btnNames.containsKey(name) && MenuVisibility.allowed(name, signedIn)
+                    && MenuVisibility.enabled(name)) return name;
         }
-        if (firstActivity == null) firstActivity = "recommend";
-        return firstActivity;
+        return "recommend";
     }
 
     /**
@@ -397,7 +380,7 @@ public class SplashActivity extends Activity {
         if (index == MenuActivity.btnNames.size() + 1) return LAUNCH_MENU;
         int i = 1;
         for (String key : MenuActivity.btnNames.keySet()) {
-            if (i == index) return key;
+            if (i == index) return MenuVisibility.enabled(key) ? key : "recommend";
             i++;
         }
         return null;

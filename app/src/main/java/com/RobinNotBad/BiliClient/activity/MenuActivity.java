@@ -53,6 +53,7 @@ import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
 import com.RobinNotBad.BiliClient.util.QookieWheelPaging;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.MenuVisibility;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
@@ -71,6 +72,9 @@ import java.util.Objects;
 //2023-07-14
 
 public class MenuActivity extends BaseActivity {
+
+    private static final String MORE_MENU_KEY = "__hidden_menu";
+    private final List<String> hiddenMenuKeys = new ArrayList<>();
 
     private String from;
     private MaterialButton dynamicButton;
@@ -170,22 +174,20 @@ public class MenuActivity extends BaseActivity {
 
         btnList = parseSortConf(sortConf);
 
-        if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) {
-            btnList.add(0, "login");
-            btnList.remove("dynamic");
-            btnList.remove("message");
-            btnList.remove("myspace");
+        boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+        java.util.Iterator<String> it = btnList.iterator();
+        while (it.hasNext()) {
+            String key = it.next();
+            if (!MenuVisibility.allowed(key, signedIn)) it.remove();
+            else if (!MenuVisibility.enabled(key)) {
+                hiddenMenuKeys.add(key);
+                it.remove();
+            }
         }
-
-        //入口开关：默认值见各项第二个参数，用户可在「设置 → 菜单」里关掉
-        if (!SharedPreferencesUtil.getBoolean("menu_bangumi", true)) btnList.remove("bangumi");
-        if (!SharedPreferencesUtil.getBoolean("menu_short_video", true)) btnList.remove("short_video");
-        if (!SharedPreferencesUtil.getBoolean("menu_popular", true)) btnList.remove("popular");
-        if (!SharedPreferencesUtil.getBoolean("menu_hotsearch", true)) btnList.remove("hotsearch");
-        if (!SharedPreferencesUtil.getBoolean("menu_precious", false)) btnList.remove("precious");
-        if (!SharedPreferencesUtil.getBoolean("menu_ranking", false)) btnList.remove("ranking");
-        if (!SharedPreferencesUtil.getBoolean("menu_live", false)) btnList.remove("live");
-        if (!SharedPreferencesUtil.getBoolean("menu_timeline", false)) btnList.remove("timeline");
+        if (!signedIn) btnList.add(0, "login");
+        if (!hiddenMenuKeys.isEmpty() && SharedPreferencesUtil.getBoolean(MenuVisibility.KEY_SHOW_MORE, false)) {
+            btnList.add(MORE_MENU_KEY);
+        }
 
         btnList.add("exit"); //如果你希望用户手动把退出按钮排到第一个（
 
@@ -239,9 +241,7 @@ public class MenuActivity extends BaseActivity {
                 int badge = 0;
                 if (btn.equals("dynamic") && dynamicUpdateNum > 0) badge = dynamicUpdateNum;
                 else if (btn.equals("message") && messageUpdateNum > 0) badge = messageUpdateNum;
-                String label = btn.equals("exit") ? "退出"
-                        : btn.equals("login") ? "登录"
-                        : Objects.requireNonNull(btnNames.get(btn)).first;
+                String label = wheelLabel(btn);
                 entries.add(new MenuGridAdapter.MenuEntry(btn, label, menuIconRes(btn), badge));
             }
             menuGridAdapter.setEntries(entries);
@@ -269,7 +269,7 @@ public class MenuActivity extends BaseActivity {
                         updateLegacyMessageBadge(messageUpdateNum);
                         break;
                     default:
-                        materialButton.setText(Objects.requireNonNull(btnNames.get(btn)).first);
+                        materialButton.setText(wheelLabel(btn));
                         break;
                 }
                 materialButton.setOnClickListener(view -> killAndJump(btn));
@@ -455,6 +455,7 @@ public class MenuActivity extends BaseActivity {
     private String wheelLabel(String key) {
         if ("exit".equals(key)) return "退出";
         if ("login".equals(key)) return "登录";
+        if (MORE_MENU_KEY.equals(key)) return getString(R.string.menu_sections_more);
         return Objects.requireNonNull(btnNames.get(key)).first;
     }
 
@@ -585,6 +586,26 @@ public class MenuActivity extends BaseActivity {
     }
 
     private void killAndJump(String name) {
+        if (MORE_MENU_KEY.equals(name)) {
+            boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+            ArrayList<String> choices = new ArrayList<>();
+            for (String key : hiddenMenuKeys) {
+                if (MenuVisibility.allowed(key, signedIn)) choices.add(key);
+            }
+            if (choices.isEmpty()) return;
+            String[] labels = new String[choices.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = wheelLabel(choices.get(i));
+            new AdaptiveDialog.Builder(this)
+                    .setTitle(R.string.menu_sections_more)
+                    .setItems(labels, (dialog, which) -> {
+                        String key = choices.get(which);
+                        if (MenuVisibility.allowed(key, SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0))
+                            killAndJump(key);
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
         if ("exit".equals(name)) {
             confirmExit();
             return;
