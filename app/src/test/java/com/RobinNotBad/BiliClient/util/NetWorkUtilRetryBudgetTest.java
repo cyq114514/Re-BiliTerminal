@@ -25,6 +25,9 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -174,6 +177,34 @@ public class NetWorkUtilRetryBudgetTest {
             assertEquals(HTML, response.body().string());
         }
         assertEquals(1, calls.get());
+    }
+
+    @Test public void cancelMp4StopsBothPlayUrlAndMediaRetriesWithoutPoisoningWorker() throws Exception {
+        preferences.edit().putFloat(SharedPreferencesUtil.API_RETRY_INTERVAL_SECONDS, 30f).apply();
+        Context context = ApplicationProvider.getApplicationContext();
+        for (boolean playUrl : new boolean[]{true, false}) {
+            calls.set(0);
+            Mp4Resume task = new Mp4Resume(context.getCacheDir(), 18, () -> true);
+            CountDownLatch first = new CountDownLatch(1);
+            use((request, call) -> {
+                first.countDown();
+                return response(request, 200, "text/html", HTML);
+            });
+            FutureTask<Boolean> worker = new FutureTask<>(() -> {
+                try (NetworkCallScope.Binding binding = task.bind()) {
+                    if (playUrl) NetWorkUtil.getJson(URL);
+                    else NetWorkUtil.get(URL).close();
+                    return false;
+                } catch (IOException expected) {
+                    return !NetworkCallScope.cancellingScope();
+                }
+            });
+            new Thread(worker).start();
+            assertTrue(first.await(5, TimeUnit.SECONDS));
+            task.cancel(18);
+            assertTrue(worker.get(2, TimeUnit.SECONDS));
+            assertEquals(1, calls.get());
+        }
     }
 
     private static ArrayList<String> headers(String... entries) {

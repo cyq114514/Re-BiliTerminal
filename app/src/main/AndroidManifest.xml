@@ -568,6 +568,11 @@
             android:label="粉丝勋章"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.WallpaperLibraryActivity"
+            android:exported="false"
+            android:label="@string/wallpaper_library_title"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.SettingUIActivity"
             android:exported="false"
             android:label="界面设置"

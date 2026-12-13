@@ -28,14 +28,30 @@ import java.io.File;
 public class MultiPageActivity extends BaseActivity {
     VideoInfo videoInfo;
     PlayerData playerData;
+    private PageChooseAdapter cacheAdapter;
+    private View cacheHeader;
+    private final java.util.LinkedHashSet<Long> selectedCacheCids = new java.util.LinkedHashSet<>();
+    private static final String STATE_SELECTED_CACHE = "selected_cache_cids";
+    private static final String STATE_SELECTING_CACHE = "selecting_cache_pages";
+    private boolean selectingCachePages;
 
     @SuppressLint("MissingInflatedId")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            selectingCachePages = savedInstanceState.getBoolean(STATE_SELECTING_CACHE);
+            long[] savedCids = savedInstanceState.getLongArray(STATE_SELECTED_CACHE);
+            if (savedCids != null) {
+                for (long cid : savedCids) selectedCacheCids.add(cid);
+            }
+        }
         setContentView(R.layout.activity_simple_list);
         RecyclerView recyclerView = findViewById(R.id.recyclerView);
-        findViewById(R.id.top).setOnClickListener(view -> finish());
+        findViewById(R.id.top).setOnClickListener(view -> {
+            if (selectingCachePages) leaveCacheSelection();
+            else finish();
+        });
 
         TextView textView = findViewById(R.id.pageName);
         textView.setText("请选择分页");
@@ -57,9 +73,32 @@ public class MultiPageActivity extends BaseActivity {
             if (intent.getIntExtra("download", 0) == 1) {    //下载模式
                 //列表第一项放「下载全部分P」入口卡（2026-12-05 需求）
                 View entry = buildDownloadAllEntry();
-                entry.setOnClickListener(view -> confirmDownloadAllPages());
+                cacheHeader = entry;
+                entry.setOnClickListener(view -> {
+                    if (selectingCachePages) openSelectedCacheQualities();
+                    else confirmDownloadAllPages();
+                });
+                entry.setOnLongClickListener(view -> {
+                    if (selectingCachePages) leaveCacheSelection();
+                    else {
+                        selectingCachePages = true;
+                        refreshSelectedCacheHeader();
+                    }
+                    return true;
+                });
                 adapter = new PageChooseAdapter(this, videoInfo.pagenames, entry);
+                cacheAdapter = adapter;
+                selectedCacheCids.retainAll(videoInfo.cids);
+                refreshSelectedCacheHeader();
+                adapter.setOnItemLongClickListener(position -> {
+                    selectingCachePages = true;
+                    toggleCachePage(position);
+                });
                 adapter.setOnItemClickListener(position -> {
+                    if (selectingCachePages) {
+                        toggleCachePage(position);
+                        return;
+                    }
                     File rootPath = new File(FileUtil.getVideoDownloadPath(), FileUtil.stringToFile(videoInfo.title));
                     File downPath = new File(rootPath, FileUtil.stringToFile(videoInfo.pagenames.get(position)));
                     if (downPath.exists()) {
@@ -104,6 +143,66 @@ public class MultiPageActivity extends BaseActivity {
 
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean(STATE_SELECTING_CACHE, selectingCachePages);
+        state.putLongArray(STATE_SELECTED_CACHE, selectedCacheIds());
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (selectingCachePages) {
+            leaveCacheSelection();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void leaveCacheSelection() {
+        selectingCachePages = false;
+        selectedCacheCids.clear();
+        refreshSelectedCacheHeader();
+    }
+
+    private void toggleCachePage(int position) {
+        if (position >= 0 && position < videoInfo.cids.size()) {
+            Long cid = videoInfo.cids.get(position);
+            if (cid != null && cid > 0 && !selectedCacheCids.add(cid)) selectedCacheCids.remove(cid);
+        }
+        refreshSelectedCacheHeader();
+    }
+
+    private long[] selectedCacheIds() {
+        long[] cids = new long[selectedCacheCids.size()];
+        int i = 0;
+        for (long cid : selectedCacheCids) cids[i++] = cid;
+        return cids;
+    }
+
+    private void refreshSelectedCacheHeader() {
+        TextView title = cacheHeader.findViewById(R.id.audioEntryTitle);
+        TextView sub = cacheHeader.findViewById(R.id.audioEntrySub);
+        title.setText(selectingCachePages ? "下载已选分P（" + selectedCacheCids.size() + "）" : "下载全部分P");
+        sub.setText(selectingCachePages ? "点此选清晰度 · 长按退出多选" : "长按任一分P进入多选");
+        cacheAdapter.setCacheSelection(selectingCachePages ? videoInfo.cids : null, selectedCacheCids);
+    }
+
+    private void openSelectedCacheQualities() {
+        long[] cids = selectedCacheIds();
+        int first = CachePageSubset.firstPage(videoInfo.pagenames, videoInfo.cids, cids);
+        if (first < 0) {
+            MsgUtil.showMsg("请先选择要下载的分P");
+            return;
+        }
+        startActivity(new Intent(this, QualityChooserActivity.class)
+                .putExtra("page", first)
+                .putExtra("aid", videoInfo.aid)
+                .putExtra("bvid", videoInfo.bvid)
+                .putExtra("batch", 1)
+                .putExtra(CachePageSubset.EXTRA_CIDS, cids));
+    }
+
     /** 「下载全部分P」入口卡：复用音频入口卡布局，图标换成下载 */
     private View buildDownloadAllEntry() {
         View card = getLayoutInflater().inflate(R.layout.view_audio_entry_card, null, false);
@@ -111,7 +210,7 @@ public class MultiPageActivity extends BaseActivity {
         TextView subView = card.findViewById(R.id.audioEntrySub);
         android.widget.ImageView icon = card.findViewById(R.id.audioEntryIcon);
         if (titleView != null) titleView.setText("下载全部分P");
-        if (subView != null) subView.setText("选一次清晰度，全部加入下载队列");
+        if (subView != null) subView.setText("长按任一分P进入多选");
         if (icon != null) {
             icon.setImageResource(R.drawable.icon_download);
             if (android.os.Build.VERSION.SDK_INT >= 21) {

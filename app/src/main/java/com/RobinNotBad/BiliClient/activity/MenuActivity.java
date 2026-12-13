@@ -110,6 +110,7 @@ public class MenuActivity extends BaseActivity {
                     if (SharedPreferencesUtil.DYNAMIC_UPDATE_NUM.equals(key)
                             || SharedPreferencesUtil.MESSAGE_UPDATE_NUM.equals(key)
                             || SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE.equals(key)
+                            || SharedPreferencesUtil.MENU_PRIVATE_DND.equals(key)
                             || SharedPreferencesUtil.mid.equals(key)) {
                         runOnUiThread(MenuActivity.this::refreshBadges);
                     }
