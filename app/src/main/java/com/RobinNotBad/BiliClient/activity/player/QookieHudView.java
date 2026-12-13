@@ -802,12 +802,22 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     }
 
     private void applyButtonVisual(ImageButton b, int action) {
+        applyButtonVisual(b, action, true);
+    }
+
+    /**
+     * @param showToggleState 是否用颜色表现开关态（开=主题色实底 + onPrimary 图标，关=50% 透明）。
+     *        圆周按钮传 true；「更多」弧槽传 false——5 个槽位同时在弧上滚动，一半是 50% 透明、
+     *        一半是实底，用户看到的就是"图标颜色随主题色改变时深浅不一"。弧槽里所有图标统一一档颜色。
+     */
+    private void applyButtonVisual(ImageButton b, int action, boolean showToggleState) {
         if (b == null) return;
-        //图标颜色随主题色开关（用户要求）：开=主题色 getPrimary，关=白色 getOnSurface。
+        //图标颜色随主题色开关（用户要求）：开=主题色 getPrimary，关=纯白。
+        //不用 getOnSurface——它是近白灰，压在视频上比纯白更"脏"，用户明确要的是纯白。
         //播放键与开关开启态是"主题色实底 + onPrimary 图标"，走下面独立分支，不受此影响。
         boolean followTheme = SharedPreferencesUtil.getBoolean(
                 SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, true);
-        int foreground = followTheme ? ThemeManager.getPrimary() : ThemeManager.getOnSurface();
+        int foreground = followTheme ? ThemeManager.getPrimary() : Color.WHITE;
         int muted = ColorUtils.setAlphaComponent(foreground, 128);
         if (b == btnLock) {
             b.setColorFilter(isLocked ? ThemeManager.getPrimary() : muted, PorterDuff.Mode.SRC_IN);
@@ -815,7 +825,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         }
 
         boolean play = b == btnPlay;
-        boolean toggle = isToggleAction(action);
+        boolean toggle = showToggleState && isToggleAction(action);
         if (play || (toggle && toggleStates[action])) {
             b.setBackgroundResource(R.drawable.player_play_bg);
             GradientDrawable background = (GradientDrawable) b.getBackground().mutate();
@@ -991,7 +1001,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                             : ma == MoreAction.VIDEO_POLL ? getResources().getString(R.string.player_video_poll) : null);
                     b.setTag(idx);
                     int plus = moreActionToPlus(ma);
-                    applyButtonVisual(b, plus >= 0 ? plus : -1);
+                    //「更多」弧槽：所有图标同一档颜色（开关态不用颜色区分，见 applyButtonVisual）
+                    applyButtonVisual(b, plus >= 0 ? plus : -1, false);
                     slotBoundIdx[i] = idx;
                     slotBoundAction[i] = ma;
                 }

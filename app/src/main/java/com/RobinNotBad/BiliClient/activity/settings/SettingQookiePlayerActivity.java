@@ -64,7 +64,7 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
         list.add(new SettingSection("input_int", "按钮背景透明度", SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA,
                 "0~100，100=完全不透明，0=全透明；改后重进播放页生效", "100"));
         list.add(new SettingSection("switch", "图标颜色随主题色", SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME,
-                "开启=图标用主题色；关闭=白色。改后重进播放页生效", "true"));
+                "开启=圆盘与「更多」列表的图标都用主题色；关闭=纯白。改后重进播放页生效", "true"));
 
         return list;
     }

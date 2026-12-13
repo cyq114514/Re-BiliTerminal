@@ -842,13 +842,12 @@ public class QookieHudViewTest {
                 ThemeManager.resetToDefault();
                 ThemeManager.setSeed(0xFF006B60);
                 int primary = ThemeManager.getPrimary();
-                int onSurface = ThemeManager.getOnSurface();
-                assertNotEquals("主题色与白色应可区分", primary, onSurface);
+                assertNotEquals("主题色与白色应可区分", primary, android.graphics.Color.WHITE);
 
-                // 关闭开关 → 白色(onSurface)
+                // 关闭开关 → 纯白（不是 getOnSurface 的近白灰，用户明确要纯白）
                 sp.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, false).commit();
                 apply.invoke(hud, btn, -1);
-                assertEquals("关闭后图标应为白色", onSurface,
+                assertEquals("关闭后图标应为纯白", android.graphics.Color.WHITE,
                         shadowOf((PorterDuffColorFilter) btn.getColorFilter()).getColor());
 
                 // 开启开关 → 主题色(primary)
@@ -861,6 +860,60 @@ public class QookieHudViewTest {
                 ThemeManager.resetToDefault();
             }
         }
+    }
+
+    @Test
+    public void moreSlotsUseUniformIconColor() throws Exception {
+        // 用户反馈：「更多」弧槽里的图标随主题色时深浅不一。根因是弧槽复用了圆周按钮的开关态配色
+        // （未开=50% 透明、已开=主题色实底），5 个图标同时在弧上滚动时像混了两批资源。
+        // 现在弧槽统一一档颜色：开=主题色，关=纯白。
+        try (ActivityController<Activity> controller =
+                     Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            QookieHudView hud = new QookieHudView(activity);
+            activity.setContentView(hud);
+            int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+            hud.measure(spec, spec);
+            hud.layout(0, 0, 480, 480);
+            hud.setMoreOpened(true);
+
+            Field slotsField = findField(QookieHudView.class, "moreSlots");
+            slotsField.setAccessible(true);
+            ImageButton[] slots = (ImageButton[]) slotsField.get(hud);
+
+            android.content.SharedPreferences prev = SharedPreferencesUtil.sharedPreferences;
+            android.content.SharedPreferences sp =
+                    activity.getSharedPreferences("qookie_more_color_test", 0);
+            SharedPreferencesUtil.sharedPreferences = sp;
+            try {
+                ThemeManager.resetToDefault();
+                ThemeManager.setSeed(0xFF006B60);
+                int primary = ThemeManager.getPrimary();
+
+                sp.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, true).commit();
+                hud.onThemeChanged();
+                assertUniformSlots(slots, primary, "开启后弧槽图标应统一为主题色");
+
+                sp.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, false).commit();
+                hud.onThemeChanged();
+                assertUniformSlots(slots, android.graphics.Color.WHITE, "关闭后弧槽图标应统一为纯白");
+            } finally {
+                SharedPreferencesUtil.sharedPreferences = prev;
+                ThemeManager.resetToDefault();
+            }
+        }
+    }
+
+    /** 可见槽位的图标颜色必须全等（弧槽的开关态不再用颜色区分） */
+    private static void assertUniformSlots(ImageButton[] slots, int expected, String message) {
+        int checked = 0;
+        for (ImageButton slot : slots) {
+            if (slot.getVisibility() != View.VISIBLE || slot.getColorFilter() == null) continue;
+            assertEquals(message, expected,
+                    shadowOf((PorterDuffColorFilter) slot.getColorFilter()).getColor());
+            checked++;
+        }
+        assertTrue("至少要有一个可见槽位参与比较", checked > 0);
     }
 
     @Test
