@@ -398,9 +398,69 @@ public class PlayerApi {
     }
 
     private static void getVideoDash(PlayerData playerData, int fnval, boolean fourK) throws IOException, JSONException {
+        getVideoDash(playerData, fnval, fourK, false, PlayerApi::fetchVideoPlayUrl);
+    }
+
+    /** Same exact-quality policy for download preflight and the actual queued worker. */
+    public static void getVideoDashForDownload(PlayerData playerData) throws IOException, JSONException {
+        // Request the high-quality capability bits used by the chooser; account permissions or
+        // available qualities are still entirely decided by the server response.
+        getVideoDashForDownload(playerData, PlayerApi::fetchVideoPlayUrl);
+    }
+
+    static void getVideoDashForDownload(PlayerData playerData, VideoRequest request) throws IOException, JSONException {
+        getVideoDash(playerData, 4048, false, true, request);
+    }
+
+    interface VideoRequest {
+        JSONObject fetch(String url) throws IOException, JSONException;
+    }
+
+    private static JSONObject fetchVideoPlayUrl(String url) throws IOException, JSONException {
+        return NetWorkUtil.getJson(ConfInfoApi.signWBI(url), NetWorkUtil.webHeaders);
+    }
+
+    public static final class DownloadQualityUnavailable extends JSONException {
+        private DownloadQualityUnavailable() {
+            super("服务器未返回所选清晰度的完整音视频，请重新选择");
+        }
+    }
+
+    private static void clearDownloadCandidate(PlayerData data) {
+        data.videoUrl = "";
+        data.videoUrls.clear();
+        data.actualQn = 0;
+    }
+
+    private static boolean selectExactDownloadVideo(PlayerData data) {
+        clearDownloadCandidate(data);
+        if (data.dashData == null || data.dashData.videoStreams == null) return false;
+        for (DashVideoStream track : data.dashData.videoStreams) {
+            if (track == null || track.id != data.qn) continue;
+            ArrayList<String> candidates = buildMediaCandidates(track.baseUrl, track.backupUrl);
+            if (candidates.isEmpty()) continue;
+            data.videoUrls = candidates;
+            data.videoUrl = candidates.get(0);
+            data.actualQn = track.id;
+            return true;
+        }
+        return false;
+    }
+
+    static boolean isExactDownloadVideo(PlayerData data) {
+        return data.qn > 0 && data.actualQn == data.qn && !data.videoUrls.isEmpty();
+    }
+
+    private static void getVideoDash(PlayerData playerData, int fnval, boolean fourK,
+                                     boolean exactDownloadQuality, VideoRequest request) throws IOException, JSONException {
+        if (exactDownloadQuality) {
+            // Never allow a reused request to supply a previous candidate for this exact-quality check.
+            clearDash(playerData);
+            clearDownloadCandidate(playerData);
+        }
         playerData.danmakuUrl = "https://comment.bilibili.com/" + playerData.cid + ".xml";
         String url = "https://api.bilibili.com/x/player/wbi/playurl?avid=" + playerData.aid + "&cid=" + playerData.cid + "&qn=" + playerData.qn + "&fnval=" + fnval + (fourK ? "&fourk=1" : "") + "&fnver=0&platform=pc&voice_balance=1&gaia_source=pre-load&isGaiaAvoided=true";
-        String json = NetWorkUtil.getJson(ConfInfoApi.signWBI(url), NetWorkUtil.webHeaders).toString();
+        String json = request.fetch(url).toString();
         ApiResponse<PlayUrlData> resp = GsonUtil.fromJson(json, new com.google.gson.reflect.TypeToken<ApiResponse<PlayUrlData>>(){}.getType());
         if (resp == null || !resp.isSuccess() || resp.data == null) throw new JSONException("获取播放地址失败");
         PlayUrlData data = resp.data;
@@ -408,22 +468,36 @@ public class PlayerApi {
         if (data.dash != null) {
             playerData.dashData = data.dash;
             playerData.durationMs = data.timelength;  //弹幕分段数按真实时长算（F4）
-            DashVideoStream vs = playerData.dashData.getVideoStream(playerData.qn);
-            if (vs != null) {
-                playerData.videoUrls = buildMediaCandidates(vs.baseUrl, vs.backupUrl);
-                playerData.videoUrl = playerData.videoUrls.isEmpty() ? vs.baseUrl : playerData.videoUrls.get(0);
+            if (exactDownloadQuality) {
+                if (!selectExactDownloadVideo(playerData)) {
+                    getExactSingleFileForDownload(playerData, request);
+                    return;
+                }
+            } else {
+                DashVideoStream vs = playerData.dashData.getVideoStream(playerData.qn);
+                if (vs != null) {
+                    playerData.videoUrls = buildMediaCandidates(vs.baseUrl, vs.backupUrl);
+                    playerData.videoUrl = playerData.videoUrls.isEmpty() ? vs.baseUrl : playerData.videoUrls.get(0);
+                }
             }
             DashAudioStream as = playerData.dashData.getBestAudioStream();
             if (as != null) {
                 playerData.audioUrls = buildMediaCandidates(as.baseUrl, as.backupUrl);
                 playerData.audioUrl = playerData.audioUrls.isEmpty() ? as.baseUrl : playerData.audioUrls.get(0);
             }
+            if (exactDownloadQuality && playerData.audioUrls.isEmpty()) {
+                // The queued DASH job promises playable audio+video; only a verified muxed
+                // single file may replace the pair when the manifest has no usable audio.
+                getExactSingleFileForDownload(playerData, request);
+                return;
+            }
             //解析层曾经"静默成功"：dash 字段在、但流全空（Gson 字段名对不上），
             //调用方拿到 null 只会提示"没有可用的音频流"，把解析 bug 伪装成内容问题
             if (playerData.videoUrls.isEmpty() && playerData.audioUrls.isEmpty())
                 throw new JSONException("DASH 解析结果为空：音视频流都未取到");
         } else {
-            getVideo(playerData, true);
+            if (exactDownloadQuality) getExactSingleFileForDownload(playerData, request);
+            else getVideo(playerData, true, request);
             return;
         }
 
@@ -443,14 +517,45 @@ public class PlayerApi {
         }
     }
 
+    private static void getExactSingleFileForDownload(PlayerData data, VideoRequest request)
+            throws IOException, JSONException {
+        // Avoid remuxing stale audio after switching to an already-muxed durl.
+        clearDash(data);
+        clearDownloadCandidate(data);
+        try {
+            getVideo(data, true, request);
+            if (isExactDownloadVideo(data)) return;
+        } catch (JSONException unavailable) {
+            // Missing durl cannot provide playable audio+video either.
+        }
+        clearDownloadCandidate(data);
+        data.timeStamp = 0;
+        throw new DownloadQualityUnavailable();
+    }
+
+    /** Refetches must not treat an earlier MP4 response quality as a new preference. */
+    static boolean prepareSingleFileRequest(PlayerData data, boolean download, long now) {
+        if (data.videoUrl != null && !data.videoUrl.isEmpty() && data.timeStamp > 0
+                && now - data.timeStamp < 600_000) return false;
+        if (!download && data.isVideo() && data.actualQn > 0 && data.qn == data.actualQn
+                && PlaybackQualityPolicy.valid(data.requestedQn)) {
+            data.qn = PlaybackQualityPolicy.effective(data.requestedQn);
+        }
+        data.timeStamp = 0;
+        return true;
+    }
+
     public static void getVideo(PlayerData playerData, boolean download) throws IOException, JSONException {
-        if (playerData.videoUrl != null && !playerData.videoUrl.isEmpty()
-                && System.currentTimeMillis() - playerData.timeStamp < 600000) return;
-        playerData.timeStamp = 0;
+        getVideo(playerData, download, PlayerApi::fetchVideoPlayUrl);
+    }
+
+    static void getVideo(PlayerData playerData, boolean download, VideoRequest request)
+            throws IOException, JSONException {
+        if (!prepareSingleFileRequest(playerData, download, System.currentTimeMillis())) return;
         playerData.danmakuUrl = "https://comment.bilibili.com/" + playerData.cid + ".xml";
         boolean html5 = !download && "mtvPlayer".equals(SharedPreferencesUtil.getString("player", ""));
         String url = "https://api.bilibili.com/x/player/wbi/playurl?avid=" + playerData.aid + "&cid=" + playerData.cid + (html5 ? "&high_quality=1" : "") + "&qn=" + playerData.qn + "&fnval=1&fnver=0&platform=" + (html5 ? "html5" : "pc") + "&voice_balance=1&gaia_source=pre-load&isGaiaAvoided=true";
-        String json = NetWorkUtil.getJson(ConfInfoApi.signWBI(url), NetWorkUtil.webHeaders).toString();
+        String json = request.fetch(url).toString();
         ApiResponse<PlayUrlData> resp = GsonUtil.fromJson(json, new com.google.gson.reflect.TypeToken<ApiResponse<PlayUrlData>>(){}.getType());
         if (resp == null || !resp.isSuccess() || resp.data == null) throw new JSONException("获取播放地址失败");
         PlayUrlData data = resp.data;

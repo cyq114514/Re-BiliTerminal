@@ -9505,6 +9505,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         media.durationMs = videoDurationMs;
         media.danmakuUrl = danmaku_url;
         media.qn = currentQuality;
+        media.actualQn = actualQuality;
+        media.requestedQn = requestedQuality;
         media.qnStrList = qnStrList;
         media.qnValueList = qnValueList;
         return new InteractionRewindOrigin(media, interactionData, currentQuestion, video_now,
@@ -9559,7 +9561,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         playerData.cid = targetCid;
         playerData.title = title;
         playerData.mid = mid;
-        playerData.qn = getTargetQuality();
+        playerData.requestedQn = PlaybackQualityPolicy.valid(requestedQuality)
+                ? requestedQuality : NetworkPlaybackQuality.preferredQuality(this);
+        playerData.qn = PlaybackQualityPolicy.effective(playerData.requestedQn);
         playerData.currentPageIndex = currentPageIndex;
         if (pagenames != null && cids != null) {
             playerData.pagenames = pagenames;
@@ -9670,21 +9674,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 loadViewPoints();
             }
         }), 60);
-    }
-
-    private int getTargetQuality() {
-        int defaultQn = NetworkPlaybackQuality.defaultQuality(this);
-        if (qnValueList == null || qnValueList.length == 0) {
-            return currentQuality > 0 ? currentQuality : defaultQn;
-        }
-        
-        for (int qn : qnValueList) {
-            if (qn == currentQuality) {
-                return currentQuality;
-            }
-        }
-        
-        return currentQuality > 0 ? currentQuality : defaultQn;
     }
 
     private void executeNativeAction(String nativeAction) {
