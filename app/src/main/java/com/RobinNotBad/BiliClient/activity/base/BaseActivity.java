@@ -456,6 +456,7 @@ public class BaseActivity extends AppCompatActivity {
             View content = findViewById(android.R.id.content);
             if (content != null) {
                 ThemeApplier.apply(content);
+                com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(content);
                 //卡片/胶囊透明度：与主题色同一入口，默认 0 时 UiAlpha 直接返回
                 UiAlpha.apply(content);
                 UiAlpha.installOnLists(content);
@@ -1059,6 +1060,30 @@ public class BaseActivity extends AppCompatActivity {
         if (eventBusEnabled() && !eventBusInit) {
             EventBus.getDefault().register(this);
             eventBusInit = true;
+        }
+        refreshUiFont();
+    }
+
+    private boolean fragmentFontHook;
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onUiFontChanged(com.RobinNotBad.BiliClient.event.UiFontChangedEvent event) {
+        if (pageStarted && !isFinishing()) refreshUiFont();
+    }
+
+    private void refreshUiFont() {
+        com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(findViewById(android.R.id.content));
+        if (!fragmentFontHook && com.RobinNotBad.BiliClient.ui.theme.UiFontStore.isActive()) {
+            fragmentFontHook = true; // owned by this Activity's FragmentManager
+            getSupportFragmentManager().registerFragmentLifecycleCallbacks(
+                    new androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                        @Override
+                        public void onFragmentViewCreated(@androidx.annotation.NonNull androidx.fragment.app.FragmentManager manager,
+                                @androidx.annotation.NonNull androidx.fragment.app.Fragment fragment,
+                                @androidx.annotation.NonNull View view, Bundle state) {
+                            com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(view);
+                        }
+                    }, true);
         }
     }
 

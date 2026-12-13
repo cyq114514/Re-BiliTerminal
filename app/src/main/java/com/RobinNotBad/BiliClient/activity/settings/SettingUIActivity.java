@@ -43,6 +43,75 @@ public class SettingUIActivity extends BaseActivity {
     private EditText bgDimInput;
     private SwitchMaterial bgSwitch;
     private TextView bgImageState;
+    private View fontPick, fontReset;
+    private TextView fontState;
+
+    private final ActivityResultLauncher<String> fontPicker =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri == null) return;
+                Context app = getApplicationContext();
+                setFontActionsEnabled(false);
+                CenterThreadPool.run(() -> {
+                    boolean success;
+                    try {
+                        com.RobinNotBad.BiliClient.ui.theme.UiFontStore.install(app, uri);
+                        success = true;
+                    } catch (java.io.IOException | RuntimeException error) {
+                        success = false;
+                    }
+                    final boolean installed = success;
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing()) return;
+                        updateFontState();
+                        setFontActionsEnabled(true);
+                        MsgUtil.showMsg(getString(installed ? R.string.ui_font_installed : R.string.ui_font_invalid));
+                    });
+                });
+            });
+
+    private void setFontActionsEnabled(boolean enabled) {
+        if (fontPick != null) fontPick.setEnabled(enabled);
+        if (fontReset != null) fontReset.setEnabled(enabled);
+    }
+
+    @Override
+    public void onUiFontChanged(com.RobinNotBad.BiliClient.event.UiFontChangedEvent event) {
+        super.onUiFontChanged(event);
+        if (!isDestroyed() && !isFinishing()) updateFontState();
+    }
+
+    private void updateFontState() {
+        if (fontState != null) fontState.setText(com.RobinNotBad.BiliClient.ui.theme.UiFontStore.isActive()
+                ? R.string.ui_font_custom : R.string.ui_font_system);
+    }
+
+    private void bindFontControls() {
+        fontPick = findViewById(R.id.btn_ui_font_pick);
+        fontReset = findViewById(R.id.btn_ui_font_reset);
+        fontState = findViewById(R.id.ui_font_state);
+        updateFontState();
+        fontPick.setOnClickListener(v -> {
+            try {
+                // Some document providers label fonts as application/octet-stream; inspect the bytes.
+                fontPicker.launch("*/*");
+            } catch (ActivityNotFoundException error) {
+                MsgUtil.showMsg(getString(R.string.ui_font_picker_missing));
+            }
+        });
+        fontReset.setOnClickListener(v -> {
+            setFontActionsEnabled(false);
+            Context app = getApplicationContext();
+            CenterThreadPool.run(() -> {
+                boolean cleared = com.RobinNotBad.BiliClient.ui.theme.UiFontStore.clear(app);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    updateFontState();
+                    setFontActionsEnabled(true);
+                    MsgUtil.showMsg(getString(cleared ? R.string.ui_font_system : R.string.ui_font_reset_error));
+                });
+            });
+        });
+    }
 
     //相册选图：minSdk 19 下 GetContent 契约内部走 ACTION_GET_CONTENT，
     //不做 Uri 持久化授权（老设备上不可靠），拿到后立刻复制并压缩进私有目录
@@ -381,6 +450,7 @@ public class SettingUIActivity extends BaseActivity {
             quickSwipe.setOnCheckedChangeListener((buttonView, isChecked) ->
                     SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QUICK_SWIPE_ENABLE, isChecked));
 
+            bindFontControls();
             bgSwitch = findViewById(R.id.switch_bg_image);
             bgSwitch.setChecked(BackgroundManager.isEnabled());
             bgSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -448,7 +518,7 @@ public class SettingUIActivity extends BaseActivity {
                     //一键清空边距/缩放/主题色等全部界面定制：加确认（X-35）
                     new AdaptiveDialog.Builder(SettingUIActivity.this)
                             .setTitle("恢复默认界面设置")
-                            .setMessage("将重置边距、缩放、圆屏适配与主题配色等全部界面设置，确定吗？")
+                            .setMessage("将重置边距、缩放、圆屏适配与主题配色等界面设置。自定义字体需单独恢复。确定吗？")
                             .setPositiveButton("恢复", (dialog, which) -> {
                                 UiPadding.reset();
                                 SharedPreferencesUtil.putFloat("dpi", 1.0f);
