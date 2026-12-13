@@ -9045,17 +9045,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             final int request = interactionRequest;
             CenterThreadPool.run(() -> {
                 long graph = 0;
-                boolean resolvedGraph = false;
+                boolean confirmedOrdinary = false;
                 InteractionVideoData result = null;
                 try {
-                    graph = PlayerApi.getInteractionGraphVersion(sourceAid, sourceCid);
-                    resolvedGraph = true;
+                    PlayerApi.PlaybackInteractionGraph evidence = PlayerApi.getPlaybackInteractionGraph(sourceAid, sourceCid);
+                    graph = evidence.graphVersion;
+                    confirmedOrdinary = evidence.confirmedOrdinaryForBatteryAudio;
                     if (graph > 0) result = InteractionVideoApi.getEdgeInfo(sourceAid, null, graph, edge);
                 } catch (Exception e) {
                     Logu.e("互动视频", "加载失败: " + e.getMessage());
                 }
                 final long loadedGraph = graph;
-                final boolean ordinaryVideo = resolvedGraph && graph == 0;
+                final boolean ordinaryVideo = confirmedOrdinary;
                 final InteractionVideoData loadedData = result;
                 runOnUiThread(() -> {
                     if (destroyed || isFinishing() || aid != sourceAid || cid != sourceCid
