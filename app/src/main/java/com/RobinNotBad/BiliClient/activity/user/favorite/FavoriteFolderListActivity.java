@@ -3,6 +3,8 @@ package com.RobinNotBad.BiliClient.activity.user.favorite;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
+import android.widget.TextView;
 
 
 import com.RobinNotBad.BiliClient.R;
@@ -12,6 +14,7 @@ import com.RobinNotBad.BiliClient.api.FavoriteApi;
 import com.RobinNotBad.BiliClient.model.FavoriteFolder;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.util.ArrayList;
@@ -37,6 +40,20 @@ public class FavoriteFolderListActivity extends RefreshListActivity {
         setPageName(readOnly ? "TA 的收藏" : "收藏");
 
         folderList = new ArrayList<>();
+
+        if (!readOnly && currentMid > 0 && mid == currentMid) {
+            findViewById(R.id.filterBar).setVisibility(View.VISIBLE);
+            findViewById(R.id.filterUnfinished).setVisibility(View.GONE);
+            TextView subscriptions = findViewById(R.id.filterAll);
+            subscriptions.setText(R.string.subscription_title);
+            subscriptions.setOnClickListener(view -> {
+                if (NetWorkUtil.getLoginMid() == mid) {
+                    startActivity(new Intent(this, SubscriptionBrowseActivity.class));
+                } else {
+                    MsgUtil.showMsg(getString(R.string.subscription_account_changed));
+                }
+            });
+        }
 
         //注册下拉刷新：基类默认禁用且此前未注册，收藏夹数量此前只在创建/编辑回调后才刷新（X-03）
         setOnRefreshListener(this::loadFolders);
