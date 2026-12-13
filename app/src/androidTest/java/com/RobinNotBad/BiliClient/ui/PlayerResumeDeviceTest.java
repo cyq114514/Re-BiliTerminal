@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.ui;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -7,7 +8,15 @@ import static org.junit.Assert.fail;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
@@ -18,6 +27,8 @@ import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import java.io.File;
 import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -73,6 +84,169 @@ public class PlayerResumeDeviceTest {
         }
     }
 
+    @Test public void returningWithBackgroundPlaybackOffDrawsAPausedCacheFrameOnTexture() {
+        assertTrue(prefs.edit().putBoolean("player_background", false).commit());
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+            awaitFrames(player, 0, 0);
+            player.moveToState(Lifecycle.State.CREATED);
+            State paused = state(player);
+            assertFalse("后台播放关闭时离开页面应暂停", paused.playing);
+            player.moveToState(Lifecycle.State.RESUMED);
+            long deadline = SystemClock.elapsedRealtime() + 7000;
+            State after;
+            do {
+                after = state(player);
+                assertFalse("重绘静帧不应切换成播放状态", after.playing);
+                if (after.frames > paused.frames && !after.repainting
+                        && textureContainsVideoPixels(player)) break;
+                SystemClock.sleep(100);
+            } while (SystemClock.elapsedRealtime() < deadline);
+            assertTrue("画面没有重新提交静帧", after.frames > paused.frames);
+            assertTrue("返回时播放器区域仍没有片源彩色像素", textureContainsVideoPixels(player));
+            assertEquals("回前台时播放位置不应漂移", paused.position, after.position);
+            assertFalse("静帧已出，底层播放器仍在运行", nativePlaying(player));
+        }
+    }
+
+    @Test public void pausedCacheRecoversWhenTextureRemainsValidWithoutASurfaceCallback() {
+        assertTrue(prefs.edit().putBoolean("player_background", false).commit());
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+            awaitFrames(player, 0, 0);
+            // 模拟手表报告：窗口离开前台、native 目标丢了，但 TextureView 保持原对象；
+            // STARTED 让布局不被设备自动重建，显式注入该 ROM 的 stopped/no-callback 条件。
+            player.moveToState(Lifecycle.State.STARTED);
+            player.onActivity(activity -> {
+                try {
+                    TextureView texture = (TextureView) field("textureView").get(activity);
+                    assertTrue("测试前提：TextureView 仍有效", texture != null && texture.isAvailable());
+                    tv.danmaku.ijk.media.player.IjkMediaPlayer ijk =
+                            (tv.danmaku.ijk.media.player.IjkMediaPlayer) field("ijkPlayer").get(activity);
+                    ijk.setSurface(null);
+                    field("stoppedInBackground").setBoolean(activity, true);
+                    field("surfaceNeedsRebind").setBoolean(activity, false);
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            State paused = state(player);
+            player.moveToState(Lifecycle.State.RESUMED);
+            long deadline = SystemClock.elapsedRealtime() + 7000;
+            State after;
+            do {
+                after = state(player);
+                assertFalse("恢复静帧不应开播", after.playing);
+                if (after.frames > paused.frames && !after.repainting
+                        && textureContainsVideoPixels(player)) break;
+                SystemClock.sleep(100);
+            } while (SystemClock.elapsedRealtime() < deadline);
+            assertTrue("不依赖 Surface 回调，也应重新提交视频画面", after.frames > paused.frames);
+            assertTrue(textureContainsVideoPixels(player));
+            assertEquals(paused.position, after.position);
+            assertFalse(nativePlaying(player));
+        }
+    }
+
+    @Test public void returningWithBackgroundPlaybackOffDrawsAPausedCacheFrameOnSurface() throws Exception {
+        // PixelCopy(SurfaceView) 可从实际视频 Surface 取像素，而不把按钮或弹幕当成成功。
+        if (Build.VERSION.SDK_INT < 24) return;
+        assertTrue(prefs.edit().putBoolean("player_background", false)
+                .putBoolean("player_display", false).commit());
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+            long deadline = SystemClock.elapsedRealtime() + 20000;
+            while (state(player).position < 600 && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(100);
+            }
+            assertTrue("测试片源未启动", state(player).position >= 600);
+            assertTrue("离开前应有实际视频像素", surfaceContainsVideoPixels(player));
+            player.moveToState(Lifecycle.State.CREATED);
+            State paused = state(player);
+            assertFalse(paused.playing);
+            player.moveToState(Lifecycle.State.RESUMED);
+            deadline = SystemClock.elapsedRealtime() + 7000;
+            boolean visible = false;
+            do {
+                State after = state(player);
+                assertFalse("重绘静帧不应切换成播放状态", after.playing);
+                assertEquals("回前台时播放位置不应漂移", paused.position, after.position);
+                if (!after.repainting && surfaceContainsVideoPixels(player)) {
+                    visible = true;
+                    break;
+                }
+                SystemClock.sleep(100);
+            } while (SystemClock.elapsedRealtime() < deadline);
+            assertTrue("返回时 Surface 中仍没有片源彩色像素", visible);
+            assertFalse("静帧已出，底层播放器仍在运行", nativePlaying(player));
+        }
+    }
+
+    private static boolean textureContainsVideoPixels(ActivityScenario<PlayerActivity> player) {
+        AtomicReference<Boolean> result = new AtomicReference<>(false);
+        player.onActivity(activity -> {
+            try {
+                TextureView texture = (TextureView) field("textureView").get(activity);
+                if (texture != null && texture.isAvailable()) result.set(containsColor(texture.getBitmap(48, 36)));
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
+        });
+        return result.get();
+    }
+
+    private static boolean surfaceContainsVideoPixels(ActivityScenario<PlayerActivity> player) throws Exception {
+        Bitmap bitmap = Bitmap.createBitmap(48, 36, Bitmap.Config.ARGB_8888);
+        CountDownLatch copied = new CountDownLatch(1);
+        AtomicReference<Boolean> result = new AtomicReference<>(false);
+        player.onActivity(activity -> {
+            try {
+                SurfaceView surface = (SurfaceView) field("surfaceView").get(activity);
+                if (surface == null || !surface.getHolder().getSurface().isValid()) {
+                    bitmap.recycle();
+                    copied.countDown();
+                    return;
+                }
+                PixelCopy.request(surface, bitmap, status -> {
+                    if (status == PixelCopy.SUCCESS) result.set(containsColor(bitmap));
+                    else bitmap.recycle();
+                    copied.countDown();
+                }, new Handler(Looper.getMainLooper()));
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            } catch (IllegalArgumentException surfaceWentAway) {
+                bitmap.recycle();
+                copied.countDown();
+            }
+        });
+        return copied.await(2, TimeUnit.SECONDS) && result.get();
+    }
+
+    private static boolean containsColor(Bitmap bitmap) {
+        if (bitmap == null) return false;
+        int colored = 0;
+        for (int y = 0; y < bitmap.getHeight(); y += 2) {
+            for (int x = 0; x < bitmap.getWidth(); x += 2) {
+                int px = bitmap.getPixel(x, y);
+                int max = Math.max(Color.red(px), Math.max(Color.green(px), Color.blue(px)));
+                int min = Math.min(Color.red(px), Math.min(Color.green(px), Color.blue(px)));
+                if (max - min > 45 && max > 70) colored++;
+            }
+        }
+        bitmap.recycle();
+        return colored > 40;
+    }
+
+    private static boolean nativePlaying(ActivityScenario<PlayerActivity> scenario) {
+        AtomicReference<tv.danmaku.ijk.media.player.IjkMediaPlayer> result = new AtomicReference<>();
+        scenario.onActivity(activity -> {
+            try {
+                result.set((tv.danmaku.ijk.media.player.IjkMediaPlayer) field("ijkPlayer").get(activity));
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
+        });
+        assertTrue("返回后播放器实例丢失", result.get() != null);
+        return result.get().isPlaying();
+    }
+
     @Test public void finishingThenReopeningDrawsFramesOnTheNewPlayer() {
         try (ActivityScenario<PlayerActivity> first = ActivityScenario.launch(intent())) {
             awaitFrames(first, 0, 0);
@@ -109,7 +283,8 @@ public class PlayerResumeDeviceTest {
         scenario.onActivity(activity -> {
             try {
                 result.set(new State(field("textureFrameSerial").getLong(activity),
-                        field("video_now").getInt(activity), field("isPlaying").getBoolean(activity)));
+                        field("video_now").getInt(activity), field("isPlaying").getBoolean(activity),
+                        field("pausedRepaintPlayer").get(activity) != null));
             } catch (ReflectiveOperationException error) {
                 throw new AssertionError(error);
             }
@@ -127,11 +302,13 @@ public class PlayerResumeDeviceTest {
         final long frames;
         final int position;
         final boolean playing;
+        final boolean repainting;
 
-        State(long frames, int position, boolean playing) {
+        State(long frames, int position, boolean playing, boolean repainting) {
             this.frames = frames;
             this.position = position;
             this.playing = playing;
+            this.repainting = repainting;
         }
     }
 }
