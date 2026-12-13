@@ -488,7 +488,10 @@ public class BaseActivity extends AppCompatActivity {
             ambientBackground = (AmbientBackground) first;
             return;
         }
-        if (BackgroundManager.isInstalledOn(decor)) return;
+        if (BackgroundManager.isInstalledOn(decor)) {
+            BackgroundManager.refreshFit(decor);
+            return;
+        }
 
         //慢路径：每页只在 onCreate（以及"层被摘掉"后的第一次 onStart）走一次
         //自定义背景底图优先：装上了就不再叠氛围层，

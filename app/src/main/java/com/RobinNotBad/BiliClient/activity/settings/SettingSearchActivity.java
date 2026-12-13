@@ -231,6 +231,7 @@ public class SettingSearchActivity extends BaseActivity {
         add(list, TutorialManagerActivity.class, getString(R.string.pagename_tutorial_manager),
                 getString(R.string.pagename_tutorial_manager), "清除教程进度", "重置翻页提示");
 
+        add(list, SettingUIActivity.class, "界面设置", "背景图适配方式");
         return list;
     }
 
