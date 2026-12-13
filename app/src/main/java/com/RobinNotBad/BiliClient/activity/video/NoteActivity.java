@@ -169,8 +169,9 @@ public class NoteActivity extends BaseActivity {
         TextView tv = new TextView(this);
         tv.setTextSize(14f);
         if (block.type == NoteBlock.TYPE_TAG) {
-            tv.setText("⏱ " + formatSeconds(block.tagSeconds)
-                    + (block.tagTitle.isEmpty() ? "" : " " + block.tagTitle));
+            String timestamp = publicMode && block.tagSeconds < 0
+                    ? getString(R.string.public_note_time_unknown) : formatSeconds(block.tagSeconds);
+            tv.setText("⏱ " + timestamp + (block.tagTitle.isEmpty() ? "" : " " + block.tagTitle));
             tv.setTextSize(13f);
             if (publicMode && timeline != null) {
                 int targetMs = PublicVideoNotes.timestampMs(aid, note.aid, block.tagCid, block.tagSeconds,

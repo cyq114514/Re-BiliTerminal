@@ -13,4 +13,5 @@
     <string name="public_note_image_omitted">［图片未加载］</string>
     <string name="public_note_time_unavailable">这个时间点无法对应到视频分 P</string>
     <string name="public_note_time_jump">已跳转到笔记时间点</string>
+    <string name="public_note_time_unknown">时间未知</string>
 </resources>
