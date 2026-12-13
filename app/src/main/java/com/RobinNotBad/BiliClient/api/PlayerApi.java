@@ -1200,7 +1200,36 @@ public class PlayerApi {
     }
 
     public static long getInteractionGraphVersion(long aid, long cid) throws IOException, JSONException {
-        String json = NetWorkUtil.getJson(ConfInfoApi.signWBI("https://api.bilibili.com/x/player/wbi/v2?aid=" + aid + "&cid=" + cid)).toString();
+        return legacyInteractionGraphVersion(requestInteractionGraph(aid, cid));
+    }
+
+    public static final class PlaybackInteractionGraph {
+        public final long graphVersion;
+        public final boolean confirmedOrdinaryForBatteryAudio;
+
+        private PlaybackInteractionGraph(long graphVersion, boolean confirmedOrdinaryForBatteryAudio) {
+            this.graphVersion = graphVersion;
+            this.confirmedOrdinaryForBatteryAudio = confirmedOrdinaryForBatteryAudio;
+        }
+    }
+
+    /** Same request as legacy interaction discovery; fail closed for the optional battery offer. */
+    public static PlaybackInteractionGraph getPlaybackInteractionGraph(long aid, long cid)
+            throws IOException, JSONException {
+        String json = requestInteractionGraph(aid, cid);
+        long graphVersion = legacyInteractionGraphVersion(json);
+        com.google.gson.JsonObject response = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+        boolean ordinary = BatteryAudioGraphEvidence.classify(response, aid, cid)
+                == BatteryAudioGraphEvidence.Kind.ORDINARY;
+        return new PlaybackInteractionGraph(graphVersion, graphVersion == 0 && ordinary);
+    }
+
+    private static String requestInteractionGraph(long aid, long cid) throws IOException, JSONException {
+        return NetWorkUtil.getJson(ConfInfoApi.signWBI(
+                "https://api.bilibili.com/x/player/wbi/v2?aid=" + aid + "&cid=" + cid)).toString();
+    }
+
+    private static long legacyInteractionGraphVersion(String json) {
         SubtitleLinkData data = GsonUtil.fromJson(json, SubtitleLinkData.class);
         return (data != null && data.data != null && data.data.interaction != null) ? data.data.interaction.graph_version : 0;
     }

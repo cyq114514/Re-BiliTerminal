@@ -181,8 +181,15 @@ if [ "$UI_DEVICE_ID" = "round-watch" ] || [ "$UI_DEVICE_ID" = "small-phone" ]; t
     adb shell -T run-as "$PKG" mkdir -p files
     adb shell -T "run-as $PKG sh -c 'cat > files/player-resume-fixture.mp4'" \
         < "$FIXTURE_DIR/player-resume-fixture.mp4"
+    stage "prepare offline H.264+AAC battery audio fixture"
+    ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=240x180:rate=12' \
+        -f lavfi -i 'sine=frequency=440:sample_rate=44100' -t 45 \
+        -c:v libx264 -preset ultrafast -crf 34 -pix_fmt yuv420p -c:a aac -ac 1 -b:a 32k \
+        -movflags +faststart "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
+    adb shell -T "run-as $PKG sh -c 'cat > files/player-battery-audio-fixture.mp4'" \
+        < "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
     rm -rf -- "$FIXTURE_DIR"
-    TEST_CLASSES+=(PlayerResumeDeviceTest)
+    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest)
 fi
 case "$UI_DEVICE_ID" in
     round-watch|square-watch)
