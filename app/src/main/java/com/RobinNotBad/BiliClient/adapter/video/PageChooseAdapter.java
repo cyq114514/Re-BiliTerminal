@@ -27,6 +27,8 @@ public class PageChooseAdapter extends RecyclerView.Adapter<PageChooseAdapter.Ho
     final ArrayList<String> nameList;
     //上次观看的分P下标（-1 表示无记录），bind 时必须双向赋色，避免复用残影
     private int historyIndex = -1;
+    private java.util.List<Long> cacheCids;
+    private java.util.Set<Long> selectedCacheCids;
     private final int defaultTextColor;
     /** 列表第一项的入口卡（下载模式用「下载全部分P」），为 null 时行为与旧版完全一致 */
     private final View headerView;
@@ -52,6 +54,12 @@ public class PageChooseAdapter extends RecyclerView.Adapter<PageChooseAdapter.Ho
         defaultTextColor = typedValue.resourceId != 0
                 ? ContextCompat.getColor(context, typedValue.resourceId)
                 : typedValue.data;
+    }
+
+    public void setCacheSelection(java.util.List<Long> cids, java.util.Set<Long> selected) {
+        cacheCids = cids;
+        selectedCacheCids = selected;
+        notifyItemRangeChanged(headerOffset, nameList.size());
     }
 
     public void setHistoryIndex(int historyIndex) {
@@ -88,7 +96,11 @@ public class PageChooseAdapter extends RecyclerView.Adapter<PageChooseAdapter.Ho
         if (index < 0 || index >= nameList.size())
             return;
 
-        holder.folder_name.setText(nameList.get(index));
+        boolean selected = cacheCids != null && index < cacheCids.size()
+                && selectedCacheCids.contains(cacheCids.get(index));
+        holder.itemView.setSelected(selected);
+        String prefix = cacheCids == null ? "" : (selected ? "✓ " : "○ ");
+        holder.folder_name.setText(prefix + nameList.get(index));
         //历史分P高亮走主题强调色：此前是硬编码旧版粉 0xFFFB7299，自定义主题下永远是旧粉
         holder.folder_name.setTextColor(index == historyIndex
                 ? ThemeManager.getPrimary() : defaultTextColor);
