@@ -30,6 +30,7 @@ import com.RobinNotBad.BiliClient.api.MessageApi;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity;
+import com.RobinNotBad.BiliClient.activity.dynamic.FollowVideosActivity;
 import com.RobinNotBad.BiliClient.activity.live.RecommendLiveActivity;
 import com.RobinNotBad.BiliClient.activity.message.MessageActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
@@ -128,6 +129,7 @@ public class MenuActivity extends BaseActivity {
         put("timeline", new Pair<>("时间线", TimelineActivity.class));
         put("search", new Pair<>("搜索", SearchActivity.class));
         put("dynamic", new Pair<>("动态", DynamicActivity.class));
+        put("follow_videos", new Pair<>("关注投稿", FollowVideosActivity.class));
         put("myspace", new Pair<>("我的", MySpaceActivity.class));
         put("message", new Pair<>("消息", MessageActivity.class));
         put("local", new Pair<>("缓存", LocalListActivity.class));
@@ -173,6 +175,7 @@ public class MenuActivity extends BaseActivity {
         if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) {
             btnList.add(0, "login");
             btnList.remove("dynamic");
+            btnList.remove("follow_videos");
             btnList.remove("message");
             btnList.remove("myspace");
         }
@@ -519,6 +522,8 @@ public class MenuActivity extends BaseActivity {
                 return R.drawable.icon_search;
             case "dynamic":
                 return R.drawable.icon_followings;
+            case "follow_videos":
+                return R.drawable.icon_play_16;
             case "myspace":
             case "login":
                 return R.drawable.icon_person;
@@ -679,6 +684,7 @@ public class MenuActivity extends BaseActivity {
             add("timeline");
             add("search");
             add("dynamic");
+            add("follow_videos");
             add("myspace");
             add("message");
             add("local");
