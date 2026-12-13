@@ -11,6 +11,19 @@ final class SquareWatchButtonPosition {
         return longSide <= 280f * density && (long) longSide * 100L <= (long) shortSide * 110L;
     }
 
+    static boolean isCompactWatchRectangle(int width, int height, float density) {
+        if (width <= 0 || height <= 0 || !(density > 0f) || Float.isInfinite(density)) return false;
+        int shortSide = Math.min(width, height);
+        int longSide = Math.max(width, height);
+        // Includes slightly tall watch displays without treating narrow phone windows as watches.
+        return longSide <= 300f * density && (long) longSide * 4L <= (long) shortSide * 5L;
+    }
+
+    static int fitRows(int height, int preferred, int visibleRows, int margins) {
+        if (height <= 0 || visibleRows <= 0) return preferred;
+        return Math.max(1, Math.min(preferred, (height - margins) / visibleRows));
+    }
+
     static float offset(float top, float bottom, float safeTop, float safeBottom, float maxShift) {
         if (bottom <= top || safeBottom <= safeTop || maxShift <= 0f) return 0f;
         float minOffset = safeTop - top;
