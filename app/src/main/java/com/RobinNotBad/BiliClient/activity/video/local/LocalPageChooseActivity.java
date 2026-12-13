@@ -1,7 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.video.local;
 
 import android.annotation.SuppressLint;
-import android.content.ActivityNotFoundException;
+
 import android.content.Intent;
 import android.os.Bundle;
 import android.widget.TextView;
@@ -14,7 +14,6 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
 import com.RobinNotBad.BiliClient.adapter.video.PageChooseAdapter;
-import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.VideoCard;
@@ -79,20 +78,11 @@ public class LocalPageChooseActivity extends BaseActivity {
             }
             PlayerData playerData = new PlayerData(PlayerData.TYPE_LOCAL);
             playerData.videoUrl = mediaPath;
-            playerData.danmakuUrl = danmakuFileList.get(position);
-            playerData.title = pageList.get(position);
-            try {
-                Intent player = PlayerApi.jumpToPlayer(playerData);
-                // 如果是仅音频文件，标记为音频模式
-                if (mediaPath.endsWith("audio.m4a")) {
-                    player.putExtra("audio_only", true);
-                }
-                startActivity(player);
-            } catch (ActivityNotFoundException e) {
-                MsgUtil.showMsg("没有找到播放器，请检查是否安装");
-            } catch (Exception e) {
-                MsgUtil.err(e);
+            if (danmakuFileList != null && position < danmakuFileList.size()) {
+                playerData.danmakuUrl = danmakuFileList.get(position);
             }
+            playerData.title = pageList.get(position);
+            LocalCachePlayback.open(this, playerData);
         });
         adapter.setOnItemLongClickListener(position -> {
             long timestamp = System.currentTimeMillis();

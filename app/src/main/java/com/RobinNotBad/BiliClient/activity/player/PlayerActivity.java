@@ -149,8 +149,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 import master.flame.danmaku.controller.DrawHandler;
@@ -300,12 +298,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean pausedForegroundRepaint;
     private boolean pausedRepaintWaitForTexture;
     private boolean pausedRepaintSeekSettled;
+    private final PausedSurfaceRenderTail pausedSurfaceRenderTail = new PausedSurfaceRenderTail();
     private long textureFrameSerial;
     private Runnable textureResumeProbe;
     private boolean awaitingPlaybackSurface;
     private IjkMediaPlayer pausedRepaintPlayer;
     private long foregroundRepaintResumePosition = -1;
     private IjkMediaPlayer mutedAfterRepaintPauseFailure;
+    private IjkMediaPlayer mutedAfterSurfaceRenderTail;
     private final Runnable finishPausedRepaintCallback = this::finishPausedRepaint;
     private final Runnable pausedRepaintTimeout = this::finishPausedRepaint;
     private boolean livePausedForBackground;
@@ -1144,7 +1144,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void startInitialPlayer(int generation) {
-        runAfterPlayerReleased(() -> {
+        final Runnable start = () -> {
             if (destroyed || isFinishing() || generation != danmakuContentGeneration
                     || ijkPlayer != null) return;
             PlayerSentinel.stage("加载ijk库");
@@ -1159,7 +1159,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 return;
             }
             setDisplay();
-        });
+        };
+        if (canRefreshSource()) {
+            onlineReleaseWait.await(start, () -> {
+                if (destroyed || isFinishing() || generation != danmakuContentGeneration
+                        || ijkPlayer != null) return;
+                onOnlinePlayerReleaseTimeout();
+            });
+        } else {
+            runAfterPlayerReleased(start);
+        }
     }
 
     private void findview() {
@@ -2678,12 +2687,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     // 改为捕获引用置空后投递到本线程执行；静态共享保证全进程只此一条线程（32 位进程的
     // 线程/栈地址空间红线，见 pthread OOM 事故）。单线程 FIFO 同时保证顺序：
     // 旧实例 release 完成（归还 ijkSurface）之后，才允许经 runAfterPlayerReleased 重建新实例。
-    private static final ExecutorService PLAYER_OPS = Executors.newSingleThreadExecutor(r -> {
+    private static final java.util.concurrent.ThreadPoolExecutor PLAYER_OPS =
+            new java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
         Thread t = new Thread(r, "player-ops");
         t.setDaemon(true);
         t.setPriority(Thread.NORM_PRIORITY - 1);
         return t;
     });
+
+    private final PlaybackReleaseWait onlineReleaseWait = new PlaybackReleaseWait(PLAYER_OPS,
+            new PlaybackReleaseWait.UiQueue() {
+                private final Handler handler = new Handler(Looper.getMainLooper());
+                @Override public void post(Runnable callback) { handler.post(callback); }
+                @Override public void postDelayed(Runnable callback, long delayMs) {
+                    handler.postDelayed(callback, delayMs);
+                }
+                @Override public void remove(Runnable callback) { handler.removeCallbacks(callback); }
+            });
 
     /**回收当前播放器：立即置空字段（后续主线程代码与各定时器读到的都是 null），
      * native release 在 player-ops 线程执行。release 内部含 stop 的清理动作，
@@ -2702,6 +2723,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         finishPausedRepaint();
         foregroundRepaintResumePosition = -1;
         mutedAfterRepaintPauseFailure = null;
+        mutedAfterSurfaceRenderTail = null;
         awaitingPlaybackSurface = false;
         clearBuffering();
         if (dashProxy != null) {
@@ -2812,6 +2834,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         pausedRepaintPlayer = ijkPlayer;
         pausedForegroundRepaint = confirmForegroundFrame;
         pausedRepaintWaitForTexture = confirmForegroundFrame && useTextureView();
+        pausedSurfaceRenderTail.begin(Build.VERSION.SDK_INT,
+                confirmForegroundFrame && isLocalVideoForResume(),
+                !useTextureView() && surfaceView != null && surfaceView.isShown());
         pausedRepaintSeekSettled = false;
         try {
             pausedRepaintPlayer.setVolume(0, 0);
@@ -2827,17 +2852,26 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void onPausedRepaintSeekComplete(IMediaPlayer player) {
         if (player != pausedRepaintPlayer) return;
         if (pausedForegroundRepaint) {
-            // seek 完成不等于画面到达：等 TextureView 更新或 SurfaceView 渲染事件。
+            // seek 完成不等于画面到达，继续等实际纹理更新或 Surface 的一次短补帧。
             pausedRepaintSeekSettled = true;
+            if (pausedSurfaceRenderTail.afterSeek()) queuePausedSurfaceRenderTail();
             return;
         }
         mainHandler.removeCallbacks(finishPausedRepaintCallback);
         mainHandler.postDelayed(finishPausedRepaintCallback, 180);
     }
 
+    private void queuePausedSurfaceRenderTail() {
+        // IJK 的 seek-render 事件表示尝试输出，并不保证 Surface 已有一帧可显示。
+        // 只让静音解码短暂多提交几帧，绝不重置原有 2 秒硬上限。
+        mainHandler.postDelayed(finishPausedRepaintCallback, PausedSurfaceRenderTail.DRAIN_MS);
+    }
+
     private void finishPausedRepaint() {
         IjkMediaPlayer repainting = pausedRepaintPlayer;
         if (repainting == null) return;
+        boolean keepMutedUntilPlay = pausedSurfaceRenderTail.isActive();
+        pausedSurfaceRenderTail.clear();
         pausedRepaintPlayer = null;
         pausedForegroundRepaint = false;
         pausedRepaintWaitForTexture = false;
@@ -2845,6 +2879,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         mainHandler.removeCallbacks(finishPausedRepaintCallback);
         mainHandler.removeCallbacks(pausedRepaintTimeout);
         if (repainting != ijkPlayer) return;
+        // 原生 pause 经队列异步处理：短补帧结束后不要抢在 pause 生效前恢复音量。
+        if (keepMutedUntilPlay) mutedAfterSurfaceRenderTail = repainting;
         try {
             repainting.pause();
             mutedAfterRepaintPauseFailure = null;
@@ -3139,7 +3175,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         ijkPlayer.setOnSeekCompleteListener(this::onPausedRepaintSeekComplete);
         ijkPlayer.setOnCompletionListener(iMediaPlayer -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return;
-            if (iMediaPlayer == pausedRepaintPlayer) {
+            // 回到暂停画面时补帧可能碰到片尾；迟到的 native 完成事件也不能触发循环/连播。
+            if (PausedSurfaceRenderTail.isRepaintCompletion(iMediaPlayer == pausedRepaintPlayer,
+                    iMediaPlayer == mutedAfterSurfaceRenderTail, isPlaying)) {
                 finishPausedRepaint();
                 return;
             }
@@ -3310,8 +3348,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     || what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START) {
                 hasRenderedVideo = true;
                 if (mp == pausedRepaintPlayer) {
-                    if (pausedRepaintWaitForTexture) pausedRepaintSeekSettled = true;
-                    else finishPausedRepaint();
+                    if (pausedRepaintWaitForTexture) {
+                        pausedRepaintSeekSettled = true;
+                    } else if (pausedSurfaceRenderTail.isActive()) {
+                        if (what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START
+                                && pausedSurfaceRenderTail.afterRenderAttempt()) {
+                            queuePausedSurfaceRenderTail();
+                        }
+                    } else {
+                        finishPausedRepaint();
+                    }
                 }
                 if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     if (waitingForFrame) {
@@ -5310,7 +5356,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      */
     private void applyVolumeGain() {
         if (ijkPlayer != null && ijkPlayer != pausedRepaintPlayer
-                && ijkPlayer != mutedAfterRepaintPauseFailure) {
+                && ijkPlayer != mutedAfterRepaintPauseFailure && ijkPlayer != mutedAfterSurfaceRenderTail) {
             try {
                 ijkPlayer.setVolume(volumeGain, volumeGain);
             } catch (Throwable t) {
@@ -5773,8 +5819,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
             pendingPausedSeekMs = -1;
             foregroundRepaintResumePosition = -1;
-            if (mutedAfterRepaintPauseFailure == ijkPlayer) {
+            if (mutedAfterRepaintPauseFailure == ijkPlayer || mutedAfterSurfaceRenderTail == ijkPlayer) {
                 mutedAfterRepaintPauseFailure = null;
+                mutedAfterSurfaceRenderTail = null;
                 applyVolumeGain();
             }
             ijkPlayer.start();
@@ -6026,6 +6073,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     @Override
     protected void onDestroy() {
         hideBatteryAudioOffer();
+        onlineReleaseWait.cancel();
         startup.cancel();
         if (videoPollDialog != null) videoPollDialog.dismiss();
         finishPausedRepaint();
@@ -8918,7 +8966,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
+    private void onOnlinePlayerReleaseTimeout() {
+        Logu.w("ijk-load", "等待旧播放器释放超时");
+        PlayerSentinel.stage("等待旧播放器释放超时");
+        showSourceError("播放器资源尚未释放");
+    }
+
     private void showSourceError(String reason) {
+        onlineReleaseWait.cancel();
         refreshingSource = false;
         if (isPrepared) progress_history = video_now;
         isPrepared = isPlaying = false;
@@ -8944,6 +8999,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (!isOnlineVideo || refreshingSource || (!recovery && newQuality == currentQuality)
                 || pendingInteractionRewind != null || pendingInteractionRecovery != null) return;
 
+        onlineReleaseWait.cancel();
         final int myToken = ++switchToken;
         final long requestStart = SystemClock.elapsedRealtime();
         if (recovery) {
@@ -9018,15 +9074,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     anim_loading.start();
                     loading_text0.setText(recovery ? "重新载入" : "切换清晰度中");
 
-                    //旧实例 release 完成后再重建（ijkSurface 单实例，见 runAfterPlayerReleased 注释）
-                    runAfterPlayerReleased(() -> {
-                        if (destroyed || myToken != switchToken) return;
+                    // URL request has completed; waiting for native release is a separate stage.
+                    if (canRefreshSource()) startup.cancel();
+                    Runnable restart = () -> {
+                        if (destroyed || isFinishing() || myToken != switchToken) return;
                         ijkPlayer = IjkBackend.createPlayer();
                         refreshingSource = false;
                         startup.cancel();
                         progress_history = currentPosition;
                         setDisplay();
-                    });
+                    };
+                    if (canRefreshSource()) {
+                        onlineReleaseWait.await(restart, () -> {
+                            if (destroyed || isFinishing() || myToken != switchToken) return;
+                            ++switchToken;
+                            onOnlinePlayerReleaseTimeout();
+                        });
+                    } else {
+                        runAfterPlayerReleased(restart);
+                    }
                 });
             } catch (Exception e) {
                 //同上：只留一句准确的失败提示（R4）
