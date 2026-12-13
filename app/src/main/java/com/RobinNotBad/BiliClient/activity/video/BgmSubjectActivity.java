@@ -262,13 +262,37 @@ public class BgmSubjectActivity extends InstanceActivity {
     private void renderFollowBar() {
         followBar.removeAllViews();
         String current = BgmLocalStore.getStatus(bgmId);
-        addFollowChip(BgmLocalStore.STATUS_WISH, current);
-        addFollowChip(BgmLocalStore.STATUS_DOING, current);
-        addFollowChip(BgmLocalStore.STATUS_DONE, current);
-        addFollowChip(BgmLocalStore.STATUS_ON_HOLD, current);
+        boolean round = getScreenProfile().roundUi;
+        if (round) {
+            // The four chips exceed a narrow round viewport when placed on one line.
+            // Two centered rows can each scroll into the widest part of the screen.
+            followBar.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout first = addFollowRow(false);
+            LinearLayout second = addFollowRow(true);
+            addFollowChip(first, BgmLocalStore.STATUS_WISH, current);
+            addFollowChip(first, BgmLocalStore.STATUS_DOING, current);
+            addFollowChip(second, BgmLocalStore.STATUS_DONE, current);
+            addFollowChip(second, BgmLocalStore.STATUS_ON_HOLD, current);
+        } else {
+            followBar.setOrientation(LinearLayout.HORIZONTAL);
+            addFollowChip(followBar, BgmLocalStore.STATUS_WISH, current);
+            addFollowChip(followBar, BgmLocalStore.STATUS_DOING, current);
+            addFollowChip(followBar, BgmLocalStore.STATUS_DONE, current);
+            addFollowChip(followBar, BgmLocalStore.STATUS_ON_HOLD, current);
+        }
     }
 
-    private void addFollowChip(final String status, String current) {
+    private LinearLayout addFollowRow(boolean second) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (second) params.topMargin = dp(4);
+        followBar.addView(row, params);
+        return row;
+    }
+
+    private void addFollowChip(LinearLayout row, final String status, String current) {
         boolean selected = status.equals(current);
         TextView chip = new TextView(this);
         chip.setText(BgmLocalStore.statusLabel(status));
@@ -289,7 +313,7 @@ public class BgmSubjectActivity extends InstanceActivity {
             MsgUtil.showMsg(next.isEmpty() ? "已取消收藏" : "已标记为" + BgmLocalStore.statusLabel(next));
             renderFollowBar();
         });
-        followBar.addView(chip);
+        row.addView(chip);
     }
 
     private GradientDrawable chipBackground(boolean selected) {

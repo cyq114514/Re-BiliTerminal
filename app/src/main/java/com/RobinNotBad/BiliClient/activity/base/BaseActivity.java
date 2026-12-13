@@ -1079,11 +1079,11 @@ public class BaseActivity extends AppCompatActivity {
             EventBus.getDefault().removeStickyEvent(event);
             return;
         }
-        //挂到内容容器上而不是 DecorView：内容容器带着「界面边距」的 padding，提示条才会跟着内缩，
-        //不会掉进圆屏设备的下巴里（DecorView 现在没有 padding 了，见 applyContentPadding）
         View host = findViewById(android.R.id.content);
-        // 圆屏普通页面的安全边距也用于提示条，额外抬升保留给全屏页自己的布局。
-        int bottomInset = 0;
+        ScreenProfile.Profile profile = getScreenProfile();
+        // A banner is fixed at the bottom, unlike the full-width scrolling content. Lift
+        // just the banner by the cap of a circle at an 80%-diameter chord (0.4 * radius).
+        int bottomInset = profile.roundUi ? Math.round(profile.radius * 0.4f) : 0;
         MsgUtil.processSnackEvent(event, host != null ? host : getWindow().getDecorView().getRootView(),
                 bottomInset);
         //sticky 事件只应被消费一次：此前 onStart 注册与 onResume 各取一次，换页后还会把
