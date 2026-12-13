@@ -173,6 +173,11 @@ public class LocalListActivity extends InstanceActivity {
         recyclerView.setLayoutManager(getLayoutManager());
         recyclerView.setAdapter(adapter);
         started = true;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
         refresh();
     }
 
