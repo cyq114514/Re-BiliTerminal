@@ -330,7 +330,7 @@ public class PlayerResumeDeviceTest {
         }
     }
 
-    @Test(timeout = 65000) public void watchLaterNaturalCompletionLooksUpAndLaunchesNextCidOffline()
+    @Test(timeout = 80000) public void watchLaterNaturalCompletionLooksUpAndLaunchesNextCidOffline()
             throws Exception {
         final long firstAid = 91001, firstCid = 108, nextAid = 91002, nextCid = 207;
         String path = intent().getStringExtra("url");
@@ -380,7 +380,8 @@ public class PlayerResumeDeviceTest {
         OkHttpClient oldClient = processClient.getAndSet(fixture);
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         Instrumentation.ActivityMonitor firstMonitor = null, nextMonitor = null;
-        AtomicReference<PlayerActivity> activePlayer = new AtomicReference<>();
+        JumpToPlayerActivity jump = null;
+        PlayerActivity first = null, next = null;
         try {
             firstMonitor = inst.addMonitor(PlayerActivity.class.getName(), null, false);
             PlayerData initial = new PlayerData(PlayerData.TYPE_VIDEO);
@@ -392,40 +393,53 @@ public class PlayerResumeDeviceTest {
             initial.timeStamp = System.currentTimeMillis();
             Intent launch = new Intent(context, JumpToPlayerActivity.class)
                     .putExtra("data", initial)
-                    .putExtra(WatchLaterQueue.EXTRA_ITEMS, new long[]{firstAid, nextAid});
-            try (ActivityScenario<JumpToPlayerActivity> jump = ActivityScenario.launch(launch)) {
-                PlayerActivity first = (PlayerActivity) inst.waitForMonitorWithTimeout(firstMonitor, 14000);
-                assertTrue("跳转页未启动当前视频", first != null);
-                activePlayer.set(first);
-                waitForQueuedLocalPlayback(inst, first, firstAid, firstCid, 5000);
-                assertEquals("当前稿件未播完不能请求下一条", 0, lookups.get());
-                nextMonitor = inst.addMonitor(PlayerActivity.class.getName(), null, false);
-                inst.runOnMainSync(() -> {
-                    try {
-                        int duration = field("video_all").getInt(first);
-                        assertTrue("测试片源太短", duration >= 25000);
-                        Method seek = PlayerActivity.class.getDeclaredMethod("seekToPosition", long.class);
-                        seek.setAccessible(true);
-                        seek.invoke(first, (long) duration - 5000L);
-                    } catch (ReflectiveOperationException error) {
-                        throw new AssertionError(error);
-                    }
-                });
-                PlayerActivity next = (PlayerActivity) inst.waitForMonitorWithTimeout(nextMonitor, 23000);
-                assertTrue("自然播完后未启动下一条播放器", next != null && next != first);
-                activePlayer.set(next);
-                waitForQueuedLocalPlayback(inst, next, nextAid, nextCid, 250);
-                assertEquals(1, lookups.get());
-                assertEquals(1, streams.get());
-                assertEquals(0, writes.get());
-                assertTrue(next.getIntent().getBooleanExtra(WatchLaterQueue.EXTRA_ACTIVE, false));
-                assertFalse(next.getIntent().getBooleanExtra(WatchLaterQueue.EXTRA_HAS_NEXT, true));
-                inst.runOnMainSync(next::finish);
-                activePlayer.set(null);
-            }
+                    .putExtra(WatchLaterQueue.EXTRA_ITEMS, new long[]{firstAid, nextAid})
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // The parent handles the child result and may finish itself. Do not let
+            // ActivityScenario.close() concurrently drive that lifecycle to DESTROYED.
+            jump = (JumpToPlayerActivity) inst.startActivitySync(launch);
+            first = (PlayerActivity) inst.waitForMonitorWithTimeout(firstMonitor, 14000);
+            assertTrue("跳转页未启动当前视频", first != null);
+            waitForQueuedLocalPlayback(inst, first, firstAid, firstCid, 5000);
+            assertEquals("当前稿件未播完不能请求下一条", 0, lookups.get());
+            nextMonitor = inst.addMonitor(PlayerActivity.class.getName(), null, false);
+            final PlayerActivity firstPlayer = first;
+            inst.runOnMainSync(() -> {
+                try {
+                    int duration = field("video_all").getInt(firstPlayer);
+                    assertTrue("测试片源太短", duration >= 25000);
+                    Method seek = PlayerActivity.class.getDeclaredMethod("seekToPosition", long.class);
+                    seek.setAccessible(true);
+                    seek.invoke(firstPlayer, (long) duration - 5000L);
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            next = (PlayerActivity) inst.waitForMonitorWithTimeout(nextMonitor, 23000);
+            assertTrue("自然播完后未启动下一条播放器", next != null && next != first);
+            waitForQueuedLocalPlayback(inst, next, nextAid, nextCid, 250);
+            assertEquals(1, lookups.get());
+            assertEquals(1, streams.get());
+            assertEquals(0, writes.get());
+            assertTrue(next.getIntent().getBooleanExtra(WatchLaterQueue.EXTRA_ACTIVE, false));
+            assertFalse(next.getIntent().getBooleanExtra(WatchLaterQueue.EXTRA_HAS_NEXT, true));
+            awaitDestroyed(inst, first, "自然播完的旧播放器应销毁");
+            inst.runOnMainSync(next::finish);
+            awaitDestroyed(inst, next, "退出的下一条播放器应销毁");
+            awaitDestroyed(inst, jump, "下一条正常返回后跳转页应自行退出");
         } finally {
-            PlayerActivity stillOpen = activePlayer.get();
-            if (stillOpen != null) inst.runOnMainSync(stillOpen::finish);
+            final JumpToPlayerActivity remainingJump = jump;
+            final Activity remainingFirst = first != null ? first
+                    : firstMonitor == null ? null : firstMonitor.getLastActivity();
+            final Activity remainingNext = next != null ? next
+                    : nextMonitor == null ? null : nextMonitor.getLastActivity();
+            inst.runOnMainSync(() -> {
+                // Finish the parent first on a failure, so outstanding callbacks cannot open another player.
+                finishIfOpen(remainingJump);
+                finishIfOpen(remainingNext);
+                finishIfOpen(remainingFirst);
+            });
+            inst.waitForIdleSync();
             if (firstMonitor != null) inst.removeMonitor(firstMonitor);
             if (nextMonitor != null) inst.removeMonitor(nextMonitor);
             processClient.compareAndSet(fixture, oldClient);
@@ -444,6 +458,21 @@ public class PlayerResumeDeviceTest {
             }
             restore.commit();
         }
+    }
+
+    private static void finishIfOpen(Activity activity) {
+        if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) activity.finish();
+    }
+
+    private static void awaitDestroyed(Instrumentation inst, Activity activity, String message) {
+        long deadline = SystemClock.elapsedRealtime() + 5000L;
+        AtomicReference<Boolean> destroyed = new AtomicReference<>(false);
+        do {
+            inst.runOnMainSync(() -> destroyed.set(activity.isDestroyed()));
+            if (destroyed.get()) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail(message);
     }
 
     private static void waitForQueuedLocalPlayback(Instrumentation inst, PlayerActivity activity,
