@@ -299,7 +299,7 @@ public final class SettingsBackupUtil {
             "qookie_menu_enable", "qookie_menu_style",
             "player_show_clock", "player_show_online", "player_show_viewpoints",
             "player_speed_remember", "player_speed_value", "player_subtitle_ai_allowed",
-            "player_subtitle_autoshow", "player_subtitle_delta", "player_subtitle_offset_y",
+            "player_subtitle_autoshow", "player_subtitle_delta", "player_subtitle_offset_y", "player_subtitle_start_mode",
             "player_subtitle_text_size", "player_swipe_seek", "player_swipe_seek_scale",
             "player_ui_legacy_control", "player_ui_round", "player_ui_showDanmakuBtn",
             "player_ui_showPageBtn", "player_ui_showQualityBtn", "player_ui_showRotateBtn",
