@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_font_system">当前字体：系统默认</string>
+    <string name="ui_font_custom">当前字体：自定义</string>
+    <string name="ui_font_pick">选择字体文件</string>
+    <string name="ui_font_reset">恢复系统字体</string>
+    <string name="ui_font_installed">已应用字体，重新进入页面可查看效果</string>
+    <string name="ui_font_invalid">字体未更换。请选择设备支持的 TTF、OTF 或 TTC 文件（最大 32 MB）</string>
+    <string name="ui_font_picker_missing">设备没有可用的文件选择器，未更换字体</string>
+    <string name="ui_font_reset_error">无法删除自定义字体，设置未变更</string>
+</resources>

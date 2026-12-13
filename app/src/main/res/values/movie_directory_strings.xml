@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="movie_directory_title">电影</string>
+    <string name="movie_directory_menu_toggle">显示“电影”</string>
+    <string name="movie_directory_search">搜索</string>
+    <string name="movie_directory_search_hint">搜索电影</string>
+    <string name="movie_directory_search_active">搜索：%1$s</string>
+    <string name="movie_directory_empty">没有符合条件的电影</string>
+    <string name="movie_directory_search_failed">电影搜索失败，请下拉重试</string>
+    <string name="movie_directory_more">继续查找</string>
+    <string name="movie_directory_continue_hint">这些结果中没有电影，可继续查找</string>
+</resources>

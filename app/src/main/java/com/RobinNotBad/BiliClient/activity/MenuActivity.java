@@ -10,7 +10,6 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.text.Spannable;
 import android.text.SpannableString;
-import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.util.Log;
 import android.util.Pair;
@@ -30,6 +29,7 @@ import com.RobinNotBad.BiliClient.api.MessageApi;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity;
+import com.RobinNotBad.BiliClient.activity.dynamic.FollowVideosActivity;
 import com.RobinNotBad.BiliClient.activity.live.RecommendLiveActivity;
 import com.RobinNotBad.BiliClient.activity.message.MessageActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
@@ -53,12 +53,14 @@ import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
 import com.RobinNotBad.BiliClient.util.QookieWheelPaging;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.MenuVisibility;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.RobinNotBad.BiliClient.util.UpdateLog;
+import com.RobinNotBad.BiliClient.util.UpdateLogPolicy;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
@@ -71,6 +73,9 @@ import java.util.Objects;
 //2023-07-14
 
 public class MenuActivity extends BaseActivity {
+
+    private static final String MORE_MENU_KEY = "__hidden_menu";
+    private final List<String> hiddenMenuKeys = new ArrayList<>();
 
     private String from;
     private MaterialButton dynamicButton;
@@ -105,6 +110,7 @@ public class MenuActivity extends BaseActivity {
                     if (SharedPreferencesUtil.DYNAMIC_UPDATE_NUM.equals(key)
                             || SharedPreferencesUtil.MESSAGE_UPDATE_NUM.equals(key)
                             || SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE.equals(key)
+                            || SharedPreferencesUtil.MENU_PRIVATE_DND.equals(key)
                             || SharedPreferencesUtil.mid.equals(key)) {
                         runOnUiThread(MenuActivity.this::refreshBadges);
                     }
@@ -119,6 +125,7 @@ public class MenuActivity extends BaseActivity {
     public static final Map<String, Pair<String, Class<? extends InstanceActivity>>> btnNames = new LinkedHashMap<>() {{
         put("recommend", new Pair<>("推荐", RecommendActivity.class));
         put("bangumi", new Pair<>("番剧", BangumiActivity.class));
+        put("movie", new Pair<>("电影", com.RobinNotBad.BiliClient.activity.video.MovieActivity.class));
         put("short_video", new Pair<>("短视频", ShortVideoPlayerActivity.class));
         put("popular", new Pair<>("热门", PopularActivity.class));
         put("hotsearch", new Pair<>("热搜", HotSearchActivity.class));
@@ -128,6 +135,7 @@ public class MenuActivity extends BaseActivity {
         put("timeline", new Pair<>("时间线", TimelineActivity.class));
         put("search", new Pair<>("搜索", SearchActivity.class));
         put("dynamic", new Pair<>("动态", DynamicActivity.class));
+        put("follow_videos", new Pair<>("关注投稿", FollowVideosActivity.class));
         put("myspace", new Pair<>("我的", MySpaceActivity.class));
         put("message", new Pair<>("消息", MessageActivity.class));
         put("local", new Pair<>("缓存", LocalListActivity.class));
@@ -170,22 +178,20 @@ public class MenuActivity extends BaseActivity {
 
         btnList = parseSortConf(sortConf);
 
-        if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) {
-            btnList.add(0, "login");
-            btnList.remove("dynamic");
-            btnList.remove("message");
-            btnList.remove("myspace");
+        boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+        java.util.Iterator<String> it = btnList.iterator();
+        while (it.hasNext()) {
+            String key = it.next();
+            if (!MenuVisibility.allowed(key, signedIn)) it.remove();
+            else if (!MenuVisibility.enabled(key)) {
+                hiddenMenuKeys.add(key);
+                it.remove();
+            }
         }
-
-        //入口开关：默认值见各项第二个参数，用户可在「设置 → 菜单」里关掉
-        if (!SharedPreferencesUtil.getBoolean("menu_bangumi", true)) btnList.remove("bangumi");
-        if (!SharedPreferencesUtil.getBoolean("menu_short_video", true)) btnList.remove("short_video");
-        if (!SharedPreferencesUtil.getBoolean("menu_popular", true)) btnList.remove("popular");
-        if (!SharedPreferencesUtil.getBoolean("menu_hotsearch", true)) btnList.remove("hotsearch");
-        if (!SharedPreferencesUtil.getBoolean("menu_precious", false)) btnList.remove("precious");
-        if (!SharedPreferencesUtil.getBoolean("menu_ranking", false)) btnList.remove("ranking");
-        if (!SharedPreferencesUtil.getBoolean("menu_live", false)) btnList.remove("live");
-        if (!SharedPreferencesUtil.getBoolean("menu_timeline", false)) btnList.remove("timeline");
+        if (!signedIn) btnList.add(0, "login");
+        if (!hiddenMenuKeys.isEmpty() && SharedPreferencesUtil.getBoolean(MenuVisibility.KEY_SHOW_MORE, false)) {
+            btnList.add(MORE_MENU_KEY);
+        }
 
         btnList.add("exit"); //如果你希望用户手动把退出按钮排到第一个（
 
@@ -239,9 +245,7 @@ public class MenuActivity extends BaseActivity {
                 int badge = 0;
                 if (btn.equals("dynamic") && dynamicUpdateNum > 0) badge = dynamicUpdateNum;
                 else if (btn.equals("message") && messageUpdateNum > 0) badge = messageUpdateNum;
-                String label = btn.equals("exit") ? "退出"
-                        : btn.equals("login") ? "登录"
-                        : Objects.requireNonNull(btnNames.get(btn)).first;
+                String label = wheelLabel(btn);
                 entries.add(new MenuGridAdapter.MenuEntry(btn, label, menuIconRes(btn), badge));
             }
             menuGridAdapter.setEntries(entries);
@@ -269,7 +273,7 @@ public class MenuActivity extends BaseActivity {
                         updateLegacyMessageBadge(messageUpdateNum);
                         break;
                     default:
-                        materialButton.setText(Objects.requireNonNull(btnNames.get(btn)).first);
+                        materialButton.setText(wheelLabel(btn));
                         break;
                 }
                 materialButton.setOnClickListener(view -> killAndJump(btn));
@@ -295,19 +299,40 @@ public class MenuActivity extends BaseActivity {
         //把 onCreate 期间可能刚刚返回的未读数补到菜单上（旧版按钮/新版徽章都走这里）
         refreshBadges();
 
-        //首次安装/升级到新版本后，首次进入主菜单时自动打开当前版本的更新日志
-        String lastVersion = SharedPreferencesUtil.getString(SharedPreferencesUtil.last_version, "");
-        if (!BuildConfig.VERSION_NAME.equals(lastVersion)) {
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.last_version, BuildConfig.VERSION_NAME);
-            int logIndex = UpdateLog.indexOf(BuildConfig.VERSION_NAME);
-            if (logIndex >= 0) {
-                Intent logIntent = new Intent(this, UpdateLogActivity.class);
-                logIntent.putExtra("version_index", logIndex);
-                startActivity(logIntent);
-            }
-        }
+        maybeShowUpgradeLog();
 
         Log.e("debug", "MenuActivity onCreate in: " + (System.currentTimeMillis() - time));
+    }
+
+    private void maybeShowUpgradeLog() {
+        // 「last_version」是旧版 String 键，原类型保留；内部构建号另存为 Int。
+        final int current = BuildConfig.VERSION_CODE;
+        int seen = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, -1);
+        if (seen >= current) return;
+        String legacy = seen <= 0
+                ? SharedPreferencesUtil.getString(SharedPreferencesUtil.last_version, "") : "";
+        boolean installedOverOld = seen <= 0 && legacy.isEmpty() && wasPackageUpdated();
+        boolean upgraded = UpdateLogPolicy.isUpgrade(current, seen, BuildConfig.VERSION_NAME,
+                legacy, installedOverOld);
+        SharedPreferencesUtil.getSharedPreferences().edit()
+                .putInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, current)
+                .putString(SharedPreferencesUtil.last_version, BuildConfig.VERSION_NAME)
+                .apply();
+        int logIndex = UpdateLog.indexOf(BuildConfig.VERSION_NAME);
+        if (upgraded && logIndex >= 0) {
+            Intent logIntent = new Intent(this, UpdateLogActivity.class);
+            logIntent.putExtra("version_index", logIndex);
+            startActivity(logIntent);
+        }
+    }
+
+    private boolean wasPackageUpdated() {
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.lastUpdateTime > info.firstInstallTime;
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            return false;
+        }
     }
 
     @Override
@@ -455,6 +480,7 @@ public class MenuActivity extends BaseActivity {
     private String wheelLabel(String key) {
         if ("exit".equals(key)) return "退出";
         if ("login".equals(key)) return "登录";
+        if (MORE_MENU_KEY.equals(key)) return getString(R.string.menu_sections_more);
         return Objects.requireNonNull(btnNames.get(key)).first;
     }
 
@@ -501,6 +527,7 @@ public class MenuActivity extends BaseActivity {
                 return R.drawable.icon_home;
             case "bangumi":
                 return R.drawable.icon_bangumi;
+            case "movie":
             case "short_video":
                 return R.drawable.icon_play_16;
             case "popular":
@@ -519,6 +546,8 @@ public class MenuActivity extends BaseActivity {
                 return R.drawable.icon_search;
             case "dynamic":
                 return R.drawable.icon_followings;
+            case "follow_videos":
+                return R.drawable.icon_play_16;
             case "myspace":
             case "login":
                 return R.drawable.icon_person;
@@ -585,11 +614,33 @@ public class MenuActivity extends BaseActivity {
     }
 
     private void killAndJump(String name) {
+        if (MORE_MENU_KEY.equals(name)) {
+            boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+            ArrayList<String> choices = new ArrayList<>();
+            for (String key : hiddenMenuKeys) {
+                if (MenuVisibility.allowed(key, signedIn)) choices.add(key);
+            }
+            if (choices.isEmpty()) return;
+            String[] labels = new String[choices.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = wheelLabel(choices.get(i));
+            new AdaptiveDialog.Builder(this)
+                    .setTitle(R.string.menu_sections_more)
+                    .setItems(labels, (dialog, which) -> {
+                        String key = choices.get(which);
+                        if (MenuVisibility.allowed(key, SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0))
+                            killAndJump(key);
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
         if ("exit".equals(name)) {
             confirmExit();
             return;
         }
         if (btnNames.containsKey(name)) {
+            if (!MenuVisibility.allowed(name, SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0))
+                return;
             Class<? extends InstanceActivity> target = Objects.requireNonNull(btnNames.get(name)).second;
             InstanceActivity top = BiliTerminal.getInstanceActivityOnTop();
             //只有「点的正是菜单打开时所在的那一页，且那一页真的还活着」才只关菜单回旧页。
@@ -645,45 +696,8 @@ public class MenuActivity extends BaseActivity {
         finish();
     }
 
-    /**
-     * 解析「菜单排序」配置。
-     *
-     * <p>老实现要求「配置项数 == btnNames.size()」，于是每加一个菜单项，所有人的自定义顺序都会被打回
-     * 默认顺序。这里改成：只校验每一项都是已知 key（脏配置才回默认），然后把本次新增的项按默认顺序
-     * 补到末尾——加「短视频」入口不会再把老用户的排序清掉。
-     */
     private List<String> parseSortConf(String sortConf) {
-        if (TextUtils.isEmpty(sortConf)) return getDefaultSortList();
-        List<String> parsed = new ArrayList<>();
-        for (String name : sortConf.split(";")) {
-            if (TextUtils.isEmpty(name)) continue;
-            if (!btnNames.containsKey(name)) return getDefaultSortList();
-            if (!parsed.contains(name)) parsed.add(name);
-        }
-        for (String name : getDefaultSortList()) {
-            if (!parsed.contains(name)) parsed.add(name);
-        }
-        return parsed;
-    }
-
-    private List<String> getDefaultSortList() {
-        return new ArrayList<>() {{
-            add("recommend");
-            add("bangumi");
-            add("short_video");
-            add("popular");
-            add("hotsearch");
-            add("precious");
-            add("ranking");
-            add("live");
-            add("timeline");
-            add("search");
-            add("dynamic");
-            add("myspace");
-            add("message");
-            add("local");
-            add("settings");
-        }};
+        return MenuVisibility.sortedKeys(sortConf, btnNames.keySet());
     }
 
     @Override

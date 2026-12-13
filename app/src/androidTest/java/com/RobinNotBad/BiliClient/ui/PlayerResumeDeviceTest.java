@@ -20,7 +20,9 @@ import android.view.PixelCopy;
 import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
+import android.widget.TextView;
 import androidx.lifecycle.Lifecycle;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -28,6 +30,10 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -313,6 +319,122 @@ public class PlayerResumeDeviceTest {
             assertTrue("前台自然播完后应通知跳转页推进",
                     result.getResultData().getBooleanExtra(WatchLaterQueue.EXTRA_ADVANCE, false));
         }
+    }
+
+    @Test(timeout = 40000) public void pausedCacheSubtitleOffClearsTextInTheSameUiTurn() throws Exception {
+        String[] modified = {"player_ui_style", "player_subtitle_start_mode", "player_subtitle_autoshow",
+                "player_audio_only", "player_hide_play_button"};
+        java.util.Map<String, ?> before = prefs.getAll();
+        File folder = File.createTempFile("local-subtitle-smoke-", ".dir", context.getCacheDir());
+        assertTrue(folder.delete() && folder.mkdir());
+        File media = new File(folder, "video.mp4");
+        File subtitleDir = new File(folder, "subtitles");
+        File subtitle = new File(subtitleDir, "中文（中国）.json");
+        final String cue = "离线字幕暂停回归";
+        try {
+            assertTrue(prefs.edit().putInt("player_ui_style", 0)
+                    .putInt("player_subtitle_start_mode", 1)
+                    .putBoolean("player_subtitle_autoshow", false)
+                    .putBoolean("player_audio_only", false)
+                    .putBoolean("player_hide_play_button", false).commit());
+            Intent launch = intent();
+            copyFixture(new File(launch.getStringExtra("url")), media);
+            assertTrue(subtitleDir.mkdir());
+            try (FileOutputStream out = new FileOutputStream(subtitle)) {
+                String json = "{\"body\":[{\"from\":0,\"to\":44,\"content\":\"" + cue + "\"}]}";
+                out.write(json.getBytes(StandardCharsets.UTF_8));
+            }
+            // The cache player uses this local path's parent for subtitles, even with no danmaku file.
+            launch.putExtra("url", media.getAbsolutePath())
+                    .putExtra("danmaku", new File(folder, "danmaku.xml").getAbsolutePath());
+            try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(launch)) {
+                awaitSubtitleUi(player, "离线中文轨未自动显示", 20000, activity -> {
+                    TextView text = activity.findViewById(R.id.text_subtitle);
+                    return text != null && text.getVisibility() == View.VISIBLE
+                            && cue.contentEquals(text.getText()) && playerIsPlaying(activity);
+                });
+                player.onActivity(activity -> {
+                    assertTrue("播放暂停键未响应", activity.findViewById(R.id.button_video).performClick());
+                    assertFalse("切换字幕前必须已暂停", playerIsPlaying(activity));
+                    assertTrue("更多按钮未响应", activity.findViewById(R.id.menu_btn).performClick());
+                    assertTrue("字幕按钮未响应", activity.findViewById(R.id.subtitle_btn).performClick());
+                });
+                awaitSubtitleUi(player, "离线字幕列表未展开", 5000, activity -> {
+                    RecyclerView list = activity.findViewById(R.id.subtitle_list);
+                    return activity.findViewById(R.id.subtitle_card).getVisibility() == View.VISIBLE
+                            && list.getAdapter() != null && list.getAdapter().getItemCount() == 2;
+                });
+                player.onActivity(activity -> {
+                    RecyclerView list = activity.findViewById(R.id.subtitle_list);
+                    list.scrollToPosition(1); // one real track plus the final OFF row
+                });
+                awaitSubtitleUi(player, "未找到不显示字幕的实际列表条目", 5000, activity -> {
+                    RecyclerView list = activity.findViewById(R.id.subtitle_list);
+                    return list.findViewHolderForAdapterPosition(1) != null;
+                });
+                player.onActivity(activity -> {
+                    TextView text = activity.findViewById(R.id.text_subtitle);
+                    RecyclerView list = activity.findViewById(R.id.subtitle_list);
+                    RecyclerView.ViewHolder holder = list.findViewHolderForAdapterPosition(1);
+                    assertTrue("字幕项在点击前被回收", holder != null);
+                    TextView off = holder.itemView.findViewById(R.id.chip_text);
+                    assertEquals("不显示字幕", off.getText().toString());
+                    assertFalse("仍应处于暂停态", playerIsPlaying(activity));
+                    assertEquals("关字幕前必须有真实可见字幕", View.VISIBLE, text.getVisibility());
+                    assertEquals(cue, text.getText().toString());
+                    assertTrue("不显示字幕项未响应", off.performClick());
+                    // Same UI turn: do not let a future playback tick hide the line for us.
+                    assertEquals(View.GONE, text.getVisibility());
+                    assertEquals("", text.getText().toString());
+                    assertFalse("关字幕不应恢复播放", playerIsPlaying(activity));
+                });
+            }
+        } finally {
+            SharedPreferences.Editor restore = prefs.edit();
+            for (String key : modified) {
+                Object value = before.get(key);
+                if (value instanceof Boolean) restore.putBoolean(key, (Boolean) value);
+                else if (value instanceof Integer) restore.putInt(key, (Integer) value);
+                else restore.remove(key);
+            }
+            restore.commit();
+            subtitle.delete();
+            subtitleDir.delete();
+            media.delete();
+            folder.delete();
+        }
+    }
+
+    private static void copyFixture(File file, File target) throws IOException {
+        try (FileInputStream in = new FileInputStream(file); FileOutputStream out = new FileOutputStream(target)) {
+            byte[] buffer = new byte[32 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+        }
+    }
+
+    private static boolean playerIsPlaying(PlayerActivity activity) {
+        try {
+            return field("isPlaying").getBoolean(activity);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private interface SubtitleUiCondition {
+        boolean test(PlayerActivity activity);
+    }
+
+    private static void awaitSubtitleUi(ActivityScenario<PlayerActivity> scenario, String message,
+                                        long timeoutMillis, SubtitleUiCondition condition) {
+        long deadline = SystemClock.elapsedRealtime() + timeoutMillis;
+        do {
+            AtomicReference<Boolean> observed = new AtomicReference<>(false);
+            scenario.onActivity(activity -> observed.set(condition.test(activity)));
+            if (observed.get()) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail(message);
     }
 
     private Intent intent() {
