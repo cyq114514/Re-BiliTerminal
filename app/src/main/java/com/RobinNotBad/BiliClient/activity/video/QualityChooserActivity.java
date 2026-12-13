@@ -97,7 +97,7 @@ public class QualityChooserActivity extends BaseActivity {
 
                             // 强制高分辨率：把 API 没返回的高清晰度补进列表（标 [强制]），
                             // 点了走 DASH 双流下载并本地合并成 MP4。
-                            // 批量模式不加：下载 worker 用默认 fnval 取流，拿不到 4K/高码率，点了只会失败
+                            // 批量模式不加：普通批量下载仍走单文件，不逐 P 预检。
                             forcedQnByPosition.clear();
                             if (!batch && SharedPreferencesUtil.getBoolean("force_high_quality_options", true) && qns != null) {
                                 Set<Integer> existingQns = new HashSet<>();
@@ -171,11 +171,7 @@ public class QualityChooserActivity extends BaseActivity {
 
                                             PlayerData dashData = videoInfo.toPlayerData(page);
                                             dashData.qn = targetQn;
-                                            PlayerApi.getVideoDash(dashData, FORCED_FNVAL);
-                                            if (dashData.videoUrls.isEmpty()) {
-                                                runOnUiThread(() -> MsgUtil.showMsg("该视频没有 " + qualityName + " 的可用视频流"));
-                                                return;
-                                            }
+                                            PlayerApi.getVideoDashForDownload(dashData);
                                             String audioUrl = dashData.audioUrl != null ? dashData.audioUrl : "";
                                             if (!audioUrl.isEmpty() && !MediaMerger.supportsBFrameMuxing()) {
                                                 runOnUiThread(() -> MsgUtil.showMsg(
@@ -184,6 +180,8 @@ public class QualityChooserActivity extends BaseActivity {
                                             }
                                             PlayerApi.startDownloadingDash(videoInfo, page, targetQn, audioUrl);
                                             runOnUiThread(this::finish);
+                                        } catch (PlayerApi.DownloadQualityUnavailable e) {
+                                            runOnUiThread(() -> MsgUtil.showMsg(e.getMessage()));
                                         } catch (Exception e) {
                                             runOnUiThread(() -> {
                                                 MsgUtil.showMsg("获取清晰度信息失败：" + e.getMessage());

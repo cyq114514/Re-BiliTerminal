@@ -221,21 +221,13 @@ public class DownloadService extends Service {
                     } else if (dashCache) {
                         // DASH 双流下载（1080P 高码率/4K 等 durl 拿不到的清晰度）：
                         // 视频、音频各下一份后在本地 remux 成单个 MP4
-                        PlayerApi.getVideoDash(data);
+                        PlayerApi.getVideoDashForDownload(data);
                         urls_video = new ArrayList<>(data.videoUrls);
                         if (urls_video.isEmpty() && data.videoUrl != null && !data.videoUrl.isEmpty())
                             urls_video.add(data.videoUrl);
                         urls_audio = new ArrayList<>(data.audioUrls);
                         if (urls_audio.isEmpty() && data.audioUrl != null && !data.audioUrl.isEmpty())
                             urls_audio.add(data.audioUrl);
-                        if (urls_video.isEmpty()) {
-                            // DASH 没给视频流（不该发生）：退回普通单文件取流兜底
-                            PlayerApi.getVideo(data, true);
-                            urls_video = new ArrayList<>(data.videoUrls);
-                            if (urls_video.isEmpty() && data.videoUrl != null && !data.videoUrl.isEmpty())
-                                urls_video.add(data.videoUrl);
-                            urls_audio = null;
-                        }
                     } else if ("video_pgc".equals(task.downloadType)) {
                         //番剧缓存：pgc/player/web/v2/playurl（PiliPlus 同款），返回 durl 分段 mp4，
                         //音视频已混合，不需要 remux。落盘仍走 type=video_single 的既有分支。
@@ -258,7 +250,9 @@ public class DownloadService extends Service {
                 } catch (JSONException e) {
                     setState(task.id, "error");
                     skippedLinks++;
-                    notifyResult("下载失败", "下载链接获取失败：\n" + task.name_short,
+                    String reason = e instanceof PlayerApi.DownloadQualityUnavailable
+                            ? e.getMessage() : "下载链接获取失败";
+                    notifyResult("下载失败", reason + "：\n" + task.name_short,
                             (int) (task.id % 100) + 100, queueIntent);
                     section = null;
                     refreshDownloadList();
