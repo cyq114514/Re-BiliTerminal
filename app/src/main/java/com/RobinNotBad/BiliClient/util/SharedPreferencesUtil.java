@@ -227,6 +227,7 @@ public class SharedPreferencesUtil {
     public static String refresh_token = "refresh_token";
     public static String setup = "setup";
     public static String last_version = "last_version";
+    public static final String UPDATE_LOG_SEEN_CODE = "update_log_seen_code";
     public static String player = "player";
     public static String padding_horizontal = "padding_horizontal";
     public static String padding_vertical = "padding_vertical";
