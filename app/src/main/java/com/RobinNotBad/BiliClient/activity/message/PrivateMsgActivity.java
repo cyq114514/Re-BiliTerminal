@@ -23,12 +23,14 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.adapter.message.PrivateMsgAdapter;
 import com.RobinNotBad.BiliClient.api.ImageApi;
 import com.RobinNotBad.BiliClient.api.PrivateMsgApi;
+import com.RobinNotBad.BiliClient.api.UserInfoApi;
 import com.RobinNotBad.BiliClient.model.PrivateMessage;
 import com.RobinNotBad.BiliClient.ui.widget.BowSendButton;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
@@ -49,7 +51,6 @@ public class PrivateMsgActivity extends BaseActivity {
     List<PrivateMessage> list = Collections.synchronizedList(new ArrayList<>());
     JSONArray emoteArray = new JSONArray();
     RecyclerView msgView;
-    /** 嵌入列表顶部、随滚动的刷新按钮；点击等价于一次 refresh() */
     /** 首屏加载指示：数据回来前 msg_view 是空的，用户看到的是"顿一下但没有加载中" */
     View msgLoading;
     EditText contentEt;
@@ -79,11 +80,12 @@ public class PrivateMsgActivity extends BaseActivity {
         if (v != null) v.setOnClickListener(listener);
     }
 
+    /** 陌生人发送受限提示（对方未回关且从未回复过时显示） */
+    private TextView strangerMessageWarning;
     View layout_input;
     PrivateMsgAdapter adapter;
     long uid;
     boolean isLoadingMore = false;
-    Timer refreshTimer;
     /** 滚动停稳后延迟恢复输入区/发送键的定时器 */
     Timer animTimer;
     //经典主题输入区动画可见态；qookie 主题弓形发送键动画可见态
@@ -96,7 +98,27 @@ public class PrivateMsgActivity extends BaseActivity {
             com.RobinNotBad.BiliClient.activity.settings.SettingQookiePrivateMsgActivity.HIDE_THRESHOLD_DEFAULT;
     private float scrollHideAccumPx = 0f;
     private int scrollHideThresholdPx = -1; // -1 表示尚未按密度计算
-    //refreshTimer 在后台线程创建，onDestroy 可能早于它：靠该标志闭合"销毁后 Timer 才被创建"的竞态
+    /**
+     * 会话可见性感知轮询：进前台开、退后台停。
+     * 旧实现是一个从创建跑到 onDestroy 的 Timer——页面切到后台仍每 15 秒拉一次消息（费电费流量）。
+     */
+    private final ForegroundTicker refreshTicker = new ForegroundTicker(15000, () -> refresh());
+    /** 页面是否在前台。refresh 的定时入口/回包都先看这个，退后台不再追加请求 */
+    private boolean chatVisible;
+    /** 可见性纪元：每次 onStart/onStop 自增，用来丢弃"退后台那一刻还在飞"的回包 */
+    private volatile int visibilityEpoch;
+    /** 消息历史是否已回（决定陌生人横幅能否判定，也决定 onStart 要不要立刻刷新） */
+    private boolean messageHistoryLoaded;
+    /** 对方未回关（陌生人）：配合「已回复过没有」决定是否显示发送受限提示横幅 */
+    private boolean isNonMutualContact;
+    /** 互关查询的请求号：连点返回/切会话时只认最后一次结果 */
+    private int relationRequestId;
+    /** 输草稿所属账号：切账号后不再读写原账号的草稿键 */
+    private long draftAccountId;
+    /** 草稿版本号：每次输入自增，用于判断"回包时草稿是否还是发送时那一份" */
+    private long draftRevision;
+    /** 上次因为发送成功而清空的版本号：onPause 的 saveDraft 不要把这个"已发出去"的文本再写回 */
+    private long clearedBySendRevision = -1;
     volatile boolean destroyed;
     //图片上传+发送进行中禁止再次触发，防止连点重复发图
     volatile boolean sendingImage;
@@ -330,6 +352,8 @@ public class PrivateMsgActivity extends BaseActivity {
         msgView = findViewById(R.id.msg_view);
         msgLoading = findViewById(R.id.msg_loading);
         contentEt = findViewById(R.id.msg_input_et);
+        //避免框架把上一账号的输入通过保存的 View 状态恢复；草稿只从「账号+会话」键读取
+        contentEt.setSaveEnabled(false);
         //hint 跑马灯覆盖层（2026-11-14 反馈）：TextView 的 marquee 不作用于 hint，
         //未输入且未聚焦时用覆盖层展示长文案滚动；applyTo 会设 focusable(true)，
         //这里关掉并保持 clickable=false，触摸穿透到下层 EditText 处理聚焦与光标
@@ -347,6 +371,8 @@ public class PrivateMsgActivity extends BaseActivity {
 
             @Override
             public void afterTextChanged(Editable s) {
+                //每次输入自增：发送回包时用它判断用户有没有在等待期间继续打字
+                draftRevision++;
                 updateHintMarquee();
             }
         });
@@ -437,9 +463,19 @@ public class PrivateMsgActivity extends BaseActivity {
 
         Intent intent = getIntent();
         uid = intent.getLongExtra("uid", 114514);
-        Log.e("", String.valueOf(uid));
-        //恢复上次退出时留下的草稿（按 uid 隔离），光标放到末尾
+        //草稿按「账号 + 会话」隔离：换账号后不再读写原账号的键，避免把 A 的草稿发到 B 的会话
+        draftAccountId = currentAccountId();
+        //恢复上次退出时留下的草稿，光标放到末尾
         restoreDraft();
+
+        //陌生人提示横幅：对方未回关且从未回复过时，提示"私信发送数量可能受限"。
+        //失败/无此布局（经典布局也有）都只是不显示，不影响其它功能
+        strangerMessageWarning = findViewById(R.id.stranger_message_warning);
+        if (strangerMessageWarning != null) {
+            strangerMessageWarning.setTextColor(
+                    com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getOnSurfaceVariant());
+            strangerMessageWarning.setVisibility(View.GONE);
+        }
 
         //拦截风险提示改成可关闭的弹窗（用户反馈 2026-11-07）：点「不再提醒」写偏好，
         //也可以在 设置 → 偏好设置 → 功能 →「私信拦截提示」里重新打开
@@ -485,6 +521,9 @@ public class PrivateMsgActivity extends BaseActivity {
                     manager.setStackFromEnd(true);
                     msgView.setLayoutManager(manager);
                     msgView.setAdapter(adapter);
+                    messageHistoryLoaded = true;
+                    updateStrangerMessageWarning();
+                    queryRelationForWarning();
                     //列表已上屏，同帧收掉首屏转圈：避免"转圈先停、消息后到"的空窗
                     if (msgLoading != null) msgLoading.setVisibility(View.GONE);
                     msgView.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -545,21 +584,7 @@ public class PrivateMsgActivity extends BaseActivity {
                         }
                     });
 
-                    Timer newRefreshTimer = new Timer();
-                    refreshTimer = newRefreshTimer;
-                    //赋值后复核销毁位：页面在后台加载完成前被关掉时，onDestroy 只 cancel 到 null，
-                    //不在这里自取消就会留下一个 15s 周期、强持有 Activity 的孤儿 Timer 线程
-                    if (destroyed) {
-                        newRefreshTimer.cancel();
-                        refreshTimer = null;
-                        return;
-                    }
-                    newRefreshTimer.schedule(new TimerTask() {
-                        @Override
-                        public void run() {
-                            refresh();
-                        }
-                    }, 15000, 15000);
+                    //轮询不在这里起：由 onStart/onStop 驱动 ForegroundTicker（可见才拉，退后台即停）
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
@@ -578,59 +603,75 @@ public class PrivateMsgActivity extends BaseActivity {
         bindAuxClick(R.id.pic_btn, picClick);
     }
 
-    /** 展开态点击弓形「发送」键：执行文本发送（从原 sendBtn 点击逻辑抽出）。 */
+    /**
+     * 发送文本（展开态点弓形「发送」键）。
+     *
+     * <p>点下的瞬间在**主线程**冻结三样东西：文本、草稿版本号、当前账号，之后的网络线程再也不碰
+     * EditText。旧实现在后台线程读 {@code contentEt.getText()}，且回包后无条件 {@code setText("")}：
+     * 弱网等待期间用户接着打的字会被整段抹掉（丢字），读到的也可能已经是改过的内容。
+     * 现在只有「草稿仍与发送时完全一致」才清空并收起输入区。
+     */
     private void performSendText() {
-        //文本发送此前无防抖，连点重复发两条（图片路径有 sendingImage 守卫，文本没有）（E-02）。
-        //现在统一走 SendGuard：3 秒内同一会话只放行一次，重复点击会明确提示「请勿频繁点击」
+        String key = PrivateMsgDraftSnapshot.key(draftAccountId, uid);
+        if (key == null || currentAccountId() != draftAccountId) {
+            MsgUtil.showMsg("请重新进入当前账号的会话");
+            return;
+        }
+        String text = contentEt.getText().toString();
+        if (text.trim().isEmpty()) {
+            MsgUtil.showMsg("你还木有输入喵~");
+            return;
+        }
+        if (sendingText) {
+            MsgUtil.showMsg("上一条还在发送，稍等喵~");
+            return;
+        }
+        if (!SendGuard.tryAcquire(key)) return;
+        sendingText = true;
+        PrivateMsgDraftSnapshot sent = new PrivateMsgDraftSnapshot(draftAccountId, uid, draftRevision,
+                text, SharedPreferencesUtil.getString(key, null));
         CenterThreadPool.run(() -> {
+            boolean success = false;
             try {
-                //保留原始文本（含首尾/连续换行），只用 trim 判断是否为空
-                String content = contentEt.getText().toString();
-                if (!content.trim().isEmpty()) {
-                    //「发送成功」之前不允许再发：SendGuard 只挡 3 秒，弱网下服务端回包更慢，
-                    //期间再点就会真发出去两条（1.4.5）
-                    if (sendingText) {
-                        runOnUiThread(() -> MsgUtil.showMsg("上一条还在发送，稍等喵~"));
-                        return;
-                    }
-                    if (!SendGuard.tryAcquire("private_msg_" + uid)) return;
-                    sendingText = true;
-                    // PiliPlus 格式：content 包裹为 JSON。
-                    // 原来手工拼串只转义双引号，正文出现 \n、\t、\\ 时会生成非法 JSON，
-                    // 服务端解析失败回"请求错误"——交给 JSONObject 按 JSON 规则转义
-                    String contentJson = new JSONObject().put("content", content).toString();
-                    JSONObject result = PrivateMsgApi.sendMsg(
-                            SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0),
-                            uid,
-                            PrivateMessage.TYPE_TEXT,
-                            System.currentTimeMillis() / 1000,
-                            contentJson);
-                    runOnUiThread(() -> {
-                        sendingText = false;
-                        if (result.optInt("code", -1) == 0) {
-                            //成功才清空；失败保留原文，避免用户辛苦打的字被丢掉
-                            contentEt.setText("");
-                            SharedPreferencesUtil.removeValue(draftKey());
-                            MsgUtil.showMsg("发送成功");
-                            refresh();
-                            //发送成功回到收起态（图纸初始态：仅底部发私信键）
-                            collapseInput();
-                        } else {
-                            String msg = result.optString("message", result.optString("msg", "发送失败"));
-                            //失败允许立刻重试，不让人干等 3 秒
-                            SendGuard.reset("private_msg_" + uid);
-                            MsgUtil.showMsg("发送失败：" + msg);
-                        }
-                    });
-                } else {
-                    runOnUiThread(() -> MsgUtil.showMsg("你还木有输入喵~"));
+                if (!destroyed && currentAccountId() == sent.accountId) {
+                    //PiliPlus 格式：content 包裹为 JSON。手工拼串只转义双引号，正文出现 \n / \t / \\
+                    //时会生成非法 JSON，服务端回"请求错误"——交给 JSONObject 按 JSON 规则转义
+                    String contentJson = new JSONObject().put("content", sent.text).toString();
+                    JSONObject result = PrivateMsgApi.sendMsg(sent.accountId, sent.peerId,
+                            PrivateMessage.TYPE_TEXT, System.currentTimeMillis() / 1000, contentJson);
+                    success = result.optInt("code", -1) == 0;
                 }
-            } catch (Exception e) {
-                sendingText = false;
-                SendGuard.reset("private_msg_" + uid);
-                runOnUiThread(() -> MsgUtil.showMsg("发送失败：" + e.getMessage()));
+            } catch (Exception ignored) {
+                //请求、响应与异常字符串都可能包含会话内容，不写日志
             }
+            final boolean delivered = success;
+            runOnUiThread(() -> finishTextSend(sent, key, delivered));
         });
+    }
+
+    /** 回包处理：账号/会话/可见性都还一致才动输入框，草稿没被改过才清空。 */
+    private void finishTextSend(PrivateMsgDraftSnapshot sent, String key, boolean success) {
+        sendingText = false;
+        if (!success) SendGuard.reset(key); //失败允许立刻重试，不让人干等 3 秒
+        if (destroyed || isFinishing() || !chatVisible
+                || draftAccountId != sent.accountId || currentAccountId() != sent.accountId
+                || uid != sent.peerId) return;
+        if (!success) {
+            MsgUtil.showMsg("发送失败，请稍后重试");
+            return;
+        }
+        if (sent.matchesUnchangedDraft(currentAccountId(), uid, draftRevision,
+                contentEt.getText().toString())) {
+            contentEt.setText("");
+            clearedBySendRevision = draftRevision;
+            if (sent.matchesStoredDraft(SharedPreferencesUtil.getString(key, null))) {
+                SharedPreferencesUtil.removeValue(key);
+            }
+            //qookie：发送成功回到收起态（图纸初始态：仅底部发私信键）
+            if (qookieStyle) collapseInput();
+        }
+        MsgUtil.showMsg("发送成功");
+        refresh();
     }
 
     /** 发图前的确认：选图后不再直接上传，避免手滑发出。 */
@@ -643,21 +684,30 @@ public class PrivateMsgActivity extends BaseActivity {
                 .show();
     }
 
-    private String draftKey() {
-        return "private_msg_draft_" + uid;
+    private static long currentAccountId() {
+        return SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
     }
 
-    /** 按会话保存草稿；空白输入视为没有草稿，直接清键。 */
+    /** 当前账号下的会话草稿键；账号已经切走时返回 null（那就一个字节都不写，别覆盖别人） */
+    private String draftKey() {
+        if (currentAccountId() != draftAccountId) return null;
+        return PrivateMsgDraftSnapshot.key(draftAccountId, uid);
+    }
+
+    /** 按「账号 + 会话」保存草稿；空白输入视为没有草稿，直接清键。 */
     private void saveDraft() {
-        if (contentEt == null || uid <= 0) return;
+        String key = draftKey();
+        if (contentEt == null || key == null || draftRevision == clearedBySendRevision) return;
         String text = contentEt.getText().toString();
-        if (text.trim().isEmpty()) SharedPreferencesUtil.removeValue(draftKey());
-        else SharedPreferencesUtil.putString(draftKey(), text);
+        if (text.trim().isEmpty()) SharedPreferencesUtil.removeValue(key);
+        else SharedPreferencesUtil.putString(key, text);
     }
 
     private void restoreDraft() {
-        if (contentEt == null || uid <= 0) return;
-        String text = SharedPreferencesUtil.getString(draftKey(), "");
+        String key = draftKey();
+        if (contentEt == null || key == null) return;
+        //旧键 private_msg_draft_<uid> 不带账号，无法判断原所有者：不迁移、不读取、也不覆盖
+        String text = SharedPreferencesUtil.getString(key, "");
         if (!text.isEmpty()) {
             contentEt.setText(text);
             contentEt.setSelection(text.length());
@@ -695,6 +745,55 @@ public class PrivateMsgActivity extends BaseActivity {
         });
     }
     @Override
+    protected void onStart() {
+        super.onStart();
+        chatVisible = true;
+        visibilityEpoch++;
+        //进前台才开始轮询；onStart 不立即拉（首屏刚拉过，等一个周期），回到页面时补一次
+        refreshTicker.start(false);
+        if (messageHistoryLoaded) refresh();
+    }
+
+    @Override
+    protected void onStop() {
+        chatVisible = false;
+        visibilityEpoch++; //退后台瞬间还在飞的请求，回包时按纪元丢弃
+        refreshTicker.stop();
+        super.onStop();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        //首屏还没回来时查互关是白跑一趟（横幅要 messageHistoryLoaded 才会显示），
+        //所以首屏回调里也会调一次，两处都走同一个方法
+        if (messageHistoryLoaded) queryRelationForWarning();
+    }
+
+    /**
+     * 查一次「对方是否回关」，决定要不要挂陌生人发送受限提示。
+     *
+     * <p>自己给自己发、或消息列表里已经能看到对方回复过（hasPeerReply），都不必再打接口。
+     */
+    private void queryRelationForWarning() {
+        int requestId = ++relationRequestId;
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PRIVATE_MSG_WARN_ENABLE, true)
+                || uid == currentAccountId() || hasPeerReply()) {
+            isNonMutualContact = false;
+            updateStrangerMessageWarning();
+            return;
+        }
+        CenterThreadPool.run(() -> {
+            Boolean mutualFollow = UserInfoApi.getMutualFollow(uid);
+            runOnUiThread(() -> {
+                if (destroyed || isFinishing() || requestId != relationRequestId) return;
+                if (mutualFollow != null) isNonMutualContact = !mutualFollow;
+                updateStrangerMessageWarning();
+            });
+        });
+    }
+
+    @Override
     protected void onPause() {
         //正常返回/切后台都会走这里，把没发出去的文本留下来
         saveDraft();
@@ -703,10 +802,9 @@ public class PrivateMsgActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
-        saveDraft();
+        //onPause 已保存；销毁时不再用旧页面覆盖可能已重新打开的会话草稿
         destroyed = true;
-        if (refreshTimer != null) refreshTimer.cancel();
-        refreshTimer = null;
+        refreshTicker.stop();
         //停滚恢复定时器不取消会在页面销毁后继续持有 Activity
         if (animTimer != null) { animTimer.cancel(); animTimer = null; }
         //新消息闪烁定时器不取消会在页面销毁后继续持有 Activity
@@ -714,10 +812,32 @@ public class PrivateMsgActivity extends BaseActivity {
         super.onDestroy();
     }
 
+    /** 会话里对方（uid）是否已经回过话：系统/撤回消息与系统来源(8~11)不算。 */
+    private boolean hasPeerReply() {
+        if (!messageHistoryLoaded) return false;
+        for (PrivateMessage message : list) {
+            if (message != null && message.uid == uid && message.msgStatus == 0
+                    && message.type != PrivateMessage.TYPE_RETRACT
+                    && message.type != PrivateMessage.TYPE_SYSTEM
+                    && (message.msg_source < 8 || message.msg_source > 11)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void updateStrangerMessageWarning() {
+        if (strangerMessageWarning == null) return;
+        boolean show = messageHistoryLoaded && isNonMutualContact && !hasPeerReply();
+        strangerMessageWarning.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
     private void refresh() {
-        if (destroyed || list.isEmpty() || adapter == null) return;
+        //退到后台就不再拉（ticker 已停，这里再兜一层：发送成功回调可能在后台跑）
+        if (destroyed || !chatVisible || list.isEmpty() || adapter == null) return;
         //已有一次在飞：本次直接放弃，等它回来后的下一次定时器再拉
         if (!refreshInFlight.compareAndSet(false, true)) return;
+        final int epoch = visibilityEpoch;
         CenterThreadPool.run(() -> {
             try {
                 int oldListSize = list.size();
@@ -732,7 +852,8 @@ public class PrivateMsgActivity extends BaseActivity {
                     }
                     Collections.reverse(newList);
                     runOnUiThread(() -> {
-                        if (destroyed || adapter == null) return;
+                        //退后台或已重新进过前台：这批回包属于上一段可见期，丢弃
+                        if (destroyed || !chatVisible || epoch != visibilityEpoch || adapter == null) return;
                         //追加去重（用户反馈 2026-11-07：同一条消息偶发重复弹出）：
                         //服务端 seq 窗口偶发重叠/多端同步时基线不推进，按 msgSeqno 过滤
                         java.util.Set<Long> seen = new java.util.HashSet<>();
@@ -750,6 +871,8 @@ public class PrivateMsgActivity extends BaseActivity {
                         if (added > 0) {
                             adapter.notifyItemRangeChanged(oldListSize - 1, list.size());
                             msgView.smoothScrollToPosition(list.size() - 1);
+                            //对方回了话就不再是"会被拦截的陌生人"，横幅要跟着收
+                            updateStrangerMessageWarning();
                             //README §6（仅 qookie 主题）：收到对方新消息，收起态弓形键变「新消息」闪烁；输入态不响应
                             if (incoming && qookieStyle) showNewMessage();
                         }
@@ -799,6 +922,7 @@ public class PrivateMsgActivity extends BaseActivity {
 
                     runOnUiThread(() -> {
                         adapter.addItem(newList);
+                        updateStrangerMessageWarning();
                         MsgUtil.showMsg("已加载更多消息！");
                     });
                 } else {

@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.activity.message;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.view.View;
@@ -105,5 +106,30 @@ public class PrivateMsgStateMachineTest {
         a.clearNewMessage();
         assertFalse(a.hasNewMessage);
         c.destroy();
+    }
+
+    /**
+     * 陌生人提示横幅：两套布局都要有，且默认不显示（只在"对方未回关 + 从未回复"时才挂出来）。
+     *
+     * <p>回归背景：四类移植时整份文件取自 fork 旧版，上游 v1.5.1 的这条横幅连布局带逻辑全丢了，
+     * 用户看不到"发送数量可能受限"的提示。
+     */
+    @Test
+    public void strangerWarningBannerExistsAndStartsHidden() {
+        ActivityController<PrivateMsgActivity> c = Robolectric.buildActivity(PrivateMsgActivity.class);
+        PrivateMsgActivity a = c.setup().get();
+        View banner = a.findViewById(R.id.stranger_message_warning);
+        assertNotNull("qookie 布局缺陌生人提示横幅", banner);
+        assertEquals(View.GONE, banner.getVisibility());
+    }
+
+    @Test
+    public void classicLayoutHasStrangerWarningBannerToo() {
+        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false);
+        ActivityController<PrivateMsgActivity> c = Robolectric.buildActivity(PrivateMsgActivity.class);
+        PrivateMsgActivity a = c.setup().get();
+        View banner = a.findViewById(R.id.stranger_message_warning);
+        assertNotNull("经典布局缺陌生人提示横幅", banner);
+        assertEquals(View.GONE, banner.getVisibility());
     }
 }

@@ -70,6 +70,21 @@
         android:orientation="vertical"
         android:paddingBottom="0dp">
 
+    <!-- 陌生人提示：对方未回关且从未回复过时显示（上游 v1.5.1 的提示横幅）。放在输入区外面，
+         收起态（只显示弓形键）也看得见；点开输入区后仍在输入框上方，不遮挡已输入内容 -->
+        <TextView
+            android:id="@+id/stranger_message_warning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
+            android:text="@string/stranger_message_warning"
+            android:textColor="@color/text_gray"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/layout_input_box"
         android:layout_width="match_parent"
