@@ -51,7 +51,7 @@ public final class SubscriptionBrowseActivity extends RefreshListActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         account = getIntent().getLongExtra(EXTRA_MID, NetWorkUtil.getLoginMid());
-        accountGeneration = getIntent().getLongExtra(EXTRA_GENERATION, NetWorkUtil.accountGeneration());
+        accountGeneration = getIntent().getLongExtra(EXTRA_GENERATION, NetWorkUtil.getAccountGeneration());
         contentType = getIntent().getIntExtra(EXTRA_TYPE, 0);
         contentId = getIntent().getLongExtra(EXTRA_ID, 0);
         String title = getIntent().getStringExtra(EXTRA_TITLE);
@@ -111,7 +111,7 @@ public final class SubscriptionBrowseActivity extends RefreshListActivity {
 
     private boolean sameAccount() {
         return account > 0 && account == NetWorkUtil.getLoginMid()
-                && accountGeneration == NetWorkUtil.accountGeneration();
+                && accountGeneration == NetWorkUtil.getAccountGeneration();
     }
 
     @SuppressLint("NotifyDataSetChanged")

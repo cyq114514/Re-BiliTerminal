@@ -145,13 +145,13 @@ public class DynamicApi {
         return result;
     }
 
-    /**发布选项：private_pub仅自己可见、close_comment关闭评论、up_choose_comment评论精选、timer_pub_time定时发布(yyyy-MM-dd HH:mm)*/
-    public static JSONObject buildPublishOption(boolean privatePub, Integer closeComment, Integer upChooseComment, String timerPubTime) throws JSONException {
+    /**发布选项：private_pub仅自己可见、close_comment关闭评论、up_choose_comment评论精选、timer_pub_time定时发布（Unix 秒）*/
+    public static JSONObject buildPublishOption(boolean privatePub, Integer closeComment, Integer upChooseComment, Long timerPubTime) throws JSONException {
         JSONObject option = new JSONObject();
         if (privatePub) option.put("private_pub", true);
         if (closeComment != null) option.put("close_comment", closeComment);
         if (upChooseComment != null) option.put("up_choose_comment", upChooseComment);
-        if (timerPubTime != null && !timerPubTime.isEmpty()) option.put("timer_pub_time", timerPubTime);
+        if (timerPubTime != null) option.put("timer_pub_time", timerPubTime);
         return option;
     }
 

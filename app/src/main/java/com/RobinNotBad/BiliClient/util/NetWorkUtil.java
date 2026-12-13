@@ -604,8 +604,7 @@ public class NetWorkUtil {
      */
     private static volatile long accountGeneration = 0;
 
-    /** Read-only stamp to discard authenticated UI results after an account switch. */
-    public static long accountGeneration() {
+    public static long getAccountGeneration() {
         return accountGeneration;
     }
 

@@ -201,7 +201,8 @@ public class SettingSearchActivity extends BaseActivity {
         add(list, SettingUIActivity.class, "界面设置",
                 "界面大小", "左右留白", "上下留白", "强制屏幕密度", "新版美学设计",
                 "番剧页显示推荐", "圆屏适配", "横屏模式", "背景图", "背景图暗度", "恢复默认界面设置",
-                "卡片圆角", "卡片描边", "描边明显度", "动画速度", "界面动画速度", "卡片颜色", "卡片底色");
+                "卡片圆角", "卡片描边", "描边明显度", "动画速度", "界面动画速度", "卡片颜色", "卡片底色",
+                "自定义字体", "恢复系统字体");
         if (WearEdgeCards.isSupported()) {
             add(list, SettingUIActivity.class, "界面设置",
                     getString(R.string.list_edge_motion_title) + "（卡片缩放、边缘淡化）");
@@ -211,13 +212,14 @@ public class SettingSearchActivity extends BaseActivity {
                 "内置播放器", "凉腕播放器", "小电视播放器", "默认清晰度",
                 "移动数据清晰度", "Wi-Fi 清晰度");
         add(list, ThemeColorActivity.class, "主题配色",
-                "主题颜色", "自定义颜色", "恢复默认配色");
+                "主题颜色", "自定义颜色", "恢复默认配色", "背景光晕位置");
         addPage(list, com.RobinNotBad.BiliClient.activity.privacy.PrivacyLockSettingsActivity.class, "隐私与伪装");
         add(list, com.RobinNotBad.BiliClient.activity.privacy.PrivacyLockSettingsActivity.class, "隐私与伪装",
                 "启动密码锁", "设置/修改密码", "图标伪装成计算器", "忘密码兜底入口");
         add(list, SettingMenuActivity.class, "菜单设置",
                 "显示“番剧”", "显示“短视频”", "显示“热门”", "显示“热搜”", "显示“直播”",
-                "显示“入站必刷”", "显示“全站排行榜”", "显示“时间线”");
+                "显示“入站必刷”", "显示“全站排行榜”", "显示“时间线”", "菜单已启用与未启用", "更多入口", "设置启动首页",
+                "显示“电影”", "显示“关注投稿”");
         addPage(list, SortSettingActivity.class, "菜单排序");
         addPage(list, SearchSortActivity.class, "搜索类别排序");
         addPage(list, UpdateActivity.class, "检查更新");
@@ -226,8 +228,11 @@ public class SettingSearchActivity extends BaseActivity {
         addPage(list, UpdateLogActivity.class, "更新日志");
         addPage(list, AboutActivity.class, "关于");
         add(list, AboutActivity.class, "关于",
-                "开发者模式", "回声洞", "清除教程进度");
+                "开发者模式", "回声洞");
+        add(list, TutorialManagerActivity.class, getString(R.string.pagename_tutorial_manager),
+                getString(R.string.pagename_tutorial_manager), "清除教程进度", "重置翻页提示");
 
+        add(list, SettingUIActivity.class, "界面设置", "背景图适配方式");
         return list;
     }
 

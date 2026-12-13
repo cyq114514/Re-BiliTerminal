@@ -6,6 +6,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
+import com.RobinNotBad.BiliClient.service.DownloadFailureSummary;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.util.ArrayList;
@@ -25,6 +26,8 @@ public class NotificationBackgroundSettingsActivity extends RefreshListActivity 
                         context.getString(R.string.desc_message_update_check_enable), "true"));
                 add(new SettingSection("switch", "记住退出页面", SharedPreferencesUtil.RESUME_PAGE_ENABLE,
                         context.getString(R.string.desc_resume_page), "false"));
+                add(new SettingSection("switch", "下载失败合并提醒", DownloadFailureSummary.PREF_KEY,
+                        "批量下载遇到多个链接错误时，只在队列结束后汇报一次；不影响进度和成功通知", "false"));
                 add(new SettingSection("switch", "后台/熄屏继续播放", "player_background",
                         "退到后台或熄屏时继续播放，并挂出通知栏遥控", "false"));
                 //1.4.5 #7：新消息低遮挡悬浮胶囊，点一下直达对应页面
