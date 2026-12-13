@@ -282,6 +282,27 @@ python3 scripts/ui/make-report.py \
     --commit "${GITHUB_SHA:-}" \
     --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
 cat "$REPORT/report-build.txt"
+
+# Reuse the already running hosted round-watch emulator; no other matrix entry/event changes.
+# The existing UI suite must pass first, and the fixture itself is a real additional gate.
+if [[ "$REPORT_EXIT" == 0 && "${GITHUB_ACTIONS:-}" == true &&
+      "${GITHUB_EVENT_NAME:-}" == pull_request && "$UI_DEVICE_ID" == round-watch ]]; then
+    stage "external MP4: separate UID, URI grant/revoke, native frame"
+    mkdir -p "$REPORT/external-mp4"
+    EXTERNAL_MP4_EXIT=0
+    APP_ID="$PKG" ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}" EXPECTED_API="$UI_API" \
+        OUT_DIR="$REPORT/external-mp4" bash scripts/ui/external-mp4-fixture/run.sh 2>&1 \
+        | tee "$REPORT/external-mp4/run.txt" || EXTERNAL_MP4_EXIT=$?
+    if [[ "$EXTERNAL_MP4_EXIT" == 0 ]]; then
+        printf '\n- External MP4 (separate UID, API %s): PASS.\n' "$UI_API" >> "$REPORT/job-summary.md"
+    else
+        printf '\n- External MP4 (separate UID, API %s): FAILED (exit %s); see external-mp4/run.txt.\n' \
+            "$UI_API" "$EXTERNAL_MP4_EXIT" >> "$REPORT/job-summary.md"
+        stage "external MP4 FAILED (exit $EXTERNAL_MP4_EXIT)"
+        exit "$EXTERNAL_MP4_EXIT"
+    fi
+fi
+
 case "$REPORT_EXIT" in
     0) stage "RESULT=PASS" ;;
     1) stage "RESULT=FAILED（存在失败用例）" ;;
