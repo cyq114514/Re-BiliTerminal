@@ -144,6 +144,16 @@ public final class DashPlaybackProxy implements Closeable {
 
     // Retry only before emitting headers. A partially written range must never
     // be concatenated with a new response from another CDN.
+    // 先确认首字节已进入 Okio 缓冲区，再向 IJK 提交响应头。空响应或首字节前断流仍可换 CDN。
+    private static boolean hasMediaBytes(Response response) {
+        if (response.body() == null) return false;
+        try {
+            return response.body().source().request(1);
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
     private Response open(List<HttpUrl> urls, String range) {
         long start = System.nanoTime();
         AtomicBoolean connected = urls == video ? videoConnected : audioConnected;
@@ -163,7 +173,7 @@ public final class DashPlaybackProxy implements Closeable {
                     if (!server.isClosed()) Logu.w("ijk-proxy", track + " #" + i + " " + e.getClass().getSimpleName());
                     break;
                 }
-                if ((response.code() == 200 || response.code() == 206) && response.body() != null) {
+                if ((response.code() == 200 || response.code() == 206) && hasMediaBytes(response)) {
                     // 首次连接和备用地址命中，不记录签名 URL、请求头或每次 seek。
                     if (connected.compareAndSet(false, true) || i > 0) {
                         Logu.i("ijk-proxy", track + " #" + i + " HTTP " + response.code()
