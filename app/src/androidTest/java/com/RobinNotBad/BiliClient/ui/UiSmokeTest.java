@@ -517,7 +517,8 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 if (!fullScreen) {
                     float depth = maxCornerDepth(rect, cx, cy, radius);
                     if (depth > tolerance && (activity instanceof MenuActivity
-                            || activity instanceof SettingMainActivity)) {
+                            || activity instanceof SettingMainActivity
+                            || activity instanceof BgmSubjectActivity)) {
                         depth = depthAfterScroll(view, cx, cy, radius, depth);
                     }
                     if (depth > tolerance) {
@@ -543,7 +544,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         }
     }
 
-    /** 旧菜单和设置项可滚动。实际滚到圆心再判四角，固定件保持原判定。 */
+    /** 旧菜单、设置项和番剧详情可滚动。必须实际滚到可读位置，固定件保持原判定。 */
     private static float depthAfterScroll(View view, int cx, int cy, int radius, float original) {
         for (android.view.ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
             if (!(parent instanceof ScrollView)) continue;

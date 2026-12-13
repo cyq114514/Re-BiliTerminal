@@ -59,6 +59,19 @@ public class BgmSubjectActivity extends InstanceActivity {
         }
 
         cover = findViewById(R.id.img_cover);
+        if (getScreenProfile().roundUi) {
+            // Keep the top metadata inside the upper-right arc. The remaining detail content
+            // stays edge-to-edge and keeps its existing vertical scrolling behavior.
+            View heading = findViewById(R.id.bgmDetailHeading);
+            LinearLayout.LayoutParams headingParams = (LinearLayout.LayoutParams) heading.getLayoutParams();
+            int extraEnd = Math.round(getScreenProfile().widthPx * 0.08f);
+            headingParams.setMarginEnd(extraEnd);
+            heading.setLayoutParams(headingParams);
+            LinearLayout.LayoutParams coverParams = (LinearLayout.LayoutParams) cover.getLayoutParams();
+            coverParams.width = Math.min(coverParams.width, Math.round(getScreenProfile().widthPx * 0.38f));
+            coverParams.height = Math.round(coverParams.width * (140f / 104f));
+            cover.setLayoutParams(coverParams);
+        }
         title = findViewById(R.id.text_title);
         original = findViewById(R.id.text_original);
         rating = findViewById(R.id.text_rating);

@@ -101,6 +101,19 @@ public class BangumiActivity extends InstanceActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_bangumi);
+        fitRoundEmptyTip();
+        if (getScreenProfile().roundUi) {
+            // Only the horizontally scrolling tab strip needs to stay inside the top chord.
+            // Preserve its original hit targets and let offscreen tabs scroll into the viewport.
+            View tabViewport = findViewById(R.id.bangumiTabViewport);
+            View content = findViewById(android.R.id.content);
+            android.view.ViewGroup.MarginLayoutParams params =
+                    (android.view.ViewGroup.MarginLayoutParams) tabViewport.getLayoutParams();
+            int chordInset = Math.round(getScreenProfile().widthPx * 0.13f);
+            params.leftMargin = Math.max(params.leftMargin, chordInset - content.getPaddingLeft());
+            params.rightMargin = Math.max(params.rightMargin, chordInset - content.getPaddingRight());
+            tabViewport.setLayoutParams(params);
+        }
         //番剧分区是从导航菜单进入的顶级页，菜单在跳转时已把自己 finish 掉，
         //所以这里不能用 setTopbarExit()（finish 会直接退出应用）：点返回箭头要回到导航菜单。
         setMenuClick();

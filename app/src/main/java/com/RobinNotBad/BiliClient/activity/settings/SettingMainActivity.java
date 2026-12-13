@@ -36,6 +36,15 @@ public class SettingMainActivity extends InstanceActivity {
             allowRoundEdgeScroll(findViewById(R.id.scrollView));
             //搜索设置项
             MaterialCardView searchSetting = findViewById(R.id.searchSetting);
+            if (getScreenProfile().roundUi && searchSetting.getChildCount() > 0) {
+                // The card still owns the full hit target; only the label needs a compact bound.
+                View searchLabel = searchSetting.getChildAt(0);
+                android.view.ViewGroup.MarginLayoutParams params =
+                        (android.view.ViewGroup.MarginLayoutParams) searchLabel.getLayoutParams();
+                params.width = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+                params.setMarginStart(params.getMarginStart() + Math.round(getScreenProfile().widthPx * 0.07f));
+                searchLabel.setLayoutParams(params);
+            }
             searchSetting.setOnClickListener(view ->
                     startActivity(new Intent(this, SettingSearchActivity.class)));
 

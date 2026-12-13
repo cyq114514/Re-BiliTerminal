@@ -76,6 +76,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         readOnly = intent.getBooleanExtra("readOnly", false);
 
         allowRoundEdgeScroll(recyclerView);
+        fitRoundEmptyTip();
         setPageName(folderName);
         fitRoundListTitle();
 

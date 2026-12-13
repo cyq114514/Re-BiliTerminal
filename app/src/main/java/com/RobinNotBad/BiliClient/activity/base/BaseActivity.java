@@ -531,6 +531,17 @@ public class BaseActivity extends AppCompatActivity {
         });
     }
 
+    /** Fit an empty-state label without padding the containing list or changing its scroll area. */
+    protected void fitRoundEmptyTip() {
+        if (!screenProfile.roundUi) return;
+        TextView tip = findViewById(R.id.emptyTip);
+        if (tip == null || tip.getLayoutParams() == null) return;
+        ViewGroup.LayoutParams params = tip.getLayoutParams();
+        params.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        tip.setLayoutParams(params);
+        tip.setMaxWidth(Math.round(screenProfile.widthPx * 0.60f));
+    }
+
     private void refreshContentPadding() {
         int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
         int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
