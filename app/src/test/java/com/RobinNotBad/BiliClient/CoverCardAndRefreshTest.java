@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -60,6 +61,16 @@ public class CoverCardAndRefreshTest {
         assertFalse("仅推荐页开启时非推荐上下文不启用", VideoCardAdapter.coverStyleEnabled(null));
         //无参方法只看封面开关本身，不受仅推荐页影响（供 holder/旧调用）
         assertTrue(VideoCardAdapter.coverStyleEnabled());
+    }
+
+    @Test
+    public void adapterViewTypeFollowsCoverStyle() {
+        //测52/P2-3：adapter 必须按封面开关给出不同 viewType，否则 holder 复用会新旧布局混排
+        VideoCardAdapter adapter = new VideoCardAdapter(ctx(), new java.util.ArrayList<>());
+        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false);
+        assertEquals("普通样式应为 viewType 0", 0, adapter.getItemViewType(0));
+        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, true);
+        assertEquals("封面样式应为 viewType 1", 1, adapter.getItemViewType(0));
     }
 
     @Test

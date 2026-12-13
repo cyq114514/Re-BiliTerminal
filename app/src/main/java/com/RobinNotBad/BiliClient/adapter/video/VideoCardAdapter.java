@@ -44,6 +44,9 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     /** 搜索结果命中词高亮：只影响标题渲染，其它列表为 null */
     private String highlightKeyword;
 
+    /** 上一次生效的卡片样式 type（0=左图右文，1=封面铺满），用于返回列表页时检测开关变化 */
+    private int lastCoverStyleType;
+
     // ==================== 多选模式（仅需要的页面开启，如收藏夹批量管理） ====================
     private boolean selectionMode = false;
     private final Set<Long> selectedAids = new HashSet<>();
@@ -93,6 +96,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     public VideoCardAdapter(Context context, List<VideoCard> videoCardList) {
         this.context = context;
         this.videoCardList = videoCardList;
+        this.lastCoverStyleType = currentCoverStyleType();
     }
 
     public void setOnLongClickListener(OnItemLongClickListener listener) {
@@ -127,10 +131,33 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         return "RecommendActivity".equals(name);
     }
 
+    /** 当前应使用的 viewType：0=原版左图右文，1=封面铺满。 */
+    public int currentCoverStyleType() {
+        return coverStyleEnabled(context) ? 1 : 0;
+    }
+
+    /**
+     * 页面返回时调用：开关切换后若样式 type 已变，强制全表重绑，让 RecyclerView 按新
+     * viewType 重建 holder，避免同一屏内新旧布局混排（测52/P2-3）。
+     */
+    public void syncCoverStyle() {
+        int now = currentCoverStyleType();
+        if (now == lastCoverStyleType) return;
+        lastCoverStyleType = now;
+        notifyDataSetChanged();
+    }
+
+    @Override
+    public int getItemViewType(int position) {
+        return currentCoverStyleType();
+    }
+
     @NonNull
     @Override
     public VideoCardHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        int layout = coverStyleEnabled(this.context) ? R.layout.cell_video_list_cover : R.layout.cell_video_list;
+        //按 viewType 选布局而非实时读开关：holder 创建时的类型必须与 getItemViewType 一致，
+        //否则回收池按旧 type 复用 holder，会出现同一屏新旧布局混排。
+        int layout = viewType == 1 ? R.layout.cell_video_list_cover : R.layout.cell_video_list;
         View view = LayoutInflater.from(this.context).inflate(layout, parent, false);
         return new VideoCardHolder(view);
     }
