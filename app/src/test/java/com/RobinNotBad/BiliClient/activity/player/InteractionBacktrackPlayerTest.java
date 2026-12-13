@@ -46,15 +46,20 @@ public class InteractionBacktrackPlayerTest {
     }
 
     @Test
-    @Config(shadows = UnavailableMedia.class)
+    @Config(shadows = UnavailableMedia.class, instrumentedPackages = "com.RobinNotBad.BiliClient.api")
     public void crossClipFetchFailureKeepsTheCurrentNodeAndAllowsRetry() {
+        UnavailableMedia.requested = false;
         assertBacktrackInLayout(R.layout.activity_player, true);
+        assertTrue("应命中模拟的跨片段取流失败", UnavailableMedia.requested);
     }
 
-    @Implements(PlayerApi.class)
+    @Implements(value = PlayerApi.class, isInAndroidSdk = false)
     public static class UnavailableMedia {
+        static volatile boolean requested;
+
         @Implementation
-        protected static void getVideo(PlayerData data, boolean download) throws IOException {
+        protected static void getOnlineVideo(PlayerData data) throws IOException {
+            requested = true;
             throw new IOException("simulated offline response");
         }
     }
