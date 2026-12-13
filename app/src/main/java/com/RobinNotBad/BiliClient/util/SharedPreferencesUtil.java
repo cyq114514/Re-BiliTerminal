@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
  * #以下代码部分来源于腕上哔哩的开源项目，有修改。感谢开源者做出的贡献！
  */
 public class SharedPreferencesUtil {
+    public static final String DOWNLOAD_MP4_RESUME = "download_mp4_resume";
     public static final String LINK_ENABLE = "link_enable";
     public static final String MENU_SORT = "menu_sort";
     //番剧页是否显示「推荐」页签（关闭后退化为 追番/索引/新番 三页签）

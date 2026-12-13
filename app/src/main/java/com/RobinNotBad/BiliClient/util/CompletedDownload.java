@@ -15,7 +15,10 @@ public final class CompletedDownload {
     private static final Pattern FULL_RANGE = Pattern.compile("bytes 0-([0-9]+)/([0-9]+)");
 
     public enum Result { OK, RESPONSE_ERROR, FILE_ERROR, CANCELED }
-    public interface Active { boolean get(); }
+    public interface Active {
+        boolean get();
+        default void onPublished() {}
+    }
     public interface Progress { void update(long done, long total); }
 
     private CompletedDownload() {}
@@ -32,13 +35,16 @@ public final class CompletedDownload {
             return Result.RESPONSE_ERROR;
         }
 
+        return publish(body.byteStream(), target, expected, active, progress);
+    }
+
+    static Result publish(InputStream in, File target, long expected, Active active, Progress progress) {
         File part = null;
         try {
             part = File.createTempFile(".download-", ".part", target.getAbsoluteFile().getParentFile());
             long count = 0;
             byte[] buffer = new byte[32 * 1024];
             try (FileOutputStream out = new FileOutputStream(part)) {
-                InputStream in = body.byteStream();
                 while (active.get()) {
                     final int read;
                     try {
@@ -55,9 +61,13 @@ public final class CompletedDownload {
                 if (!active.get()) return Result.CANCELED;
                 if (count == 0 || (expected >= 0 && count != expected)) return Result.RESPONSE_ERROR;
             }
-            if (!active.get()) return Result.CANCELED;
-            // Same directory; a failed replacement leaves the previous complete file untouched.
-            return part.renameTo(target) ? Result.OK : Result.FILE_ERROR;
+            // 与按任务取消共用锁，最后一次检查和原子替换之间不能插入取消。
+            synchronized (active) {
+                if (!active.get()) return Result.CANCELED;
+                if (!part.renameTo(target)) return Result.FILE_ERROR;
+                active.onPublished();
+                return Result.OK;
+            }
         } catch (IOException | SecurityException failure) {
             return active.get() ? Result.FILE_ERROR : Result.CANCELED;
         } finally {
