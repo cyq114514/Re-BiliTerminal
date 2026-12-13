@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_density_description">最低 72；填 -1 或点「取消强制 DPI」恢复按界面大小设置缩放。建议只微调，改好后重启应用确认显示正常。</string>
+    <string name="ui_density_follow_system">取消强制 DPI</string>
+    <string name="ui_density_restored">已取消强制 DPI，重启应用后完全生效</string>
+</resources>

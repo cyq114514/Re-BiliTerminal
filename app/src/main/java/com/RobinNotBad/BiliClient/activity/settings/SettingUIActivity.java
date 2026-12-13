@@ -5,7 +5,6 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.util.DisplayMetrics;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.SeekBar;
@@ -105,9 +104,12 @@ public class SettingUIActivity extends BaseActivity {
 
             density_input = findViewById(R.id.density_input);
             int density = SharedPreferencesUtil.getInt("density", -1);
-            DisplayMetrics displayMetrics = new DisplayMetrics();
-            getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
-            density_input.setText(String.valueOf((density == -1 ? displayMetrics.densityDpi + "(默认)" : density)));
+            density_input.setText(String.valueOf(density >= 72 ? density : -1));
+            findViewById(R.id.btn_density_follow_system).setOnClickListener(view -> {
+                SharedPreferencesUtil.removeValue("density");
+                density_input.setText("-1");
+                MsgUtil.showMsg(getString(R.string.ui_density_restored));
+            });
 
             panelAlphaInput = findViewById(R.id.ui_panel_alpha_input);
             panelAlphaInput.setText(String.valueOf(
@@ -456,8 +458,7 @@ public class SettingUIActivity extends BaseActivity {
                                 uiScaleInput.setText("1.0");
                                 uiPaddingH.setText("0");
                                 uiPaddingV.setText("0");
-                                getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
-                                density_input.setText(displayMetrics.densityDpi + "(默认)");
+                                density_input.setText("-1");
                                 round.setChecked(false);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true);
                                 newUi.setChecked(true);
@@ -614,7 +615,8 @@ public class SettingUIActivity extends BaseActivity {
         if (!density_input.getText().toString().isEmpty()) {
             try {
                 int density = Integer.parseInt(density_input.getText().toString());
-                if (density >= 72) SharedPreferencesUtil.putInt("density", density);
+                if (density == -1) SharedPreferencesUtil.removeValue("density");
+                else if (density >= 72) SharedPreferencesUtil.putInt("density", density);
             } catch (Throwable ignored) {
             }
         }
