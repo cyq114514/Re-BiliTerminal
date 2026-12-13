@@ -801,31 +801,32 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         refreshAllButtonVisuals();
     }
 
-    private void applyButtonVisual(ImageButton b, int action) {
-        applyButtonVisual(b, action, true);
-    }
-
     /**
-     * @param showToggleState 是否用颜色表现开关态（开=主题色实底 + onPrimary 图标，关=50% 透明）。
-     *        圆周按钮传 true；「更多」弧槽传 false——5 个槽位同时在弧上滚动，一半是 50% 透明、
-     *        一半是实底，用户看到的就是"图标颜色随主题色改变时深浅不一"。弧槽里所有图标统一一档颜色。
+     * 圆周按钮与「更多」弧槽槽位共用这一套配色，弧槽不再走单独分支：
+     * 开关态（弹幕/字幕/循环/自动续播）开启时是「主题色实底 + onPrimary 图标」，关闭时是
+     * 「普通圆底 + 前景色图标」。
+     *
+     * <p>教训（1.5.1 修补 → 回修）：曾为治理"深浅不一"把弧槽的开关态整个关掉（统一一档颜色），
+     * 结果弧槽里点开关完全没反馈，只有圆周上的随心按钮会变实底。真正让你觉得"深浅不一"的
+     * 是关闭态压在 50% alpha 上——半透明前景压在视频上发灰，与实底主题色差得远。现在关闭态
+     * 也用全不透明前景色，既留住了开关反馈，也没有那层发灰的中间态。
      */
-    private void applyButtonVisual(ImageButton b, int action, boolean showToggleState) {
+    private void applyButtonVisual(ImageButton b, int action) {
         if (b == null) return;
         //图标颜色随主题色开关（用户要求）：开=主题色 getPrimary，关=纯白。
         //不用 getOnSurface——它是近白灰，压在视频上比纯白更"脏"，用户明确要的是纯白。
-        //播放键与开关开启态是"主题色实底 + onPrimary 图标"，走下面独立分支，不受此影响。
         boolean followTheme = SharedPreferencesUtil.getBoolean(
                 SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, true);
         int foreground = followTheme ? ThemeManager.getPrimary() : Color.WHITE;
-        int muted = ColorUtils.setAlphaComponent(foreground, 128);
         if (b == btnLock) {
-            b.setColorFilter(isLocked ? ThemeManager.getPrimary() : muted, PorterDuff.Mode.SRC_IN);
+            //锁头例外：未锁定时半透明，提示这个键此刻不生效
+            b.setColorFilter(isLocked ? ThemeManager.getPrimary()
+                    : ColorUtils.setAlphaComponent(foreground, 128), PorterDuff.Mode.SRC_IN);
             return;
         }
 
         boolean play = b == btnPlay;
-        boolean toggle = showToggleState && isToggleAction(action);
+        boolean toggle = isToggleAction(action);
         if (play || (toggle && toggleStates[action])) {
             b.setBackgroundResource(R.drawable.player_play_bg);
             GradientDrawable background = (GradientDrawable) b.getBackground().mutate();
@@ -839,7 +840,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         } else {
             b.setBackgroundResource(R.drawable.player_circle_bg);
             b.getBackground().mutate().setAlpha(Math.round(255 * bgAlpha / 100f));
-            b.setColorFilter(toggle ? muted : foreground, PorterDuff.Mode.SRC_IN);
+            b.setColorFilter(foreground, PorterDuff.Mode.SRC_IN);
         }
     }
 
@@ -1001,8 +1002,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                             : ma == MoreAction.VIDEO_POLL ? getResources().getString(R.string.player_video_poll) : null);
                     b.setTag(idx);
                     int plus = moreActionToPlus(ma);
-                    //「更多」弧槽：所有图标同一档颜色（开关态不用颜色区分，见 applyButtonVisual）
-                    applyButtonVisual(b, plus >= 0 ? plus : -1, false);
+                    //「更多」弧槽：与圆周共用配色，开关态开启时同样变主题色实底
+                    applyButtonVisual(b, plus >= 0 ? plus : -1);
                     slotBoundIdx[i] = idx;
                     slotBoundAction[i] = ma;
                 }

@@ -863,10 +863,10 @@ public class QookieHudViewTest {
     }
 
     @Test
-    public void moreSlotsUseUniformIconColor() throws Exception {
-        // 用户反馈：「更多」弧槽里的图标随主题色时深浅不一。根因是弧槽复用了圆周按钮的开关态配色
-        // （未开=50% 透明、已开=主题色实底），5 个图标同时在弧上滚动时像混了两批资源。
-        // 现在弧槽统一一档颜色：开=主题色，关=纯白。
+    public void moreSlotsShowToggleStateLikeOrbitButtons() throws Exception {
+        // 用户反馈：弧槽里的开关（字幕/循环）开启时不显示成对应样式，只有圆周上的随心按钮会变实底。
+        // 1.5.1 治理"深浅不一"时把弧槽的开关态整个关掉，连开关反馈一起丢了；这条钉住开关态必须回来，
+        // 同时钉住关闭态是全不透明前景色——半透明发灰才是当年"深浅不一"的真凶。
         try (ActivityController<Activity> controller =
                      Robolectric.buildActivity(Activity.class).setup()) {
             Activity activity = controller.get();
@@ -875,28 +875,48 @@ public class QookieHudViewTest {
             int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
             hud.measure(spec, spec);
             hud.layout(0, 0, 480, 480);
-            hud.setMoreOpened(true);
 
             Field slotsField = findField(QookieHudView.class, "moreSlots");
             slotsField.setAccessible(true);
             ImageButton[] slots = (ImageButton[]) slotsField.get(hud);
+            Field boundField = findField(QookieHudView.class, "slotBoundAction");
+            boundField.setAccessible(true);
 
             android.content.SharedPreferences prev = SharedPreferencesUtil.sharedPreferences;
             android.content.SharedPreferences sp =
-                    activity.getSharedPreferences("qookie_more_color_test", 0);
+                    activity.getSharedPreferences("qookie_more_toggle_test", 0);
             SharedPreferencesUtil.sharedPreferences = sp;
             try {
                 ThemeManager.resetToDefault();
                 ThemeManager.setSeed(0xFF006B60);
                 int primary = ThemeManager.getPrimary();
+                int onPrimary = ThemeManager.getOnPrimary();
+                sp.edit().putBoolean(
+                        SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, true).commit();
 
-                sp.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, true).commit();
+                hud.setToggleState(QookieHudView.ACT_SUBTITLE, false);
+                hud.setMoreOpened(true);
                 hud.onThemeChanged();
-                assertUniformSlots(slots, primary, "开启后弧槽图标应统一为主题色");
 
-                sp.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, false).commit();
+                ImageButton subtitle = slotBoundTo(slots, boundField, hud, "SUBTITLE");
+                assertNotNull("字幕槽应在可见槽位里", subtitle);
+                assertEquals("关闭态图标应为主题色", primary, colorOf(subtitle));
+                assertEquals("关闭态不应压半透明（当年深浅不一的源头）", 255,
+                        Color.alpha(colorOf(subtitle)));
+
+                // 打开字幕 → 弧槽必须变成和圆周一致的"主题色实底 + onPrimary 图标"
+                hud.setToggleState(QookieHudView.ACT_SUBTITLE, true);
                 hud.onThemeChanged();
-                assertUniformSlots(slots, android.graphics.Color.WHITE, "关闭后弧槽图标应统一为纯白");
+                assertEquals("开启态图标应为 onPrimary", onPrimary, colorOf(subtitle));
+                assertTrue("开启态应是实底圆而不是描边圆",
+                        subtitle.getBackground() instanceof GradientDrawable);
+
+                // 关掉跟随主题色 → 关闭态变纯白
+                sp.edit().putBoolean(
+                        SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, false).commit();
+                hud.setToggleState(QookieHudView.ACT_SUBTITLE, false);
+                hud.onThemeChanged();
+                assertEquals("关闭跟随主题色后关闭态应为纯白", Color.WHITE, colorOf(subtitle));
             } finally {
                 SharedPreferencesUtil.sharedPreferences = prev;
                 ThemeManager.resetToDefault();
@@ -904,16 +924,20 @@ public class QookieHudViewTest {
         }
     }
 
-    /** 可见槽位的图标颜色必须全等（弧槽的开关态不再用颜色区分） */
-    private static void assertUniformSlots(ImageButton[] slots, int expected, String message) {
-        int checked = 0;
-        for (ImageButton slot : slots) {
-            if (slot.getVisibility() != View.VISIBLE || slot.getColorFilter() == null) continue;
-            assertEquals(message, expected,
-                    shadowOf((PorterDuffColorFilter) slot.getColorFilter()).getColor());
-            checked++;
+    /** 找到当前绑定到指定功能的可见槽位（看不见就返回 null） */
+    private static ImageButton slotBoundTo(ImageButton[] slots, Field boundField,
+                                           QookieHudView hud, String actionName) throws Exception {
+        Object[] bound = (Object[]) boundField.get(hud);
+        for (int i = 0; i < slots.length; i++) {
+            if (bound[i] == null || slots[i].getVisibility() != View.VISIBLE) continue;
+            if (actionName.equals(((Enum<?>) bound[i]).name())) return slots[i];
         }
-        assertTrue("至少要有一个可见槽位参与比较", checked > 0);
+        return null;
+    }
+
+    /** 取按钮当前着色（ARGB） */
+    private static int colorOf(ImageButton b) {
+        return shadowOf((PorterDuffColorFilter) b.getColorFilter()).getColor();
     }
 
     @Test
