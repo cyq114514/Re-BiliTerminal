@@ -40,6 +40,7 @@ import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
+import com.RobinNotBad.BiliClient.util.QuickPhrasePicker;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.bumptech.glide.Glide;
@@ -288,6 +289,9 @@ public class SendDynamicActivity extends BaseActivity {
             //换行按钮：在光标处插入换行符，供没有换行键的软键盘/手表输入使用
             findViewById(R.id.newline).setOnClickListener(view ->
                     StringUtil.insertAtCursor(editText, "\n"));
+            findViewById(R.id.quick_phrase).setOnClickListener(view -> {
+                if (!sending) QuickPhrasePicker.show(this, editText);
+            });
         });
     }
 
