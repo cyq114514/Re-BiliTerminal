@@ -5,6 +5,7 @@ import android.content.Context;
 import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.player.PlayerSubtitlePreference;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
@@ -87,6 +88,8 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 "开启后，双击会优先还原视频缩放与位置，再进行播放/暂停切换", "true"));
         sectionList.add(new SettingSection("switch", "视频可缩放", "player_scale",
                 context.getString(R.string.desc_scale), "true"));
+        sectionList.add(new SettingSection("switch", "缩放到头震动提示", "player_zoom_boundary_haptic",
+                "双指捏合达到放大或缩小上限时，轻震一次；遵循系统触觉反馈设置", "false"));
         sectionList.add(new SettingSection("switch", "缩放时可移动", "player_doublemove",
                 context.getString(R.string.desc_doublemove),
                 "true"));
@@ -122,6 +125,11 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 "预取下一首，并把听过的音频缓存到本地：切歌、拖动进度条都更快。"
                         + "最多占用 80MB 本地空间，超出后自动清理最久没听的；关掉后不占用空间，但加载变慢",
                 "true"));
+
+        sectionList.add(new SettingSection("switch", "网易云歌词兜底", SharedPreferencesUtil.AUDIO_LYRIC_NETEASE,
+                "只在找不到 B 站字幕时把从标题提取的歌曲关键词发送给网易云音乐查询歌词。"
+                        + "关闭后不再发起新的网易云查询，仍可使用已保存的歌词。",
+                String.valueOf(SharedPreferencesUtil.AUDIO_LYRIC_NETEASE_DEFAULT)));
 
         sectionList.add(new SettingSection("title", "番剧", "", "", ""));
         //片头/片尾时间点由 B 站官方接口随取流一起下发（clip_info_list），不依赖第三方服务
@@ -180,6 +188,11 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 context.getString(R.string.desc_player_high_energy), "false"));
 
         sectionList.add(new SettingSection("title", "字幕", "", "", ""));
+        sectionList.add(new SettingSection("choose", "开播字幕", PlayerSubtitlePreference.KEY_START_MODE,
+                "手动：沿用自动弹出字幕选择。中文：优先人工中文字幕，开启允许仅 AI 字幕后可用 AI 中文。"
+                        + "关闭：不自动显示字幕，仍可在播放器内手动开启。",
+                String.valueOf(PlayerSubtitlePreference.DEFAULT_MANUAL),
+                new String[]{"手动", "中文", "关闭"}));
         sectionList.add(new SettingSection("switch", "自动弹出字幕选择", "player_subtitle_autoshow",
                 context.getString(R.string.desc_subtitle_autoshow), "true"));
         sectionList.add(new SettingSection("switch", "允许仅AI字幕", "player_subtitle_ai_allowed",

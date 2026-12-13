@@ -65,6 +65,9 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
             //圆屏下小房子本就隐藏，不受影响。
             sectionList.add(new SettingSection("switch", "长按标题栏呼出菜单", SharedPreferencesUtil.HOME_LONG_PRESS_MENU,
                     "开启后：非圆屏视频详情页隐藏回首页小房子，改为长按标题栏弹出「回到首页」菜单；圆屏不受影响", "false"));
+            sectionList.add(new SettingSection("choose", "长按标题栏快捷返回", SharedPreferencesUtil.TITLE_NAVIGATION_MODE,
+                    "视频详情可一次关闭当前任务中的所有详情页；浏览页可打开主菜单。已有长按刷新不变；关闭时保留原设置。",
+                    "0", new String[]{"关闭", "仅视频详情", "详情与浏览页"}));
             sectionList.add(new SettingSection("switch", "显示视频摘要/笔记入口", SharedPreferencesUtil.VIDEO_SUMMARY_NOTE_ENABLE,
                     "关闭后视频详情页不再显示「视频摘要」和「笔记」两个按钮", "true"));
             sectionList.add(new SettingSection("switch", "创作中心", "creative_enable", context.getString(R.string.desc_creative_enable),
@@ -72,6 +75,8 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
             sectionList.add(new SettingSection("switch", "识别链接", "link_enable", context.getString(R.string.desc_link_enable), "true"));
             sectionList.add(new SettingSection("switch", "最近更新的UP主", SharedPreferencesUtil.RECENT_UP_DISPLAY_ENABLE,
                     context.getString(R.string.desc_recent_up_display_enable), "true"));
+            sectionList.add(new SettingSection("open", context.getString(R.string.myspace_customize_entries),
+                    MySpaceSectionsActivity.class.getName(), context.getString(R.string.myspace_customize_summary), ""));
             sectionList.add(new SettingSection("switch", "我的关注列表分组", SharedPreferencesUtil.FOLLOW_GROUP_MODE,
                     context.getString(R.string.desc_follow_group_mode), "false"));
             sectionList.add(new SettingSection("title", "私信", "", "", ""));
@@ -84,20 +89,12 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
             sectionList.add(new SettingSection("switch", "旧版私信输入布局", SharedPreferencesUtil.PRIVATE_MSG_LEGACY_LAYOUT,
                     "开启后私信输入区恢复旧版 2×2 布局（图片/表情一行、换行/收起一行）；默认新版把图片/表情/换行放在同一行并去掉冗余的收起按钮（点➕仍可收起）", "false"));
             sectionList.add(new SettingSection("title", "启动与更新", "", "", ""));
-            //启动首页（用户反馈 2026-11-07）：选项与菜单入口同源，序号 0 = 跟随菜单排序
-            //末尾追加「主菜单」（1.4.6 需求）：直接停在菜单九宫格本身，而不是某个具体页面。
-            //**必须追加在最后**——选项按下标存取，插在中间会让所有老用户已保存的序号整体错位。
-            java.util.ArrayList<String> launchLabels = new java.util.ArrayList<>();
-            launchLabels.add("跟随菜单排序");
-            for (java.util.Map.Entry<String, android.util.Pair<String, Class<? extends com.RobinNotBad.BiliClient.activity.base.InstanceActivity>>> e
-                    : com.RobinNotBad.BiliClient.activity.MenuActivity.btnNames.entrySet()) {
-                launchLabels.add(e.getValue().first);
-            }
-            launchLabels.add("主菜单");
-            sectionList.add(new SettingSection("choose", "启动首页", SharedPreferencesUtil.LAUNCH_PAGE,
-                    "开屏后直接进入的页面；「跟随菜单排序」保持原行为（进菜单里排第一的入口），"
-                            + "选「主菜单」则停在菜单九宫格。选定后即使没网也会进这个页面",
-                    "0", launchLabels.toArray(new String[0])));
+            SettingMenuActivity.StartupOptions startup = SettingMenuActivity.startupOptions(context);
+            SettingSection startupPage = new SettingSection("choose", "启动首页", SharedPreferencesUtil.LAUNCH_PAGE,
+                    "开屏后直接进入启用且当前账号可用的页面；跟随菜单排序时选择第一个可用入口。",
+                    "0", startup.labels.toArray(new String[0]));
+            startupPage.choiceValues = startup.ids();
+            sectionList.add(startupPage);
             sectionList.add(new SettingSection("switch", "启动时检查更新", SharedPreferencesUtil.UPDATE_CHECK_ON_START,
                     "启动或回到前台时从 GitHub（直连失败会依次尝试内置镜像）检查新版本，最短间隔 6 小时；"
                             + "网络失败会自动重试，发现更新时弹窗提示。默认开启，不想联网可以关掉",

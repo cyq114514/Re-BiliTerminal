@@ -25,13 +25,12 @@
         android:visibility="gone"
         android:scaleType="fitCenter" />
 
-    <TextView
+    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
         android:id="@+id/keywordText"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:textSize="16sp"
-        android:maxLines="2"
         android:ellipsize="end"
         android:textColor="@color/textwhite" />
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="history_year_entry">年份</string>
+    <string name="history_year_picker">按观看年份筛选</string>
+    <string name="history_year_all">全部年份</string>
+    <string name="history_year_selected">%1$d 年</string>
+    <string name="history_year_empty">已加载记录中没有 %1$d 年的匹配</string>
+    <string name="history_year_more_hint">本页没有可显示的记录，可加载更多</string>
+    <string name="history_year_more">更多</string>
+</resources>

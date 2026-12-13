@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
  * #以下代码部分来源于腕上哔哩的开源项目，有修改。感谢开源者做出的贡献！
  */
 public class SharedPreferencesUtil {
+    public static final String DOWNLOAD_MP4_RESUME = "download_mp4_resume";
     public static final String LINK_ENABLE = "link_enable";
     public static final String MENU_SORT = "menu_sort";
     //番剧页是否显示「推荐」页签（关闭后退化为 追番/索引/新番 三页签）
@@ -24,6 +25,7 @@ public class SharedPreferencesUtil {
     public static final String DYNAMIC_UPDATE_CHECK_ENABLE = "dynamic_update_check_enable";
     public static final String DYNAMIC_UPDATE_NUM = "dynamic_update_num";
     public static final String MESSAGE_UPDATE_CHECK_ENABLE = "message_update_check_enable";
+    public static final String MENU_PRIVATE_DND = "menu_private_dnd";
     public static final String MESSAGE_UPDATE_NUM = "message_update_num";
     public static final String PRIVATE_MSG_UNREAD_BADGE_ENABLE = "private_msg_unread_badge_enable";
     public static final String PRIVATE_MSG_AUTO_READ_ENABLE = "private_msg_auto_read_enable";
@@ -158,11 +160,16 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_LOAD_TRACE = "player_load_trace";
     //听歌快速加载：预取下一首 + 音频落盘缓存（切歌/拖动进度条直接命中本地），默认开启
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
+    /** Feature reference: BiliTerminal-RE AudioLyricProvider (163ebd64, GPLv3). */
+    public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
+    public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;
+
     //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套
     public static final String AUDIO_PLAYBACK_SPEED = "audio_playback_speed";
     //私信输入区旧版样式：默认新版（图片/表情/换行同一行，无收起按钮）；开启后恢复 2x2 带收起按钮
     public static final String PRIVATE_MSG_LEGACY_LAYOUT = "private_msg_legacy_layout";
     //标题栏「长按呼出菜单」：开启后非圆屏视频详情页隐藏回首页小房子，长按标题栏弹菜单
+    public static final String TITLE_NAVIGATION_MODE = "title_navigation_mode";
     public static final String HOME_LONG_PRESS_MENU = "home_long_press_menu";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次
     public static final String AUDIO_FAST_LOAD_ASKED = "audio_fast_load_asked";
@@ -227,6 +234,7 @@ public class SharedPreferencesUtil {
     public static String refresh_token = "refresh_token";
     public static String setup = "setup";
     public static String last_version = "last_version";
+    public static final String UPDATE_LOG_SEEN_CODE = "update_log_seen_code";
     public static String player = "player";
     public static String padding_horizontal = "padding_horizontal";
     public static String padding_vertical = "padding_vertical";

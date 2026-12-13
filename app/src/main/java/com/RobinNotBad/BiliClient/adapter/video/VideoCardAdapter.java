@@ -313,7 +313,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         if (!(context instanceof android.app.Activity)) return;
         new AdaptiveDialog.Builder((android.app.Activity) context)
                 .setTitle("视频操作")
-                .setSingleChoiceItems(new String[]{"稍后再看", "不感兴趣", "加入黑名单"}, -1,
+                .setSingleChoiceItems(new String[]{"稍后再看", "不感兴趣", "加入黑名单", "快速缓存"}, -1,
                         (dialog, which) -> {
                             dialog.dismiss();
                             switch (which) {
@@ -353,6 +353,18 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
                                         return;
                                     }
                                     confirmBlockUp(card);
+                                    break;
+                                case 3:
+                                    android.app.Activity activity = (android.app.Activity) context;
+                                    if (!com.RobinNotBad.BiliClient.util.FileUtil.checkStoragePermission()) {
+                                        com.RobinNotBad.BiliClient.util.FileUtil.requestStoragePermission(activity);
+                                        return;
+                                    }
+                                    activity.startActivity(new android.content.Intent(activity,
+                                            com.RobinNotBad.BiliClient.activity.video.QualityChooserActivity.class)
+                                            .putExtra("aid", card.aid)
+                                            .putExtra("bvid", card.bvid)
+                                            .putExtra("quick_cache", true));
                                     break;
                             }
                         })

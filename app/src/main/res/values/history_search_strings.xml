@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="history_search_entry">搜索记录</string>
+    <string name="history_search_active">搜索：%1$s</string>
+    <string name="history_search_scope">搜索已加载的 %1$d 条记录</string>
+    <string name="history_search_hint">视频标题或 UP 主</string>
+    <string name="history_search_action">搜索</string>
+    <string name="history_search_clear">清除搜索</string>
+    <string name="history_search_more">加载更多</string>
+    <string name="history_search_no_results">已加载的 %1$d 条记录中没有匹配</string>
+</resources>

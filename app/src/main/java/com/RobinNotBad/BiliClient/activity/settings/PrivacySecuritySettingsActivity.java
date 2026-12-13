@@ -24,6 +24,9 @@ public class PrivacySecuritySettingsActivity extends RefreshListActivity {
                 add(new SettingSection("open", "隐私与伪装",
                         com.RobinNotBad.BiliClient.activity.privacy.PrivacyLockSettingsActivity.class.getName(),
                         "启动密码锁（计算器界面输入密码进入）与桌面图标/名称伪装；忘密码可走假计算器设置→用户协议→进入应用兜底，无需清数据", ""));
+                add(new SettingSection("open", context.getString(R.string.pagename_support_snapshot),
+                        SupportSnapshotActivity.class.getName(),
+                        context.getString(R.string.support_snapshot_summary), ""));
             }
         };
         return sectionList;

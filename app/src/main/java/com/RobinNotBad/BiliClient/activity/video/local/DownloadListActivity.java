@@ -130,7 +130,7 @@ public class DownloadListActivity extends RefreshListActivity {
     //确认框点「删除」后的实际删除动作：原长按直删逻辑原样迁移（后台线程执行）
     private void deleteSection(final DownloadSection delete) {
         try {
-            if (delete.state.equals("downloading") && DownloadService.started) {
+            if (delete.state.equals("downloading") && DownloadService.needsServiceStop(delete.id)) {
                 stopService(new Intent(DownloadListActivity.this, DownloadService.class));
                 try {
                     Thread.sleep(500);
@@ -239,7 +239,7 @@ public class DownloadListActivity extends RefreshListActivity {
             //有正在下载的项：先停服务再删，避免删到一半后台还在往里写文件
             boolean hasDownloading = false;
             for (DownloadSection s : targets) {
-                if ("downloading".equals(s.state) && DownloadService.started) {
+                if ("downloading".equals(s.state) && DownloadService.needsServiceStop(s.id)) {
                     hasDownloading = true;
                     break;
                 }

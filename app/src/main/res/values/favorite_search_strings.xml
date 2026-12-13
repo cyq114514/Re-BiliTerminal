@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="favorite_search_entry">搜索收藏夹</string>
+    <string name="favorite_search_active">搜索：%1$s</string>
+    <string name="favorite_search_hint">视频标题或 UP 主</string>
+    <string name="favorite_search_action">搜索</string>
+    <string name="favorite_search_clear">清除搜索</string>
+    <string name="favorite_search_finish_manage">请先退出管理再搜索</string>
+    <string name="favorite_search_clear_for_all">请先清除搜索，再操作整个收藏夹</string>
+    <string name="favorite_search_load_failed">收藏夹加载失败，下拉重试</string>
+    <string name="favorite_search_no_results">没有匹配的视频</string>
+    <string name="favorite_search_more">加载更多</string>
+</resources>
