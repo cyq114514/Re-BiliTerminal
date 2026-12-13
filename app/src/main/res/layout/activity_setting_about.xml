@@ -1009,6 +1009,17 @@
                         android:layout_marginBottom="2dp"
                         android:layout_gravity="center" />
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/updatelog_toggle"
+                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:maxLines="2"
+                        android:textColor="@color/bili_pink"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+
                     <TextView
                         android:id="@+id/update_log_entry"
                         android:layout_height="wrap_content"

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ambient_glow_position_title">背景光晕位置</string>
+    <string name="ambient_glow_position_current">背景光晕：%1$s</string>
+    <string-array name="ambient_glow_positions">
+        <item>顶部（默认）</item>
+        <item>底部</item>
+        <item>左侧</item>
+        <item>右侧</item>
+        <item>居中</item>
+        <item>关闭</item>
+    </string-array>
+</resources>

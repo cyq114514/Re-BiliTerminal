@@ -46,7 +46,7 @@ public final class FavoriteAggregateActivity extends RefreshListActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         owner = currentOwner();
-        accountGeneration = NetWorkUtil.accountGeneration();
+        accountGeneration = NetWorkUtil.getAccountGeneration();
         setPageName(getString(R.string.favorite_aggregate_title));
         fitRoundEmptyTip();
         findViewById(R.id.filterBar).setVisibility(View.VISIBLE);
@@ -115,7 +115,7 @@ public final class FavoriteAggregateActivity extends RefreshListActivity {
     }
 
     private boolean isCurrentAccount() {
-        return owner > 0 && owner == currentOwner() && accountGeneration == NetWorkUtil.accountGeneration();
+        return owner > 0 && owner == currentOwner() && accountGeneration == NetWorkUtil.getAccountGeneration();
     }
 
     private void invalidate() {

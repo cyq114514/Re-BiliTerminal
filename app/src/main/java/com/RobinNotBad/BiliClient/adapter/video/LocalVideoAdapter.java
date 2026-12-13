@@ -47,6 +47,13 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private String searchQuery = "";
     private boolean hasUnfilteredVideos;
     private boolean loading;
+    private int queueFailureCount;
+
+    public void setQueueFailureCount(int count) {
+        if (queueFailureCount == count) return;
+        queueFailureCount = count;
+        notifyItemChanged(0);
+    }
 
     public void setOnSearchClickListener(Runnable listener) {
         searchClickListener = listener;
@@ -192,7 +199,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             ((LocalHeaderHolder) holder).show(context, audioEntryClickListener, videoEntryClickListener,
                     audioOnlyMode, localVideoList == null || localVideoList.isEmpty(),
                     searchClickListener == null ? localVideoList != null && !localVideoList.isEmpty()
-                            : hasUnfilteredVideos, searchClickListener, searchQuery, loading);
+                            : hasUnfilteredVideos, searchClickListener, searchQuery, loading, queueFailureCount);
     }
 
     @Override
@@ -205,6 +212,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         final View audioEntry;
         final View videoEntry;
         final View downloadCard;
+        final TextView downloadText;
         final TextView audioTitle;
         final TextView audioSub;
         final TextView videoTitle;
@@ -219,7 +227,8 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             super(itemView);
             //下载列表：保持原来的位置与行为（第一个 header 行）；听歌模式页不需要它
             downloadCard = itemView.findViewById(R.id.downloadListCard);
-            itemView.findViewById(R.id.downloadListText).setOnClickListener(v ->
+            downloadText = itemView.findViewById(R.id.downloadListText);
+            downloadText.setOnClickListener(v ->
                     v.getContext().startActivity(new Intent(v.getContext(), DownloadListActivity.class)));
             cacheSearch = itemView.findViewById(R.id.local_cache_search);
             audioSearch = itemView.findViewById(R.id.local_audio_search);
@@ -238,9 +247,11 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         public void show(Context context, OnAudioEntryClickListener listener,
                          OnVideoEntryClickListener videoListener,
                          boolean audioOnlyMode, boolean empty, boolean hasVideos,
-                         Runnable searchListener, String searchQuery, boolean loading) {
+                         Runnable searchListener, String searchQuery, boolean loading, int queueFailureCount) {
             if (downloadCard != null)
                 downloadCard.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
+            downloadText.setText(queueFailureCount == 0 ? context.getString(R.string.cache_download_queue)
+                    : context.getString(R.string.cache_download_queue_with_failures, queueFailureCount));
             bindSearch(cacheSearch, !audioOnlyMode, searchListener, searchQuery);
             bindSearch(audioSearch, audioOnlyMode, searchListener, searchQuery);
             if (localEmpty != null) {

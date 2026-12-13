@@ -144,6 +144,8 @@ public class TutorialHelper {
         } catch (Exception e) {
             e.printStackTrace();
             return null;
+        } finally {
+            xml.close();
         }
     }
 
@@ -189,14 +191,10 @@ public class TutorialHelper {
      * @param tutorial_version 教程版本，用于保存浏览进度（大于0）
      */
     public static void show(int xml_res_id, Context context, String tutorial_tag, int tutorial_version) {
-        if (SharedPreferencesUtil.getInt("tutorial_ver_" + tutorial_tag, -1) < tutorial_version) {
-            if (SharedPreferencesUtil.getInt("tutorial_ver_" + tutorial_tag, 0) != 0)
+        if (SharedPreferencesUtil.getInt(TutorialProgress.guideKey(tutorial_tag), -1) < tutorial_version) {
+            if (SharedPreferencesUtil.getInt(TutorialProgress.guideKey(tutorial_tag), 0) != 0)
                 MsgUtil.showMsg("教程已更新");  //收口统一 Toast 通道（适配审计 P3）
-            Intent intent = new Intent(context, TutorialActivity.class);
-            intent.putExtra("xml_id", xml_res_id);
-            intent.putExtra("tag", tutorial_tag);
-            intent.putExtra("version", tutorial_version);
-            context.startActivity(intent);
+            launch(context, xml_res_id, tutorial_tag, tutorial_version);
         }
     }
 
@@ -222,11 +220,21 @@ public class TutorialHelper {
         }
     }
 
+    public static void launch(Context context, int xmlId, String tag, int version) {
+        Intent intent = new Intent(context, TutorialActivity.class);
+        intent.putExtra("xml_id", xmlId);
+        intent.putExtra("tag", tag);
+        intent.putExtra("version", version);
+        context.startActivity(intent);
+    }
+
     public static void showPagerTutorial(Activity activity, int pagecount) {
         activity.runOnUiThread(() -> {
             String pagename = activity.getClass().getSimpleName();
             TextView textView = activity.findViewById(R.id.text_tutorial_pager);
-            if (SharedPreferencesUtil.getBoolean("tutorial_pager_" + pagename, true)) {
+            if (textView == null) return;
+            String progressKey = TutorialProgress.hintKey(pagename);
+            if (SharedPreferencesUtil.getBoolean(progressKey, true)) {
                 Log.d("debug-tutorial", pagename);
                 textView.setVisibility(View.VISIBLE);
                 textView.setText(activity.getString(R.string.tutorial_pager, pagecount));
@@ -234,7 +242,7 @@ public class TutorialHelper {
                 //都没退出教程）。点一下整层遮罩直接关闭，给一个不依赖 ViewPager 的退出口。
                 textView.setOnClickListener(v -> {
                     textView.setVisibility(View.GONE);
-                    SharedPreferencesUtil.putBoolean("tutorial_pager_" + pagename, false);
+                    SharedPreferencesUtil.putBoolean(progressKey, false);
                 });
 
                 View viewPager = activity.findViewById(R.id.viewPager);
@@ -254,7 +262,7 @@ public class TutorialHelper {
                         }
                     });
                 }
-                SharedPreferencesUtil.putBoolean("tutorial_pager_" + pagename, false);
+                SharedPreferencesUtil.putBoolean(progressKey, false);
             } else {
                 textView.setVisibility(View.GONE);
             }
