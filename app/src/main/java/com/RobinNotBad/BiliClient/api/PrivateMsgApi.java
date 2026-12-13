@@ -170,6 +170,7 @@ public class PrivateMsgApi {
         PrivateMsgSession session = new PrivateMsgSession();
         session.talkerUid = sessionJson.getLong("talker_id");
         session.unread = sessionJson.optInt("unread_count", 0);
+        session.systemMsgType = sessionJson.optInt("system_msg_type", 0);
         session.maxSeqno = sessionJson.optLong("max_seqno", 0);
         session.ackSeqno = sessionJson.optLong("ack_seqno", 0);
         //置顶时间戳（微秒级），0=未置顶；置顶/取消置顶后重拉列表刷新该字段

@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.message;
 
 import android.annotation.SuppressLint;
+import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -34,6 +35,8 @@ import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.google.android.material.card.MaterialCardView;
@@ -43,6 +46,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 
 public class MessageActivity extends InstanceActivity implements ThemeManager.OnThemeChangedListener {
     private RecyclerView sessionsView;
@@ -51,6 +55,10 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
     private boolean viewReady;
     private boolean firstResume = true;
     private boolean loadingSessions;
+    private long inboxAccount;
+    private long inboxGeneration;
+    private List<OfficialSessionPreview> officialPreviews = Collections.emptyList();
+    private Dialog officialDialog;
     private boolean loadingUnread;
     /** 会话为空时的统一空态（两套布局同 id） */
     private View emptyTip;
@@ -70,6 +78,8 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        inboxGeneration = NetWorkUtil.getAccountGeneration();
+        inboxAccount = NetWorkUtil.getLoginMid();
 
         //旧版消息页样式（1.4.6 follow-up）：布局在 activity_message_legacy.xml，开关在「设置 → 界面」；
         //默认 false，保持新版三模式；改完重进消息页生效
@@ -130,12 +140,7 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
             });
 
             View system = findViewById(R.id.system);
-            system.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, NoticeActivity.class);
-                intent.putExtra("type", "system");
-                startActivity(intent);
-            });
+            system.setOnClickListener(view -> showOfficialPreviews());
 
             sessionsView = findViewById(R.id.sessions_list);
             sessionsView.setNestedScrollingEnabled(false);
@@ -164,6 +169,52 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
             return;
         }
         if (viewReady) refreshAll();
+    }
+
+    private boolean isInboxAccountCurrent() {
+        return inboxAccount > 0 && inboxGeneration == NetWorkUtil.getAccountGeneration()
+                && inboxAccount == NetWorkUtil.getLoginMid();
+    }
+
+    private boolean canBrowseOfficial() {
+        if (isFinishing() || isDestroyed()) return false;
+        if (isInboxAccountCurrent()) return true;
+        officialPreviews = Collections.emptyList();
+        MsgUtil.showMsg("请重新进入消息页");
+        return false;
+    }
+
+    private void showOfficialPreviews() {
+        if (!canBrowseOfficial()) return;
+        List<OfficialSessionPreview> batch = officialPreviews;
+        AdaptiveDialog.Builder builder = new AdaptiveDialog.Builder(this)
+                .setTitle("官方消息预览")
+                .setNegativeButton("关闭", null);
+        if (batch.isEmpty()) {
+            builder.setMessage("已加载的会话中没有可预览的官方消息。下拉刷新可重试。");
+        } else {
+            String[] categories = new String[batch.size()];
+            for (int i = 0; i < categories.length; i++) categories[i] = batch.get(i).title;
+            builder.setItems(categories, (dialog, index) -> {
+                dialog.dismiss();
+                if (!canBrowseOfficial()) return;
+                OfficialSessionPreview item = batch.get(index);
+                officialDialog = new AdaptiveDialog.Builder(this)
+                        .setTitle(item.title)
+                        .setMessage(item.text)
+                        .setPositiveButton("关闭", null)
+                        .show();
+            });
+        }
+        officialDialog = builder.show();
+    }
+
+    @Override protected void onStop() {
+        if (officialDialog != null) {
+            officialDialog.dismiss();
+            officialDialog = null;
+        }
+        super.onStop();
     }
 
     private void refreshAll() {
@@ -295,7 +346,7 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
         row1.removeView(at);
         row2.removeView(like);
         row2.removeView(setting);
-        //拆掉 2×2 的行容器与行间分隔线；system 行默认 GONE，保留原地
+        //拆掉 2×2 的行容器与行间分隔线；官方消息单独一行，保留原地
         for (int i = content.getChildCount() - 1; i >= 0; i--) {
             View child = content.getChildAt(i);
             if (child == row1 || child == row2 || !(child instanceof LinearLayout))
@@ -583,6 +634,8 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
                     loadingSessions = false;
                     if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
                     if (!viewReady || isFinishing() || isDestroyed()) return;
+                    officialPreviews = isInboxAccountCurrent()
+                            ? OfficialSessionPreview.from(finalSessions) : Collections.emptyList();
                     if (sessionsAdapter == null) {
                         sessionsAdapter = new PrivateMsgSessionsAdapter(this, finalSessions, finalUsers);
                         sessionsAdapter.setOnSessionsChanged(this::loadSessions);
