@@ -197,6 +197,7 @@ public class SettingSearchActivity extends BaseActivity {
         }
 
         //自绘/特殊设置页：没有 SettingSection 清单，手工列出
+        add(list, WallpaperLibraryActivity.class, "壁纸库", "背景图轮换", "轮换壁纸", "背景图库");
         addPage(list, SettingUIActivity.class, "界面设置");
         add(list, SettingUIActivity.class, "界面设置",
                 "界面大小", "左右留白", "上下留白", "强制屏幕密度", "新版美学设计",

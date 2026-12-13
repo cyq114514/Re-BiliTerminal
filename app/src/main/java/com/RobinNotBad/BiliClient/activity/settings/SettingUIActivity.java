@@ -393,8 +393,14 @@ public class SettingUIActivity extends BaseActivity {
 
             bgImageState = findViewById(R.id.bg_image_state);
             updateBgImageState();
+            findViewById(R.id.btn_wallpaper_library).setOnClickListener(v ->
+                    startActivity(new Intent(this, WallpaperLibraryActivity.class)));
 
             findViewById(R.id.btn_bg_pick).setOnClickListener(view -> {
+                if (com.RobinNotBad.BiliClient.util.WallpaperLibrary.getActiveSlot() != 0) {
+                    MsgUtil.showMsg(getString(R.string.wallpaper_library_original_inactive));
+                    return;
+                }
                 try {
                     bgImagePicker.launch("image/*");
                 } catch (ActivityNotFoundException e) {
@@ -406,6 +412,10 @@ public class SettingUIActivity extends BaseActivity {
                 }
             });
             findViewById(R.id.btn_bg_clear).setOnClickListener(view -> {
+                if (com.RobinNotBad.BiliClient.util.WallpaperLibrary.getActiveSlot() != 0) {
+                    MsgUtil.showMsg(getString(R.string.wallpaper_library_original_inactive));
+                    return;
+                }
                 view.setEnabled(false);
                 Context appContext = getApplicationContext();
                 CenterThreadPool.run(() -> {
@@ -545,6 +555,15 @@ public class SettingUIActivity extends BaseActivity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (bgSwitch != null) {
+            bgSwitch.setChecked(BackgroundManager.isEnabled());
+            updateBgImageState();
+        }
     }
 
     @Override
