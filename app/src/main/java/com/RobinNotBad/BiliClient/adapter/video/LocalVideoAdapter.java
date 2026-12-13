@@ -1,7 +1,7 @@
 package com.RobinNotBad.BiliClient.adapter.video;
 
 import android.annotation.SuppressLint;
-import android.content.ActivityNotFoundException;
+import com.RobinNotBad.BiliClient.activity.video.local.LocalCachePlayback;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -18,13 +18,11 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.LocalPageChooseActivity;
-import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.listener.OnItemLongClickListener;
 import com.RobinNotBad.BiliClient.model.LocalVideo;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
-import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.bumptech.glide.Glide;
 
@@ -163,17 +161,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
                     }
                     playerData.title = localVideo.title;
 
-                    try {
-                        Intent player = PlayerApi.jumpToPlayer(playerData);
-                        // 如果是仅音频文件，标记为音频模式
-                        if (mediaPath.endsWith("audio.m4a")) {
-                            player.putExtra("audio_only", true);
-                        }
-                        context.startActivity(player);
-                    } catch (ActivityNotFoundException e) {
-                        MsgUtil.showMsg("跳转失败");
-                        e.printStackTrace();
-                    }
+                    LocalCachePlayback.open(context, playerData);
                 } else if (localVideo.videoFileList != null && localVideo.videoFileList.size() > 1) {
                     Intent intent = new Intent();
                     intent.setClass(context, LocalPageChooseActivity.class);

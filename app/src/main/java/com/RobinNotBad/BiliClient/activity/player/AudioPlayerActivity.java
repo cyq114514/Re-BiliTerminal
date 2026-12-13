@@ -152,9 +152,27 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         int minTouch = (int) (36 * density + 0.5f);      // 手表触控下限
         int sideBtn = Math.max((int) (widthPx * 0.20f), minTouch);
         int playBtn = Math.max((int) (widthPx * 0.26f), minTouch);
+        VideoCard item = AudioQueue.get().current();
+        boolean compactCache = item != null
+                && CacheAudioControls.pinFirst(item.localPath, widthPx, heightPx, density);
+        if (compactCache) {
+            int maxHeight = CacheAudioControls.heightCap(heightPx, density);
+            sideBtn = Math.min(sideBtn, maxHeight);
+            playBtn = Math.min(playBtn, maxHeight);
+        }
         applySize(findViewById(R.id.btnPrev), sideBtn, sideBtn);
         applySize(findViewById(R.id.btnNext), sideBtn, sideBtn);
         applyPlayButtonSize(playBtn, gap);
+        if (compactCache) {
+            View row = findViewById(R.id.controls);
+            if (row != null && row.getParent() instanceof android.widget.LinearLayout) {
+                android.widget.LinearLayout column = (android.widget.LinearLayout) row.getParent();
+                if (column.indexOfChild(row) > 0) {
+                    column.removeView(row);
+                    column.addView(row, 0);
+                }
+            }
+        }
     }
 
     private void applySize(android.view.View view, int width, int height) {
