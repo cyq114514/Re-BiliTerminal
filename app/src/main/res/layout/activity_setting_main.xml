@@ -1246,7 +1246,7 @@
                     android:layout_height="40dp"
                     android:layout_marginHorizontal="8dp"
                     android:gravity="center_vertical"
-                    android:text="清除教程进度"
+                    android:text="@string/pagename_tutorial_manager"
                     android:textAlignment="textStart"
                     android:textSize="13sp"
                     tools:ignore="RtlCompat" />

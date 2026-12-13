@@ -15,6 +15,10 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.reply.ReplyFragment;
 import com.RobinNotBad.BiliClient.adapter.viewpager.ViewPagerFragmentAdapter;
 import com.RobinNotBad.BiliClient.event.ReplyEvent;
+import com.RobinNotBad.BiliClient.event.CloseVideoDetailsEvent;
+import com.RobinNotBad.BiliClient.util.TitleNavigationPolicy;
+
+import org.greenrobot.eventbus.EventBus;
 import com.RobinNotBad.BiliClient.helper.TutorialHelper;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.AnimationUtils;
@@ -37,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 
 public class VideoInfoActivity extends BaseActivity {
 
+    private View detailTitleLongPressHost;
     private long aid;
     private String bvid;
 
@@ -81,11 +86,6 @@ public class VideoInfoActivity extends BaseActivity {
         if (homeBtn != null) {
             if (longPressMenu) {
                 homeBtn.setVisibility(View.GONE);
-                View topBar = findViewById(R.id.top);
-                if (topBar != null) topBar.setOnLongClickListener(v -> {
-                    showHomeMenu();
-                    return true;
-                });
             } else {
                 homeBtn.setVisibility(View.VISIBLE);
                 homeBtn.setOnClickListener(v -> startActivity(new Intent(this, MenuActivity.class)));
@@ -98,6 +98,41 @@ public class VideoInfoActivity extends BaseActivity {
         else initVideoInfoView();
     }
 
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        View top = findViewById(R.id.top);
+        if (top == null || detailTitleLongPressHost == top || top.isLongClickable()) return;
+        if (!closeDetailsByTitle() && !legacyMenuByTitle()) return;
+        detailTitleLongPressHost = top;
+        top.setOnLongClickListener(v -> {
+            if (closeDetailsByTitle()) {
+                // Non-sticky: only the live detail stack of this Android task should close.
+                EventBus.getDefault().post(new CloseVideoDetailsEvent(getTaskId()));
+                finish();
+                return true;
+            }
+            if (!legacyMenuByTitle()) return false;
+            showHomeMenu();
+            return true;
+        });
+    }
+
+    private boolean closeDetailsByTitle() {
+        return TitleNavigationPolicy.closesDetails(
+                SharedPreferencesUtil.getInt(SharedPreferencesUtil.TITLE_NAVIGATION_MODE, 0));
+    }
+
+    private boolean legacyMenuByTitle() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.HOME_LONG_PRESS_MENU, false)
+                && !ScreenProfile.isRoundLayoutEnabled(this);
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onEvent(CloseVideoDetailsEvent event) {
+        if (event.taskId == getTaskId() && !isFinishing()) finish();
+    }
 
     /** 长按标题栏弹出的快捷菜单：当前放「回首页」，与房子图标同一目标，不清理返回栈 */
     private void showHomeMenu() {

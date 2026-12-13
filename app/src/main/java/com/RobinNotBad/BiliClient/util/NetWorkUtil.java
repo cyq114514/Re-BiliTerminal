@@ -604,6 +604,10 @@ public class NetWorkUtil {
      */
     private static volatile long accountGeneration = 0;
 
+    public static long getAccountGeneration() {
+        return accountGeneration;
+    }
+
     public static void bumpAccountGeneration() {
         accountGeneration++;
     }

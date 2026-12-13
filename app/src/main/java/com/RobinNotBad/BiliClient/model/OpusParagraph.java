@@ -11,6 +11,7 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 
+import com.RobinNotBad.BiliClient.util.ArticleCodeContent;
 import com.RobinNotBad.BiliClient.util.EmoteUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.StringUtil;
@@ -32,6 +33,7 @@ public class OpusParagraph {
      * （真实样本见 opus/1152583520807288834，里面有 4 个专栏卡片 + 1 个失效卡片）
      */
     public static final int TYPE_LINK_CARD = 6;
+    public static final int TYPE_CODE = 7;
     public static final int TYPE_HEADING = 8;
 
     /** 链接卡片：B站 Toy（网页互动内容）卡片，数据在 {@code card.eva3_toy.info}，跳转地址是 {@code jump_uri} */
@@ -102,6 +104,17 @@ public class OpusParagraph {
                 break;
             case TYPE_TEXT_BLOCKQUOTE:
                 this.content = analyzeBlockQuote(para.optJSONObject("blockquote"));
+                break;
+            case TYPE_CODE:
+                JSONObject code = para.optJSONObject("code");
+                String imageUrl = ArticleCodeContent.imageUrl(code);
+                if (!imageUrl.isEmpty()) {
+                    this.type = TYPE_PIC;
+                    this.content = new String[]{imageUrl};
+                } else {
+                    String text = ArticleCodeContent.plainText(code);
+                    this.content = text.isEmpty() ? null : text;
+                }
                 break;
             case TYPE_HEADING:
                 this.content = analyzeText(para.optJSONObject("heading"));
@@ -255,6 +268,9 @@ public class OpusParagraph {
                             stringBuilder.setSpan(new StringUtil.LinkClickableSpan(rich.optString("jump_url"), TYPE_WEB_URL, rich.getString("jump_url")), stringBuilder.length() - rich.getString("text").length(), stringBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                             break;
                     }
+                    break;
+                case "TEXT_NODE_TYPE_FORMULA":
+                    stringBuilder.append(ArticleCodeContent.formula(node));
                     break;
                 default:
                     stringBuilder.append("[").append(node.optString("type")).append("]");

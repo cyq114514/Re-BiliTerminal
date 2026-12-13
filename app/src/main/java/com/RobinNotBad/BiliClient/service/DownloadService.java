@@ -36,6 +36,7 @@ import com.RobinNotBad.BiliClient.util.DownloadDestination;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
 import com.RobinNotBad.BiliClient.util.Logu;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
 import com.RobinNotBad.BiliClient.util.MediaMerger;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -174,12 +175,13 @@ public class DownloadService extends Service {
         exitMessage = null;
         latestCacheIntent = null;
         startNotifyProgress();
+        final boolean summarizeFailures = SharedPreferencesUtil.getBoolean(DownloadFailureSummary.PREF_KEY, false);
 
         CenterThreadPool.run(() -> {
             boolean queueDrained = false;
+            int skippedLinks = 0;
             try {
             boolean failed = false;
-            int skippedLinks = 0;
             while (!failed && transferActive()) {
                 DownloadSection section_tmp = getFirst();
                 if (section_tmp == null) {
@@ -252,8 +254,10 @@ public class DownloadService extends Service {
                     skippedLinks++;
                     String reason = e instanceof PlayerApi.DownloadQualityUnavailable
                             ? e.getMessage() : "下载链接获取失败";
-                    notifyResult("下载失败", reason + "：\n" + task.name_short,
-                            (int) (task.id % 100) + 100, queueIntent);
+                    if (DownloadFailureSummary.reportIndividualLinkFailure(summarizeFailures)) {
+                        notifyResult("下载失败", reason + "：\n" + task.name_short,
+                                (int) (task.id % 100) + 100, queueIntent);
+                    }
                     section = null;
                     refreshDownloadList();
                     continue;
@@ -502,6 +506,11 @@ public class DownloadService extends Service {
                 section = null;
                 refreshDownloadList();
             } finally {
+                // The drained-queue message already includes skipped links. Append that count
+                // only when a later terminal failure would otherwise hide earlier failures.
+                if (!queueDrained && !stopping && exitMessage != null) {
+                    exitMessage = DownloadFailureSummary.onTerminalFailure(summarizeFailures, skippedLinks, exitMessage);
+                }
                 //无论正常/异常/被取消，都必须复位状态并让服务退出，否则前台通知常驻
                 started = false;
                 WORKER_RUNNING.set(false);
@@ -597,6 +606,9 @@ public class DownloadService extends Service {
         java.lang.ref.WeakReference<DownloadListActivity> ref = DownloadListActivity.weakRef;
         DownloadListActivity page = ref == null ? null : ref.get();
         if (page != null) page.refreshList();
+        InstanceActivity top = BiliTerminal.getInstanceActivityOnTop();
+        if (top instanceof LocalListActivity && !top.isDestroyed())
+            ((LocalListActivity) top).refreshQueueFailureCount();
     }
 
     private void refreshLocalList() {
@@ -1153,6 +1165,16 @@ public class DownloadService extends Service {
         } finally {
             if (cursor != null)
                 cursor.close();
+        }
+    }
+
+    /** Read only. A missing snapshot is not the same as a confirmed zero failures. */
+    public static int queueFailureCount() {
+        try {
+            return DownloadSqlHelper.countFailed(getDownloadDbHelper().getReadableDatabase());
+        } catch (RuntimeException e) {
+            Logu.w("download", "读取下载队列计数失败: " + e.getClass().getSimpleName());
+            return -1;
         }
     }
 

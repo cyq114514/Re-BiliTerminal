@@ -57,6 +57,8 @@ public class LocalListActivity extends InstanceActivity {
     private final ArrayList<LocalVideo> visibleVideos = new ArrayList<>(10);
     private String searchQuery = "";
     private int scanGeneration;
+    private boolean readingQueueFailures;
+    private boolean queueFailureReadPending;
     private final Set<File> pendingDeletes = new HashSet<>();
 
     /** 全量扫描里的纯音频条目；主页面只把它作为队列来源，二级页才显示 */
@@ -179,6 +181,7 @@ public class LocalListActivity extends InstanceActivity {
     protected void onResume() {
         super.onResume();
         refresh();
+        refreshQueueFailureCount();
     }
 
     @Override
@@ -598,6 +601,30 @@ public class LocalListActivity extends InstanceActivity {
     public void refresh() {
         // DownloadService may call this from a worker when a file has been published.
         runOnUiThread(this::refreshOnMainThread);
+    }
+
+    /** Coalesce callbacks during a batch and never rescan media or query SQL on the UI thread. */
+    public void refreshQueueFailureCount() {
+        runOnUiThread(() -> {
+            if (!started || audioOnlyMode || isFinishing() || isDestroyed()) return;
+            if (readingQueueFailures) {
+                queueFailureReadPending = true;
+                return;
+            }
+            readingQueueFailures = true;
+            CenterThreadPool.run(() -> {
+                int count = com.RobinNotBad.BiliClient.service.DownloadService.queueFailureCount();
+                runOnUiThread(() -> {
+                    readingQueueFailures = false;
+                    if (!started || isFinishing() || isDestroyed()) return;
+                    if (count >= 0) adapter.setQueueFailureCount(count);
+                    if (queueFailureReadPending) {
+                        queueFailureReadPending = false;
+                        refreshQueueFailureCount();
+                    }
+                });
+            });
+        });
     }
 
     private void refreshOnMainThread() {

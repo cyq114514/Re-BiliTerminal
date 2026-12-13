@@ -38,6 +38,17 @@ public final class ThemeManager {
 
     /** 持久化键：只存种子色，不存衍生色 */
     public static final String KEY_SEED = "theme_seed_color";
+    public static final String KEY_AMBIENT_PLACEMENT = "ambient_glow_placement";
+
+    public static AmbientPlacement getAmbientPlacement() {
+        return AmbientPlacement.fromId(SharedPreferencesUtil.getInt(KEY_AMBIENT_PLACEMENT, 0));
+    }
+
+    public static void setAmbientPlacement(AmbientPlacement placement) {
+        if (getAmbientPlacement() == placement) return;
+        SharedPreferencesUtil.putInt(KEY_AMBIENT_PLACEMENT, placement.id);
+        notifyListeners();
+    }
 
     /** 默认种子：B 站粉（新版美学的原始强调色） */
     public static final int DEFAULT_SEED = 0xFFFE679A;

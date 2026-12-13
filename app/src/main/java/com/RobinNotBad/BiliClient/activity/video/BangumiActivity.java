@@ -1,10 +1,15 @@
 package com.RobinNotBad.BiliClient.activity.video;
 
 import android.annotation.SuppressLint;
+import android.app.Dialog;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -20,14 +25,18 @@ import com.RobinNotBad.BiliClient.api.BangumiApi;
 import com.RobinNotBad.BiliClient.api.BangumiIndexApi;
 import com.RobinNotBad.BiliClient.api.BgmApi;
 import com.RobinNotBad.BiliClient.api.BgmCache;
+import com.RobinNotBad.BiliClient.api.SearchApi;
 import com.RobinNotBad.BiliClient.model.bgm.BgmSubject;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.ui.widget.ReChip;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.view.ImageAutoLoadScrollListener;
+
+import org.json.JSONArray;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -60,6 +69,24 @@ public class BangumiActivity extends InstanceActivity {
     /** 页签+筛选栏容器：随列表滚出屏幕，切页签时用 setExpanded 收回来 */
     private com.google.android.material.appbar.AppBarLayout headerBar;
     private boolean recommendEnabled;
+    private final String[] emptyMessages = new String[TAB_COUNT];
+
+    // 电影模式复用番剧页的列表和圆屏布局：追番页位改为电影搜索，热门番组隐藏。
+    private final ArrayList<VideoCard> movieSearchRows = new ArrayList<>();
+    private TextView movieSearchButton, movieMoreButton;
+    private VideoCardAdapter movieSearchAdapter;
+    private String movieKeyword = "";
+    private volatile int movieSearchGeneration;
+    private int movieSearchPage = 1;
+    private boolean movieSearchLoading, movieSearchEnd;
+
+    protected int seasonType() {
+        return BangumiIndexApi.SEASON_BANGUMI;
+    }
+
+    private boolean isMovie() {
+        return seasonType() == BangumiIndexApi.SEASON_MOVIE;
+    }
 
     //筛选（动态条件，参数集中管理：field → keyword，排序单独一项）
     private LinearLayout filterRows;
@@ -102,6 +129,7 @@ public class BangumiActivity extends InstanceActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_bangumi);
         fitRoundEmptyTip();
+        if (isMovie()) setPageName(getString(R.string.movie_directory_title));
         if (getScreenProfile().roundUi) {
             // Only the horizontally scrolling tab strip needs to stay inside the top chord.
             // Preserve its original hit targets and let offscreen tabs scroll into the viewport.
@@ -131,7 +159,7 @@ public class BangumiActivity extends InstanceActivity {
         filterToggle = findViewById(R.id.filterToggle);
         headerBar = findViewById(R.id.headerBar);
 
-        recommendEnabled = SharedPreferencesUtil.getBoolean(
+        recommendEnabled = isMovie() || SharedPreferencesUtil.getBoolean(
                 SharedPreferencesUtil.BANGUMI_SHOW_RECOMMEND, true);
 
         for (int i = 0; i < TAB_COUNT; i++) {
@@ -147,17 +175,31 @@ public class BangumiActivity extends InstanceActivity {
             tabs[i].setOnClickListener(v -> switchTab(idx));
         }
         if (!recommendEnabled) tabs[TAB_RECOMMEND].setVisibility(View.GONE);
+        if (isMovie()) {
+            ((View) tabs[TAB_TIMELINE].getParent()).setVisibility(View.GONE);
+            tabs[TAB_FOLLOWING].setText(R.string.movie_directory_search);
+            movieSearchButton = findViewById(R.id.movie_search_button);
+            movieSearchButton.setOnClickListener(v -> showMovieSearch());
+            movieMoreButton = findViewById(R.id.movie_search_more);
+            movieMoreButton.setOnClickListener(v -> loadMovieSearch(false));
+            movieSearchAdapter = new VideoCardAdapter(this, movieSearchRows);
+            recyclers[TAB_FOLLOWING].setAdapter(movieSearchAdapter);
+        }
 
         //第三方源入口：只加一个固定宽图标位，不动 4 个页签的等分（手表宽度下第 5 格会溢出）
         View sourceEntry = findViewById(R.id.sourceEntry);
-        if (sourceEntry != null) {
+        if (sourceEntry != null && isMovie()) sourceEntry.setVisibility(View.GONE);
+        else if (sourceEntry != null) {
             sourceEntry.setOnClickListener(view -> startActivity(
                     new android.content.Intent(this,
                             com.RobinNotBad.BiliClient.activity.source.SourceSearchActivity.class)));
         }
 
         refreshes[TAB_RECOMMEND].setOnRefreshListener(() -> loadRecommend(true));
-        refreshes[TAB_FOLLOWING].setOnRefreshListener(() -> loadFollowing(true));
+        refreshes[TAB_FOLLOWING].setOnRefreshListener(() -> {
+            if (isMovie()) loadMovieSearch(true);
+            else loadFollowing(true);
+        });
         refreshes[TAB_INDEX].setOnRefreshListener(() -> loadIndex(true));
         //热门番组：网格布局 + 触底续拉（原「新番」页签的 B 站时间线已按需求替换）
         recyclers[TAB_TIMELINE].setLayoutManager(
@@ -198,7 +240,14 @@ public class BangumiActivity extends InstanceActivity {
         followingList = new ArrayList<>();
         recyclers[TAB_FOLLOWING].addOnScrollListener(new RecyclerView.OnScrollListener() {
             public void onScrolled(RecyclerView rv, int dx, int dy) {
-                if (dy > 0 && !followingEnd && currentTab == TAB_FOLLOWING) {
+                if (dy > 0 && currentTab == TAB_FOLLOWING) {
+                    if (isMovie()) {
+                        CustomLinearManager lm = (CustomLinearManager) rv.getLayoutManager();
+                        if (lm != null && lm.findLastVisibleItemPosition() >= lm.getItemCount() - 3)
+                            loadMovieSearch(false);
+                        return;
+                    }
+                    if (followingEnd) return;
                     CustomLinearManager lm = (CustomLinearManager) rv.getLayoutManager();
                     if (lm != null && lm.findLastVisibleItemPosition() >= rv.getLayoutManager().getItemCount() - 3)
                         loadFollowing(false);
@@ -225,23 +274,34 @@ public class BangumiActivity extends InstanceActivity {
     private void showTabEmpty(int tab, String message) {
         runOnUiThread(() -> {
             if (isFinishing() || emptyTip == null) return;
-            emptyTip.setText(message);
-            emptyTip.setVisibility(View.VISIBLE);
+            emptyMessages[tab] = message;
             recyclers[tab].setVisibility(View.GONE);
+            if (tab == currentTab) updateVisibleEmpty();
         });
     }
 
     private void hideTabEmpty(int tab) {
         runOnUiThread(() -> {
             if (isFinishing() || emptyTip == null) return;
-            emptyTip.setVisibility(View.GONE);
+            emptyMessages[tab] = null;
             recyclers[tab].setVisibility(View.VISIBLE);
+            if (tab == currentTab) updateVisibleEmpty();
         });
+    }
+
+    private void updateVisibleEmpty() {
+        String message = emptyMessages[currentTab];
+        emptyTip.setVisibility(message == null ? View.GONE : View.VISIBLE);
+        if (message != null) emptyTip.setText(message);
     }
 
     private void switchTab(int tab) {
         if (tab == TAB_RECOMMEND && !recommendEnabled) tab = TAB_FOLLOWING;
         currentTab = tab;
+        updateVisibleEmpty();
+        if (movieSearchButton != null) movieSearchButton.setVisibility(
+                tab == TAB_FOLLOWING ? View.VISIBLE : View.GONE);
+        updateMovieMoreButton();
         for (int i = 0; i < TAB_COUNT; i++) {
             //选中态由 ReChip 按主题色填充并做 160ms 过渡；加粗是页签特有的第二重信号，保留。
             //此前这里手拼 drawable，未选中色是 0x15000000（8% 黑），与 DESIGN.md
@@ -258,10 +318,140 @@ public class BangumiActivity extends InstanceActivity {
         if (headerBar != null) headerBar.setExpanded(true, true);
         if (!loaded[tab]) {
             if (tab == TAB_RECOMMEND) loadRecommend(true);
-            else if (tab == TAB_FOLLOWING) loadFollowing(true);
+            else if (tab == TAB_FOLLOWING) {
+                if (isMovie()) {
+                    if (movieKeyword.isEmpty()) showTabEmpty(TAB_FOLLOWING,
+                            getString(R.string.movie_directory_search_hint));
+                    else loadMovieSearch(true);
+                } else loadFollowing(true);
+            }
             else if (tab == TAB_INDEX) loadIndex(true);
             else loadPopular(true, false);
         }
+    }
+
+    private void showMovieSearch() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        input.setHint(R.string.movie_directory_search_hint);
+        input.setText(movieKeyword);
+        input.setSelection(input.length());
+        Dialog dialog = new AdaptiveDialog.Builder(this)
+                .setTitle(R.string.movie_directory_search_hint)
+                .setView(input)
+                .setPositiveButton(R.string.movie_directory_search, (d, w) -> {
+                    applyMovieSearch(input.getText().toString().trim());
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create();
+        input.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            applyMovieSearch(input.getText().toString().trim());
+            dialog.dismiss();
+            return true;
+        });
+        input.requestFocus();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+        dialog.show();
+    }
+
+    private void applyMovieSearch(String keyword) {
+        if (keyword.isEmpty()) return;
+        movieKeyword = keyword;
+        movieSearchButton.setText(getString(R.string.movie_directory_search_active, keyword));
+        movieSearchAdapter.setHighlightKeyword(keyword);
+        loadMovieSearch(true);
+        recyclers[TAB_FOLLOWING].scrollToPosition(0);
+    }
+
+    private void updateMovieMoreButton() {
+        if (movieMoreButton == null) return;
+        boolean show = currentTab == TAB_FOLLOWING && !movieKeyword.isEmpty()
+                && movieSearchRows.isEmpty() && !movieSearchEnd && !movieSearchLoading;
+        movieMoreButton.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    private void loadMovieSearch(boolean reset) {
+        if (movieKeyword.isEmpty() || isFinishing() || isDestroyed()
+                || (!reset && (movieSearchLoading || movieSearchEnd))) {
+            if (!movieSearchLoading) refreshes[TAB_FOLLOWING].setRefreshing(false);
+            return;
+        }
+        if (reset) {
+            movieSearchPage = 1;
+            movieSearchEnd = false;
+            movieSearchRows.clear();
+            movieSearchAdapter.notifyDataSetChanged();
+            hideTabEmpty(TAB_FOLLOWING);
+        }
+        final int generation = ++movieSearchGeneration;
+        final String query = movieKeyword;
+        final int firstPage = movieSearchPage;
+        movieSearchLoading = true;
+        updateMovieMoreButton();
+        refreshes[TAB_FOLLOWING].setRefreshing(true);
+        CenterThreadPool.run(() -> {
+            ArrayList<VideoCard> rows = new ArrayList<>();
+            int nextPage = firstPage;
+            boolean end = false;
+            boolean failed = false;
+            try {
+                // media_ft includes other PGC types; a nonempty but movie-free page is not end of results.
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    if (generation != movieSearchGeneration) return;
+                    com.google.gson.JsonElement raw = SearchApi.searchType(query, nextPage, "media_ft");
+                    if (raw == null || !raw.isJsonArray()) {
+                        failed = true;
+                        break;
+                    }
+                    JSONArray source = new JSONArray(raw.toString());
+                    if (source.length() == 0) {
+                        end = true;
+                        break;
+                    }
+                    JSONArray movieRows = new JSONArray();
+                    for (int i = 0; i < source.length(); i++) {
+                        org.json.JSONObject item = source.optJSONObject(i);
+                        if (item == null || item.optString("title", "").isEmpty()) continue;
+                        Integer type = item.has("season_type") ? item.optInt("season_type", -1) : null;
+                        if (MovieSearchPolicy.isMovie(type, item.optString("season_type_name", ""))) {
+                            movieRows.put(item);
+                        }
+                    }
+                    SearchApi.getBangumiFromSearchResult(movieRows, rows);
+                    nextPage++;
+                    if (!rows.isEmpty()) break;
+                }
+            } catch (Exception ignored) {
+                failed = true;
+            }
+            final int followingPage = nextPage;
+            final boolean finalEnd = end;
+            final boolean finalFailed = failed;
+            runOnUiThread(() -> {
+                if (generation != movieSearchGeneration || isFinishing() || isDestroyed()) return;
+                movieSearchLoading = false;
+                movieSearchPage = followingPage;
+                movieSearchEnd = finalEnd;
+                refreshes[TAB_FOLLOWING].setRefreshing(false);
+                if (finalFailed) MsgUtil.showMsg(getString(R.string.movie_directory_search_failed));
+                int start = movieSearchRows.size();
+                movieSearchRows.addAll(rows);
+                if (movieSearchRows.isEmpty()) showTabEmpty(TAB_FOLLOWING, getString(finalFailed
+                        ? R.string.movie_directory_search_failed
+                        : finalEnd ? R.string.movie_directory_empty : R.string.movie_directory_continue_hint));
+                else hideTabEmpty(TAB_FOLLOWING);
+                if (!rows.isEmpty()) movieSearchAdapter.notifyItemRangeInserted(start, rows.size());
+                loaded[TAB_FOLLOWING] = true;
+                updateMovieMoreButton();
+            });
+        });
     }
 
     // ============== Tab 0: 推荐 ==============
@@ -290,7 +480,7 @@ public class BangumiActivity extends InstanceActivity {
             Exception error = null;
             boolean hasNext = false;
             try {
-                hasNext = BangumiIndexApi.getIndex(1, null, "3", page, list);
+                hasNext = BangumiIndexApi.getIndex(seasonType(), null, isMovie() ? "8" : "3", page, list);
             } catch (Exception e) {
                 error = e;
             }
@@ -517,7 +707,7 @@ public class BangumiActivity extends InstanceActivity {
         CenterThreadPool.run(() -> {
             BangumiIndexApi.Condition result = null;
             try {
-                result = BangumiIndexApi.getCondition(1);
+                result = BangumiIndexApi.getCondition(seasonType());
             } catch (Exception ignored) {
             }
             final BangumiIndexApi.Condition condition = result;
@@ -618,6 +808,8 @@ public class BangumiActivity extends InstanceActivity {
     }
 
     private void reloadIndex() {
+        // 快速改条件必须替换旧请求，不让旧筛选的数据占新筛选页。
+        idxLoading = false;
         idxPage = 1;
         idxEnd = false;
         indexList.clear();
@@ -644,21 +836,23 @@ public class BangumiActivity extends InstanceActivity {
         //代际守卫：快速连点筛选时，旧请求的响应回来直接丢弃，避免覆盖新条件的结果
         final int generation = ++idxGeneration;
         final int page = idxPage;
+        final Map<String, String> filtersAtRequest = new LinkedHashMap<>(selectedFilters);
+        final String orderAtRequest = selectedOrder;
         refreshes[TAB_INDEX].setRefreshing(true);
         CenterThreadPool.run(() -> {
             List<VideoCard> list = new ArrayList<>();
             Exception error = null;
             boolean hasNext = false;
             try {
-                hasNext = BangumiIndexApi.getIndex(1, selectedFilters, selectedOrder, page, list);
+                hasNext = BangumiIndexApi.getIndex(seasonType(), filtersAtRequest, orderAtRequest, page, list);
             } catch (Exception e) {
                 error = e;
             }
             final Exception err = error;
             final boolean next = hasNext;
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || generation != idxGeneration) return;
                 idxLoading = false;
-                if (isFinishing() || generation != idxGeneration) return;
                 refreshes[TAB_INDEX].setRefreshing(false);
                 if (err != null) {
                     //失败与「没有下一页」严格区分：提示重试，不把错误当成到底
@@ -668,7 +862,8 @@ public class BangumiActivity extends InstanceActivity {
                 }
                 if (reset) indexList.clear();
                 indexList.addAll(list);
-                if (indexList.isEmpty()) showTabEmpty(TAB_INDEX, "没有符合筛选条件的番剧~");
+                if (indexList.isEmpty()) showTabEmpty(TAB_INDEX, isMovie()
+                        ? getString(R.string.movie_directory_empty) : "没有符合筛选条件的番剧~");
                 else hideTabEmpty(TAB_INDEX);
                 idxPage = page + 1;
                 idxEnd = !next || list.isEmpty();
