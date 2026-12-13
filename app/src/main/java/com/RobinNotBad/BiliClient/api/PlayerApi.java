@@ -313,8 +313,7 @@ public class PlayerApi {
             return;
         }
         if (data.dashData != null) clearDash(data);
-        if (IjkBackend.dashEnabled() && data.isVideo() && data.aid > 0 && data.cid > 0) {
-            data.timeStamp = 0;
+        if (prepareVideoDash(data, IjkBackend.dashEnabled())) {
             try {
                 getVideoDash(data, 4048, true);
                 if (data.dashData == null) return; // getVideoDash already obtained durl
@@ -325,6 +324,18 @@ public class PlayerApi {
             clearDash(data);
         }
         getVideo(data, false);
+    }
+
+    static boolean prepareVideoDash(PlayerData data, boolean enabled) {
+        if (!enabled || !data.isVideo() || data.aid <= 0 || data.cid <= 0) return false;
+        // 详情页/评论时间戳用 MP4 预取进度，回包的实际档位不能限制后续 DASH 请求和选轨。
+        // 手动切换和重试新建请求，没有预取结果，保留本次指定的 qn。
+        if (data.actualQn > 0 && data.qn == data.actualQn && PlaybackQualityPolicy.valid(data.requestedQn)) {
+            data.qn = data.requestedQn;
+        }
+        data.actualQn = 0;
+        data.timeStamp = 0;
+        return true;
     }
 
     private static void clearDash(PlayerData data) {
