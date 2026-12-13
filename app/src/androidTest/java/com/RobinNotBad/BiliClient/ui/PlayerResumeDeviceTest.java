@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -24,8 +26,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
+import com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue;
 import java.io.File;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -38,7 +43,7 @@ import org.junit.runner.RunWith;
 public class PlayerResumeDeviceTest {
     private static final String[] KEYS = {
             "player_display", "player_codec", "player_background", "player_local_resume",
-            "player_autolandscape", "ui_landscape", "dev_player_rotate_software"
+            "player_autolandscape", "ui_landscape", "dev_player_rotate_software", "player_loop"
     };
     private Context context;
     private SharedPreferences prefs;
@@ -254,6 +259,59 @@ public class PlayerResumeDeviceTest {
             try (ActivityScenario<PlayerActivity> reopened = ActivityScenario.launch(intent())) {
                 awaitFrames(reopened, 0, 0);
             }
+        }
+    }
+
+    @Test public void watchLaterForegroundSeekAdvancesOnlyWhenTheSameVideoFinishes() {
+        assertTrue(prefs.edit().putBoolean("player_loop", false).commit());
+        final long fixtureCid = 108L;
+        final int resumeAtMs = 6000;
+        // The shared 45 s fixture is a local file. No aid, account data, network or fake completion.
+        Intent fixtureIntent = intent().putExtra("cid", fixtureCid)
+                .putExtra("progress", resumeAtMs)
+                .putExtra(WatchLaterQueue.EXTRA_ACTIVE, true)
+                .putExtra(WatchLaterQueue.EXTRA_HAS_NEXT, true);
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launchActivityForResult(fixtureIntent)) {
+            State resumed = awaitFrames(player, 0, resumeAtMs - 600);
+            assertTrue("真实播放没有从本视频的定位附近开始", resumed.position < resumeAtMs + 5000);
+            AtomicInteger target = new AtomicInteger();
+            player.onActivity(activity -> {
+                try {
+                    assertEquals(fixtureCid, field("cid").getLong(activity));
+                    int duration = field("video_all").getInt(activity);
+                    assertTrue("离线素材太短，不能区分跳转与自然播完", duration >= 25000);
+                    target.set(duration - 7000);
+                    // Same production entry used by the progress bar/seek controls.
+                    Method userSeek = PlayerActivity.class.getDeclaredMethod("seekToPosition", long.class);
+                    userSeek.setAccessible(true);
+                    userSeek.invoke(activity, (long) target.get());
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            State afterSeek = awaitFrames(player, resumed.frames, target.get() - 1500);
+            assertTrue("拖动不应直接结束当前视频", afterSeek.playing);
+            player.onActivity(activity -> {
+                try {
+                    assertEquals(fixtureCid, field("cid").getLong(activity));
+                    assertFalse("拖动不应触发换条", field("watchLaterAdvance").getBoolean(activity));
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+
+            long deadline = SystemClock.elapsedRealtime() + 20000L;
+            while (player.getState() != Lifecycle.State.DESTROYED
+                    && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(100);
+            }
+            assertEquals("离线素材自然播完后应结束当前播放页", Lifecycle.State.DESTROYED, player.getState());
+            Instrumentation.ActivityResult result = player.getResult();
+            assertEquals(Activity.RESULT_OK, result.getResultCode());
+            assertTrue("缺少播放器回传数据", result.getResultData() != null);
+            assertEquals(fixtureCid, result.getResultData().getLongExtra("cid", -1));
+            assertTrue("前台自然播完后应通知跳转页推进",
+                    result.getResultData().getBooleanExtra(WatchLaterQueue.EXTRA_ADVANCE, false));
         }
     }
 
