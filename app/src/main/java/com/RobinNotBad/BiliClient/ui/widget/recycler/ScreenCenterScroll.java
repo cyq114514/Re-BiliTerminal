@@ -109,28 +109,47 @@ public final class ScreenCenterScroll {
         return ((LinearLayoutManager) lm).getOrientation() == LinearLayoutManager.VERTICAL;
     }
 
-    /** 延迟重试上限：setContentView 早期调用时，等子类 setLayoutManager + 布局完成 */
-    private static final int MAX_RETRY = 30;
-
     /**
      * 应用统一 padding：屏幕正中 +（有 chip 时）顶部预留。
-     * 未布局或 LayoutManager 未就绪时 post 重试，布局好后再算。
+     *
+     * <p>未就绪时不再用固定的帧数上限（旧版 30 帧约 0.5s，数据慢的页面 2~3s 才 setLayoutManager
+     * 会被永久放弃，测52/P3-2）：先 post 下一帧重试，同时挂一次性布局监听兜底——
+     * 首次真正完成布局（有宽高、LayoutManager 就绪）时再算，之后移除监听。
      */
     public static void apply(final RecyclerView list) {
         if (list == null) return;
-        //未布局或 LayoutManager 还没设置（异步加载页面在回调里才 setLayoutManager）：
-        //post 到下一帧重试，直到就绪，否则 isVerticalList 会误判为 false 而永久跳过。
         if (list.getWidth() <= 0 || list.getHeight() <= 0 || list.getLayoutManager() == null) {
-            Object tag = list.getTag(R.id.screen_center_retry_count);
-            int tries = tag instanceof Integer ? (Integer) tag : 0;
-            if (tries >= MAX_RETRY) return;
-            final int next = tries + 1;
-            list.setTag(R.id.screen_center_retry_count, next);
+            installLayoutWatcher(list);
             list.post(() -> apply(list));
             return;
         }
-        list.setTag(R.id.screen_center_retry_count, null);
+        removeLayoutWatcher(list);
         applyWhenLaidOut(list);
+    }
+
+    /** 挂一次性布局监听：就绪时计算一次并移除自身。监听对象存 tag，非 null 即已挂，避免重复。 */
+    private static void installLayoutWatcher(final RecyclerView list) {
+        if (list.getTag(R.id.screen_center_retry_count) != null) return;
+        final android.view.View.OnLayoutChangeListener watcher = new android.view.View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(android.view.View v, int l, int t, int r, int b,
+                                       int ol, int ot, int or, int ob) {
+                if (list.getWidth() > 0 && list.getHeight() > 0 && list.getLayoutManager() != null) {
+                    list.removeOnLayoutChangeListener(this);
+                    list.setTag(R.id.screen_center_retry_count, null);
+                    applyWhenLaidOut(list);
+                }
+            }
+        };
+        list.setTag(R.id.screen_center_retry_count, watcher);
+        list.addOnLayoutChangeListener(watcher);
+    }
+
+    private static void removeLayoutWatcher(RecyclerView list) {
+        Object tag = list.getTag(R.id.screen_center_retry_count);
+        if (tag instanceof android.view.View.OnLayoutChangeListener)
+            list.removeOnLayoutChangeListener((android.view.View.OnLayoutChangeListener) tag);
+        list.setTag(R.id.screen_center_retry_count, null);
     }
 
     private static void applyWhenLaidOut(RecyclerView list) {
@@ -172,23 +191,27 @@ public final class ScreenCenterScroll {
         return child != null ? child.getHeight() : 0;
     }
 
-    /** 还原到进入效果前的 padding，并恢复裁剪模式。对 RecyclerView / ScrollView 通用。 */
+    /** 还原到进入效果前的 padding，并恢复原裁剪模式。对 RecyclerView / ScrollView 通用。 */
     public static void restore(ViewGroup list) {
         if (list == null) return;
         int[] original = (int[]) list.getTag(R.id.screen_center_original_padding);
         if (original == null) return;
-        list.setClipToPadding(true);
+        //按原值恢复，而不是写死 true：若布局本就设了 clipToPadding=false，还原后仍需保持（测52/P3-1）
+        Object clip = list.getTag(R.id.screen_center_original_clip);
+        list.setClipToPadding(!(clip instanceof Boolean) || (Boolean) clip);
         list.setPadding(original[0], original[1], original[2], original[3]);
         list.setTag(R.id.screen_center_original_padding, null);
+        list.setTag(R.id.screen_center_original_clip, null);
     }
 
-    /** 读取（必要时初始化）原始 padding。对 RecyclerView / ScrollView 通用。 */
-    private static int[] originalPadding(View list) {
+    /** 读取（必要时初始化）原始 padding 与裁剪模式。对 RecyclerView / ScrollView 通用。 */
+    private static int[] originalPadding(ViewGroup list) {
         int[] original = (int[]) list.getTag(R.id.screen_center_original_padding);
         if (original == null) {
             original = new int[]{list.getPaddingLeft(), list.getPaddingTop(),
                     list.getPaddingRight(), list.getPaddingBottom()};
             list.setTag(R.id.screen_center_original_padding, original);
+            list.setTag(R.id.screen_center_original_clip, list.getClipToPadding());
         }
         return original;
     }
@@ -205,14 +228,11 @@ public final class ScreenCenterScroll {
     public static void applyScrollView(final ViewGroup scroll) {
         if (!(scroll instanceof ScrollView) && !(scroll instanceof NestedScrollView)) return;
         if (scroll.getWidth() <= 0 || scroll.getHeight() <= 0) {
-            Object tag = scroll.getTag(R.id.screen_center_retry_count);
-            int tries = tag instanceof Integer ? (Integer) tag : 0;
-            if (tries >= MAX_RETRY) return;
-            scroll.setTag(R.id.screen_center_retry_count, tries + 1);
+            installScrollLayoutWatcher(scroll);
             scroll.post(() -> applyScrollView(scroll));
             return;
         }
-        scroll.setTag(R.id.screen_center_retry_count, null);
+        removeScrollLayoutWatcher(scroll);
 
         int[] original = originalPadding(scroll);
         int centerTop = 0;
@@ -235,5 +255,30 @@ public final class ScreenCenterScroll {
         scroll.setClipToPadding(false);
         scroll.setPadding(original[0], original[1] + centerTop,
                 original[2], original[3] + centerBottom);
+    }
+
+    /** ScrollView 的布局就绪兜底监听，与 RecyclerView 同口径（测52/P3-2）。 */
+    private static void installScrollLayoutWatcher(final ViewGroup scroll) {
+        if (scroll.getTag(R.id.screen_center_retry_count) != null) return;
+        final android.view.View.OnLayoutChangeListener watcher = new android.view.View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(android.view.View v, int l, int t, int r, int b,
+                                       int ol, int ot, int or, int ob) {
+                if (scroll.getWidth() > 0 && scroll.getHeight() > 0) {
+                    scroll.removeOnLayoutChangeListener(this);
+                    scroll.setTag(R.id.screen_center_retry_count, null);
+                    applyScrollView(scroll);
+                }
+            }
+        };
+        scroll.setTag(R.id.screen_center_retry_count, watcher);
+        scroll.addOnLayoutChangeListener(watcher);
+    }
+
+    private static void removeScrollLayoutWatcher(ViewGroup scroll) {
+        Object tag = scroll.getTag(R.id.screen_center_retry_count);
+        if (tag instanceof android.view.View.OnLayoutChangeListener)
+            scroll.removeOnLayoutChangeListener((android.view.View.OnLayoutChangeListener) tag);
+        scroll.setTag(R.id.screen_center_retry_count, null);
     }
 }
