@@ -2,7 +2,9 @@ package com.RobinNotBad.BiliClient.ui.widget.recycler;
 
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ScrollView;
 
+import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -76,14 +78,16 @@ public final class ScreenCenterScroll {
     }
 
     /**
-     * 从整个页面根 View 找主列表 {@code R.id.recyclerView} 并应用。
-     * 供 BaseActivity 的 setContentView 统一调用，覆盖所有不继承三个 Refresh 基类的页面
-     * （评论详情、视频详情等）。只对垂直列表生效，横向/小列表不受影响。
+     * 从整个页面根 View 找主列表 {@code R.id.recyclerView} 及主滚动容器 {@code R.id.scrollView}
+     * 并应用。供 BaseActivity 的 setContentView 统一调用，覆盖所有不继承三个 Refresh 基类的
+     * 页面（设置主页、视频简介、评论详情等）。列表只对垂直方向生效，横向/小列表不受影响。
      */
     public static void applyFromRoot(View root) {
         if (root == null) return;
         View list = root.findViewById(R.id.recyclerView);
         if (list instanceof RecyclerView) apply((RecyclerView) list);
+        View scroll = root.findViewById(R.id.scrollView);
+        if (scroll instanceof ViewGroup) applyScrollView((ViewGroup) scroll);
     }
 
     /** 仅当列表同一父容器里有刷新 chip 时才预留顶部空间，避免给无 chip 的页面留空白。 */
@@ -168,8 +172,8 @@ public final class ScreenCenterScroll {
         return child != null ? child.getHeight() : 0;
     }
 
-    /** 还原到进入效果前的 padding，并恢复裁剪模式。 */
-    public static void restore(RecyclerView list) {
+    /** 还原到进入效果前的 padding，并恢复裁剪模式。对 RecyclerView / ScrollView 通用。 */
+    public static void restore(ViewGroup list) {
         if (list == null) return;
         int[] original = (int[]) list.getTag(R.id.screen_center_original_padding);
         if (original == null) return;
@@ -178,8 +182,8 @@ public final class ScreenCenterScroll {
         list.setTag(R.id.screen_center_original_padding, null);
     }
 
-    /** 读取（必要时初始化）原始 padding。 */
-    private static int[] originalPadding(RecyclerView list) {
+    /** 读取（必要时初始化）原始 padding。对 RecyclerView / ScrollView 通用。 */
+    private static int[] originalPadding(View list) {
         int[] original = (int[]) list.getTag(R.id.screen_center_original_padding);
         if (original == null) {
             original = new int[]{list.getPaddingLeft(), list.getPaddingTop(),
@@ -187,5 +191,49 @@ public final class ScreenCenterScroll {
             list.setTag(R.id.screen_center_original_padding, original);
         }
         return original;
+    }
+
+    // ==================== ScrollView / NestedScrollView ====================
+
+    /**
+     * 对 ScrollView / NestedScrollView 应用屏幕正中滚动（设置主页、视频简介页等
+     * 非 RecyclerView 页面）。原理与列表一致：顶部/底部 padding + clipToPadding=false，
+     * 让首个/末个内容能滚到屏幕物理正中。延迟到布局完成后计算，幂等，开关关闭即还原。
+     *
+     * <p>内容高度远大于屏幕、首项高度不固定，卡片高用 {@link #estimateCardHeight} 估算。
+     */
+    public static void applyScrollView(final ViewGroup scroll) {
+        if (!(scroll instanceof ScrollView) && !(scroll instanceof NestedScrollView)) return;
+        if (scroll.getWidth() <= 0 || scroll.getHeight() <= 0) {
+            Object tag = scroll.getTag(R.id.screen_center_retry_count);
+            int tries = tag instanceof Integer ? (Integer) tag : 0;
+            if (tries >= MAX_RETRY) return;
+            scroll.setTag(R.id.screen_center_retry_count, tries + 1);
+            scroll.post(() -> applyScrollView(scroll));
+            return;
+        }
+        scroll.setTag(R.id.screen_center_retry_count, null);
+
+        int[] original = originalPadding(scroll);
+        int centerTop = 0;
+        int centerBottom = 0;
+        if (enabled()) {
+            int[] location = new int[2];
+            scroll.getLocationOnScreen(location);
+            int topY = location[1];
+            int bottomY = topY + scroll.getHeight();
+            int screenCenterY = scroll.getResources().getDisplayMetrics().heightPixels / 2;
+            int cardHeight = estimateCardHeight(scroll.getHeight());
+            centerTop = computeTopPadding(screenCenterY, topY, cardHeight);
+            centerBottom = computeBottomPadding(bottomY, screenCenterY, cardHeight);
+        }
+
+        if (centerTop == 0 && centerBottom == 0) {
+            restore(scroll);
+            return;
+        }
+        scroll.setClipToPadding(false);
+        scroll.setPadding(original[0], original[1] + centerTop,
+                original[2], original[3] + centerBottom);
     }
 }

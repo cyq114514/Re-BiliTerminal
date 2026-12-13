@@ -26,7 +26,6 @@ import com.RobinNotBad.BiliClient.api.PrivateMsgApi;
 import com.RobinNotBad.BiliClient.model.PrivateMessage;
 import com.RobinNotBad.BiliClient.ui.widget.BowSendButton;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
-import com.RobinNotBad.BiliClient.ui.widget.ScrollRefreshHelper;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
@@ -51,8 +50,6 @@ public class PrivateMsgActivity extends BaseActivity {
     JSONArray emoteArray = new JSONArray();
     RecyclerView msgView;
     /** 嵌入列表顶部、随滚动的刷新按钮；点击等价于一次 refresh() */
-    View scrollRefreshChip;
-    boolean scrollRefreshChipAttached = false;
     /** 首屏加载指示：数据回来前 msg_view 是空的，用户看到的是"顿一下但没有加载中" */
     View msgLoading;
     EditText contentEt;
@@ -477,15 +474,6 @@ public class PrivateMsgActivity extends BaseActivity {
                     manager.setStackFromEnd(true);
                     msgView.setLayoutManager(manager);
                     msgView.setAdapter(adapter);
-                    //嵌入列表顶部、随滚动的刷新按钮；与下拉刷新页统一开关控制
-                    if (!scrollRefreshChipAttached) {
-                        scrollRefreshChip = findViewById(R.id.scroll_refresh_chip);
-                        ScrollRefreshHelper.attach(scrollRefreshChip, msgView, this::refresh);
-                        ScrollRefreshHelper.setShown(scrollRefreshChip,
-                                SharedPreferencesUtil.getBoolean(
-                                        SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE, true));
-                        scrollRefreshChipAttached = true;
-                    }
                     //列表已上屏，同帧收掉首屏转圈：避免"转圈先停、消息后到"的空窗
                     if (msgLoading != null) msgLoading.setVisibility(View.GONE);
                     msgView.addOnScrollListener(new RecyclerView.OnScrollListener() {

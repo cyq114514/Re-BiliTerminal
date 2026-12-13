@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -20,7 +21,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
-/** 测50：封面卡片去 qookie 依赖 + 仅推荐页开关 + 私信刷新按钮的回归。 */
+/** 测51：封面卡片去 qookie 依赖 + 仅推荐页开关 + 消息页刷新按钮 + ScrollView 屏正中的回归。 */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33)
 public class CoverCardAndRefreshTest {
@@ -69,10 +70,29 @@ public class CoverCardAndRefreshTest {
     }
 
     @Test
-    public void privateMsgLayoutsHaveRefreshChip() {
-        assertNotNull("qookie 私信页应有刷新 chip",
+    public void messageLayoutsHaveRefreshChip() {
+        assertNotNull("新版消息主页应有刷新 chip",
+                inflate(R.layout.activity_message).findViewById(R.id.scroll_refresh_chip));
+        assertNotNull("经典消息主页应有刷新 chip",
+                inflate(R.layout.activity_message_legacy).findViewById(R.id.scroll_refresh_chip));
+    }
+
+    @Test
+    public void privateMsgLayoutsHaveNoRefreshChip() {
+        //刷新按钮在消息主页，不在私信详情页（测50 加错页，测51 纠正）
+        assertNull("qookie 私信页不应有刷新 chip",
                 inflate(R.layout.activity_private_msg).findViewById(R.id.scroll_refresh_chip));
-        assertNotNull("经典私信页应有刷新 chip",
+        assertNull("经典私信页不应有刷新 chip",
                 inflate(R.layout.activity_private_msg_classic).findViewById(R.id.scroll_refresh_chip));
+    }
+
+    @Test
+    public void scrollViewPagesHaveScrollView() {
+        //设置主页与视频简介页用 ScrollView/NestedScrollView（非 RecyclerView），
+        //屏正中滚动靠 ScreenCenterScroll.applyScrollView 覆盖，先钉住布局确有该容器。
+        assertNotNull("设置主页应有 scrollView",
+                inflate(R.layout.activity_setting_main).findViewById(R.id.scrollView));
+        assertNotNull("视频简介页应有 scrollView",
+                inflate(R.layout.fragment_video_info).findViewById(R.id.scrollView));
     }
 }
