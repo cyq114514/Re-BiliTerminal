@@ -158,6 +158,10 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_LOAD_TRACE = "player_load_trace";
     //听歌快速加载：预取下一首 + 音频落盘缓存（切歌/拖动进度条直接命中本地），默认开启
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
+    /** Feature reference: BiliTerminal-RE AudioLyricProvider (163ebd64, GPLv3). */
+    public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
+    public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;
+
     //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套
     public static final String AUDIO_PLAYBACK_SPEED = "audio_playback_speed";
     //私信输入区旧版样式：默认新版（图片/表情/换行同一行，无收起按钮）；开启后恢复 2x2 带收起按钮
