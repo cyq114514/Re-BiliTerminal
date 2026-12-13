@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_update_preview_text">更新细节：%1$s</string>
+    <string name="about_update_preview_expand">展开全部 %1$d 条更新</string>
+    <string name="about_update_preview_collapse">收起更新日志</string>
+</resources>
