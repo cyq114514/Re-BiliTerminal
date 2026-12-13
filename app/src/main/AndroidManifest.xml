@@ -121,6 +121,11 @@
             android:process=":crash"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.TutorialManagerActivity"
+            android:exported="false"
+            android:label="@string/pagename_tutorial_manager"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.TutorialActivity"
             android:exported="false"
             android:label="教程"
