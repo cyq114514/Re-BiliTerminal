@@ -200,9 +200,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private Surface ijkSurface;
 
     private SubtitleLink[] subtitleLinks = null;
-    private Subtitle[] subtitles = null;
-    private int subtitle_curr_index, subtitle_count;
-    private float subtitle_delta;
+    private volatile Subtitle[] subtitles = null;
+    private volatile int subtitle_curr_index;
+    private volatile float subtitle_delta;
+    private final PlayerSubtitlePreference.Session subtitleSession = new PlayerSubtitlePreference.Session();
 
     private RelativeLayout layout_control, layout_top, layout_video, layout_card_bg, layout_audio_only;
     private RelativeLayout bottom_text_bar;
@@ -1096,8 +1097,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
 
             if (destroyed || initialGeneration != danmakuContentGeneration) return;
-            if (SharedPreferencesUtil.getBoolean("player_subtitle_autoshow", true))
-                downSubtitle(false);
+            maybeAutoSubtitle();
             if (destroyed || initialGeneration != danmakuContentGeneration) return;
 
             //高能进度条不在这里算：它依赖已解析的弹幕，由 streamDanmaku 在解析完成时调用
@@ -3414,7 +3414,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         updateInteractionBacktrackVisibility();
         loadVideoPolls();
-        btn_subtitle.setOnClickListener(view -> CenterThreadPool.run(() -> downSubtitle(true)));
+        btn_subtitle.setOnClickListener(view -> requestSubtitles(PlayerSubtitlePreference.Action.PICK, true));
     }
 
     /**
@@ -3668,10 +3668,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                             syncQookieProgress();
                             updateVideoPollVisibility();
                         });
-                        if (subtitles != null)
-                            showSubtitle(curr_sec + subtitle_delta);
-                        else
-                            runOnUiThread(() -> text_subtitle.setVisibility(View.GONE));
+                        if (subtitles != null) showSubtitle(curr_sec + subtitle_delta);
                         
                         if (viewPointAdapter != null && viewPoints != null && !viewPoints.isEmpty()) {
                             viewPointAdapter.updateCurrentPosition((int) curr_sec);
@@ -3956,142 +3953,179 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         onlineTimer.schedule(task, 0, 5000);
     }
 
-    private void getSubtitle(String subtitle_url) {
-        if (subtitle_url == null || subtitle_url.isEmpty())
-            return;
-        try {
-            //先解析到局部变量、下标准备好后最后整体替换引用：
-            //showSubtitle 在 progressTimer 线程读 subtitles/subtitle_curr_index，
-            //直接三步赋值会让它读到"新数组+旧下标"的中间态
-            Subtitle[] loaded = isOnlineVideo
-                    ? PlayerApi.getSubtitle(subtitle_url)
-                    : PlayerApi.getSubtitle(new File(subtitle_url));
-
-            if (loaded == null)
-                return;
-
-            subtitle_count = loaded.length;
-            subtitle_curr_index = 0;
-            subtitles = loaded;
-            runOnUiThread(() -> setPlayerToggleIcon(btn_subtitle, R.drawable.icon_subtitle, true));
-        } catch (Exception e) {
-            //措辞准确：这里失败只影响字幕，不代表网络不可用（R4）
-            Logu.w("字幕", "加载字幕内容失败：" + e);
-            MsgUtil.showMsg("字幕加载失败");
-        }
-    }
-
-    private void showSubtitle(float curr_sec) {
-        //本地快照：subtitles 会在 UI 线程被切P/互动跳转整体置 null 或换新数组，
-        //showSubtitle 由 progressTimer 线程调用，三步赋值读到中间态就是主线程 NPE/数组越界
-        final Subtitle[] snapshot = subtitles;
-        if (snapshot == null || snapshot.length == 0) {
-            runOnUiThread(() -> text_subtitle.setVisibility(View.GONE));
-            return;
-        }
-        if (subtitle_curr_index < 0 || subtitle_curr_index >= snapshot.length)
-            subtitle_curr_index = 0;
-
-        Subtitle subtitle_curr = snapshot[subtitle_curr_index];
-
-        boolean need_adjust = true;
-        boolean need_show = true;
-
-        while (need_adjust) {
-            if (curr_sec < subtitle_curr.from) { // 进度在当前字幕的起始位置之前
-                // 如果不是第一条字幕，且进度在上一条字幕的结束位置之前，那么字幕前移一位
-                // 否则字幕不显示且退出校准（当前进度在两条字幕之间）
-                if (subtitle_curr_index != 0 && curr_sec < snapshot[subtitle_curr_index - 1].to) {
-                    subtitle_curr_index--;
-                } else {
-                    need_adjust = false;
-                    need_show = false;
-                }
-            } else if (curr_sec > subtitle_curr.to) { // 在当前字幕的结束位置之后
-                // 如果不是最后一条字幕，且进度在下一条字幕的开始位置之后，那么字幕后移一位
-                // 否则字幕不显示且退出校准（当前进度在两条字幕之间）
-                if (subtitle_curr_index + 1 < snapshot.length && curr_sec > snapshot[subtitle_curr_index + 1].from) {
-                    subtitle_curr_index++;
-                } else {
-                    need_adjust = false;
-                    need_show = false;
-                }
-            } else
-                need_adjust = false; // 在当前字幕的时间段内，则退出校准
-        }
-
-        if (need_show) {
-            //UI Runnable 里再次取快照并校验下标：期间字幕数组可能已被整体替换
-            final int showIndex = subtitle_curr_index;
-            runOnUiThread(() -> {
-                Subtitle[] current = subtitles;
-                if (current != null && showIndex < current.length) {
-                    text_subtitle.setText(current[showIndex].content);
-                    text_subtitle.setVisibility(View.VISIBLE);
-                } else text_subtitle.setVisibility(View.GONE);
-            });
-        } else
-            runOnUiThread(() -> text_subtitle.setVisibility(View.GONE));
-    }
-
     private int subtitle_selected = -1;
 
-    private void downSubtitle(boolean from_btn) {
-        try {
-            final int generation = danmakuContentGeneration;
-            final long requestCid = cid;
-            if (subtitleLinks == null) {
-                SubtitleLink[] links = isOnlineVideo ? PlayerApi.getSubtitleLinks(aid, requestCid)
-                        : PlayerApi.getSubtitleLinks(new File(danmakuFile.getParentFile(), "subtitles"));
-                if (!isCurrentDanmaku(generation, requestCid)) return;
-                subtitleLinks = links;
-            }
+    private void maybeAutoSubtitle() {
+        int mode = SharedPreferencesUtil.getInt(PlayerSubtitlePreference.KEY_START_MODE,
+                PlayerSubtitlePreference.DEFAULT_MANUAL);
+        PlayerSubtitlePreference.Action action = PlayerSubtitlePreference.startAction(mode,
+                SharedPreferencesUtil.getBoolean("player_subtitle_autoshow", true));
+        if (action != PlayerSubtitlePreference.Action.NONE) requestSubtitles(action, false);
+    }
 
-            if (subtitleLinks.length == 1) {
-                if (from_btn)
-                    MsgUtil.showMsg("本视频无字幕");
+    private void requestSubtitles(PlayerSubtitlePreference.Action action, boolean userAction) {
+        final int contentGeneration = danmakuContentGeneration;
+        final long requestedCid = cid;
+        runOnUiThread(() -> {
+            if (!isCurrentDanmaku(contentGeneration, requestedCid) || isFinishing()) return;
+            int request = subtitleSession.begin(userAction);
+            if (request < 0) return;
+            final boolean online = isOnlineVideo;
+            final long requestedAid = aid;
+            final File subtitleFolder = !online && danmakuFile != null && danmakuFile.getParentFile() != null
+                    ? new File(danmakuFile.getParentFile(), "subtitles") : null;
+            if (isLiveMode || (online ? requestedAid <= 0 || requestedCid <= 0 || isThirdPartyPlayback
+                    : subtitleFolder == null)) {
+                if (userAction) MsgUtil.showMsg("本视频无字幕");
                 return;
             }
-
-            subtitle_delta = SharedPreferencesUtil.getFloat("player_subtitle_delta", 0.3f);
-
-            boolean ai_not_only = (subtitleLinks.length > 2 || (subtitleLinks.length == 2 && !subtitleLinks[0].isAI));
-            boolean ai_allowed = (from_btn || SharedPreferencesUtil.getBoolean("player_subtitle_ai_allowed", false));
-
-            if (ai_not_only || ai_allowed) {
-                if (subtitle_selected == -1)
-                    subtitle_selected = subtitleLinks.length;
-
-                runOnUiThread(() -> {
-                    if (!isCurrentDanmaku(generation, requestCid)) return;
-                    RecyclerView subtitleRecycler = findViewById(R.id.subtitle_list);
-                    SubtitleAdapter adapter = new SubtitleAdapter();
-                    adapter.setLegacyStyle(legacy_control_layout);
-                    adapter.setData(subtitleLinks);
-                    adapter.setSelectedItemIndex(subtitle_selected);
-                    adapter.setOnItemClickListener(index -> {
-                        layout_card_bg.setVisibility(View.GONE);
-                        card_subtitle.setVisibility(View.GONE);
-                        subtitle_selected = index;
-
-                        if (subtitleLinks[index].id == -1) {
-                            subtitles = null;
-                            setPlayerToggleIcon(btn_subtitle, R.drawable.icon_subtitle, false);
-                        } else
-                            CenterThreadPool.run(() -> getSubtitle(subtitleLinks[index].url));
-                    });
-                    subtitleRecycler
-                            .setLayoutManager(new CustomLinearManager(this, LinearLayoutManager.HORIZONTAL, false));
-                    subtitleRecycler.setHasFixedSize(true);
-                    subtitleRecycler.setAdapter(adapter);
-                    showFloatingCard(card_subtitle);
-                });
+            final SubtitleLink[] cached = subtitleLinks;
+            if (cached != null) {
+                onSubtitleOptions(cached, action, userAction, contentGeneration, requestedCid, request, online);
+                return;
             }
-        } catch (Exception e) {
-            //字幕列表拉不到：只提示字幕相关，不误导成"网络错误"（R4）
-            Logu.w("字幕", "获取字幕列表失败：" + e);
-            MsgUtil.showMsg("字幕获取失败");
+            CenterThreadPool.run(() -> {
+                try {
+                    SubtitleLink[] links = online ? PlayerApi.getSubtitleLinks(requestedAid, requestedCid)
+                            : PlayerApi.getSubtitleLinks(subtitleFolder);
+                    runOnUiThread(() -> {
+                        if (!subtitleRequestCurrent(contentGeneration, requestedCid, request)) return;
+                        subtitleLinks = links;
+                        onSubtitleOptions(links, action, userAction, contentGeneration, requestedCid, request, online);
+                    });
+                } catch (Exception e) {
+                    reportSubtitleFailure(userAction, contentGeneration, requestedCid, request);
+                }
+            });
+        });
+    }
+
+    private void onSubtitleOptions(SubtitleLink[] links, PlayerSubtitlePreference.Action action,
+                                   boolean userAction, int contentGeneration, long requestedCid,
+                                   int request, boolean online) {
+        if (!subtitleRequestCurrent(contentGeneration, requestedCid, request)) return;
+        final boolean aiAllowed = SharedPreferencesUtil.getBoolean("player_subtitle_ai_allowed", false);
+        if (action == PlayerSubtitlePreference.Action.CHINESE) {
+            int index = PlayerSubtitlePreference.pickChinese(links, aiAllowed);
+            if (index >= 0) loadSubtitleTrack(links[index], index, false,
+                    contentGeneration, requestedCid, request, online);
+            return;
         }
+        boolean available = false;
+        boolean humanAvailable = false;
+        for (SubtitleLink item : links) {
+            if (!PlayerSubtitlePreference.usable(item)) continue;
+            available = true;
+            if (!PlayerSubtitlePreference.isAi(item)) humanAvailable = true;
+        }
+        if (!available) {
+            if (userAction) MsgUtil.showMsg("本视频无字幕");
+            return;
+        }
+        if (!userAction && !humanAvailable && !aiAllowed) return;
+        subtitle_delta = SharedPreferencesUtil.getFloat("player_subtitle_delta", 0.3f);
+        RecyclerView subtitleRecycler = findViewById(R.id.subtitle_list);
+        SubtitleAdapter adapter = new SubtitleAdapter();
+        adapter.setLegacyStyle(legacy_control_layout);
+        adapter.setData(links);
+        adapter.setSelectedItemIndex(subtitle_selected >= 0 ? subtitle_selected : links.length - 1);
+        adapter.setOnItemClickListener(index -> {
+            if (!subtitleRequestCurrent(contentGeneration, requestedCid, request)
+                    || index < 0 || index >= links.length || links[index] == null) return;
+            closeSubtitlePicker();
+            int selection = subtitleSession.begin(true);
+            if (links[index].id == -1) {
+                subtitle_selected = index;
+                clearSubtitleTrack();
+            } else if (PlayerSubtitlePreference.usable(links[index])) {
+                loadSubtitleTrack(links[index], index, true, contentGeneration, requestedCid, selection, online);
+            }
+        });
+        subtitleRecycler.setLayoutManager(new CustomLinearManager(this, LinearLayoutManager.HORIZONTAL, false));
+        subtitleRecycler.setHasFixedSize(true);
+        subtitleRecycler.setAdapter(adapter);
+        showFloatingCard(card_subtitle);
+    }
+
+    private void loadSubtitleTrack(SubtitleLink item, int index, boolean userAction,
+                                   int contentGeneration, long requestedCid, int request, boolean online) {
+        CenterThreadPool.run(() -> {
+            try {
+                Subtitle[] track = online ? PlayerApi.getSubtitle(item.url) : PlayerApi.getSubtitle(new File(item.url));
+                runOnUiThread(() -> {
+                    if (!subtitleRequestCurrent(contentGeneration, requestedCid, request)) return;
+                    if (track == null || track.length == 0) {
+                        if (userAction) MsgUtil.showMsg("字幕加载失败");
+                        return;
+                    }
+                    subtitle_delta = SharedPreferencesUtil.getFloat("player_subtitle_delta", 0.3f);
+                    subtitle_curr_index = 0;
+                    subtitle_selected = index;
+                    subtitles = track;
+                    setPlayerToggleIcon(btn_subtitle, R.drawable.icon_subtitle, true);
+                    showSubtitle(video_now / 1000f + subtitle_delta);
+                });
+            } catch (Exception e) {
+                reportSubtitleFailure(userAction, contentGeneration, requestedCid, request);
+            }
+        });
+    }
+
+    private boolean subtitleRequestCurrent(int contentGeneration, long requestedCid, int request) {
+        return !isFinishing() && isCurrentDanmaku(contentGeneration, requestedCid) && subtitleSession.current(request);
+    }
+
+    private void reportSubtitleFailure(boolean userAction, int contentGeneration, long requestedCid, int request) {
+        if (!userAction) return;
+        runOnUiThread(() -> {
+            if (subtitleRequestCurrent(contentGeneration, requestedCid, request)) MsgUtil.showMsg("字幕加载失败");
+        });
+    }
+
+    private void clearSubtitleTrack() {
+        subtitles = null;
+        subtitle_curr_index = 0;
+        if (text_subtitle != null) {
+            text_subtitle.setText("");
+            text_subtitle.setVisibility(View.GONE);
+        }
+        if (btn_subtitle != null) setPlayerToggleIcon(btn_subtitle, R.drawable.icon_subtitle, false);
+    }
+
+    private void closeSubtitlePicker() {
+        if (card_subtitle == null || card_subtitle.getVisibility() != View.VISIBLE) return;
+        card_subtitle.animate().cancel();
+        card_subtitle.setVisibility(View.GONE);
+        layout_card_bg.animate().cancel();
+        layout_card_bg.setVisibility(View.GONE);
+    }
+
+    private void resetSubtitleForContent() {
+        subtitleSession.reset();
+        closeSubtitlePicker();
+        subtitleLinks = null;
+        subtitle_selected = -1;
+        clearSubtitleTrack();
+    }
+
+    private void showSubtitle(float currSec) {
+        final Subtitle[] snapshot = subtitles;
+        if (snapshot == null || snapshot.length == 0) return;
+        int index = Math.max(0, Math.min(subtitle_curr_index, snapshot.length - 1));
+        while (index > 0 && currSec < snapshot[index].from) index--;
+        while (index + 1 < snapshot.length && currSec > snapshot[index].to
+                && currSec >= snapshot[index + 1].from) index++;
+        final int selected = index;
+        final Subtitle cue = snapshot[selected];
+        runOnUiThread(() -> {
+            // Ignore stale paint/clear work after turning off, changing tracks, or switching P.
+            if (destroyed || subtitles != snapshot) return;
+            subtitle_curr_index = selected;
+            if (currSec >= cue.from && currSec <= cue.to) {
+                text_subtitle.setText(cue.content);
+                text_subtitle.setVisibility(View.VISIBLE);
+            } else text_subtitle.setVisibility(View.GONE);
+        });
     }
 
     private void downdanmu() {
@@ -8492,9 +8526,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     progress_history = 0;
                     //换视频/换分P要丢掉上一集的待执行弹幕跳转，否则新弹幕起来会跳到上一集的位置
                     pendingDanmakuSeekMs = -1;
-                    subtitles = null;
-                    subtitleLinks = null;
-                    subtitle_selected = -1;
+                    resetSubtitleForContent();
                     resetViewPoints();
 
                     resetInteractionBacktracking();
@@ -8534,9 +8566,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                             downdanmu();
                         }
 
-                        if (!destroyed && SharedPreferencesUtil.getBoolean("player_subtitle_autoshow", true)) {
-                            downSubtitle(false);
-                        }
+                        if (!destroyed) maybeAutoSubtitle();
 
                         if (!destroyed && isOnlineVideo && aid > 0 && cid > 0 && SharedPreferencesUtil.getBoolean("player_show_viewpoints", false)) {
                             loadViewPoints();
@@ -9619,9 +9649,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         progress_history = 0;
         //换视频/换分P要丢掉上一集的待执行弹幕跳转，否则新弹幕起来会跳到上一集的位置
         pendingDanmakuSeekMs = -1;
-        subtitles = null;
-        subtitleLinks = null;
-        subtitle_selected = -1;
+        resetSubtitleForContent();
         viewPoints = null;
         viewPointAdapter = null;
         if (btn_viewpoint != null) {
@@ -9665,9 +9693,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 downdanmu();
             }
 
-            if (!destroyed && SharedPreferencesUtil.getBoolean("player_subtitle_autoshow", true)) {
-                downSubtitle(false);
-            }
+            if (!destroyed) maybeAutoSubtitle();
 
 
             if (!destroyed && isOnlineVideo && aid > 0 && cid > 0 && SharedPreferencesUtil.getBoolean("player_show_viewpoints", false)) {

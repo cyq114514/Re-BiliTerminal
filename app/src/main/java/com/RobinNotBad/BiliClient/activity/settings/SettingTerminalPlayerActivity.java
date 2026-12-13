@@ -5,6 +5,7 @@ import android.content.Context;
 import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.player.PlayerSubtitlePreference;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
@@ -180,6 +181,11 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 context.getString(R.string.desc_player_high_energy), "false"));
 
         sectionList.add(new SettingSection("title", "字幕", "", "", ""));
+        sectionList.add(new SettingSection("choose", "开播字幕", PlayerSubtitlePreference.KEY_START_MODE,
+                "手动：沿用自动弹出字幕选择。中文：优先人工中文字幕，开启允许仅 AI 字幕后可用 AI 中文。"
+                        + "关闭：不自动显示字幕，仍可在播放器内手动开启。",
+                String.valueOf(PlayerSubtitlePreference.DEFAULT_MANUAL),
+                new String[]{"手动", "中文", "关闭"}));
         sectionList.add(new SettingSection("switch", "自动弹出字幕选择", "player_subtitle_autoshow",
                 context.getString(R.string.desc_subtitle_autoshow), "true"));
         sectionList.add(new SettingSection("switch", "允许仅AI字幕", "player_subtitle_ai_allowed",
