@@ -75,6 +75,8 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
             sectionList.add(new SettingSection("switch", "识别链接", "link_enable", context.getString(R.string.desc_link_enable), "true"));
             sectionList.add(new SettingSection("switch", "最近更新的UP主", SharedPreferencesUtil.RECENT_UP_DISPLAY_ENABLE,
                     context.getString(R.string.desc_recent_up_display_enable), "true"));
+            sectionList.add(new SettingSection("open", context.getString(R.string.myspace_customize_entries),
+                    MySpaceSectionsActivity.class.getName(), context.getString(R.string.myspace_customize_summary), ""));
             sectionList.add(new SettingSection("switch", "我的关注列表分组", SharedPreferencesUtil.FOLLOW_GROUP_MODE,
                     context.getString(R.string.desc_follow_group_mode), "false"));
             sectionList.add(new SettingSection("title", "私信", "", "", ""));
