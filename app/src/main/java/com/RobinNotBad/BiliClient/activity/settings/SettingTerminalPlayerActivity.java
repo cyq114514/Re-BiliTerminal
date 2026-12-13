@@ -87,6 +87,8 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 "开启后，双击会优先还原视频缩放与位置，再进行播放/暂停切换", "true"));
         sectionList.add(new SettingSection("switch", "视频可缩放", "player_scale",
                 context.getString(R.string.desc_scale), "true"));
+        sectionList.add(new SettingSection("switch", "缩放到头震动提示", "player_zoom_boundary_haptic",
+                "双指捏合达到放大或缩小上限时，轻震一次；遵循系统触觉反馈设置", "false"));
         sectionList.add(new SettingSection("switch", "缩放时可移动", "player_doublemove",
                 context.getString(R.string.desc_doublemove),
                 "true"));

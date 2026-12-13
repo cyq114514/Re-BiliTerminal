@@ -189,6 +189,11 @@ public class AudioPlayerService extends Service {
     //volatile：三个标志都被后台线程读（全量拉取循环、取流回调、静态访问器），主线程写——
     //非 volatile 时后台可能长时间读到旧值（服务销毁了拉取循环还在跑）
     private volatile boolean prepared, playing, destroyed;
+    private volatile AudioAbLoop abLoop = AudioAbLoop.OFF;
+    private TimerTask abLoopTick;
+    // Main-thread only: buffer stale positions while native seek is taking effect.
+    private long abSeekPendingUntil;
+    private volatile int seekRevision;
     private volatile int positionMs, durationMs;
     private int resolvingGeneration = 0;
     private int consecutiveFailures = 0;
@@ -415,6 +420,34 @@ public class AudioPlayerService extends Service {
         startCompat(context, intent);
     }
 
+    public static int getAbStartMs() {
+        AudioPlayerService service = sInstance;
+        return service == null ? -1 : service.abLoop.start;
+    }
+
+    public static int getAbEndMs() {
+        AudioPlayerService service = sInstance;
+        return service == null ? -1 : service.abLoop.end;
+    }
+
+    /** Called by the local playback UI, not an exported Intent or notification action. */
+    public static void cycleAbLoop() {
+        AudioPlayerService service = sInstance;
+        if (service != null) service.mainHandler.post(() -> {
+            if (service.destroyed) return;
+            service.cycleAbLoopInternal();
+        });
+    }
+
+    public static void cancelAbLoop() {
+        AudioPlayerService service = sInstance;
+        if (service != null) service.mainHandler.post(() -> {
+            if (service.destroyed) return;
+            service.clearAbLoop();
+            service.notifyState();
+        });
+    }
+
     public static void stopService(Context context) {
         sendAction(context, ACTION_STOP);
     }
@@ -633,6 +666,7 @@ public class AudioPlayerService extends Service {
     }
 
     private void playCurrent(int skipped) {
+        clearAbLoop();
         final AudioQueue queue = AudioQueue.get();
         //播放模式在每次换歌时从存档同步一次：设置页/播放页改完立即生效，无需重启服务
         queue.setPlayMode(SharedPreferencesUtil.getInt(AudioQueue.KEY_AUDIO_PLAY_MODE, AudioQueue.MODE_LIST_LOOP));
@@ -1045,6 +1079,7 @@ public class AudioPlayerService extends Service {
                     diag("onCompletion 位置=" + posNow + "/" + durationMs + "，忽略（误报）");
                     return;
                 }
+                if (playing && repeatAbLoop(true)) return;
                 AudioQueue queue = AudioQueue.get();
                 if (queue.getPlayMode() == AudioQueue.MODE_SINGLE_LOOP) {
                     //单曲循环：原地重播（播到结尾按"听完"口径存 0，下次从头）
@@ -1464,9 +1499,15 @@ public class AudioPlayerService extends Service {
     }
 
     private void seekInternal(int ms) {
+        if (abLoop.isActive() && (ms < abLoop.start || ms >= abLoop.end)) clearAbLoop();
+        seekPlayer(ms);
+    }
+
+    private boolean seekPlayer(int ms) {
         IjkMediaPlayer mp = player;
-        if (mp == null || !prepared) return;
+        if (mp == null || !prepared) return false;
         try {
+            seekRevision++;
             mp.seekTo(Math.max(0, ms));
             positionMs = Math.max(0, ms);
             //开一个宽限期：这期间若因重连报 onError，走"同曲重试"而不是跳下一首
@@ -1475,8 +1516,110 @@ public class AudioPlayerService extends Service {
             resumeAfterSeekMs = Math.max(0, ms);
             diag("seek 到 " + positionMs + "ms，宽限期 6s");
         } catch (Throwable ignored) {
+            return false;
         }
         notifyState();
+        return true;
+    }
+
+    private void cycleAbLoopInternal() {
+        if (abLoop.isActive()) {
+            clearAbLoop();
+            notifyState();
+            return;
+        }
+        if (!prepared || durationMs <= AudioAbLoop.MIN_SPAN_MS || player == null) {
+            MsgUtil.showMsg("音频尚未准备好");
+            return;
+        }
+        final AudioAbLoop previous = abLoop;
+        final IjkMediaPlayer activePlayer = player;
+        // Read the actual clock off the UI thread, not the 2s notification snapshot.
+        AUDIO_OPS.execute(() -> {
+            if (destroyed || player != activePlayer || abLoop != previous) return;
+            long position;
+            try {
+                position = activePlayer.getCurrentPosition();
+            } catch (RuntimeException ignored) {
+                return;
+            }
+            mainHandler.post(() -> {
+                if (destroyed || player != activePlayer || !prepared || abLoop != previous) return;
+                AudioAbLoop updated = previous.next((int) Math.max(0, Math.min(Integer.MAX_VALUE, position)),
+                        durationMs);
+                if (updated == previous) {
+                    MsgUtil.showMsg("A、B 两点至少间隔 1 秒");
+                    return;
+                }
+                abLoop = updated;
+                if (updated.isActive()) {
+                    startAbLoopTick(updated);
+                    if (updated.reachedEnd(position)) repeatAbLoop(false);
+                }
+                notifyState();
+            });
+        });
+    }
+
+    private void clearAbLoop() {
+        abLoop = AudioAbLoop.OFF;
+        abSeekPendingUntil = 0;
+        if (abLoopTick != null) {
+            abLoopTick.cancel();
+            abLoopTick = null;
+        }
+    }
+
+    private void startAbLoopTick(final AudioAbLoop expected) {
+        startProgressTimer();
+        abLoopTick = new TimerTask() {
+            @Override public void run() {
+                final IjkMediaPlayer sampled = player;
+                if (destroyed || !prepared || !playing || sampled == null || abLoop != expected) return;
+                try {
+                    final int revision = seekRevision;
+                    final long position = sampled.getCurrentPosition();
+                    mainHandler.post(() -> {
+                        if (destroyed || player != sampled || !prepared || !playing
+                                || abLoop != expected || seekRevision != revision) return;
+                        if (!expected.reachedEnd(position)) {
+                            abSeekPendingUntil = 0;
+                        } else if (abSeekPendingUntil == 0) {
+                            repeatAbLoop(false);
+                        } else if (SystemClock.elapsedRealtime() >= abSeekPendingUntil) {
+                            // An unconfirmed seek must not trigger an infinite seek storm.
+                            clearAbLoop();
+                            notifyState();
+                        }
+                    });
+                } catch (RuntimeException ignored) {
+                    // The track may be replaced while a timer sample is in flight.
+                }
+            }
+        };
+        progressTimer.schedule(abLoopTick, 250, 250);
+    }
+
+    private boolean repeatAbLoop(boolean completed) {
+        final IjkMediaPlayer mp = player;
+        AudioAbLoop loop = abLoop;
+        if (mp == null || !prepared || !loop.isActive()) return false;
+        if (abSeekPendingUntil != 0) {
+            if (SystemClock.elapsedRealtime() < abSeekPendingUntil) return true;
+            clearAbLoop();
+            return false;
+        }
+        abSeekPendingUntil = SystemClock.elapsedRealtime() + 4000;
+        if (seekPlayer(loop.start)) {
+            try {
+                if (completed && playing) mp.start();
+                return true;
+            } catch (RuntimeException ignored) {
+                // Fall through to normal completion if the native player rejected restart.
+            }
+        }
+        clearAbLoop();
+        return false;
     }
 
     private void cancelTrackWork() {
@@ -1487,6 +1630,7 @@ public class AudioPlayerService extends Service {
     }
 
     private void stopPlayback() {
+        clearAbLoop();
         cancelTrackWork();
         releasePlayer();
         AudioQueue.get().clear();
@@ -1720,6 +1864,7 @@ public class AudioPlayerService extends Service {
     }
 
     private void stopProgressTimer() {
+        clearAbLoop();
         if (progressTimer != null) {
             progressTimer.cancel();
             progressTimer = null;

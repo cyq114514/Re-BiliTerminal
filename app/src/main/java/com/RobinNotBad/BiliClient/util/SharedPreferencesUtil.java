@@ -163,6 +163,7 @@ public class SharedPreferencesUtil {
     //私信输入区旧版样式：默认新版（图片/表情/换行同一行，无收起按钮）；开启后恢复 2x2 带收起按钮
     public static final String PRIVATE_MSG_LEGACY_LAYOUT = "private_msg_legacy_layout";
     //标题栏「长按呼出菜单」：开启后非圆屏视频详情页隐藏回首页小房子，长按标题栏弹菜单
+    public static final String TITLE_NAVIGATION_MODE = "title_navigation_mode";
     public static final String HOME_LONG_PRESS_MENU = "home_long_press_menu";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次
     public static final String AUDIO_FAST_LOAD_ASKED = "audio_fast_load_asked";
@@ -227,6 +228,7 @@ public class SharedPreferencesUtil {
     public static String refresh_token = "refresh_token";
     public static String setup = "setup";
     public static String last_version = "last_version";
+    public static final String UPDATE_LOG_SEEN_CODE = "update_log_seen_code";
     public static String player = "player";
     public static String padding_horizontal = "padding_horizontal";
     public static String padding_vertical = "padding_vertical";
