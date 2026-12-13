@@ -186,6 +186,30 @@ for test_class in "${TEST_CLASSES[@]}"; do
     QUALIFIED_CLASSES+=("$TEST_PREFIX.$test_class")
     EXPECTED_ARGS+=(--expect-class "$TEST_PREFIX.$test_class")
 done
+# 在 PR 的现有设备矩阵里实跑缓存回归；所有素材在 runner 本地合成，不依赖网络或账号。
+if [ "$UI_DEVICE_ID" = "round-watch" ] || [ "$UI_DEVICE_ID" = "small-phone" ]; then
+    stage "prepare offline 720p cache fixtures"
+    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+        stage "install ffmpeg for offline fixtures"
+        sudo apt-get -o Acquire::Retries=3 update -qq
+        sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg
+    fi
+    command -v ffmpeg >/dev/null || { stage "缺少 ffmpeg，未执行缓存设备回归"; exit 2; }
+    FIXTURES=$(mktemp -d "$REPORT/.dash-fixtures.XXXXXX")
+    ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=15' \
+        -t 4 -c:v libx264 -pix_fmt yuv420p -bf 2 -an "$FIXTURES/dash-cache-video.mp4"
+    ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=440:sample_rate=44100' \
+        -t 4 -c:a aac "$FIXTURES/dash-cache-audio.m4a"
+    adb shell -T run-as "$PKG" mkdir -p files
+    for fixture in dash-cache-video.mp4 dash-cache-audio.m4a; do
+        adb shell -T "run-as $PKG sh -c 'cat > files/$fixture'" < "$FIXTURES/$fixture"
+    done
+    rm -rf -- "$FIXTURES"
+    CACHE_TEST=com.RobinNotBad.BiliClient.service.DownloadDashMergeDeviceTest
+    QUALIFIED_CLASSES+=("$CACHE_TEST")
+    EXPECTED_ARGS+=(--expect-class "$CACHE_TEST")
+    TEST_ARGS+=(-e downloadDashFixture true)
+fi
 TEST_CSV=$(IFS=,; echo "${QUALIFIED_CLASSES[*]}")
 
 # 若重复使用 host 报告目录，不允许上一轮 XML 使本轮未产出报告的运行通过。

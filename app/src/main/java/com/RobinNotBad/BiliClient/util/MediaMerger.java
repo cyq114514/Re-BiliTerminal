@@ -97,6 +97,12 @@ public final class MediaMerger {
      */
     public static int mergeAv(File videoFile, File audioFile, File mergedFile,
                               ProgressListener onProgress, StopChecker shouldStop) {
+        return mergeAv(videoFile, audioFile, mergedFile, onProgress, shouldStop, null);
+    }
+
+    /** onFinalizing runs before writing the MP4 file tail; bytes copied are no longer a progress estimate. */
+    public static int mergeAv(File videoFile, File audioFile, File mergedFile,
+                              ProgressListener onProgress, StopChecker shouldStop, Runnable onFinalizing) {
         // 必须在任何 MediaMuxer 使用之前拦下：API 25 以下写 B 帧是 native 崩溃，进程直接消失，
         // 走不到下面 try-catch 的失败兜底，也就没有「保留源文件/提示重新下载」的机会。
         if (!supportsBFrameMuxing()) {
@@ -160,6 +166,13 @@ public final class MediaMerger {
 
             result = copySamples(videoExtractor, audioExtractor, muxer,
                     videoOutTrack, audioOutTrack, inputBytes, onProgress, shouldStop);
+            if (result == RESULT_OK && onFinalizing != null) {
+                try {
+                    onFinalizing.run();
+                } catch (RuntimeException ignored) {
+                    // A presentation callback must not affect the file.
+                }
+            }
         } catch (Exception e) {
             Logu.e(TAG, "合并失败：" + videoFile.getName() + " + " + audioFile.getName() + "：" + e.getMessage());
             result = RESULT_FAILED;
@@ -204,17 +217,26 @@ public final class MediaMerger {
         MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
         boolean videoDone = false;
         boolean audioDone = false;
+        boolean hasVideoSamples = false;
+        boolean hasAudioSamples = false;
         long readBytes = 0;
         float lastReportedProgress = -1f;
         long lastReportAt = 0L;
+        // MP4 edit lists (e.g. AAC encoder priming) can expose samples before time zero.
+        // Start both tracks with the same offset; MediaMuxer requires a nonnegative timestamp.
+        long videoStartUs = videoExtractor.getSampleTime();
+        long audioStartUs = audioExtractor.getSampleTime();
+        long timeOffsetUs = -Math.min(0L, Math.min(
+                videoStartUs < 0 && videoExtractor.getSampleTrackIndex() < 0 ? 0L : videoStartUs,
+                audioStartUs < 0 && audioExtractor.getSampleTrackIndex() < 0 ? 0L : audioStartUs));
 
         while (!videoDone || !audioDone) {
             if (shouldStop != null && shouldStop.shouldStop()) return RESULT_STOPPED;
 
             long videoTime = videoDone ? -1L : videoExtractor.getSampleTime();
             long audioTime = audioDone ? -1L : audioExtractor.getSampleTime();
-            if (videoTime < 0L) videoDone = true;
-            if (audioTime < 0L) audioDone = true;
+            if (!videoDone && videoTime < 0L && videoExtractor.getSampleTrackIndex() < 0) videoDone = true;
+            if (!audioDone && audioTime < 0L && audioExtractor.getSampleTrackIndex() < 0) audioDone = true;
             if (videoDone && audioDone) break;
 
             boolean takeVideo = !videoDone && (audioDone || videoTime <= audioTime);
@@ -234,10 +256,16 @@ public final class MediaMerger {
             // MediaMuxer 只把 flags 当「是否关键帧」看，非 0 即可；
             // SAMPLE_FLAG_SYNC(1) 与 BUFFER_FLAG_KEY_FRAME(1) 值相同，用前者可避开 API 21 常量
             boolean isSyncFrame = (extractor.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0;
-            bufferInfo.set(0, size, extractor.getSampleTime(), isSyncFrame ? MediaExtractor.SAMPLE_FLAG_SYNC : 0);
+            long sampleTimeUs = takeVideo ? videoTime : audioTime;
+            bufferInfo.set(0, size, Math.max(0L, sampleTimeUs + timeOffsetUs),
+                    isSyncFrame ? MediaExtractor.SAMPLE_FLAG_SYNC : 0);
             muxer.writeSampleData(outTrack, buffer, bufferInfo);
             extractor.advance();
             readBytes += size;
+            if (size > 0) {
+                if (takeVideo) hasVideoSamples = true;
+                else hasAudioSamples = true;
+            }
 
             if (onProgress != null && totalBytes > 0L) {
                 float progress = Math.max(0f, Math.min(1f, (float) ((double) readBytes / totalBytes)));
@@ -252,7 +280,7 @@ public final class MediaMerger {
                 }
             }
         }
-        return RESULT_OK;
+        return hasVideoSamples && hasAudioSamples ? RESULT_OK : RESULT_NO_TRACK;
     }
 
     /** 找第一条 MIME 以 mimePrefix 开头的轨道，找不到返回 -1 */

@@ -82,10 +82,14 @@ public class DownloadService extends Service {
 
     final String NOTIFICATION_CHANNEL_ID = "biliterminal_download";
     final int FOREGROUND_ID = 1027;
-    NotificationCompat.Builder statusBuilder, completionBuilder;
+    static final String FINALIZING = "正在封装";
+    static final String SAVING = "正在保存";
+    private PendingIntent queueIntent;
+    NotificationCompat.Builder statusBuilder;
     NotificationManager notifyManager;
 
     private String exitMessage = null;
+    private PendingIntent latestCacheIntent;
 
     private Timer notifyTimer;
 
@@ -129,26 +133,17 @@ public class DownloadService extends Service {
         }
 
         Intent intent = new Intent(this, DownloadListActivity.class);
-        @SuppressLint("UnspecifiedImmutableFlag")
-        PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, intent, 0);
+        queueIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE);
         statusBuilder = new NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.icon)
                 .setContentTitle("下载视频中")
                 .setProgress(100, 0, false)
-                .setContentIntent(pendingIntent)
+                .setContentIntent(queueIntent)
                 .setSound(null)
                 .setVibrate(null)
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT);
 
-        completionBuilder = new NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-                .setSmallIcon(R.mipmap.icon)
-                .setContentTitle("下载完成")
-                .setContentIntent(pendingIntent)
-                .setOngoing(false)
-                .setSound(null)
-                .setVibrate(null)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT);
     }
 
     @Override
@@ -168,9 +163,6 @@ public class DownloadService extends Service {
             started = true;
         }
 
-        exitCode = ERR_UNKNOWN;
-        startNotifyProgress();
-
         //重复进入 onStartCommand（START_STICKY 进程级重启、失败重试、重复 start）时不再起第二个 worker：
         //两个 worker 会同时扫同一张 download 表，重复下载同一条目、互相删对方正在写的目录
         if (!WORKER_RUNNING.compareAndSet(false, true)) {
@@ -178,13 +170,22 @@ public class DownloadService extends Service {
             return Service.START_STICKY;
         }
 
+        exitCode = ERR_UNKNOWN;
+        exitMessage = null;
+        latestCacheIntent = null;
+        startNotifyProgress();
+
         CenterThreadPool.run(() -> {
+            boolean queueDrained = false;
             try {
             boolean failed = false;
+            int skippedLinks = 0;
             while (!failed && transferActive()) {
                 DownloadSection section_tmp = getFirst();
-                if (section_tmp == null)
+                if (section_tmp == null) {
+                    queueDrained = true;
                     break;
+                }
 
                 section = section_tmp;
                 //本轮的任务引用：onDestroy 会把静态 section 置 null，worker 必须只认这个局部值
@@ -256,7 +257,9 @@ public class DownloadService extends Service {
                     mediaDurationMs = data.durationMs;
                 } catch (JSONException e) {
                     setState(task.id, "error");
-                    notifyCompletion("下载链接获取失败：\n" + task.name_short, (int) task.id);
+                    skippedLinks++;
+                    notifyResult("下载失败", "下载链接获取失败：\n" + task.name_short,
+                            (int) (task.id % 100) + 100, queueIntent);
                     section = null;
                     refreshDownloadList();
                     continue;
@@ -282,7 +285,7 @@ public class DownloadService extends Service {
                     refreshDownloadList();
 
                     File file_sign = null;
-                    File dashCover = null;
+                    File coverFile = null;
 
                     int result;
 
@@ -307,21 +310,7 @@ public class DownloadService extends Service {
                                 continue;
                             }
 
-                            // 第三方封面属于作品目录；DASH 封面延后到可播放文件落盘之后。
-                            File coverFile = task.coverFile(path_single);
-                            if (!dashCache) {
-                                toastState("下载封面");
-                                result = thirdCache
-                                        ? downloadThirdCover(task, coverFile)
-                                        : downFile(task.url_cover, coverFile);
-                                // 第三方封面失败不影响媒体。
-                                if (result != NORMAL && !thirdCache) {
-                                    failed = true;
-                                    exitCode = result;
-                                    setState(task.id, "error");
-                                    continue;
-                                }
-                            }
+                            coverFile = task.coverFile(path_single);
 
                             // 仅音频模式不下载字幕和弹幕；第三方源没有 cid/弹幕地址，同样跳过
                             if (!task.isAudioOnly() && !thirdCache) {
@@ -363,7 +352,6 @@ public class DownloadService extends Service {
                                 }
                             }
 
-                            if (dashCache) dashCover = coverFile;
 
                             //第三方源：把弹弹play 弹幕一并存进本集目录，离线播放才有弹幕。
                             //没配 AppSecret 时 available() 为 false，这里静默跳过（不影响下载）
@@ -391,17 +379,7 @@ public class DownloadService extends Service {
                                 continue;
                             }
 
-                            File cover_multi = new File(path_parent, "cover.png");
-                            if (!dashCache && !cover_multi.exists()) {
-                                toastState("下载封面");
-                                result = downFile(task.url_cover, cover_multi);
-                                if (result != NORMAL) {
-                                    failed = true;
-                                    exitCode = result;
-                                    setState(task.id, "error");   //失败落库，否则该条目永久停留在 downloading 被误锁
-                                    continue;
-                                }
-                            }
+                            coverFile = new File(path_parent, "cover.png");
 
                             // 仅音频模式不下载字幕和弹幕
                             if (!task.isAudioOnly()) {
@@ -441,7 +419,6 @@ public class DownloadService extends Service {
                                 }
                             }
 
-                            if (dashCache) dashCover = cover_multi;
                             break;
                         default:
                             failed = true;
@@ -451,6 +428,7 @@ public class DownloadService extends Service {
                     }
 
                     if (!transferActive()) break;
+                    state = SAVING;
                     if (file_sign != null && file_sign.exists() && !file_sign.delete()) {
                         failed = true;
                         exitCode = ERR_FILE;
@@ -463,13 +441,15 @@ public class DownloadService extends Service {
                         final File destination = file_sign.getParentFile();
                         CenterThreadPool.run(() -> saveLyricsToCache(task, destination, duration));
                     }
-                    notifyCompletion("下载成功：\n" + task.name_short, (int) task.id);
                     deleteSection(task.id);
+                    latestCacheIntent = cacheIntent(task.isAudioOnly());
+                    notifyResult("下载完成", "下载成功：\n" + task.name_short,
+                            (int) (task.id % 100) + 100, latestCacheIntent);
 
                     refreshLocalList();
                     section = null;
                     // 可播放文件已发布，取消或下载不到封面都不能让它重新变成失败任务。
-                    if (dashCover != null && saveDashCover(task.url_cover, dashCover)) refreshLocalList();
+                    if (coverFile != null && saveOptionalCover(task, coverFile)) refreshLocalList();
                 } catch (IOException e) {
                     failed = true;
                     exitCode = ERR_FILE;
@@ -484,8 +464,8 @@ public class DownloadService extends Service {
                 exitCode = ERR_UNKNOWN;
                 exitMessage = "下载已停止";
             } else if (!failed) {
-                exitCode = NORMAL;
-                exitMessage = "全部下载完成";
+                exitCode = skippedLinks == 0 ? NORMAL : ERR_JSON;
+                exitMessage = drainedQueueMessage(skippedLinks);
             } else
                 switch (exitCode) {
                     case ERR_NETWORK:
@@ -538,7 +518,8 @@ public class DownloadService extends Service {
                     pending = getFirst();
                 } catch (Throwable ignored) {
                 }
-                if (pending != null && exitCode == NORMAL) {
+                if (pending != null && queueDrained && !stopping) {
+                    if (exitCode == ERR_JSON) notifyResult("下载结束", exitMessage, 2, queueIntent);
                     Logu.w("download", "收尾时发现新任务，继续处理 id=" + pending.id);
                     started = true;
                     start(-1);
@@ -572,7 +553,8 @@ public class DownloadService extends Service {
                         return;
 
                     statusBuilder.setContentText(currentState + "：" + currentSection.name_short);
-                    statusBuilder.setProgress(100, (int) Math.max(0, Math.min(percent, 1f) * 100), false);
+                    statusBuilder.setProgress(100, (int) Math.max(0, Math.min(percent, 1f) * 100),
+                            isFinalStage(currentState));
                     notifyManager.notify(FOREGROUND_ID, statusBuilder.build());
                 } catch (Exception e) {
                     //TimerTask 抛未捕获异常会永久终止整个 Timer，进度通知从此静默失效
@@ -583,18 +565,38 @@ public class DownloadService extends Service {
     }
 
     private void notifyExit(String content) {
-        MsgUtil.showMsg(content);
         notifyManager.cancel(FOREGROUND_ID);
-        completionBuilder.setContentTitle("下载结束");
-        completionBuilder.setContentText(content);
-        completionBuilder.setProgress(0, 0, false);
-        notifyManager.notify(2, completionBuilder.build());
+        PendingIntent destination = exitCode == NORMAL && latestCacheIntent != null
+                ? latestCacheIntent : queueIntent;
+        notifyResult("下载结束", content, 2, destination);
     }
 
-    private void notifyCompletion(String content, int id) {
+    static String drainedQueueMessage(int skippedLinks) {
+        return skippedLinks == 0 ? "全部下载完成"
+                : "队列处理结束，" + skippedLinks + " 项下载链接获取失败";
+    }
+
+    public static boolean isFinalStage(String stage) {
+        return FINALIZING.equals(stage) || SAVING.equals(stage);
+    }
+
+    PendingIntent cacheIntent(boolean audioOnly) {
+        Intent intent = new Intent(this, LocalListActivity.class)
+                .putExtra(LocalListActivity.EXTRA_AUDIO_ONLY, audioOnly);
+        return PendingIntent.getActivity(this, audioOnly ? 2 : 1, intent, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void notifyResult(String title, String content, int id, PendingIntent destination) {
         MsgUtil.showMsg(content);
-        completionBuilder.setContentText(content);
-        notifyManager.notify(id % 100 + 100, completionBuilder.build());
+        notifyManager.notify(id, new NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(R.mipmap.icon)
+                .setContentTitle(title)
+                .setContentText(content)
+                .setContentIntent(destination)
+                .setAutoCancel(true)
+                .setSound(null)
+                .setVibrate(null)
+                .build());
     }
 
     private void refreshDownloadList() {
@@ -709,6 +711,7 @@ public class DownloadService extends Service {
             if (urls_audio == null || urls_audio.isEmpty()) {
                 //无音轨（极少见）：视频临时文件直接转正
                 if (!transferActive()) return ERR_UNKNOWN;
+                state = SAVING;
                 if (!videoTmp.renameTo(merged)) return ERR_DASH_PUBLISH;
                 return NORMAL;
             }
@@ -720,7 +723,8 @@ public class DownloadService extends Service {
             mergedPart = File.createTempFile(".dash-", ".mp4", targetDir);
             toastState("合并音视频");
             int mergeResult = MediaMerger.mergeAv(videoTmp, audioTmp, mergedPart,
-                    ratio -> percent = dashMergePercent(ratio), () -> !transferActive());
+                    ratio -> percent = dashMergePercent(ratio), () -> !transferActive(),
+                    () -> state = FINALIZING);
             if (mergeResult != MediaMerger.RESULT_OK) {
                 Logu.e("download", "DASH 合并失败（" + mergeResult + "）");
                 switch (mergeResult) {
@@ -732,8 +736,8 @@ public class DownloadService extends Service {
                 }
             }
             if (!transferActive()) return ERR_UNKNOWN;
+            state = SAVING;
             if (mergedPart.length() <= 0 || !mergedPart.renameTo(merged)) return ERR_DASH_PUBLISH;
-            percent = 1f;
             return NORMAL;
         } finally {
             if (mergedPart != null) mergedPart.delete();
@@ -747,10 +751,11 @@ public class DownloadService extends Service {
         return Math.max(0f, Math.min(.99f, ratio));
     }
 
-    private boolean saveDashCover(String url, File cover) {
+    private boolean saveOptionalCover(DownloadSection task, File cover) {
         if (!transferActive() || (cover.isFile() && cover.length() > 0)) return false;
         try {
-            return downFile(url, cover) == NORMAL;
+            return (task.isThirdCache() ? downloadThirdCover(task, cover)
+                    : downFile(task.url_cover, cover)) == NORMAL;
         } catch (IOException | RuntimeException ignored) {
             // 封面为可选内容，不能让已保存的媒体变成失败任务。
             return false;
