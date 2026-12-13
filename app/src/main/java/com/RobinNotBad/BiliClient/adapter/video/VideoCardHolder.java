@@ -48,10 +48,6 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         //是否为封面布局由实际布局决定（封面布局有独有遮罩 cover_shade）：
         //这样不管开关状态如何变化，复用视图都不会错配。
         coverStyle = itemView.findViewById(R.id.cover_shade) != null;
-        if (coverStyle) {
-            //标题字号只对封面卡片样式生效（左图右文的老布局仍用 XML 里的字号）
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, coverTitleSize());
-        }
         if (coverStyle && cover instanceof com.RobinNotBad.BiliClient.ui.widget.RatioImageView) {
             ((com.RobinNotBad.BiliClient.ui.widget.RatioImageView) cover).setRatio(GlideUtil.COVER_RATIO);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -68,6 +64,12 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
     }
 
     public void showVideoCard(VideoCard videoCard, Context context) {
+        if (coverStyle) {
+            //标题字号只对封面卡片样式生效（左图右文的老布局仍用 XML 里的字号）。
+            //必须每次绑定都设：holder 由 RecyclerView 复用，改完设置返回列表不会重建 holder，
+            //只在构造函数里设会一直是旧字号，要退出列表重进才生效（用户反馈"改完没反应"）。
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, coverTitleSize());
+        }
         showVideoCard(videoCard, context, null);
     }
 
