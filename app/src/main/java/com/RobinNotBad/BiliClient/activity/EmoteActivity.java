@@ -62,11 +62,11 @@ public class EmoteActivity extends BaseActivity {
             }
         };
 
+        // 旧系统的 Bundle 懒解包不能与 AndroidX 在主线程复制启动参数并发执行。
+        String business = getIntent().getStringExtra("from");
+        final String from = business == null ? EmoteApi.BUSINESS_REPLY : business;
         CenterThreadPool.run(() -> {
             try {
-                String from = getIntent().getStringExtra("from");
-                if (from == null) from = EmoteApi.BUSINESS_REPLY;
-
                 //私信等场景传的 business（如 im）社区资料未完全定型：
                 //拉不到（异常或空面板）就回落 reply 面板，宁可表情少一点也不能白屏
                 List<EmotePackage> loaded;

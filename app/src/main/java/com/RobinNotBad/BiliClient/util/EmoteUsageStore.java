@@ -4,7 +4,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.HashSet;
@@ -102,7 +102,7 @@ public final class EmoteUsageStore {
             final List<String> keys = new ArrayList<>();
             Iterator<String> it = root.keys();
             while (it.hasNext()) keys.add(it.next());
-            keys.sort((a, b) -> Integer.compare(
+            Collections.sort(keys, (a, b) -> Integer.compare(
                     root.optJSONObject(b).optInt("count", 0),
                     root.optJSONObject(a).optInt("count", 0)));
             for (String k : keys) {
