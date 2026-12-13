@@ -168,6 +168,7 @@ public final class ExitReasonCollector {
         }
     }
 
+    @androidx.annotation.RequiresApi(30)
     private static String buildDetail(Context context, ApplicationExitInfo info) {
         StringBuilder builder = new StringBuilder();
         try {

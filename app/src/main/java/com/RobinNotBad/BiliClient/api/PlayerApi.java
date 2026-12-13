@@ -432,8 +432,9 @@ public class PlayerApi {
     }
 
     public static void getVideo(PlayerData playerData, boolean download) throws IOException, JSONException {
-        if (System.currentTimeMillis() - playerData.timeStamp < 600000) return;
-        playerData.timeStamp = System.currentTimeMillis();
+        if (playerData.videoUrl != null && !playerData.videoUrl.isEmpty()
+                && System.currentTimeMillis() - playerData.timeStamp < 600000) return;
+        playerData.timeStamp = 0;
         playerData.danmakuUrl = "https://comment.bilibili.com/" + playerData.cid + ".xml";
         boolean html5 = !download && "mtvPlayer".equals(SharedPreferencesUtil.getString("player", ""));
         String url = "https://api.bilibili.com/x/player/wbi/playurl?avid=" + playerData.aid + "&cid=" + playerData.cid + (html5 ? "&high_quality=1" : "") + "&qn=" + playerData.qn + "&fnval=1&fnver=0&platform=" + (html5 ? "html5" : "pc") + "&voice_balance=1&gaia_source=pre-load&isGaiaAvoided=true";
@@ -456,6 +457,9 @@ public class PlayerApi {
             for (int i = 0; i < qnValueList.length; i++) qnValueList[i] = data.accept_quality.get(i);
             playerData.qnValueList = qnValueList;
         }
+        // 只有成功取得地址才能命中后续预取缓存。
+        if (playerData.videoUrl == null || playerData.videoUrl.isEmpty()) throw new JSONException("empty video URL");
+        playerData.timeStamp = System.currentTimeMillis();
     }
 
     /** 分P 列表项（音频队列展开多P 时用） */

@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.BiliClient" parent="Theme.BiliClient.Base">
+        <item name="android:colorEdgeEffect">@color/card_border_new</item>
+    </style>
+    <style name="Theme.NoSwipe" parent="Theme.NoSwipe.Base">
+        <item name="android:colorEdgeEffect">@color/card_border_new</item>
+    </style>
+    <style name="Theme.BiliClient.BottomSheet" parent="Theme.BiliClient.BottomSheet.Base">
+        <item name="android:navigationBarColor">@color/bgblack</item>
+    </style>
+</resources>
