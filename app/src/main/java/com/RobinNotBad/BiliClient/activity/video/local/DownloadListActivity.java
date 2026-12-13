@@ -29,11 +29,6 @@ import java.util.Set;
 
 public class DownloadListActivity extends RefreshListActivity {
 
-    @Override
-    protected boolean needsRoundSafeContentViewport() {
-        return true;
-    }
-
     public static volatile WeakReference<DownloadListActivity> weakRef;
     private DownloadAdapter adapter;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -56,6 +51,7 @@ public class DownloadListActivity extends RefreshListActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        allowRoundEdgeScroll(recyclerView);
         setPageName("下载列表");
         if (savedInstanceState != null)
             searchQuery = savedInstanceState.getString(LocalListSearch.STATE_QUERY, "");

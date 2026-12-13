@@ -12,16 +12,12 @@ public final class UiPadding {
     public static void switchRound(boolean enabled, String horizontal, String vertical) {
         SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
         if (prefs.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false) == enabled) return;
-        int fallback = enabled ? ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT : 0;
         prefs.edit()
                 .putInt(OTHER_H, parse(horizontal, prefs.getInt("paddingH_percent", 0)))
                 .putInt(OTHER_V, parse(vertical, prefs.getInt("paddingV_percent", 0)))
-                .putInt("paddingH_percent", prefs.getInt(OTHER_H, fallback))
-                .putInt("paddingV_percent", prefs.getInt(OTHER_V, fallback))
+                .putInt("paddingH_percent", prefs.getInt(OTHER_H, 0))
+                .putInt("paddingV_percent", prefs.getInt(OTHER_V, 0))
                 .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, enabled)
-                // 新设置的 0/0 和 5/3 不能在下次启动时被当作旧版默认值。
-                .putBoolean("round_legacy_padding_applied", true)
-                .putBoolean("round_15_migration_applied", true)
                 .apply();
     }
 
@@ -35,8 +31,8 @@ public final class UiPadding {
     }
 
     /** Restore only the active margins. The other layout's saved values stay intact. */
-    public static int restoreCurrentDefaults(boolean roundLayout) {
-        int value = roundLayout ? ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT : 0;
+    public static int restoreCurrentDefaults() {
+        int value = 0;
         SharedPreferencesUtil.getSharedPreferences().edit()
                 .putInt("paddingH_percent", value)
                 .putInt("paddingV_percent", value)

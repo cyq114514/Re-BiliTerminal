@@ -504,9 +504,31 @@ public class BaseActivity extends AppCompatActivity {
         if (ambientBackground != null) ambientBackground.setBreathing(breathing);
     }
 
-    /** Pages with edge-aligned cards or actions may opt into an inscribed content viewport. */
-    protected boolean needsRoundSafeContentViewport() {
-        return false;
+    /** 仅补首尾项滚到圆弧内所需的行程。滚动时仍可画满列表，不改变行宽和窗口大小。 */
+    protected void allowRoundEdgeScroll(ViewGroup list) {
+        if (!screenProfile.roundUi) return;
+        int originalTop = list.getPaddingTop();
+        int originalBottom = list.getPaddingBottom();
+        int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+        list.setClipToPadding(false);
+        list.addOnLayoutChangeListener((view, left, top, right, bottom, ol, ot, or, ob) -> {
+            int[] location = new int[2];
+            view.getLocationInWindow(location);
+            int height = view.getHeight();
+            int inset = RoundGeometry.verticalInsetForWidth(screenProfile.widthPx,
+                    screenProfile.heightPx, Math.max(0, view.getWidth() - view.getPaddingLeft()
+                            - view.getPaddingRight() - 2 * side));
+            int start = Math.max(originalTop, inset - location[1]);
+            int end = Math.max(originalBottom, location[1] + height + inset - screenProfile.heightPx);
+            // 用户调大边距或窗口变矮时不能残留上次的滚动余量。
+            if (start + end >= height) {
+                start = originalTop;
+                end = originalBottom;
+            }
+            if (view.getPaddingTop() != start || view.getPaddingBottom() != end) {
+                view.setPadding(view.getPaddingLeft(), start, view.getPaddingRight(), end);
+            }
+        });
     }
 
     private void refreshContentPadding() {
@@ -516,11 +538,6 @@ public class BaseActivity extends AppCompatActivity {
 
         int x = screenProfile.widthPx * horizontal / 100;
         int y = screenProfile.heightPx * vertical / 100;
-        if (screenProfile.roundUi && needsRoundSafeContentViewport()) {
-            // This is a page layout constraint, never a rewrite of the user's saved margins.
-            x = Math.max(x, RoundGeometry.centeredInscribedInsetPx(screenProfile.widthPx, screenProfile.heightPx));
-            y = Math.max(y, RoundGeometry.centeredInscribedInsetPx(screenProfile.heightPx, screenProfile.widthPx));
-        }
         window_width = screenProfile.widthPx - 2 * x;
         window_height = screenProfile.heightPx - 2 * y;
         // 首次零边距保留窗口原始布局，返回时允许把已有边距清零。

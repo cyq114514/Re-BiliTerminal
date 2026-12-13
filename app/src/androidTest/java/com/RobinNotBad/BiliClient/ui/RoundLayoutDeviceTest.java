@@ -15,6 +15,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.lifecycle.Lifecycle;
+import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -98,29 +99,22 @@ public class RoundLayoutDeviceTest {
         return deviceIsRound();
     }
 
-    /**
-     * 内容区实际内缩必须不小于几何安全区——主菜单是首页，一进来就能验。
-     *
-     * <p>改造前「界面边距」5%/3% 会覆盖几何值，384 圆表上内容被撑到 346px，卡片四角出圆；
-     * 这里直接卡住实际 padding，回归时能立刻发现。
-     */
+    /** 即使布局走圆屏，四边也只使用用户指定值。 */
     @Test(timeout = 120000)
-    public void contentAreaRespectsSafeColumn() {
-        Assume.assumeTrue("仅按圆屏排版时执行", ScreenProfile.current(context).roundUi);
+    public void contentAreaRespectsUserMargins() {
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
         try (ActivityScenario<MenuActivity> scenario =
                      ActivityScenario.launch(new Intent(context, MenuActivity.class))) {
-            SystemClock.sleep(2500);
             scenario.onActivity(activity -> {
                 View content = activity.findViewById(android.R.id.content);
                 assertNotNull("找不到内容容器", content);
                 ScreenProfile.Profile profile = profileOf(activity);
-                int usable = content.getWidth() - content.getPaddingLeft() - content.getPaddingRight();
-                assertTrue("内容区可用宽度 " + usable + "px 超过安全列宽 "
-                                + profile.contentWidth + "px（卡片四角会出圆）",
-                        usable <= profile.contentWidth + dp(activity, 1));
-                assertTrue("内容区左内缩 " + content.getPaddingLeft()
-                                + "px 小于几何安全区 " + profile.contentInsetH + "px",
-                        content.getPaddingLeft() >= profile.contentInsetH - dp(activity, 1));
+                int horizontal = profile.widthPx * prefs.getInt("paddingH_percent", 0) / 100;
+                int vertical = profile.heightPx * prefs.getInt("paddingV_percent", 0) / 100;
+                assertEquals(horizontal, content.getPaddingLeft());
+                assertEquals(horizontal, content.getPaddingRight());
+                assertEquals(vertical, content.getPaddingTop());
+                assertEquals(vertical, content.getPaddingBottom());
             });
         }
     }
@@ -163,7 +157,7 @@ public class RoundLayoutDeviceTest {
         assertEquals(content.getPaddingTop(), content.getPaddingBottom());
     }
 
-    /** 列表内容列必须落在圆内，滚到底部时最后一张卡片四角不能出圆 */
+    /** 列表允许沿弧滚动，滚到底部后末行的图标和文字必须完整可见 */
     @Test(timeout = 120000)
     public void listEdgesStayInsideCircle() {
         Assume.assumeTrue("仅按圆屏排版时执行", ScreenProfile.current(context).roundUi);
@@ -173,7 +167,12 @@ public class RoundLayoutDeviceTest {
             //第一步只发滚动：scrollToPosition 仅登记 pendingScrollPosition，真正落位在下一帧 layout
             scenario.onActivity(activity -> {
                 RecyclerView list = activity.findViewById(R.id.menu_grid);
-                Assume.assumeNotNull("该页面没有菜单网格（旧版菜单），跳过", list);
+                if (!list.isShown()) {
+                    View scroll = activity.findViewById(R.id.menu_scroll);
+                    assertTrue("旧版菜单不可见", scroll.isShown());
+                    scroll.scrollTo(0, Integer.MAX_VALUE / 2);
+                    return;
+                }
                 if (list.getAdapter() != null && list.getAdapter().getItemCount() > 0) {
                     list.scrollToPosition(list.getAdapter().getItemCount() - 1);
                 }
@@ -187,7 +186,21 @@ public class RoundLayoutDeviceTest {
             scenario.onActivity(activity -> {
                 RecyclerView list = activity.findViewById(R.id.menu_grid);
                 assertNotNull("滚动后菜单网格丢失", list);
-                assertChildrenInsideCircle(activity, list);
+                if (!list.isShown()) {
+                    ViewGroup column = activity.findViewById(R.id.menu_layout);
+                    assertTrue("旧版菜单为空", column.getChildCount() > 0);
+                    assertInsideCircle(activity, column.getChildAt(column.getChildCount() - 1));
+                    return;
+                }
+                int last = list.getAdapter().getItemCount() - 1;
+                int columns = ((GridLayoutManager) list.getLayoutManager()).getSpanCount();
+                assertTrue("菜单为空", last >= 0);
+                for (int i = last - last % columns; i <= last; i++) {
+                    View cell = list.getLayoutManager().findViewByPosition(i);
+                    assertNotNull("末行按钮不可达", cell);
+                    assertInsideCircle(activity, cell.findViewById(R.id.menu_icon));
+                    assertInsideCircle(activity, cell.findViewById(R.id.menu_label));
+                }
             });
         }
     }
@@ -210,21 +223,19 @@ public class RoundLayoutDeviceTest {
      * 测试 APK 引用该工具类会 ClassNotFoundException（见 {@link UiSmokeTest} 中的注释），
      * 四角判定只有四行，内联的成本远低于一次 CI 全红。
      */
-    private static void assertChildrenInsideCircle(Activity activity, ViewGroup group) {
+    private static void assertInsideCircle(Activity activity, View child) {
         View root = activity.getWindow().getDecorView();
         int cx = root.getWidth() / 2;
         int cy = root.getHeight() / 2;
         int radius = Math.min(root.getWidth(), root.getHeight()) / 2;
         float tolerance = dp(activity, 1);
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (child.getVisibility() != View.VISIBLE) continue;
-            Rect rect = new Rect();
-            if (!child.getGlobalVisibleRect(rect) || rect.isEmpty()) continue;
-            float depth = maxCornerDepth(rect, cx, cy, radius);
-            assertFalse("列表项四角出圆 " + Math.round(depth) + "px：" + rect.toShortString(),
-                    depth > tolerance);
-        }
+        Rect rect = new Rect();
+        assertTrue("末行控件不可见", child.getGlobalVisibleRect(rect));
+        assertEquals(child.getWidth(), rect.width());
+        assertEquals(child.getHeight(), rect.height());
+        float depth = maxCornerDepth(rect, cx, cy, radius);
+        assertFalse("末行控件四角出圆 " + Math.round(depth) + "px：" + rect.toShortString(),
+                depth > tolerance);
     }
 
     private static float maxCornerDepth(Rect rect, int cx, int cy, int radius) {
