@@ -508,4 +508,7 @@
     <string name="about_wolfssl_license_text">查看许可全文</string>
     <string name="about_wolfssl_sources">对应源码</string>
     <string name="about_wolfssl_license_unavailable">无法读取本地许可证</string>
+    <string name="audio_ab_set_a">A–B 复读：设 A 点</string>
+    <string name="audio_ab_set_b">A %1$s · 设 B 点（长按取消）</string>
+    <string name="audio_ab_stop">%1$s–%2$s · 关闭复读</string>
 </resources>
