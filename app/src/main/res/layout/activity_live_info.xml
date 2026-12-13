@@ -332,6 +332,18 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@id/liveStatusText" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/live_guard_rank"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:layout_marginTop="8dp"
+                android:text="@string/live_guard_title"
+                android:visibility="gone"
+                app:layout_constraintTop_toBottomOf="@id/description"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent" />
+
         </androidx.constraintlayout.widget.ConstraintLayout>
 
     </com.RobinNotBad.BiliClient.ui.widget.RotaryNestedScrollView>
