@@ -70,6 +70,7 @@ import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.TitleNavigationPolicy;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
@@ -831,6 +832,32 @@ public class BaseActivity extends AppCompatActivity {
         Logu.d("debug", "set_exit");
     }
 
+    private View titleNavigationHost;
+
+    private void setupTitleNavigation() {
+        // Do not attach menu shortcuts to authentication, editing, player, or other transient screens.
+        // Detail pages own their title actions, and existing long presses (e.g. refresh) always win.
+        if (!isRestorablePage()) return;
+        if (this instanceof com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity
+                || this instanceof com.RobinNotBad.BiliClient.activity.MenuActivity) return;
+        View top = findViewById(R.id.top);
+        if (top == null || top == titleNavigationHost || top.isLongClickable()) return;
+        if (!TitleNavigationPolicy.opensMenu(
+                SharedPreferencesUtil.getInt(SharedPreferencesUtil.TITLE_NAVIGATION_MODE, 0))) return;
+        titleNavigationHost = top;
+        top.setOnLongClickListener(v -> {
+            if (!TitleNavigationPolicy.opensMenu(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.TITLE_NAVIGATION_MODE, 0))) return false;
+            if (this instanceof InstanceActivity) {
+                // Preserve "from" as well as the existing title click and animations.
+                ((InstanceActivity) this).menuClick.run();
+            } else {
+                startActivity(new Intent(this, com.RobinNotBad.BiliClient.activity.MenuActivity.class));
+            }
+            return true;
+        });
+    }
+
     /**
      * 顶栏是否挂「渐隐黑」页头遮罩（2026-11-14 反馈：私信页/下载页效果好，全局化）。
      * 沉浸式页面（图片查看/直播/听歌）重写返回 false 排除；播放页直接继承 Activity 天然不受影响。
@@ -1025,6 +1052,7 @@ public class BaseActivity extends AppCompatActivity {
         if (castCapsuleHandler != null) castCapsuleHandler.post(castCapsuleRefresh);
         if (audioCapsuleTicker != null) audioCapsuleTicker.start(true);
         if (!(this instanceof InstanceActivity)) setTopbarExit();
+        setupTitleNavigation();
         setRound();
         //每次回到前台都补一次（幂等）：装饰层若被系统摘掉/重建，这里能把它补回去
         installAmbient();
@@ -1190,6 +1218,7 @@ public class BaseActivity extends AppCompatActivity {
 
             setRound();
             callBack.finishInflate(view, layoutId);
+            setupTitleNavigation();
         });
     }
 
