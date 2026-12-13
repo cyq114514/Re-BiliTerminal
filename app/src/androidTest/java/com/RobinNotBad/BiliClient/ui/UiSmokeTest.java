@@ -420,7 +420,10 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     assertTrue(name + "：根视图超出屏幕上边界", rect.top >= 0);
                     assertTrue(name + "：根视图超出屏幕下边界", rect.bottom <= root.getRootView().getHeight());
                     TextView pageName = activity.findViewById(R.id.pageName);
-                    if (pageName != null) assertTrue(name + "：pageName 不可见", pageName.isShown());
+                    // 菜单页例外：qookie 轮盘铺满全屏，顶部标题栏（R.id.top 含 pageName）会被
+                    // setupWheelMenu 一律 GONE 掉，否则与轮盘外圈重叠。页名不可见是设计，不是缺陷。
+                    if (pageName != null && !name.startsWith("menu"))
+                        assertTrue(name + "：pageName 不可见", pageName.isShown());
                     assertRoundSafe(name, activity);
                     if (activity instanceof RecommendActivity) {
                         assertRecommendRefreshControls(activity);
