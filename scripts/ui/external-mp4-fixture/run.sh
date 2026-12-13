@@ -84,13 +84,8 @@ dispatch() {
   device 4s "${ADB[@]}" shell am force-stop "$APP_ID"
   device 4s "${ADB[@]}" shell am force-stop "$FIXTURE"
   device 4s "${ADB[@]}" logcat -b main -c # disposable CI emulator only
-  if [[ "$EXPECTED_API" == 19 ]]; then
-    # KitKat can wait indefinitely for an Activity which promptly starts a different
-    # Activity and finishes. The fixture's post-startActivity log supplies the handoff proof.
-    device 8s "${ADB[@]}" shell am start -n "$FIXTURE/.DriveActivity" --es case "$CASE_MODE" --es target "$APP_ID"
-  else
-    device 15s "${ADB[@]}" shell am start -W -n "$FIXTURE/.DriveActivity" --es case "$CASE_MODE" --es target "$APP_ID"
-  fi
+  # The fixture immediately hands off and finishes; wait_dispatch proves delivery on every API.
+  device 8s "${ADB[@]}" shell am start -n "$FIXTURE/.DriveActivity" --es case "$CASE_MODE" --es target "$APP_ID"
 }
 logs() { device 3s "${ADB[@]}" logcat -b main -d -s ExternalMp4Fixture:I; }
 activity_listing() { device 4s "${ADB[@]}" shell dumpsys activity activities; }
