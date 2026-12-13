@@ -123,6 +123,11 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                         + "最多占用 80MB 本地空间，超出后自动清理最久没听的；关掉后不占用空间，但加载变慢",
                 "true"));
 
+        sectionList.add(new SettingSection("switch", "网易云歌词兜底", SharedPreferencesUtil.AUDIO_LYRIC_NETEASE,
+                "只在找不到 B 站字幕时把从标题提取的歌曲关键词发送给网易云音乐查询歌词。"
+                        + "关闭后不再发起新的网易云查询，仍可使用已保存的歌词。",
+                String.valueOf(SharedPreferencesUtil.AUDIO_LYRIC_NETEASE_DEFAULT)));
+
         sectionList.add(new SettingSection("title", "番剧", "", "", ""));
         //片头/片尾时间点由 B 站官方接口随取流一起下发（clip_info_list），不依赖第三方服务
         //默认档位取自 SegmentSkipMode.DEFAULT（当前是「手动跳过」），
