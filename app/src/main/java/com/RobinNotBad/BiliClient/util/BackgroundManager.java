@@ -44,6 +44,27 @@ public class BackgroundManager {
     public static final String KEY_PATH = "bg_image_path";
     /** 暗度：0-100，越大越暗 */
     public static final String KEY_DIM = "bg_image_dim";
+    public static final String KEY_FIT = "bg_image_fit";
+
+    public static WallpaperFit getFit() {
+        return WallpaperFit.fromId(SharedPreferencesUtil.getInt(KEY_FIT, WallpaperFit.COVER.id));
+    }
+
+    public static void setFit(WallpaperFit fit) {
+        SharedPreferencesUtil.putInt(KEY_FIT, fit.id);
+    }
+
+    /** Update only this existing presentation; never re-read source files or decode another bitmap. */
+    public static void refreshFit(ViewGroup decor) {
+        if (!isInstalledOn(decor)) return;
+        applyFit((ImageView) decor.getChildAt(0));
+    }
+
+    private static void applyFit(ImageView image) {
+        ImageView.ScaleType type = getFit() == WallpaperFit.CONTAIN
+                ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP;
+        if (image.getScaleType() != type) image.setScaleType(type);
+    }
     /**
      * 背景图主色（主题色种子）：导入时算一次落盘，冷启动零解码开销。
      * <p>0/缺省 = 没有可用颜色；是否已经算过看 {@link #KEY_SEED_DONE}。
@@ -135,13 +156,22 @@ public class BackgroundManager {
         return new File(context.getFilesDir(), FILE_NAME);
     }
 
-    private static File activeBackgroundFile(Context context) {
-        int slot = WallpaperLibrary.getActiveSlot();
+    private static File backgroundFileForSlot(Context context, int slot) {
         return slot == WallpaperRotation.ORIGINAL ? backgroundFile(context) : WallpaperLibrary.file(context, slot);
     }
 
     public static boolean hasImage(Context context) {
-        return activeBackgroundFile(context).isFile();
+        int slot = WallpaperLibrary.getActiveSlot();
+        return backgroundFileForSlot(context, slot).isFile()
+                || (slot != WallpaperRotation.ORIGINAL && backgroundFile(context).isFile());
+    }
+
+    private static Bitmap decodeFile(Context context, int slot) {
+        File file = backgroundFileForSlot(context, slot);
+        if (!file.isFile()) return null;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inPreferredConfig = Bitmap.Config.RGB_565;
+        return BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
     }
 
     /**
@@ -275,13 +305,12 @@ public class BackgroundManager {
         Bitmap bitmap = null;
         boolean published = false;
         try {
-            File file = activeBackgroundFile(context);
-            if (!file.isFile()) return snapshot;
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
-            bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+            int selectedSlot = WallpaperLibrary.getActiveSlot();
+            WallpaperDecodeFallback.Result<Bitmap> decoded = WallpaperDecodeFallback.decode(
+                    selectedSlot, slot -> decodeFile(context, slot));
+            bitmap = decoded.value;
             if (bitmap == null) return snapshot;
-            boolean seedNeeded = WallpaperLibrary.getActiveSlot() == WallpaperRotation.ORIGINAL
+            boolean seedNeeded = decoded.slot == WallpaperRotation.ORIGINAL
                     && (!SharedPreferencesUtil.getBoolean(KEY_SEED_DONE, false)
                     || SharedPreferencesUtil.getInt(KEY_SEED_VERSION, 0) != SEED_VERSION);
             int seed = seedNeeded ? ImageSeeder.extractSeed(bitmap) : 0;
@@ -290,6 +319,7 @@ public class BackgroundManager {
             synchronized (FILE_COMMIT) {
                 published = CACHE.publish(generation, bitmap);
                 if (!published) return CACHE.read();
+                if (decoded.slot != selectedSlot) WallpaperLibrary.useOriginalForCurrentProcess();
                 android.content.SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
                 if (seedNeeded && prefs != null) {
                     prefs.edit().putInt(KEY_SEED, seed).putFloat(KEY_LUMA, luminance)
@@ -332,6 +362,7 @@ public class BackgroundManager {
         //同一页面重复调用时不要叠多张（配置变更/切页都可能再走一次 onCreate）
         if (decor.getChildCount() > 0 && decor.getChildAt(0).getTag() == TAG) {
             ImageView existing = (ImageView) decor.getChildAt(0);
+            applyFit(existing);
             applyDim(existing);
             if (existing.getDrawable() == null) loadInto(existing, activity);
             return true;
@@ -339,8 +370,7 @@ public class BackgroundManager {
 
         ImageView image = new ImageView(activity);
         image.setTag(TAG);
-        //CENTER_CROP：圆屏与异形屏下用居中裁切，不拉伸变形
-        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        applyFit(image);
         applyDim(image);
         decor.addView(image, 0, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));

@@ -16,12 +16,13 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 
 import androidx.core.graphics.ColorUtils;
 
+import com.RobinNotBad.BiliClient.ui.theme.AmbientPlacement;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 
 /**
  * 氛围背景（移植自 Re-WearBili 的黑底氛围视觉）：
  * 纯黑底上铺一层克制的强调色装饰，加载时以 alpha 呼吸（1 ↔ 0.35）。
- * 全局只有一种画法：顶部一枚柔和的径向光晕，铺满整屏。
+ * 默认在顶部绘制柔和的径向光晕；可改光晕位置或关闭。
  * 开「圆屏适配」时也用这一套（只改页面布局，不换背景风格）——
  * 原来的圆屏专属画法（黑底 + 右上/左下两枚装饰圆环）会让整页发黑，与直屏观感割裂，已移除。
  * 只做静态绘制 + view alpha 动画，不逐帧重绘内容，照顾手表性能。
@@ -46,6 +47,7 @@ public class AmbientBackground extends View implements ThemeManager.OnThemeChang
     //DITHER：粉色渐变的色带用抖动缓解
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private ValueAnimator breatheAnim;
+    private AmbientPlacement placement = AmbientPlacement.TOP;
 
     /** 径向光晕的预渲染结果（见 onDraw） */
     private Bitmap radialCache;
@@ -62,7 +64,7 @@ public class AmbientBackground extends View implements ThemeManager.OnThemeChang
 
     //加载态呼吸；平时静止
     public void setBreathing(boolean breathing) {
-        if (breathing) {
+        if (breathing && placement != AmbientPlacement.OFF) {
             if (breatheAnim != null && breatheAnim.isRunning()) return;
             setAlpha(1f);
             //0 时长配 INFINITE 会变成高频闪烁：关闭动画时干脆不挂呼吸
@@ -107,11 +109,12 @@ public class AmbientBackground extends View implements ThemeManager.OnThemeChang
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         ThemeManager.addListener(this);
+        updatePlacement();
         //重新挂回窗口时尺寸没变，onSizeChanged 不会再触发，缓存被丢掉就永远不重建，
         //只能走"每帧现算渐变"的兜底路径——这里自己补一次
         final int w = getWidth();
         final int h = getHeight();
-        if (radialCache == null && w > 0 && h > 0) {
+        if (placement != AmbientPlacement.OFF && radialCache == null && w > 0 && h > 0) {
             ensureRadialShader(w, h);
             rebuildRadialCache(w, h);
         }
@@ -120,7 +123,7 @@ public class AmbientBackground extends View implements ThemeManager.OnThemeChang
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (w > 0) {
+        if (placement != AmbientPlacement.OFF && w > 0 && h > 0) {
             ensureRadialShader(w, h);
             rebuildRadialCache(w, h);
         }
@@ -133,9 +136,10 @@ public class AmbientBackground extends View implements ThemeManager.OnThemeChang
      */
     @Override
     public void onThemeChanged() {
+        updatePlacement();
         int w = getWidth();
         int h = getHeight();
-        if (w <= 0 || h <= 0) return;
+        if (placement == AmbientPlacement.OFF || w <= 0 || h <= 0) return;
         ensureRadialShader(w, h);
         rebuildRadialCache(w, h);
         invalidate();
@@ -149,13 +153,24 @@ public class AmbientBackground extends View implements ThemeManager.OnThemeChang
      * 会被上层 UI 盖住、位置正好在光晕最亮处）。把圆心挪到屏幕外，可见区域内不再有任何
      * 像素落在奇点上，观感仍是"从顶部洒下来的光"。
      */
-    private static final float CENTER_Y_RATIO = -0.04f;
+    private void updatePlacement() {
+        placement = ThemeManager.getAmbientPlacement();
+        if (placement == AmbientPlacement.OFF) {
+            setBreathing(false);
+            dropRadialCache();
+            paint.setShader(null);
+            setVisibility(GONE);
+        } else {
+            setVisibility(VISIBLE);
+        }
+    }
+
     /** 光晕半径相对屏幕长边的比例 */
     private static final float RADIUS_RATIO = 0.72f;
 
     private RadialGradient buildShader(int w, int h) {
         int ambient = ThemeManager.getAmbient();
-        return new RadialGradient(w * 0.5f, h * CENTER_Y_RATIO, Math.max(w, h) * RADIUS_RATIO,
+        return new RadialGradient(w * placement.x, h * placement.y, Math.max(w, h) * RADIUS_RATIO,
                 new int[]{ColorUtils.setAlphaComponent(ambient, 0x59),
                         ColorUtils.setAlphaComponent(ambient, 0x00)},
                 new float[]{0f, 1f}, Shader.TileMode.CLAMP);

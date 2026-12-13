@@ -122,6 +122,24 @@
                 </LinearLayout>
                 </HorizontalScrollView>
 
+                <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
+                    android:id="@+id/movie_search_button"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:gravity="center"
+                    android:background="?attr/selectableItemBackground"
+                    android:text="@string/movie_directory_search_hint"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+
+                <com.RobinNotBad.BiliClient.ui.widget.ReChip
+                    android:id="@+id/movie_search_more"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_gravity="center_horizontal"
+                    android:text="@string/movie_directory_more"
+                    android:visibility="gone" />
+
                 <!-- 索引筛选栏（动态条件：排序 + 9 组筛选项，默认折叠为 3 行） -->
                 <LinearLayout
                     android:id="@+id/filterBar"

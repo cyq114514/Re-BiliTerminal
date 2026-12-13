@@ -262,6 +262,10 @@ public final class AdaptiveDialog {
         public Dialog show() {
             Dialog d = create();
             d.show();
+            if (d.getWindow() != null) {
+                com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(
+                        d.getWindow().findViewById(android.R.id.content));
+            }
             return d;
         }
 

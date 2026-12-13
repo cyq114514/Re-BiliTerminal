@@ -121,6 +121,11 @@
             android:process=":crash"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.TutorialManagerActivity"
+            android:exported="false"
+            android:label="@string/pagename_tutorial_manager"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.TutorialActivity"
             android:exported="false"
             android:label="教程"
@@ -277,6 +282,11 @@
             android:label="动态"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.dynamic.FollowVideosActivity"
+            android:exported="false"
+            android:label="关注投稿"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.dynamic.TopicDynamicActivity"
             android:exported="false"
             android:label="话题动态"
@@ -346,6 +356,11 @@
             android:label="设置导入导出"
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".activity.settings.MySpaceSectionsActivity"
+            android:exported="false"
+            android:label="@string/myspace_customize_entries"
+            android:screenOrientation="locked" />
         <activity
             android:name=".activity.settings.SortSettingActivity"
             android:exported="false"
@@ -588,6 +603,11 @@
             android:label="关于"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.SupportSnapshotActivity"
+            android:exported="false"
+            android:label="@string/pagename_support_snapshot"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.UpdateLogActivity"
             android:exported="false"
             android:label="历史更新日志"
@@ -678,6 +698,11 @@
             android:name=".activity.video.BangumiActivity"
             android:exported="false"
             android:label="番剧"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.video.MovieActivity"
+            android:exported="false"
+            android:label="@string/movie_directory_title"
             android:screenOrientation="locked" />
         <activity
             android:name=".activity.video.BgmSubjectActivity"

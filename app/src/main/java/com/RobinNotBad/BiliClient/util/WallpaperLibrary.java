@@ -25,7 +25,7 @@ public final class WallpaperLibrary {
     private static final int MAX_SOURCE_EDGE = 8192;
     private static final int MAX_WALLPAPER_EDGE = 1280;
     private static final int METADATA_VERSION = 1;
-    private static int activeSlot;
+    private static volatile int activeSlot;
 
     private WallpaperLibrary() {}
 
@@ -41,6 +41,11 @@ public final class WallpaperLibrary {
 
     public static int getActiveSlot() {
         return activeSlot;
+    }
+
+    /** Called by the serialized decoder only after it publishes a valid original bitmap. */
+    static void useOriginalForCurrentProcess() {
+        activeSlot = WallpaperRotation.ORIGINAL;
     }
 
     public static int getMode() {

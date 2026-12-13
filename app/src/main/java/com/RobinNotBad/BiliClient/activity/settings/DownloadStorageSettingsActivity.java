@@ -6,7 +6,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
-import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.activity.video.QuickCacheQuality;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +25,9 @@ public class DownloadStorageSettingsActivity extends RefreshListActivity {
                         context.getString(R.string.setting_lab_path_pictures), com.RobinNotBad.BiliClient.util.FileUtil.getPicturePath().toString()));
                 add(new SettingSection("open", "存储空间占用", StorageUsageActivity.class.getName(),
                         "只统计视频缓存、图片、应用缓存与安装包的占用，不删除任何文件", ""));
+                add(new SettingSection("choose", "快速缓存清晰度", QuickCacheQuality.PREF_KEY,
+                        "仅用于普通视频列表的长按菜单。清晰度列表未提供该档时仍手动选择",
+                        "0", QuickCacheQuality.labels()));
                 add(new SettingSection("switch", "禁止视频在相册中显示", "save_ban_gallery",
                         context.getString(R.string.desc_ban_gallery), "true"));
                 add(new SettingSection("switch", "兼容模式取流（下载失败时尝试）", "dev_download_old",

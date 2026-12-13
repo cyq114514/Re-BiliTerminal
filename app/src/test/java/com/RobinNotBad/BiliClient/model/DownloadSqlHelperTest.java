@@ -76,6 +76,25 @@ public class DownloadSqlHelperTest {
         context.deleteDatabase(DB_NAME);
     }
 
+    @Test
+    public void cacheEntryCountsOnlyPersistedErrorsAndReflectsRetry() {
+        DownloadSqlHelper helper = new DownloadSqlHelper(context);
+        try {
+            SQLiteDatabase db = helper.getWritableDatabase();
+            assertEquals(0, DownloadSqlHelper.countFailed(db));
+            for (String state : new String[]{"none", "downloading", "error", "error", null}) {
+                db.execSQL("insert into download(state) values(?)", new Object[]{state});
+            }
+            assertEquals(2, DownloadSqlHelper.countFailed(db));
+            db.execSQL("update download set state=? where id=?", new Object[]{"none", 3L});
+            assertEquals(1, DownloadSqlHelper.countFailed(db));
+            db.execSQL("update download set state=? where id=?", new Object[]{"downloading", 4L});
+            assertEquals(0, DownloadSqlHelper.countFailed(db));
+        } finally {
+            helper.close();
+        }
+    }
+
     // ---------------------------------------------------------------- onCreate
 
     @Test

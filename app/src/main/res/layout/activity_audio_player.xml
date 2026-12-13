@@ -392,6 +392,19 @@
                 android:textColor="@color/text_gray"
                 android:textSize="13sp" />
 
+            <TextView
+                android:id="@+id/btnAbLoop"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_gravity="center_horizontal"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="@string/audio_ab_set_a"
+                android:textColor="@color/text_gray"
+                android:textSize="13sp" />
+
             <!-- 定时关闭：到点暂停并保留队列（2026-12-05 需求）；计时宿主是播放服务，退出本页仍生效 -->
             <TextView
                 android:id="@+id/btnSleepTimer"

@@ -9,6 +9,13 @@ import androidx.annotation.Nullable;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 
 public class DownloadSqlHelper extends SQLiteOpenHelper {
+
+    public static int countFailed(SQLiteDatabase database) {
+        try (android.database.Cursor rows = database.rawQuery(
+                "select count(*) from download where state=?", new String[]{"error"})) {
+            return rows.moveToFirst() ? rows.getInt(0) : 0;
+        }
+    }
     public DownloadSqlHelper(@Nullable Context context) {
         super(context, "download.db", null, 6);
     }

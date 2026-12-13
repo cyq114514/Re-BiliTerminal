@@ -28,6 +28,9 @@ import java.util.Map;
  */
 public class BangumiIndexApi {
 
+    public static final int SEASON_BANGUMI = 1;
+    public static final int SEASON_MOVIE = 2;
+
     private static final String INDEX_URL = "https://api.bilibili.com/pgc/season/index/result";
     private static final String CONDITION_URL = "https://api.bilibili.com/pgc/season/index/condition";
 
@@ -114,7 +117,18 @@ public class BangumiIndexApi {
 
     /** 索引默认筛选参数：全部（各字段 -1） */
     public static Map<String, String> defaultFilters() {
+        return defaultFilters(SEASON_BANGUMI);
+    }
+
+    static Map<String, String> defaultFilters(int seasonType) {
         Map<String, String> filters = new LinkedHashMap<>();
+        if (seasonType == SEASON_MOVIE) {
+            filters.put("area", "-1");
+            filters.put("style_id", "-1");
+            filters.put("season_status", "-1");
+            filters.put("release_date", "-1");
+            return filters;
+        }
         filters.put("season_version", "-1");
         filters.put("spoken_language_type", "-1");
         filters.put("area", "-1");
@@ -130,7 +144,7 @@ public class BangumiIndexApi {
     /**
      * 索引/推荐结果。
      *
-     * @param seasonType 1=番剧
+     * @param seasonType {@link #SEASON_BANGUMI} or {@link #SEASON_MOVIE}
      * @param filters    用户选中的筛选条件 field → keyword（见 {@link #getCondition}），可为 null
      * @param order      排序 field（condition.orders 里的 value），空串按综合排序
      * @param page       页码，从 1 开始
@@ -142,7 +156,7 @@ public class BangumiIndexApi {
     public static boolean getIndex(int seasonType, Map<String, String> filters, String order,
                                    int page, List<VideoCard> list) throws IOException {
         try {
-            Map<String, String> params = defaultFilters();
+            Map<String, String> params = defaultFilters(seasonType);
             if (filters != null) params.putAll(filters);
 
             NetWorkUtil.FormData form = new NetWorkUtil.FormData().setUrlParam(true);
