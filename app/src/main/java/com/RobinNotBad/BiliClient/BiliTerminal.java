@@ -119,6 +119,7 @@ public class BiliTerminal extends Application {
 
             //崩溃捕获始终由 ErrorCatch 承担；上报开关只决定"传不传"，不影响崩溃页
             ErrorCatch.getInstance().init(context);
+            com.RobinNotBad.BiliClient.util.WallpaperLibrary.start(this);
             CrashReportUtil.registerPreferenceListener(this);
             com.RobinNotBad.BiliClient.ui.theme.UiFontStore.preload(this);
             //静音起播的兜底还原：上次若在静音状态被崩溃/系统回收/直接杀进程带走，

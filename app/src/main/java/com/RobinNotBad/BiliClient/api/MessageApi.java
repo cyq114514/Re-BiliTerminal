@@ -152,10 +152,16 @@ public class MessageApi {
         return SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
     }
 
+    private static boolean menuPrivateDnd() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MENU_PRIVATE_DND, false);
+    }
+
     public static int getMenuUnreadCount() {
         long account = menuUnreadAccount();
         if (account == 0 || account != SharedPreferencesUtil.getLong(MENU_UNREAD_ACCOUNT, 0)) return 0;
-        return SharedPreferencesUtil.getInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0);
+        return MenuPrivateUnread.visibleCount(menuPrivateDnd(),
+                SharedPreferencesUtil.getInt(MENU_UNREAD_FEED, 0),
+                SharedPreferencesUtil.getInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0));
     }
 
     private static void updateMenuUnread(long account, String source, int count) {
@@ -185,11 +191,13 @@ public class MessageApi {
             } catch (IOException | JSONException | JsonParseException ignored) {
                 // 保留互动消息的上一次成功计数。
             }
-            if (account != menuUnreadAccount()) return;
+            if (!MenuPrivateUnread.shouldPoll(menuPrivateDnd(), account, menuUnreadAccount())) return;
             try {
                 UnreadData messages = fetchUnreadData(
                         "https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread");
-                updateMenuUnread(account, MENU_UNREAD_DIRECT, directUnreadCount(messages));
+                if (MenuPrivateUnread.shouldPoll(menuPrivateDnd(), account, menuUnreadAccount())) {
+                    updateMenuUnread(account, MENU_UNREAD_DIRECT, directUnreadCount(messages));
+                }
             } catch (IOException | JSONException | JsonParseException ignored) {
                 // 保留私信的上一次成功计数。
             }
