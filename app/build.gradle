@@ -38,8 +38,8 @@ android {
         minSdk 19
         //noinspection ExpiredTargetSdkVersion
         targetSdk 26
-        versionCode 20261213
-        versionName "1.5.1"
+        versionCode 20261214
+        versionName "1.5.2"
 
         if (betaVer) {
             versionName += "-BETA" + betaVer
