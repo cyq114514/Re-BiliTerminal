@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import androidx.test.core.app.ApplicationProvider;
 
 import com.RobinNotBad.BiliClient.model.PlayerData;
+import com.RobinNotBad.BiliClient.util.DownloadLoopback;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
@@ -40,6 +41,41 @@ public class VideoRequestQualityTest {
         return new JSONObject("{code:0,data:{accept_quality:[120,80,64],"
                 + "accept_description:['4K','1080P','720P'],dash:{video:[" + videos
                 + "],audio:[{id:30280,codecs:'mp4a.40.2',baseUrl:'https://example.org/audio.m4s'}]}}}");
+    }
+
+    @Test public void mp4ResumeRequiresOneOriginalSegmentAndConfirmedQuality() throws Exception {
+        PlayerData d = data(80);
+        JSONObject response = mp4(80);
+        JSONObject raw = response.getJSONObject("data");
+        raw.put("format", "mp4720");
+        JSONObject first = raw.getJSONArray("durl").getJSONObject(0);
+        first.put("size", 600L);
+        first.put("backup_url", new org.json.JSONArray().put("https://backup.invalid/file.mp4"));
+        assertEquals(600L, PlayerApi.getMp4ForDownload(d, url -> response));
+        assertEquals(2, d.videoUrls.size());
+        for (int qn : new int[]{64, 0}) {
+            raw.put("quality", qn);
+            assertEquals(0, PlayerApi.getMp4ForDownload(d, url -> response));
+            assertEquals(qn, d.actualQn);
+        }
+        raw.put("quality", 80);
+        first.remove("backup_url");
+        raw.getJSONArray("durl").put(new JSONObject().put("url", "https://example.org/second.mp4"));
+        try (DownloadLoopback server = new DownloadLoopback(new java.net.ServerSocket())) {
+            String json = response.toString();
+            server.reply("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                    + json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + "\r\n\r\n" + json);
+            PlayerApi.getMp4ForDownload(d, ignored -> {
+                java.net.URL local = new java.net.URL("http://127.0.0.1:" + server.port() + "/playurl");
+                try (java.io.InputStream in = local.openConnection(java.net.Proxy.NO_PROXY).getInputStream()) {
+                    return new JSONObject(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                }
+            });
+            fail("两个真实分段不能只发布第一段");
+        } catch (PlayerApi.SegmentedDownload expected) {
+            assertTrue(d.videoUrls.isEmpty());
+            assertEquals("", d.videoUrl);
+        }
     }
 
     @Test public void reusesFreshPrefetchButRefetchesAtPreferredQuality() throws Exception {

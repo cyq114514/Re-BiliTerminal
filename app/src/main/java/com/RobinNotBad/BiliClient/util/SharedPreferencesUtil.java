@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
  * #以下代码部分来源于腕上哔哩的开源项目，有修改。感谢开源者做出的贡献！
  */
 public class SharedPreferencesUtil {
+    public static final String DOWNLOAD_MP4_RESUME = "download_mp4_resume";
     public static final String LINK_ENABLE = "link_enable";
     public static final String MENU_SORT = "menu_sort";
     //番剧页是否显示「推荐」页签（关闭后退化为 追番/索引/新番 三页签）
@@ -24,6 +25,7 @@ public class SharedPreferencesUtil {
     public static final String DYNAMIC_UPDATE_CHECK_ENABLE = "dynamic_update_check_enable";
     public static final String DYNAMIC_UPDATE_NUM = "dynamic_update_num";
     public static final String MESSAGE_UPDATE_CHECK_ENABLE = "message_update_check_enable";
+    public static final String MENU_PRIVATE_DND = "menu_private_dnd";
     public static final String MESSAGE_UPDATE_NUM = "message_update_num";
     public static final String PRIVATE_MSG_UNREAD_BADGE_ENABLE = "private_msg_unread_badge_enable";
     public static final String PRIVATE_MSG_AUTO_READ_ENABLE = "private_msg_auto_read_enable";
