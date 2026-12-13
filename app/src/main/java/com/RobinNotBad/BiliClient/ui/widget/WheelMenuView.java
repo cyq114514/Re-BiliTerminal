@@ -81,6 +81,14 @@ public class WheelMenuView extends View {
             this.iconRes = iconRes;
             this.badge = badge;
         }
+
+        /**
+         * 空占位：分页时用来对齐相位（比如末页只放得下 4 项，尾部两格留空）。
+         * 空项不画圆、不命中——旧实现照画圆底却不画图标，用户看到 5 个空白圆，点了也没反应。
+         */
+        public boolean isEmpty() {
+            return (key == null || key.isEmpty()) && iconRes == 0;
+        }
     }
 
     public interface Listener {
@@ -222,6 +230,7 @@ public class WheelMenuView extends View {
 
         for (int i = 0; i < n; i++) {
             WheelItem item = items.get(i);
+            if (item.isEmpty()) continue; //空占位只占相位，不画
             double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
             float bx = ox + (float) (ring * Math.cos(a)) * s;
             float by = cy0 + (float) (ring * Math.sin(a)) * s;
@@ -284,6 +293,7 @@ public class WheelMenuView extends View {
         int best = -1;
         float bestD = (BUTTON_R + 6f) * s;
         for (int i = 0; i < n; i++) {
+            if (items.get(i).isEmpty()) continue; //空占位不可点
             double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
             float bx = (float) (ring * Math.cos(a)) * s;
             float by = (float) (ring * Math.sin(a)) * s;

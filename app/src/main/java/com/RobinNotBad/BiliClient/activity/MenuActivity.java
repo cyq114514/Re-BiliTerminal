@@ -50,6 +50,7 @@ import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView;
 import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
+import com.RobinNotBad.BiliClient.util.QookieWheelPaging;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
@@ -84,11 +85,10 @@ public class MenuActivity extends BaseActivity {
     };
     /** 根菜单双击返回：第一次提示，2 秒内第二次才退出（兼容手表右滑模拟返回键） */
     private long lastBackPressedAt;
-    /** qookie 环形菜单当前页（>8 项时分页，翻页键固定在正上/正下） */
+    /** qookie 环形菜单当前页（>6 项时分页；翻页键固定在正上「上一页」/ 正下「下一页」，循环） */
     private int wheelPage = 0;
     private WheelMenuView wheelMenu;
     private List<String> wheelKeys;
-    private static final int WHEEL_PAGE_SIZE = 8;
 
     /**
      * 动态/消息未读数由启动后的后台任务写入 SharedPreferences。
@@ -382,7 +382,8 @@ public class MenuActivity extends BaseActivity {
 
     /**
      * qookie 环形菜单：把原菜单视图隐藏，铺上图纸轮盘覆盖层。
-     * 菜单项 >8 时分页，翻页键固定在正下方（index4）；qookie 设置可切轮盘/扇叶、单击/双击。
+     * 菜单项 >6 时分页，翻页键固定在正上（index0「上一页」）与正下（index4「下一页」）；
+     * qookie 设置可切轮盘/扇叶、单击/双击。
      */
     private void setupWheelMenu(List<String> keys, boolean hideContent) {
         wheelKeys = new ArrayList<>(keys);
@@ -409,8 +410,10 @@ public class MenuActivity extends BaseActivity {
         wheelMenu.setStyle(style == 1 ? WheelMenuView.STYLE_FAN : WheelMenuView.STYLE_WHEEL);
         wheelMenu.setListener(new WheelMenuView.Listener() {
             @Override public void onItemClick(String key) {
-                if ("__next".equals(key)) { wheelPage++; bindWheelPage(); return; }
-                if ("__prev".equals(key)) { wheelPage--; bindWheelPage(); return; }
+                //循环翻页：任意页都能双向到任意页（旧实现单翻页槽，3 页时 2↔3 死锁，回不到第 1 页）
+                int pages = QookieWheelPaging.pageCount(wheelKeys == null ? 0 : wheelKeys.size());
+                if ("__next".equals(key)) { wheelPage = QookieWheelPaging.nextPage(wheelPage, pages); bindWheelPage(); return; }
+                if ("__prev".equals(key)) { wheelPage = QookieWheelPaging.prevPage(wheelPage, pages); bindWheelPage(); return; }
                 killAndJump(key);
             }
             @Override public void onCancel() { finish(); }
@@ -418,31 +421,44 @@ public class MenuActivity extends BaseActivity {
         bindWheelPage();
     }
 
-    /** 把当前页的菜单键喂给环形菜单（含分页翻页键）。 */
+    /**
+     * 把当前页的菜单键喂给环形菜单（含分页翻页键）。
+     *
+     * <p>槽位布局见 {@link QookieWheelPaging}：0 号正上是「上一页」、4 号正下是「下一页」，
+     * 其余 6 格放内容。两个翻页键常驻（单页时整块翻页键都不放），页码由纯函数夹住，
+     * 循环翻页保证每页双向可达。空槽位不画按钮，见 WheelMenuView 的空项跳过逻辑。
+     */
     private void bindWheelPage() {
         if (wheelMenu == null || wheelKeys == null) return;
         int total = wheelKeys.size();
-        int pages = Math.max(1, (int) Math.ceil(total / (float) (WHEEL_PAGE_SIZE - 1)));
+        int pages = QookieWheelPaging.pageCount(total);
+        wheelPage = QookieWheelPaging.clampPage(wheelPage, pages);
+        java.util.List<WheelMenuView.WheelItem> items = new ArrayList<>();
         if (pages == 1) {
-            java.util.List<WheelMenuView.WheelItem> items = new ArrayList<>();
+            //单页：不占翻页槽，8 个位置全部给内容（也顺带保留 >6 项时的紧凑排布）
             for (String k : wheelKeys) items.add(wheelItem(k));
             wheelMenu.setItems(items);
             return;
         }
-        if (wheelPage < 0) wheelPage = 0;
-        if (wheelPage >= pages) wheelPage = pages - 1;
-        int perPage = WHEEL_PAGE_SIZE - 1; // 留 1 个翻页槽（index4 正下）
-        int start = wheelPage * perPage;
-        java.util.List<WheelMenuView.WheelItem> items = new ArrayList<>();
-        for (int i = 0; i < perPage; i++) {
-            int idx = start + i;
-            if (idx < total) items.add(wheelItem(wheelKeys.get(idx)));
+        int[] indices = QookieWheelPaging.contentIndices(wheelPage, total);
+        for (int slot = 0; slot < QookieWheelPaging.SLOTS; slot++) {
+            if (slot == QookieWheelPaging.PREV_SLOT) {
+                items.add(new WheelMenuView.WheelItem("__prev", "上一页", menuIconRes("__prev")));
+                continue;
+            }
+            if (slot == QookieWheelPaging.NEXT_SLOT) {
+                items.add(new WheelMenuView.WheelItem("__next", "下一页", menuIconRes("__next")));
+                continue;
+            }
+            String key = null;
+            for (int i = 0; i < QookieWheelPaging.CONTENT_SLOTS.length; i++) {
+                if (QookieWheelPaging.CONTENT_SLOTS[i] != slot) continue;
+                if (i < indices.length) key = wheelKeys.get(indices[i]);
+                break;
+            }
+            //空槽位：key 与图标都为空的占位，WheelMenuView 直接跳过不画，也不会命中
+            items.add(key != null ? wheelItem(key) : new WheelMenuView.WheelItem("", "", 0));
         }
-        //翻页键插入 index4（正下方），不足则用空占位保持相位
-        String pager = wheelPage < pages - 1 ? "__next" : "__prev";
-        while (items.size() < 4) items.add(new WheelMenuView.WheelItem("", "", 0));
-        items.add(4, new WheelMenuView.WheelItem(pager,
-                wheelPage < pages - 1 ? "下一页" : "上一页", menuIconRes(pager)));
         wheelMenu.setItems(items);
     }
 

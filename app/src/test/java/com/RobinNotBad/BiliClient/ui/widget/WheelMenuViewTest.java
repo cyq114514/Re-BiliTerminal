@@ -219,4 +219,38 @@ public class WheelMenuViewTest {
         v2.dispatchTouchEvent(MotionEvent.obtain(0, 150, MotionEvent.ACTION_UP, 130, 100, 0));
         assertEquals("短距离移动不触发右滑关闭", 0, cancelled2[0]);
     }
+
+    // —— 分页空占位：不画圆、不命中、点了不跳转 ——
+    @Test
+    public void emptyPlaceholderIsNeitherDrawnNorClickable() {
+        // 末页内容不足 6 个时，尾部槽位放空占位（key 与图标都为空）。旧实现照画圆底却不画图标，
+        // 用户看到几个空白圆，点它走 killAndJump("") 也没有任何反馈。
+        List<String> clicked = new ArrayList<>();
+        WheelMenuView v = new WheelMenuView(org.robolectric.RuntimeEnvironment.getApplication());
+        v.layout(0, 0, 440, 440);
+        List<WheelMenuView.WheelItem> items = new ArrayList<>();
+        for (int i = 0; i < 8; i++) items.add(new WheelMenuView.WheelItem("k" + i, "按钮" + i, 0));
+        items.set(2, new WheelMenuView.WheelItem("", "", 0));
+        v.setItems(items);
+        v.setListener(new WheelMenuView.Listener() {
+            @Override public void onItemClick(String key) { clicked.add(key); }
+            @Override public void onCancel() { }
+        });
+
+        assertTrue("空占位应被识别为空项", items.get(2).isEmpty());
+        assertFalse("有 key 的槽位不是空项", items.get(1).isEmpty());
+
+        float[] p = btnXY(2);
+        assertEquals("空槽位不参与命中判定", -1, v.hitTest(p[0], p[1]));
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, p[0], p[1], 0));
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 50, MotionEvent.ACTION_UP, p[0], p[1], 0));
+        assertEquals("点空槽位不该触发任何跳转", 0, clicked.size());
+
+        // 相邻的真实按钮仍然可点，说明跳过空项没有连带打断命中
+        float[] real = btnXY(3);
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, real[0], real[1], 0));
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 50, MotionEvent.ACTION_UP, real[0], real[1], 0));
+        assertEquals(1, clicked.size());
+        assertEquals("k3", clicked.get(0));
+    }
 }
