@@ -179,24 +179,37 @@ public class PlayerResumeDeviceTest {
                 SystemClock.sleep(100);
             }
             assertTrue("测试片源未启动", state(player).position >= 600);
-            assertTrue("离开前应有实际视频像素", surfaceContainsVideoPixels(player));
+            SurfaceProbe before = sampleSurface(player);
+            assertTrue("离开前应有实际视频像素：" + before, before.containsColor());
             player.moveToState(Lifecycle.State.CREATED);
             State paused = state(player);
             assertFalse(paused.playing);
             player.moveToState(Lifecycle.State.RESUMED);
             deadline = SystemClock.elapsedRealtime() + 7000;
             boolean visible = false;
+            java.util.Map<String, Integer> copyOutcomes = new java.util.LinkedHashMap<>();
+            SurfaceProbe first = null, last = null;
+            State after;
             do {
-                State after = state(player);
+                after = state(player);
                 assertFalse("重绘静帧不应切换成播放状态", after.playing);
                 assertEquals("回前台时播放位置不应漂移", paused.position, after.position);
-                if (!after.repainting && surfaceContainsVideoPixels(player)) {
-                    visible = true;
-                    break;
+                if (!after.repainting) {
+                    last = sampleSurface(player);
+                    if (first == null) first = last;
+                    String outcome = last.result + (last.containsColor() ? "+color" : "");
+                    Integer prior = copyOutcomes.get(outcome);
+                    copyOutcomes.put(outcome, prior == null ? 1 : prior + 1);
+                    if (last.containsColor()) {
+                        visible = true;
+                        break;
+                    }
                 }
                 SystemClock.sleep(100);
             } while (SystemClock.elapsedRealtime() < deadline);
-            assertTrue("返回时 Surface 中仍没有片源彩色像素", visible);
+            assertTrue("返回时 Surface 中仍没有片源彩色像素：before=" + before
+                    + ", firstAfter=" + first + ", lastAfter=" + last + ", copies=" + copyOutcomes
+                    + ", repainting=" + after.repainting, visible);
             assertFalse("静帧已出，底层播放器仍在运行", nativePlaying(player));
         }
     }
@@ -214,35 +227,57 @@ public class PlayerResumeDeviceTest {
         return result.get();
     }
 
-    private static boolean surfaceContainsVideoPixels(ActivityScenario<PlayerActivity> player) throws Exception {
+    private static SurfaceProbe sampleSurface(ActivityScenario<PlayerActivity> player) throws Exception {
         Bitmap bitmap = Bitmap.createBitmap(48, 36, Bitmap.Config.ARGB_8888);
         CountDownLatch copied = new CountDownLatch(1);
-        AtomicReference<Boolean> result = new AtomicReference<>(false);
+        AtomicReference<SurfaceProbe> result = new AtomicReference<>();
         player.onActivity(activity -> {
             try {
                 SurfaceView surface = (SurfaceView) field("surfaceView").get(activity);
+                int identity = surface == null ? 0 : System.identityHashCode(surface.getHolder().getSurface());
                 if (surface == null || !surface.getHolder().getSurface().isValid()) {
+                    result.set(new SurfaceProbe("invalid-surface", identity, -1));
                     bitmap.recycle();
                     copied.countDown();
                     return;
                 }
                 PixelCopy.request(surface, bitmap, status -> {
-                    if (status == PixelCopy.SUCCESS) result.set(containsColor(bitmap));
-                    else bitmap.recycle();
+                    int colored = status == PixelCopy.SUCCESS ? countColorAndRecycle(bitmap) : -1;
+                    if (status != PixelCopy.SUCCESS) bitmap.recycle();
+                    result.set(new SurfaceProbe("pixelcopy-" + status, identity, colored));
                     copied.countDown();
                 }, new Handler(Looper.getMainLooper()));
             } catch (ReflectiveOperationException error) {
                 throw new AssertionError(error);
             } catch (IllegalArgumentException surfaceWentAway) {
                 bitmap.recycle();
+                result.set(new SurfaceProbe("surface-disappeared", 0, -1));
                 copied.countDown();
             }
         });
-        return copied.await(2, TimeUnit.SECONDS) && result.get();
+        return copied.await(2, TimeUnit.SECONDS)
+                ? result.get() : new SurfaceProbe("callback-timeout", 0, -1);
+    }
+
+    private static final class SurfaceProbe {
+        final String result;
+        final int surfaceIdentity, colored;
+        SurfaceProbe(String result, int surfaceIdentity, int colored) {
+            this.result = result;
+            this.surfaceIdentity = surfaceIdentity;
+            this.colored = colored;
+        }
+        boolean containsColor() { return colored > 40; }
+        @Override public String toString() {
+            return result + "{surface=" + surfaceIdentity + ", colored=" + colored + "}";
+        }
     }
 
     private static boolean containsColor(Bitmap bitmap) {
-        if (bitmap == null) return false;
+        return bitmap != null && countColorAndRecycle(bitmap) > 40;
+    }
+
+    private static int countColorAndRecycle(Bitmap bitmap) {
         int colored = 0;
         for (int y = 0; y < bitmap.getHeight(); y += 2) {
             for (int x = 0; x < bitmap.getWidth(); x += 2) {
@@ -253,7 +288,7 @@ public class PlayerResumeDeviceTest {
             }
         }
         bitmap.recycle();
-        return colored > 40;
+        return colored;
     }
 
     private static boolean nativePlaying(ActivityScenario<PlayerActivity> scenario) {
