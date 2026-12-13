@@ -165,7 +165,7 @@ public class SettingUIActivity extends BaseActivity {
                 MsgUtil.showMsg(isChecked ? "已开启液态玻璃\n返回其他页面后生效" : "已关闭液态玻璃");
             });
             //视频卡片封面样式（自 qookie 页面样式设置迁入「界面设置」）：
-            //即时写 SP，返回视频列表等页面重新 build 卡片时生效；封面样式本身仍需 qookie 主题全局开关开启。
+            //即时写 SP，返回视频列表等页面重新 build 卡片时生效；不再依赖 qookie 主题全局开关（测51 已去依赖）。
             SwitchMaterial coverCard = findViewById(R.id.switch_cover_card);
             if (coverCard != null) {
                 coverCard.setChecked(SharedPreferencesUtil.getBoolean(

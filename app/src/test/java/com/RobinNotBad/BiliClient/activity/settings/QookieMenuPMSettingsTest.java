@@ -80,6 +80,22 @@ public class QookieMenuPMSettingsTest {
     }
 
     @Test
+    public void pageStylePageIsRegisteredInSearchIndex() throws Exception {
+        //测52：qookie 页面样式页承载「随滚动刷新按钮」「屏幕正中滚动」，必须注册进设置搜索，
+        //否则这两个开关搜不到。反射读 AUTO_PAGES 钉死注册。
+        java.lang.reflect.Field f = SettingSearchActivity.class.getDeclaredField("AUTO_PAGES");
+        f.setAccessible(true);
+        Object[] pages = (Object[]) f.get(null);
+        boolean found = false;
+        for (Object page : pages) {
+            java.lang.reflect.Field target = page.getClass().getDeclaredField("target");
+            target.setAccessible(true);
+            if (target.get(page) == SettingQookiePageActivity.class) found = true;
+        }
+        assertTrue("qookie 页面样式页应注册进设置搜索索引", found);
+    }
+
+    @Test
     public void coverCardSwitchMovedToUiSettings() {
         //「界面设置」页布局里应有封面卡片开关，且是一个可勾选的 SwitchMaterial
         android.view.View root = android.view.LayoutInflater.from(

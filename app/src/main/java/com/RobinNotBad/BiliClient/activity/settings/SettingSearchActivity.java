@@ -158,6 +158,8 @@ public class SettingSearchActivity extends BaseActivity {
             new AutoPage("内置播放器设置", SettingTerminalPlayerActivity.class, SettingTerminalPlayerActivity::buildSections),
             new AutoPage("qookie 播放器设置", SettingQookiePlayerActivity.class, SettingQookiePlayerActivity::buildSections),
             new AutoPage("qookie 主题设置", SettingQookieThemeActivity.class, SettingQookieThemeActivity::buildSections),
+            //测52：页面样式页承载「随滚动刷新按钮」「屏幕正中滚动」，此前漏注册导致搜索不到
+            new AutoPage("qookie 页面样式", SettingQookiePageActivity.class, SettingQookiePageActivity::buildSections),
             new AutoPage("实验室", SettingLaboratoryActivity.class, SettingLaboratoryActivity::buildSections),
             new AutoPage("详情页设置", SettingInfoActivity.class, SettingInfoActivity::buildSections),
             new AutoPage("评论区设置", SettingRepliesActivity.class, SettingRepliesActivity::buildSections),
