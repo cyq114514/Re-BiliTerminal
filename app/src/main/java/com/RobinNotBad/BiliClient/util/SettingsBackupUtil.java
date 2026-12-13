@@ -304,6 +304,7 @@ public final class SettingsBackupUtil {
             "player_button_layouts_v1", "player_ui_style", "player_volume_gain", "pref_switch_danmaku", "privacy_mode",
             "private_msg_auto_read_enable", "private_msg_legacy_layout",
             "private_msg_unread_badge_enable", "private_msg_warn_enable", "quick_swipe_enable",
+            "qookie_pm_compose_enable", "qookie_pm_hide_threshold_dp", "qookie_pm_long_press_bottom",
             "recent_up_display_enable", "refix_default_mute", "refix_image_disable_swipe",
             "refix_key_binding_enable", "refix_key_binding_map", "refix_msg_bubble",
             "refix_msg_layout_mode", "refix_mute_entry_style", "refix_network_restore_toast",

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 图纸「私信·发送页」表情图标：圆脸 + 两点眼睛 + 微笑弧（线稿风格） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 脸 -->
+    <path
+        android:pathData="M12,3.8 a8.2,8.2 0 1,0 0.01,0"
+        android:strokeColor="#ebe0e2"
+        android:strokeWidth="1.7"
+        android:fillColor="@android:color/transparent" />
+    <!-- 左眼 -->
+    <path
+        android:pathData="M9.5,10.2 a0.95,0.95 0 1,0 0.01,0"
+        android:fillColor="#ebe0e2" />
+    <!-- 右眼 -->
+    <path
+        android:pathData="M14.5,10.2 a0.95,0.95 0 1,0 0.01,0"
+        android:fillColor="#ebe0e2" />
+    <!-- 微笑 -->
+    <path
+        android:pathData="M8.4,13.6 Q12,17.6 15.6,13.6"
+        android:strokeColor="#ebe0e2"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:fillColor="@android:color/transparent" />
+</vector>

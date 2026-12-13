@@ -157,6 +157,7 @@ public class SettingSearchActivity extends BaseActivity {
             new AutoPage("偏好设置", SettingPrefActivity.class, SettingPrefActivity::buildSections),
             new AutoPage("内置播放器设置", SettingTerminalPlayerActivity.class, SettingTerminalPlayerActivity::buildSections),
             new AutoPage("qookie 播放器设置", SettingQookiePlayerActivity.class, SettingQookiePlayerActivity::buildSections),
+            new AutoPage("qookie 私信设置", SettingQookiePrivateMsgActivity.class, SettingQookiePrivateMsgActivity::buildSections),
             new AutoPage("qookie 主题设置", SettingQookieThemeActivity.class, SettingQookieThemeActivity::buildSections),
             new AutoPage("实验室", SettingLaboratoryActivity.class, SettingLaboratoryActivity::buildSections),
             new AutoPage("详情页设置", SettingInfoActivity.class, SettingInfoActivity::buildSections),

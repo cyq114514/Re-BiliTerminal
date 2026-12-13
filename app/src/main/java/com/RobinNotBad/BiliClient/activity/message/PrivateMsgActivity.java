@@ -4,10 +4,14 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.Animation;
 import android.view.animation.TranslateAnimation;
@@ -25,18 +29,21 @@ import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.EmoteActivity;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingQookiePrivateMsgActivity;
 import com.RobinNotBad.BiliClient.adapter.message.PrivateMsgAdapter;
 import com.RobinNotBad.BiliClient.api.ImageApi;
 import com.RobinNotBad.BiliClient.api.PrivateMsgApi;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.model.PrivateMessage;
+import com.RobinNotBad.BiliClient.ui.widget.BowSendButton;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.ClickGuard;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
@@ -66,7 +73,18 @@ public class PrivateMsgActivity extends BaseActivity {
     EditText contentEt;
     //hint 跑马灯覆盖层（2026-11-14 反馈）：未输入且未聚焦时展示长文案滚动
     MarqueeTextView hintMarquee;
-    ImageButton sendBtn;
+    View sendBtn;
+    private BowSendButton bowSendButton;
+    private boolean composeExpanded;
+    private boolean newMessagesBelow;
+    private int qookieScrollDistance;
+    private final Handler composeHandler = new Handler(Looper.getMainLooper());
+    private final Runnable restoreComposeButton = () -> {
+        qookieScrollDistance = 0;
+        if (canRestoreComposeButton()) {
+            bowSendButton.setVisibility(View.VISIBLE);
+        }
+    };
 
     /** 给可能存在的功能按钮绑定点击（新版/旧版布局二选一，另一套容器为 GONE） */
     private void bindAuxClick(int id, View.OnClickListener listener) {
@@ -124,10 +142,110 @@ public class PrivateMsgActivity extends BaseActivity {
         else contentEt.setHint(R.string.hint_private_message);
     }
 
+    static boolean useQookieCompose(boolean roundLayout, boolean qookieEnabled,
+                                    boolean composeEnabled) {
+        return roundLayout && qookieEnabled && composeEnabled;
+    }
+
+    private boolean canRestoreComposeButton() {
+        return chatVisible && !destroyed && bowSendButton != null;
+    }
+
+    private void setComposeExpanded(boolean expanded) {
+        if (bowSendButton == null || composeExpanded == expanded) return;
+        composeExpanded = expanded;
+        if (!expanded && contentEt.hasFocus()) {
+            InputMethodManager keyboard = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(contentEt.getWindowToken(), 0);
+            contentEt.clearFocus();
+        }
+        layout_input.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        bowSendButton.setExpanded(expanded);
+        updateComposeLabel();
+    }
+
+    private void updateComposeLabel() {
+        if (bowSendButton == null) return;
+        String label = newMessagesBelow ? "新消息" : "发私信";
+        bowSendButton.setLabel(label);
+        bowSendButton.setContentDescription(composeExpanded ? "发送私信" : label);
+    }
+
+    private void revealNewestMessages() {
+        if (!list.isEmpty()) msgView.scrollToPosition(list.size() - 1);
+        newMessagesBelow = false;
+        updateComposeLabel();
+    }
+
+    private void bindQookieCompose() {
+        bowSendButton = (BowSendButton) sendBtn;
+        View dock = findViewById(R.id.input_dock);
+        View parent = (View) dock.getParent();
+        parent.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+            int available = r - l - view.getPaddingLeft() - view.getPaddingRight();
+            if (available <= 0) return;
+            int width = Math.min(available, Math.max(
+                    Math.round(136 * getResources().getDisplayMetrics().density),
+                    Math.round(available * BowSendButton.SPAN / 350f)));
+            if (dock.getLayoutParams().width != width) {
+                dock.getLayoutParams().width = width;
+                dock.requestLayout();
+            }
+        });
+        sendBtn.setOnClickListener(view -> {
+            if (composeExpanded) sendText();
+            else if (newMessagesBelow) revealNewestMessages();
+            else setComposeExpanded(true);
+        });
+        sendBtn.setOnLongClickListener(view -> {
+            if (composeExpanded || !getLongPressBottomPreference()) return false;
+            revealNewestMessages();
+            return true;
+        });
+        updateComposeLabel();
+        msgView.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener() {
+            @Override
+            public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) setComposeExpanded(false);
+                return false;
+            }
+        });
+    }
+
+    private boolean getLongPressBottomPreference() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_PM_LONG_PRESS_BOTTOM, true);
+    }
+
+    private void onQookieMessageScroll(int dy) {
+        if (dy == 0) return;
+        if (newMessagesBelow && !msgView.canScrollVertically(1)) {
+            newMessagesBelow = false;
+            updateComposeLabel();
+        }
+        // Layout-driven scroll callbacks also fire when messages are appended.
+        // Only user scroll should dismiss the composer, not async refresh or IME resize.
+        if (msgView.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) return;
+        int dp = Math.max(1, Math.min(240, SharedPreferencesUtil.getInt(
+                SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP,
+                SettingQookiePrivateMsgActivity.HIDE_THRESHOLD_DEFAULT)));
+        int threshold = Math.max(1, Math.round(dp * getResources().getDisplayMetrics().density));
+        qookieScrollDistance += Math.abs(dy);
+        if (qookieScrollDistance >= threshold) {
+            setComposeExpanded(false);
+            bowSendButton.setVisibility(View.INVISIBLE);
+            qookieScrollDistance = 0;
+        }
+        composeHandler.removeCallbacks(restoreComposeButton);
+        composeHandler.postDelayed(restoreComposeButton, 250);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_private_msg);
+        boolean qookie = useQookieCompose(ScreenProfile.isRoundLayoutEnabled(this),
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, false));
+        setContentView(qookie ? R.layout.activity_private_msg_qookie : R.layout.activity_private_msg);
 
         msgView = findViewById(R.id.msg_view);
         msgLoading = findViewById(R.id.msg_loading);
@@ -158,16 +276,17 @@ public class PrivateMsgActivity extends BaseActivity {
         contentEt.setOnFocusChangeListener((v, hasFocus) -> updateHintMarquee());
         updateHintMarquee();
         sendBtn = findViewById(R.id.send_btn);
-        //发送按钮底色跟随主题强调色（用户反馈 2026-11-14）：background_privatemsg_send 是
-        //ShapeDrawable，ThemeApplier 不处理（见该 drawable 注释里的已知限制），绑定时直接改
-        //solid 色。mutate() 避免污染 drawable 共享缓存；从设置页换主题返回会重建本页，能吃到新色
-        android.graphics.drawable.GradientDrawable sendBg =
-                (android.graphics.drawable.GradientDrawable) sendBtn.getBackground().mutate();
-        sendBg.setColor(ThemeManager.getPrimary());
-        sendBtn.setBackground(sendBg);
-        sendBtn.setColorFilter(ThemeManager.getOnPrimaryText());
-        //动画目标用外层 box：2×2 功能面板展开时滚动，面板跟输入行一起藏、一起回
         layout_input = findViewById(R.id.layout_input_box);
+        if (qookie) {
+            bindQookieCompose();
+        } else {
+            android.graphics.drawable.GradientDrawable sendBg =
+                    (android.graphics.drawable.GradientDrawable) sendBtn.getBackground().mutate();
+            sendBg.setColor(ThemeManager.getPrimary());
+            sendBtn.setBackground(sendBg);
+            ((ImageButton) sendBtn).setColorFilter(ThemeManager.getOnPrimaryText());
+            sendBtn.setOnClickListener(view -> sendText());
+        }
 
         //输入功能面板：新版（表情/图片/换行同一行，无收起按钮）为默认；
         //设置「旧版私信输入布局」开启后恢复 2×2 带收起按钮。两套互斥，点 ➕ 都能展开/收起。
@@ -220,7 +339,7 @@ public class PrivateMsgActivity extends BaseActivity {
                 Collections.reverse(firstPage);
                 org.json.JSONArray emotes = PrivateMsgApi.getEmoteJsonArray(response);
                 runOnUiThread(() -> {
-                    if (destroyed || isFinishing()) return;
+                    if (destroyed || isFinishing() || currentAccountId() != draftAccountId) return;
                     allMsg = response;
                     list = firstPage;
                     //talkerUid 传给适配器：长按撤回时作为 gRPC SendMsg 的接收方
@@ -244,6 +363,7 @@ public class PrivateMsgActivity extends BaseActivity {
                                     }
                                     break;
                                 case RecyclerView.SCROLL_STATE_IDLE:
+                                    if (bowSendButton != null) break;
                                     //用户反馈"滑半天输入框也不弹"：原来只有 !animVisible 时才安排显示，
                                     //且定时器可能被反复新建堆积。改为每次停滚都先取消旧定时器再重新安排，
                                     //250ms 即弹出，保证只要停止滑动就一定能恢复输入框。
@@ -267,6 +387,10 @@ public class PrivateMsgActivity extends BaseActivity {
                         @Override
                         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                             super.onScrolled(recyclerView, dx, dy);
+                            if (bowSendButton != null) {
+                                onQookieMessageScroll(dy);
+                                return;
+                            }
                             //原来的 canScrollVertically(0) 只要下方还有消息就为真，导致轻微滑动也
                             //隐藏输入框。测28改成只看 dy>=6（其实是手指上滑/看新消息），结果用户
                             //反馈"向下滚动时输入框不隐藏"——手指下滑看历史时 dy<0 根本不触发。
@@ -301,7 +425,6 @@ public class PrivateMsgActivity extends BaseActivity {
         bindAuxClick(R.id.pic_new_btn, picClick);
         bindAuxClick(R.id.pic_btn, picClick);
 
-        sendBtn.setOnClickListener(view -> sendText());
     }
 
     /** 主线程冻结输入、身份和版本，网络线程不访问编辑框。 */
@@ -358,6 +481,7 @@ public class PrivateMsgActivity extends BaseActivity {
             if (sent.matchesStoredDraft(SharedPreferencesUtil.getString(key, null))) {
                 SharedPreferencesUtil.removeValue(key);
             }
+            setComposeExpanded(false);
         }
         MsgUtil.showMsg("发送成功");
         refresh(true);
@@ -482,6 +606,11 @@ public class PrivateMsgActivity extends BaseActivity {
         visibilityEpoch++;
         refreshAgain = false;
         refreshTicker.stop();
+        composeHandler.removeCallbacks(restoreComposeButton);
+        if (bowSendButton != null) {
+            bowSendButton.setVisibility(View.VISIBLE);
+            qookieScrollDistance = 0;
+        }
         super.onStop();
     }
 
@@ -517,6 +646,7 @@ public class PrivateMsgActivity extends BaseActivity {
         // onPause 已保存；销毁时不再用旧页面覆盖可能已重新打开的会话草稿。
         destroyed = true;
         refreshTicker.stop();
+        composeHandler.removeCallbacks(restoreComposeButton);
         //animTimer 由聊天动画创建，不取消的话会在页面销毁后继续持有 Activity
         if (animTimer != null) animTimer.cancel();
         animTimer = null;
@@ -542,7 +672,7 @@ public class PrivateMsgActivity extends BaseActivity {
     }
 
     private void refresh(boolean queueIfBusy) {
-        if (destroyed || !chatVisible || adapter == null) return;
+        if (destroyed || !chatVisible || adapter == null || currentAccountId() != draftAccountId) return;
         if (refreshInFlight) {
             if (queueIfBusy) refreshAgain = true;
             return;
@@ -568,7 +698,7 @@ public class PrivateMsgActivity extends BaseActivity {
                 runOnUiThread(() -> {
                     try {
                         if (!destroyed && chatVisible && epoch == visibilityEpoch && adapter != null
-                                && messages != null && !messages.isEmpty()) {
+                                && currentAccountId() == draftAccountId && messages != null && !messages.isEmpty()) {
                             applyRefresh(messages, receivedEmotes);
                         }
                     } finally {
@@ -584,6 +714,7 @@ public class PrivateMsgActivity extends BaseActivity {
 
     private void applyRefresh(ArrayList<PrivateMessage> newList, org.json.JSONArray emotes) {
         int oldListSize = list.size();
+        boolean wasAtBottom = !msgView.canScrollVertically(1);
         adapter.addEmotes(emotes);
         //追加去重（用户反馈 2026-11-07：同一条消息偶发重复弹出）：
         //服务端 seq 窗口偶发重叠/多端同步时基线不推进，按 msgSeqno 过滤
@@ -599,7 +730,12 @@ public class PrivateMsgActivity extends BaseActivity {
         if (added > 0) {
             if (oldListSize > 0) adapter.notifyItemChanged(oldListSize - 1);
             updateStrangerMessageWarning();
-            msgView.smoothScrollToPosition(list.size() - 1);
+            if (bowSendButton == null || wasAtBottom) {
+                msgView.smoothScrollToPosition(list.size() - 1);
+            } else {
+                newMessagesBelow = true;
+                updateComposeLabel();
+            }
         }
         //撤回事件（msg_type=5）入列后，把它引用的原消息行重绑成「已撤回」提示行
         //（对方/其他端撤回时原消息早已入列且内容可见，靠事件触发隐藏）。
