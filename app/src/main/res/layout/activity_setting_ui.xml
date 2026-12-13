@@ -832,7 +832,7 @@
 
                         <EditText
                             android:id="@+id/density_input"
-                            android:inputType="number"
+                            android:inputType="numberSigned"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:minWidth="50dp"
@@ -843,11 +843,17 @@
                             app:layout_constraintTop_toTopOf="parent" />
                     </androidx.constraintlayout.widget.ConstraintLayout>
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_density_follow_system"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/ui_density_follow_system" />
+
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginHorizontal="2dp"
-                        android:text="@string/desc_setting_ui_density"
+                        android:text="@string/ui_density_description"
                         android:textSize="11sp" />
 
                 </LinearLayout>
