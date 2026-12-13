@@ -130,4 +130,9 @@ public class PlayerSeekPoliciesTest {
         assertEquals("输入秒数或 mm:ss / hh:mm:ss，最长 00:00:59",
                 PlayerSeekPolicies.jumpHint(59999L));
     }
+    @Test public void incompleteColonTimeIsRejected() {
+        org.junit.Assert.assertNull(PlayerSeekPolicies.parseJumpSeconds("1:"));
+        org.junit.Assert.assertNull(PlayerSeekPolicies.parseJumpSeconds("1:30："));
+    }
+
 }

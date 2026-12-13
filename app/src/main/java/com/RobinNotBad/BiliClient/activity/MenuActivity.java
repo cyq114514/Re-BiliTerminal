@@ -156,7 +156,10 @@ public class MenuActivity extends BaseActivity {
                 setPageName(Objects.requireNonNull(btnNames.get(from)).first);
         }
 
-        findViewById(R.id.top).setOnClickListener(view -> finish());
+        // 短视频右滑后菜单可能已是任务栈最后一页，点标题不能意外回到系统界面。
+        findViewById(R.id.top).setOnClickListener(view -> {
+            if (!isTaskRoot()) finish();
+        });
 
         List<String> btnList;
 

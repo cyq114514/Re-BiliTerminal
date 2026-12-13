@@ -59,7 +59,7 @@ public final class PlayerSeekPolicies {
             char c = text.charAt(i);
             if (!(c >= '0' && c <= '9') && c != ':') return null;
         }
-        String[] parts = text.split(":");
+        String[] parts = text.split(":", -1);
         if (parts.length > 3) return null;
         long[] numbers = new long[parts.length];
         for (int i = 0; i < parts.length; i++) {

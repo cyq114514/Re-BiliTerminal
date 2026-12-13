@@ -1503,7 +1503,21 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void autohideReset() {
         layout_control.removeCallbacks(hidecon);
-        if (!playerError) layout_control.postDelayed(hidecon, 4000);
+        if (shouldAutohideControls(playerError, menu_opened,
+                qookieHud != null && qookieHud.isMoreOpened())) {
+            layout_control.postDelayed(hidecon, 4000);
+        }
+    }
+
+    static boolean shouldAutohideControls(boolean error, boolean quickMenuOpen, boolean qookieMoreOpen) {
+        return !error && !quickMenuOpen && !qookieMoreOpen;
+    }
+
+    private void setQuickMenuOpened(boolean opened) {
+        menu_opened = opened;
+        right_second.setVisibility(opened ? View.VISIBLE : View.GONE);
+        setPlayerToggleIcon(btn_menu, R.drawable.icon_more_square, opened);
+        btn_menu.setAlpha(1f);
     }
 
     /**
@@ -1922,16 +1936,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             MsgUtil.showMsg("还没获取到视频时长，稍后再试");
             return null;
         }
-        EditText input = new EditText(this);
-        input.setHint(PlayerSeekPolicies.jumpHint(duration));
-        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
-                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        JumpTimeInputView input = new JumpTimeInputView(this, PlayerSeekPolicies.jumpHint(duration));
         AdaptiveDialog.Builder builder = new AdaptiveDialog.Builder(this)
                 .setTitle("跳到指定时间")
                 .setMessage("输入秒数或 mm:ss / hh:mm:ss")
                 .setView(input)
                 .setPositiveButton("跳转", (dialog, which) -> {
-                    Long seconds = PlayerSeekPolicies.parseJumpSeconds(input.getText().toString());
+                    Long seconds = PlayerSeekPolicies.parseJumpSeconds(input.enteredTime());
                     if (seconds == null) {
                         MsgUtil.showMsg("时间格式不正确");
                         return;
@@ -2434,8 +2445,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         //进度/在线人数保持与显示态相同的位置和显隐（圆屏内缩已在 initUI 里设好），
         //不再在收起时改 CENTER / 隐藏 text_online，避免下一次呼出控制栏时出现跳位。
-        if (menu_opened)
-            btn_menu.performClick();
+        if (menu_opened) setQuickMenuOpened(false);
     };
 
     // ===== 播放器生命周期专用线程 =====
@@ -6725,13 +6735,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             button_seek_forward.setOnClickListener(view -> seekBySeconds(1));
 
         btn_menu.setOnClickListener(view -> {
-            menu_opened = !menu_opened;
-            right_second.setVisibility(menu_opened ? View.VISIBLE : View.GONE);
-            setPlayerToggleIcon(btn_menu,
-                    R.drawable.icon_more_square,
-                    menu_opened);
-            //“更多”不是功能开关，收起态也保持全亮（helper 的 0.5 alpha 只给真正的关闭态）
-            btn_menu.setAlpha(1f);
+            setQuickMenuOpened(!menu_opened);
+            autohideReset();
         });
 
         videoPollButton = findViewById(R.id.video_poll_btn);
