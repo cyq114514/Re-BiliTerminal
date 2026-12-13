@@ -43,7 +43,58 @@ public class DashPlaybackProxyTest {
         }
     }
 
+    @Test public void singleFileSkipsEmptyAndTruncatedResponsesBeforeSendingHeaders() throws Exception {
+        try (ServerSocket cdn = new ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1"))) {
+            cdn.setSoTimeout(5000);
+            FutureTask<Void> replies = new FutureTask<>(() -> {
+                respond(cdn, "/empty", "200 OK\r\nContent-Length: 0", -1);
+                respond(cdn, "/truncated",
+                        "206 Partial Content\r\nContent-Range: bytes 2-2/3\r\nContent-Length: 1", -1);
+                respond(cdn, "/video", 7);
+                return null;
+            });
+            new Thread(replies, "test-cdn").start();
+            String base = "http://127.0.0.1:" + cdn.getLocalPort();
+            try (DashPlaybackProxy proxy = new DashPlaybackProxy(base + "/empty", null, 10000,
+                    java.util.Arrays.asList(base + "/truncated", base + "/video"), null)) {
+                assertTrack(proxy.url(), 7);
+                replies.get(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    @Test public void dashReturnsBadGatewayWhenNoTrackBytesArrive() throws Exception {
+        try (ServerSocket cdn = new ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1"))) {
+            cdn.setSoTimeout(5000);
+            FutureTask<Void> replies = new FutureTask<>(() -> {
+                respond(cdn, "/audio", "200 OK", -1);
+                return null;
+            });
+            new Thread(replies, "test-cdn").start();
+            String base = "http://127.0.0.1:" + cdn.getLocalPort();
+            try (DashPlaybackProxy proxy = new DashPlaybackProxy(base + "/video", base + "/audio", 10000)) {
+                HttpURLConnection connection = (HttpURLConnection) new URL(
+                        proxy.url().replace("manifest.mpd", "audio.m4a")).openConnection();
+                connection.setConnectTimeout(5000);
+                connection.setReadTimeout(5000);
+                connection.setRequestProperty("Range", "bytes=2-2");
+                try {
+                    assertEquals(502, connection.getResponseCode());
+                } finally {
+                    connection.disconnect();
+                }
+                replies.get(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
     private static void respond(ServerSocket server, String path, int value) throws Exception {
+        String status = value < 0 ? "403 Forbidden\r\nContent-Length: 0"
+                : "206 Partial Content\r\nContent-Range: bytes 2-2/3\r\nContent-Length: 1";
+        respond(server, path, status, value);
+    }
+
+    private static void respond(ServerSocket server, String path, String status, int value) throws Exception {
         try (Socket socket = server.accept()) {
             socket.setSoTimeout(5000);
             BufferedReader input = new BufferedReader(new InputStreamReader(
@@ -54,8 +105,6 @@ public class DashPlaybackProxyTest {
                 if (line.startsWith("Range: ")) range = line.substring(7);
             }
             assertEquals("bytes=2-2", range);
-            String status = value < 0 ? "403 Forbidden\r\nContent-Length: 0"
-                    : "206 Partial Content\r\nContent-Range: bytes 2-2/3\r\nContent-Length: 1";
             socket.getOutputStream().write(("HTTP/1.1 " + status + "\r\nConnection: close\r\n\r\n")
                     .getBytes(StandardCharsets.US_ASCII));
             if (value >= 0) socket.getOutputStream().write(value);
