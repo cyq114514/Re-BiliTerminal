@@ -753,7 +753,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 preloadKey = key;
                 preloadPrepared = false;
                 applyPlayerOptions(mp);
-                if (IjkBackend.supportsDash()) {
+                if (IjkBackend.proxySingleFile()) {
                     preloadProxy = new DashPlaybackProxy(url, null, 0);
                     mp.setDataSource(preloadProxy.url());
                 } else {
@@ -967,7 +967,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             //必须带 Referer：B 站媒体 CDN 对缺 Referer 的请求会 403，表现就是 prepare 永远不回调。
             //Cookie 由 mediaHeadersFor 按域决定——第三方 PCDN 地址不再携带登录态
             String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
-            if (IjkBackend.supportsDash()) {
+            if (IjkBackend.proxySingleFile()) {
                 activeProxy = new DashPlaybackProxy(mediaUrl, null, 0);
                 player.setDataSource(activeProxy.url());
             } else {

@@ -48,8 +48,8 @@
 ## 数据流要点
 
 1. 详情页 `playEpisode:733` 组 `PlayerData`（`seasonId/seasonType` 用**当前展示季**，页内切季后与 `info.season_id` 不同）→ 跳转页。
-2. 跳转页 `PlayerApi.getBangumi:421`：先 `PGC_PLAYURL_V2`（`:54`），`result.video_info` 出流、`result.play_view_business_info.user_status.watch_progress` 出集级进度。
-3. v2 **响应解析失败/取不到 durl** 才回退 v1（`:468-478`）；**网络层失败不回退**（v2 已用尽重试，`:463-465`）。
+2. 跳转页内置播放经 `PlayerApi.getOnlineVideo` 进入番剧 v2 接口，`result.video_info` 出流、`result.play_view_business_info.user_status.watch_progress` 出集级进度。开启 DASH 时复用普通视频的选轨策略。切画质和播放失败回退时保留当前集、季及播放位置。番剧下载和外部播放器只请求单文件。
+3. DASH 缺少可用双轨时优先使用同一响应的 durl，否则重试 v2 单文件以保留集级信息。v2 单文件响应解析失败或取不到 durl 才回退 v1。网络层失败不回退，避免重复耗尽重试次数。
 4. `getEpisodeProgressMs:628` 判定"这集看过"必须 `last_ep_id == 本集 epid`，否则只是季级残留（`:609-628` 注释）。
 5. 播放中周期上报走 `HistoryApi.reportHistoryPgc:126`（epid/sid/sub_type），退出兜底在 `PlayerActivity:2244`。
 6. 本地进度已废弃：旧 SP `episode_progress` 在启动时清一次（`BiliTerminal.java:142-148`），**按集进度只信服务端**。

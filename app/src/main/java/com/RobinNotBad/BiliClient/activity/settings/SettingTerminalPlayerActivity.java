@@ -7,6 +7,7 @@ import android.os.Bundle;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.SegmentSkipController;
 import com.RobinNotBad.BiliClient.util.SegmentSkipMode;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -133,6 +134,9 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 SegmentSkipMode.labels()));
 
         sectionList.add(new SettingSection("title", "解码与渲染", "", "", ""));
+        sectionList.add(new SettingSection("switch", "启用 DASH 播放", IjkBackend.DASH_KEY,
+                "普通视频和番剧分开加载音频和画面。片源、账号和设备支持时，可选更高清晰度或高帧率。播放异常可关闭，改用 MP4。",
+                String.valueOf(IjkBackend.dashDefault())));
         sectionList.add(new SettingSection("choose", "显示方式", "player_display",
                 context.getString(R.string.desc_display),
                 String.valueOf(Build.VERSION.SDK_INT < 26),

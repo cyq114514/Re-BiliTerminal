@@ -12,6 +12,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
@@ -89,7 +90,7 @@ public class SettingPlayerChooseActivity extends BaseActivity {
 
     private void updateQn() {
         if (findViewById(R.id.qn_tv) != null) {
-            int savedVal = SharedPreferencesUtil.getInt("play_qn", 16);
+            int savedVal = PlaybackQualityPolicy.effective(SharedPreferencesUtil.getInt("play_qn", 16));
             for (Map.Entry<String, Integer> entry : SettingQualityActivity.getQnMap().entrySet()) {
                 if (entry.getValue() == savedVal) {
                     ((TextView) findViewById(R.id.qn_tv)).setText(entry.getKey());
@@ -104,7 +105,7 @@ public class SettingPlayerChooseActivity extends BaseActivity {
     private void updateNetworkQn(int id, String key) {
         TextView label = findViewById(id);
         if (label == null) return;
-        int value = SharedPreferencesUtil.getInt(key, -1);
+        int value = PlaybackQualityPolicy.effective(SharedPreferencesUtil.getInt(key, -1));
         if (value < 0) {
             label.setText("跟随全局");
             return;

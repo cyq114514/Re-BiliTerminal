@@ -323,6 +323,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean muteStartHint = false;
 
     //番剧维度随 Intent 进入，播放中周期上报需要（epid=0 即普通视频）
+    private boolean isBangumi;
     private long epid = 0;
     private long seasonId = 0;
     private int seasonType = 0;
@@ -751,6 +752,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         epid = intent.getLongExtra("epid", 0);
         seasonId = intent.getLongExtra("seasonId", 0);
         seasonType = intent.getIntExtra("seasonType", 0);
+        isBangumi = intent.getBooleanExtra("isBangumi", epid > 0);
         //取流响应的真实时长（jumpToPlayer 补传，F4）：首播路径没有 playerData 可回查，
         //缺了它 downdanmuNew 会退回 1 小时兜底 → 66 分钟后弹幕消失
         videoDurationMs = intent.getLongExtra("durationMs", 0);
@@ -2744,10 +2746,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
-                if (IjkBackend.supportsDash() && !isLiveMode && !isThirdPartyPlayback && (epid > 0 || (aid > 0 && cid > 0))) {
+                if (!isLiveMode && !isThirdPartyPlayback && (dashAudio != null
+                        || (IjkBackend.proxySingleFile() && (epid > 0 || (aid > 0 && cid > 0))))) {
                     // Keep TLS and per-host headers in OkHttp, including the single-file fallback.
-                    dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio),
-                            videoDurationMs, videoCandidates, audioCandidates);
+                    try {
+                        dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio),
+                                videoDurationMs, videoCandidates, audioCandidates);
+                    } catch (RuntimeException proxyError) {
+                        // 旧系统的 TLS 初始化也可能失败，走与代理连接失败相同的单文件回退。
+                        if (dashAudio == null) throw proxyError;
+                        throw new IOException("DASH 代理初始化失败", proxyError);
+                    }
                     ijkPlayer.setDataSource(dashProxy.url());
                 } else {
                     ijkPlayer.setDataSource(playUrl, thirdPartyHeaders.isEmpty()
@@ -8412,7 +8421,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 playerData.cids = cids;
                 playerData.currentPageIndex = currentPageIndex;
 
-                if (fallback) PlayerApi.getVideo(playerData, false);
+                if (isBangumi) {
+                    playerData.type = PlayerData.TYPE_BANGUMI;
+                    playerData.epid = epid;
+                    playerData.seasonId = seasonId;
+                    playerData.seasonType = seasonType;
+                    PlayerApi.reloadBangumi(playerData, fallback);
+                } else if (fallback) PlayerApi.getVideo(playerData, false);
                 else PlayerApi.getOnlineVideo(playerData);
 
                 runOnUiThread(() -> {
