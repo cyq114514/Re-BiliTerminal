@@ -294,4 +294,23 @@ case "$REPORT_EXIT" in
     1) stage "RESULT=FAILED（存在失败用例）" ;;
     *) stage "RESULT=INFRA_FAILED（仪器化未完成或专项未执行）" ;;
 esac
-exit "$REPORT_EXIT"
+# Finish and collect all existing smoke assertions first. If this checkout supplies the
+# optional wallpaper test, use only the hosted PR's disposable small-phone Debug AVD.
+# Local, release/tag, push and manual runs keep their original behavior.
+FIXTURE_EXIT=0
+WALLPAPER_FIXTURE=scripts/ui/run-wallpaper-picker-fixture.sh
+WALLPAPER_TEST=app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WallpaperPickerRoundTripDeviceTest.java
+if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request &&
+      "$UI_DEVICE_ID" == small-phone && -f "$WALLPAPER_FIXTURE" && -f "$WALLPAPER_TEST" ]]; then
+    stage "wallpaper fixture: provider result and independent cold starts"
+    bash "$WALLPAPER_FIXTURE" "$PKG" "$TEST_PKG" \
+        > "$REPORT/wallpaper-picker-fixture.txt" 2>&1 || FIXTURE_EXIT=$?
+    cat "$REPORT/wallpaper-picker-fixture.txt"
+    if (( FIXTURE_EXIT == 0 )); then
+        stage "wallpaper fixture: PASS"
+    else
+        stage "wallpaper fixture: FAILED (exit $FIXTURE_EXIT)"
+    fi
+fi
+if (( REPORT_EXIT != 0 )); then exit "$REPORT_EXIT"; fi
+exit "$FIXTURE_EXIT"
