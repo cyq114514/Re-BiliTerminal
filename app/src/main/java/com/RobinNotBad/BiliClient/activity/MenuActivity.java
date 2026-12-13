@@ -371,6 +371,16 @@ public class MenuActivity extends BaseActivity {
     }
 
     /**
+     * qookie 主题下轮盘/扇叶菜单铺满整屏（图纸按 440 视口等比画），
+     * 界面边距会把整块轮盘缩小并推偏，所以本页在 qookie 下不吃边距；经典菜单照旧。
+     */
+    @Override
+    protected boolean ignoresContentPadding() {
+        return SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false);
+    }
+
+    /**
      * qookie 环形菜单：把原菜单视图隐藏，铺上图纸轮盘覆盖层。
      * 菜单项 >8 时分页，翻页键固定在正下方（index4）；qookie 设置可切轮盘/扇叶、单击/双击。
      */

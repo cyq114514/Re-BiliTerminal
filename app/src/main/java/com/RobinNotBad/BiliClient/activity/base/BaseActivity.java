@@ -520,9 +520,25 @@ public class BaseActivity extends AppCompatActivity {
         return axisPx * percent / 100;
     }
 
+    /**
+     * 本页内容是否忽略「界面边距」设置（paddingH_percent / paddingV_percent）。
+     *
+     * <p>qookie 的环形菜单与私信页是按整屏几何画的（轮盘铺满、弓形键按屏宽取比例），
+     * 一旦给内容容器留了边距，它们的尺寸与位置就跟着缩水/偏移，跟图纸对不上。
+     * 这两页在 qookie 主题下返回 true：边距设置对它们不生效，别处照旧。
+     */
+    protected boolean ignoresContentPadding() {
+        return false;
+    }
+
     private void refreshContentPadding() {
         int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
         int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
+        if (ignoresContentPadding()) {
+            //边距清零而不是"跳过"：窗口宽高缓存也要按整屏算，否则依赖 window_width 的页面会继续缩水
+            horizontal = 0;
+            vertical = 0;
+        }
         if (horizontal == appliedPaddingH && vertical == appliedPaddingV) return;
 
         int x = computeMarginPx(screenProfile.widthPx, horizontal);

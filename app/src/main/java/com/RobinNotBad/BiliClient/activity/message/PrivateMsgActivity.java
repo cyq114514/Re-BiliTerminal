@@ -62,6 +62,17 @@ public class PrivateMsgActivity extends BaseActivity {
      *  与播放器 qookie 主题开关统一：关掉 qookie 主题后私信页也回到 1.4.9 原版样式。 */
     boolean qookieStyle = true;
 
+    /**
+     * qookie 私信页的弓形发送键按屏宽比例（212.2/350）定宽、停靠区居中贴底，
+     * 留了界面边距就会整体缩小并偏移；所以 qookie 样式下本页不吃边距，经典样式照旧。
+     * 直接读 SP 而不是 {@link #qookieStyle}：基类 onCreate 里就会问一次，那时字段还没赋值。
+     */
+    @Override
+    protected boolean ignoresContentPadding() {
+        return SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false);
+    }
+
     /** 给可能存在的功能按钮绑定点击（新版/旧版布局二选一，另一套容器为 GONE） */
     private void bindAuxClick(int id, View.OnClickListener listener) {
         View v = findViewById(id);
