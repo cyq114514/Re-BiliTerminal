@@ -119,6 +119,7 @@ public final class WebViewSniffer {
                 }
 
                 @Override
+                @androidx.annotation.RequiresApi(21)
                 public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     return request == null ? null : check(request.getUrl() == null ? "" : request.getUrl().toString());
                 }

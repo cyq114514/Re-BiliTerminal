@@ -36,6 +36,7 @@ public class MediaSessionHelper {
 
     private final MediaSession session;
 
+    @androidx.annotation.RequiresApi(21)
     public MediaSessionHelper(Context context, String tag, final Callback callback) {
         session = new MediaSession(context, tag);
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS
@@ -76,6 +77,7 @@ public class MediaSessionHelper {
 
     /** 更新标题/时长；任何异常都不该影响播放。 */
     public void setMetadata(String title, long durationMs) {
+        if (android.os.Build.VERSION.SDK_INT < 21) return;
         try {
             MediaMetadata.Builder builder = new MediaMetadata.Builder();
             if (title != null) builder.putString(MediaMetadata.METADATA_KEY_TITLE, title);
@@ -93,6 +95,7 @@ public class MediaSessionHelper {
      */
     public void setPlaybackState(boolean playing, long positionMs,
                                  boolean canSkipNext, boolean canSkipPrevious) {
+        if (android.os.Build.VERSION.SDK_INT < 21) return;
         try {
             int state = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
             long actions = PlaybackState.ACTION_PLAY
@@ -111,6 +114,7 @@ public class MediaSessionHelper {
     }
 
     public void release() {
+        if (android.os.Build.VERSION.SDK_INT < 21) return;
         try {
             session.setActive(false);
             session.release();
