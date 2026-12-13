@@ -59,6 +59,7 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.RobinNotBad.BiliClient.util.UpdateLog;
+import com.RobinNotBad.BiliClient.util.UpdateLogPolicy;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
@@ -295,19 +296,40 @@ public class MenuActivity extends BaseActivity {
         //把 onCreate 期间可能刚刚返回的未读数补到菜单上（旧版按钮/新版徽章都走这里）
         refreshBadges();
 
-        //首次安装/升级到新版本后，首次进入主菜单时自动打开当前版本的更新日志
-        String lastVersion = SharedPreferencesUtil.getString(SharedPreferencesUtil.last_version, "");
-        if (!BuildConfig.VERSION_NAME.equals(lastVersion)) {
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.last_version, BuildConfig.VERSION_NAME);
-            int logIndex = UpdateLog.indexOf(BuildConfig.VERSION_NAME);
-            if (logIndex >= 0) {
-                Intent logIntent = new Intent(this, UpdateLogActivity.class);
-                logIntent.putExtra("version_index", logIndex);
-                startActivity(logIntent);
-            }
-        }
+        maybeShowUpgradeLog();
 
         Log.e("debug", "MenuActivity onCreate in: " + (System.currentTimeMillis() - time));
+    }
+
+    private void maybeShowUpgradeLog() {
+        // 「last_version」是旧版 String 键，原类型保留；内部构建号另存为 Int。
+        final int current = BuildConfig.VERSION_CODE;
+        int seen = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, -1);
+        if (seen >= current) return;
+        String legacy = seen <= 0
+                ? SharedPreferencesUtil.getString(SharedPreferencesUtil.last_version, "") : "";
+        boolean installedOverOld = seen <= 0 && legacy.isEmpty() && wasPackageUpdated();
+        boolean upgraded = UpdateLogPolicy.isUpgrade(current, seen, BuildConfig.VERSION_NAME,
+                legacy, installedOverOld);
+        SharedPreferencesUtil.getSharedPreferences().edit()
+                .putInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, current)
+                .putString(SharedPreferencesUtil.last_version, BuildConfig.VERSION_NAME)
+                .apply();
+        int logIndex = UpdateLog.indexOf(BuildConfig.VERSION_NAME);
+        if (upgraded && logIndex >= 0) {
+            Intent logIntent = new Intent(this, UpdateLogActivity.class);
+            logIntent.putExtra("version_index", logIndex);
+            startActivity(logIntent);
+        }
+    }
+
+    private boolean wasPackageUpdated() {
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.lastUpdateTime > info.firstInstallTime;
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            return false;
+        }
     }
 
     @Override
