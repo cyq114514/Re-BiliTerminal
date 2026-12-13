@@ -11,6 +11,7 @@ import android.util.TypedValue;
 import android.widget.TextView;
 
 import androidx.appcompat.view.ContextThemeWrapper;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ApplicationProvider;
 
@@ -56,6 +57,12 @@ public class VideoCardCoverStyleTest {
         return new ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.Theme_BiliClient);
     }
 
+    private static RecyclerView cardList(Context context) {
+        RecyclerView list = new RecyclerView(context);
+        list.setLayoutManager(new LinearLayoutManager(context));
+        return list;
+    }
+
     private static VideoCardAdapter adapter(Context context, boolean isRecommendationPage) {
         return new VideoCardAdapter(context, Collections.singletonList(CARD), isRecommendationPage);
     }
@@ -63,7 +70,7 @@ public class VideoCardCoverStyleTest {
     @Test
     public void coverStyleIsOptInAndOnlyEnabledOnTheRequestedPages() {
         Context context = context();
-        RecyclerView list = new RecyclerView(context);
+        RecyclerView list = cardList(context);
         VideoCardAdapter normal = adapter(context, false);
         assertEquals(0, normal.getItemViewType(0));
         assertNull(normal.onCreateViewHolder(list, 0).itemView.findViewById(R.id.cover_shade));
@@ -79,7 +86,7 @@ public class VideoCardCoverStyleTest {
     @Test
     public void preferenceChangesInvalidateExistingRecyclerAndNewStyleImmediatelyApplies() {
         Context context = context();
-        RecyclerView list = new RecyclerView(context);
+        RecyclerView list = cardList(context);
         VideoCardAdapter adapter = adapter(context, false);
         int[] notifications = {0};
         RecyclerView.AdapterDataObserver observer = new RecyclerView.AdapterDataObserver() {
