@@ -641,6 +641,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean decodeFallbackActive = false;
     private boolean loop_enabled;
     private boolean auto_next_enabled = false;
+    private boolean watchLaterQueue, watchLaterHasNext, watchLaterAdvance, watchLaterForeground;
 
     private TextView batteryText;
     //电量广播只在 onStart~onStop 之间注册/注销：不常驻、不轮询，也不改系统状态栏
@@ -979,7 +980,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         loop_enabled = SharedPreferencesUtil.getBoolean("player_loop", false);
         //自动续播初始值从设置读取（qookie 更多/随心按钮里的开关也用这个值）
-        auto_next_enabled = SharedPreferencesUtil.getBoolean("player_auto_next_default", false);
+        watchLaterQueue = getIntent().getBooleanExtra(
+                com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue.EXTRA_ACTIVE, false);
+        watchLaterHasNext = getIntent().getBooleanExtra(
+                com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue.EXTRA_HAS_NEXT, false);
+        auto_next_enabled = watchLaterQueue || SharedPreferencesUtil.getBoolean("player_auto_next_default", false);
         // 从设置读取听视频模式的默认值
         isAudioOnlyMode = SharedPreferencesUtil.getBoolean("player_audio_only", false);
         // 从Intent读取是否为仅音频模式（用于播放本地音频文件）
@@ -2999,7 +3004,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 ijkPlayer.start();
             } else if (auto_next_enabled && hasMultiplePages() && currentPageIndex < pagenames.size() - 1) {
                 switchToPage(currentPageIndex + 1);
-            } else if (auto_next_enabled && canFollowCollection()) {
+            } else if (com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue.shouldAdvanceOnCompletion(
+                    auto_next_enabled, watchLaterQueue, watchLaterHasNext, watchLaterForeground)) {
+                // 当前稿件的分 P 优先播完。整稿完成后返回原跳转页，重建下一条的播放身份与取流。
+                reportProgressNow(true);
+                watchLaterAdvance = true;
+                finish();
+            } else if (auto_next_enabled && !watchLaterQueue && canFollowCollection()) {
                 //「自动连播」打开时，这条视频属于某个 UGC 合集就接合集里的下一集。
                 //此前只认多P，合集里的第 5 集播完就停，用户还得回详情页自己找第 6 集
                 maybePlayNextCollectionEpisode();
@@ -5747,6 +5758,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onPause() {
+        watchLaterForeground = false;
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
@@ -5768,6 +5780,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     @Override
     protected void onResume() {
         super.onResume();
+        watchLaterForeground = true;
         Logu.v("onResume");
         inBackground = false;
         //回到前台，后台播放通知没有存在的意义了
@@ -9806,6 +9819,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //否则会用进入时的旧P cid + 新P的进度覆盖掉播放器已上报的正确记录
             result.putExtra("cid", cid);
             Logu.d("进度回传", String.valueOf(progressMs));
+        }
+        if (watchLaterAdvance) {
+            if (result == null) result = new Intent();
+            result.putExtra(com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue.EXTRA_ADVANCE, true);
         }
         //自动换线：把「这条线路播放失败」带回选集页；即使播放器还没初始化出 ijkPlayer 也要回传
         if (thirdAutoRetryRequested) {

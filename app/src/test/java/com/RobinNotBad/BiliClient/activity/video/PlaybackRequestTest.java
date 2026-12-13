@@ -24,6 +24,25 @@ public class PlaybackRequestTest {
         assertEquals(64, original.actualQn);
     }
 
+    @Test public void currentQueuedVideoKeepsItsOwnPartAndSeekWhenLookupIsRetried() {
+        long[] queue = new long[]{42, 13, 14};
+        PlayerData currentPart = new PlayerData();
+        currentPart.aid = 42;
+        currentPart.cid = 108;
+        currentPart.currentPageIndex = 1;
+        currentPart.progress = 12000;
+        currentPart.forceProgressMs = 15678;
+
+        PlayerData request = JumpToPlayerActivity.copyForRequest(currentPart);
+        assertEquals(42, request.aid);
+        assertEquals(108, request.cid);
+        assertEquals(1, request.currentPageIndex);
+        assertEquals(12000, request.progress);
+        assertEquals(15678, request.forceProgressMs);
+        // Merely preserving or returning playback progress does not signal natural completion.
+        assertEquals(0, WatchLaterQueue.nextAfterPlayerResult(queue, request.aid, true, false, true));
+    }
+
     @Test public void lateResponseCannotOverwriteNewEpisodeRequest() {
         PlayerData original = new PlayerData(PlayerData.TYPE_BANGUMI);
         original.epid = 18;
