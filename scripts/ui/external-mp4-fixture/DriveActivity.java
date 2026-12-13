@@ -49,6 +49,7 @@ public final class DriveActivity extends Activity {
         }
         Log.i("ExternalMp4Fixture", "dispatch " + mode);
         startActivity(open);
+        Log.i("ExternalMp4Fixture", "handoff " + mode);
         finish();
     }
 }

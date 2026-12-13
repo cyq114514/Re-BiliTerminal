@@ -21,11 +21,35 @@ if "${ADB[@]}" shell pm list packages "$FIXTURE" | tr -d '\r' | grep -qx "packag
 fi
 WORK="$(mktemp -d)"
 INSTALLED=0
+CASE_MODE=
+device() { timeout --kill-after=1s "$@"; }
+diagnostics() {
+  local file="$WORK/fixture-diagnostics.txt"
+  {
+    printf 'API %s, case %s, target uid=%s, fixture uid=%s\n' \
+        "$EXPECTED_API" "$CASE_MODE" "${APP_UID:-unknown}" "${FIXTURE_UID:-unknown}"
+    device 4s "${ADB[@]}" logcat -b main -d -s ExternalMp4Fixture:I ActivityManager:I ActivityTaskManager:I AndroidRuntime:E 2>&1 \
+        | grep -E 'ExternalMp4Fixture|ExternalLocalVideoActivity|activity\.player\.PlayerActivity|org\.rebiliterminal\.fixture\.externalmp4' \
+        | tail -n 60 || true
+    device 4s "${ADB[@]}" shell dumpsys activity activities 2>&1 \
+        | grep -E 'mResumedActivity|topResumedActivity|ExternalLocalVideoActivity|activity\.player\.PlayerActivity|org\.rebiliterminal\.fixture\.externalmp4' \
+        | tail -n 40 || true
+  } >"$file"
+  if [[ -n "${OUT_DIR:-}" ]]; then
+    mkdir -p "$OUT_DIR"
+    cp "$file" "$OUT_DIR/external-mp4-api$EXPECTED_API-$CASE_MODE-diagnostics.txt"
+  fi
+  cat "$file"
+}
 cleanup() {
-  if (( INSTALLED )); then "${ADB[@]}" uninstall "$FIXTURE" >/dev/null || true; fi
+  local rc=$?
+  if [[ "$rc" != 0 && -n "$CASE_MODE" ]]; then diagnostics || true; fi
+  if (( INSTALLED )); then device 6s "${ADB[@]}" uninstall "$FIXTURE" >/dev/null || true; fi
   rm -rf -- "$WORK"
+  return "$rc"
 }
 trap cleanup EXIT
+trap 'exit 124' TERM
 BUILD_TOOLS="${BUILD_TOOLS:-$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)}"
 ANDROID_JAR="${ANDROID_JAR:-$(find "$ANDROID_SDK_ROOT/platforms" -name android.jar | sort -V | tail -1)}"
 [[ -f "$ANDROID_JAR" && -x "$BUILD_TOOLS/aapt2" && -x "$BUILD_TOOLS/d8" ]]
@@ -56,36 +80,66 @@ FIXTURE_UID="$(package_uid "$FIXTURE")"
 }
 echo "API $EXPECTED_API, player uid=$APP_UID, provider uid=$FIXTURE_UID"
 dispatch() {
-  "${ADB[@]}" shell am force-stop "$APP_ID"
-  "${ADB[@]}" shell am force-stop "$FIXTURE"
-  "${ADB[@]}" logcat -b main -c # disposable CI emulator only
-  "${ADB[@]}" shell am start -W -n "$FIXTURE/.DriveActivity" --es case "$1" --es target "$APP_ID"
+  CASE_MODE="$1"
+  device 4s "${ADB[@]}" shell am force-stop "$APP_ID"
+  device 4s "${ADB[@]}" shell am force-stop "$FIXTURE"
+  device 4s "${ADB[@]}" logcat -b main -c # disposable CI emulator only
+  if [[ "$EXPECTED_API" == 19 ]]; then
+    # KitKat can wait indefinitely for an Activity which promptly starts a different
+    # Activity and finishes. The fixture's post-startActivity log supplies the handoff proof.
+    device 8s "${ADB[@]}" shell am start -n "$FIXTURE/.DriveActivity" --es case "$CASE_MODE" --es target "$APP_ID"
+  else
+    device 15s "${ADB[@]}" shell am start -W -n "$FIXTURE/.DriveActivity" --es case "$CASE_MODE" --es target "$APP_ID"
+  fi
 }
-logs() { "${ADB[@]}" logcat -b main -d -s ExternalMp4Fixture:I; }
+logs() { device 3s "${ADB[@]}" logcat -b main -d -s ExternalMp4Fixture:I; }
+activity_listing() { device 4s "${ADB[@]}" shell dumpsys activity activities; }
 player_visible() {
-  # Tested frameworks expose resumption separately from the task's historic activity records.
-  local listing
-  listing="$("${ADB[@]}" shell dumpsys activity activities)"
-  grep -E '(mResumedActivity|topResumedActivity)' <<<"$listing" | grep -q 'activity.player.PlayerActivity'
+  # KitKat uses mResumedActivity; newer displays may use topResumedActivity.
+  grep -E '(mResumedActivity|topResumedActivity)' <<<"$1" | grep -q 'activity.player.PlayerActivity'
+}
+wait_dispatch() {
+  local mode="$1" result deadline=$((SECONDS + 13))
+  while (( SECONDS < deadline )); do
+    if result="$(logs)" && grep -q "dispatch $mode" <<<"$result" &&
+        grep -q "handoff $mode" <<<"$result"; then
+      if [[ "$mode" != revoked ]] || grep -q 'explicit test grant revoked' <<<"$result"; then
+        echo "Observed fixture handoff: $mode"
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  echo "Timed out waiting for the separate-UID fixture handoff: $mode"
+  return 1
 }
 for mode in denied revoked; do
   dispatch "$mode"
-  sleep 3
-  result="$(logs)"
-  grep -q "dispatch $mode" <<<"$result"
-  if [[ "$mode" == revoked ]]; then grep -q 'explicit test grant revoked' <<<"$result"; fi
-  if player_visible || grep -q "provider open $mode.mp4" <<<"$result"; then
-    echo "App opened an ungranted/revoked fixture: $mode"; exit 1
-  fi
+  wait_dispatch "$mode"
+  # Observe after the real handoff, not after just the adb shell command. A
+  # missing dump cannot be treated as evidence of successful rejection.
+  deadline=$((SECONDS + 4))
+  while :; do
+    result="$(logs)"
+    listing="$(activity_listing)"
+    if player_visible "$listing" || grep -q "provider open $mode.mp4" <<<"$result"; then
+      echo "App opened an ungranted/revoked fixture: $mode"; exit 1
+    fi
+    (( SECONDS < deadline )) || break
+    sleep 1
+  done
+  echo "Rejected $mode without opening the provider or resuming PlayerActivity"
 done
 
 dispatch granted
+wait_dispatch granted
 [[ -z "${OUT_DIR:-}" ]] || mkdir -p "$OUT_DIR"
 frame=0
-for run in $(seq 1 30); do
-  if player_visible; then
-    "${ADB[@]}" exec-out screencap -p >"$WORK/frame.png"
-    if ffmpeg -nostdin -hide_banner -loglevel error -i "$WORK/frame.png" -vf scale=64:64 \
+deadline=$((SECONDS + 30))
+while (( SECONDS < deadline )); do
+  if listing="$(activity_listing)" && player_visible "$listing" &&
+      device 4s "${ADB[@]}" exec-out screencap -p >"$WORK/frame.png"; then
+    if timeout --kill-after=1s 4s ffmpeg -nostdin -hide_banner -loglevel error -i "$WORK/frame.png" -vf scale=64:64 \
         -f rawvideo -pix_fmt rgb24 -y "$WORK/frame.rgb" &&
         python3 - "$WORK/frame.rgb" <<'PY'
 import sys
@@ -100,7 +154,7 @@ PY
   sleep 1
 done
 result="$(logs)"
-grep -q 'dispatch granted' <<<"$result"
+grep -q 'handoff granted' <<<"$result"
 grep -Eq "provider open granted\.mp4 uid=$APP_UID([^0-9]|$)" <<<"$result"
 (( frame )) || { echo "The native player never rendered the generated fixture"; exit 1; }
 if [[ -n "${OUT_DIR:-}" ]]; then cp "$WORK/frame.png" "$OUT_DIR/external-mp4-api$EXPECTED_API.png"; fi
