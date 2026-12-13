@@ -170,6 +170,34 @@ public class SettingUIActivity extends BaseActivity {
                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, isChecked);
                 MsgUtil.showMsg(isChecked ? "已开启液态玻璃\n返回其他页面后生效" : "已关闭液态玻璃");
             });
+            //视频卡片封面样式：即时写 SP，返回视频列表等页面重新 build 卡片时生效。
+            //不再依赖 qookie 主题全局开关——开关只看自己，避免「开了样式但主题没开」的哑火。
+            SwitchMaterial coverCard = findViewById(R.id.switch_cover_card);
+            if (coverCard != null) {
+                coverCard.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false));
+                coverCard.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    //程序化 setState（如「恢复默认」拨回开关）与现状一致时忽略，避免多弹一次提示
+                    if (isChecked == SharedPreferencesUtil.getBoolean(
+                            SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false)) return;
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, isChecked);
+                    MsgUtil.showMsg(isChecked ? "已开启视频卡片封面样式\n返回视频列表生效"
+                            : "已关闭视频卡片封面样式");
+                });
+            }
+
+            //封面卡片「仅在推荐页启用」：即时写 SP
+            SwitchMaterial coverOnlyRec = findViewById(R.id.switch_cover_only_recommend);
+            if (coverOnlyRec != null) {
+                coverOnlyRec.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false));
+                coverOnlyRec.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    if (isChecked == SharedPreferencesUtil.getBoolean(
+                            SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false)) return;
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, isChecked);
+                });
+            }
+
             SwitchMaterial newUi = findViewById(R.id.switch_new_ui);
             newUi.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true));
             newUi.setOnCheckedChangeListener((buttonView, isChecked) -> {

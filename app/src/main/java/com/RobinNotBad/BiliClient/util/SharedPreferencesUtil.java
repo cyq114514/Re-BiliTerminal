@@ -134,9 +134,7 @@ public class SharedPreferencesUtil {
     /** 封面卡片「仅在推荐页启用」：开=只在推荐页用封面卡片样式，其它页面仍原版左图右文；默认关 */
     public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
     /** 下拉刷新页顶部随滚动的刷新按钮显示开关。默认开 */
-    public static final String REFRESH_SCROLL_BUTTON_ENABLE = "refresh_scroll_button_enable";
     /** 所有列表页从屏幕正中间开始滚动、最下方内容也能滚到屏幕正中。默认开 */
-    public static final String SCREEN_CENTER_SCROLL_ENABLE = "screen_center_scroll_enable";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";

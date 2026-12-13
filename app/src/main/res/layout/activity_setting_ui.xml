@@ -889,6 +889,50 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <!-- 视频卡片封面样式（原 qookie 页面样式设置，按需求并入界面设置） -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="4dp">
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switch_cover_card"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="视频卡片封面样式"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="默认关闭。开启后视频封面铺满整张卡片，顶部盖一层上黑下透明的渐变，标题与 UP 主信息单行显示在卡片上方；返回其他页面生效。"
+                        android:textSize="11sp" />
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switch_cover_only_recommend"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="封面样式仅在推荐页启用"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="默认关闭。开启后封面卡片样式只在推荐页生效，其它视频列表仍用原版左图右文；需先打开上面的视频卡片封面样式开关。"
+                        android:textSize="11sp" />
+
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <!-- 卡片外观微调：圆角 / 描边 / 动画速度（2026-12-05 需求） -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"

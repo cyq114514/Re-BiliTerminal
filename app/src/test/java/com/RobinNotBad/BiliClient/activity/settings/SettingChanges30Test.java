@@ -33,7 +33,8 @@ public class SettingChanges30Test {
     @Test
     public void themePageOnlyKeepsIntroAuthorAndPlayerEntry() {
         List<SettingSection> s = SettingQookieThemeActivity.buildSections(ctx());
-        assertEquals(8, s.size());
+        // 8 - 1：「页面样式」入口（随滚动刷新按钮 / 屏幕正中滚动）本次未保留，已从主题页移除
+        assertEquals(7, s.size());
         assertEquals("text", s.get(1).type);
         assertEquals("open", s.get(2).type);
         assertEquals("@qcumber100", s.get(2).name);

@@ -34,10 +34,11 @@ public class QookieMenuPMSettingsTest {
     @Test
     public void themePageHasNewEntries() {
         List<SettingSection> s = SettingQookieThemeActivity.buildSections(ctx());
-        assertEquals(8, s.size());
+        assertEquals(7, s.size());
         assertTrue(hasId(s, SettingQookieMenuActivity.class.getName()));
         assertTrue(hasId(s, SettingQookiePrivateMsgActivity.class.getName()));
-        assertTrue(hasId(s, SettingQookiePageActivity.class.getName()));
+        assertFalse("「页面样式」页承载的随滚动刷新/屏正中滚动本次未保留，入口应一并移除",
+                hasId(s, "com.RobinNotBad.BiliClient.activity.settings.SettingQookiePageActivity"));
     }
 
     @Test
@@ -62,37 +63,6 @@ public class QookieMenuPMSettingsTest {
             if (SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP.equals(x.id))
                 assertTrue(x.desc.contains("默认"));
         }
-    }
-
-    @Test
-    public void pageStylePageHasNewSwitches() {
-        List<SettingSection> s = SettingQookiePageActivity.buildSections(ctx());
-        //视频卡片封面样式开关已按需求移到「设置 → 界面设置」，本页不再保留
-        assertFalse("封面卡片开关不应再留在 qookie 页面样式页",
-                hasId(s, SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE));
-        assertTrue("应有随滚动刷新按钮开关", hasId(s, SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE));
-        assertTrue("应有屏幕正中滚动开关", hasId(s, SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE));
-        //半圆边缘已按用户要求移除
-        for (SettingSection x : s) {
-            assertTrue("不应残留半圆边缘开关",
-                    x.id == null || !x.id.equals("qookie_half_circle_edge"));
-        }
-    }
-
-    @Test
-    public void pageStylePageIsRegisteredInSearchIndex() throws Exception {
-        //测52：qookie 页面样式页承载「随滚动刷新按钮」「屏幕正中滚动」，必须注册进设置搜索，
-        //否则这两个开关搜不到。反射读 AUTO_PAGES 钉死注册。
-        java.lang.reflect.Field f = SettingSearchActivity.class.getDeclaredField("AUTO_PAGES");
-        f.setAccessible(true);
-        Object[] pages = (Object[]) f.get(null);
-        boolean found = false;
-        for (Object page : pages) {
-            java.lang.reflect.Field target = page.getClass().getDeclaredField("target");
-            target.setAccessible(true);
-            if (target.get(page) == SettingQookiePageActivity.class) found = true;
-        }
-        assertTrue("qookie 页面样式页应注册进设置搜索索引", found);
     }
 
     @Test
