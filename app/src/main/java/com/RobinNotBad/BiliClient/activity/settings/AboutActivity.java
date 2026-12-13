@@ -134,6 +134,8 @@ public class AboutActivity extends BaseActivity {
             bindMaintainerCard(R.id.cyq_card, R.id.cyqAvatar, R.id.cyqName, 3493117674130401L);
             bindMaintainerCard(R.id.qcumber_card, R.id.qcumberAvatar, R.id.qcumberName, 675069750L);
             bindMaintainerCard(R.id.zise_card, R.id.ziseAvatar, R.id.ziseName, 591904067L);
+            bindMaintainerCard(R.id.ijk_contributor_card, R.id.ijkContributorAvatar,
+                    R.id.ijkContributorName, 245882644L);
 
             findViewById(R.id.github_repo_card).setOnClickListener(v ->
                     com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
