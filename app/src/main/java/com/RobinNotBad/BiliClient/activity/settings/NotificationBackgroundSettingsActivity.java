@@ -23,6 +23,8 @@ public class NotificationBackgroundSettingsActivity extends RefreshListActivity 
                         context.getString(R.string.desc_dynamic_update_check_enable), "true"));
                 add(new SettingSection("switch", "消息数量检查", SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE,
                         context.getString(R.string.desc_message_update_check_enable), "true"));
+                add(new SettingSection("switch", "主菜单私信免打扰", SharedPreferencesUtil.MENU_PRIVATE_DND,
+                        "本机主菜单不显示私信未读数，并暂停其自动检查。互动消息提醒、私信列表和其他设备不受影响。", "false"));
                 add(new SettingSection("switch", "记住退出页面", SharedPreferencesUtil.RESUME_PAGE_ENABLE,
                         context.getString(R.string.desc_resume_page), "false"));
                 add(new SettingSection("switch", "后台/熄屏继续播放", "player_background",
