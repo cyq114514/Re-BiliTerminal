@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -26,12 +28,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
+import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
+import com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue;
+import com.RobinNotBad.BiliClient.model.PlayerData;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -39,12 +47,18 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import org.json.JSONObject;
 
 @RunWith(AndroidJUnit4.class)
 public class PlayerResumeDeviceTest {
     private static final String[] KEYS = {
             "player_display", "player_codec", "player_background", "player_local_resume",
-            "player_autolandscape", "ui_landscape", "dev_player_rotate_software"
+            "player_autolandscape", "ui_landscape", "dev_player_rotate_software", "player_loop"
     };
     private Context context;
     private SharedPreferences prefs;
@@ -261,6 +275,227 @@ public class PlayerResumeDeviceTest {
                 awaitFrames(reopened, 0, 0);
             }
         }
+    }
+
+    @Test public void watchLaterForegroundSeekAdvancesOnlyWhenTheSameVideoFinishes() {
+        assertTrue(prefs.edit().putBoolean("player_loop", false).commit());
+        final long fixtureCid = 108L;
+        final int resumeAtMs = 6000;
+        // The shared 45 s fixture is a local file. No aid, account data, network or fake completion.
+        Intent fixtureIntent = intent().putExtra("cid", fixtureCid)
+                .putExtra("progress", resumeAtMs)
+                .putExtra(WatchLaterQueue.EXTRA_ACTIVE, true)
+                .putExtra(WatchLaterQueue.EXTRA_HAS_NEXT, true);
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launchActivityForResult(fixtureIntent)) {
+            State resumed = awaitFrames(player, 0, resumeAtMs - 600);
+            assertTrue("真实播放没有从本视频的定位附近开始", resumed.position < resumeAtMs + 5000);
+            AtomicInteger target = new AtomicInteger();
+            player.onActivity(activity -> {
+                try {
+                    assertEquals(fixtureCid, field("cid").getLong(activity));
+                    int duration = field("video_all").getInt(activity);
+                    assertTrue("离线素材太短，不能区分跳转与自然播完", duration >= 25000);
+                    target.set(duration - 7000);
+                    // Same production entry used by the progress bar/seek controls.
+                    Method userSeek = PlayerActivity.class.getDeclaredMethod("seekToPosition", long.class);
+                    userSeek.setAccessible(true);
+                    userSeek.invoke(activity, (long) target.get());
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            State afterSeek = awaitFrames(player, resumed.frames, target.get() - 1500);
+            assertTrue("拖动不应直接结束当前视频", afterSeek.playing);
+            player.onActivity(activity -> {
+                try {
+                    assertEquals(fixtureCid, field("cid").getLong(activity));
+                    assertFalse("拖动不应触发换条", field("watchLaterAdvance").getBoolean(activity));
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+
+            long deadline = SystemClock.elapsedRealtime() + 20000L;
+            while (player.getState() != Lifecycle.State.DESTROYED
+                    && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(100);
+            }
+            assertEquals("离线素材自然播完后应结束当前播放页", Lifecycle.State.DESTROYED, player.getState());
+            Instrumentation.ActivityResult result = player.getResult();
+            assertEquals(Activity.RESULT_OK, result.getResultCode());
+            assertTrue("缺少播放器回传数据", result.getResultData() != null);
+            assertEquals(fixtureCid, result.getResultData().getLongExtra("cid", -1));
+            assertTrue("前台自然播完后应通知跳转页推进",
+                    result.getResultData().getBooleanExtra(WatchLaterQueue.EXTRA_ADVANCE, false));
+        }
+    }
+
+    @Test(timeout = 80000) public void watchLaterNaturalCompletionLooksUpAndLaunchesNextCidOffline()
+            throws Exception {
+        final long firstAid = 91001, firstCid = 108, nextAid = 91002, nextCid = 207;
+        String path = intent().getStringExtra("url");
+        assertTrue("测试片源必须是本地文件", path != null && new File(path).isFile());
+        String savedPlayer = prefs.getString("player", null);
+        String savedWbiKey = prefs.getString("wbi_mixin_key", null);
+        java.util.Map<String, ?> saved = prefs.getAll();
+        String[] temporaryBooleans = {"player_dash", "privacy_mode", "player_from_last", "player_loop"};
+        assertTrue(prefs.edit().putString("player", "terminalPlayer")
+                .putString("wbi_mixin_key", "01234567890123456789012345678901")
+                .putLong("last_wbi_time", System.currentTimeMillis())
+                .putBoolean("player_dash", false).putBoolean("privacy_mode", true)
+                .putBoolean("player_from_last", true).putBoolean("player_loop", false).commit());
+
+        AtomicInteger lookups = new AtomicInteger(), streams = new AtomicInteger(), writes = new AtomicInteger();
+        final String media = JSONObject.quote(path);
+        OkHttpClient fixture = new OkHttpClient.Builder().addInterceptor(chain -> {
+            okhttp3.Request request = chain.request();
+            okhttp3.HttpUrl url = request.url();
+            String response = "{\"code\":-404}";
+            // Never call chain.proceed(); even unexpected requests cannot leave the process.
+            if (!"GET".equals(request.method())) {
+                writes.incrementAndGet();
+            } else if ("api.bilibili.com".equals(url.host())) {
+                if ("/x/web-interface/view".equals(url.encodedPath())
+                        && Long.toString(nextAid).equals(url.queryParameter("aid"))) {
+                    lookups.incrementAndGet();
+                    response = "{\"code\":0,\"data\":{\"aid\":" + nextAid
+                            + ",\"title\":\"offline-next\",\"duration\":45,\"pages\":[{\"cid\":" + nextCid
+                            + ",\"part\":\"only-P\"}]}}";
+                } else if ("/x/player/wbi/playurl".equals(url.encodedPath())
+                        && Long.toString(nextAid).equals(url.queryParameter("avid"))
+                        && Long.toString(nextCid).equals(url.queryParameter("cid"))) {
+                    streams.incrementAndGet();
+                    response = "{\"code\":0,\"data\":{\"timelength\":45000,\"quality\":32,"
+                            + "\"durl\":[{\"url\":" + media + "}]}}";
+                }
+            }
+            return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("synthetic fixture")
+                    .body(ResponseBody.create(MediaType.parse("application/json"), response)).build();
+        }).build();
+        Field instance = NetWorkUtil.class.getDeclaredField("INSTANCE");
+        instance.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        AtomicReference<OkHttpClient> processClient = (AtomicReference<OkHttpClient>) instance.get(null);
+        OkHttpClient oldClient = processClient.getAndSet(fixture);
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        Instrumentation.ActivityMonitor firstMonitor = null, nextMonitor = null;
+        JumpToPlayerActivity jump = null;
+        PlayerActivity first = null, next = null;
+        try {
+            firstMonitor = inst.addMonitor(PlayerActivity.class.getName(), null, false);
+            PlayerData initial = new PlayerData(PlayerData.TYPE_VIDEO);
+            initial.title = "offline-first";
+            initial.aid = firstAid;
+            initial.cid = firstCid;
+            initial.progress = 6000;
+            initial.videoUrl = path;
+            initial.timeStamp = System.currentTimeMillis();
+            Intent launch = new Intent(context, JumpToPlayerActivity.class)
+                    .putExtra("data", initial)
+                    .putExtra(WatchLaterQueue.EXTRA_ITEMS, new long[]{firstAid, nextAid})
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // The parent handles the child result and may finish itself. Do not let
+            // ActivityScenario.close() concurrently drive that lifecycle to DESTROYED.
+            jump = (JumpToPlayerActivity) inst.startActivitySync(launch);
+            first = (PlayerActivity) inst.waitForMonitorWithTimeout(firstMonitor, 14000);
+            assertTrue("跳转页未启动当前视频", first != null);
+            waitForQueuedLocalPlayback(inst, first, firstAid, firstCid, 5000);
+            assertEquals("当前稿件未播完不能请求下一条", 0, lookups.get());
+            nextMonitor = inst.addMonitor(PlayerActivity.class.getName(), null, false);
+            final PlayerActivity firstPlayer = first;
+            inst.runOnMainSync(() -> {
+                try {
+                    int duration = field("video_all").getInt(firstPlayer);
+                    assertTrue("测试片源太短", duration >= 25000);
+                    Method seek = PlayerActivity.class.getDeclaredMethod("seekToPosition", long.class);
+                    seek.setAccessible(true);
+                    seek.invoke(firstPlayer, (long) duration - 5000L);
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            next = (PlayerActivity) inst.waitForMonitorWithTimeout(nextMonitor, 23000);
+            assertTrue("自然播完后未启动下一条播放器", next != null && next != first);
+            waitForQueuedLocalPlayback(inst, next, nextAid, nextCid, 250);
+            assertEquals(1, lookups.get());
+            assertEquals(1, streams.get());
+            assertEquals(0, writes.get());
+            assertTrue(next.getIntent().getBooleanExtra(WatchLaterQueue.EXTRA_ACTIVE, false));
+            assertFalse(next.getIntent().getBooleanExtra(WatchLaterQueue.EXTRA_HAS_NEXT, true));
+            awaitDestroyed(inst, first, "自然播完的旧播放器应销毁");
+            inst.runOnMainSync(next::finish);
+            awaitDestroyed(inst, next, "退出的下一条播放器应销毁");
+            awaitDestroyed(inst, jump, "下一条正常返回后跳转页应自行退出");
+        } finally {
+            final JumpToPlayerActivity remainingJump = jump;
+            final Activity remainingFirst = first != null ? first
+                    : firstMonitor == null ? null : firstMonitor.getLastActivity();
+            final Activity remainingNext = next != null ? next
+                    : nextMonitor == null ? null : nextMonitor.getLastActivity();
+            inst.runOnMainSync(() -> {
+                // Finish the parent first on a failure, so outstanding callbacks cannot open another player.
+                finishIfOpen(remainingJump);
+                finishIfOpen(remainingNext);
+                finishIfOpen(remainingFirst);
+            });
+            inst.waitForIdleSync();
+            if (firstMonitor != null) inst.removeMonitor(firstMonitor);
+            if (nextMonitor != null) inst.removeMonitor(nextMonitor);
+            processClient.compareAndSet(fixture, oldClient);
+            SharedPreferences.Editor restore = prefs.edit();
+            if (savedPlayer == null) restore.remove("player");
+            else restore.putString("player", savedPlayer);
+            if (savedWbiKey == null) restore.remove("wbi_mixin_key");
+            else restore.putString("wbi_mixin_key", savedWbiKey);
+            Object savedWbiTime = saved.get("last_wbi_time");
+            if (savedWbiTime instanceof Long) restore.putLong("last_wbi_time", (Long) savedWbiTime);
+            else restore.remove("last_wbi_time");
+            for (String key : temporaryBooleans) {
+                Object value = saved.get(key);
+                if (value instanceof Boolean) restore.putBoolean(key, (Boolean) value);
+                else restore.remove(key);
+            }
+            restore.commit();
+        }
+    }
+
+    private static void finishIfOpen(Activity activity) {
+        if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) activity.finish();
+    }
+
+    private static void awaitDestroyed(Instrumentation inst, Activity activity, String message) {
+        long deadline = SystemClock.elapsedRealtime() + 5000L;
+        AtomicReference<Boolean> destroyed = new AtomicReference<>(false);
+        do {
+            inst.runOnMainSync(() -> destroyed.set(activity.isDestroyed()));
+            if (destroyed.get()) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail(message);
+    }
+
+    private static void waitForQueuedLocalPlayback(Instrumentation inst, PlayerActivity activity,
+            long aid, long cid, int position) {
+        long deadline = SystemClock.elapsedRealtime() + 12000L;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            AtomicReference<Boolean> ready = new AtomicReference<>(false);
+            inst.runOnMainSync(() -> {
+                try {
+                    assertEquals(aid, field("aid").getLong(activity));
+                    assertEquals(cid, field("cid").getLong(activity));
+                    ready.set(field("isPrepared").getBoolean(activity)
+                            && field("isPlaying").getBoolean(activity)
+                            && field("video_now").getInt(activity) >= position
+                            && field("textureFrameSerial").getLong(activity) > 1);
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            if (ready.get()) return;
+            SystemClock.sleep(100);
+        }
+        fail("没有播放预期的离线稿件 aid=" + aid + ", cid=" + cid);
     }
 
     @Test(timeout = 40000) public void pausedCacheSubtitleOffClearsTextInTheSameUiTurn() throws Exception {

@@ -16,7 +16,9 @@ import com.RobinNotBad.BiliClient.activity.DownloadActivity;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.api.HistoryApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.api.VideoInfoApi;
 import com.RobinNotBad.BiliClient.model.PlayerData;
+import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -37,6 +39,8 @@ public class JumpToPlayerActivity extends BaseActivity {
     PlayerData playerData;
 
     int download;
+    private long[] watchLaterQueue;
+    private Runnable watchLaterLookupTimeout;
 
     final ActivityResultLauncher<Intent> launcher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), new ActivityResultCallback<>() {
         @Override
@@ -44,6 +48,21 @@ public class JumpToPlayerActivity extends BaseActivity {
             int code = o.getResultCode();
             Intent result = o.getData();
             Logu.d("进度回调", "onActivityResult");
+            if (playerData != null) {
+                long nextAid = WatchLaterQueue.nextAfterPlayerResult(watchLaterQueue, playerData.aid,
+                        code == RESULT_OK,
+                        result != null && result.getBooleanExtra(WatchLaterQueue.EXTRA_ADVANCE, false),
+                        "terminalPlayer".equals(SharedPreferencesUtil.getString("player", "null")));
+                if (nextAid > 0) {
+                    // 旧播放器已负责退出上报；复用这个跳转页，避免每一条都在任务栈追加一层。
+                    prepareWatchLaterItem(nextAid);
+                    return;
+                }
+            }
+            if (playerData == null) {
+                finish();
+                return;
+            }
 
             //外部播放器(小电视/凉腕)不会回传 RESULT_OK，这里用进入播放前拿到的进度兜底，
             //否则番剧走外部播放器时进度会完全丢失（普通视频由详情页上报掩盖了这个问题）
@@ -126,6 +145,7 @@ public class JumpToPlayerActivity extends BaseActivity {
         title = playerData.title;
 
         download = intent.getIntExtra("download", 0);
+        if (download == 0) watchLaterQueue = intent.getLongArrayExtra(WatchLaterQueue.EXTRA_ITEMS);
 
         if (playerData.qn == -1) {
             playerData.requestedQn = NetworkPlaybackQuality.preferredQuality(this);
@@ -216,14 +236,70 @@ public class JumpToPlayerActivity extends BaseActivity {
     }
 
     @Override protected void onDestroy() {
-        if (textView != null) textView.removeCallbacks(addressTimeout);
+        if (textView != null) {
+            textView.removeCallbacks(addressTimeout);
+            if (watchLaterLookupTimeout != null) textView.removeCallbacks(watchLaterLookupTimeout);
+        }
         super.onDestroy();
+    }
+
+    private void prepareWatchLaterItem(long nextAid) {
+        int token = ++requestId;
+        textView.setText(R.string.watch_later_loading_next);
+        textView.setOnClickListener(null);
+        textView.removeCallbacks(addressTimeout);
+        Runnable lookupTimeout = () -> {
+            if (isFinishing() || isDestroyed() || token != requestId) return;
+            requestId++;
+            showWatchLaterRetry(nextAid);
+        };
+        watchLaterLookupTimeout = lookupTimeout;
+        textView.postDelayed(lookupTimeout, 25_000);
+        CenterThreadPool.run(() -> {
+            PlayerData next = null;
+            try {
+                VideoInfo info = VideoInfoApi.getVideoInfo(nextAid);
+                if (info != null && info.aid == nextAid && info.cids != null && !info.cids.isEmpty()) {
+                    next = info.toPlayerData(0);
+                    next.bvid = info.bvid;
+                }
+            } catch (Exception ignored) {
+                // 失败停在明确的下一条，不跳过用户选定的队列顺序，也不改服务器列表。
+            }
+            final PlayerData prepared = next;
+            runOnUiThread(() -> {
+                textView.removeCallbacks(lookupTimeout);
+                if (watchLaterLookupTimeout == lookupTimeout) watchLaterLookupTimeout = null;
+                if (token != requestId || isDestroyed() || isFinishing()) return;
+                if (prepared == null) {
+                    showWatchLaterRetry(nextAid);
+                    return;
+                }
+                playerData = prepared;
+                title = prepared.title;
+                getIntent().putExtra("data", prepared);
+                PlayerSentinel.begin("稍后再看连播下一条");
+                requestVideo();
+            });
+        });
+    }
+
+    private void showWatchLaterRetry(long nextAid) {
+        PlayerSentinel.finish();
+        textView.setText(R.string.watch_later_next_failed);
+        textView.setOnClickListener(view -> prepareWatchLaterItem(nextAid));
     }
 
     private void jump() {
         if (isDestroyed()) return;
         if (download == 0) {
             Intent intent = PlayerApi.jumpToPlayer(playerData);
+            if ("terminalPlayer".equals(SharedPreferencesUtil.getString("player", "null"))
+                    && playerData.isVideo() && WatchLaterQueue.contains(watchLaterQueue, playerData.aid)) {
+                intent.putExtra(WatchLaterQueue.EXTRA_ACTIVE, true);
+                intent.putExtra(WatchLaterQueue.EXTRA_HAS_NEXT,
+                        WatchLaterQueue.next(watchLaterQueue, playerData.aid) > 0);
+            }
             //只有内置播放器归哨兵管：外部播放器跑在别的进程，它崩了不该算到我们头上。
             //内置则继续挂标记，播放页正常销毁时才会清除
             if ("terminalPlayer".equals(SharedPreferencesUtil.getString("player", "null")))
