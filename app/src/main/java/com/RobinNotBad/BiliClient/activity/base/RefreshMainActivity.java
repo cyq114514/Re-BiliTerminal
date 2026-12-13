@@ -97,10 +97,6 @@ public class RefreshMainActivity extends InstanceActivity {
     private View pageTitle;
     private View scrollRefreshChip;
 
-    protected boolean shouldShowRefreshButton() {
-        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true);
-    }
-
     /**标题右留白随刷新按钮显隐：按钮在→预留芯片宽度；按钮不在→标题吃满宽度
      * （1.3.3 反馈：热门/热搜没有刷新按钮，标题却被布局里写死的 80dp 预留压窄）*/
     private int dp(int value) {

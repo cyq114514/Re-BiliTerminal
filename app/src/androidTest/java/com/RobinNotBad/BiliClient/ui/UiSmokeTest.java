@@ -34,7 +34,6 @@ import com.RobinNotBad.BiliClient.api.BgmCache;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
-import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.junit.After;
 import org.junit.Assume;
@@ -96,7 +95,6 @@ public class UiSmokeTest {
                 .putBoolean("usage_stats_enable", false)
                 .putString("usage_stats_last_day", today)
                 .putBoolean("player_ui_round", round)
-                .putBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true)
                 .putFloat("dpi", 1.0F);
         // 教程是独立 TutorialActivity；不预置已读会让它盖在目标页上，后续页面全部误判不可见。
         for (String tag : new String[]{"recommend", "video", "space", "update_install",

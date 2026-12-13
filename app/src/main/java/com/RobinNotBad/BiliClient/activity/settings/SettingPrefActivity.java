@@ -59,8 +59,9 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
                     "true"));
             sectionList.add(new SettingSection("title", "日常操作", "", "", ""));
             sectionList.add(new SettingSection("switch", "长按复制", "copy_enable", context.getString(R.string.desc_copy_enable), "true"));
-            sectionList.add(new SettingSection("switch", "显示主页刷新按钮", SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE,
-                    context.getString(R.string.desc_topbar_refresh), "true"));
+            //「显示主页刷新按钮」开关已删除（测52）：顶栏固定按钮让位给随页面滚动的刷新 chip，
+            //chip 由「qookie 页面样式 → 随滚动刷新按钮」(REFRESH_SCROLL_BUTTON_ENABLE) 控制；
+            //旧开关自测50 起已无消费者，留着只会让用户以为设置坏了。
             //长按标题栏呼出菜单（非圆屏）：隐藏视频详情页的回首页小房子，改为长按标题栏弹菜单；
             //圆屏下小房子本就隐藏，不受影响。
             sectionList.add(new SettingSection("switch", "长按标题栏呼出菜单", SharedPreferencesUtil.HOME_LONG_PRESS_MENU,

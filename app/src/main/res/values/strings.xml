@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">5测25哔哩终端</string>
+    <string name="app_name">5测26哔哩终端</string>
     <string name="setting_open_avatar_desc">用户头像</string>
     <string name="search_sort_button">排序</string>
     <string name="search_bgm_switch_on">番剧库补漏 · 开</string>
@@ -441,7 +441,6 @@
 
     <!-- 顶栏刷新胶囊 -->
     <string name="refresh">刷新</string>
-    <string name="desc_topbar_refresh">可下拉或长按顶栏时钟刷新。圆屏推荐页使用这两个手势，避免点菜单时误触刷新。</string>
 
     <!-- 动态详情：图文模式入口 -->
     <string name="dynamic_view_full">以图文模式查看（全文 / 多图）</string>
