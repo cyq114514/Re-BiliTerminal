@@ -111,6 +111,11 @@ public class DownloadService extends Service {
     // 仅在取出和删除队列行时持有类锁，网络和文件复制均在锁外。
     private static Mp4Resume currentMp4;
 
+    static boolean resumeEnabled(DownloadSection task) {
+        return task != null && "video".equals(task.downloadType) && "video_single".equals(task.type)
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.DOWNLOAD_MP4_RESUME, false);
+    }
+
     private boolean transferActive() {
         return started && !stopping;
     }
@@ -190,9 +195,7 @@ public class DownloadService extends Service {
                 final Mp4Resume resume;
                 synchronized (DownloadService.class) {
                     section_tmp = getFirst();
-                    resume = section_tmp != null && "video".equals(section_tmp.downloadType)
-                            && "video_single".equals(section_tmp.type)
-                            && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.DOWNLOAD_MP4_RESUME, false)
+                    resume = resumeEnabled(section_tmp)
                             ? new Mp4Resume(getCacheDir(), section_tmp.id, this::transferActive) : null;
                     currentMp4 = resume;
                 }

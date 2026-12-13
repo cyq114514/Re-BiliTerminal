@@ -79,14 +79,17 @@ public final class Mp4Resume implements CompletedDownload.Active {
         }
     }
 
-    private static boolean exact(Response r, HttpUrl url, long length) {
+    private static boolean identityMedia(Response r) {
         String type = r.header("Content-Type", "").split(";", 2)[0].trim();
-        return r.request().url().equals(url) && r.body() != null
+        return r.body() != null
                 && ("video/mp4".equalsIgnoreCase(type) || "application/octet-stream".equalsIgnoreCase(type))
                 && r.headers("Content-Type").size() == 1
-                && r.header("Transfer-Encoding") == null
                 && r.headers("Content-Encoding").size() <= 1
-                && "identity".equalsIgnoreCase(r.header("Content-Encoding", "identity"))
+                && "identity".equalsIgnoreCase(r.header("Content-Encoding", "identity"));
+    }
+
+    private static boolean exactLength(Response r, long length) {
+        return r.header("Transfer-Encoding") == null
                 && r.headers("Content-Length").size() == 1
                 && Long.toString(length).equals(r.header("Content-Length"))
                 && r.body().contentLength() == length;
@@ -115,7 +118,8 @@ public final class Mp4Resume implements CompletedDownload.Active {
                 if (offset > 0 && offset < total && get()) {
                     try (Response r = fetch.get(headers(offset, tag))) {
                         String range = "bytes " + offset + "-" + (total - 1) + "/" + total;
-                        if (r.code() == 206 && exact(r, url, total - offset)
+                        if (r.code() == 206 && url.equals(r.request().url())
+                                && identityMedia(r) && exactLength(r, total - offset)
                                 && r.headers("ETag").size() == 1 && tag.equals(r.header("ETag"))
                                 && r.headers("Content-Range").size() == 1 && range.equals(r.header("Content-Range"))) {
                             return receive(r, target, key, tag, offset, total, progress);
@@ -130,10 +134,14 @@ public final class Mp4Resume implements CompletedDownload.Active {
             if (!get()) return Result.CANCELED;
             try (Response r = fetch.get(headers(0, null))) {
                 if (total <= 0) return CompletedDownload.save(r, target, true, this, progress);
-                if (r.code() != 200 || r.header("Content-Range") != null
-                        || !exact(r, r.request().url(), total)) {
+                if (r.code() != 200 || r.header("Content-Range") != null || !identityMedia(r)) {
                     return Result.RESPONSE_ERROR;
                 }
+                // 分块传输不能建立续传点，但可用取流时的大小校验完整 GET。
+                if (r.header("Content-Length") == null && r.body().contentLength() < 0) {
+                    return CompletedDownload.publish(r.body().byteStream(), target, total, this, progress);
+                }
+                if (!exactLength(r, total)) return Result.RESPONSE_ERROR;
                 String tag = r.header("ETag", "");
                 if (!eligible || !url.equals(r.request().url())
                         || r.headers("ETag").size() != 1 || !TAG.matcher(tag).matches()

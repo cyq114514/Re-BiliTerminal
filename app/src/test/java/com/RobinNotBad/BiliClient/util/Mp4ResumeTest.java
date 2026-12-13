@@ -1,8 +1,5 @@
 package com.RobinNotBad.BiliClient.util;
 
-import com.sun.net.httpserver.HttpsConfigurator;
-import com.sun.net.httpserver.HttpsServer;
-
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
@@ -13,14 +10,12 @@ import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
 import java.io.InputStream;
-import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.nio.file.Files;
 import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
 import java.util.StringJoiner;
 import java.util.List;
-import java.util.concurrent.ConcurrentLinkedQueue;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -40,9 +35,8 @@ public class Mp4ResumeTest {
     @Rule public TemporaryFolder tmp = new TemporaryFolder();
     private static OkHttpClient client;
     private static SSLContext context;
-    private final ConcurrentLinkedQueue<String[]> replies = new ConcurrentLinkedQueue<>();
-    private final List<String> requests = new java.util.concurrent.CopyOnWriteArrayList<>();
-    private HttpsServer server;
+    private List<String> requests;
+    private DownloadLoopback server;
     private File cache, target;
     private HttpUrl url;
     private static final String TAG = "\"v1\"";
@@ -78,33 +72,25 @@ public class Mp4ResumeTest {
         cache = tmp.newFolder("private");
         target = tmp.newFile("video.mp4");
         Files.write(target.toPath(), "old".getBytes(UTF_8));
-        server = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.setHttpsConfigurator(new HttpsConfigurator(context));
-        server.createContext("/", x -> {
-            requests.add(x.getRequestHeaders().getFirst("Range") + "/" + x.getRequestHeaders().getFirst("If-Range"));
-            String[] r = replies.remove();
-            x.getResponseHeaders().set("Content-Type", "video/mp4");
-            if (r[1] != null) x.getResponseHeaders().set("ETag", r[1]);
-            if (r[2] != null) x.getResponseHeaders().set("Content-Range", r[2]);
-            x.getResponseHeaders().set("Connection", "close");
-            x.sendResponseHeaders(Integer.parseInt(r[0]), Integer.parseInt(r[3]));
-            try {
-                x.getResponseBody().write(r[4].getBytes(UTF_8));
-                x.getResponseBody().flush();
-            } finally {
-                x.close();
-            }
-        });
-        server.start();
-        url = HttpUrl.parse("https://127.0.0.1:" + server.getAddress().getPort() + "/one.mp4?sig=secret");
+        server = new DownloadLoopback(context.getServerSocketFactory().createServerSocket());
+        requests = server.requests;
+        url = HttpUrl.parse("https://127.0.0.1:" + server.port() + "/one.mp4?sig=secret");
     }
 
-    @After public void stop() {
-        if (server != null) server.stop(0);
+    @After public void stop() throws Exception {
+        if (server != null) server.close();
     }
 
     private void send(int status, String tag, String range, int length, String bytes) {
-        replies.add(new String[]{String.valueOf(status), tag, range, String.valueOf(length), bytes});
+        String headers = "HTTP/1.1 " + status + " Test\r\nContent-Type: video/mp4\r\nConnection: close\r\n";
+        if (tag != null) headers += "ETag: " + tag + "\r\n";
+        if (range != null) headers += "Content-Range: " + range + "\r\n";
+        if (length == 0) {
+            server.reply(headers + "Transfer-Encoding: chunked\r\n\r\n" + Integer.toHexString(bytes.length())
+                    + "\r\n" + bytes + "\r\n0\r\n\r\n");
+        } else {
+            server.reply(headers + "Content-Length: " + length + "\r\n\r\n" + bytes);
+        }
     }
 
     private CompletedDownload.Result run(Mp4Resume task, int qn, CompletedDownload.Progress progress) {
@@ -122,7 +108,7 @@ public class Mp4ResumeTest {
     private void interrupt() throws Exception {
         send(200, TAG, null, 6, "abc");
         assertEquals(RESPONSE_ERROR, run(restart(), 80, null));
-        assertEquals("old", Files.readString(target.toPath()));
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
         assertEquals(1, cache.list().length);
         String raw = new String(Files.readAllBytes(cache.listFiles()[0].toPath()), UTF_8);
         assertFalse(raw.contains("secret"));
@@ -158,12 +144,12 @@ public class Mp4ResumeTest {
                 url.toString(), cache.getPath(), target.getPath()).inheritIO().start();
         assertTrue(child.waitFor(30, java.util.concurrent.TimeUnit.SECONDS));
         assertEquals(0, child.exitValue());
-        assertEquals("old", Files.readString(target.toPath()));
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
         url = url.newBuilder().query("sig=fresh").build();
         send(206, TAG, "bytes 3-5/6", 3, "def");
         assertEquals(OK, run(restart(), 80, null));
         assertEquals("bytes=3-/\"v1\"", requests.get(1));
-        assertEquals("abcdef", Files.readString(target.toPath()));
+        assertEquals("abcdef", new String(Files.readAllBytes(target.toPath()), UTF_8));
         assertEquals(0, cache.list().length);
     }
 
@@ -183,7 +169,7 @@ public class Mp4ResumeTest {
             }
             send(200, TAG, null, 6, "newest");
             assertEquals(OK, run(restart(), 80, null));
-            assertEquals("newest", Files.readString(target.toPath()));
+            assertEquals("newest", new String(Files.readAllBytes(target.toPath()), UTF_8));
             assertEquals("null/null", requests.get(requests.size() - 1));
         }
     }
@@ -204,10 +190,23 @@ public class Mp4ResumeTest {
         task.cancel(4);
         send(206, TAG, "bytes 3-5/6", 3, "def");
         assertEquals(CANCELED, run(task, 80, (done, total) -> task.cancel(3)));
-        assertEquals("old", Files.readString(target.toPath()));
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
         assertEquals(0, cache.list().length);
         assertEquals(CANCELED, run(task, 80, null));
         assertEquals(2, requests.size());
+    }
+
+    @Test public void chunkedOnlyWorksAsVerifiedFullDownload() throws Exception {
+        interrupt();
+        send(206, TAG, "bytes 3-5/6", 0, "def");
+        send(200, TAG, null, 0, "short");
+        assertEquals(RESPONSE_ERROR, run(restart(), 80, null));
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
+        assertEquals(0, cache.list().length);
+        send(200, TAG, null, 0, "whole!");
+        assertEquals(OK, run(restart(), 80, null));
+        assertEquals("whole!", new String(Files.readAllBytes(target.toPath()), UTF_8));
+        assertEquals("null/null", requests.get(3));
     }
 
     @Test public void weakOrAbsentTagCannotSeedResume() throws Exception {
@@ -215,7 +214,7 @@ public class Mp4ResumeTest {
             send(200, tag, null, 6, "abc");
             assertEquals(RESPONSE_ERROR, run(restart(), 80, null));
             assertEquals(0, cache.list().length);
-            assertEquals("old", Files.readString(target.toPath()));
+            assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
         }
     }
 }

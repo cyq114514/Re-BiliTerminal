@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import androidx.test.core.app.ApplicationProvider;
 
 import com.RobinNotBad.BiliClient.model.PlayerData;
+import com.RobinNotBad.BiliClient.util.DownloadLoopback;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
@@ -60,19 +61,12 @@ public class VideoRequestQualityTest {
         raw.put("quality", 80);
         first.remove("backup_url");
         raw.getJSONArray("durl").put(new JSONObject().put("url", "https://example.org/second.mp4"));
-        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
-                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
-        byte[] bytes = response.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        server.createContext("/playurl", exchange -> {
-            exchange.sendResponseHeaders(200, bytes.length);
-            try (java.io.OutputStream out = exchange.getResponseBody()) {
-                out.write(bytes);
-            }
-        });
-        server.start();
-        try {
+        try (DownloadLoopback server = new DownloadLoopback(new java.net.ServerSocket())) {
+            String json = response.toString();
+            server.reply("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                    + json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + "\r\n\r\n" + json);
             PlayerApi.getMp4ForDownload(d, ignored -> {
-                java.net.URL local = new java.net.URL("http://127.0.0.1:" + server.getAddress().getPort() + "/playurl");
+                java.net.URL local = new java.net.URL("http://127.0.0.1:" + server.port() + "/playurl");
                 try (java.io.InputStream in = local.openConnection(java.net.Proxy.NO_PROXY).getInputStream()) {
                     return new JSONObject(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
                 }
@@ -81,8 +75,6 @@ public class VideoRequestQualityTest {
         } catch (PlayerApi.SegmentedDownload expected) {
             assertTrue(d.videoUrls.isEmpty());
             assertEquals("", d.videoUrl);
-        } finally {
-            server.stop(0);
         }
     }
 
