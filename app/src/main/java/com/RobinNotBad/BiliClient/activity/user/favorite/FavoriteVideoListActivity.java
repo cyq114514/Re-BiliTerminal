@@ -115,7 +115,28 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     }
 
     private void setupSearch() {
-        findViewById(R.id.filterBar).setVisibility(View.VISIBLE);
+        View filterBar = findViewById(R.id.filterBar);
+        if (screenProfile.roundUi) {
+            final int originalLeft = filterBar.getPaddingLeft();
+            final int originalRight = filterBar.getPaddingRight();
+            filterBar.addOnLayoutChangeListener((bar, l, t, r, b, ol, ot, or, ob) -> {
+                int[] position = new int[2];
+                bar.getLocationInWindow(position);
+                int centerY = screenProfile.heightPx / 2;
+                int distance = Math.max(Math.abs(centerY - position[1]),
+                        Math.abs(centerY - (position[1] + bar.getHeight())));
+                int chord = RoundGeometry.maxHeightForWidth(screenProfile.heightPx,
+                        screenProfile.widthPx, 2 * distance);
+                if (chord <= 0) return;
+                int inset = Math.max(0, (bar.getWidth() - chord + 1) / 2 + 1);
+                int left = Math.max(originalLeft, inset);
+                int right = Math.max(originalRight, inset);
+                if (left != bar.getPaddingLeft() || right != bar.getPaddingRight()) {
+                    bar.setPadding(left, bar.getPaddingTop(), right, bar.getPaddingBottom());
+                }
+            });
+        }
+        filterBar.setVisibility(View.VISIBLE);
         moreAction = findViewById(R.id.filterUnfinished);
         moreAction.setVisibility(View.GONE);
         moreAction.setText(R.string.favorite_search_more);
