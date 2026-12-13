@@ -702,7 +702,7 @@ public class SearchActivity extends InstanceActivity {
         int h = header.getHeight();
         if (h <= 0) h = searchHeaderHeight;
         if (h <= 0) return 0;
-        return h + ToolsUtil.dp2px(6f);
+        return h + ToolsUtil.dp2px(2f);
     }
 
     private void syncHeaderPadding() {
