@@ -593,6 +593,11 @@
             android:label="关于"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.SupportSnapshotActivity"
+            android:exported="false"
+            android:label="@string/pagename_support_snapshot"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.UpdateLogActivity"
             android:exported="false"
             android:label="历史更新日志"
