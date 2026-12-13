@@ -1,0 +1,140 @@
+package com.RobinNotBad.BiliClient.adapter.video;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.content.Context;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.widget.TextView;
+
+import androidx.appcompat.view.ContextThemeWrapper;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.test.core.app.ApplicationProvider;
+
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+import java.util.Collections;
+
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = 33)
+public class VideoCardCoverStyleTest {
+    private static final String STYLE = SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE;
+    private static final String ONLY_RECOMMEND = SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND;
+    private static final String TITLE_SIZE = SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE;
+    private static final VideoCard CARD =
+            new VideoCard("示例标题", "UP", "1 万观看", "", 1L, "BV1", "video");
+
+    @Before
+    @After
+    public void resetPreferences() {
+        ApplicationProvider.getApplicationContext();
+        SharedPreferencesUtil.removeValue(STYLE);
+        SharedPreferencesUtil.removeValue(ONLY_RECOMMEND);
+        SharedPreferencesUtil.removeValue(TITLE_SIZE);
+        flushPreferences();
+    }
+
+    private static void flushPreferences() {
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static Context context() {
+        return new ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.Theme_BiliClient);
+    }
+
+    private static RecyclerView cardList(Context context) {
+        RecyclerView list = new RecyclerView(context);
+        list.setLayoutManager(new LinearLayoutManager(context));
+        return list;
+    }
+
+    private static VideoCardAdapter adapter(Context context, boolean isRecommendationPage) {
+        return new VideoCardAdapter(context, Collections.singletonList(CARD), isRecommendationPage);
+    }
+
+    @Test
+    public void coverStyleIsOptInAndOnlyEnabledOnTheRequestedPages() {
+        Context context = context();
+        RecyclerView list = cardList(context);
+        VideoCardAdapter normal = adapter(context, false);
+        assertEquals(0, normal.getItemViewType(0));
+        assertNull(normal.onCreateViewHolder(list, 0).itemView.findViewById(R.id.cover_shade));
+
+        SharedPreferencesUtil.putBoolean(STYLE, true);
+        assertEquals(1, adapter(context, false).getItemViewType(0));
+
+        SharedPreferencesUtil.putBoolean(ONLY_RECOMMEND, true);
+        assertEquals(0, adapter(context, false).getItemViewType(0));
+        assertEquals(1, adapter(context, true).getItemViewType(0));
+    }
+
+    @Test
+    public void preferenceChangesInvalidateExistingRecyclerAndNewStyleImmediatelyApplies() {
+        Context context = context();
+        RecyclerView list = cardList(context);
+        VideoCardAdapter adapter = adapter(context, false);
+        int[] notifications = {0};
+        RecyclerView.AdapterDataObserver observer = new RecyclerView.AdapterDataObserver() {
+            @Override public void onChanged() { notifications[0]++; }
+        };
+        adapter.registerAdapterDataObserver(observer);
+        list.setAdapter(adapter);
+        flushPreferences();
+        assertEquals(0, notifications[0]);
+
+        SharedPreferencesUtil.putBoolean(STYLE, true);
+        SharedPreferencesUtil.putInt(TITLE_SIZE, 21);
+        flushPreferences();
+        assertEquals(1, notifications[0]);
+        assertEquals(1, adapter.getItemViewType(0));
+        VideoCardHolder holder = adapter.onCreateViewHolder(list, adapter.getItemViewType(0));
+        assertNotNull(holder.itemView.findViewById(R.id.cover_shade));
+        adapter.setHighlightKeyword("示例");
+        adapter.onBindViewHolder(holder, 0);
+        assertTitleSp(context, holder, 21);
+
+        SharedPreferencesUtil.putInt(TITLE_SIZE, 42);
+        flushPreferences();
+        assertEquals(2, notifications[0]);
+        adapter.onBindViewHolder(holder, 0);
+        assertTitleSp(context, holder, 24);
+
+        SharedPreferencesUtil.putBoolean(ONLY_RECOMMEND, true);
+        flushPreferences();
+        assertEquals(3, notifications[0]);
+        assertEquals(0, adapter.getItemViewType(0));
+
+        list.setAdapter(null);
+        SharedPreferencesUtil.putBoolean(ONLY_RECOMMEND, false);
+        flushPreferences();
+        assertEquals(3, notifications[0]);
+        list.setAdapter(adapter);
+        flushPreferences();
+        assertEquals(4, notifications[0]);
+        assertEquals(1, adapter.getItemViewType(0));
+        list.setAdapter(null);
+        adapter.unregisterAdapterDataObserver(observer);
+    }
+
+    private static void assertTitleSp(Context context, VideoCardHolder holder, int sp) {
+        TextView title = holder.itemView.findViewById(R.id.text_title);
+        float expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp,
+                context.getResources().getDisplayMetrics());
+        assertEquals(expected, title.getTextSize(), 0.6f);
+    }
+}

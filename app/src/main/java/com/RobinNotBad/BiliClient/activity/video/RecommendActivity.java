@@ -122,7 +122,7 @@ public class RecommendActivity extends RefreshMainActivity {
                     videoCardList.addAll(filtered);
                     if (firstRefresh) {
                         firstRefresh = false;
-                        videoCardAdapter = new VideoCardAdapter(this, videoCardList);
+                        videoCardAdapter = new VideoCardAdapter(this, videoCardList, true);
                         setAdapter(videoCardAdapter);
                     } else if (videoCardAdapter != null) {
                         videoCardAdapter.notifyItemRangeInserted(start, filtered.size());

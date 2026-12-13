@@ -1,0 +1,56 @@
+package com.RobinNotBad.BiliClient.activity.message;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import android.app.Application;
+import android.content.Context;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+
+import androidx.appcompat.view.ContextThemeWrapper;
+import androidx.test.core.app.ApplicationProvider;
+
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.widget.BowSendButton;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33, application = Application.class, qualifiers = "w192dp-h192dp-round-watch")
+public class QookiePrivateMsgLayoutTest {
+    @Test
+    public void onlyQookieRoundLayoutUsesNewComposer() {
+        assertTrue(PrivateMsgActivity.useQookieCompose(true, true, true));
+        assertFalse(PrivateMsgActivity.useQookieCompose(true, false, true));
+        assertFalse(PrivateMsgActivity.useQookieCompose(false, true, true));
+        assertFalse(PrivateMsgActivity.useQookieCompose(true, true, false));
+    }
+
+    @Test
+    public void bothLayoutsKeepIllustrationAndSeparateSendControls() {
+        Context context = new ContextThemeWrapper(ApplicationProvider.getApplicationContext(),
+                R.style.Theme_BiliClient);
+        View classic = LayoutInflater.from(context).inflate(R.layout.activity_private_msg, null);
+        View qookie = LayoutInflater.from(context).inflate(R.layout.activity_private_msg_qookie, null);
+        for (View layout : new View[] {classic, qookie}) {
+            assertTrue(layout.findViewById(R.id.msg_input_et) instanceof EditText);
+            assertNotNull(layout.findViewById(R.id.msg_view));
+            assertNotNull(layout.findViewById(R.id.pageName));
+            View loading = layout.findViewById(R.id.msg_loading);
+            assertTrue(loading instanceof ImageView);
+            assertEquals(context.getString(R.string.loading_hint), loading.getContentDescription());
+        }
+        assertTrue(classic.findViewById(R.id.send_btn) instanceof ImageButton);
+        assertTrue(qookie.findViewById(R.id.send_btn) instanceof BowSendButton);
+        assertEquals(View.GONE, qookie.findViewById(R.id.layout_input_box).getVisibility());
+    }
+}

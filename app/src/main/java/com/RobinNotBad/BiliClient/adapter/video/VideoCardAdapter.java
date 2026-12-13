@@ -1,6 +1,9 @@
 package com.RobinNotBad.BiliClient.adapter.video;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -43,6 +46,22 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     OnItemLongClickListener longClickListener;
     /** 搜索结果命中词高亮：只影响标题渲染，其它列表为 null */
     private String highlightKeyword;
+    private final boolean recommendationPage;
+    private boolean coverStyle;
+    private int coverTitleSize;
+    private int attachedLists;
+    private SharedPreferences coverPreferences;
+    private final Handler coverHandler = new Handler(Looper.getMainLooper());
+    private final Runnable syncCover = this::syncCoverStyle;
+    private final SharedPreferences.OnSharedPreferenceChangeListener coverListener = (prefs, key) -> {
+        if (key == null || SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE.equals(key)
+                || SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND.equals(key)
+                || SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE.equals(key)) {
+            // Coalesce preference imports/resets and don't notify during RecyclerView layout.
+            coverHandler.removeCallbacks(syncCover);
+            coverHandler.post(syncCover);
+        }
+    };
 
     // ==================== 多选模式（仅需要的页面开启，如收藏夹批量管理） ====================
     private boolean selectionMode = false;
@@ -91,8 +110,56 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     }
 
     public VideoCardAdapter(Context context, List<VideoCard> videoCardList) {
+        this(context, videoCardList, false);
+    }
+
+    public VideoCardAdapter(Context context, List<VideoCard> videoCardList, boolean recommendationPage) {
         this.context = context;
         this.videoCardList = videoCardList;
+        this.recommendationPage = recommendationPage;
+        coverStyle = readCoverStyle();
+        coverTitleSize = VideoCardHolder.coverTitleSize();
+    }
+
+    private boolean readCoverStyle() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false)
+                && (recommendationPage || !SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false));
+    }
+
+    private void syncCoverStyle() {
+        boolean newStyle = readCoverStyle();
+        int newSize = VideoCardHolder.coverTitleSize();
+        boolean changed = coverStyle != newStyle || (newStyle && coverTitleSize != newSize);
+        coverStyle = newStyle;
+        coverTitleSize = newSize;
+        if (changed) notifyDataSetChanged();
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        if (++attachedLists == 1) {
+            coverPreferences = SharedPreferencesUtil.sharedPreferences;
+            if (coverPreferences != null) coverPreferences.registerOnSharedPreferenceChangeListener(coverListener);
+        }
+        coverHandler.removeCallbacks(syncCover);
+        coverHandler.post(syncCover);
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView);
+        if (--attachedLists == 0) {
+            if (coverPreferences != null) coverPreferences.unregisterOnSharedPreferenceChangeListener(coverListener);
+            coverPreferences = null;
+            coverHandler.removeCallbacks(syncCover);
+        }
+    }
+
+    @Override
+    public int getItemViewType(int position) {
+        return coverStyle ? 1 : 0;
     }
 
     public void setOnLongClickListener(OnItemLongClickListener listener) {
@@ -107,7 +174,8 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     @NonNull
     @Override
     public VideoCardHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(this.context).inflate(R.layout.cell_video_list, parent, false);
+        int layout = viewType == 1 ? R.layout.cell_video_list_cover : R.layout.cell_video_list;
+        View view = LayoutInflater.from(this.context).inflate(layout, parent, false);
         return new VideoCardHolder(view);
     }
 

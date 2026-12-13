@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.util.RoundQookie;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder;
 import com.RobinNotBad.BiliClient.util.CrashTrace;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -38,6 +39,8 @@ public class SettingUIActivity extends BaseActivity {
     private EditText rotaryRecyclerInput, rotaryScrollInput;
     private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
     private SwitchMaterial liquidGlass;
+    private SwitchMaterial coverCard, coverOnlyRecommend;
+    private EditText coverTitleSizeInput;
     private EditText bgDimInput;
     private SwitchMaterial bgSwitch;
     private TextView bgImageState;
@@ -170,6 +173,19 @@ public class SettingUIActivity extends BaseActivity {
                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, isChecked);
                 MsgUtil.showMsg(isChecked ? "已开启液态玻璃\n返回其他页面后生效" : "已关闭液态玻璃");
             });
+            coverCard = findViewById(R.id.switch_cover_card);
+            coverOnlyRecommend = findViewById(R.id.switch_cover_only_recommend);
+            coverTitleSizeInput = findViewById(R.id.ui_cover_title_size_input);
+            coverCard.setChecked(SharedPreferencesUtil.getBoolean(
+                    SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false));
+            coverOnlyRecommend.setChecked(SharedPreferencesUtil.getBoolean(
+                    SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false));
+            coverTitleSizeInput.setText(String.valueOf(VideoCardHolder.coverTitleSize()));
+            coverCard.setOnCheckedChangeListener((button, checked) ->
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, checked));
+            coverOnlyRecommend.setOnCheckedChangeListener((button, checked) ->
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, checked));
+
             SwitchMaterial newUi = findViewById(R.id.switch_new_ui);
             newUi.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true));
             newUi.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -468,6 +484,10 @@ public class SettingUIActivity extends BaseActivity {
                                 if (cardStrokeInput != null) cardStrokeInput.setText("100");
                                 if (animScaleInput != null) animScaleInput.setText("100");
                                 if (liquidGlass != null) liquidGlass.setChecked(false);
+                                coverCard.setChecked(false);
+                                coverOnlyRecommend.setChecked(false);
+                                coverTitleSizeInput.setText(String.valueOf(VideoCardHolder.COVER_TITLE_SIZE_DEFAULT));
+                                saveCoverTitleSize();
                                 //主题配色一并恢复：#FE679A 及其派生色与原版完全一致
                                 ThemeManager.resetToDefault();
                                 updateBgImageState();
@@ -531,7 +551,23 @@ public class SettingUIActivity extends BaseActivity {
     protected void onPause() {
         // 返回上一页时，onDestroy 晚于上一页的 onStart。
         if (uiPaddingH != null && uiPaddingV != null) savePadding();
+        saveCoverTitleSize();
         super.onPause();
+    }
+
+    private void saveCoverTitleSize() {
+        if (coverTitleSizeInput == null) return;
+        int size = VideoCardHolder.coverTitleSize();
+        try {
+            size = VideoCardHolder.clampCoverTitleSize(
+                    Integer.parseInt(coverTitleSizeInput.getText().toString().trim()));
+        } catch (NumberFormatException ignored) {
+            // Empty or invalid input leaves the previous size unchanged.
+        }
+        String saved = String.valueOf(size);
+        if (!saved.contentEquals(coverTitleSizeInput.getText())) coverTitleSizeInput.setText(saved);
+        if (size != VideoCardHolder.coverTitleSize())
+            SharedPreferencesUtil.putInt(SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE, size);
     }
 
     private void savePadding() {

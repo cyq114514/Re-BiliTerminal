@@ -31,9 +31,9 @@ public class SettingChanges30Test {
     }
 
     @Test
-    public void themePageOnlyKeepsIntroAuthorAndPlayerEntry() {
+    public void themePageKeepsIntroAuthorAndPlayerAndLinksNewFeatureSettings() {
         List<SettingSection> s = SettingQookieThemeActivity.buildSections(ctx());
-        assertEquals(4, s.size());
+        assertEquals(6, s.size());
         assertEquals("text", s.get(1).type);
         assertEquals("open", s.get(2).type);
         assertEquals("@qcumber100", s.get(2).name);
@@ -41,6 +41,10 @@ public class SettingChanges30Test {
         assertEquals("作者卡片应带头像", SettingQookieThemeActivity.AUTHOR_MID, s.get(2).avatarMid);
         assertEquals("播放器设置", s.get(3).name);
         assertEquals(SettingQookiePlayerActivity.class.getName(), s.get(3).id);
+        assertEquals("open", s.get(4).type);
+        assertEquals(SettingQookiePrivateMsgActivity.class.getName(), s.get(4).id);
+        assertEquals("open", s.get(5).type);
+        assertEquals(SettingQookieMenuActivity.class.getName(), s.get(5).id);
     }
 
     @Test

@@ -17,6 +17,8 @@ import android.util.Pair;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityManager;
+import android.widget.RelativeLayout;
 import android.widget.LinearLayout;
 
 import androidx.lifecycle.Lifecycle;
@@ -47,6 +49,8 @@ import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
 import com.RobinNotBad.BiliClient.adapter.MenuGridAdapter;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView;
+import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
+import com.RobinNotBad.BiliClient.util.QookieWheelPaging;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -88,6 +92,10 @@ public class MenuActivity extends BaseActivity {
     };
     /** 根菜单双击返回：第一次提示，2 秒内第二次才退出（兼容手表右滑模拟返回键） */
     private long lastBackPressedAt;
+    private int wheelPage;
+    private WheelMenuView wheelMenu;
+    private View standardMenu;
+    private List<String> wheelKeys;
 
     /**
      * 动态/消息未读数由启动后的后台任务写入 SharedPreferences。
@@ -272,6 +280,17 @@ public class MenuActivity extends BaseActivity {
             }
         }
 
+        // Default to the standard, accessible menu, including for existing Qookie users.
+        AccessibilityManager accessibility =
+                (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        boolean touchExploration = accessibility != null && accessibility.isTouchExplorationEnabled();
+        if (QookieWheelPaging.shouldUseWheel(getScreenProfile().roundUi,
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false),
+                touchExploration)) {
+            setupWheelMenu(btnList, findViewById(newUi ? R.id.menu_grid : R.id.menu_scroll));
+        }
+
         //把 onCreate 期间可能刚刚返回的未读数补到菜单上（旧版按钮/新版徽章都走这里）
         refreshBadges();
 
@@ -332,6 +351,110 @@ public class MenuActivity extends BaseActivity {
             dynamicButton.setText(btnText);
         }
         if (messageButton != null) updateLegacyMessageBadge(messageNum);
+        if (wheelMenu != null) {
+            wheelMenu.setBadge("dynamic", dynamicNum);
+            wheelMenu.setBadge("message", messageNum);
+        }
+    }
+
+    private void setupWheelMenu(List<String> keys, View standard) {
+        MenuActivity activity = this;
+        View title = findViewById(R.id.top);
+        RelativeLayout parent = (RelativeLayout) title.getParent();
+        standardMenu = standard;
+        wheelKeys = new ArrayList<>(keys);
+        wheelMenu = new WheelMenuView(this);
+        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        params.addRule(RelativeLayout.BELOW, R.id.top);
+        parent.addView(wheelMenu, params);
+        standardMenu.setVisibility(View.GONE);
+        int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
+        wheelMenu.setStyle(style == 1 ? WheelMenuView.STYLE_FAN : WheelMenuView.STYLE_WHEEL);
+        wheelMenu.setListener(new WheelMenuView.Listener() {
+            @Override public void onItemClick(String key) {
+                int pages = QookieWheelPaging.pageCount(wheelKeys.size());
+                if ("__next".equals(key)) {
+                    wheelPage = QookieWheelPaging.nextPage(wheelPage, pages);
+                    bindWheelPage();
+                } else if ("__prev".equals(key)) {
+                    wheelPage = QookieWheelPaging.prevPage(wheelPage, pages);
+                    bindWheelPage();
+                } else {
+                    killAndJump(key);
+                }
+            }
+
+            @Override public void onItemLongClick(String key) {
+                handleMenuLongClick(key);
+            }
+
+            @Override public void onSwipeBack() {
+                activity.onBackPressed();
+            }
+
+            @Override public void onCancel() {
+                parent.removeView(wheelMenu);
+                wheelMenu = null;
+                standardMenu.setVisibility(View.VISIBLE);
+            }
+        });
+        bindWheelPage();
+    }
+
+    /**
+     * 把当前页的菜单键喂给环形菜单（含分页翻页键）。
+     *
+     * <p>槽位布局见 {@link QookieWheelPaging}：0 号正上是「上一页」、4 号正下是「下一页」，
+     * 其余 6 格放内容。两个翻页键常驻（单页时整块翻页键都不放），页码由纯函数夹住，
+     * 循环翻页保证每页双向可达。空槽位不画按钮，见 WheelMenuView 的空项跳过逻辑。
+     */
+    private void bindWheelPage() {
+        if (wheelMenu == null || wheelKeys == null) return;
+        int total = wheelKeys.size();
+        int pages = QookieWheelPaging.pageCount(total);
+        wheelPage = QookieWheelPaging.clampPage(wheelPage, pages);
+        java.util.List<WheelMenuView.WheelItem> items = new ArrayList<>();
+        if (pages == 1) {
+            //单页：不占翻页槽，8 个位置全部给内容（也顺带保留 >6 项时的紧凑排布）
+            for (String k : wheelKeys) items.add(wheelItem(k));
+            wheelMenu.setItems(items);
+            return;
+        }
+        int[] indices = QookieWheelPaging.contentIndices(wheelPage, total);
+        for (int slot = 0; slot < QookieWheelPaging.SLOTS; slot++) {
+            if (slot == QookieWheelPaging.PREV_SLOT) {
+                items.add(new WheelMenuView.WheelItem("__prev", "上一页", menuIconRes("__prev")));
+                continue;
+            }
+            if (slot == QookieWheelPaging.NEXT_SLOT) {
+                items.add(new WheelMenuView.WheelItem("__next", "下一页", menuIconRes("__next")));
+                continue;
+            }
+            String key = null;
+            for (int i = 0; i < QookieWheelPaging.CONTENT_SLOTS.length; i++) {
+                if (QookieWheelPaging.CONTENT_SLOTS[i] != slot) continue;
+                if (i < indices.length) key = wheelKeys.get(indices[i]);
+                break;
+            }
+            //空槽位：key 与图标都为空的占位，WheelMenuView 直接跳过不画，也不会命中
+            items.add(key != null ? wheelItem(key) : new WheelMenuView.WheelItem("", "", 0));
+        }
+        wheelMenu.setItems(items);
+    }
+
+    /** 构造轮盘菜单项：动态/消息带上当前未读数，显示红点角标。 */
+    private WheelMenuView.WheelItem wheelItem(String key) {
+        int badge = 0;
+        if ("dynamic".equals(key)) badge = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
+        else if ("message".equals(key)) badge = MessageApi.getMenuUnreadCount();
+        return new WheelMenuView.WheelItem(key, wheelLabel(key), menuIconRes(key), badge);
+    }
+
+    private String wheelLabel(String key) {
+        if ("exit".equals(key)) return "退出";
+        if ("login".equals(key)) return "登录";
+        return Objects.requireNonNull(btnNames.get(key)).first;
     }
 
     private void updateLegacyMessageBadge(int count) {
@@ -406,6 +529,10 @@ public class MenuActivity extends BaseActivity {
                 return R.drawable.icon_setting;
             case "exit":
                 return R.drawable.icon_logout;
+            case "__next":
+                return R.drawable.arrow_down;
+            case "__prev":
+                return R.drawable.arrow_up;
             default:
                 return R.drawable.icon_menu;
         }

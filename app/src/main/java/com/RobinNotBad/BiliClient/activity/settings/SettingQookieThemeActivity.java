@@ -45,6 +45,10 @@ public class SettingQookieThemeActivity extends RefreshListActivity {
         list.add(new SettingSection("open", "播放器设置", SettingQookiePlayerActivity.class.getName(),
                 "随心按钮 / 圆周按钮 / 更多菜单 / 布局与透明度等全部播放器相关设置", ""));
 
+        list.add(new SettingSection("open", "私信设置", SettingQookiePrivateMsgActivity.class.getName(),
+                "长按发私信回到底部、滚动隐藏阈值", ""));
+        list.add(new SettingSection("open", "菜单样式", SettingQookieMenuActivity.class.getName(),
+                "可选环形菜单，原菜单默认不变", ""));
         return list;
     }
 

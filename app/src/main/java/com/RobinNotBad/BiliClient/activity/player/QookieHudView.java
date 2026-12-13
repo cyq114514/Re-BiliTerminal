@@ -28,6 +28,7 @@ import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
 import com.RobinNotBad.BiliClient.ui.widget.TextClock;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 
 import java.util.ArrayList;
@@ -177,7 +178,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private static final int MORE_VISIBLE = 3;
     private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
     private static final float SLOT_STEP_DEG = 17f;
-    private static final float SLOT_VISIBLE_EDGE = 17f;
+    private static final float SLOT_FADE_START = 17f;
+    private static final float SLOT_FADE_END = 21f;
+    private static final double SLOT_EDGE_TO_FIXED_GAP = Math.sin(Math.toRadians(38))
+            - Math.sin(Math.toRadians(SLOT_FADE_END));
+    private static final double SLOT_MIN_VERTICAL_STEP = Math.sin(Math.toRadians(SLOT_FADE_END))
+            - Math.sin(Math.toRadians(SLOT_FADE_END - SLOT_STEP_DEG));
     private ImageButton[] moreSlots;
     private final float[] slotAngles = new float[MORE_SLOT_COUNT];
     /** 槽位当前绑定的功能缓存：滚动逐帧只在「功能真的变了」时才重设图标/背景，
@@ -405,10 +411,16 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         super.onAttachedToWindow();
         ThemeManager.addListener(this);
         onThemeChanged();
+        if (isLocked && btnLock.getVisibility() == View.VISIBLE) {
+            removeCallbacks(hideLockHint);
+            postDelayed(hideLockHint, LOCK_HINT_MS);
+        }
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        removeCallbacks(crownIdle);
+        removeCallbacks(hideLockHint);
         ThemeManager.removeListener(this);
         super.onDetachedFromWindow();
     }
@@ -799,7 +811,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     private void applyButtonVisual(ImageButton b, int action) {
         if (b == null) return;
-        int foreground = ThemeManager.getOnSurface();
+        boolean followTheme = SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, true);
+        int foreground = followTheme ? ThemeManager.getPrimary() : Color.WHITE;
         int muted = ColorUtils.setAlphaComponent(foreground, 128);
         if (b == btnLock) {
             b.setColorFilter(isLocked ? ThemeManager.getPrimary() : muted, PorterDuff.Mode.SRC_IN);
@@ -821,7 +835,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         } else {
             b.setBackgroundResource(R.drawable.player_circle_bg);
             b.getBackground().mutate().setAlpha(Math.round(255 * bgAlpha / 100f));
-            b.setColorFilter(toggle ? muted : foreground, PorterDuff.Mode.SRC_IN);
+            b.setColorFilter(foreground, PorterDuff.Mode.SRC_IN);
         }
     }
 
@@ -987,8 +1001,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                     slotBoundIdx[i] = idx;
                     slotBoundAction[i] = ma;
                 }
-                // 滚动到固定按钮前退出命中区域，避免半透明槽位截获点击。
-                float alpha = Math.max(0f, Math.min(1f, SLOT_VISIBLE_EDGE + 1f - Math.abs(angle)));
+                // 先渐隐，再退出命中区域。布局以渐隐终点计算最坏情况下的间隙。
+                float alpha = Math.max(0f, Math.min(1f,
+                        (SLOT_FADE_END - Math.abs(angle)) / (SLOT_FADE_END - SLOT_FADE_START)));
                 b.setAlpha(alpha);
                 b.setVisibility(alpha <= 0.01f ? View.INVISIBLE : View.VISIBLE);
             } else {
@@ -1026,9 +1041,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //此前 30*scale 偏小+背景滤镜问题导致"就剩一个小点"
             placeOnOrbit(btn, buttonAngles[i], d, d);
         }
-        // 以竖向触控矩形计算间隙。既要避开 ±38° 固定键，也要避开相邻的滚动槽。
-        int gap = (int) (orbitR * (Math.sin(Math.toRadians(38)) - Math.sin(Math.toRadians(18))));
-        int slotRadius = Math.max(1, Math.min(gap - btnR, (int) (orbitR * 0.14f)));
+        // 用轴对齐触控矩形、最外侧仍可见的角度计算安全上限；预留 1px 给坐标取整。
+        // 固定键在 ±38°，相邻槽等距，因此只要保证竖向分离就不会截走对方的触摸。
+        int fixedLimit = (int) (orbitR * SLOT_EDGE_TO_FIXED_GAP) - btnR - 1;
+        int adjacentLimit = ((int) (orbitR * SLOT_MIN_VERTICAL_STEP) - 1) / 2;
+        int slotRadius = Math.max(0, Math.min(fixedLimit, adjacentLimit));
         for (int i = 0; i < MORE_SLOT_COUNT; i++) {
             ImageButton slot = moreSlots[i];
             int pad = slotRadius / 3;

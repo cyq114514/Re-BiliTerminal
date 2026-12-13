@@ -91,6 +91,8 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_QOOKIE_CAP_ACTION = "player_qookie_cap_action";
     /** qookie 按钮背景透明度 0~100（默认 100） */
     public static final String PLAYER_QOOKIE_BG_ALPHA = "player_qookie_bg_alpha";
+    /** Qookie 普通态按钮图标用主题色（默认）还是纯白。 */
+    public static final String PLAYER_QOOKIE_ICON_FOLLOW_THEME = "player_qookie_icon_follow_theme";
     /**
      * qookie 圆周按钮显示顺序串（逗号分隔的按钮 id）。空/缺省=全部按钮按默认顺序显示。
      * 不写在串里的按钮隐藏（"不落下按钮"=缺省时包含全部）。见 QookieHudView.BUTTON_IDS。
@@ -108,6 +110,14 @@ public class SharedPreferencesUtil {
      * 前置条件：设备被识别为圆屏，或已打开「圆屏适配」；不满足时开关会被回滚。
      */
     public static final String PLAYER_QOOKIE_GLOBAL_ENABLE = "player_qookie_global_enable";
+    public static final String QOOKIE_PM_COMPOSE_ENABLE = "qookie_pm_compose_enable";
+    public static final String QOOKIE_PM_LONG_PRESS_BOTTOM = "qookie_pm_long_press_bottom";
+    public static final String QOOKIE_PM_HIDE_THRESHOLD_DP = "qookie_pm_hide_threshold_dp";
+    public static final String QOOKIE_MENU_ENABLE = "qookie_menu_enable";
+    public static final String QOOKIE_MENU_STYLE = "qookie_menu_style";
+    public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
+    public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
+    public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";
