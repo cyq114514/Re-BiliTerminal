@@ -277,6 +277,11 @@
             android:label="动态"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.dynamic.FollowVideosActivity"
+            android:exported="false"
+            android:label="关注投稿"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.dynamic.TopicDynamicActivity"
             android:exported="false"
             android:label="话题动态"
@@ -673,6 +678,11 @@
             android:name=".activity.video.BangumiActivity"
             android:exported="false"
             android:label="番剧"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.video.MovieActivity"
+            android:exported="false"
+            android:label="@string/movie_directory_title"
             android:screenOrientation="locked" />
         <activity
             android:name=".activity.video.BgmSubjectActivity"

@@ -5,9 +5,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.text.TextUtils;
 import android.util.Log;
-import android.util.Pair;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
@@ -28,12 +26,12 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PrivacyLockUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.MenuVisibility;
 
 import org.json.JSONException;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
@@ -48,7 +46,7 @@ public class SplashActivity extends Activity {
      * 「启动首页」设为「主菜单」时 {@link #launchPageKey()} 的返回值（哨兵值）。
      * 取值刻意带下划线，避免与 {@link MenuActivity#btnNames} 里的任何 key 冲突。
      */
-    static final String LAUNCH_MENU = "__launch_menu__";
+    static final String LAUNCH_MENU = MenuVisibility.LAUNCH_MENU;
 
     private TextView splashTextView;
     private int splashFrame;
@@ -352,55 +350,24 @@ public class SplashActivity extends Activity {
         });
     }
 
-    /** 菜单排序里的第一个入口（原逻辑原样搬出来，行为不变） */
+    /** First visible destination from the saved menu order. */
     private String firstActivityFromMenuSort() {
-        String firstActivity = null;
         String sortConf = SharedPreferencesUtil.getString(SharedPreferencesUtil.MENU_SORT, "");
-        if (!TextUtils.isEmpty(sortConf)) {
-            String[] splitName = sortConf.split(";");
-            for (String name : splitName) {
-                if (!MenuActivity.btnNames.containsKey(name)) {
-                    for (Map.Entry<String, Pair<String, Class<? extends InstanceActivity>>> entry : MenuActivity.btnNames.entrySet()) {
-                        firstActivity = entry.getKey();
-                        break;
-                    }
-                } else {
-                    firstActivity = name;
-                }
-                break;
-            }
-        } else {
-            for (Map.Entry<String, Pair<String, Class<? extends InstanceActivity>>> entry : MenuActivity.btnNames.entrySet()) {
-                firstActivity = entry.getKey();
-                break;
-            }
+        boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+        for (String name : MenuVisibility.sortedKeys(sortConf, MenuActivity.btnNames.keySet())) {
+            if (MenuVisibility.selectable(name, signedIn)) return name;
         }
-        if (firstActivity == null) firstActivity = "recommend";
-        return firstActivity;
+        return "recommend";
     }
 
-    /**
-     * 「启动首页」设置解析成菜单 key。
-     *
-     * <p>设置里存的是菜单项序号（0 = 跟随菜单排序），与 {@link MenuActivity#btnNames} 的插入顺序一一对应。
-     * 设置项的选项在末尾追加了一个「主菜单」，其下标恒为 {@code btnNames.size() + 1}，
-     * 返回 {@link #LAUNCH_MENU} 表示直接开菜单页本身。
-     *
-     * @return null 表示没有指定，仍按菜单排序走
-     */
+    /** Read stable startup IDs independently of current menu ordering. */
     static String launchPageKey() {
-        //多选项设置按 int 下标存（见 SettingsAdapter.bindMulti），读侧同口径
-        int index = SharedPreferencesUtil.getInt(SharedPreferencesUtil.LAUNCH_PAGE, 0);
-        if (index <= 0) return null;
-        //「主菜单」选项在 SettingPrefActivity 里追加于所有菜单入口之后：
-        //下标 0 = 跟随菜单排序，1..size() = 各菜单项，size()+1 = 主菜单
-        if (index == MenuActivity.btnNames.size() + 1) return LAUNCH_MENU;
-        int i = 1;
-        for (String key : MenuActivity.btnNames.keySet()) {
-            if (i == index) return key;
-            i++;
-        }
-        return null;
+        String key = MenuVisibility.launchKey(SharedPreferencesUtil.getInt(SharedPreferencesUtil.LAUNCH_PAGE, 0));
+        if (MenuVisibility.LAUNCH_FOLLOW_ORDER.equals(key)) return null;
+        if (LAUNCH_MENU.equals(key)) return LAUNCH_MENU;
+        boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+        return MenuActivity.btnNames.containsKey(key) && MenuVisibility.selectable(key, signedIn)
+                ? key : "recommend";
     }
 
     /** 网络异常时保持旧行为：提示 + 整链恢复（恢复点已在联网检查前被消费清空）。 */
