@@ -42,6 +42,50 @@ public class VideoRequestQualityTest {
                 + "],audio:[{id:30280,codecs:'mp4a.40.2',baseUrl:'https://example.org/audio.m4s'}]}}}");
     }
 
+    @Test public void mp4ResumeRequiresOneOriginalSegmentAndConfirmedQuality() throws Exception {
+        PlayerData d = data(80);
+        JSONObject response = mp4(80);
+        JSONObject raw = response.getJSONObject("data");
+        raw.put("format", "mp4720");
+        JSONObject first = raw.getJSONArray("durl").getJSONObject(0);
+        first.put("size", 600L);
+        first.put("backup_url", new org.json.JSONArray().put("https://backup.invalid/file.mp4"));
+        assertEquals(600L, PlayerApi.getMp4ForDownload(d, url -> response));
+        assertEquals(2, d.videoUrls.size());
+        for (int qn : new int[]{64, 0}) {
+            raw.put("quality", qn);
+            assertEquals(0, PlayerApi.getMp4ForDownload(d, url -> response));
+            assertEquals(qn, d.actualQn);
+        }
+        raw.put("quality", 80);
+        first.remove("backup_url");
+        raw.getJSONArray("durl").put(new JSONObject().put("url", "https://example.org/second.mp4"));
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        byte[] bytes = response.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        server.createContext("/playurl", exchange -> {
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (java.io.OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        });
+        server.start();
+        try {
+            PlayerApi.getMp4ForDownload(d, ignored -> {
+                java.net.URL local = new java.net.URL("http://127.0.0.1:" + server.getAddress().getPort() + "/playurl");
+                try (java.io.InputStream in = local.openConnection(java.net.Proxy.NO_PROXY).getInputStream()) {
+                    return new JSONObject(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                }
+            });
+            fail("两个真实分段不能只发布第一段");
+        } catch (PlayerApi.SegmentedDownload expected) {
+            assertTrue(d.videoUrls.isEmpty());
+            assertEquals("", d.videoUrl);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test public void reusesFreshPrefetchButRefetchesAtPreferredQuality() throws Exception {
         PlayerData data = data(80);
         data.forceProgressMs = 4567;

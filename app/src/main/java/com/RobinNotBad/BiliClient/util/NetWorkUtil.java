@@ -117,7 +117,8 @@ public class NetWorkUtil {
                         Request request = chain.request();
                         int hops = 0;
                         Response response = chain.proceed(request);
-                        while (response.isRedirect()) {
+                        // 带资源校验符的续传请求只允许直达原始地址，不把 If-Range 转给另一资源。
+                        while (response.isRedirect() && request.header("If-Range") == null) {
                             String location = response.header("Location");
                             if (location == null) break;
 
