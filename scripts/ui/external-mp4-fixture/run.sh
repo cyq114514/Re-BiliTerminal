@@ -24,13 +24,21 @@ INSTALLED=0
 CASE_MODE=
 device() { timeout --kill-after=1s "$@"; }
 diagnostics() {
-  local file="$WORK/fixture-diagnostics.txt"
+  local file="$WORK/fixture-diagnostics.txt" sample
   {
     printf 'API %s, case %s, target uid=%s, fixture uid=%s\n' \
         "$EXPECTED_API" "$CASE_MODE" "${APP_UID:-unknown}" "${FIXTURE_UID:-unknown}"
     device 4s "${ADB[@]}" logcat -b main -d -s ExternalMp4Fixture:I ActivityManager:I ActivityTaskManager:I AndroidRuntime:E 2>&1 \
         | grep -E 'ExternalMp4Fixture|ExternalLocalVideoActivity|activity\.player\.PlayerActivity|org\.rebiliterminal\.fixture\.externalmp4' \
         | tail -n 60 || true
+    if [[ "$EXPECTED_API" == 19 && "$CASE_MODE" == granted ]]; then
+      printf '\nNative player and renderer (synthetic fixture only):\n'
+      device 4s "${ADB[@]}" logcat -b main -d -s IJKMEDIA:V IjkMediaPlayer:V \
+          ijk-load:V player:V MediaCodec:V ACodec:V OMXClient:V BufferQueue:W \
+          SurfaceTexture:W GLConsumer:W AndroidRuntime:E 2>&1 | tail -n 100 || true
+      printf '\nCompositor probe attempts:\n'
+      tail -n 45 "$WORK/frame-metrics.txt" 2>/dev/null || true
+    fi
     device 4s "${ADB[@]}" shell dumpsys activity activities 2>&1 \
         | grep -E 'mResumedActivity|topResumedActivity|ExternalLocalVideoActivity|activity\.player\.PlayerActivity|org\.rebiliterminal\.fixture\.externalmp4' \
         | tail -n 40 || true
@@ -38,6 +46,13 @@ diagnostics() {
   if [[ -n "${OUT_DIR:-}" ]]; then
     mkdir -p "$OUT_DIR"
     cp "$file" "$OUT_DIR/external-mp4-api$EXPECTED_API-$CASE_MODE-diagnostics.txt"
+    if [[ "$EXPECTED_API" == 19 && "$CASE_MODE" == granted ]]; then
+      for sample in first last; do
+        if [[ -s "$WORK/frame-$sample.png" ]]; then
+          cp "$WORK/frame-$sample.png" "$OUT_DIR/external-mp4-api19-granted-$sample.png"
+        fi
+      done
+    fi
   fi
   cat "$file"
 }
@@ -130,21 +145,38 @@ dispatch granted
 wait_dispatch granted
 [[ -z "${OUT_DIR:-}" ]] || mkdir -p "$OUT_DIR"
 frame=0
+attempt=0
 deadline=$((SECONDS + 30))
 while (( SECONDS < deadline )); do
+  (( attempt += 1 ))
+  printf 'attempt=%d elapsed=%ds\n' "$attempt" "$SECONDS" >>"$WORK/frame-metrics.txt"
   if listing="$(activity_listing)" && player_visible "$listing" &&
-      device 4s "${ADB[@]}" exec-out screencap -p >"$WORK/frame.png"; then
+      device 4s "${ADB[@]}" exec-out screencap -p >"$WORK/frame.png" 2>>"$WORK/frame-metrics.txt"; then
     if timeout --kill-after=1s 4s ffmpeg -nostdin -hide_banner -loglevel error -i "$WORK/frame.png" -vf scale=64:64 \
-        -f rawvideo -pix_fmt rgb24 -y "$WORK/frame.rgb" &&
-        python3 - "$WORK/frame.rgb" <<'PY'
+        -f rawvideo -pix_fmt rgb24 -y "$WORK/frame.rgb" 2>>"$WORK/frame-metrics.txt"; then
+      if [[ "$EXPECTED_API" == 19 && -n "${OUT_DIR:-}" ]]; then
+        [[ -s "$WORK/frame-first.png" ]] || cp "$WORK/frame.png" "$WORK/frame-first.png"
+        cp "$WORK/frame.png" "$WORK/frame-last.png"
+      fi
+      if python3 - "$WORK/frame.rgb" "$WORK/frame.png" >>"$WORK/frame-metrics.txt" <<'PY'
 import sys
 rgb = open(sys.argv[1], 'rb').read()
 if len(rgb) != 64*64*3:
     raise SystemExit(1)
 magenta = sum(r > 165 and b > 165 and g < 90 for r,g,b in zip(rgb[::3], rgb[1::3], rgb[2::3]))
+from struct import unpack
+with open(sys.argv[2], 'rb') as png:
+    width, height = unpack('>II', png.read(24)[16:24])
+non_black = sum(max(r,g,b) > 24 for r,g,b in zip(rgb[::3], rgb[1::3], rgb[2::3]))
+print(f'{width}x{height} non-black={non_black}/4096 magenta={magenta}/4096 (require 256)')
 raise SystemExit(0 if magenta >= 256 else 1)
 PY
-    then frame=1; break; fi
+      then frame=1; break; fi
+    else
+      echo "Could not decode the compositor PNG" >>"$WORK/frame-metrics.txt"
+    fi
+  else
+    echo "No resumed player listing or compositor screenshot" >>"$WORK/frame-metrics.txt"
   fi
   sleep 1
 done
