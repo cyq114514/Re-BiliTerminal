@@ -15,7 +15,10 @@ public final class CompletedDownload {
     private static final Pattern FULL_RANGE = Pattern.compile("bytes 0-([0-9]+)/([0-9]+)");
 
     public enum Result { OK, RESPONSE_ERROR, FILE_ERROR, CANCELED }
-    public interface Active { boolean get(); }
+    public interface Active {
+        boolean get();
+        default void onPublished() {}
+    }
     public interface Progress { void update(long done, long total); }
 
     private CompletedDownload() {}
@@ -61,7 +64,9 @@ public final class CompletedDownload {
             // 与按任务取消共用锁，最后一次检查和原子替换之间不能插入取消。
             synchronized (active) {
                 if (!active.get()) return Result.CANCELED;
-                return part.renameTo(target) ? Result.OK : Result.FILE_ERROR;
+                if (!part.renameTo(target)) return Result.FILE_ERROR;
+                active.onPublished();
+                return Result.OK;
             }
         } catch (IOException | SecurityException failure) {
             return active.get() ? Result.FILE_ERROR : Result.CANCELED;

@@ -16,6 +16,9 @@ import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
 import java.util.StringJoiner;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -94,11 +97,13 @@ public class Mp4ResumeTest {
     }
 
     private CompletedDownload.Result run(Mp4Resume task, int qn, CompletedDownload.Progress progress) {
-        return task.download(url, 1, 2, qn, 6, true, headers -> {
-            Request.Builder request = new Request.Builder().url(url);
-            for (int i = 0; i < headers.size(); i += 2) request.header(headers.get(i), headers.get(i + 1));
-            return client.newCall(request.build()).execute();
-        }, target, progress);
+        try (NetworkCallScope.Binding ignored = task.bind()) {
+            return task.download(url, 1, 2, qn, 6, true, headers -> {
+                Request.Builder request = new Request.Builder().url(url);
+                for (int i = 0; i < headers.size(); i += 2) request.header(headers.get(i), headers.get(i + 1));
+                return NetworkCallScope.scopedCall(client, request.build()).execute();
+            }, target, progress);
+        }
     }
 
     private Mp4Resume restart() {
@@ -216,5 +221,144 @@ public class Mp4ResumeTest {
             assertEquals(0, cache.list().length);
             assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
         }
+    }
+
+    @Test public void cancelWhileWaitingForHeadersAbortsCallAndCannotReplay() throws Exception {
+        interrupt();
+        server.stallAfter("");
+        Mp4Resume task = restart();
+        FutureTask<CompletedDownload.Result> blocked = new FutureTask<>(() -> run(task, 80, null));
+        new Thread(blocked).start();
+        assertTrue(server.stalled.await(5, TimeUnit.SECONDS));
+        task.cancel(4);
+        assertFalse(blocked.isDone());
+        task.cancel(3);
+        assertEquals(CANCELED, blocked.get(2, TimeUnit.SECONDS));
+        assertEquals(CANCELED, run(task, 80, null));
+        assertEquals(2, requests.size());
+        assertEquals(0, cache.list().length);
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
+        server.release.countDown();
+        send(200, TAG, null, 6, "second");
+        assertEquals(OK, run(new Mp4Resume(cache, 4, () -> true), 80, null));
+    }
+
+    private void cancelBody(boolean delete) throws Exception {
+        server.stallAfter("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: 6\r\n"
+                + "ETag: " + TAG + "\r\nConnection: close\r\n\r\nabc");
+        Mp4Resume task = restart();
+        CountDownLatch prefix = new CountDownLatch(1);
+        FutureTask<CompletedDownload.Result> blocked = new FutureTask<>(
+                () -> run(task, 80, (done, total) -> prefix.countDown()));
+        new Thread(blocked).start();
+        assertTrue(prefix.await(5, TimeUnit.SECONDS));
+        if (delete) task.cancel(3);
+        else task.stop();
+        assertEquals(CANCELED, blocked.get(2, TimeUnit.SECONDS));
+        assertEquals(CANCELED, run(task, 80, null));
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
+        assertEquals(delete ? 0 : 1, cache.list().length);
+        server.release.countDown();
+        if (delete) send(200, TAG, null, 6, "newest");
+        else send(206, TAG, "bytes 3-5/6", 3, "def");
+        assertEquals(OK, run(restart(), 80, null));
+        assertEquals(delete ? "null/null" : "bytes=3-/\"v1\"", requests.get(1));
+        assertEquals(delete ? "newest" : "abcdef", new String(Files.readAllBytes(target.toPath()), UTF_8));
+    }
+
+    @Test public void stalledBodyStopsPromptlyAndPreservesPrefixForRestart() throws Exception {
+        cancelBody(false);
+    }
+
+    @Test public void deletingStalledBodyClearsOnlyTheCurrentPrefix() throws Exception {
+        cancelBody(true);
+    }
+
+    @Test public void cancellationWakesRetryAndRestoresPreviousScope() throws Exception {
+        Mp4Resume task = restart();
+        NetworkCallScope outer = new NetworkCallScope();
+        CountDownLatch waiting = new CountDownLatch(1);
+        FutureTask<Boolean> wait = new FutureTask<>(() -> {
+            try (NetworkCallScope.Binding previous = outer.bind()) {
+                try (NetworkCallScope.Binding ignored = task.bind()) {
+                    waiting.countDown();
+                    NetworkCallScope.retryDelay(30000);
+                    fail("终止后不能继续下一次重试");
+                } catch (java.io.IOException expected) {
+                    assertFalse(NetworkCallScope.cancellingScope());
+                }
+                return !NetworkCallScope.scopedCall(client, new Request.Builder().url(url).build()).isCanceled();
+            }
+        });
+        new Thread(wait).start();
+        assertTrue(waiting.await(5, TimeUnit.SECONDS));
+        task.cancel(3);
+        assertTrue(wait.get(2, TimeUnit.SECONDS));
+        try (NetworkCallScope.Binding ignored = task.bind()) {
+            assertTrue(NetworkCallScope.scopedCall(client, new Request.Builder().url(url).build()).isCanceled());
+        }
+        outer.cancel();
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test public void budgetEvictsOldestOnlyAndNeverTouchesPublishedOrUnrelatedFiles() throws Exception {
+        interrupt();
+        File first = new File(cache, "ugc-mp4-1.part");
+        File second = new File(cache, "ugc-mp4-2.part");
+        File unrelated = new File(cache, "other.part");
+        for (File f : new File[]{first, second, unrelated}) Files.write(f.toPath(), new byte[20]);
+        assertTrue(first.setLastModified(100000));
+        assertTrue(second.setLastModified(200000));
+        assertTrue(restart().reserve(6, Mp4Resume.HEADER_LIMIT + 6 + 20));
+        assertFalse(first.exists());
+        assertTrue(second.exists());
+        assertTrue(unrelated.exists());
+        assertFalse(restart().reserve(Long.MAX_VALUE, Mp4Resume.CACHE_BUDGET));
+        send(206, TAG, "bytes 3-5/6", 3, "def");
+        Mp4Resume task = restart();
+        assertEquals(OK, run(task, 80, null));
+        task.cancel(3);
+        assertEquals(CANCELED, run(task, 80, null));
+        assertEquals("abcdef", new String(Files.readAllBytes(target.toPath()), UTF_8));
+        assertTrue(second.exists());
+        assertTrue(unrelated.exists());
+    }
+
+    @Test public void stopDuringRangeHeadersDoesNotDiscardOrReplay() throws Exception {
+        interrupt();
+        server.stallAfter("");
+        Mp4Resume task = restart();
+        FutureTask<CompletedDownload.Result> blocked = new FutureTask<>(() -> run(task, 80, null));
+        new Thread(blocked).start();
+        assertTrue(server.stalled.await(5, TimeUnit.SECONDS));
+        task.stop();
+        assertEquals(CANCELED, blocked.get(2, TimeUnit.SECONDS));
+        assertEquals(2, requests.size());
+        assertEquals(1, cache.list().length);
+        server.release.countDown();
+        send(206, TAG, "bytes 3-5/6", 3, "def");
+        assertEquals(OK, run(restart(), 80, null));
+        assertEquals("bytes=3-/\"v1\"", requests.get(2));
+    }
+
+    @Test public void deletingAtFinalCopyCannotReplaceOldFile() throws Exception {
+        Mp4Resume task = restart();
+        try (InputStream in = new java.io.ByteArrayInputStream("newest".getBytes(UTF_8))) {
+            assertEquals(CANCELED, CompletedDownload.publish(in, target, 6, task,
+                    (done, total) -> task.cancel(3)));
+        }
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
+        assertEquals(2, tmp.getRoot().list().length);
+    }
+
+    @Test public void lostPrivateCacheRestartsWithoutRangeAndFailedGetKeepsOldFile() throws Exception {
+        interrupt();
+        assertTrue(cache.listFiles()[0].delete());
+        send(503, null, null, 3, "err");
+        assertEquals(RESPONSE_ERROR, run(restart(), 80, null));
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
+        send(200, TAG, null, 6, "newest");
+        assertEquals(OK, run(restart(), 80, null));
+        assertEquals(List.of("null/null", "null/null", "null/null"), requests);
     }
 }

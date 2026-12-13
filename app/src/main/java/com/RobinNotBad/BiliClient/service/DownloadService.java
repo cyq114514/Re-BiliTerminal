@@ -33,6 +33,7 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.CompletedDownload;
 import com.RobinNotBad.BiliClient.util.Mp4Resume;
+import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.DownloadDestination;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
@@ -110,6 +111,8 @@ public class DownloadService extends Service {
     private volatile boolean stopping;
     // 仅在取出和删除队列行时持有类锁，网络和文件复制均在锁外。
     private static Mp4Resume currentMp4;
+    // 服务销毁时不能误取消下一实例的任务。
+    private volatile Mp4Resume ownedMp4;
 
     static boolean resumeEnabled(DownloadSection task) {
         return task != null && "video".equals(task.downloadType) && "video_single".equals(task.type)
@@ -197,7 +200,7 @@ public class DownloadService extends Service {
                     section_tmp = getFirst();
                     resume = resumeEnabled(section_tmp)
                             ? new Mp4Resume(getCacheDir(), section_tmp.id, this::transferActive) : null;
-                    currentMp4 = resume;
+                    currentMp4 = ownedMp4 = resume;
                 }
                 long mp4Size = 0;
                 if (section_tmp == null) {
@@ -205,6 +208,9 @@ public class DownloadService extends Service {
                     break;
                 }
 
+                // 作用域覆盖取流、附件、候选重试及最后一次读响应体，所有 continue 也必须解绑。
+                try (NetworkCallScope.Binding ignored = resume == null ? null : resume.bind()) {
+                if (resume != null && !resume.get()) continue;
                 section = section_tmp;
                 //本轮的任务引用：onDestroy 会把静态 section 置 null，worker 必须只认这个局部值
                 final DownloadSection task = section_tmp;
@@ -270,6 +276,7 @@ public class DownloadService extends Service {
                     url_danmaku = data.danmakuUrl;
                     mediaDurationMs = data.durationMs;
                 } catch (JSONException e) {
+                    if (resume != null && !resume.get()) continue;
                     setState(task.id, "error");
                     skippedLinks++;
                     String reason = e instanceof PlayerApi.DownloadQualityUnavailable || e instanceof PlayerApi.SegmentedDownload
@@ -282,6 +289,7 @@ public class DownloadService extends Service {
                     refreshDownloadList();
                     continue;
                 } catch (IOException e) {
+                    if (resume != null && !resume.get()) continue;
                     failed = true;
                     exitCode = ERR_NETWORK;
                     setState(task.id, "none");
@@ -335,9 +343,11 @@ public class DownloadService extends Service {
                             if (!task.isAudioOnly() && !thirdCache) {
                                 toastState("下载字幕");
                                 downSubtitles(task.aid, task.cid, path_single);
+                                if (resume != null && !resume.get()) continue;
 
                                 toastState("下载弹幕");
                                 downDanmaku(url_danmaku, new File(path_single, "danmaku.xml"));
+                                if (resume != null && !resume.get()) continue;
                             }
 
                             // 根据下载类型选择下载内容
@@ -364,7 +374,7 @@ public class DownloadService extends Service {
                                         ? downloadThirdMedia(task, path_single)
                                         : downFile(urls_video, new File(path_single, "video.mp4"), true,
                                                 resume, task, mp4Size);
-                                if (resume != null && !resume.get()) {
+                                if (resume != null && result != NORMAL && !resume.get()) {
                                     setState(task.id, "none");
                                     continue;
                                 }
@@ -451,7 +461,8 @@ public class DownloadService extends Service {
                             continue;
                     }
 
-                    if (!transferActive()) break;
+                    // 已经替换的成品必须移除标记，即使停止或删除恰好发生在 rename 之后。
+                    if (resume == null && !transferActive()) break;
                     state = SAVING;
                     if (file_sign != null && file_sign.exists() && !file_sign.delete()) {
                         failed = true;
@@ -465,7 +476,7 @@ public class DownloadService extends Service {
                         final File destination = file_sign.getParentFile();
                         CenterThreadPool.run(() -> saveLyricsToCache(task, destination, duration));
                     }
-                    deleteSection(task.id);
+                    if (!completeSection(task.id, resume)) continue;
                     latestCacheIntent = cacheIntent(task.isAudioOnly());
                     notifyResult("下载完成", "下载成功：\n" + task.name_short,
                             (int) (task.id % 100) + 100, latestCacheIntent);
@@ -478,6 +489,14 @@ public class DownloadService extends Service {
                     failed = true;
                     exitCode = ERR_FILE;
                     setState(task.id, "error");
+                }
+                } finally {
+                    if (resume != null) {
+                        resume.stop();
+                        synchronized (DownloadService.class) {
+                            currentMp4 = ownedMp4 = null;
+                        }
+                    }
                 }
             }
 
@@ -1130,6 +1149,8 @@ public class DownloadService extends Service {
         // directory on cancel: it may already contain valid media from a previous download.
         final boolean canceledByUser = started;
         stopping = true;
+        Mp4Resume pendingMp4 = ownedMp4;
+        if (pendingMp4 != null) pendingMp4.stop();
         started = false;
         percent = -1;
         state = null;
@@ -1256,8 +1277,19 @@ public class DownloadService extends Service {
         return started && currentMp4 == null && active != null && active.id == id;
     }
 
+    private static synchronized boolean completeSection(long id, Mp4Resume resume) {
+        // 用户删除先拿到锁时不再发成功通知。正常出队仍允许下载可选封面。
+        if (resume != null && resume.isDeleted()) return false;
+        removeRow(id);
+        return true;
+    }
+
     public static synchronized void deleteSection(long id) {
         if (currentMp4 != null) currentMp4.cancel(id);
+        removeRow(id);
+    }
+
+    private static void removeRow(long id) {
         Mp4Resume.discard(BiliTerminal.context.getCacheDir(), id);
         try {
             getDownloadDbHelper().getWritableDatabase()

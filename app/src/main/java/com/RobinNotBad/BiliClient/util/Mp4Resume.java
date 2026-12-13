@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.regex.Pattern;
 
 import okhttp3.HttpUrl;
@@ -42,7 +43,26 @@ public final class Mp4Resume implements CompletedDownload.Active {
     private final long id;
     private final File part;
     private final CompletedDownload.Active running;
-    private volatile boolean canceled;
+    private final NetworkCallScope calls = new NetworkCallScope();
+    private volatile boolean deleted;
+    private volatile boolean published;
+
+    public NetworkCallScope.Binding bind() {
+        return calls.bind();
+    }
+
+    /** 停服务只终止本轮请求。再次运行该队列行必须新建作用域。 */
+    public synchronized void stop() {
+        calls.cancel();
+    }
+
+    public boolean isDeleted() {
+        return deleted;
+    }
+
+    @Override public void onPublished() {
+        published = true;
+    }
 
     public Mp4Resume(File cache, long id, CompletedDownload.Active running) {
         this.id = id;
@@ -60,12 +80,38 @@ public final class Mp4Resume implements CompletedDownload.Active {
 
     public synchronized void cancel(long taskId) {
         if (id != taskId) return;
-        canceled = true;
+        deleted = true;
+        stop();
         part.delete();
     }
 
     @Override public boolean get() {
-        return !canceled && running.get();
+        return !published && !calls.isCancelled() && running.get();
+    }
+
+    static final long CACHE_BUDGET = 256L * 1024 * 1024;
+    // SHA-256、writeUTF 的两字节长度及最多 130 个 ASCII 字符。
+    static final int HEADER_LIMIT = 32 + 2 + 130;
+
+    /** 下载服务只有一个 worker。在写入前为当前文件预留完整空间，优先保留最近的其他前缀。 */
+    boolean reserve(long total, long budget) {
+        File[] others = part.getParentFile().listFiles(f -> f.isFile() && !f.equals(part)
+                && f.getName().matches("ugc-mp4-[0-9]+[.]part"));
+        if (others == null) return false;
+        boolean fits = total > 0 && total <= budget - HEADER_LIMIT;
+        long remaining = fits ? budget - HEADER_LIMIT - total : budget;
+        Arrays.sort(others, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        int count = 0;
+        for (File file : others) {
+            long size = file.length();
+            if (size > 0 && size <= remaining && count < 15) {
+                remaining -= size;
+                count++;
+            } else if (!file.delete() && file.exists()) {
+                return false;
+            }
+        }
+        return fits;
     }
 
     private static byte[] fingerprint(HttpUrl url, long aid, long cid, int quality, long total) {
@@ -100,7 +146,7 @@ public final class Mp4Resume implements CompletedDownload.Active {
         try {
             if (!get()) return Result.CANCELED;
             boolean eligible = primary && url.isHttps() && url.username().isEmpty() && url.password().isEmpty()
-                    && aid > 0 && cid > 0 && quality > 0 && total > 0;
+                    && aid > 0 && cid > 0 && quality > 0 && reserve(total, CACHE_BUDGET);
             byte[] key = fingerprint(url, aid, cid, quality, total);
             if (eligible && part.isFile()) {
                 String tag = "";
@@ -130,8 +176,8 @@ public final class Mp4Resume implements CompletedDownload.Active {
                     }
                 }
             }
-            if (primary) part.delete();
             if (!get()) return Result.CANCELED;
+            if (primary) part.delete();
             try (Response r = fetch.get(headers(0, null))) {
                 if (total <= 0) return CompletedDownload.save(r, target, true, this, progress);
                 if (r.code() != 200 || r.header("Content-Range") != null || !identityMedia(r)) {
@@ -153,7 +199,7 @@ public final class Mp4Resume implements CompletedDownload.Active {
         } catch (IOException error) {
             return get() ? Result.RESPONSE_ERROR : Result.CANCELED;
         } finally {
-            if (!get()) part.delete();
+            if (deleted || published) part.delete();
         }
     }
 
@@ -194,12 +240,10 @@ public final class Mp4Resume implements CompletedDownload.Active {
                 byte[] stored = new byte[key.length];
                 in.readFully(stored);
                 if (!MessageDigest.isEqual(stored, key) || !tag.equals(in.readUTF())) return Result.FILE_ERROR;
-                Result result = CompletedDownload.publish(in, target, total, this, null);
-                part.delete();
-                return result;
+                return CompletedDownload.publish(in, target, total, this, null);
             }
         } catch (IOException | SecurityException local) {
-            part.delete();
+            if (get()) part.delete();
             return get() ? Result.FILE_ERROR : Result.CANCELED;
         }
     }

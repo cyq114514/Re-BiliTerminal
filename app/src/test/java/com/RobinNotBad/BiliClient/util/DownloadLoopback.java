@@ -11,6 +11,8 @@ import java.net.Socket;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -20,6 +22,9 @@ public final class DownloadLoopback implements Closeable {
     private final ConcurrentLinkedQueue<byte[]> replies = new ConcurrentLinkedQueue<>();
     final List<String> requests = new CopyOnWriteArrayList<>();
     private volatile IOException failure;
+    final CountDownLatch stalled = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    private volatile boolean hold;
 
     public DownloadLoopback(ServerSocket server) throws IOException {
         this.server = server;
@@ -40,6 +45,16 @@ public final class DownloadLoopback implements Closeable {
                     OutputStream out = peer.getOutputStream();
                     out.write(data);
                     out.flush();
+                    if (hold) {
+                        hold = false;
+                        stalled.countDown();
+                        try {
+                            if (!release.await(15, TimeUnit.SECONDS)) throw new IOException("回环等待超时");
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
                 } catch (IOException e) {
                     if (!server.isClosed()) failure = e;
                     return;
@@ -48,6 +63,11 @@ public final class DownloadLoopback implements Closeable {
         }, "mp4-loopback");
         accept.setDaemon(true);
         accept.start();
+    }
+
+    void stallAfter(String contents) {
+        hold = true;
+        reply(contents);
     }
 
     public void reply(String contents) {
@@ -59,6 +79,7 @@ public final class DownloadLoopback implements Closeable {
     }
 
     @Override public void close() throws IOException {
+        release.countDown();
         server.close();
         if (failure != null) throw failure;
     }

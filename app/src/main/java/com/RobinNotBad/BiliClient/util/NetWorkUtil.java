@@ -44,7 +44,6 @@ import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
-import okhttp3.Call;
 import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
@@ -63,28 +62,10 @@ import okhttp3.ResponseBody;
 public class NetWorkUtil {
     private static final AtomicReference<OkHttpClient> INSTANCE = new AtomicReference<>();
 
-    // Per worker, never changes authentication, retry policy, or unrelated requests.
-    private static final ThreadLocal<NetworkCallScope> CALL_SCOPE = new ThreadLocal<>();
-
     public static void withCallScope(NetworkCallScope scope, Runnable work) {
-        NetworkCallScope previous = CALL_SCOPE.get();
-        CALL_SCOPE.set(scope);
-        try {
+        try (NetworkCallScope.Binding ignored = scope.bind()) {
             work.run();
-        } finally {
-            if (previous == null) CALL_SCOPE.remove();
-            else CALL_SCOPE.set(previous);
         }
-    }
-
-    private static Call scopedCall(OkHttpClient client, Request request) {
-        NetworkCallScope scope = CALL_SCOPE.get();
-        return scope == null ? client.newCall(request) : scope.newCall(client, request);
-    }
-
-    private static boolean cancellingScope() {
-        NetworkCallScope scope = CALL_SCOPE.get();
-        return scope != null && scope.isCancelled();
     }
 
     public static class Inet4Selector implements Dns {
@@ -419,18 +400,23 @@ public class NetWorkUtil {
             }
 
             try {
-                latestResponse = scopedCall(client, request).execute();
+                if (NetworkCallScope.cancellingScope()) throw new IOException("请求已取消");
+                latestResponse = NetworkCallScope.scopedCall(client, request).execute();
                 if (!isDoctypeResponse(latestResponse)) {
                     return latestResponse;
                 }
             } catch (IOException e) {
-                if (cancellingScope()) throw e;
+                if (NetworkCallScope.cancellingScope()) throw e;
                 latestException = e;
             }
 
             if (attempt < maxTimes && intervalMillis > 0) {
+                if (latestResponse != null) {
+                    latestResponse.close();
+                    latestResponse = null;
+                }
                 try {
-                    Thread.sleep(intervalMillis);
+                    NetworkCallScope.retryDelay(intervalMillis);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
@@ -461,9 +447,10 @@ public class NetWorkUtil {
             IOException callFailure = null;
             try {
                 // 这里直接执行一次 HTTP 调用；不能再走内部自带重试的 get()。
-                response = scopedCall(client, request).execute();
+                if (NetworkCallScope.cancellingScope()) throw new IOException("请求已取消");
+                response = NetworkCallScope.scopedCall(client, request).execute();
             } catch (IOException e) {
-                if (attempt == maxTimes - 1 || cancellingScope() || Thread.currentThread().isInterrupted()) throw e;
+                if (attempt == maxTimes - 1 || NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted()) throw e;
                 callFailure = e;
             }
 
@@ -482,7 +469,7 @@ public class NetWorkUtil {
             if (Thread.currentThread().isInterrupted()) break;
             if (attempt < maxTimes - 1 && intervalMillis > 0) {
                 try {
-                    Thread.sleep(intervalMillis);
+                    NetworkCallScope.retryDelay(intervalMillis);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     if (callFailure != null) throw callFailure;
