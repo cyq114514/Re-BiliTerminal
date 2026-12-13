@@ -166,6 +166,24 @@ fi
 TEST_PREFIX=com.RobinNotBad.BiliClient.ui
 TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
+# 在同一轮模拟器使用合成片源验证实际播放器，不连接 B 站。
+if [ "$UI_DEVICE_ID" = "round-watch" ] || [ "$UI_DEVICE_ID" = "small-phone" ]; then
+    stage "prepare offline player resume fixture"
+    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+        sudo apt-get -o Acquire::Retries=3 update -qq
+        sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg
+    fi
+    command -v ffmpeg >/dev/null || { stage "缺少 ffmpeg，未执行黑屏设备回归"; exit 2; }
+    FIXTURE_DIR=$(mktemp -d "$REPORT/.player-fixture.XXXXXX")
+    ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=12' \
+        -t 45 -c:v libx264 -preset ultrafast -crf 30 -pix_fmt yuv420p -an \
+        "$FIXTURE_DIR/player-resume-fixture.mp4"
+    adb shell -T run-as "$PKG" mkdir -p files
+    adb shell -T "run-as $PKG sh -c 'cat > files/player-resume-fixture.mp4'" \
+        < "$FIXTURE_DIR/player-resume-fixture.mp4"
+    rm -rf -- "$FIXTURE_DIR"
+    TEST_CLASSES+=(PlayerResumeDeviceTest)
+fi
 case "$UI_DEVICE_ID" in
     round-watch|square-watch)
         adb shell dumpsys battery unplug >/dev/null
