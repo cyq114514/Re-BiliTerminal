@@ -310,6 +310,7 @@ public final class SettingsBackupUtil {
             "refix_key_binding_enable", "refix_key_binding_map", "refix_msg_bubble",
             "refix_msg_layout_mode", "refix_mute_entry_style", "refix_network_restore_toast",
             "refix_reply_timestamp_link", "refix_volume_key_adjust", "refix_volume_pause_video",
+            "qookie_cover_card_style", "qookie_cover_only_recommend", "qookie_cover_title_size",
             "related_enable", "reply_long_click_menu", "reply_marquee_name", "resume_page_enable",
             "round_15_migration_applied", "round_legacy_padding_applied", "save_ban_gallery",
             "save_path_pictures", "save_path_video", "search_bgm_source", "search_category_sort",

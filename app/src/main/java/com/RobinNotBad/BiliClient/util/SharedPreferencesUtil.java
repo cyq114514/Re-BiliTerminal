@@ -113,6 +113,9 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_PM_HIDE_THRESHOLD_DP = "qookie_pm_hide_threshold_dp";
     public static final String QOOKIE_MENU_ENABLE = "qookie_menu_enable";
     public static final String QOOKIE_MENU_STYLE = "qookie_menu_style";
+    public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
+    public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
+    public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";

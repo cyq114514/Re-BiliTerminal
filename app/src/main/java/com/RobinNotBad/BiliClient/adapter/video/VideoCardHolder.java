@@ -5,6 +5,7 @@ import android.content.Context;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
@@ -18,11 +19,24 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 
 import java.util.Locale;
 
 public class VideoCardHolder extends RecyclerView.ViewHolder {
+    public static final int COVER_TITLE_SIZE_DEFAULT = 13;
+    private final boolean coverStyle;
+
+    public static int clampCoverTitleSize(int size) {
+        return Math.max(10, Math.min(size, 24));
+    }
+
+    public static int coverTitleSize() {
+        return clampCoverTitleSize(SharedPreferencesUtil.getInt(
+                SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE, COVER_TITLE_SIZE_DEFAULT));
+    }
+
     TextView title, upName, viewCount, duration;
     ProgressBar progressLine;
     ImageView cover;
@@ -36,6 +50,7 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         duration = itemView.findViewById(R.id.text_duration);
         progressLine = itemView.findViewById(R.id.progress_line);
         cover = itemView.findViewById(R.id.img_cover);
+        coverStyle = itemView.findViewById(R.id.cover_shade) != null;
         PressFeedback.install(itemView);
     }
 
@@ -45,6 +60,8 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
 
     @SuppressLint("SetTextI18n")
     public void showVideoCard(VideoCard videoCard, Context context, String highlightKeyword) {
+        // VideoCardAdapter uses this overload (including highlighted search results).
+        if (coverStyle) title.setTextSize(TypedValue.COMPLEX_UNIT_SP, coverTitleSize());
         String str_upName = videoCard.upName;
         if (str_upName == null || str_upName.isEmpty()) {
             upName.setVisibility(View.GONE);
@@ -111,8 +128,12 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
                 String coverUrl = GlideUtil.url(videoCard.cover);
                 if (!coverUrl.equals(lastCoverUrl)) {
                     lastCoverUrl = coverUrl;
-                    //新版美学：16:10 CenterCrop + 10dp 圆角；旧版 fitCenter（requestCover 内按开关切换）
-                    GlideUtil.requestCover(cover, videoCard.cover, R.mipmap.placeholder);
+                    if (coverStyle) {
+                        // The cover layout owns the aspect ratio and clips its corners.
+                        GlideUtil.request(cover, videoCard.cover, 0, R.mipmap.placeholder);
+                    } else {
+                        GlideUtil.requestCover(cover, videoCard.cover, R.mipmap.placeholder);
+                    }
                 }
             }
         } catch (Exception e) {
