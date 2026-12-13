@@ -17,6 +17,10 @@ final class HistoryPageState {
     private ApiResult cursor = new ApiResult();
     private Request active;
 
+    long currentTimestamp() {
+        return cursor.timestamp;
+    }
+
     Request begin(boolean refresh) {
         if (active != null && (!refresh || active.refresh)) return null;
         active = new Request(refresh, refresh ? new ApiResult() : cursor);
