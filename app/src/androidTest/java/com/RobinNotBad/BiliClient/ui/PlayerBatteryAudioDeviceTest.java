@@ -4,7 +4,9 @@ import static org.junit.Assert.*;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.BatteryManager;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.View;
@@ -14,12 +16,14 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.player.PlayerBatteryAudioPolicy;
+import com.RobinNotBad.BiliClient.util.BatteryLowAlert;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -79,19 +83,35 @@ public class PlayerBatteryAudioDeviceTest {
                         .putInt("battery_low_threshold", 3).remove("wbi_mixin_key").remove("last_wbi_time")
                         .remove(PlayerBatteryAudioPolicy.KEY_OPT_IN).commit());
                 battery("unplug");
+                // Unplug only clears charger sources; it does not change the status on API 26/30.
+                battery("set status " + BatteryManager.BATTERY_STATUS_DISCHARGING);
                 battery("set level 15");
                 Intent intent = new Intent(context, PlayerActivity.class)
                         .putExtra("url", media).putExtra("title", "合成音视频")
                         .putExtra("aid", AID).putExtra("cid", CID);
                 try (ActivityScenario<PlayerActivity> scenario = ActivityScenario.launch(intent)) {
                     State initial = await(scenario, s -> s.ordinary && s.percent == 15
-                            && s.playing && s.position >= 8000);
+                            && !s.charging && s.eligible && s.playing && s.position >= 8000);
+                    assertEquals("测试使用 20% 低电量阈值", 20, initial.threshold);
+                    assertFalse("提示开关默认关闭", initial.enabled);
                     assertFalse("默认关闭时不应弹出提示", initial.offer);
-                    assertTrue(prefs.edit().putBoolean(PlayerBatteryAudioPolicy.KEY_OPT_IN, true).commit());
                     battery("set level 80");
-                    await(scenario, s -> s.percent == 80 && !s.offer);
+                    await(scenario, s -> s.percent == 80 && !s.charging && !s.offer);
+                    assertTrue(prefs.edit().putBoolean(PlayerBatteryAudioPolicy.KEY_OPT_IN, true).commit());
+                    battery("set status " + BatteryManager.BATTERY_STATUS_CHARGING);
+                    await(scenario, s -> s.percent == 80 && s.charging && s.enabled);
                     battery("set level 15");
-                    await(scenario, s -> s.percent == 15 && s.offer);
+                    State charging = await(scenario, s -> s.percent == 15 && s.charging
+                            && s.enabled && s.eligible && s.playing);
+                    assertFalse("即使拔线，系统仍报告充电时也不应提示", charging.offer);
+                    Intent sample = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                    assertNotNull("缺少系统电量广播", sample);
+                    assertEquals(0, sample.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1));
+                    assertEquals(BatteryManager.BATTERY_STATUS_CHARGING,
+                            sample.getIntExtra(BatteryManager.EXTRA_STATUS, -1));
+
+                    battery("set status " + BatteryManager.BATTERY_STATUS_DISCHARGING);
+                    await(scenario, s -> s.percent == 15 && !s.charging && s.enabled && s.offer);
                     AtomicReference<State> beforeClick = new AtomicReference<>();
                     scenario.onActivity(activity -> {
                         State before = state(activity);
@@ -226,24 +246,32 @@ public class PlayerBatteryAudioDeviceTest {
         return field.get(activity);
     }
 
+    private static boolean gate(PlayerActivity activity, String name) throws ReflectiveOperationException {
+        Method method = PlayerActivity.class.getDeclaredMethod(name);
+        method.setAccessible(true);
+        return (boolean) method.invoke(activity);
+    }
+
     private static State state(PlayerActivity activity) {
         try {
             return new State((int) field(activity, "video_now"), (int) field(activity, "batteryOfferPercent"),
                     (boolean) field(activity, "isPlaying"), (long) field(activity, "batteryOfferOrdinaryAid") == AID
                     && (long) field(activity, "batteryOfferOrdinaryCid") == CID,
                     visible(activity, R.id.player_battery_offer_switch), visible(activity, R.id.videoArea),
-                    visible(activity, R.id.audio_only_layout), field(activity, "ijkPlayer"));
+                    visible(activity, R.id.audio_only_layout), field(activity, "ijkPlayer"),
+                    (boolean) field(activity, "batteryOfferCharging"), gate(activity, "batteryAudioOfferEnabled"),
+                    gate(activity, "batteryAudioEligible"), BatteryLowAlert.thresholdPercent());
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
     }
 
     private static final class State {
-        final int position, percent;
-        final boolean playing, ordinary, offer, video, audio;
+        final int position, percent, threshold;
+        final boolean playing, ordinary, offer, video, audio, charging, enabled, eligible;
         final Object player;
         State(int position, int percent, boolean playing, boolean ordinary, boolean offer, boolean video,
-              boolean audio, Object player) {
+              boolean audio, Object player, boolean charging, boolean enabled, boolean eligible, int threshold) {
             this.position = position;
             this.percent = percent;
             this.playing = playing;
@@ -252,10 +280,16 @@ public class PlayerBatteryAudioDeviceTest {
             this.video = video;
             this.audio = audio;
             this.player = player;
+            this.charging = charging;
+            this.enabled = enabled;
+            this.eligible = eligible;
+            this.threshold = threshold;
         }
         @Override public String toString() {
             return "ms=" + position + ", battery=" + percent + ", playing=" + playing
-                    + ", ordinary=" + ordinary + ", offer=" + offer + ", audio=" + audio;
+                    + ", ordinary=" + ordinary + ", offer=" + offer + ", audio=" + audio
+                    + ", charging=" + charging + ", enabled=" + enabled + ", eligible=" + eligible
+                    + ", threshold=" + threshold;
         }
     }
 }
