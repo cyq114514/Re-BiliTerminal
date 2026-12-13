@@ -72,12 +72,20 @@ public class QualityChooserActivity extends BaseActivity {
         //批量模式（选集页「下载全部分P」）：选一次清晰度应用到所有分P
         final boolean batch = getIntent().getIntExtra("batch", 0) == 1;
 
+        final long[] subsetCids = batch ? getIntent().getLongArrayExtra(CachePageSubset.EXTRA_CIDS) : null;
         TerminalContext.getInstance().getVideoInfoByAidOrBvId(aid, bvid).observe(this,
                 result -> result.onSuccess((videoInfo -> {
                     if (!ToolsUtil.isHostAlive(this)) return;
 
+                    final CachePageSubset subset = subsetCids == null ? null
+                            : CachePageSubset.select(videoInfo.pagenames, videoInfo.cids, subsetCids);
+                    if (subset != null && subset.cids.isEmpty()) {
+                        MsgUtil.showMsg("已选分P已不可用");
+                        finish();
+                        return;
+                    }
                     QualityChooseAdapter adapter = new QualityChooseAdapter(this);
-                    int page = getIntent().getIntExtra("page", 0);
+                    final int page = subset == null ? getIntent().getIntExtra("page", 0) : subset.firstPage;
                     CenterThreadPool.run(() -> {
                         // 获取清晰度列表
                         try {
@@ -128,8 +136,9 @@ public class QualityChooserActivity extends BaseActivity {
                                 if (isAudioOnlyOption && position == audioOnlyPosition) {
                                     if (batch) {
                                         //批量：音频地址由 worker 现取（audio_url 传空），不必逐P预拉 DASH
-                                        DownloadService.startDownloadBatchMultiP(videoInfo.title, videoInfo.pagenames,
-                                                videoInfo.cids, videoInfo.aid, videoInfo.cover, currentQns[0], "audio_only");
+                                        DownloadService.startDownloadBatchMultiP(videoInfo.title,
+                                                subset == null ? videoInfo.pagenames : subset.titles,
+                                                subset == null ? videoInfo.cids : subset.cids, videoInfo.aid, videoInfo.cover, currentQns[0], "audio_only");
                                         finish();
                                         return;
                                     }
@@ -193,8 +202,10 @@ public class QualityChooserActivity extends BaseActivity {
                                     // 选择了普通清晰度
                                     int qn = currentQns[position];
                                     if (batch) {
-                                        DownloadService.startDownloadBatchMultiP(videoInfo.title, videoInfo.pagenames,
-                                                videoInfo.cids, videoInfo.aid, videoInfo.cover, qn, "video");
+                                        DownloadService.startDownloadBatchMultiP(videoInfo.title,
+                                                subset == null ? videoInfo.pagenames : subset.titles,
+                                                subset == null ? videoInfo.cids : subset.cids,
+                                                videoInfo.aid, videoInfo.cover, qn, "video");
                                         finish();
                                         return;
                                     }
