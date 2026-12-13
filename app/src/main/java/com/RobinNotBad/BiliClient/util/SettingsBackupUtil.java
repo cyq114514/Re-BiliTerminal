@@ -294,6 +294,7 @@ public final class SettingsBackupUtil {
             "player_qookie_plus_bottom_enable", "player_qookie_plus_right",
             "player_qookie_plus_right_enable", "player_qookie_plus_top",
             "player_qookie_plus_top_enable", "player_scale", "player_seek_buttons",
+            "qookie_menu_enable", "qookie_menu_style",
             "player_show_clock", "player_show_online", "player_show_viewpoints",
             "player_speed_remember", "player_speed_value", "player_subtitle_ai_allowed",
             "player_subtitle_autoshow", "player_subtitle_delta", "player_subtitle_offset_y",
