@@ -7,6 +7,7 @@ import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -41,9 +42,24 @@ public class SettingQookieThemeActivity extends RefreshListActivity {
         author.avatarMid = AUTHOR_MID;
         list.add(author);
 
-        //测30：全部播放器相关设置收纳到此入口，点击进入 SettingQookiePlayerActivity
+        //qookie 主题全局开关：置于作者卡片下方（用户要求"移到上一级、作者卡片下方"），
+        //开启需圆屏/圆屏适配，联动播放器样式（开=2 qookie，关=0 新版）。
+        //SettingsAdapter 的 "switch_qookie_global" 分支负责联动逻辑。
+        list.add(new SettingSection("switch_qookie_global", "启用 qookie 主题（测试）",
+                SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE,
+                "开启后自动把播放器样式切换为 qookie；仅圆屏设备或已打开圆屏适配时可用", "false"));
+
+        //测30：其余播放器相关设置收纳到此入口，点击进入 SettingQookiePlayerActivity
         list.add(new SettingSection("open", "播放器设置", SettingQookiePlayerActivity.class.getName(),
                 "随心按钮 / 圆周按钮 / 更多菜单 / 布局与透明度等全部播放器相关设置", ""));
+
+        //本轮：环形菜单样式设置 + 私信设置入口
+        list.add(new SettingSection("open", "菜单样式", SettingQookieMenuActivity.class.getName(),
+                "轮盘式 / 扇叶式、单击或双击触发、呼出灵敏度等环形菜单设置", ""));
+        list.add(new SettingSection("open", "私信设置", SettingQookiePrivateMsgActivity.class.getName(),
+                "长按发私信回到底部、滚动隐藏阈值等私信页设置", ""));
+        list.add(new SettingSection("open", "页面样式", SettingQookiePageActivity.class.getName(),
+                "随滚动刷新按钮、屏幕正中滚动等页面样式设置", ""));
 
         return list;
     }

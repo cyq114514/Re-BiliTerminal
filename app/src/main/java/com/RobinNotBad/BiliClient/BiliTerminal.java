@@ -30,9 +30,11 @@ import com.RobinNotBad.BiliClient.util.CrashReportUtil;
 import com.RobinNotBad.BiliClient.util.CrashUploader;
 import com.RobinNotBad.BiliClient.util.ExitReasonCollector;
 import com.RobinNotBad.BiliClient.util.FrameMonitor;
+import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
 import com.RobinNotBad.BiliClient.util.LaunchPing;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
+import com.RobinNotBad.BiliClient.util.QookieRoundPrompt;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SettingsBackupUtil;
@@ -78,6 +80,8 @@ public class BiliTerminal extends Application {
     public static boolean DPI_FORCE_CHANGE = false;
 
     private static WeakReference<InstanceActivity> instance = new WeakReference<>(null);
+    /** 当前栈顶 Activity（含菜单/设置页，用于全局新消息气泡找宿主）。 */
+    private static WeakReference<Activity> topActivity = new WeakReference<>(null);
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -194,6 +198,14 @@ public class BiliTerminal extends Application {
                     //掉帧日志同样要标注页面：用户导出 app-log.txt 后能直接对上"在哪一页卡的"
                     FrameMonitor.notePage(activity);
 
+                    //全局新消息气泡：记住栈顶页并在切回前台时检查未读（内部 20s 节流）
+                    if (!(activity instanceof SplashActivity)) {
+                        topActivity = new WeakReference<>(activity);
+                        GlobalUnreadBubble.check(activity);
+                        //圆屏用户首次提示启用 qookie 主题（弹一次后 SP 记忆不再弹），内部自带条件与幂等
+                        QookieRoundPrompt.maybeShow(activity);
+                    }
+
                     //首屏之后的启动弹窗：此刻首屏已在栈顶，弹窗才会盖在它上面。
                     //延迟 250ms 是为"恢复链"场景留出余量——连续 startActivity 时第一条 resumed
                     //的可能只是栈底页，紧接着还有几条要入栈，太早弹会被后入栈的页面盖住
@@ -275,6 +287,18 @@ public class BiliTerminal extends Application {
                 startupHandler.postDelayed(() -> CenterThreadPool.run(MessageApi::refreshMenuUnread),
                         STARTUP_NET_DEFER_MS + 900);
             }
+
+            //全局新消息气泡：进程存活期间每 60s 检查一次未读，覆盖「停在某页面不动」不再 resume 的场景。
+            //宿主取当前栈顶 Activity；check 内部 20s 节流 + 登录/开关判断，未登录时是空转。
+            final Handler bubblePoll = new Handler(Looper.getMainLooper());
+            final Runnable bubblePollTask = new Runnable() {
+                @Override public void run() {
+                    Activity host = topActivity.get();
+                    GlobalUnreadBubble.check(host);
+                    bubblePoll.postDelayed(this, 60_000L);
+                }
+            };
+            bubblePoll.postDelayed(bubblePollTask, STARTUP_NET_DEFER_MS + 1_200L);
 
             android.util.Log.d("startup", "Application.onCreate 完成，距进程启动 "
                     + (SystemClock.uptimeMillis() - START_UPTIME_MS) + "ms");
@@ -389,24 +413,30 @@ public class BiliTerminal extends Application {
         editor.apply();
     }
 
-    /** 旧版默认 5%/3% 迁至 5%/5%，已迁移或自行调整的设置保持不变。 */
+    /**
+     * 老设备把「自动填入」的边距迁到当前默认值 15%/15%；用户手改过的值保持不变。
+     * <p>
+     * 用新标记而非 {@code round_15_migration_applied}：后者是测42 那轮「5%/3% → 5%/5%」
+     * 的标记，在已升级设备上早已置位，复用它等于永不执行。
+     */
     static void migrateLegacyRoundPadding() {
-        if (SharedPreferencesUtil.getBoolean("round_15_migration_applied", false)) return;
-        if (isLegacyDefaultPadding(
+        if (SharedPreferencesUtil.getBoolean("round_15_default_migration_applied", false)) return;
+        if (isAutoFilledPadding(
                 SharedPreferencesUtil.getInt("paddingH_percent", 0),
                 SharedPreferencesUtil.getInt("paddingV_percent", 0))) {
             SharedPreferencesUtil.putInt("paddingH_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
             SharedPreferencesUtil.putInt("paddingV_percent", ScreenProfile.DEFAULT_ROUND_PADDING_PERCENT);
         }
-        SharedPreferencesUtil.putBoolean("round_15_migration_applied", true);
+        SharedPreferencesUtil.putBoolean("round_15_default_migration_applied", true);
     }
 
     /**
-     * 是否旧版自动填入的默认边距（水平 5% / 垂直 3%）。用户手改过的其它组合一律返回 false。
-     * 抽成纯方法便于 JVM 单测钉住「只迁旧默认值、不碰手改值」。
+     * 是否程序自动填入过的边距：早期版本的 5%/3%，以及测42 起的 5%/5%。
+     * 这两种都是「用户没选过」，可以跟着默认值走；手改过的其它组合一律返回 false。
+     * 抽成纯方法便于 JVM 单测钉住「只迁自动值、不碰手改值」。
      */
-    static boolean isLegacyDefaultPadding(int paddingH, int paddingV) {
-        return paddingH == 5 && paddingV == 3;
+    static boolean isAutoFilledPadding(int paddingH, int paddingV) {
+        return (paddingH == 5 && paddingV == 3) || (paddingH == 5 && paddingV == 5);
     }
 
 }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 图纸「私信·发送页」图片图标：相框 + 太阳圆点 + 山峦折线（线稿风格，stroke #7a7a7a → 主题浅色） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 相框 -->
+    <path
+        android:pathData="M4,7 L20,7 L20,17 L4,17 Z"
+        android:strokeColor="#ebe0e2"
+        android:strokeWidth="1.7"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent" />
+    <!-- 太阳（左上圆点） -->
+    <path
+        android:pathData="M8.5,10.2 a1.1,1.1 0 1,0 0.01,0"
+        android:strokeColor="#ebe0e2"
+        android:strokeWidth="1.2"
+        android:fillColor="#ebe0e2" />
+    <!-- 山峦折线 -->
+    <path
+        android:pathData="M5,15.5 L9.5,11 L12.5,14 L15,12 L19,15.5"
+        android:strokeColor="#ebe0e2"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="@android:color/transparent" />
+</vector>

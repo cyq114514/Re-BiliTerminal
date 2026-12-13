@@ -90,6 +90,8 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_QOOKIE_CAP_ACTION = "player_qookie_cap_action";
     /** qookie 按钮背景透明度 0~100（默认 100） */
     public static final String PLAYER_QOOKIE_BG_ALPHA = "player_qookie_bg_alpha";
+    /** qookie 按钮图标颜色是否随主题色（默认开=主题色，关闭=白色） */
+    public static final String PLAYER_QOOKIE_ICON_FOLLOW_THEME = "player_qookie_icon_follow_theme";
     /**
      * qookie 圆周按钮显示顺序串（逗号分隔的按钮 id）。空/缺省=全部按钮按默认顺序显示。
      * 不写在串里的按钮隐藏（"不落下按钮"=缺省时包含全部）。见 QookieHudView.BUTTON_IDS。
@@ -107,11 +109,41 @@ public class SharedPreferencesUtil {
      * 前置条件：设备被识别为圆屏，或已打开「圆屏适配」；不满足时开关会被回滚。
      */
     public static final String PLAYER_QOOKIE_GLOBAL_ENABLE = "player_qookie_global_enable";
+    /**
+     * 圆屏用户首次询问是否启用 qookie 主题的弹窗是否已展示过（弹一次后不再弹）。
+     * 触发条件：开启圆屏适配(KEY_ROUND_ENABLED) 或设备被自动识别为圆屏，且 qookie 主题未开。
+     */
+    public static final String QOOKIE_ROUND_PROMPT_SHOWN = "qookie_round_prompt_shown";
+    // ---- qookie 环形菜单（图纸 gen_wheel 轮盘式 / gen_fan 扇叶式）----
+    /** 主菜单是否使用 qookie 环形菜单：0=轮盘式(gen_wheel)，1=扇叶式(gen_fan)。仅 qookie 主题开启时生效 */
+    public static final String QOOKIE_MENU_STYLE = "qookie_menu_style";
+    /** 环形菜单按钮是否双击才触发跳转（README：松手不跳转，可设置为双击触发）。默认关=单击跳转 */
+    public static final String QOOKIE_MENU_DOUBLE_TAP = "qookie_menu_double_tap";
+    /** 环形菜单呼出时是否隐藏页面内容（README：避免半透明重叠）。默认开 */
+    public static final String QOOKIE_MENU_HIDE_CONTENT = "qookie_menu_hide_content";
+    /** 环形菜单呼出灵敏度（滑动触发阈值，dp），数值项：默认 24 */
+    public static final String QOOKIE_MENU_SENSITIVITY = "qookie_menu_sensitivity";
+    // ---- qookie 私信设置 ----
+    /** 长按「发私信」弓形键是否回到底部（README §6）。默认开 */
+    public static final String QOOKIE_PM_LONG_PRESS_BOTTOM = "qookie_pm_long_press_bottom";
+    /** 发私信键滚动隐藏的累计距离阈值（dp），数值项：默认 48 */
+    public static final String QOOKIE_PM_HIDE_THRESHOLD_DP = "qookie_pm_hide_threshold_dp";
+    // ---- qookie 页面样式设置 ----
+    /** 视频卡片样式：开=封面铺满整卡+顶部渐变黑罩+单行滚动标题；关闭保持原版左图右文。默认关。不再要求 qookie 主题 */
+    public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
+    /** 封面卡片「仅在推荐页启用」：开=只在推荐页用封面卡片样式，其它页面仍原版左图右文；默认关 */
+    public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
+    /** 下拉刷新页顶部随滚动的刷新按钮显示开关。默认开 */
+    public static final String REFRESH_SCROLL_BUTTON_ENABLE = "refresh_scroll_button_enable";
+    /** 所有列表页从屏幕正中间开始滚动、最下方内容也能滚到屏幕正中。默认开 */
+    public static final String SCREEN_CENTER_SCROLL_ENABLE = "screen_center_scroll_enable";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";
     public static final String PRIVACY_MODE = "privacy_mode";
-    //主页顶栏刷新按钮显示开关（1.3.3 反馈：老是误触）；关闭后仍可长按顶栏时间刷新
+    //主页顶栏刷新按钮显示开关（1.3.3）：已废弃（测52）——顶栏固定按钮让位给随滚动 chip，
+    //该键不再有任何读取方，设置项与文案已删除；保留常量仅为兼容老备份导入（备份白名单仍收录此键）。
+    //刷新入口现在由 REFRESH_SCROLL_BUTTON_ENABLE 控制。
     public static final String TOPBAR_REFRESH_ENABLE = "topbar_refresh_enable";
     //视频详情页的「视频摘要」「笔记」两个入口按钮总开关：有反馈嫌它们碍眼（无笔记的稿件尤其），给个显示/隐藏
     public static final String VIDEO_SUMMARY_NOTE_ENABLE = "video_summary_note_enable";

@@ -28,6 +28,7 @@ import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
 import com.RobinNotBad.BiliClient.ui.widget.TextClock;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 
 import java.util.ArrayList;
@@ -171,12 +172,20 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     /** 全部圆周按钮按 id 索引，便于顺序串/显隐配置（与 BUTTON_IDS 对应）。 */
     private final ImageButton[] orbitButtons = new ImageButton[BUTTON_IDS.length];
 
-    // 「更多」展开弧槽：5 槽（2 缓冲 + 3 可见），对称布置在 ±38° 的固定按钮之间
-    private static final int[] MORE_SLOT_ANGLES = {-34, -17, 0, 17, 34};
-    private static final int MORE_VISIBLE = 3;
+    // 「更多」展开弧槽：5 槽（2 缓冲 + 3 可见），端点 -38°/46°，可见 -17°/4°/25°
+    // 恢复为 1.4.9（测32）最后版本的滑动+渐隐实现。
+    // 唯一偏离 1.4.9 的一处：右侧淡出带宽从 16° 收到 9°（25°→34° 归零）。原版淡到 46° 才
+    // 归零，槽4 从 46° 入场途中必然经过 +38° 的固定圆周按钮，且恰在 38° 处 alpha≈0.5——
+    // 半透明按钮压在白按钮上像重影；收到 34° 后入场路径完全落在固定按钮内侧。
+    private static final int[] MORE_SLOT_ANGLES = {-38, -17, 4, 25, 46};
     private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
-    private static final float SLOT_STEP_DEG = 17f;
-    private static final float SLOT_VISIBLE_EDGE = 17f;
+    private static final float SLOT_STEP_DEG = 21f;
+    /** 左侧淡出阈值：槽0 从 -30° 开始淡，-38° 归零（正好与端点重合，实际永远看不到）。 */
+    private static final float SLOT_VISIBLE_EDGE = 30f;
+    /** 右侧淡出起点：最后一个可见槽位 25°。 */
+    private static final float SLOT_FADE_START = 25f;
+    /** 右侧归零点：34°（1.4.9 是 46°）。越过即 alpha=0，不再压住 +38° 的固定按钮。 */
+    private static final float SLOT_FADE_END = 34f;
     private ImageButton[] moreSlots;
     private final float[] slotAngles = new float[MORE_SLOT_COUNT];
     /** 槽位当前绑定的功能缓存：滚动逐帧只在「功能真的变了」时才重设图标/背景，
@@ -408,6 +417,10 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     @Override
     protected void onDetachedFromWindow() {
+        //detach 后延迟回调仍会执行：crownIdle(400ms) 会往宿主回调滚动结束、
+        //hideLockHint(2000ms) 会动 btnLock，页面已退出时不该再跑（会多握一会儿 View 引用）。
+        removeCallbacks(crownIdle);
+        removeCallbacks(hideLockHint);
         ThemeManager.removeListener(this);
         super.onDetachedFromWindow();
     }
@@ -790,7 +803,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     private void applyButtonVisual(ImageButton b, int action) {
         if (b == null) return;
-        int foreground = ThemeManager.getOnSurface();
+        //图标颜色随主题色开关（用户要求）：开=主题色 getPrimary，关=白色 getOnSurface。
+        //播放键与开关开启态是"主题色实底 + onPrimary 图标"，走下面独立分支，不受此影响。
+        boolean followTheme = SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, true);
+        int foreground = followTheme ? ThemeManager.getPrimary() : ThemeManager.getOnSurface();
         int muted = ColorUtils.setAlphaComponent(foreground, 128);
         if (b == btnLock) {
             b.setColorFilter(isLocked ? ThemeManager.getPrimary() : muted, PorterDuff.Mode.SRC_IN);
@@ -978,8 +995,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                     slotBoundIdx[i] = idx;
                     slotBoundAction[i] = ma;
                 }
-                // 滚动到固定按钮前退出命中区域，避免半透明槽位截获点击。
-                float alpha = Math.max(0f, Math.min(1f, SLOT_VISIBLE_EDGE + 1f - Math.abs(angle)));
+                // 1.4.9：边缘槽位渐隐（淡出到不可见）。右侧带宽收到 9°，见 SLOT_FADE_END 注释。
+                float alpha = 1f;
+                if (angle < -SLOT_VISIBLE_EDGE)
+                    alpha = Math.max(0f, 1f - (-SLOT_VISIBLE_EDGE - angle) / 8f);
+                else if (angle > SLOT_FADE_START)
+                    alpha = Math.max(0f, 1f - (angle - SLOT_FADE_START) / (SLOT_FADE_END - SLOT_FADE_START));
                 b.setAlpha(alpha);
                 b.setVisibility(alpha <= 0.01f ? View.INVISIBLE : View.VISIBLE);
             } else {
@@ -1017,16 +1038,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //此前 30*scale 偏小+背景滤镜问题导致"就剩一个小点"
             placeOnOrbit(btn, buttonAngles[i], d, d);
         }
-        // 以竖向触控矩形计算间隙。既要避开 ±38° 固定键，也要避开相邻的滚动槽。
-        int gap = (int) (orbitR * (Math.sin(Math.toRadians(38)) - Math.sin(Math.toRadians(18))));
-        int slotRadius = Math.max(1, Math.min(gap - btnR, (int) (orbitR * 0.14f)));
-        for (int i = 0; i < MORE_SLOT_COUNT; i++) {
-            ImageButton slot = moreSlots[i];
-            int pad = slotRadius / 3;
-            slot.setPadding(pad, pad, pad, pad);
-            placeOnOrbit(slot, slotAngles[i], slotRadius * 2, slotRadius * 2);
-        }
-        // 展开区滚动覆盖层：覆盖整段展开弧(-38°~38° 及轨道内外缘)的外接矩形。
+        // 更多弧槽：与圆周按钮同尺寸（1.4.9 测32 实现）
+        for (int i = 0; i < MORE_SLOT_COUNT; i++)
+            placeOnOrbit(moreSlots[i], slotAngles[i], d, d);
+        // 展开区滚动覆盖层：覆盖整段展开弧及轨道内外缘的外接矩形。
+        // 角度范围取 -52°~60°：比可见槽位(-17°~25°)与轨道描边(-38°~38°)更宽，
+        // 让槽位滑入/滑出途中(端点 -38°/46°)以及弧两端空白都还能接住滚动。
         // 覆盖到轨道内缘(圆心方向)与外缘(半径外扩一个按钮)，让「按钮之间」「按钮与轨道
         // 边缘之间」的空白都能滚。它是最底层子 View，圆周/弧槽按钮在其上层，不挡点击；
         // 且 setClickable(true) 使其成为 touch target，手指划出区域后 MOVE/UP 仍送达。

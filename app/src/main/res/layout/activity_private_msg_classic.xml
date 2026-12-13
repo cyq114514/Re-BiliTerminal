@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_height="match_parent"
+    android:layout_width="match_parent">
+
+    <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView
+        android:id="@+id/msg_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:paddingTop="24dp"
+        android:paddingBottom="40dp" />
+
+    <!-- 首屏拉取期间的加载指示：此前 msg_view 在数据回来前是空的，页面看起来"顿了一下但没有加载中" -->
+    <ProgressBar
+        android:id="@+id/msg_loading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:clickable="false"
+        android:focusable="false"
+        android:indeterminate="true" />
+
+    <RelativeLayout
+        android:id="@+id/top"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/background_titlebar_fade">
+
+        <TextView
+            android:id="@+id/pageName"
+            android:textSize="14sp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentLeft="true"
+            android:layout_marginVertical="3dp"
+            android:layout_marginStart="8dp"
+            android:layout_toStartOf="@id/timeText"
+            android:layout_toLeftOf="@id/timeText"
+            android:lines="1"
+            android:text="@string/pagename_private_message"
+            android:textStyle="bold"
+            app:drawableStartCompat="@drawable/arrow_back" />
+
+        <com.RobinNotBad.BiliClient.ui.widget.TextClock
+            android:id="@+id/timeText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_marginVertical="3dp"
+            android:layout_alignParentRight="true"
+            android:layout_alignParentEnd="true" />
+
+    </RelativeLayout>
+
+
+    <LinearLayout
+        android:id="@+id/layout_input_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical">
+
+        <!-- 输入功能面板：默认新版=表情/图片/换行同一行（无收起按钮，点➕也能收起）；
+             设置「旧版私信输入布局」开启后恢复 2×2 带收起按钮。两套互斥，按 SP 切可见性 -->
+        <LinearLayout
+            android:id="@+id/layout_extra"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="4dp"
+            android:visibility="gone">
+
+            <!-- 新版：表情 / 图片 / 换行 同一行 -->
+            <LinearLayout
+                android:id="@+id/layout_extra_new"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/emote_new_btn"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_margin="2dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/background_privatemsg_aux"
+                    android:contentDescription="表情"
+                    android:drawablePadding="6dp"
+                    android:gravity="center"
+                    android:text="表情"
+                    android:textColor="@color/textwhite"
+                    android:textSize="13sp"
+                    app:drawableStartCompat="@drawable/icon_emote" />
+
+                <TextView
+                    android:id="@+id/pic_new_btn"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_margin="2dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/background_privatemsg_aux"
+                    android:contentDescription="图片"
+                    android:drawablePadding="6dp"
+                    android:gravity="center"
+                    android:text="图片"
+                    android:textColor="@color/textwhite"
+                    android:textSize="13sp"
+                    app:drawableStartCompat="@drawable/icon_image" />
+
+                <TextView
+                    android:id="@+id/newline_new_btn"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_margin="2dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/background_privatemsg_aux"
+                    android:contentDescription="换行"
+                    android:gravity="center"
+                    android:text="↵ 换行"
+                    android:textColor="@color/textwhite"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <!-- 旧版：2×2（表情/图片 + 换行/收起），设置开启后显示 -->
+            <LinearLayout
+                android:id="@+id/layout_extra_legacy"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/emote_btn"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_margin="2dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/background_privatemsg_aux"
+                        android:contentDescription="表情"
+                        android:drawablePadding="6dp"
+                        android:gravity="center"
+                        android:text="表情"
+                        android:textColor="@color/textwhite"
+                        android:textSize="13sp"
+                        app:drawableStartCompat="@drawable/icon_emote" />
+
+                    <TextView
+                        android:id="@+id/pic_btn"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_margin="2dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/background_privatemsg_aux"
+                        android:contentDescription="图片"
+                        android:drawablePadding="6dp"
+                        android:gravity="center"
+                        android:text="图片"
+                        android:textColor="@color/textwhite"
+                        android:textSize="13sp"
+                        app:drawableStartCompat="@drawable/icon_image" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/newline_btn"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_margin="2dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/background_privatemsg_aux"
+                        android:contentDescription="换行"
+                        android:gravity="center"
+                        android:text="↵ 换行"
+                        android:textColor="@color/textwhite"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/collapse_btn"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_margin="2dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/background_privatemsg_aux"
+                        android:contentDescription="收起"
+                        android:gravity="center"
+                        android:text="收起"
+                        android:textColor="@color/textwhite"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <RelativeLayout
+            android:id="@+id/layout_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="4dp"
+            android:paddingBottom="4dp">
+
+            <EditText
+                android:id="@+id/msg_input_et"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_toStartOf="@id/more_btn"
+                android:background="@drawable/background_edittext_privatemsg"
+                android:hint="@string/hint_private_message"
+                android:maxHeight="128dp"
+                android:minHeight="44dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="6dp"
+                android:textColorHint="@color/text_hint"
+                android:textCursorDrawable="@drawable/cursor_drawable"
+                android:textSize="13sp"
+                android:inputType="textMultiLine" />
+
+            <!-- hint 跑马灯覆盖层（2026-11-14 反馈）：TextView 的 marquee 不作用于 hint，
+                 未输入且未聚焦时用这层展示长文案滚动，聚焦/有文本时由 Activity 切换隐藏。
+                 背景/内边距与输入框一致以完全盖住其 hint；clickable 保持 false 使触摸穿透
+                 到下层 EditText（聚焦、光标都由它处理）。
+
+                 2026-11-21 反馈（4.4/6.0）：右侧漏一条缝。原因是这里同时写了 alignEnd 和
+                 toStartOf+marginEnd：alignEnd 对齐的是 EditText 边界、不继承它的 marginEnd，
+                 自带的 4dp 又叠上去，低版本上合成 8dp。只保留一套定位（跟随 EditText 的
+                 marginEnd 到 more_btn 左侧），不再写 alignEnd。 -->
+            <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
+                android:id="@+id/hint_marquee"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_alignStart="@id/msg_input_et"
+                android:layout_alignLeft="@id/msg_input_et"
+                android:layout_alignTop="@id/msg_input_et"
+                android:layout_alignBottom="@id/msg_input_et"
+                android:layout_marginEnd="4dp"
+                android:layout_toStartOf="@id/more_btn"
+                android:background="@drawable/background_edittext_privatemsg"
+                android:gravity="center_vertical"
+                android:minHeight="44dp"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="6dp"
+                android:text="@string/hint_private_message_marquee"
+                android:textColor="@color/text_hint"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <!-- ➕：展开/收起上方 2×2 功能面板 -->
+            <TextView
+                android:id="@+id/more_btn"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="4dp"
+                android:layout_toStartOf="@id/send_btn"
+                android:background="@drawable/background_privatemsg_aux"
+                android:contentDescription="更多功能"
+                android:gravity="center"
+                android:text="+"
+                android:textColor="@color/textwhite"
+                android:textSize="20sp" />
+
+            <!-- 发送是主操作：保留强调色实底，其余按钮一律灰卡（DESIGN.md：强调色留给最重要的按钮） -->
+            <ImageButton
+                android:id="@+id/send_btn"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/background_privatemsg_send"
+                android:src="@drawable/send"
+                android:layout_alignParentEnd="true" />
+
+        </RelativeLayout>
+    </LinearLayout>
+</FrameLayout>

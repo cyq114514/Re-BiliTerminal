@@ -29,11 +29,6 @@ import java.util.Set;
 
 public class DownloadListActivity extends RefreshListActivity {
 
-    @Override
-    protected boolean needsRoundSafeContentViewport() {
-        return true;
-    }
-
     public static volatile WeakReference<DownloadListActivity> weakRef;
     private DownloadAdapter adapter;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());

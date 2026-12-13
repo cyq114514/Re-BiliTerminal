@@ -27,6 +27,8 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
     ProgressBar progressLine;
     ImageView cover;
     String lastCoverUrl;   //包私有：同包 Adapter 在 onViewRecycled 时复位去重标记
+    /** qookie 封面铺满样式：封面定比 centerCrop，标题单行跑马灯 */
+    private final boolean coverStyle;
 
     public VideoCardHolder(@NonNull View itemView) {
         super(itemView);
@@ -36,6 +38,13 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         duration = itemView.findViewById(R.id.text_duration);
         progressLine = itemView.findViewById(R.id.progress_line);
         cover = itemView.findViewById(R.id.img_cover);
+        //是否为封面布局由实际布局决定（封面布局有独有遮罩 cover_shade）：
+        //这样不管开关状态如何变化，复用视图都不会错配。
+        coverStyle = itemView.findViewById(R.id.cover_shade) != null;
+        if (coverStyle && cover instanceof com.RobinNotBad.BiliClient.ui.widget.RatioImageView) {
+            ((com.RobinNotBad.BiliClient.ui.widget.RatioImageView) cover).setRatio(GlideUtil.COVER_RATIO);
+            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        }
         PressFeedback.install(itemView);
     }
 
@@ -111,8 +120,14 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
                 String coverUrl = GlideUtil.url(videoCard.cover);
                 if (!coverUrl.equals(lastCoverUrl)) {
                     lastCoverUrl = coverUrl;
-                    //新版美学：16:10 CenterCrop + 10dp 圆角；旧版 fitCenter（requestCover 内按开关切换）
-                    GlideUtil.requestCover(cover, videoCard.cover, R.mipmap.placeholder);
+                    if (coverStyle) {
+                        //qookie 封面样式：16:10 铺满、不要图片自身圆角（圆角交给卡片容器），
+                        //不走 requestCover（它会按 NEW_UI_DESIGN 把 ratio/scaleType 改回去）
+                        GlideUtil.request(cover, videoCard.cover, 0, R.mipmap.placeholder);
+                    } else {
+                        //新版美学：16:10 CenterCrop + 10dp 圆角；旧版 fitCenter（requestCover 内按开关切换）
+                        GlideUtil.requestCover(cover, videoCard.cover, R.mipmap.placeholder);
+                    }
                 }
             }
         } catch (Exception e) {

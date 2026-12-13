@@ -19,9 +19,10 @@ public final class UiPadding {
                 .putInt("paddingH_percent", prefs.getInt(OTHER_H, fallback))
                 .putInt("paddingV_percent", prefs.getInt(OTHER_V, fallback))
                 .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, enabled)
-                // 新设置的 0/0 和 5/3 不能在下次启动时被当作旧版默认值。
+                // 用户刚选的 0/0、5/3、5/5 不能被下次启动的「自动值归位」当成旧默认值。
                 .putBoolean("round_legacy_padding_applied", true)
                 .putBoolean("round_15_migration_applied", true)
+                .putBoolean("round_15_default_migration_applied", true)
                 .apply();
     }
 

@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- qookie 视频卡片样式：封面铺满整卡 + 顶部渐变半透明黑罩 + 顶部单行滚动标题。
+     与 cell_video_list.xml 共用同一批 id，VideoCardHolder 无需改动 findView；
+     仅 img_cover 用 centerCrop 铺满，标题/播放量/UP主叠在封面上方（顶部），
+     时长角标移到右下角避开顶部文字。-->
+<com.RobinNotBad.BiliClient.ui.widget.WearEdgeCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/cardView"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
+    android:layout_marginVertical="@dimen/list_margin_vertical">
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <!-- 封面铺满整卡：16:10，centerCrop 保证无留白 -->
+        <com.RobinNotBad.BiliClient.ui.widget.RatioImageView
+            android:id="@+id/img_cover"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:adjustViewBounds="true"
+            android:scaleType="centerCrop"
+            android:src="@mipmap/placeholder"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:coverRatio="1.6" />
+
+        <!-- 顶部渐变黑罩：顶部黑、向下淡出到透明；标题与UP主压在其上 -->
+        <View
+            android:id="@+id/cover_shade"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:background="@drawable/background_titlebar_fade"
+            app:layout_constraintStart_toStartOf="@id/img_cover"
+            app:layout_constraintEnd_toEndOf="@id/img_cover"
+            app:layout_constraintTop_toTopOf="@id/img_cover"
+            app:layout_constraintBottom_toBottomOf="@id/img_cover" />
+
+        <!-- 视频标题：置顶，单行跑马灯；写不下滚动显示 -->
+        <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
+            android:id="@+id/text_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginTop="8dp"
+            android:textColor="@android:color/white"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:shadowColor="@color/bgblack"
+            android:shadowDx="1"
+            android:shadowDy="1"
+            android:shadowRadius="3"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="@id/img_cover"
+            tools:text="标题标题标题标题标题标题标题标题标题标题" />
+
+        <!-- 播放量/UP主：移到标题下方一行，同样压在顶部渐变黑罩上 -->
+        <LinearLayout
+            android:id="@+id/extra_text"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginTop="2dp"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/text_title">
+
+            <TextView
+                android:id="@+id/text_viewcount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:alpha="0.85"
+                android:drawableStart="@drawable/icon_play_12"
+                app:drawableTint="@android:color/white"
+                app:drawableTintMode="src_in"
+                android:singleLine="true"
+                android:textColor="@android:color/white"
+                android:textSize="10sp"
+                tools:text="11.4万" />
+
+            <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
+                android:id="@+id/text_upname"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:alpha="0.85"
+                android:drawableStart="@drawable/icon_person"
+                app:drawableTint="@android:color/white"
+                app:drawableTintMode="src_in"
+                android:textColor="@android:color/white"
+                android:textSize="10sp"
+                tools:text="UP主" />
+        </LinearLayout>
+
+        <!-- 时长角标：移到右下角，避开顶部标题/UP主 -->
+        <TextView
+            android:id="@+id/text_duration"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:layout_marginBottom="6dp"
+            android:alpha="0.9"
+            android:lines="1"
+            android:shadowColor="@color/bgblack"
+            android:shadowDx="2"
+            android:shadowDy="2"
+            android:shadowRadius="3"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:textColor="@android:color/white"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="@id/img_cover"
+            app:layout_constraintBottom_toBottomOf="@id/img_cover"
+            tools:text="12:34" />
+
+        <!-- 观看进度细线：贴在封面底部 -->
+        <ProgressBar
+            android:id="@+id/progress_line"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="0dp"
+            android:layout_height="2dp"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/progress_line_watched"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="@id/img_cover"
+            app:layout_constraintEnd_toEndOf="@id/img_cover"
+            app:layout_constraintBottom_toBottomOf="@id/img_cover" />
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</com.RobinNotBad.BiliClient.ui.widget.WearEdgeCardView>

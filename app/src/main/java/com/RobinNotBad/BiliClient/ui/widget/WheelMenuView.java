@@ -1,0 +1,415 @@
+package com.RobinNotBad.BiliClient.ui.widget;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
+import android.util.AttributeSet;
+import android.view.MotionEvent;
+import android.view.View;
+
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+
+import com.RobinNotBad.BiliClient.R;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * qookie 环形主菜单（-UI- 图纸 gen_第12次修正.py / gen_wheel() 轮盘式、gen_fan() 扇叶式）。
+ *
+ * <p>设计域 440×440、圆屏圆心 (220,220)、R=175。几何严格按图纸逐点还原：
+ * <pre>
+ *   最外圈 R=175 仅模拟圆屏边界，不绘制实体（用户要求：外圈是模拟圆屏的）
+ *   8 按钮：中径 rr=111，角度 -90+i*45，按图纸半径 br=38 排布；
+ *           按钮外观与原版主菜单一致（background_menu_button + 原版图标 drawable）
+ *   中心取消键：半径 56（内圈 48 + X）
+ * </pre>
+ * 扇叶式（gen_fan）：8 等分径向分隔线，中心取消键 rin=56。
+ *
+ * <p>交互（用户要求）：长按不跳转；长按时拖动手指到某按钮只显示该按钮名称（悬停反馈），
+ * 也不跳转；只有点击（按下与抬起都在同一按钮、且未进入长按拖动）才触发跳转。
+ * 中心取消键点击关闭。背景默认透明。
+ *
+ * <p>qookie 增强：按下按钮显示半透明填充 + 图标放大的按压反馈；动态/消息按钮支持未读红点角标。
+ */
+public class WheelMenuView extends View {
+
+    // —— 图纸设计域常量（供测试断言）——
+    public static final float DESIGN = 440f;
+    public static final float CENTER = 220f;
+    public static final float R_OUT = 175f;          // 圆屏半径（仅几何基准，不绘制外圈实体）
+    public static final float R_INNER_LINE = 167f;   // R-8（扇叶式分隔线外缘）
+    public static final float BUTTON_RING = 111f;    // 轮盘按钮中径
+    public static final float BUTTON_R = 38f;        // 轮盘按钮半径（图纸尺寸）
+    public static final float FAN_RING = 112f;       // 扇叶图标中径
+    public static final int BUTTON_COUNT = 8;
+    public static final float START_ANGLE = -90f;
+    public static final float STEP_ANGLE = 45f;
+    public static final float CANCEL_R = 56f;        // 中心取消键半径
+    public static final float CANCEL_INNER_R = 48f;  // 取消键内圈次线
+    public static final float CANCEL_X = 27f;        // 取消键 X 半长
+    public static final float ICON_SCALE = 1.4375f;  // 1.25 * ICON_SCALE(1.15)（保留兼容断言）
+
+    public static final int STYLE_WHEEL = 0; // gen_wheel 轮盘式
+    public static final int STYLE_FAN = 1;   // gen_fan 扇叶式
+
+    /** 长按判定阈值：按下超过该时长仍未抬起即进入"悬停浏览"态，不触发跳转。 */
+    private static final long LONG_PRESS_MS = 350;
+    /** 右滑关闭：横向位移需明显大于纵向（1.2 倍）才算右滑，避免纵向/斜向手势误关菜单。 */
+    private static final float SWIPE_DOMINANCE = 1.2f;
+
+    /**
+     * 菜单放大系数：图纸按钮环外缘 111+38=149，设计域半径 220，原占比仅 68%，边缘留白过多。
+     * 放大到 1.25 倍使按钮环外缘占比 ≈85%，菜单更饱满；绘制与命中共用同一 scale，几何常量不变。
+     */
+    public static final float MENU_SCALE_BOOST = 1.25f;
+
+    public static class WheelItem {
+        public final String key;
+        public final String label;
+        /** 原版图标 drawable 资源 id（0=无图标/占位）。 */
+        public final int iconRes;
+        /** 未读角标数（0=不显示）。 */
+        public int badge;
+        public WheelItem(String key, String label) { this(key, label, 0, 0); }
+        public WheelItem(String key, String label, int iconRes) { this(key, label, iconRes, 0); }
+        public WheelItem(String key, String label, int iconRes, int badge) {
+            this.key = key;
+            this.label = label;
+            this.iconRes = iconRes;
+            this.badge = badge;
+        }
+    }
+
+    public interface Listener {
+        void onItemClick(String key);
+        void onCancel();
+    }
+
+    private final List<WheelItem> items = new ArrayList<>();
+    private Listener listener;
+    private int style = STYLE_WHEEL;
+
+    private int hoverIndex = -1;      // 当前悬停/选中的按钮，-1=无
+    private boolean cancelHover = false;
+    private String selectedLabel = "";
+
+    // —— 交互状态 ——
+    private int downIndex = -1;       // 按下命中的按钮
+    private boolean downOnCancel = false;
+    private long downTime;
+    private boolean longPressMode = false; // 已进入长按悬停浏览态（不跳转）
+    private boolean movedOffDown = false;  // 手指移离了按下的按钮
+    // qookie 按压反馈：当前实际按住的按钮/取消键（抬起或取消时清除）
+    private int pressedIndex = -1;
+    private boolean pressedCancel = false;
+
+    // —— 右滑关闭菜单 ——
+    // 本 View 铺满全屏且 onTouchEvent 全返回 true（吞掉所有触摸），
+    // 系统窗口级 windowSwipeToDismiss 收不到事件；因此必须自己识别右滑手势并关闭菜单。
+    private float swipeStartX = -1f, swipeStartY = -1f;
+    private boolean swipeDismissing = false;
+
+    private final Paint main = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pressFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint badgeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint badgeText = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** 原版按钮底 background_menu_button（复用系统主题颜色）。 */
+    private Drawable buttonBg;
+
+    public WheelMenuView(Context context) { super(context); init(); }
+    public WheelMenuView(Context context, @Nullable AttributeSet attrs) { super(context, attrs); init(); }
+    public WheelMenuView(Context context, @Nullable AttributeSet attrs, int defStyle) { super(context, attrs, defStyle); init(); }
+
+    private void init() {
+        setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        buttonBg = ContextCompat.getDrawable(getContext(), R.drawable.background_menu_button);
+
+        //原版轮盘的弧线与外环是固定白色(0xFFE0E0E0)，刻意不跟随主题强调色：
+        //此前这里空调 ThemeManager.getPrimary() 又把返回值丢掉，注释却写"复用系统主题颜色"，
+        //既误导又把无关注释放进单测环境，故直接删掉该调用。
+        int mono = 0xFFE0E0E0; // 原版白：弧线/外环/分隔线统一用它
+        main.setStyle(Paint.Style.STROKE);
+        main.setColor(mono);
+        main.setStrokeWidth(2.2f);
+        main.setStrokeCap(Paint.Cap.ROUND);
+        main.setStrokeJoin(Paint.Join.ROUND);
+        light.setStyle(Paint.Style.STROKE);
+        light.setColor(mono);
+        light.setAlpha(140);
+        light.setStrokeWidth(1.5f);
+        light.setStrokeCap(Paint.Cap.ROUND);
+        light.setStrokeJoin(Paint.Join.ROUND);
+        labelPaint.setColor(0xFFFFFFFF);
+        labelPaint.setTextAlign(Paint.Align.CENTER);
+        labelPaint.setTextSize(13f * getResources().getDisplayMetrics().density);
+        labelPaint.setShadowLayer(3f, 0f, 0f, 0xFF000000);
+
+        //按压反馈：半透明白填充，按下时叠在按钮底上
+        pressFill.setStyle(Paint.Style.FILL);
+        pressFill.setColor(0x45FFFFFF);
+        //未读红点：主题强调色（onDraw 中动态取），白字加粗
+        badgeFill.setStyle(Paint.Style.FILL);
+        badgeFill.setColor(0xFFF25C7C);
+        badgeText.setColor(0xFFFFFFFF);
+        badgeText.setTextAlign(Paint.Align.CENTER);
+        badgeText.setFakeBoldText(true);
+    }
+
+    public void setItems(List<WheelItem> list) {
+        items.clear();
+        if (list != null) items.addAll(list);
+        resetTouch();
+        invalidate();
+    }
+
+    public void setListener(Listener l) { this.listener = l; }
+    public void setStyle(int s) { this.style = (s == STYLE_FAN) ? STYLE_FAN : STYLE_WHEEL; invalidate(); }
+
+    /** 更新某个菜单项的未读角标（动态/消息），无变化则不重绘。 */
+    public void setBadge(String key, int count) {
+        if (key == null) return;
+        boolean changed = false;
+        for (WheelItem item : items) {
+            if (key.equals(item.key) && item.badge != count) {
+                item.badge = count;
+                changed = true;
+            }
+        }
+        if (changed) invalidate();
+    }
+
+    /** 当前按压的按钮下标（-1=无），供测试断言按压反馈状态。 */
+    public int getPressedIndex() { return pressedIndex; }
+    /** 当前是否按压在中心取消键上（供测试断言）。 */
+    public boolean isPressedCancel() { return pressedCancel; }
+    /** 当前是否已判定为右滑关闭手势（供测试断言）。 */
+    public boolean isSwipeDismissing() { return swipeDismissing; }
+
+    /** 设计域→像素的等比缩放与圆心（取较短边居中，含菜单放大系数）。 */
+    private float scale() { return Math.min(getWidth(), getHeight()) / DESIGN * MENU_SCALE_BOOST; }
+    private float cx() { return getWidth() / 2f; }
+    private float cy() { return getHeight() / 2f; }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if (getWidth() <= 0 || getHeight() <= 0) return;
+        float s = scale(), ox = cx(), cy0 = cy();
+        float density = getResources().getDisplayMetrics().density;
+        try {
+            badgeFill.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getUnreadIndicator());
+        } catch (Throwable ignored) { }
+        int n = Math.min(items.size(), BUTTON_COUNT);
+        float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
+
+        if (style == STYLE_FAN) {
+            // 扇叶式：8 等分径向分隔线（分界在扇区之间），外缘到 R-8；不画最外圈实体
+            for (int i = 0; i < BUTTON_COUNT; i++) {
+                double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE + STEP_ANGLE / 2f);
+                float ix = ox + (float) (CANCEL_R * Math.cos(a)) * s;
+                float iy = cy0 + (float) (CANCEL_R * Math.sin(a)) * s;
+                float ix2 = ox + (float) (R_INNER_LINE * Math.cos(a)) * s;
+                float iy2 = cy0 + (float) (R_INNER_LINE * Math.sin(a)) * s;
+                canvas.drawLine(ix, iy, ix2, iy2, light);
+            }
+        }
+
+        for (int i = 0; i < n; i++) {
+            WheelItem item = items.get(i);
+            double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
+            float bx = ox + (float) (ring * Math.cos(a)) * s;
+            float by = cy0 + (float) (ring * Math.sin(a)) * s;
+            int brPx = Math.round(BUTTON_R * s);
+            // 按压反馈：半透明填充 + 图标放大；先铺填充，再画原版按钮底描边
+            boolean pressed = (i == pressedIndex);
+            if (pressed) canvas.drawCircle(bx, by, brPx, pressFill);
+            if (buttonBg != null) {
+                buttonBg.setBounds((int) bx - brPx, (int) by - brPx, (int) bx + brPx, (int) by + brPx);
+                buttonBg.draw(canvas);
+            }
+            // 悬停/按下时加一圈高亮描边
+            if (i == hoverIndex) {
+                canvas.drawCircle(bx, by, BUTTON_R * s, main);
+            }
+            // 图标：沿用原版 drawable（与原主菜单一致），居中放置；按压时放大 1.12x
+            if (item.iconRes != 0) {
+                Drawable ico = ContextCompat.getDrawable(getContext(), item.iconRes);
+                if (ico != null) {
+                    float iconBoost = pressed ? 1.12f : 1f;
+                    int half = Math.round(BUTTON_R * s * 0.62f * iconBoost);
+                    ico.setBounds((int) bx - half, (int) by - half, (int) bx + half, (int) by + half);
+                    ico.draw(canvas);
+                }
+            }
+            // 未读红点：按钮右上角，≥100 显示 99+
+            if (item.badge > 0) {
+                float rr = (item.badge > 99 ? 12f : 10f) * density;
+                float rx = bx + brPx * 0.70f, ry = by - brPx * 0.70f;
+                canvas.drawCircle(rx, ry, rr, badgeFill);
+                String txt = item.badge > 99 ? "99+" : String.valueOf(item.badge);
+                badgeText.setTextSize((txt.length() > 2 ? 7.5f : (txt.length() > 1 ? 8.5f : 10f)) * density);
+                Paint.FontMetrics bfm = badgeText.getFontMetrics();
+                canvas.drawText(txt, rx, ry - (bfm.ascent + bfm.descent) / 2f, badgeText);
+            }
+        }
+
+        // 中心取消键：半径 56（内圈 48 + X），沿用图纸几何
+        if (pressedCancel) canvas.drawCircle(ox, cy0, CANCEL_R * s, pressFill);
+        canvas.drawCircle(ox, cy0, CANCEL_R * s, main);
+        canvas.drawCircle(ox, cy0, CANCEL_INNER_R * s, light);
+        float x = CANCEL_X * s;
+        if (hoverIndex < 0 && !cancelHover) {
+            canvas.drawLine(ox - x, cy0 - x, ox + x, cy0 + x, main);
+            canvas.drawLine(ox - x, cy0 + x, ox + x, cy0 - x, main);
+        } else if (hoverIndex >= 0 && !selectedLabel.isEmpty()) {
+            // 悬停反馈：长按时把当前按钮名称显示在中心（关闭按钮处），不跳转
+            Paint.FontMetrics fm = labelPaint.getFontMetrics();
+            float base = cy0 - (fm.ascent + fm.descent) / 2f;
+            canvas.drawText(selectedLabel, ox, base, labelPaint);
+        }
+    }
+
+    /** 命中检测：返回按钮下标 0..7，中心取消键返回 -2，未命中返回 -1。 */
+    int hitTest(float px, float py) {
+        float s = scale(), dx = px - cx(), dy = py - cy();
+        if (Math.hypot(dx, dy) <= CANCEL_R * s) return -2;
+        int n = Math.min(items.size(), BUTTON_COUNT);
+        float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
+        int best = -1;
+        float bestD = (BUTTON_R + 6f) * s;
+        for (int i = 0; i < n; i++) {
+            double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
+            float bx = (float) (ring * Math.cos(a)) * s;
+            float by = (float) (ring * Math.sin(a)) * s;
+            float d = (float) Math.hypot(dx - bx, by - dy);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
+
+    private void resetTouch() {
+        downIndex = -1;
+        downOnCancel = false;
+        longPressMode = false;
+        movedOffDown = false;
+        hoverIndex = -1;
+        cancelHover = false;
+        selectedLabel = "";
+        pressedIndex = -1;
+        pressedCancel = false;
+        swipeDismissing = false;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        float px = e.getX(), py = e.getY();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                resetTouch();
+                swipeStartX = px;
+                swipeStartY = py;
+                int hit = hitTest(px, py);
+                downIndex = hit >= 0 ? hit : -1;
+                downOnCancel = (hit == -2);
+                downTime = e.getEventTime();
+                longPressMode = false;
+                movedOffDown = false;
+                hoverIndex = downIndex;
+                cancelHover = downOnCancel;
+                pressedIndex = downIndex;
+                pressedCancel = downOnCancel;
+                if (downIndex >= 0 && downIndex < items.size())
+                    selectedLabel = items.get(downIndex).label;
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                //右滑关闭：本 View 全屏吞事件，系统 windowSwipeToDismiss 收不到，
+                //必须自己识别。横向右移超过阈值且明显大于纵向位移才算右滑，
+                //避免与"长按悬停浏览"和"圆周按钮点击"冲突。
+                if (swipeStartX >= 0f) {
+                    float dx = px - swipeStartX;
+                    float dy = py - swipeStartY;
+                    if (dx > swipeThreshold() && dx > Math.abs(dy) * SWIPE_DOMINANCE) {
+                        if (!swipeDismissing) {
+                            swipeDismissing = true;
+                            //右滑一旦成立，清掉按压反馈与悬停，避免误显示按钮名
+                            pressedIndex = -1;
+                            pressedCancel = false;
+                            hoverIndex = -1;
+                            cancelHover = false;
+                            selectedLabel = "";
+                        }
+                        invalidate();
+                        return true;
+                    }
+                }
+                long held = e.getEventTime() - downTime;
+                int hit = hitTest(px, py);
+                if (held >= LONG_PRESS_MS) longPressMode = true;
+                if (downIndex >= 0 && hit != downIndex) movedOffDown = true;
+                // 按压反馈跟着手指走：高亮当前命中的按钮/取消键
+                pressedIndex = hit >= 0 ? hit : -1;
+                pressedCancel = (hit == -2);
+                // 长按/拖动：只更新悬停显示（按钮名），绝不跳转
+                if (longPressMode) {
+                    hoverIndex = hit >= 0 ? hit : -1;
+                    cancelHover = (hit == -2);
+                    selectedLabel = (hoverIndex >= 0 && hoverIndex < items.size())
+                            ? items.get(hoverIndex).label : "";
+                }
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_UP: {
+                long held = e.getEventTime() - downTime;
+                if (held >= LONG_PRESS_MS) longPressMode = true;
+                int hit = hitTest(px, py);
+                boolean wasSwipe = swipeDismissing;
+                boolean wasLongPress = longPressMode;
+                boolean wasMoved = movedOffDown || (downIndex >= 0 && hit != downIndex);
+                int wasDownIndex = downIndex;
+                boolean wasDownCancel = downOnCancel;
+                resetTouch();
+                invalidate();
+                //右滑优先：一旦判定为右滑关闭，触发 onCancel（MenuActivity 里是 finish）且不跳转
+                if (wasSwipe) {
+                    if (listener != null) listener.onCancel();
+                    return true;
+                }
+                // 长按态一律不跳转（含长按后抬起、长按拖动）
+                if (wasLongPress) return true;
+                // 只有"按下与抬起都在同一按钮、且未进入长按"才算点击 → 跳转
+                if (!wasMoved && wasDownIndex >= 0 && hit == wasDownIndex && hit < items.size()) {
+                    if (listener != null) listener.onItemClick(items.get(hit).key);
+                } else if (!wasMoved && wasDownCancel && hit == -2) {
+                    if (listener != null) listener.onCancel();
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                resetTouch();
+                invalidate();
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /** 右滑关闭的横向位移阈值：视图宽度的 20%（与短视频页右滑返回同一口径），最小值 48px。 */
+    private float swipeThreshold() {
+        return Math.max(48f, getWidth() * 0.2f);
+    }
+
+    /** 中心取消键处当前显示的按钮名称（悬停反馈，供测试断言）。 */
+    public String getSelectedLabel() { return selectedLabel; }
+
+    /** 是否处于长按悬停浏览态（供测试断言）。 */
+    public boolean isLongPressMode() { return longPressMode; }
+}
