@@ -21,6 +21,7 @@ import com.RobinNotBad.BiliClient.util.AnimationUtils;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
@@ -83,6 +84,9 @@ public class OpusInfoActivity extends BaseActivity {
                         finish();
                         return;
                     }
+
+                    String title = opus.title == null ? "" : StringUtil.removeHtml(opus.title);
+                    if (title != null && !title.trim().isEmpty()) setPageName(title.trim());
 
                     List<Fragment> fragmentList = new ArrayList<>();
 
