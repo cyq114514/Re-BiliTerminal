@@ -341,7 +341,14 @@ public final class SettingsBackupUtil {
             "original", "play_sentinel_start", "play_sentinel_streak", "play_sentinel_trail",
             "position", "share_aid", "share_author", "share_author_mid", "share_bvid",
             "share_cover", "share_title", "sleep_minutes", "state_search_keyword",
-            "state_search_page", "title", "url"
+            "state_search_page", "title", "url",
+            //第四遍补漏（测52）：qookie 系列 + 滚动类设置键，导出会写出但导入此前被误判非法跳过，
+            //导致恢复备份后这些项全部回默认。含一次性状态 qookie_round_prompt_shown（换机迁移也应一并恢复）。
+            "player_qookie_icon_follow_theme", "qookie_round_prompt_shown",
+            "qookie_menu_style", "qookie_menu_double_tap", "qookie_menu_hide_content",
+            "qookie_menu_sensitivity", "qookie_pm_long_press_bottom", "qookie_pm_hide_threshold_dp",
+            "qookie_cover_card_style", "qookie_cover_only_recommend",
+            "refresh_scroll_button_enable", "screen_center_scroll_enable"
     ));
 
     /** 动态拼接键：以这些前缀开头的键也有效（如 bangumi_follow_<aid>、l0~lN 崩溃栈）。 */
@@ -349,8 +356,8 @@ public final class SettingsBackupUtil {
             "bangumi_follow_", "first_", "tutorial_pager_", "tutorial_ver_", "l"
     };
 
-    /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。 */
-    private static boolean isValidKey(String key) {
+    /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。包可见供护栏测试调用。 */
+    static boolean isValidKey(String key) {
         if (key == null) return false;
         if (VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
         for (String p : VALID_KEY_PREFIXES) if (key.startsWith(p)) return true;

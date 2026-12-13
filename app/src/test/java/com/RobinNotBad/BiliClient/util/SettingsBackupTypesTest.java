@@ -185,4 +185,22 @@ public class SettingsBackupTypesTest {
         //只有最后一个伪造键被跳过，其余 11 个真实键全部导入
         assertEquals("仅伪造键应被跳过，实际 " + skipped[0], 1, skipped[0]);
     }
+
+    @Test
+    public void everySpKeyConstantIsAcceptedByBackup() throws Exception {
+        //测52 护栏：SharedPreferencesUtil 里每个 public static final String 常量的「值」都必须是
+        //备份导入认可的有效键。新增设置项若忘记登记白名单/前缀/敏感表，这条测试立即变红。
+        //排除：SPLASH_TEXT_DEFAULT 是默认值文案而非 SP key。
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        for (java.lang.reflect.Field f : SharedPreferencesUtil.class.getFields()) {
+            if (f.getType() != String.class) continue;
+            if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                    || !java.lang.reflect.Modifier.isFinal(f.getModifiers())) continue;
+            if ("SPLASH_TEXT_DEFAULT".equals(f.getName())) continue;
+            String key = (String) f.get(null);
+            if (key == null) continue;
+            if (!SettingsBackupUtil.isValidKey(key)) missing.add(f.getName() + "=" + key);
+        }
+        assertTrue("以下 SP 常量未进备份白名单，恢复备份会丢失：" + missing, missing.isEmpty());
+    }
 }
