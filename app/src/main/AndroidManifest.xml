@@ -439,6 +439,10 @@
             android:label="跳转播放"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.video.PublicVideoNotesActivity"
+            android:exported="false"
+            android:label="@string/public_notes_title" />
+        <activity
             android:name=".activity.video.NoteActivity"
             android:exported="false"
             android:label="视频笔记"
