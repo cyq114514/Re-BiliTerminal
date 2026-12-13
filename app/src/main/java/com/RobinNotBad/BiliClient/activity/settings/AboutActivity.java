@@ -17,6 +17,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -28,6 +29,10 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.request.RequestOptions;
 import com.google.android.material.card.MaterialCardView;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -161,6 +166,16 @@ public class AboutActivity extends BaseActivity {
                 }
             });
 
+            findViewById(R.id.wolfssl_license_entry).setOnClickListener(v ->
+                    new AdaptiveDialog.Builder(this)
+                            .setTitle(R.string.about_wolfssl_title)
+                            .setMessage(R.string.about_wolfssl_notice)
+                            .setPositiveButton(R.string.about_wolfssl_license_text, (dialog, which) -> showWolfSslLicense())
+                            .setNegativeButton(R.string.about_wolfssl_sources, (dialog, which) ->
+                                    com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
+                                            "https://github.com/cyq114514/Re-BiliTerminal/blob/main/docs/modules/player.md"))
+                            .show());
+
             findViewById(R.id.icon_license_list).setOnClickListener(v -> {
                 StringBuilder str = new StringBuilder(getString(R.string.desc_icon_license));
 
@@ -193,6 +208,19 @@ public class AboutActivity extends BaseActivity {
             scrollView.requestFocus();
         });
 
+    }
+
+    private void showWolfSslLicense() {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                getResources().openRawResource(R.raw.wolfssl_gpl_v3), StandardCharsets.UTF_8))) {
+            StringBuilder license = new StringBuilder();
+            char[] buffer = new char[4096];
+            int count;
+            while ((count = reader.read(buffer)) != -1) license.append(buffer, 0, count);
+            MsgUtil.showText(getString(R.string.about_wolfssl_title), license.toString());
+        } catch (IOException e) {
+            MsgUtil.showMsg(getString(R.string.about_wolfssl_license_unavailable));
+        }
     }
 
     /**

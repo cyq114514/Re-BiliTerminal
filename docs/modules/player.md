@@ -107,7 +107,7 @@ Debug 和 Release 都从 `app/libs` 打包同一套新版 IJK（`libijkffmpeg.so
 ### 源码重建与包校验
 
 原生库来自 [AktuelleKamera/ijkplayer fcd780d](https://github.com/AktuelleKamera/ijkplayer/commit/fcd780d737aa71ff4bd50f23353b77f73ab6a655)
-和固定版本 WolfSSL，以 API 19 为 JNI 兼容目标。此版本包含大尺寸 YUV 纹理渲染和 EGL 恢复修复。
+和 [wolfSSL 3c5eead](https://github.com/wolfSSL/wolfssl/tree/3c5eead44904df64e6a5a1f4ebdce377d35a849a) 构建（wolfSSL 的 [GPLv3 许可全文](../../app/src/main/res/raw/wolfssl_gpl_v3.txt) 随应用提供），以 API 19 为 JNI 兼容目标。此版本包含大尺寸 YUV 纹理渲染和 EGL 恢复修复。
 入库的 ARMv7、x86 库使用 macOS 版 NDK r10e（Rosetta）构建，沿用项目兼容补丁和 FFmpeg 配置。
 在 Linux x86_64 使用官方 NDK r10e 归档
 （SHA-256：`ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c`）可重建：

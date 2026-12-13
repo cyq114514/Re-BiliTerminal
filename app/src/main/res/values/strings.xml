@@ -12,7 +12,7 @@
     <string name="about_say">软件名来自原神中的“虚空终端”\n最低兼容安卓4.0\n愿你在这一方小小的屏幕中，找到属于自己的小小的快乐\n提示：长按设置中的“关于”按钮有彩蛋哦！</string>
     <string name="about_group">此版本为 Re：哔哩终端，属非官方构建，出问题请不要打扰官方！</string>
     <string name="about_opensource">本程序完全开源，代码部分遵循GNU GPL-V3.0协议，布局（UI）部分遵循CC BY-NC-SA协议。</string>
-    <string name="about_source">本程序使用或借鉴了下列项目的部分代码及其合法收集的API：\nWearBili：https://github.com/SpaceXC/WearBili\n腕上哔哩：https://github.com/luern0313/WristBilibili\nBAC Document：https://socialsisteryi.github.io/bilibili-API-collect\n小电视播放器：https://github.com/xinxiangshiicheng/xinxiangshicheng_wearbili_player\n程序的界面借鉴于WearBili的UI部分，设计者为@JesseGary_（已得到授权）\n\n本程序使用的第三方库：\nOkHttp：com.squareup.okhttp3:okhttp\nGlide：com.github.bumptech.glide:glide\nPhotoView：com.github.chrisbanes:PhotoView\nJsoup：org.jsoup:jsoup\nEventBus：org.greenrobot:eventbus\nIJKPlayer：https://github.com/bilibili/ijkplayer\nDanmakuFlameMaster：com.github.ctiao:DanmakuFlameMaster\nGeetest：com.geetest.sensebot:sensebot\nAOSP：https://source.android.google.cn/\n\n软件图标提供者：银狐enlab（原图来自B站）\n其他部分图标来自网络，有修改，版权归原作者所有，如有侵权，请联系开发组删除。</string>
+    <string name="about_source">本程序使用或借鉴了下列项目的部分代码及其合法收集的API：\nWearBili：https://github.com/SpaceXC/WearBili\n腕上哔哩：https://github.com/luern0313/WristBilibili\nBAC Document：https://socialsisteryi.github.io/bilibili-API-collect\n小电视播放器：https://github.com/xinxiangshiicheng/xinxiangshicheng_wearbili_player\n程序的界面借鉴于WearBili的UI部分，设计者为@JesseGary_（已得到授权）\n\n本程序使用的第三方库：\nOkHttp：com.squareup.okhttp3:okhttp\nGlide：com.github.bumptech.glide:glide\nPhotoView：com.github.chrisbanes:PhotoView\nJsoup：org.jsoup:jsoup\nEventBus：org.greenrobot:eventbus\nIJKPlayer（原始项目）：https://github.com/bilibili/ijkplayer\nIJK 原生内核分支：https://github.com/AktuelleKamera/ijkplayer\nwolfSSL：IJK/FFmpeg 的 TLS 后端（GPLv3）\nDanmakuFlameMaster：com.github.ctiao:DanmakuFlameMaster\nGeetest：com.geetest.sensebot:sensebot\nAOSP：https://source.android.google.cn/\n\n软件图标提供者：银狐enlab（原图来自B站）\n其他部分图标来自网络，有修改，版权归原作者所有，如有侵权，请联系开发组删除。</string>
 
     # 旧的免责声明
     <string name="about_to_uncle">本软件开发的目的是使配置较低的安卓手表与老旧手机能够使用B站网页端提供的部分基本功能。本软件基于B站网页端接口运行，不会对任何接口进行恶意轰炸，也不会主动收集任何用户隐私信息。若你在启动时授权崩溃上报，应用会在崩溃时把崩溃堆栈与机型信息发送到开发者自建的收集服务，该授权可随时在设置中关闭。软件不存在付费功能，代码完全开源，收到的捐赠仅用于软件服务器的日常维护。如果您仍然认为本软件侵犯了您的权利，请联系我们（有事好商量呜呜呜）\n同时，我们也不对学生用户在不恰当的时间、地点使用本软件导致的财产损失（设备被没收）或精神伤害（？）负责。请尽量自控，不要影响到自己的学习和生活哦！</string>
@@ -499,4 +499,9 @@
     <string name="local_list_search_no_results">没有匹配项，点搜索图标可清除筛选</string>
     <string name="ui_padding_restore_only">仅恢复默认边距</string>
     <string name="ui_padding_restored">边距已恢复，返回页面后生效</string>
+    <string name="about_wolfssl_title">wolfSSL 开源许可证</string>
+    <string name="about_wolfssl_notice">wolfSSL 用于 IJK/FFmpeg 原生内核的 TLS 连接。\nCopyright © 2006–2026 wolfSSL Inc.\n按 GNU GPL v3 开源条款提供。</string>
+    <string name="about_wolfssl_license_text">查看许可全文</string>
+    <string name="about_wolfssl_sources">对应源码</string>
+    <string name="about_wolfssl_license_unavailable">无法读取本地许可证</string>
 </resources>
