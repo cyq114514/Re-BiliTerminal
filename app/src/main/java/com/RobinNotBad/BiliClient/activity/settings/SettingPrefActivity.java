@@ -65,6 +65,9 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
             //圆屏下小房子本就隐藏，不受影响。
             sectionList.add(new SettingSection("switch", "长按标题栏呼出菜单", SharedPreferencesUtil.HOME_LONG_PRESS_MENU,
                     "开启后：非圆屏视频详情页隐藏回首页小房子，改为长按标题栏弹出「回到首页」菜单；圆屏不受影响", "false"));
+            sectionList.add(new SettingSection("choose", "长按标题栏快捷返回", SharedPreferencesUtil.TITLE_NAVIGATION_MODE,
+                    "视频详情可一次关闭当前任务中的所有详情页；浏览页可打开主菜单。已有长按刷新不变；关闭时保留原设置。",
+                    "0", new String[]{"关闭", "仅视频详情", "详情与浏览页"}));
             sectionList.add(new SettingSection("switch", "显示视频摘要/笔记入口", SharedPreferencesUtil.VIDEO_SUMMARY_NOTE_ENABLE,
                     "关闭后视频详情页不再显示「视频摘要」和「笔记」两个按钮", "true"));
             sectionList.add(new SettingSection("switch", "创作中心", "creative_enable", context.getString(R.string.desc_creative_enable),
