@@ -629,6 +629,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean finishWatching = false;
     //播放器错误态：onError 置位，点播放按钮触发重新载入（见 controlVideo / retryAfterPlayerError）
     private boolean playerError = false;
+    private boolean hidePlaybackButton;
     /**
      * 本次会话是否已经因为硬解失败降级过软解，以及降级是否生效。
      *
@@ -965,6 +966,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         if (qookie_layout) initQookieHud();
         else applyButtonProfile();
+        hidePlaybackButton = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_HIDE_PLAY_BUTTON, false);
+        syncPlaybackButtonVisibility();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_MEDIA_SESSION_ENABLE, false)) {
             initMediaSession();
@@ -1579,6 +1582,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             boolean canReset = scaleGestureListener != null && scaleGestureListener.can_reset;
             if (canReset && doubleTapResetFirst) {
                 resetVideoZoom();
+            } else if (hidePlaybackButton) {
+                controlVideo();
             } else if (isPlaying) {
                 playerPause();
             } else {
@@ -1636,7 +1641,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (canReset && doubleTapResetFirst) {
                 resetVideoZoom();
             } else if (!isLiveMode) {
-                if (isPlaying)
+                if (hidePlaybackButton)
+                    controlVideo();
+                else if (isPlaying)
                     playerPause();
                 else
                     playerResume();
@@ -2465,8 +2472,21 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         view.animate().translationY(delta).setDuration(CONTROL_FADE_MS);
     }
 
+    static boolean shouldHidePlaybackButton(boolean preference, boolean live, boolean error) {
+        return preference && !live && !error;
+    }
+
+    private void syncPlaybackButtonVisibility() {
+        if (!hidePlaybackButton || isLiveMode) return;
+        boolean hide = shouldHidePlaybackButton(hidePlaybackButton, isLiveMode, playerError);
+        // INVISIBLE deliberately reserves the stock or edited button slot without intercepting taps.
+        if (btn_control != null) btn_control.setVisibility(hide ? View.INVISIBLE : View.VISIBLE);
+        if (qookieHud != null) qookieHud.setPlaybackButtonHidden(hide);
+    }
+
     @SuppressLint("SetTextI18n")
     private void showcon() {
+        syncPlaybackButtonVisibility();
         fadeControls(true);
         seekbar_progress.setEnabled(false);
         seekbar_progress.postDelayed(progressbarEnable, 200);
@@ -2892,6 +2912,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         //重试路径恢复加载占位：错误态曾把转圈藏掉、文案换成错误提示，每次重新载入统一复位（X-08）
         runOnUiThread(() -> {
+            syncPlaybackButtonVisibility();
             loading_text0.setText(isLiveMode ? "载入直播中" : "载入视频中");
             View circle = findViewById(R.id.circle);
             if (circle != null) circle.setVisibility(View.VISIBLE);
@@ -4954,6 +4975,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void retryAfterPlayerError() {
         playerError = false;
+        syncPlaybackButtonVisibility();
         final long resumePosition = isPrepared ? video_now : progress_history;
         if (isPrepared && video_now > 5 && !isLiveMode) pendingProgressHint = "已恢复播放进度";
         isPrepared = false;
@@ -8693,6 +8715,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (recovery) {
             refreshingSource = true;
             playerError = false;
+            syncPlaybackButtonVisibility();
             if (isPrepared) {
                 if (hasDanmaku && mDanmakuView != null) mDanmakuView.pause();
                 progress_history = video_now;

@@ -484,6 +484,8 @@
     <string name="player_video_poll_close">关闭</string>
     <string name="player_video_poll_official">去 B 站投票</string>
     <string name="player_video_poll_no_handler">没有可打开哔哩哔哩链接的应用</string>
+    <string name="pagename_cast_remote">投屏遥控器</string>
+    <string name="pagename_setting_backup">设置导入导出</string>
     <string name="cast_connecting">正在连接…</string>
     <string name="cast_back_10">−10秒</string>
     <string name="cast_forward_10">+10秒</string>

@@ -59,6 +59,16 @@ public class SettingChanges30Test {
     }
 
     @Test
+    public void hidePlaybackButtonIsAnOptInPlayerSetting() {
+        SettingSection button = SettingTerminalPlayerActivity.buildSections(ctx()).stream()
+                .filter(row -> SharedPreferencesUtil.PLAYER_HIDE_PLAY_BUTTON.equals(row.id))
+                .findFirst().orElseThrow(AssertionError::new);
+        assertEquals("switch", button.type);
+        assertEquals("false", button.defaultValue);
+        assertTrue(button.desc.contains("双击画面中央"));
+    }
+
+    @Test
     public void prefPageHasNo145Title() {
         List<SettingSection> s = SettingPrefActivity.buildSections(ctx());
         for (SettingSection item : s) {

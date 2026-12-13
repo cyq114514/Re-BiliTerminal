@@ -13,6 +13,13 @@ public class PlayerControlsAutohideTest {
         assertTrue(PlayerActivity.shouldAutohideControls(false, false, false));
     }
 
+    @Test public void hidingThePlayButtonIsOptionalAndNeverRemovesRetry() {
+        assertFalse(PlayerActivity.shouldHidePlaybackButton(false, false, false));
+        assertTrue(PlayerActivity.shouldHidePlaybackButton(true, false, false));
+        assertFalse(PlayerActivity.shouldHidePlaybackButton(true, false, true));
+        assertFalse(PlayerActivity.shouldHidePlaybackButton(true, true, false));
+    }
+
     @Test public void doNotHidePlaybackErrorControls() {
         assertFalse(PlayerActivity.shouldAutohideControls(true, false, false));
     }

@@ -159,6 +159,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private boolean moreOpened = false;
     private boolean isLocked = false;
     private boolean liveMode = false;
+    private boolean playbackButtonHidden;
 
     // 绘图
     private final Paint arcFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -567,6 +568,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         refreshMoreSlots();
     }
 
+    /** The play slot does not shift; retry and live playback can still reveal the action. */
+    public void setPlaybackButtonHidden(boolean hidden) {
+        if (playbackButtonHidden == hidden) return;
+        playbackButtonHidden = hidden;
+        if (!isLocked) applyButtonOrder();
+    }
+
     /** 直播态：覆盖三个加号为 右上详情/左下发弹幕/右下弹幕开关，更多菜单同步过滤。 */
     public void setLiveMode(boolean live) {
         this.liveMode = live;
@@ -688,9 +696,10 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         switch (idx) {
             case 1: return plusTopEnable;
             case 2: return plusRightEnable;
+            case 4: return !playbackButtonHidden;
             case 6: return plusBottomEnable;
             case 7: return lockBtnEnable;
-            default: return true; // back/volAdd/play/volCut 始终显示
+            default: return true; // back/volAdd/volCut 始终显示
         }
     }
 
