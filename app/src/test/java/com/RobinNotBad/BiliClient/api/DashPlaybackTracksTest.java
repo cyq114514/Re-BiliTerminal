@@ -124,4 +124,42 @@ public class DashPlaybackTracksTest {
         data.dashData.audioStreams.clear();
         assertFalse(PlayerApi.selectPlaybackTracks(data));
     }
+
+    @Test public void automaticDowngradeKeepsPreferenceButExactNeverReturnsLowerTrack() throws Exception {
+        PlayerData auto = prefetched();
+        auto.qn = auto.requestedQn = 112;
+        auto.dashData = tracks(80);
+        assertTrue(PlayerApi.selectOnlineDashTracks(auto, 0));
+        assertEquals(112, auto.requestedQn);
+        assertEquals(80, auto.actualQn);
+
+        PlayerData exact = prefetched();
+        exact.qn = exact.requestedQn = 112;
+        exact.dashData = tracks(80);
+        PlayerApi.PlaybackQualityUnavailable failure = assertThrows(PlayerApi.PlaybackQualityUnavailable.class,
+                () -> PlayerApi.selectOnlineDashTracks(exact, 112));
+        assertTrue(failure.getMessage().contains("未获取到"));
+        assertEquals(0, exact.actualQn);
+        assertTrue(exact.videoUrl.isEmpty());
+        assertEquals(112, exact.requestedQn);
+    }
+
+    @Test public void exactSelectsMatchingTrackWithoutPreferringHigherTrack() throws Exception {
+        PlayerData exact = prefetched();
+        exact.qn = exact.requestedQn = 80;
+        exact.dashData = tracks(64, 80, 112);
+        assertTrue(PlayerApi.selectOnlineDashTracks(exact, 80));
+        assertEquals(80, exact.actualQn);
+        assertEquals("https://example.org/80.m4s", exact.videoUrl);
+    }
+
+    @Test public void distinguishesMissingTrackFromRejectedDecoderWithoutWeakeningCheck() {
+        PlayerData exact = prefetched();
+        exact.qn = exact.requestedQn = 116;
+        exact.dashData = tracks(80, 116); // 116 track invalid dimensions; guarded even in exact mode.
+        PlayerApi.PlaybackQualityUnavailable failure = assertThrows(PlayerApi.PlaybackQualityUnavailable.class,
+                () -> PlayerApi.selectOnlineDashTracks(exact, 116));
+        assertTrue(failure.getMessage().contains("设备未通过兼容性检查"));
+        assertEquals(0, exact.actualQn);
+    }
 }

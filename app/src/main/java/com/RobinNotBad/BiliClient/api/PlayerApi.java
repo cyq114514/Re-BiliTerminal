@@ -14,6 +14,7 @@ import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.AudioTrackPicker;
 import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
+import com.RobinNotBad.BiliClient.util.FixedPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.DashDecoderSupport;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingPlayerChooseActivity;
@@ -309,7 +310,56 @@ public class PlayerApi {
     }
 
     /** 仅内置点播走双轨，外部播放器和缓存仍请求单文件。 */
+    public static final class PlaybackQualityUnavailable extends JSONException {
+        private PlaybackQualityUnavailable(int target, String reason) {
+            super(reason + exactQualityLabel(target));
+        }
+    }
+
+    private static String exactQualityLabel(int target) {
+        String label = PlaybackQualityPolicy.qualityLabel(target);
+        return label == null ? "画质档位 " + target : label;
+    }
+
+    /** Exact matching still runs the same URL, codec and device checks as ordinary playback. */
+    public static void getOnlineVideoExact(PlayerData data, int target, boolean singleFile)
+            throws IOException, JSONException {
+        data.qn = data.requestedQn = target;
+        data.actualQn = 0;
+        data.timeStamp = 0;
+        clearDash(data);
+        clearDownloadCandidate(data);
+        if (singleFile) getVideo(data, false);
+        else fetchOnlineVideo(data, target);
+        if (!FixedPlaybackQuality.matches(target, data.actualQn) || data.videoUrls.isEmpty()) {
+            clearDash(data);
+            clearDownloadCandidate(data);
+            data.qn = target;
+            throw unavailableQuality(target);
+        }
+    }
+
+    public static PlaybackQualityUnavailable unavailableQuality(int target) {
+        return new PlaybackQualityUnavailable(target, "本次未获取到");
+    }
+
+    static boolean rejectedByDecoder(PlayerData data, int target) {
+        if (data.dashData == null || data.dashData.videoStreams == null) return false;
+        boolean rejected = false;
+        for (DashVideoStream track : data.dashData.videoStreams) {
+            if (track == null || track.id != target) continue;
+            if (buildMediaCandidates(track.baseUrl, track.backupUrl).isEmpty()) continue;
+            if (DashDecoderSupport.supports(track)) return false;
+            rejected = true;
+        }
+        return rejected;
+    }
+
     public static void getOnlineVideo(PlayerData data) throws IOException, JSONException {
+        fetchOnlineVideo(data, 0);
+    }
+
+    private static void fetchOnlineVideo(PlayerData data, int exactQuality) throws IOException, JSONException {
         if (data.isBangumi()) {
             getBangumi(data, IjkBackend.dashEnabled(), true, NetWorkUtil::getJson);
             return;
@@ -319,11 +369,17 @@ public class PlayerApi {
             try {
                 getVideoDash(data, 4048, true);
                 if (data.dashData == null) return; // getVideoDash already obtained durl
-                if (selectPlaybackTracks(data)) return;
+                if (selectOnlineDashTracks(data, exactQuality)) return;
+            } catch (PlaybackQualityUnavailable unavailable) {
+                throw unavailable;
             } catch (IOException | JSONException | RuntimeException unavailable) {
                 Logu.w("player", "DASH 取流失败，回退 MP4");
             }
             clearDash(data);
+            if (exactQuality > 0) {
+                clearDownloadCandidate(data);
+                data.qn = data.requestedQn = exactQuality;
+            }
         }
         getVideo(data, false);
     }
@@ -345,6 +401,18 @@ public class PlayerApi {
         data.audioUrl = "";
         data.audioUrls.clear();
         data.timeStamp = 0;
+    }
+
+    static boolean selectOnlineDashTracks(PlayerData data, int exactQuality) throws PlaybackQualityUnavailable {
+        boolean playable = selectPlaybackTracks(data);
+        if (exactQuality == 0 || (playable && data.actualQn == exactQuality)) return playable;
+
+        boolean decoderRejected = rejectedByDecoder(data, exactQuality);
+        clearDash(data);
+        clearDownloadCandidate(data);
+        data.qn = exactQuality;
+        if (decoderRejected) throw new PlaybackQualityUnavailable(exactQuality, "设备未通过兼容性检查：");
+        throw unavailableQuality(exactQuality);
     }
 
     static boolean selectPlaybackTracks(PlayerData data) {
