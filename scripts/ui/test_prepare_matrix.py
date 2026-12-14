@@ -28,7 +28,7 @@ def push_payload(message="test: exercise both watches\n\n[watch-regression]", **
 
 
 class PrepareMatrixTest(unittest.TestCase):
-    def run_matrix(self, event="push", ref="main", payload=None, inputs="", sha=COMMIT):
+    def run_matrix(self, event="push", ref="main", payload=None, inputs="", sha=COMMIT, cwd=None):
         with tempfile.TemporaryDirectory() as temporary:
             event_file = Path(temporary) / "event.json"
             output_file = Path(temporary) / "output"
@@ -37,7 +37,7 @@ class PrepareMatrixTest(unittest.TestCase):
                                       encoding="utf-8")
             env = dict(os.environ, EVENT_NAME=event, REF_NAME=ref, UI_DEVICES=inputs,
                        GITHUB_SHA=sha, GITHUB_REF=ref, GITHUB_REPOSITORY="owner/repo", GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
-            subprocess.run([sys.executable, str(SCRIPT)], check=True, env=env, capture_output=True, text=True)
+            subprocess.run([sys.executable, str(SCRIPT)], check=True, env=env, cwd=cwd, capture_output=True, text=True)
             output = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
         devices = [item["id"] for item in json.loads(output["matrix"])["include"]]
         self.assertEqual("true" if devices else "false", output["has_ui"])
@@ -97,20 +97,37 @@ class PrepareMatrixTest(unittest.TestCase):
             self.assertEqual(NORMAL, self.run_matrix(payload=payload))
 
     def test_pr_watch_opt_in_is_exact_and_keeps_default_lanes(self):
-        branch = {"repo": {"full_name": "owner/repo"}}
-        pr = {"title": "Test [watch-regression]", "merge_commit_sha": COMMIT,
-              "head": branch, "base": {**branch, "ref": "main"}}
-        def matrix(change, ref="refs/pull/42/merge"):
-            return self.run_matrix(event="pull_request", ref=ref,
-                                   payload={"number": 42, "pull_request": {**pr, **change}})
-        self.assertEqual(PR + ["square-watch"], matrix({}))
-        self.assertEqual(PR, matrix({}, ref="refs/pull/43/merge"))
-        for update in ({"title": "Check [watch-regression]-no"},
-                       {"merge_commit_sha": "2" * 40},
-                       {"head": {"repo": {"full_name": "someone/fork"}}},
-                       {"base": {**branch, "ref": "dev"}}):
-            with self.subTest(update=update):
-                self.assertEqual(PR, matrix(update))
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=repo, check=True, text=True,
+                                      capture_output=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            git("commit", "--allow-empty", "-qm", "initial")
+            git("checkout", "-qb", "topic")
+            git("commit", "--allow-empty", "-qm", "topic")
+            git_head = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            git("merge", "--no-ff", "-qm", "merge", "topic")
+            checked_out = git("rev-parse", "HEAD")
+            branch = {"repo": {"full_name": "owner/repo"}}
+            pr = {"title": "Test [watch-regression]", "merge_commit_sha": None,
+                  "head": {**branch, "sha": git_head}, "base": {**branch, "ref": "main"}}
+            def matrix(change, ref="refs/pull/42/merge", sha=checked_out):
+                return self.run_matrix(event="pull_request", ref=ref, sha=sha, cwd=repo,
+                                       payload={"number": 42, "pull_request": {**pr, **change}})
+            self.assertEqual(PR + ["square-watch"], matrix({}))
+            self.assertEqual(PR, matrix({}, ref="refs/pull/43/merge"))
+            self.assertEqual(PR, matrix({}, sha=COMMIT))
+            for update in ({"title": "Check [watch-regression]-no"},
+                           {"head": {**branch, "sha": COMMIT}},
+                           {"head": {"repo": {"full_name": "someone/fork"}, "sha": git_head}},
+                           {"base": {**branch, "ref": "dev"}}):
+                with self.subTest(update=update):
+                    self.assertEqual(PR, matrix(update))
+            git("checkout", "--detach", "-q", git_head)
+            self.assertEqual(PR, matrix({}, sha=git_head))
 
     def test_pr_tag_schedule_and_dispatch_are_unchanged(self):
         event_data = push_payload()

@@ -9,6 +9,7 @@ tag push: 空矩阵（发版链不跑 UI 测试）
 """
 import json
 import os
+import subprocess
 import sys
 
 DEVICES = {
@@ -77,7 +78,7 @@ def is_watch_regression_pr(event):
     number = payload.get("number") if isinstance(payload, dict) else None
     if not isinstance(pr, dict) or type(number) is not int or number <= 0:
         return False
-    if ref != f"refs/pull/{number}/merge" or pr.get("merge_commit_sha") != checkout_sha:
+    if ref != f"refs/pull/{number}/merge":
         return False
     head, base = pr.get("head"), pr.get("base")
     if not isinstance(head, dict) or not isinstance(base, dict) or base.get("ref") != "main":
@@ -87,7 +88,17 @@ def is_watch_regression_pr(event):
         if not isinstance(side_repo, dict) or side_repo.get("full_name") != repo:
             return False
     title = pr.get("title")
-    return isinstance(title, str) and "[watch-regression]" in title.split()
+    if not isinstance(title, str) or "[watch-regression]" not in title.split():
+        return False
+    # The opening webhook can have a null or stale merge_commit_sha. Confirm the
+    # actual checkout instead: exactly this workflow SHA and a two-parent PR merge.
+    try:
+        parent_line = subprocess.run(
+            ["git", "show", "-s", "--format=%H %P", "HEAD"],
+            check=True, capture_output=True, text=True, timeout=5).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return len(parent_line) == 3 and parent_line[0] == checkout_sha and parent_line[2] == head.get("sha")
 
 
 # Device test scripts can use the same gate without writing workflow outputs.
