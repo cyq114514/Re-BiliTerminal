@@ -22,6 +22,7 @@ fi
 WORK="$(mktemp -d)"
 INSTALLED=0
 CASE_MODE=
+CAPTURE_DIR=
 device() { timeout --kill-after=1s "$@"; }
 diagnostics() {
   local file="$WORK/fixture-diagnostics.txt" sample
@@ -56,9 +57,31 @@ diagnostics() {
   fi
   cat "$file"
 }
+prepare_legacy_capture() {
+  local suffix="${WORK##*.}" dir raw
+  [[ "$suffix" =~ ^[A-Za-z0-9]+$ ]] || return 1
+  dir="/data/local/tmp/rebili-pr74-$suffix"
+  raw="$(device 4s "${ADB[@]}" shell "umask 077; mkdir '$dir' && echo AB74_CAPTURE_DIR_READY" | tr -d '\r')" || return 1
+  grep -Fxq AB74_CAPTURE_DIR_READY <<<"$raw" || return 1
+  CAPTURE_DIR="$dir"
+}
+capture_frame() {
+  if [[ "$EXPECTED_API" == 19 ]]; then
+    local target="$CAPTURE_DIR/frame.png" raw
+    # KitKat adbd has no exec-out. Keep PNG bytes out of the legacy shell PTY.
+    raw="$(device 4s "${ADB[@]}" shell "rm -f '$target' && screencap -p '$target' && echo AB74_FRAME_READY" | tr -d '\r')" || return 1
+    grep -Fxq AB74_FRAME_READY <<<"$raw" || { echo "No API19 screencap completion marker" >&2; return 1; }
+    device 5s "${ADB[@]}" pull "$target" "$WORK/frame.png" >&2
+  else
+    device 4s "${ADB[@]}" exec-out screencap -p >"$WORK/frame.png"
+  fi
+}
 cleanup() {
   local rc=$?
   if [[ "$rc" != 0 && -n "$CASE_MODE" ]]; then diagnostics || true; fi
+  if [[ -n "$CAPTURE_DIR" ]]; then
+    device 5s "${ADB[@]}" shell "rm -f '$CAPTURE_DIR/frame.png'; rmdir '$CAPTURE_DIR'" >/dev/null 2>&1 || true
+  fi
   if (( INSTALLED )); then device 6s "${ADB[@]}" uninstall "$FIXTURE" >/dev/null || true; fi
   rm -rf -- "$WORK"
   return "$rc"
@@ -146,12 +169,15 @@ wait_dispatch granted
 [[ -z "${OUT_DIR:-}" ]] || mkdir -p "$OUT_DIR"
 frame=0
 attempt=0
+if [[ "$EXPECTED_API" == 19 ]]; then
+  prepare_legacy_capture || { echo "Could not reserve API19 screenshot directory"; exit 2; }
+fi
 deadline=$((SECONDS + 30))
 while (( SECONDS < deadline )); do
   (( attempt += 1 ))
   printf 'attempt=%d elapsed=%ds\n' "$attempt" "$SECONDS" >>"$WORK/frame-metrics.txt"
   if listing="$(activity_listing)" && player_visible "$listing" &&
-      device 4s "${ADB[@]}" exec-out screencap -p >"$WORK/frame.png" 2>>"$WORK/frame-metrics.txt"; then
+      capture_frame 2>>"$WORK/frame-metrics.txt"; then
     if timeout --kill-after=1s 4s ffmpeg -nostdin -hide_banner -loglevel error -i "$WORK/frame.png" -vf scale=64:64 \
         -f rawvideo -pix_fmt rgb24 -y "$WORK/frame.rgb" 2>>"$WORK/frame-metrics.txt"; then
       if [[ "$EXPECTED_API" == 19 && -n "${OUT_DIR:-}" ]]; then
