@@ -116,6 +116,12 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_PM_LONG_PRESS_BOTTOM = "qookie_pm_long_press_bottom";
     public static final String QOOKIE_PM_HIDE_THRESHOLD_DP = "qookie_pm_hide_threshold_dp";
     public static final String QOOKIE_MENU_ENABLE = "qookie_menu_enable";
+    /** qookie 主页菜单豁免「界面边距控制」：开启后菜单页不套 15% 等界面边距。默认关。 */
+    public static final String QOOKIE_MENU_PADDING_EXEMPT = "qookie_menu_padding_exempt";
+    /** qookie 私信页豁免「界面边距控制」：开启后私信页不套界面边距。默认关。 */
+    public static final String QOOKIE_PM_PADDING_EXEMPT = "qookie_pm_padding_exempt";
+    /** 渐隐黑页头遮罩豁免「界面边距控制」：开启后页头渐隐黑铺满屏幕宽度。默认关。 */
+    public static final String TITLEBAR_FADE_PADDING_EXEMPT = "titlebar_fade_padding_exempt";
     public static final String QOOKIE_MENU_STYLE = "qookie_menu_style";
     // 本地保留：菜单呼出隐藏内容 / 呼出灵敏度（上游主线尚未纳入设置项）
     public static final String QOOKIE_MENU_HIDE_CONTENT = "qookie_menu_hide_content";
@@ -128,6 +134,8 @@ public class SharedPreferencesUtil {
     public static final String REFRESH_SCROLL_BUTTON_ENABLE = "refresh_scroll_button_enable";
     /** 所有列表页从屏幕正中间开始滚动、最下方内容也能滚到屏幕正中。默认开 */
     public static final String SCREEN_CENTER_SCROLL_ENABLE = "screen_center_scroll_enable";
+    /** 屏幕正中滚动的上下留白(dp)：正数让首/末卡边缘离屏幕中心更远，可抵消「下方空白过大」。默认 0。 */
+    public static final String SCREEN_CENTER_GAP_DP = "screen_center_gap_dp";
     /** 圆屏用户首次询问是否启用 qookie 主题的弹窗是否已展示过（弹一次后不再弹）。 */
     public static final String QOOKIE_ROUND_PROMPT_SHOWN = "qookie_round_prompt_shown";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
@@ -191,8 +199,10 @@ public class SharedPreferencesUtil {
     // ================= 1.4.5 新增（各设置项放在日志指定的对应设置页面） =================
     /** 联动按键：软件在前台时把实体按键映射成自定义动作（偏好设置） */
     public static final String REFIX_KEY_BINDING_ENABLE = "refix_key_binding_enable";
-    /** 按键映射，格式 "键码:动作;键码:动作"（动作见 {@code util/KeyActionBinder}) */
+    /** 按键映射，格式 "键码:动作;键码:动作"（动作见 {@code util/KeyActionBinder}）。同一动作可绑多个键码。 */
     public static final String REFIX_KEY_BINDING_MAP = "refix_key_binding_map";
+    /** 联动按键「音量+/-」动作的模式：false=无极(应用内细粒度调节)，true=系统(还原音量键原生行为)。默认 false。 */
+    public static final String REFIX_KEY_BINDING_VOLUME_SYSTEM = "refix_key_binding_volume_system";
     /** 图片观看页禁用右滑退出（默认开：右滑返回容易误触）（偏好设置） */
     public static final String REFIX_IMAGE_DISABLE_SWIPE = "refix_image_disable_swipe";
     /** 视频详情页默认静音播放（默认关）（内置播放器设置） */

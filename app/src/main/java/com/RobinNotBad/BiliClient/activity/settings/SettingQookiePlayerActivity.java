@@ -29,21 +29,23 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
         int[] plusValues = QookieHudView.SELECTABLE_PLUS_VALUES;
 
         list.add(new SettingSection("title", "随心按钮", "", "", ""));
-        SettingSection top = new SettingSection("choose", "右上随心按钮功能", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP,
+        list.add(new SettingSection("text", "点下方三项弹窗选择功能，不再逐项展开占满页面。", "", "", ""));
+        //测29：三个随心按钮功能改弹窗式选择（choose_dialog），点击弹出单选框，页面不再内联展开多选项
+        SettingSection top = new SettingSection("choose_dialog", "右上随心按钮功能", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP,
                 "右上角加号点击后执行的功能；默认弹幕开关",
                 String.valueOf(QookieHudView.DEFAULT_PLUS_ACTION), plusActions);
         top.choiceValues = plusValues;
         list.add(top);
         list.add(new SettingSection("switch", "显示右上随心按钮", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP_ENABLE,
                 "关闭后右上角加号不再显示", "true"));
-        SettingSection bottom = new SettingSection("choose", "左下随心按钮功能", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM,
+        SettingSection bottom = new SettingSection("choose_dialog", "左下随心按钮功能", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM,
                 "左下角加号点击后执行的功能；默认倍速",
                 String.valueOf(QookieHudView.DEFAULT_PLUS_ACTION_BOTTOM), plusActions);
         bottom.choiceValues = plusValues;
         list.add(bottom);
         list.add(new SettingSection("switch", "显示左下随心按钮", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM_ENABLE,
                 "关闭后左下角加号不再显示", "true"));
-        SettingSection right = new SettingSection("choose", "右下随心按钮功能", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT,
+        SettingSection right = new SettingSection("choose_dialog", "右下随心按钮功能", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT,
                 "右下角按钮（默认展开更多菜单）点击后执行的功能",
                 String.valueOf(QookieHudView.DEFAULT_PLUS_ACTION_RIGHT), plusActions);
         right.choiceValues = plusValues;

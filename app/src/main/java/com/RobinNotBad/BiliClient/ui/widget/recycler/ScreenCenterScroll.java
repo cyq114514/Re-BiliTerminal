@@ -14,12 +14,13 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 /**
  * 列表顶部 padding 统一管理：屏幕正中滚动。
  *
- * <p>① 屏幕正中滚动：让「从屏幕正中间开始滚动，最下方内容也能滚到屏幕正中间」。
- * 旧版 FirstLastCenterScroll 按「列表可视区高度」算，但本项目 RecyclerView 位于顶栏
- * （pageName/timeText）之下、不占满全屏，列表可视区中心 ≠ 屏幕物理中心，会偏下。
- * 本实现按屏幕物理中心算：paddingTop = 屏幕中心 - 列表顶边 - 卡片高/2，
- * paddingBottom = 列表底边 - 屏幕中心 - 卡片高/2，配合 clipToPadding=false，
- * 首项与末项中心都能精确对齐屏幕正中的 y。受
+ * <p>① 屏幕正中滚动（测29 边缘对齐）：让「第一个卡片的上边缘」和「最后一个卡片的下边缘」
+ * 都能滚到屏幕物理正中。按屏幕物理中心算（列表位于顶栏下、可视区中心≠屏幕中心）：
+ * paddingTop = 屏幕中心 - 列表顶边 + 上下留白，
+ * paddingBottom = 列表底边 - 屏幕中心 + 上下留白，配合 clipToPadding=false。
+ * 旧版按「卡片中心」对齐（减 卡片高/2），卡片高时 padding 变小，会出现「下方空白过大
+ * 而上方没有空白」；改为边缘对齐后 padding 与卡片高度无关，位置稳定。上下留白由
+ * {@link SharedPreferencesUtil#SCREEN_CENTER_GAP_DP} 调节。受
  * {@link SharedPreferencesUtil#SCREEN_CENTER_SCROLL_ENABLE} 控制，默认开。
  *
  * <p>② 覆盖范围：三个 Refresh 基类各自 apply，其余页面由 BaseActivity 的 setContentView /
@@ -48,21 +49,40 @@ public final class ScreenCenterScroll {
     }
 
     /**
-     * 顶部 padding = 屏幕中心 y - 列表顶边 y - 卡片高/2，最小 0。纯算术，供单测钉住。
+     * 顶部 padding（边缘对齐）：让「第一个卡片的上边缘」正好落在屏幕物理中心。
+     * = 屏幕中心 y - 列表顶边 y + 上下留白。与卡片高度无关，因此不会出现
+     * 「卡片高时 padding 变小、下方空白过大而上方无空白」的错位。
+     *
+     * @param gapPx 上下留白像素（可调，见 SCREEN_CENTER_GAP_DP）；正数让边缘离中心更远
      */
-    public static int computeTopPadding(int screenCenterY, int listTopY, int cardHeight) {
+    public static int computeTopPadding(int screenCenterY, int listTopY, int cardHeight, int gapPx) {
         if (screenCenterY <= 0 || listTopY < 0) return 0;
-        int card = Math.max(0, cardHeight);
-        return Math.max(0, screenCenterY - listTopY - card / 2);
+        return Math.max(0, screenCenterY - listTopY + Math.max(0, gapPx));
+    }
+
+    /** 兼容旧调用（无留白）：边缘对齐、gap=0。 */
+    public static int computeTopPadding(int screenCenterY, int listTopY, int cardHeight) {
+        return computeTopPadding(screenCenterY, listTopY, cardHeight, 0);
     }
 
     /**
-     * 底部 padding = 列表底边 y - 屏幕中心 y - 卡片高/2，最小 0。纯算术，供单测钉住。
+     * 底部 padding（边缘对齐）：让「最后一个卡片的下边缘」正好落在屏幕物理中心。
+     * = 列表底边 y - 屏幕中心 y + 上下留白。
      */
-    public static int computeBottomPadding(int listBottomY, int screenCenterY, int cardHeight) {
+    public static int computeBottomPadding(int listBottomY, int screenCenterY, int cardHeight, int gapPx) {
         if (listBottomY <= 0 || screenCenterY <= 0) return 0;
-        int card = Math.max(0, cardHeight);
-        return Math.max(0, listBottomY - screenCenterY - card / 2);
+        return Math.max(0, listBottomY - screenCenterY + Math.max(0, gapPx));
+    }
+
+    /** 兼容旧调用（无留白）：边缘对齐、gap=0。 */
+    public static int computeBottomPadding(int listBottomY, int screenCenterY, int cardHeight) {
+        return computeBottomPadding(listBottomY, screenCenterY, cardHeight, 0);
+    }
+
+    /** 读取上下留白(dp)并换算成像素；缺省 0，允许负数钳到 0。 */
+    public static int gapPixels(android.content.res.Resources res) {
+        int dp = SharedPreferencesUtil.getInt(SharedPreferencesUtil.SCREEN_CENTER_GAP_DP, 0);
+        return Math.round(Math.max(0, dp) * res.getDisplayMetrics().density);
     }
 
     /** 卡片高度未知时的估算值：视高 40%。 */
@@ -223,11 +243,10 @@ public final class ScreenCenterScroll {
             int listBottomY = listTopY + list.getHeight();
             int screenCenterY = list.getResources().getDisplayMetrics().heightPixels / 2;
 
-            int cardHeight = firstChildHeight(list);
-            if (cardHeight <= 0) cardHeight = estimateCardHeight(list.getHeight());
-
-            centerTop = computeTopPadding(screenCenterY, listTopY, cardHeight);
-            centerBottom = computeBottomPadding(listBottomY, screenCenterY, cardHeight);
+            int gapPx = gapPixels(list.getResources());
+            //边缘对齐：首卡上边缘 / 末卡下边缘贴屏幕中心，与卡片高度无关。
+            centerTop = computeTopPadding(screenCenterY, listTopY, 0, gapPx);
+            centerBottom = computeBottomPadding(listBottomY, screenCenterY, 0, gapPx);
         }
 
         applyPadding(list, original, centerTop, centerBottom);
@@ -351,9 +370,10 @@ public final class ScreenCenterScroll {
             int topY = location[1];
             int bottomY = topY + scroll.getHeight();
             int screenCenterY = scroll.getResources().getDisplayMetrics().heightPixels / 2;
-            int cardHeight = estimateCardHeight(scroll.getHeight());
-            centerTop = computeTopPadding(screenCenterY, topY, cardHeight);
-            centerBottom = computeBottomPadding(bottomY, screenCenterY, cardHeight);
+            int gapPx = gapPixels(scroll.getResources());
+            //ScrollView 同样按边缘对齐，与内容高度无关
+            centerTop = computeTopPadding(screenCenterY, topY, 0, gapPx);
+            centerBottom = computeBottomPadding(bottomY, screenCenterY, 0, gapPx);
         }
         applyPadding(scroll, original, centerTop, centerBottom);
     }

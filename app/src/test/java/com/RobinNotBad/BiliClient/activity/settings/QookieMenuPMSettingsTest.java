@@ -45,6 +45,8 @@ public class QookieMenuPMSettingsTest {
         List<SettingSection> s = SettingQookieMenuActivity.buildSections(ctx());
         assertTrue("应有启用 qookie 菜单样式总开关",
                 hasId(s, SharedPreferencesUtil.QOOKIE_MENU_ENABLE));
+        assertTrue("应有菜单页豁免界面边距开关",
+                hasId(s, SharedPreferencesUtil.QOOKIE_MENU_PADDING_EXEMPT));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_MENU_STYLE));
         //按钮顺序复用已有排序设置页
         assertTrue(hasId(s, com.RobinNotBad.BiliClient.activity.settings.SortSettingActivity.class.getName()));
@@ -58,6 +60,8 @@ public class QookieMenuPMSettingsTest {
         List<SettingSection> s = SettingQookiePrivateMsgActivity.buildSections(ctx());
         assertTrue("应有启用 qookie 私信样式总开关",
                 hasId(s, SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE));
+        assertTrue("应有私信页豁免界面边距开关",
+                hasId(s, SharedPreferencesUtil.QOOKIE_PM_PADDING_EXEMPT));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_PM_LONG_PRESS_BOTTOM));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP));
         assertEquals(48, SettingQookiePrivateMsgActivity.HIDE_THRESHOLD_DEFAULT);
@@ -76,6 +80,8 @@ public class QookieMenuPMSettingsTest {
                 hasId(s, SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE));
         assertFalse("随滚动刷新按钮已删除，不应再有该开关", hasId(s, SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE));
         assertTrue("应有屏幕正中滚动开关", hasId(s, SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE));
+        assertTrue("应有正中滚动上下留白调节", hasId(s, SharedPreferencesUtil.SCREEN_CENTER_GAP_DP));
+        assertTrue("应有渐隐黑豁免边距开关", hasId(s, SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT));
         //半圆边缘已按用户要求移除
         for (SettingSection x : s) {
             assertTrue("不应残留半圆边缘开关",

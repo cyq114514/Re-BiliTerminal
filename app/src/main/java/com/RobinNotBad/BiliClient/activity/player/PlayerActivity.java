@@ -2334,26 +2334,69 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (!qookieLocked) autohideReset();
     }
 
-    /** 视频详细信息弹窗（文本汇总）。 */
+    /** 视频详细信息弹窗（每行可单独复制，含 UP 主名称）。 */
     private Dialog showQookieVideoInfo() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("标题：").append(videoTitle != null ? videoTitle : "-").append("\n");
-        sb.append("UP主 MID：").append(mid).append("\n");
-        sb.append("BV号：").append(bvid != null && !bvid.isEmpty() ? bvid : "-").append("\n");
-        sb.append("AV号：").append(aid).append("\n");
-        sb.append("CID：").append(cid).append("\n");
-        if (epid != 0) sb.append("EP号：").append(epid).append("\n");
-        sb.append("时长：").append(progress_str != null ? progress_str : "-").append("\n");
-        String qualityName = PlaybackQualityPolicy.qualityLabel(actualQuality);
-        sb.append("清晰度：").append(qualityName == null ? "-" : qualityName).append("\n");
-        sb.append("画质值(qn)：").append(actualQuality > 0 ? Integer.toString(actualQuality) : "-");
+        //UP 主名称：从已缓存的 VideoInfo.staff 取（无网络/无缓存时回退到 MID）
+        String upName = null;
+        try {
+            com.RobinNotBad.BiliClient.model.VideoInfo info =
+                    com.RobinNotBad.BiliClient.api.VideoInfoApi.getVideoInfo(aid);
+            if (info != null && info.staff != null && !info.staff.isEmpty()) {
+                java.util.List<String> names = new java.util.ArrayList<>();
+                for (com.RobinNotBad.BiliClient.model.UserInfo u : info.staff) {
+                    if (u != null && u.name != null && !u.name.isEmpty()) names.add(u.name);
+                }
+                if (!names.isEmpty()) upName = String.join("、", names);
+            }
+        } catch (Throwable ignored) {
+        }
+
+        String[] rows = {
+                "标题：" + (videoTitle != null ? videoTitle : "-"),
+                "UP主：" + (upName != null ? upName : ("MID " + mid)),
+                "UP主 MID：" + mid,
+                "BV号：" + (bvid != null && !bvid.isEmpty() ? bvid : "-"),
+                "AV号：" + aid,
+                "CID：" + cid,
+                (epid != 0 ? "EP号：" + epid : null),
+                "时长：" + (progress_str != null ? progress_str : "-"),
+                "清晰度：" + qualityLabelOrDash(),
+                "画质值(qn)：" + (actualQuality > 0 ? Integer.toString(actualQuality) : "-")
+        };
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = com.RobinNotBad.BiliClient.util.ToolsUtil.dp2px(2);
+        for (String row : rows) {
+            if (row == null) continue;
+            android.widget.TextView tv = new android.widget.TextView(this);
+            tv.setText(row);
+            tv.setTextSize(14f);
+            tv.setPadding(pad, pad, pad, pad);
+            //每行单独复制：长按走项目统一的复制页（含 value 纯值，方便只取 BV/CID 等）
+            final String value = row.contains("：") ? row.substring(row.indexOf("：") + 1) : row;
+            tv.setOnLongClickListener(v -> {
+                com.RobinNotBad.BiliClient.util.StringUtil.copyText(this, value);
+                com.RobinNotBad.BiliClient.util.MsgUtil.showMsg("已复制：" + value);
+                return true;
+            });
+            box.addView(tv);
+        }
+        //可竖向滚动，行多时不溢出
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(box);
         Dialog d = new AdaptiveDialog.Builder(this)
-                .setTitle("视频详细信息")
-                .setMessage(sb.toString())
+                .setTitle("视频详细信息（长按复制每项）")
+                .setView(scroll)
                 .setPositiveButton("关闭", null)
                 .show();
         autohideReset();
         return d;
+    }
+
+    private String qualityLabelOrDash() {
+        String qualityName = PlaybackQualityPolicy.qualityLabel(actualQuality);
+        return qualityName == null ? "-" : qualityName;
     }
 
     //控制栏显隐统一走 150ms 透明度过渡（ViewPropertyAnimator 硬件合成）：

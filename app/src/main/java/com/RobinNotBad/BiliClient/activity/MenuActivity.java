@@ -74,6 +74,14 @@ import java.util.Objects;
 
 public class MenuActivity extends BaseActivity {
 
+    /** qookie 菜单页按开关豁免界面边距控制（测29）：开关开 + qookie 菜单启用时内容铺满。 */
+    @Override
+    protected boolean contentPaddingExempt() {
+        return SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.QOOKIE_MENU_PADDING_EXEMPT, false)
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false);
+    }
+
     private static final String MORE_MENU_KEY = "__hidden_menu";
     private final List<String> hiddenMenuKeys = new ArrayList<>();
 

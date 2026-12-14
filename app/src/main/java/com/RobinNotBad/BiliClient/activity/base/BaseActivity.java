@@ -59,6 +59,7 @@ import com.RobinNotBad.BiliClient.ui.widget.AmbientBackground;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.AsyncLayoutInflaterX;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
@@ -96,6 +97,7 @@ public class BaseActivity extends AppCompatActivity {
     private boolean roundUi;
     private int appliedPaddingH = -1;
     private int appliedPaddingV = -1;
+    private boolean appliedPaddingExempt;
 
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
     private View audioCapsule;
@@ -243,6 +245,7 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterFromRoot();
     }
 
     @Override
@@ -251,6 +254,7 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterFromRoot();
     }
 
     @Override
@@ -259,6 +263,23 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterFromRoot();
+    }
+
+    /**
+     * 屏幕正中滚动的「全页面统一接入」（测29）：此前类注释声称 BaseActivity 统一 apply，
+     * 但实际没有任何调用点，导致只有三个 Refresh 基类与少数手动页面生效，其余页面无效。
+     * 这里在 setContentView 后从内容根找主列表/滚动容器统一应用，覆盖所有 BaseActivity 页面；
+     * {@link ScreenCenterScroll#apply} 幂等（tag 判重），与各页面已有的手动 apply 不冲突。
+     */
+    private void applyScreenCenterFromRoot() {
+        if (!ScreenCenterScroll.enabled()) return;
+        //顶栏渐隐黑开启时该页豁免边距：此时列表几何仍在，正常应用正中滚动。
+        try {
+            ScreenCenterScroll.applyFromRoot(findViewById(android.R.id.content));
+        } catch (Throwable ignored) {
+            //非 AppCompat 主题页 findViewById 可能抛，正中滚动是增强项，失败不影响页面可用
+        }
     }
 
     /**
@@ -547,22 +568,35 @@ public class BaseActivity extends AppCompatActivity {
         tip.setMaxWidth(Math.round(screenProfile.widthPx * 0.60f));
     }
 
+    /**
+     * 本页是否豁免「界面边距控制」（测29）：子类按自身开关覆写。
+     * 豁免页面内容不套 paddingH/V 边距（菜单页/私信页可按开关选择全屏铺满）。
+     */
+    protected boolean contentPaddingExempt() {
+        return false;
+    }
+
     private void refreshContentPadding() {
         int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
         int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
-        if (horizontal == appliedPaddingH && vertical == appliedPaddingV) return;
+        boolean exempt = contentPaddingExempt();
+        if (horizontal == appliedPaddingH && vertical == appliedPaddingV
+                && exempt == appliedPaddingExempt) return;
 
+        //豁免页面：忽略界面边距百分比，内容铺满（x/y 归零）
+        if (exempt) { horizontal = 0; vertical = 0; }
         int x = screenProfile.widthPx * horizontal / 100;
         int y = screenProfile.heightPx * vertical / 100;
         window_width = screenProfile.widthPx - 2 * x;
         window_height = screenProfile.heightPx - 2 * y;
         // 首次零边距保留窗口原始布局，返回时允许把已有边距清零。
-        if (appliedPaddingH != -1 || x != 0 || y != 0) {
+        if (appliedPaddingH != -1 || x != 0 || y != 0 || appliedPaddingExempt != exempt) {
             Logu.d("debug", "调整边距");
             applyContentPadding(x, y, x, y);
         }
-        appliedPaddingH = horizontal;
-        appliedPaddingV = vertical;
+        appliedPaddingH = exempt ? SharedPreferencesUtil.getInt("paddingH_percent", 0) : horizontal;
+        appliedPaddingV = exempt ? SharedPreferencesUtil.getInt("paddingV_percent", 0) : vertical;
+        appliedPaddingExempt = exempt;
         roundAppliedOn = null;
     }
 
@@ -870,6 +904,39 @@ public class BaseActivity extends AppCompatActivity {
         return true;
     }
 
+    /** 渐隐黑是否豁免界面边距：开关键 + 本页非边距豁免豁免页（豁免页本身无边距，无需负 margin）。 */
+    private boolean fadeExemptEnabled() {
+        return !contentPaddingExempt()
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT, false);
+    }
+
+    /** 页头渐隐黑铺满全屏：负 margin 抵消内容容器的左右 padding。 */
+    private void applyFadeExemptMargins(View topBar) {
+        ViewGroup.LayoutParams lp = topBar.getLayoutParams();
+        if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
+        ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+        if (!fadeExemptEnabled()) { clearFadeExemptMargins(topBar); return; }
+        int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
+        int x = screenProfile.widthPx * horizontal / 100;
+        if (mlp.leftMargin != -x || mlp.rightMargin != -x) {
+            mlp.leftMargin = -x;
+            mlp.rightMargin = -x;
+            topBar.setLayoutParams(mlp);
+        }
+    }
+
+    /** 撤销渐隐黑的全屏负 margin，回到内容容器内。 */
+    private void clearFadeExemptMargins(View topBar) {
+        ViewGroup.LayoutParams lp = topBar.getLayoutParams();
+        if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
+        ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+        if (mlp.leftMargin != 0 || mlp.rightMargin != 0) {
+            mlp.leftMargin = 0;
+            mlp.rightMargin = 0;
+            topBar.setLayoutParams(mlp);
+        }
+    }
+
     public void setRound() {
         //顶栏渐隐黑全局化（2026-11-14 反馈）：私信页/下载页同款页头遮罩挂到所有普通页面。
         //放判重之前每次 onStart 都设：设置页切换开关后返回页面立即生效，setBackground 同值
@@ -878,8 +945,12 @@ public class BaseActivity extends AppCompatActivity {
         if (topBar != null) {
             if (titlebarFadeEnabled() && SharedPreferencesUtil.getBoolean("titlebar_fade", true)) {
                 topBar.setBackgroundResource(R.drawable.background_titlebar_fade);
+                //渐隐黑豁免边距（测29）：开启后页头遮罩用负 margin 抵消内容容器的左右边距，
+                //让黑色渐变铺满整屏宽度，而不是随内容内缩留出两侧空白。
+                applyFadeExemptMargins(topBar);
             } else {
                 topBar.setBackground(null);
+                clearFadeExemptMargins(topBar);
             }
         }
 

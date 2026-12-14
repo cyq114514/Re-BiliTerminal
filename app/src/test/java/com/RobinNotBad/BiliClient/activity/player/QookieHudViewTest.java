@@ -521,6 +521,25 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void scrollOverlayRectIsShrunkToSlotBand() {
+        //测29：滚动判定区收缩——不再覆盖右半屏。以 480 方屏为例：
+        //cx=cy=240, orbitR≈185, slotRadius≈30。新判定区宽度应明显小于「右半屏」(240px)。
+        int cx = 240, cy = 240, orbitR = 185, slotRadius = 30;
+        int[] rect = QookieHudView.scrollOverlayRect(cx, cy, orbitR, slotRadius);
+        int left = rect[0], top = rect[1], w = rect[2], h = rect[3];
+        //判定区在圆心右侧、关于水平中线大致对称
+        assertTrue("判定区应在右半区", left > cx);
+        assertTrue("判定区宽高应为正", w > 0 && h > 0);
+        //核心：宽度不得接近右半屏（旧版 ovR≈cx+orbitR+3btnR≈360、ovL≈cx+...→宽超 200）
+        assertTrue("判定区宽度应收缩(<180px)，不能覆盖右半屏，实际=" + w, w < 180);
+        //判定区应覆盖弧槽带：右边界略大于 orbitR+slotRadius
+        assertTrue("判定区应覆盖到弧槽外缘", left + w >= cx + orbitR);
+        //角度常量应收紧（<=40°），半径系数应 <=1.5
+        assertTrue("判定角度应收紧", QookieHudView.SCROLL_OVERLAY_ANGLE_DEG <= 40f);
+        assertTrue("判定半径系数应收缩", QookieHudView.SCROLL_OVERLAY_RADIUS_FACTOR <= 1.5f);
+    }
+
+    @Test
     public void scrollOverlayIsClickableAndCoversExpandArea() throws Exception {
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
         int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);

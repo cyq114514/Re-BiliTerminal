@@ -13,43 +13,39 @@ import static org.junit.Assert.assertEquals;
 public class ScreenCenterScrollTest {
 
     @Test
-    public void firstItemCentersOnScreen() {
-        //屏幕高 480 → 中心 240；列表顶边 60（顶栏占 60）；卡片高 120
-        //顶部 padding = 240 - 60 - 60 = 120 → 首卡中心落在 60+120+60=240（屏幕正中）
-        assertEquals(120, ScreenCenterScroll.computeTopPadding(240, 60, 120));
+    public void firstItemTopEdgeCentersOnScreen() {
+        //测29 边缘对齐：首卡「上边缘」落到屏幕中心。屏幕中心 240、列表顶边 60 → 顶 padding=180。
+        //与卡片高度无关（不再减 card/2），因此不会出现「下方空白过大而上方无空白」。
+        assertEquals(180, ScreenCenterScroll.computeTopPadding(240, 60, 120));
+        assertEquals(180, ScreenCenterScroll.computeTopPadding(240, 60, 40));
     }
 
     @Test
-    public void lastItemCentersOnScreen() {
-        //列表底边 460（顶栏 60 + 列表高 400）；屏幕中心 240；卡片高 120
-        //底部 padding = 460 - 240 - 60 = 160 → 末卡中心落在 460-160-60=240（屏幕正中）
-        assertEquals(160, ScreenCenterScroll.computeBottomPadding(460, 240, 120));
+    public void lastItemBottomEdgeCentersOnScreen() {
+        //末卡「下边缘」落到屏幕中心：列表底边 460 - 屏幕中心 240 = 220，与卡片高无关。
+        assertEquals(220, ScreenCenterScroll.computeBottomPadding(460, 240, 120));
+        assertEquals(220, ScreenCenterScroll.computeBottomPadding(460, 240, 40));
     }
 
     @Test
-    public void distinctFromListCenter() {
-        //证明与旧版「列表可视区中心」不同：列表 60~460 可视中心=260，屏幕中心=240。
-        //顶部 padding=120（屏幕口径）；旧版会按列表高 400 算 (400-120)/2=140，偏下 20px。
-        assertEquals(120, ScreenCenterScroll.computeTopPadding(240, 60, 120));
-        assertEquals(140, (400 - 120) / 2);
+    public void gapExpandsEdgeMargin() {
+        //上下留白 dp 换算成像素后直接加到边缘 padding 上：正数让边缘离中心更远
+        assertEquals(200, ScreenCenterScroll.computeTopPadding(240, 60, 120, 20));
+        assertEquals(240, ScreenCenterScroll.computeBottomPadding(460, 240, 120, 20));
+        //负留白按 0 处理
+        assertEquals(180, ScreenCenterScroll.computeTopPadding(240, 60, 120, -20));
     }
 
     @Test
     public void noPaddingWhenAlreadyCenteredOrInvalid() {
-        //卡片中心已在屏幕中心附近（差值为负）→ 0
-        assertEquals(0, ScreenCenterScroll.computeTopPadding(100, 90, 120));
+        //边缘已越过屏幕中心（差值为负）→ 0：列表顶边(90) >= 屏幕中心(80)
+        assertEquals(0, ScreenCenterScroll.computeTopPadding(80, 90, 120));
+        //列表底边(120) <= 屏幕中心(240) → 0
         assertEquals(0, ScreenCenterScroll.computeBottomPadding(120, 240, 120));
         //无效输入 → 0
         assertEquals(0, ScreenCenterScroll.computeTopPadding(0, 60, 120));
         assertEquals(0, ScreenCenterScroll.computeTopPadding(240, -1, 120));
         assertEquals(0, ScreenCenterScroll.computeBottomPadding(0, 240, 120));
-    }
-
-    @Test
-    public void cardHeightClampedToZero() {
-        //卡片高度未知/非法（<=0）按 0 处理，padding = 中心 - 顶边
-        assertEquals(180, ScreenCenterScroll.computeTopPadding(240, 60, 0));
-        assertEquals(180, ScreenCenterScroll.computeTopPadding(240, 60, -10));
     }
 
     @Test

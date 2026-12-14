@@ -184,6 +184,28 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             - Math.sin(Math.toRadians(SLOT_FADE_END));
     private static final double SLOT_MIN_VERTICAL_STEP = Math.sin(Math.toRadians(SLOT_FADE_END))
             - Math.sin(Math.toRadians(SLOT_FADE_END - SLOT_STEP_DEG));
+
+    //测29：收缩「更多」展开区滚动判定矩形。此前用 -52°~60° + orbitR±2btnR 的外接矩形，
+    //几乎覆盖右侧半个屏幕（误触严重）。收紧到弧槽实际占据的 ±36°、半径 orbitR±1.3*slotRadius，
+    //让判定区贴近按钮本身；按钮之间仍无缝可滚，但右半屏空白不再误判。
+    static final float SCROLL_OVERLAY_ANGLE_DEG = 36f;
+    static final float SCROLL_OVERLAY_RADIUS_FACTOR = 1.3f;
+
+    /**
+     * 滚动判定矩形（纯算术，供单测钉住判定区收缩）：返回 [left, top, width, height]。
+     * cx/cy 圆心，orbitR 轨道半径，slotRadius 单个弧槽按钮半径。
+     */
+    static int[] scrollOverlayRect(int cx, int cy, int orbitR, int slotRadius) {
+        double lo = Math.toRadians(-SCROLL_OVERLAY_ANGLE_DEG);
+        double hi = Math.toRadians(SCROLL_OVERLAY_ANGLE_DEG);
+        int rIn = (int) (orbitR - slotRadius * SCROLL_OVERLAY_RADIUS_FACTOR);
+        int rOut = (int) (orbitR + slotRadius * SCROLL_OVERLAY_RADIUS_FACTOR);
+        int left = (int) (cx + rIn * Math.cos(hi));
+        int right = (int) (cx + rOut);
+        int top = (int) (cy + rOut * Math.sin(lo));
+        int bottom = (int) (cy + rOut * Math.sin(hi));
+        return new int[]{left, top, Math.max(1, right - left), Math.max(1, bottom - top)};
+    }
     private ImageButton[] moreSlots;
     private final float[] slotAngles = new float[MORE_SLOT_COUNT];
     /** 槽位当前绑定的功能缓存：滚动逐帧只在「功能真的变了」时才重设图标/背景，
@@ -1054,21 +1076,16 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int slotRadius = Math.max(0, Math.min(fixedLimit, adjacentLimit));
         for (int i = 0; i < MORE_SLOT_COUNT; i++) {
             ImageButton slot = moreSlots[i];
-            int pad = slotRadius / 3;
+            //测29：图标视觉大小贴近周围圆周按钮（缩小内边距），各槽之间保留空隙不重叠。
+            int pad = slotRadius / 6;
             slot.setPadding(pad, pad, pad, pad);
             placeOnOrbit(slot, slotAngles[i], slotRadius * 2, slotRadius * 2);
         }
-        // 展开区滚动覆盖层：覆盖整段展开弧(-38°~38° 及轨道内外缘)的外接矩形。
-        // 覆盖到轨道内缘(圆心方向)与外缘(半径外扩一个按钮)，让「按钮之间」「按钮与轨道
-        // 边缘之间」的空白都能滚。它是最底层子 View，圆周/弧槽按钮在其上层，不挡点击；
-        // 且 setClickable(true) 使其成为 touch target，手指划出区域后 MOVE/UP 仍送达。
-        double lo = Math.toRadians(-52), hi = Math.toRadians(60);
-        int rIn = orbitR - btnR * 2, rOut = orbitR + btnR * 2;
-        int ovL = (int) (cx + rIn * Math.cos(hi)) - btnR;
-        int ovR = (int) (cx + rOut) + btnR;
-        int ovT = (int) (cy + rOut * Math.sin(lo)) - btnR;
-        int ovB = (int) (cy + rOut * Math.sin(hi)) + btnR;
-        placeRect(scrollOverlay, ovL, ovT, Math.max(btnR, ovR - ovL), Math.max(btnR, ovB - ovT));
+        // 展开区滚动覆盖层（测29 收缩）：只覆盖弧槽按钮实际占据的窄带，不再外扩到右半屏。
+        // 判定矩形见 scrollOverlayRect()（纯函数、单测钉住）；按钮之间仍无缝可滚，
+        // 但右侧大块空白不再被判定为「更多」滚动区。它是最底层子 View，不挡按钮点击。
+        int[] ov = scrollOverlayRect(cx, cy, orbitR, slotRadius);
+        placeRect(scrollOverlay, ov[0], ov[1], ov[2], ov[3]);
         // 顶部胶囊时间/电量：水平对齐（同一 topY + 相同基线偏移），字号统一
         int topY = cy - orbitR;
         measureText(textClock); measureText(textBattery);

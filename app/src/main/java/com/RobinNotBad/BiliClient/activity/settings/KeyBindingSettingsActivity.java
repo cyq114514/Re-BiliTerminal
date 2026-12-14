@@ -36,6 +36,12 @@ public class KeyBindingSettingsActivity extends BaseActivity {
         enableSwitch.setOnCheckedChangeListener((b, checked) ->
                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.REFIX_KEY_BINDING_ENABLE, checked));
 
+        SwitchMaterial volumeSystemSwitch = findViewById(R.id.key_binding_volume_system);
+        volumeSystemSwitch.setChecked(SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.REFIX_KEY_BINDING_VOLUME_SYSTEM, false));
+        volumeSystemSwitch.setOnCheckedChangeListener((b, checked) ->
+                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.REFIX_KEY_BINDING_VOLUME_SYSTEM, checked));
+
         descView = findViewById(R.id.key_binding_desc);
         refreshDesc();
         descView.setOnClickListener(v -> showBindDialog());
@@ -52,12 +58,8 @@ public class KeyBindingSettingsActivity extends BaseActivity {
                 .setTitle("选择要绑定的动作")
                 .setItems(actions, (dialog, which) -> {
                     dialog.dismiss();
-                    KeyActionBinder.pickKey(this, keyCode -> {
-                        if (keyCode == 0) return;
-                        KeyActionBinder.bind(keyCode, KeyActionBinder.actionKey(which));
-                        MsgUtil.showMsg("已绑定：" + KeyActionBinder.describeKey(keyCode) + " → " + actions[which]);
-                        refreshDesc();
-                    });
+                    //一个动作可连续绑定多个按键：绑定一个后询问是否继续，直到用户选「完成」。
+                    bindKeysLoop(KeyActionBinder.actionKey(which), actions[which]);
                 })
                 .setNeutralButton("清除全部", (dialog, which) -> {
                     KeyActionBinder.clearAll();
@@ -65,5 +67,21 @@ public class KeyBindingSettingsActivity extends BaseActivity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /** 连续拾取按键绑定到同一动作：每次绑定后用对话框询问「继续绑定下一个键 / 完成」。 */
+    private void bindKeysLoop(final String action, final String actionLabel) {
+        KeyActionBinder.pickKey(this, keyCode -> {
+            if (keyCode == 0) return;
+            KeyActionBinder.bind(keyCode, action);
+            MsgUtil.showMsg("已绑定：" + KeyActionBinder.describeKey(keyCode) + " → " + actionLabel);
+            refreshDesc();
+            new AdaptiveDialog.Builder(this)
+                    .setTitle("已绑定 " + KeyActionBinder.describeKey(keyCode))
+                    .setMessage("「" + actionLabel + "」还可绑定其它按键吗？")
+                    .setPositiveButton("继续绑定", (d, w) -> bindKeysLoop(action, actionLabel))
+                    .setNegativeButton("完成", null)
+                    .show();
+        });
     }
 }

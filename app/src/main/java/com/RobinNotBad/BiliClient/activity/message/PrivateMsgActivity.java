@@ -39,6 +39,7 @@ import com.RobinNotBad.BiliClient.model.PrivateMessage;
 import com.RobinNotBad.BiliClient.ui.widget.BowSendButton;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
@@ -60,6 +61,14 @@ import java.util.Timer;
 import java.util.TimerTask;
 
 public class PrivateMsgActivity extends BaseActivity {
+
+    /** qookie 私信页按开关豁免界面边距控制（测29）：开关开 + qookie 私信样式启用时内容铺满。 */
+    @Override
+    protected boolean contentPaddingExempt() {
+        return SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.QOOKIE_PM_PADDING_EXEMPT, false)
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, false);
+    }
     JSONObject allMsg = new JSONObject();
     private TextView strangerMessageWarning;
     private boolean isNonMutualContact;
@@ -348,6 +357,9 @@ public class PrivateMsgActivity extends BaseActivity {
                     manager.setStackFromEnd(true);
                     msgView.setLayoutManager(manager);
                     msgView.setAdapter(adapter);
+                    //私信页也支持「滚动到最中间」（测29）：msg_view 非标准 id，applyFromRoot 找不到，
+                    //这里显式接入；边缘对齐 + 上下留白由 ScreenCenterScroll 统一处理。
+                    ScreenCenterScroll.apply(msgView);
                     messageHistoryLoaded = true;
                     updateStrangerMessageWarning();
                     //列表已上屏，同帧收掉首屏加载插画，避免中间出现空窗

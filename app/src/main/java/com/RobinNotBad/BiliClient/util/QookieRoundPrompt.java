@@ -42,8 +42,7 @@ public final class QookieRoundPrompt {
     }
 
     /** 文案：按用户给定内容原样展示。 */
-    public static final String MESSAGE =
-            "这是专为圆屏打造的新UI，目前仍然处于施工阶段，具体设置可以转到qookie主题设置";
+    public static final String MESSAGE = "要不要尝试专门为圆屏设计的新主题？";
 
     /**
      * 在任意前台页面 resume 时调用。内部自带条件判断、幂等与延迟，可安全重复调用。
@@ -71,7 +70,7 @@ public final class QookieRoundPrompt {
                 new AlertDialog.Builder(host)
                         .setTitle("启用 qookie 主题？")
                         .setMessage(MESSAGE)
-                        .setNegativeButton("暂不", null)
+                        .setNegativeButton("算了吧", null)
                         .setPositiveButton("去设置", (dialog, which) -> {
                             try {
                                 host.startActivity(new Intent(host, SettingQookieThemeActivity.class));

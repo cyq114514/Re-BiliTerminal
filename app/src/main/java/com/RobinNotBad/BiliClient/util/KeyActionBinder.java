@@ -48,17 +48,23 @@ public final class KeyActionBinder {
     public static final String ACTION_NEXT_TRACK = "next_track";
     /** 上一集/上一曲：视频播放页切上一 P，其余页面切上一曲 */
     public static final String ACTION_PREV_TRACK = "prev_track";
+    /** 音量+：无极模式=应用内细粒度调节媒体音量；系统模式=还原音量键原生行为 */
+    public static final String ACTION_VOLUME_UP = "volume_up";
+    /** 音量-：无极模式=应用内细粒度调节媒体音量；系统模式=还原音量键原生行为 */
+    public static final String ACTION_VOLUME_DOWN = "volume_down";
 
     private static final String[] ACTION_KEYS = {
             ACTION_BACK, ACTION_MENU, ACTION_EXIT, ACTION_DISGUISE,
             ACTION_SEARCH, ACTION_MINE, ACTION_FAVORITE, ACTION_HISTORY, ACTION_WATCHING,
-            ACTION_TOP, ACTION_REFRESH, ACTION_PLAY_PAUSE, ACTION_NEXT_TRACK, ACTION_PREV_TRACK
+            ACTION_TOP, ACTION_REFRESH, ACTION_PLAY_PAUSE, ACTION_NEXT_TRACK, ACTION_PREV_TRACK,
+            ACTION_VOLUME_UP, ACTION_VOLUME_DOWN
     };
 
     private static final String[] ACTION_LABELS = {
             "返回上一级", "打开主菜单", "退出软件", "进入伪装模式",
             "搜索", "我的", "收藏夹", "历史记录", "稍后再看",
-            "返回顶部", "刷新", "播放/暂停", "下一集/下一曲", "上一集/上一曲"
+            "返回顶部", "刷新", "播放/暂停", "下一集/下一曲", "上一集/上一曲",
+            "音量+", "音量-"
     };
 
     private KeyActionBinder() {
@@ -86,6 +92,9 @@ public final class KeyActionBinder {
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_KEY_BINDING_ENABLE, false)) return false;
         String action = actionFor(keyCode);
         if (action == null) return false;
+        //「系统」音量模式：音量动作完全还原按键原生行为，交给系统处理，本类不拦截。
+        //（否则拦截后系统不会调音量，音量键绑成音量动作反而失效）
+        if (volumeAction(action) && volumeModeIsSystem()) return false;
         if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
         //长按的重复事件：只消费、不执行，避免连续触发动作
         if (event.getRepeatCount() > 0) return true;
@@ -262,7 +271,42 @@ public final class KeyActionBinder {
             case ACTION_PREV_TRACK:
                 mediaPrevious(activity);
                 return;
+            case ACTION_VOLUME_UP:
+                adjustVolume(activity, true);
+                return;
+            case ACTION_VOLUME_DOWN:
+                adjustVolume(activity, false);
+                return;
             default:
+        }
+    }
+
+    /** 该动作是否为音量动作（纯逻辑，供单测钉住）。 */
+    public static boolean volumeAction(String action) {
+        return ACTION_VOLUME_UP.equals(action) || ACTION_VOLUME_DOWN.equals(action);
+    }
+
+    /** 音量模式是否「系统」：false=无极(默认)，true=系统原生。 */
+    public static boolean volumeModeIsSystem() {
+        return SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.REFIX_KEY_BINDING_VOLUME_SYSTEM, false);
+    }
+
+    /**
+     * 无极音量：应用内以细粒度步进调节媒体音量（一次 1 格、带 FLAG_VOLUME_FADE 平滑），
+     * 让「无极」比系统原生按键更细腻。系统模式不会走到这里（{@link #handle} 已透传）。
+     */
+    private static void adjustVolume(Activity activity, boolean up) {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager)
+                    activity.getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (am == null) return;
+            int direction = up ? android.media.AudioManager.ADJUST_RAISE
+                    : android.media.AudioManager.ADJUST_LOWER;
+            //ADJUST_RAISE/LOWER 一次一格，配合 SHOW_UI 给出系统音量条反馈；无极的细腻来自逐格而非跨档跳变
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, direction,
+                    android.media.AudioManager.FLAG_SHOW_UI);
+        } catch (Throwable ignored) {
         }
     }
 

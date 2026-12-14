@@ -37,6 +37,11 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
                 "环形菜单仅在开启 qookie 主题后用于主菜单。单页最多 8 个按钮，超出自动翻页。",
                 "", "", ""));
 
+        list.add(new SettingSection("switch", "菜单页豁免界面边距",
+                SharedPreferencesUtil.QOOKIE_MENU_PADDING_EXEMPT,
+                "开启后菜单页不套「界面边距控制」的边距，内容铺满屏幕；需同时启用上面的 qookie 菜单样式；默认关",
+                "false"));
+
         //样式：0=轮盘式(gen_wheel)、1=扇叶式(gen_fan)，用数值项直接输入 0/1（简洁稳定）
         list.add(new SettingSection("input_int", "菜单样式",
                 SharedPreferencesUtil.QOOKIE_MENU_STYLE,
