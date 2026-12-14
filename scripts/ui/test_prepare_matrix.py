@@ -104,30 +104,25 @@ class PrepareMatrixTest(unittest.TestCase):
             git("init", "-q", "-b", "main")
             git("config", "user.email", "test@example.invalid")
             git("config", "user.name", "Test")
-            git("commit", "--allow-empty", "-qm", "initial")
+            git("commit", "--allow-empty", "-qm", "main [watch-regression]")
             git("checkout", "-qb", "topic")
-            git("commit", "--allow-empty", "-qm", "topic")
+            git("commit", "--allow-empty", "-qm", "topic [watch-regression]")
             git_head = git("rev-parse", "HEAD")
             git("checkout", "-q", "main")
             git("merge", "--no-ff", "-qm", "merge", "topic")
             checked_out = git("rev-parse", "HEAD")
-            branch = {"repo": {"full_name": "owner/repo"}}
-            pr = {"title": "Test [watch-regression]", "merge_commit_sha": None,
-                  "head": {**branch, "sha": git_head}, "base": {**branch, "ref": "main"}}
-            def matrix(change, ref="refs/pull/42/merge", sha=checked_out):
-                return self.run_matrix(event="pull_request", ref=ref, sha=sha, cwd=repo,
-                                       payload={"number": 42, "pull_request": {**pr, **change}})
-            self.assertEqual(PR + ["square-watch"], matrix({}))
-            self.assertEqual(PR, matrix({}, ref="refs/pull/43/merge"))
-            self.assertEqual(PR, matrix({}, sha=COMMIT))
-            for update in ({"title": "Check [watch-regression]-no"},
-                           {"head": {**branch, "sha": COMMIT}},
-                           {"head": {"repo": {"full_name": "someone/fork"}, "sha": git_head}},
-                           {"base": {**branch, "ref": "dev"}}):
-                with self.subTest(update=update):
-                    self.assertEqual(PR, matrix(update))
+            def matrix(ref="42/merge", sha=checked_out):
+                return self.run_matrix(event="pull_request", ref=ref, sha=sha, cwd=repo)
+            self.assertEqual(PR + ["square-watch"], matrix())
+            self.assertEqual(PR + ["square-watch"], matrix(ref="refs/pull/42/merge"))
+            self.assertEqual(PR, matrix(ref="42/head"))
+            self.assertEqual(PR, matrix(sha=COMMIT))
             git("checkout", "--detach", "-q", git_head)
-            self.assertEqual(PR, matrix({}, sha=git_head))
+            self.assertEqual(PR, matrix(sha=git_head))
+            git("commit", "--allow-empty", "-qm", "ordinary [watch-regression]-no")
+            git("checkout", "-q", "main")
+            git("merge", "--no-ff", "-qm", "merge [watch-regression]", "-")
+            self.assertEqual(PR, matrix(sha=git("rev-parse", "HEAD")))
 
     def test_pr_tag_schedule_and_dispatch_are_unchanged(self):
         event_data = push_payload()

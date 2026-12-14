@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """根据触发事件生成 ui-smoke 的设备矩阵（GitHub Actions job output）。
 
-PR: 圆屏手表 + 小屏手机；同仓库 main PR 标题可用 [watch-regression] 加方屏专项
+PR: 圆屏手表 + 小屏手机；PR 的 HEAD 提交说明可用 [watch-regression] 加方屏专项
 main push: 标准手机 + 方屏手表
 main push（推送到既有分支且 HEAD 提交说明含独立标记 [watch-regression]）: 圆屏手表 + 方屏手表
 schedule / workflow_dispatch: 全部四种
@@ -9,6 +9,7 @@ tag push: 空矩阵（发版链不跑 UI 测试）
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -60,52 +61,35 @@ def is_watch_regression_push(event, ref):
     return isinstance(message, str) and "[watch-regression]" in message.split()
 
 
-def is_watch_regression_pr(event):
-    if event != "pull_request":
+def is_watch_regression_pr(event, ref):
+    if event != "pull_request" or not isinstance(ref, str):
         return False
-    event_path = os.environ.get("GITHUB_EVENT_PATH")
-    ref = os.environ.get("GITHUB_REF", "")
-    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not re.fullmatch(r"(?:refs/pull/)?[1-9][0-9]*/merge", ref):
+        return False
     checkout_sha = os.environ.get("GITHUB_SHA")
-    if not event_path or not repo or not checkout_sha:
+    if not checkout_sha:
         return False
     try:
-        with open(event_path, encoding="utf-8") as source:
-            payload = json.load(source)
-    except (OSError, ValueError):
-        return False
-    pr = payload.get("pull_request") if isinstance(payload, dict) else None
-    number = payload.get("number") if isinstance(payload, dict) else None
-    if not isinstance(pr, dict) or type(number) is not int or number <= 0:
-        return False
-    if ref != f"refs/pull/{number}/merge":
-        return False
-    head, base = pr.get("head"), pr.get("base")
-    if not isinstance(head, dict) or not isinstance(base, dict) or base.get("ref") != "main":
-        return False
-    for side in (head, base):
-        side_repo = side.get("repo")
-        if not isinstance(side_repo, dict) or side_repo.get("full_name") != repo:
-            return False
-    title = pr.get("title")
-    if not isinstance(title, str) or "[watch-regression]" not in title.split():
-        return False
-    # The opening webhook can have a null or stale merge_commit_sha. Confirm the
-    # actual checkout instead: exactly this workflow SHA and a two-parent PR merge.
-    try:
+        # GitHub checks out a synthetic merge; only its verified second parent
+        # (the PR head) may opt in. This adds an unsigned, no-secret UI lane only.
         parent_line = subprocess.run(
             ["git", "show", "-s", "--format=%H %P", "HEAD"],
             check=True, capture_output=True, text=True, timeout=5).stdout.split()
+        if len(parent_line) != 3 or parent_line[0] != checkout_sha:
+            return False
+        message = subprocess.run(
+            ["git", "show", "-s", "--format=%B", parent_line[2]],
+            check=True, capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return False
-    return len(parent_line) == 3 and parent_line[0] == checkout_sha and parent_line[2] == head.get("sha")
+    return "[watch-regression]" in message.split()
 
 
 # Device test scripts can use the same gate without writing workflow outputs.
 if sys.argv[1:] == ["--check-watch-regression"]:
     raise SystemExit(0 if is_watch_regression_push(
         os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")) or is_watch_regression_pr(
-        os.environ.get("GITHUB_EVENT_NAME")) else 1)
+        os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF") or os.environ.get("GITHUB_REF_NAME")) else 1)
 
 EVENT = os.environ.get("EVENT_NAME", "")
 REF = os.environ.get("REF_NAME", "")
@@ -115,7 +99,7 @@ if EVENT == "push" and REF.startswith("refs/tags/"):
     selected = []
 elif EVENT == "pull_request":
     selected = ["round-watch", "small-phone"]
-    if is_watch_regression_pr(EVENT):
+    if is_watch_regression_pr(EVENT, REF):
         selected.append("square-watch")
 elif EVENT == "push":
     selected = (["round-watch", "square-watch"] if is_watch_regression_push(EVENT, REF)
