@@ -43,7 +43,8 @@ public class PickImageUtilTest {
         ClipData clip = ClipData.newRawUri("images", first);
         clip.addItem(new ClipData.Item(second));
         clip.addItem(new ClipData.Item(first));
-        Intent result = new Intent().setData(first).setClipData(clip);
+        Intent result = new Intent().setData(first);
+        result.setClipData(clip);
         ActivityResultContracts.GetMultipleContents parser = new ActivityResultContracts.GetMultipleContents();
         assertEquals(Arrays.asList(first, second), parser.parseResult(Activity.RESULT_OK, result));
         assertTrue(parser.parseResult(Activity.RESULT_CANCELED, result).isEmpty());
