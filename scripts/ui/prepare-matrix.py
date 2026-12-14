@@ -3,11 +3,13 @@
 
 PR: 圆屏手表 + 小屏手机（快速反馈）
 main push: 标准手机 + 方屏手表
+main push（推送到既有分支且 HEAD 提交说明含独立标记 [watch-regression]）: 圆屏手表 + 方屏手表
 schedule / workflow_dispatch: 全部四种
 tag push: 空矩阵（发版链不跑 UI 测试）
 """
 import json
 import os
+import sys
 
 DEVICES = {
     "round-watch": {
@@ -32,6 +34,36 @@ DEVICES = {
     },
 }
 
+def is_watch_regression_push(event, ref):
+    if event != "push" or ref not in ("main", "refs/heads/main"):
+        return False
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    checkout_sha = os.environ.get("GITHUB_SHA")
+    if not event_path or not checkout_sha:
+        return False
+    try:
+        with open(event_path, encoding="utf-8") as source:
+            payload = json.load(source)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(payload, dict) or payload.get("ref") != "refs/heads/main":
+        return False
+    if any(payload.get(flag) is not False for flag in ("created", "deleted", "forced")):
+        return False
+    # Confirm the requested lanes are for the exact revision the workflow checked out.
+    head = payload.get("head_commit")
+    if not isinstance(head, dict) or payload.get("after") != checkout_sha or head.get("id") != checkout_sha:
+        return False
+    message = head.get("message")
+    # Commit text is data only; never print it or pass it to another command.
+    return isinstance(message, str) and "[watch-regression]" in message.split()
+
+
+# Device test scripts can use the same gate without writing workflow outputs.
+if sys.argv[1:] == ["--check-watch-regression"]:
+    raise SystemExit(0 if is_watch_regression_push(
+        os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")) else 1)
+
 EVENT = os.environ.get("EVENT_NAME", "")
 REF = os.environ.get("REF_NAME", "")
 INPUT = (os.environ.get("UI_DEVICES") or "all").strip().lower()
@@ -41,7 +73,8 @@ if EVENT == "push" and REF.startswith("refs/tags/"):
 elif EVENT == "pull_request":
     selected = ["round-watch", "small-phone"]
 elif EVENT == "push":
-    selected = ["standard-phone", "square-watch"]
+    selected = (["round-watch", "square-watch"] if is_watch_regression_push(EVENT, REF)
+                else ["standard-phone", "square-watch"])
 elif EVENT == "schedule":
     selected = list(DEVICES)
 elif EVENT == "workflow_dispatch":
