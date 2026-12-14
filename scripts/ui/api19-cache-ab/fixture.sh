@@ -57,10 +57,11 @@ case "${1:-}" in
         match=0; for abi in $apk; do [[ ",$device_abis," != *",$abi,"* ]] || match=1; done
         printf 'Device ABI: %s; APK ABI: %s\n' "$device_abis" "$apk"
         (( match )) || die "ABI mismatch; not a valid comparison and no seed written"
-        installed_paths="$(timeout 5s "${ADB[@]}" shell pm path "$pkg" | tr -d '\r')"
-        [[ "$(grep -c '^package:' <<<"$installed_paths")" == 1 ]] || die "Expected one installed base APK"
-        installed="${installed_paths#package:}"
-        [[ "$installed" == /*.apk ]] || die "Installed APK path not identified"
+        here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+        if ! installed="$(timeout --kill-after=1s 5s "${ADB[@]}" shell pm path "$pkg" 2>/dev/null \
+                | python3 "$here/installed-apk-path.py" "$pkg")"; then
+            die "Installed APK path not identified"
+        fi
         tmp="$(mktemp -d)"; trap 'rm -rf -- "$tmp"' EXIT
         timeout 30s "${ADB[@]}" pull "$installed" "$tmp/installed.apk" >/dev/null
         cmp -s "$2" "$tmp/installed.apk" || die "Installed APK does not match the selected artifact"
