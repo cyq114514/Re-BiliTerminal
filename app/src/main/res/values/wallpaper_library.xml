@@ -2,7 +2,7 @@
 <resources>
     <string name="wallpaper_library_title">壁纸库与轮换</string>
     <string name="wallpaper_library_limits">最多保存 5 张；不自动删除或替换已有图片。每次重新启动应用后换一张，同一次使用不换图。</string>
-    <string name="wallpaper_library_original">使用原单张背景图</string>
+    <string name="wallpaper_library_original">原背景图</string>
     <string name="wallpaper_library_rotate">启动时轮换</string>
     <string name="wallpaper_library_add">添加本地壁纸</string>
     <string name="wallpaper_library_slot">壁纸 %1$d</string>

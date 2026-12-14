@@ -100,7 +100,7 @@ public final class SettingsBackupUtil {
             JSONObject types = new JSONObject();
             for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
                 String key = e.getKey();
-                if (SNAPSHOT_KEY.equals(key)) continue;
+                if (SNAPSHOT_KEY.equals(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
                 if (!includeCookie && isSensitive(key)) continue;
                 Object v = e.getValue();
                 //记下真实类型，导入时按它恢复；否则 1.0f 的 dpi 会被还原成 Integer 并在
@@ -356,7 +356,7 @@ public final class SettingsBackupUtil {
 
     /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。 */
     private static boolean isValidKey(String key) {
-        if (key == null) return false;
+        if (key == null || CrashReportUtil.isDeviceConsentKey(key)) return false;
         if (VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
         for (String p : VALID_KEY_PREFIXES) if (key.startsWith(p)) return true;
         return false;
@@ -404,7 +404,7 @@ public final class SettingsBackupUtil {
             for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
                 String key = e.getKey();
                 Object v = e.getValue();
-                if (SNAPSHOT_KEY.equals(key)) continue;
+                if (SNAPSHOT_KEY.equals(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
                 String tag = types == null ? null : types.optString(key, null);
                 if (tag == null) tag = knownTag(key);
                 if (tag == null || !(v instanceof Number)) continue;

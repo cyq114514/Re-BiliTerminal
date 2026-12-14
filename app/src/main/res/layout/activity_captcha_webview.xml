@@ -2,6 +2,7 @@
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/captcha_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     tools:context=".activity.settings.login.CaptchaWebViewActivity">
@@ -44,6 +45,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
+        android:layout_centerHorizontal="true"
         android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
         android:layout_marginVertical="4dp"
         android:orientation="horizontal">
@@ -73,7 +75,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="35dp"
                 android:gravity="center"
-                android:text="重置"
+                android:text="适应"
                 android:textSize="13sp" />
         </com.google.android.material.card.MaterialCardView>
 

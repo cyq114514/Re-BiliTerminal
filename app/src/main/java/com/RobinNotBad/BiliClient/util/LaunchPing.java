@@ -27,7 +27,7 @@ public final class LaunchPing {
     /** 冷启动调用（后台线程）。任何异常都不外抛 */
     public static void reportIfNeeded(Context context) {
         try {
-            if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, true)) {
+            if (!CrashReportUtil.isUsageStatsEnabled()) {
                 CrashTrace.log("活跃统计: 已关闭");
                 return;
             }
@@ -39,8 +39,8 @@ public final class LaunchPing {
             SharedPreferencesUtil.putString(SharedPreferencesUtil.USAGE_STATS_LAST_DAY, today);
 
             JSONObject report = CrashUploader.buildEvent(context, "launch", "", "", "main", "", "");
-            //tryUpload 不做入队，避免污染崩溃待发队列
-            boolean ok = CrashUploader.tryUpload(context, report, null);
+            // 活跃统计不做入队，避免污染崩溃待发队列
+            boolean ok = CrashUploader.postUsageStats(context, report);
             CrashTrace.log("活跃统计: " + (ok ? "已上报 " : "上报失败 ") + today
                     + " HTTP " + CrashUploader.lastHttpCode());
             Logu.e("crash", "活跃统计 " + (ok ? "成功" : "失败") + " HTTP " + CrashUploader.lastHttpCode());

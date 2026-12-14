@@ -45,6 +45,9 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private String searchQuery = "";
     private boolean hasUnfilteredVideos;
     private boolean loading;
+    private boolean storagePermissionMissing;
+    private Runnable requestStoragePermission;
+    private Runnable openStorageSettings;
     private int queueFailureCount;
 
     public void setQueueFailureCount(int count) {
@@ -57,10 +60,16 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         searchClickListener = listener;
     }
 
-    public void setSearchState(String query, boolean hasVideos, boolean loading) {
+    public void setStoragePermissionActions(Runnable requestPermission, Runnable openSettings) {
+        requestStoragePermission = requestPermission;
+        openStorageSettings = openSettings;
+    }
+
+    public void setListState(String query, boolean hasVideos, boolean loading, boolean permissionMissing) {
         this.searchQuery = query;
         this.hasUnfilteredVideos = hasVideos;
         this.loading = loading;
+        this.storagePermissionMissing = permissionMissing;
         notifyDataSetChanged();
     }
 
@@ -187,7 +196,8 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             ((LocalHeaderHolder) holder).show(context, audioEntryClickListener, videoEntryClickListener,
                     audioOnlyMode, localVideoList == null || localVideoList.isEmpty(),
                     searchClickListener == null ? localVideoList != null && !localVideoList.isEmpty()
-                            : hasUnfilteredVideos, searchClickListener, searchQuery, loading, queueFailureCount);
+                            : hasUnfilteredVideos, searchClickListener, searchQuery, loading, queueFailureCount,
+                    storagePermissionMissing, requestStoragePermission, openStorageSettings);
     }
 
     @Override
@@ -206,6 +216,9 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         final TextView videoTitle;
         final TextView videoSub;
         final TextView localEmpty;
+        final View storagePermission;
+        final View requestPermission;
+        final View openSettings;
         final View cacheSearch;
         final View audioSearch;
         final ImageView audioIcon;
@@ -230,25 +243,35 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             videoSub = videoEntry.findViewById(R.id.audioEntrySub);
             videoIcon = videoEntry.findViewById(R.id.audioEntryIcon);
             localEmpty = itemView.findViewById(R.id.local_empty);
+            storagePermission = itemView.findViewById(R.id.cache_storage_permission);
+            requestPermission = itemView.findViewById(R.id.cache_storage_permission_request);
+            openSettings = itemView.findViewById(R.id.cache_storage_permission_settings);
         }
 
         public void show(Context context, OnAudioEntryClickListener listener,
                          OnVideoEntryClickListener videoListener,
                          boolean audioOnlyMode, boolean empty, boolean hasVideos,
-                         Runnable searchListener, String searchQuery, boolean loading, int queueFailureCount) {
+                         Runnable searchListener, String searchQuery, boolean loading, int queueFailureCount,
+                         boolean permissionMissing, Runnable requestStorage, Runnable openStorageSettings) {
+            storagePermission.setVisibility(permissionMissing ? View.VISIBLE : View.GONE);
+            requestPermission.setOnClickListener(permissionMissing && requestStorage != null
+                    ? v -> requestStorage.run() : null);
+            openSettings.setOnClickListener(permissionMissing && openStorageSettings != null
+                    ? v -> openStorageSettings.run() : null);
+            audioEntry.setVisibility(permissionMissing ? View.GONE : View.VISIBLE);
             if (downloadCard != null)
                 downloadCard.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
             downloadText.setText(queueFailureCount == 0 ? context.getString(R.string.cache_download_queue)
                     : context.getString(R.string.cache_download_queue_with_failures, queueFailureCount));
-            bindSearch(cacheSearch, !audioOnlyMode, searchListener, searchQuery);
-            bindSearch(audioSearch, audioOnlyMode, searchListener, searchQuery);
+            bindSearch(cacheSearch, !permissionMissing && !audioOnlyMode, searchListener, searchQuery);
+            bindSearch(audioSearch, !permissionMissing && audioOnlyMode, searchListener, searchQuery);
             if (localEmpty != null) {
                 if (searchQuery.isEmpty()) {
                     localEmpty.setText(audioOnlyMode ? "还没有缓存音频~" : "还没有视频缓存~");
                 } else {
                     localEmpty.setText(R.string.local_list_search_no_results);
                 }
-                localEmpty.setVisibility(empty && !loading ? View.VISIBLE : View.GONE);
+                localEmpty.setVisibility(empty && !loading && !permissionMissing ? View.VISIBLE : View.GONE);
             }
             if (audioOnlyMode) {
                 audioTitle.setText("播放全部");
@@ -258,7 +281,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
                 audioSub.setText("缓存音频单独列表，点进去连播");
             }
             //听视频入口与听歌模式同款卡片，放在它下方；只在主页面且有视频缓存时显示
-            boolean showVideo = !audioOnlyMode && hasVideos;
+            boolean showVideo = !permissionMissing && !audioOnlyMode && hasVideos;
             if (videoEntry != null) {
                 videoEntry.setVisibility(showVideo ? View.VISIBLE : View.GONE);
                 if (showVideo) {

@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.InflateException;
+import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
@@ -15,12 +16,14 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.google.android.material.card.MaterialCardView;
 
 import org.json.JSONObject;
@@ -38,20 +41,68 @@ public class CaptchaWebViewActivity extends BaseActivity {
     public static final String RESULT_VALIDATE = "geetest_validate";
     public static final String RESULT_SECCODE = "geetest_seccode";
 
-    private static final int ZOOM_STEP = 25;
-    private static final int ZOOM_MIN = 50;
-    private static final int ZOOM_MAX = 300;
-    private static final int ZOOM_DEFAULT = 100;
+    private static final String SAVED_ZOOM_STEPS = "captcha_zoom_steps";
+    private static final int MIN_ZOOM_STEPS = -5;
+    private static final int MAX_ZOOM_STEPS = 7;
+
+    // initial-scale 只用于首次布局；动态修改它不会可靠改变当前缩放。
+    // 部分旧 WebView 不对 fixed 弹层应用根节点 zoom。用不可见哨兵实测，再退回到
+    // 缩放整个 body：transform 会给普通内容和 fixed 弹层建立共同的坐标系。
+    private static final String VIEWPORT_SCRIPT =
+            "function rootZoomScalesFixed() {\n" +
+            "  var root = document.documentElement;\n" +
+            "  var probe = document.createElement('div');\n" +
+            "  probe.style.cssText = 'position:fixed;top:0;left:0;width:100px;height:1px;visibility:hidden;';\n" +
+            "  document.body.appendChild(probe);\n" +
+            "  root.style.zoom = '0.5';\n" +
+            "  var scaled = probe.getBoundingClientRect().width < 75;\n" +
+            "  root.style.zoom = '';\n" +
+            "  document.body.removeChild(probe);\n" +
+            "  return scaled;\n" +
+            "}\n" +
+            "var useRootZoom = rootZoomScalesFixed();\n" +
+            "function setCaptchaZoom(steps) {\n" +
+            "  var root = document.documentElement;\n" +
+            "  var width = window.innerWidth;\n" +
+            "  var height = window.innerHeight;\n" +
+            "  if (!width || !height) return;\n" +
+            "  var inset = roundViewport ? 0.78 : 1;\n" +
+            // 极验的浮层是 fixed，#captcha 的 max-width 约束不到它。给常见 300px 级浮层留净空。
+            "  var fit = Math.min(1, width * inset / 360, height * inset / 360);\n" +
+            "  var scale = fit * Math.pow(1.18, steps);\n" +
+            "  if (useRootZoom) {\n" +
+            "    root.style.zoom = scale;\n" +
+            "  } else {\n" +
+            "    var body = document.body;\n" +
+            "    root.style.overflow = 'hidden';\n" +
+            "    body.style.width = width / scale + 'px';\n" +
+            "    body.style.height = body.style.minHeight = height / scale + 'px';\n" +
+            "    body.style.webkitTransformOrigin = body.style.transformOrigin = '0 0';\n" +
+            "    body.style.webkitTransform = body.style.transform = 'scale(' + scale + ')';\n" +
+            "  }\n" +
+            "  zoomSteps = steps;\n" +
+            "}\n" +
+            "window.addEventListener('resize', function() { setCaptchaZoom(zoomSteps); });\n" +
+            "setCaptchaZoom(zoomSteps);\n";
 
     //与网页端保持一致的移动端UA，避免极验按桌面版渲染
     private static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36";
 
     private WebView webView;
-    private int currentZoom = ZOOM_DEFAULT;
+    private int zoomSteps;
+    private boolean roundViewport;
+    private MaterialCardView zoomIn;
+    private MaterialCardView zoomOut;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ScreenProfile.Profile profile = ScreenProfile.current(this);
+        // 即使关闭了圆屏适配，物理圆屏也不能把验证页的操作键摆到表盘外。
+        roundViewport = profile.deviceRound || profile.specialPagesRound;
+        if (savedInstanceState != null) {
+            zoomSteps = clampZoomSteps(savedInstanceState.getInt(SAVED_ZOOM_STEPS, 0));
+        }
         try {
             setContentView(R.layout.activity_captcha_webview);
         } catch (InflateException e) {
@@ -172,34 +223,62 @@ public class CaptchaWebViewActivity extends BaseActivity {
     }
 
     private void initZoomControls() {
-        MaterialCardView btnZoomIn = findViewById(R.id.btnZoomIn);
-        MaterialCardView btnZoomOut = findViewById(R.id.btnZoomOut);
-        MaterialCardView btnZoomReset = findViewById(R.id.btnZoomReset);
+        zoomIn = findViewById(R.id.btnZoomIn);
+        zoomOut = findViewById(R.id.btnZoomOut);
+        MaterialCardView zoomReset = findViewById(R.id.btnZoomReset);
+        zoomIn.setOnClickListener(v -> setZoomSteps(zoomSteps + 1));
+        zoomOut.setOnClickListener(v -> setZoomSteps(zoomSteps - 1));
+        zoomReset.setOnClickListener(v -> setZoomSteps(0));
+        updateZoomButtons();
 
-        btnZoomIn.setOnClickListener(v -> {
-            if (currentZoom >= ZOOM_MAX) return;
-            currentZoom += ZOOM_STEP;
-            applyZoom();
-        });
-        btnZoomOut.setOnClickListener(v -> {
-            if (currentZoom <= ZOOM_MIN) return;
-            currentZoom -= ZOOM_STEP;
-            applyZoom();
-        });
-        btnZoomReset.setOnClickListener(v -> {
-            currentZoom = ZOOM_DEFAULT;
-            applyZoom();
-        });
+        if (roundViewport) {
+            View root = findViewById(R.id.captcha_root);
+            View zoomBar = findViewById(R.id.zoomBar);
+            root.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                              oldLeft, oldTop, oldRight, oldBottom) -> {
+                int diameter = Math.min(right - left, bottom - top);
+                if (diameter <= 0) return;
+                RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) zoomBar.getLayoutParams();
+                int width = Math.round(diameter * 0.58f);
+                int bottomMargin = Math.round(diameter * 0.11f);
+                if (params.width == width && params.bottomMargin == bottomMargin) return;
+                params.width = width;
+                params.bottomMargin = bottomMargin;
+                zoomBar.setLayoutParams(params);
+            });
+        }
     }
 
-    //极验验证码在手表上偏小，通过改写viewport的缩放比例放大，而不是整体缩放WebView
+    static int clampZoomSteps(int steps) {
+        return Math.max(MIN_ZOOM_STEPS, Math.min(MAX_ZOOM_STEPS, steps));
+    }
+
+    private void setZoomSteps(int steps) {
+        zoomSteps = clampZoomSteps(steps);
+        updateZoomButtons();
+        applyZoom();
+    }
+
+    private void updateZoomButtons() {
+        boolean canShrink = zoomSteps > MIN_ZOOM_STEPS;
+        boolean canGrow = zoomSteps < MAX_ZOOM_STEPS;
+        zoomOut.setEnabled(canShrink);
+        zoomOut.setAlpha(canShrink ? 1f : 0.5f);
+        zoomIn.setEnabled(canGrow);
+        zoomIn.setAlpha(canGrow ? 1f : 0.5f);
+    }
+
     private void applyZoom() {
-        if (webView == null) return;
-        double scale = currentZoom / 100.0;
-        String js = "document.querySelector('meta[name=\"viewport\"]').setAttribute('content', 'width=device-width, initial-scale="
-                + scale + ", maximum-scale=3.0, user-scalable=yes');";
-        if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(js, null);
-        else webView.loadUrl("javascript:" + js);
+        if (webView != null) {
+            webView.evaluateJavascript("if (typeof setCaptchaZoom === 'function') setCaptchaZoom("
+                    + zoomSteps + ");", null);
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putInt(SAVED_ZOOM_STEPS, zoomSteps);
+        super.onSaveInstanceState(outState);
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -209,6 +288,7 @@ public class CaptchaWebViewActivity extends BaseActivity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setUseWideViewPort(true);
         //验证码页面无需本地文件访问，关掉危险开关以降低攻击面
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -228,7 +308,12 @@ public class CaptchaWebViewActivity extends BaseActivity {
 
         webView.addJavascriptInterface(new CaptchaJsInterface(), "Android");
         //必须设置WebViewClient，否则页面跳转会被系统浏览器接管
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                applyZoom();
+            }
+        });
 
         webView.loadDataWithBaseURL("https://www.bilibili.com/", buildCaptchaHtml(gt, challenge), "text/html", "UTF-8", null);
     }
@@ -238,7 +323,7 @@ public class CaptchaWebViewActivity extends BaseActivity {
                 "<html>\n" +
                 "<head>\n" +
                 "<meta charset=\"utf-8\">\n" +
-                "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes\">\n" +
+                "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0\">\n" +
                 "<style>\n" +
                 "  * { margin: 0; padding: 0; box-sizing: border-box; }\n" +
                 "  body { display: flex; justify-content: center; align-items: center; min-height: 100vh; background: #f5f5f5; padding: 16px; }\n" +
@@ -255,6 +340,9 @@ public class CaptchaWebViewActivity extends BaseActivity {
                 //否则可被构造成闭合单引号注入任意 JS（ 进而调用本页的 JS 桥伪造验证结果）
                 "var gt = " + JSONObject.quote(gt) + ";\n" +
                 "var challenge = " + JSONObject.quote(challenge) + ";\n" +
+                "var roundViewport = " + roundViewport + ";\n" +
+                "var zoomSteps = " + zoomSteps + ";\n" +
+                VIEWPORT_SCRIPT +
                 "var captchaEl = document.getElementById('captcha');\n" +
                 "\n" +
                 "function loadScript(url, callback) {\n" +
