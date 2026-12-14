@@ -35,7 +35,9 @@ public class QookieWheelPagingTest {
         assertEquals("空菜单也要能显示（至少 1 页）", 1, QookieWheelPaging.pageCount(0));
         assertEquals(1, QookieWheelPaging.pageCount(1));
         assertEquals("正好 6 项 = 1 页", 1, QookieWheelPaging.pageCount(6));
-        assertEquals("7 项要分 2 页", 2, QookieWheelPaging.pageCount(7));
+        assertEquals("7 项仍一页放下（右侧不填空、不拆第二页）", 1, QookieWheelPaging.pageCount(7));
+        assertEquals("8 项正好 8 格全部第一页，不拆第二页", 1, QookieWheelPaging.pageCount(8));
+        assertEquals("9 项超出单页容量才分 2 页", 2, QookieWheelPaging.pageCount(9));
         assertEquals(2, QookieWheelPaging.pageCount(12));
         assertEquals(3, QookieWheelPaging.pageCount(13));
         assertEquals("登录状态默认 15 项 + exit = 16 → 3 页", 3, QookieWheelPaging.pageCount(16));
@@ -88,8 +90,8 @@ public class QookieWheelPagingTest {
             List<Integer> all = new ArrayList<>();
             for (int page = 0; page < pages; page++) {
                 int[] idx = QookieWheelPaging.contentIndices(page, total);
-                assertTrue("单页最多 " + QookieWheelPaging.PER_PAGE + " 项",
-                        idx.length <= QookieWheelPaging.PER_PAGE);
+                assertTrue("单页最多 " + QookieWheelPaging.SINGLE_PAGE_CAPACITY + " 项",
+                        idx.length <= QookieWheelPaging.SINGLE_PAGE_CAPACITY);
                 for (int v : idx) all.add(v);
             }
             assertEquals("total=" + total + " 的分页应刚好覆盖每个菜单项一次", total, all.size());
@@ -103,9 +105,23 @@ public class QookieWheelPagingTest {
 
     @Test
     public void singlePageHasNoPagerSlots() {
-        // 单页时 MenuActivity 不走分页分支（8 格全给内容），所以 contentIndices 也要给满 6 项上限。
+        // 单页时 MenuActivity 不走分页分支（8 格全给内容），contentIndices 一页给满全部项。
         assertEquals(6, QookieWheelPaging.contentIndices(0, 6).length);
         assertEquals(0, QookieWheelPaging.contentIndices(0, 0).length);
+    }
+
+    @Test
+    public void eightButtonsFitOnFirstPageWithoutPlaceholder() {
+        // 任务10/任务4：8 个按钮全部落在第一页，不拆第二页；单页下 8 个槽都是内容槽，
+        // 不存在给翻页键/空白占位让位的情况（MenuActivity 单页分支只 add 真实按钮）。
+        assertEquals("8 项一页", 1, QookieWheelPaging.pageCount(8));
+        assertEquals("8 项一页放满 8 个", 8, QookieWheelPaging.contentIndices(0, 8).length);
+        for (int slot = 0; slot < 8; slot++) {
+            assertTrue("单页时槽 " + slot + " 是内容槽", QookieWheelPaging.hasContentAt(0, 8, slot));
+        }
+        // 不足 8 项时右侧槽位为空置，不会有空白按键（hasContentAt 为 false，MenuActivity 不占位）
+        assertFalse("5 项时槽 5 空置", QookieWheelPaging.hasContentAt(0, 5, 5));
+        assertTrue("5 项时槽 4 有内容", QookieWheelPaging.hasContentAt(0, 5, 4));
     }
 
     @Test

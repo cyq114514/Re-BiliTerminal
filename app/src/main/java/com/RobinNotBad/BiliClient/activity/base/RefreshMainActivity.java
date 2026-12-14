@@ -12,7 +12,6 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.listener.OnLoadMoreListener;
-import com.RobinNotBad.BiliClient.ui.widget.ScrollRefreshHelper;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.view.ImageAutoLoadScrollListener;
@@ -75,27 +74,17 @@ public class RefreshMainActivity extends InstanceActivity {
         });
         ImageAutoLoadScrollListener.install(recyclerView);
 
-        //顶栏固定刷新按钮已由「嵌入列表顶部、随页面滚动的刷新 chip」取代：
-        //两者同时显示会造成刷新按钮重复（动态/推荐等主页），这里强制隐藏固定按钮，
-        //仍保留长按顶栏时间这一刷新入口。
         refreshButton = findViewById(R.id.btn_refresh);
         pageTitle = findViewById(R.id.pageName);
-        if (refreshButton != null) refreshButton.setVisibility(View.GONE);
-        syncTitleMargin(false);
-        //长按时钟与刷新按钮等价：从列表顶部重新加载。
-        View timeText = findViewById(R.id.timeText);
-        if (timeText != null) timeText.setOnLongClickListener(v -> {
-            triggerRefresh();
-            return true;
-        });
-        //嵌入列表顶部、随页面滚动的刷新按钮：点击等价于一次下拉刷新
-        scrollRefreshChip = findViewById(R.id.scroll_refresh_chip);
-        ScrollRefreshHelper.attach(scrollRefreshChip, recyclerView, this::triggerRefresh);
+        bindRefreshActions();
     }
 
     private View refreshButton;
     private View pageTitle;
-    private View scrollRefreshChip;
+
+    protected boolean shouldShowRefreshButton() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true);
+    }
 
     /**标题右留白随刷新按钮显隐：按钮在→预留芯片宽度；按钮不在→标题吃满宽度
      * （1.3.3 反馈：热门/热搜没有刷新按钮，标题却被布局里写死的 80dp 预留压窄）*/
@@ -111,16 +100,14 @@ public class RefreshMainActivity extends InstanceActivity {
             pageTitle.setLayoutParams(lp);
         }
     }
-
-    /** 顶栏刷新按钮显示开关（上游主线保留；本地随滚动 chip 方案下仍用于长按入口判定）。 */
-    protected boolean shouldShowRefreshButton() {
-        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true);
+    private void bindRefreshActions() {
+        boolean round = getScreenProfile().specialPagesRound;
+        boolean show = bindRefreshActions(refreshButton, findViewById(R.id.top),
+                findViewById(R.id.timeText), round, shouldShowRefreshButton(),
+                refreshListener == null ? null : this::triggerRefresh);
+        if (refreshButton != null) syncTitleMargin(show);
     }
 
-    /**
-     * 绑定顶栏/时钟的长按刷新入口（上游主线工具方法）。
-     * 本地主页改为随滚动 chip 承载点击刷新，但圆屏长按标题栏、方屏长按时钟的刷新入口仍由此判定。
-     */
     static boolean bindRefreshActions(View button, View titleBar, View clock,
                                       boolean round, boolean showButton, Runnable refresh) {
         boolean show = refresh != null && !round && showButton;
@@ -132,7 +119,9 @@ public class RefreshMainActivity extends InstanceActivity {
             refresh.run();
             return true;
         };
+        // Bind only the long click; a tap still uses the page's existing menu/back handler.
         if (round && titleBar != null) setRefreshLongClick(titleBar, action);
+        // Preserve the old clock shortcut on both shapes, including when the button is disabled.
         if (clock != null) setRefreshLongClick(clock, action);
         return show;
     }
@@ -177,12 +166,8 @@ public class RefreshMainActivity extends InstanceActivity {
     public void setOnRefreshListener(SwipeRefreshLayout.OnRefreshListener listener) {
         refreshListener = listener;
         swipeRefreshLayout.setOnRefreshListener(listener);
-        swipeRefreshLayout.setEnabled(true);
-        //固定刷新按钮已让位给随滚动 chip，此处不再把它重新亮回来（避免刷新按钮重复）
-        //随滚动刷新按钮：注册了回调且开关打开才显示
-        boolean show = refreshListener != null
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE, true);
-        ScrollRefreshHelper.setShown(scrollRefreshChip, show);
+        swipeRefreshLayout.setEnabled(listener != null);
+        bindRefreshActions();
     }
 
     public void setRefreshing(boolean bool) {

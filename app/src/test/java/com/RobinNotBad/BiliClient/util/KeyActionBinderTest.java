@@ -139,7 +139,7 @@ public class KeyActionBinderTest {
     @Test
     public void actionListsStayAlignedAndNeverEmpty() {
         String[] labels = KeyActionBinder.actionLabels();
-        assertEquals("动作键与动作名必须一一对应", 11, labels.length);
+        assertEquals("动作键与动作名必须一一对应", 14, labels.length);
         for (int i = 0; i < labels.length; i++) {
             assertNotNull("动作名不能为 null：" + i, labels[i]);
             assertFalse("动作名不能为空串：" + i, labels[i].isEmpty());
@@ -148,5 +148,34 @@ public class KeyActionBinderTest {
         //越界一律退到「返回上一级」，不能返回 null 让设置页崩
         assertEquals(KeyActionBinder.ACTION_BACK, KeyActionBinder.actionKey(-1));
         assertEquals(KeyActionBinder.ACTION_BACK, KeyActionBinder.actionKey(labels.length));
+    }
+
+    @Test
+    public void mediaPlaybackActionsAreBindable() {
+        //耳机/实体键控制视频与音乐：三个媒体动作必须在可选列表里、有可读名称、键位对齐
+        String[] labels = KeyActionBinder.actionLabels();
+        boolean hasPlay = false, hasNext = false, hasPrev = false;
+        for (String label : labels) {
+            if ("播放/暂停".equals(label)) hasPlay = true;
+            if ("下一集/下一曲".equals(label)) hasNext = true;
+            if ("上一集/上一曲".equals(label)) hasPrev = true;
+        }
+        assertTrue("应有「播放/暂停」动作", hasPlay);
+        assertTrue("应有「下一集/下一曲」动作", hasNext);
+        assertTrue("应有「上一集/上一曲」动作", hasPrev);
+
+        //label 与 actionKey 按下标一一对应：末尾三个即媒体动作
+        assertEquals(KeyActionBinder.ACTION_PLAY_PAUSE,
+                KeyActionBinder.actionKey(labels.length - 3));
+        assertEquals(KeyActionBinder.ACTION_NEXT_TRACK,
+                KeyActionBinder.actionKey(labels.length - 2));
+        assertEquals(KeyActionBinder.ACTION_PREV_TRACK,
+                KeyActionBinder.actionKey(labels.length - 1));
+
+        //键→动作映射照样能显示中文描述（含新动作）
+        enableBinding(true);
+        KeyActionBinder.bind(KEY, KeyActionBinder.ACTION_PLAY_PAUSE);
+        assertTrue("描述里应有中文动作名：",
+                KeyActionBinder.describeBindings().contains("耳机键 → 播放/暂停"));
     }
 }

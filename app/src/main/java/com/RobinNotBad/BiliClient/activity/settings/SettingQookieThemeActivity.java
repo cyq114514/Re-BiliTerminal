@@ -59,7 +59,7 @@ public class SettingQookieThemeActivity extends RefreshListActivity {
         list.add(new SettingSection("open", "私信设置", SettingQookiePrivateMsgActivity.class.getName(),
                 "长按发私信回到底部、滚动隐藏阈值等私信页设置", ""));
         list.add(new SettingSection("open", "页面样式", SettingQookiePageActivity.class.getName(),
-                "随滚动刷新按钮、屏幕正中滚动等页面样式设置", ""));
+                "屏幕正中滚动等页面样式设置", ""));
 
         return list;
     }

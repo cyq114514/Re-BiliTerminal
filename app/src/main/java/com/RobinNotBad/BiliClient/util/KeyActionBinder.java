@@ -42,17 +42,23 @@ public final class KeyActionBinder {
     public static final String ACTION_TOP = "top";
     /** 刷新：触发当前页面的下拉刷新（通用实现，无需各页面改造） */
     public static final String ACTION_REFRESH = "refresh";
+    /** 播放/暂停：视频播放页控制视频，其余页面控制后台音乐播放器 */
+    public static final String ACTION_PLAY_PAUSE = "play_pause";
+    /** 下一集/下一曲：视频播放页切下一 P，其余页面切下一曲 */
+    public static final String ACTION_NEXT_TRACK = "next_track";
+    /** 上一集/上一曲：视频播放页切上一 P，其余页面切上一曲 */
+    public static final String ACTION_PREV_TRACK = "prev_track";
 
     private static final String[] ACTION_KEYS = {
             ACTION_BACK, ACTION_MENU, ACTION_EXIT, ACTION_DISGUISE,
             ACTION_SEARCH, ACTION_MINE, ACTION_FAVORITE, ACTION_HISTORY, ACTION_WATCHING,
-            ACTION_TOP, ACTION_REFRESH
+            ACTION_TOP, ACTION_REFRESH, ACTION_PLAY_PAUSE, ACTION_NEXT_TRACK, ACTION_PREV_TRACK
     };
 
     private static final String[] ACTION_LABELS = {
             "返回上一级", "打开主菜单", "退出软件", "进入伪装模式",
             "搜索", "我的", "收藏夹", "历史记录", "稍后再看",
-            "返回顶部", "刷新"
+            "返回顶部", "刷新", "播放/暂停", "下一集/下一曲", "上一集/上一曲"
     };
 
     private KeyActionBinder() {
@@ -247,7 +253,50 @@ public final class KeyActionBinder {
             case ACTION_REFRESH:
                 triggerCurrentRefresh(activity);
                 return;
+            case ACTION_PLAY_PAUSE:
+                mediaPlayPause(activity);
+                return;
+            case ACTION_NEXT_TRACK:
+                mediaNext(activity);
+                return;
+            case ACTION_PREV_TRACK:
+                mediaPrevious(activity);
+                return;
             default:
+        }
+    }
+
+    // ------------------------------------------------------------------ 媒体播放控制
+    // 用户诉求：耳机/实体键能控制视频播放器与音乐播放器。
+    // 判定口径：当前前台是视频播放页 → 控制视频；其余任何页面 → 把媒体键派发给后台音乐 Service
+    // （Service 是常驻前台服务，即便音乐页不在前台也能响应；未启动时这些静态调用是安全 no-op）。
+
+    /** 视频播放页在前台时控制视频，否则控制音乐播放器。 */
+    private static boolean isVideoPlayer(Activity activity) {
+        return activity != null && activity.getClass().getName().endsWith(".player.PlayerActivity");
+    }
+
+    private static void mediaPlayPause(Activity activity) {
+        if (isVideoPlayer(activity)) {
+            ((com.RobinNotBad.BiliClient.activity.player.PlayerActivity) activity).controlVideo();
+        } else {
+            com.RobinNotBad.BiliClient.service.AudioPlayerService.toggle(activity);
+        }
+    }
+
+    private static void mediaNext(Activity activity) {
+        if (isVideoPlayer(activity)) {
+            ((com.RobinNotBad.BiliClient.activity.player.PlayerActivity) activity).serviceSkipNext();
+        } else {
+            com.RobinNotBad.BiliClient.service.AudioPlayerService.next(activity);
+        }
+    }
+
+    private static void mediaPrevious(Activity activity) {
+        if (isVideoPlayer(activity)) {
+            ((com.RobinNotBad.BiliClient.activity.player.PlayerActivity) activity).serviceSkipPrevious();
+        } else {
+            com.RobinNotBad.BiliClient.service.AudioPlayerService.previous(activity);
         }
     }
 

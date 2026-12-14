@@ -2,7 +2,6 @@ package com.RobinNotBad.BiliClient.ui.widget.recycler;
 
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.widget.ScrollView;
 
 import androidx.core.widget.NestedScrollView;
@@ -13,7 +12,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 /**
- * 列表顶部 padding 统一管理：屏幕正中滚动 + 刷新按钮预留空间。
+ * 列表顶部 padding 统一管理：屏幕正中滚动。
  *
  * <p>① 屏幕正中滚动：让「从屏幕正中间开始滚动，最下方内容也能滚到屏幕正中间」。
  * 旧版 FirstLastCenterScroll 按「列表可视区高度」算，但本项目 RecyclerView 位于顶栏
@@ -23,18 +22,12 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
  * 首项与末项中心都能精确对齐屏幕正中的 y。受
  * {@link SharedPreferencesUtil#SCREEN_CENTER_SCROLL_ENABLE} 控制，默认开。
  *
- * <p>② 刷新按钮预留：随滚动刷新 chip 是叠在列表顶部（layout_gravity=top）的悬浮层，
- * 若列表顶部无 padding，chip 会压住第一张卡片。只要同一「页面内容容器」里确有 chip
- * （chips 通常是 swipeRefreshLayout 的兄弟节点，而非列表的直接兄弟），顶部就预留
- * {@link #CHIP_RESERVE_DP}，让 chip 有自己的「座位」。该预留与屏幕正中所需 padding
- * 取较大值（不累加）。
- *
- * <p>③ 覆盖范围：三个 Refresh 基类各自 apply，其余页面由 BaseActivity 的 setContentView /
+ * <p>② 覆盖范围：三个 Refresh 基类各自 apply，其余页面由 BaseActivity 的 setContentView /
  * onStart 统一 {@link #applyFromRoot(View)}，只作用于垂直列表（横向/嵌套横滑不参与）。
- * 屏幕正中关闭且无 chip 时还原到原始 padding，开关切换即时生效。
+ * 屏幕正中关闭时还原到原始 padding，开关切换即时生效。
  *
- * <p>④ 自愈（测27）：数据异步加载的页面，首次布局时列表往往是空的、卡片高度只能估算，
- * 而旧版一次性算完就撤掉监听，导致「有时滚不到正中 / 刷新按钮与下方内容重合」。
+ * <p>③ 自愈（测27）：数据异步加载的页面，首次布局时列表往往是空的、卡片高度只能估算，
+ * 而旧版一次性算完就撤掉监听，导致「有时滚不到正中」。
  * 本版改为常驻的 OnLayoutChangeListener + AdapterDataObserver：数据到达、卡片高度稳定、
  * 顶栏布局变化后都会重算；重算以「上一次实际施加的 padding」为基准做幂等判断，
  * 值未变则不 setPadding，避免 setPadding 触发的下一次布局再次重算形成死循环。
@@ -44,12 +37,6 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
  * 上一次施加值存 {@code R.id.screen_center_applied}，用于幂等短路。
  */
 public final class ScreenCenterScroll {
-
-    /** 刷新 chip 高度 30dp + marginTop 4dp + 余量 8dp，保证 chip 不压卡片。 */
-    private static final int CHIP_RESERVE_DP = 42;
-
-    /** chip 向上查找的父层级上限：覆盖「列表 → swipeRefresh → FrameLayout」结构即可。 */
-    private static final int CHIP_ANCESTOR_LIMIT = 6;
 
     private ScreenCenterScroll() {
     }
@@ -78,11 +65,6 @@ public final class ScreenCenterScroll {
         return Math.max(0, listBottomY - screenCenterY - card / 2);
     }
 
-    /** 顶部最终 padding = max(屏幕正中所需, chip 预留)，纯算术，供单测钉住。 */
-    public static int combineTopPadding(int centerPadding, int chipReservePx) {
-        return Math.max(Math.max(0, centerPadding), Math.max(0, chipReservePx));
-    }
-
     /** 卡片高度未知时的估算值：视高 40%。 */
     public static int estimateCardHeight(int viewHeight) {
         if (viewHeight <= 0) return 0;
@@ -102,41 +84,6 @@ public final class ScreenCenterScroll {
         if (scroll instanceof ViewGroup) applyScrollView((ViewGroup) scroll);
     }
 
-    /**
-     * 刷新 chip 相对列表的位置判定（纯算术桩，供单测钉住策略）：
-     * 传入同一内容容器里是否存在可见 chip，决定顶部预留是否生效。
-     */
-    public static int chipReserve(boolean chipPresent, int chipReservePx) {
-        return chipPresent ? Math.max(0, chipReservePx) : 0;
-    }
-
-    /** 仅当列表所在的页面内容容器里有刷新 chip 时才预留顶部空间，避免给无 chip 的页面留空白。 */
-    private static int chipReservePx(RecyclerView list) {
-        return chipReserve(hasChipNearby(list),
-                Math.round(CHIP_RESERVE_DP * list.getResources().getDisplayMetrics().density));
-    }
-
-    /**
-     * 沿父链向上找可见的 chip。chips 通常是 {@code swipeRefreshLayout} 的兄弟节点
-     * （见 fragment_simple_refresh.xml / activity_simple_refresh.xml），不在列表的直接父容器里，
-     * 旧版只看 {@code list.getParent()} 永远找不到 chip，导致预留恒为 0、刷新按钮压住下方内容。
-     * 这里向上最多查 {@link #CHIP_ANCESTOR_LIMIT} 层，够覆盖「列表→swipeRefresh→FrameLayout」结构。
-     *
-     * <p>要求 chip 处于 VISIBLE：评论详情等页面虽带 chip 节点但从不显示（GONE），不应为其留白。
-     * setShown 延迟点亮时，{@link #apply(RecyclerView)} 的下一帧重算会补上预留。
-     */
-    private static boolean hasChipNearby(View list) {
-        ViewParent parent = list.getParent();
-        for (int i = 0; i < CHIP_ANCESTOR_LIMIT && parent != null; i++) {
-            if (parent instanceof ViewGroup) {
-                View chip = ((ViewGroup) parent).findViewById(R.id.scroll_refresh_chip);
-                if (chip != null && chip.getVisibility() == View.VISIBLE) return true;
-            }
-            parent = parent.getParent();
-        }
-        return false;
-    }
-
     /** 只有垂直线性/网格列表才做屏幕正中滚动；横向列表跳过。 */
     private static boolean isVerticalList(RecyclerView list) {
         RecyclerView.LayoutManager lm = list.getLayoutManager();
@@ -145,7 +92,7 @@ public final class ScreenCenterScroll {
     }
 
     /**
-     * 应用统一 padding：屏幕正中 +（有 chip 时）顶部预留。
+     * 应用统一 padding：屏幕正中。
      *
      * <p>常驻布局监听为主、适配器数据变化监听为辅：数据迟到、卡片高度稳定、顶栏重排后都会重算。
      * 监听对象存 tag，非 null 即已挂，重复调用只触发一次即时重算。
@@ -157,6 +104,28 @@ public final class ScreenCenterScroll {
         //adapter 常在 apply() 之后才 setAdapter；下一帧补挂数据观察并重算一次，
         //兜住「setAdapter 未触发布局回调」这一情形（评论详情/图文详情均为先 apply 后 setAdapter）
         list.post(() -> recompute(list));
+        //首帧绘制前 itemView 已完成测量，此时用真实卡片高度再重算一次。兜住这一失效场景：
+        //apply() 时 item 尚未布局 → 只能按 40% 估算 → 之后 item 高度稳定但 RecyclerView 边界
+        //未变、布局回调不触发 → 首项停在估算位置（表现为「有时滚不到正中」）。
+        scheduleFirstPreDraw(list, () -> recompute(list));
+    }
+
+    /**
+     * 首帧绘制前重算一次并自行摘除监听（一次性，不常驻，无性能/震荡开销）。
+     * preDraw 一定发生在 measure/layout 之后，能拿到真实的子项高度与屏幕位置。
+     */
+    private static void scheduleFirstPreDraw(final View host, final Runnable recompute) {
+        android.view.ViewTreeObserver vto = host.getViewTreeObserver();
+        if (vto == null || !vto.isAlive()) return;
+        final android.view.ViewTreeObserver.OnPreDrawListener[] holder =
+                new android.view.ViewTreeObserver.OnPreDrawListener[1];
+        holder[0] = () -> {
+            recompute.run();
+            android.view.ViewTreeObserver cur = host.getViewTreeObserver();
+            if (cur.isAlive()) cur.removeOnPreDrawListener(holder[0]);
+            return true;
+        };
+        vto.addOnPreDrawListener(holder[0]);
     }
 
     /** 挂常驻监听（幂等）：布局变化 + 适配器数据变化都触发重算。 */
@@ -244,7 +213,6 @@ public final class ScreenCenterScroll {
         if (tag instanceof Listeners) attachAdapterObserver(list, (Listeners) tag);
 
         int[] original = originalPadding(list);
-        int reserve = chipReservePx(list);
 
         int centerTop = 0;
         int centerBottom = 0;
@@ -262,8 +230,7 @@ public final class ScreenCenterScroll {
             centerBottom = computeBottomPadding(listBottomY, screenCenterY, cardHeight);
         }
 
-        int padTop = combineTopPadding(centerTop, reserve);
-        applyPadding(list, original, padTop, centerBottom);
+        applyPadding(list, original, centerTop, centerBottom);
     }
 
     /**
@@ -283,7 +250,7 @@ public final class ScreenCenterScroll {
                 && !list.getClipToPadding();
 
         if (padTop == 0 && padBottom == 0) {
-            // 正中关闭且无 chip 预留：还原到原始值（开关关闭即时生效）
+            // 正中关闭：还原到原始值（开关关闭即时生效）
             if (applied != null) restorePaddingOnly(list, original);
             return;
         }
@@ -368,6 +335,8 @@ public final class ScreenCenterScroll {
         scroll.setTag(R.id.screen_center_retry_count, listener);
         scroll.addOnLayoutChangeListener(listener);
         recomputeScrollView(scroll);
+        //同 RecyclerView：首帧内容填充完成后用真实高度重算，兜住异步填充导致的估算残留
+        scheduleFirstPreDraw(scroll, () -> recomputeScrollView(scroll));
     }
 
     private static void recomputeScrollView(ViewGroup scroll) {

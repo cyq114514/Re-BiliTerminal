@@ -14,7 +14,6 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.listener.OnLoadMoreListener;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
-import com.RobinNotBad.BiliClient.ui.widget.ScrollRefreshHelper;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -89,12 +88,7 @@ public class RefreshListFragment extends BaseFragment {
             }
         });
         ImageAutoLoadScrollListener.install(recyclerView);
-        //嵌入列表顶部、随页面滚动的刷新按钮：点击等价于一次下拉刷新
-        scrollRefreshChip = view.findViewById(R.id.scroll_refresh_chip);
-        ScrollRefreshHelper.attach(scrollRefreshChip, recyclerView, this::triggerRefresh);
     }
-
-    private View scrollRefreshChip;
 
     public void setAdapter(RecyclerView.Adapter<?> adapter) {
         runOnUiThread(() -> recyclerView.setAdapter(adapter));
@@ -104,9 +98,6 @@ public class RefreshListFragment extends BaseFragment {
         this.refreshListener = listener;
         swipeRefreshLayout.setOnRefreshListener(listener);
         swipeRefreshLayout.setEnabled(true);
-        boolean show = listener != null
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE, true);
-        ScrollRefreshHelper.setShown(scrollRefreshChip, show);
     }
 
     /**

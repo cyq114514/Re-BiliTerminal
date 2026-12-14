@@ -17,7 +17,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
@@ -31,7 +30,6 @@ import com.RobinNotBad.BiliClient.model.PrivateMsgSession;
 import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
-import com.RobinNotBad.BiliClient.ui.widget.ScrollRefreshHelper;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
@@ -49,8 +47,6 @@ import java.util.HashMap;
 
 public class MessageActivity extends InstanceActivity implements ThemeManager.OnThemeChangedListener {
     private RecyclerView sessionsView;
-    /** 随滚动刷新 chip：消息主页用 NestedScrollView 承载滚动 */
-    private View scrollRefreshChip;
     private SwipeRefreshLayout swipeRefreshLayout;
     private PrivateMsgSessionsAdapter sessionsAdapter;
     private boolean viewReady;
@@ -86,14 +82,6 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
             swipeRefreshLayout.setEnabled(true);
             swipeRefreshLayout.setOnRefreshListener(this::refreshAll);
             swipeRefreshLayout.setRefreshing(true);
-
-            //嵌入列表顶部、随滚动的刷新 chip：点击=刷新未读+会话，与下拉刷新同入口
-            scrollRefreshChip = findViewById(R.id.scroll_refresh_chip);
-            NestedScrollView msgScrollView = findViewById(R.id.scrollView);
-            ScrollRefreshHelper.attachNested(scrollRefreshChip, msgScrollView, this::refreshAll);
-            ScrollRefreshHelper.setShown(scrollRefreshChip,
-                    SharedPreferencesUtil.getBoolean(
-                            SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE, true));
 
             //1.4.5：按「消息页展示模式」重排入口卡（只动新版布局，旧版保持 1.3.9 原样）。
             //必须在绑定点击之前做完：重排只是把同一批入口 View 换父容器，id 不变，

@@ -24,8 +24,13 @@ public final class QookieWheelPaging {
     public static final int PREV_SLOT = 0;
     /** 下一页键的槽位：正下方。 */
     public static final int NEXT_SLOT = 4;
-    /** 每页能放的内容项数：8 个槽位去掉两个翻页键。 */
+    /** 每页能放的内容项数：8 个槽位去掉两个翻页键（仅多于 8 项、需要翻页时才用）。 */
     public static final int PER_PAGE = SLOTS - 2;
+    /**
+     * 单页最多能直接展示的按钮数：轮盘共 8 格，≤ 此值时不分页、不留翻页键、也不用空白占位，
+     * 8 个按钮全部落在第一页（用户要求「8 个按钮不放第二页」）。只有超过 8 项才启用翻页键分页。
+     */
+    public static final int SINGLE_PAGE_CAPACITY = SLOTS;
 
     /** 内容槽位（自上而下绕一圈，跳过两个翻页键）：1、2、3、5、6、7。 */
     public static final int[] CONTENT_SLOTS = {1, 2, 3, 5, 6, 7};
@@ -38,16 +43,23 @@ public final class QookieWheelPaging {
         return round && themeEnabled && enabled && !touchExploration;
     }
 
-    /** 总页数：不足一页按 1 页算；含 0 项也返回 1（空菜单仍要能显示取消键）。 */
+    /** 总页数：≤8 项一页全放（不分页）；含 0 项也返回 1（空菜单仍要能显示取消键）。 */
     public static int pageCount(int total) {
-        if (total <= PER_PAGE) return 1;
+        if (total <= SINGLE_PAGE_CAPACITY) return 1;
+        //超过单页容量才分页，此时每页用 PER_PAGE(=6) 个内容槽 + 2 个翻页键
         return (total + PER_PAGE - 1) / PER_PAGE;
     }
 
-    /** 该页在总列表里的项下标（升序，长度 0..PER_PAGE）。 */
+    /** 该页在总列表里的项下标（升序，长度 0..单页容量）。 */
     public static int[] contentIndices(int page, int total) {
         int pages = pageCount(total);
         int clamped = clampPage(page, pages);
+        //单页（≤8 项）：一页全放，没有翻页键占用的槽
+        if (pages == 1) {
+            int[] out = new int[Math.min(total, SINGLE_PAGE_CAPACITY)];
+            for (int i = 0; i < out.length; i++) out[i] = i;
+            return out;
+        }
         int start = clamped * PER_PAGE;
         int end = Math.min(start + PER_PAGE, total);
         if (end <= start) return new int[0];
@@ -78,10 +90,14 @@ public final class QookieWheelPaging {
         return page;
     }
 
-    /** 内容槽位是否承载真实内容（该页不足 6 项时尾部槽位空置，不画按钮）。 */
+    /** 内容槽位是否承载真实内容（该页不足时尾部槽位空置，不画按钮）。 */
     public static boolean hasContentAt(int page, int total, int slot) {
         int pages = pageCount(total);
         int clamped = clampPage(page, pages);
+        //单页：8 个槽全给内容，按顺序填到 total 为止
+        if (pages == 1) {
+            return slot >= 0 && slot < Math.min(total, SINGLE_PAGE_CAPACITY);
+        }
         int start = clamped * PER_PAGE;
         int end = Math.min(start + PER_PAGE, total);
         for (int i = 0; i < CONTENT_SLOTS.length; i++) {

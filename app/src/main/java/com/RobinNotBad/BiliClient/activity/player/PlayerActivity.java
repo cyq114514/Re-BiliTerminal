@@ -2209,6 +2209,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qookieHud.setPlaying(isPlaying);
             qookieHud.setClockShown(SharedPreferencesUtil.getBoolean("player_show_clock", true));
             qookieHud.setProgressText(progress_str != null ? progress_str : "");
+            //人数显隐跟随「显示实时人数」开关：关掉时 qookie HUD 不再显示人数（此前无视开关一直显示）
+            qookieHud.setOnlineShown(SharedPreferencesUtil.getBoolean("player_show_online", false));
             qookieHud.setOnline(online_number != null ? online_number : "");
             syncQookieToggleStates();
         } catch (Throwable t) {

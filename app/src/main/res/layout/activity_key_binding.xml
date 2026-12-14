@@ -99,7 +99,7 @@
                 android:layout_height="wrap_content"
                 android:alpha="0.5"
                 android:paddingTop="8dp"
-                android:text="可选动作：返回上一级、打开主菜单、退出软件、进入伪装模式、搜索、我的、收藏夹、历史记录、稍后再看、返回顶部、刷新。"
+                android:text="可选动作：返回上一级、打开主菜单、退出软件、进入伪装模式、搜索、我的、收藏夹、历史记录、稍后再看、返回顶部、刷新、播放/暂停、下一集/下一曲、上一集/上一曲。绑定为播放控制后：在视频播放页按作用于视频，其余页面按作用于音乐播放器。"
                 android:textSize="11sp" />
 
         </LinearLayout>

@@ -123,8 +123,8 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
     public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
     public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";
-    // —— 本地保留：随滚动刷新 chip / 屏幕正中滚动 / 圆屏首次 qookie 提示（上游主线尚无）——
-    /** 下拉刷新页顶部随滚动的刷新按钮显示开关。默认开 */
+    // —— 本地保留：屏幕正中滚动 / 圆屏首次 qookie 提示（上游主线尚无）——
+    /** 历史遗留键：随滚动刷新按钮已删除，保留常量仅为兼容老备份导入（设置页与消费者均已移除）。 */
     public static final String REFRESH_SCROLL_BUTTON_ENABLE = "refresh_scroll_button_enable";
     /** 所有列表页从屏幕正中间开始滚动、最下方内容也能滚到屏幕正中。默认开 */
     public static final String SCREEN_CENTER_SCROLL_ENABLE = "screen_center_scroll_enable";

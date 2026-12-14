@@ -331,26 +331,6 @@
         </com.RobinNotBad.BiliClient.ui.widget.RotaryNestedScrollView>
 
     </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
-    <!-- 消息主页：嵌入列表顶部、随滚动的刷新按钮；点击=刷新未读+会话 -->
-    <TextView
-        android:id="@+id/scroll_refresh_chip"
-        android:layout_width="wrap_content"
-        android:layout_height="30dp"
-        android:layout_below="@id/top"
-        android:layout_centerHorizontal="true"
-        android:layout_marginTop="4dp"
-        android:background="@drawable/sel_refresh_chip"
-        android:drawablePadding="6dp"
-        android:drawableStart="@drawable/icon_refresh"
-        android:gravity="center"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:singleLine="true"
-        android:text="@string/refresh"
-        android:textColor="@color/text_gray"
-        android:textSize="12sp"
-        android:visibility="gone" />
-
 
     <TextView
         android:id="@+id/emptyTip"

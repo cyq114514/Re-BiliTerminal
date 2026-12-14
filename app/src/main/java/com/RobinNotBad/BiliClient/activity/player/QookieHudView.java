@@ -207,8 +207,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     /** 覆盖整个展开弧区的透明滚动层：空白处也能滚，不打断。 */
     private View scrollOverlay;
 
-    private TextView textClock, textBattery;
+    private TextClock textClock;
+    private TextView textBattery;
     private boolean clockShown = true;
+    /** 观看人数是否允许显示：跟随播放页「显示实时人数」开关（默认关），关时 HUD 不显示人数。 */
+    private boolean onlineShown = false;
     private HighEnergyProgressBar seekBar;
     private TextView textProgress, textOnline;
     /** 覆盖整条顶部胶囊弧的透明点击层：让点胶囊空白处（不只是时间/电量文字）也算点击。 */
@@ -340,6 +343,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
         textClock = new TextClock(getContext());
         styleText(textClock, 16, true);
+        //顶栏胶囊宽度固定，12 小时制在部分 locale 下带上午/下午前缀会变宽、溢出胶囊被两侧按钮遮挡；
+        //HUD 统一用紧凑 24 小时制（HH:mm），宽度稳定，不再被挡。仅作用于本 HUD，不影响其它页面的时钟。
+        textClock.setFormatPattern("HH:mm");
         textBattery = makeText(16, true); // 时间/电量字号统一
         textProgress = makeText(12, true);
         textOnline = makeText(13, true);
@@ -1067,9 +1073,14 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int topY = cy - orbitR;
         measureText(textClock); measureText(textBattery);
         int capBaseline = topY + (int) (6 * scale);
-        placeAt(textClock, cx - (int) (30 * scale) - textClock.getMeasuredWidth() / 2,
-                capBaseline - textClock.getMeasuredHeight() / 2);
-        placeAt(textBattery, cx + (int) (46 * scale) - textBattery.getMeasuredWidth() / 2,
+        //时钟用固定紧凑格式后宽度稳定；两块文本整体以胶囊中心对称排布，
+        //间距取两者实测宽度 + 固定留白，避免长时间文本（如带前缀）越界被两侧按钮遮挡。
+        int capGap = (int) (10 * scale);
+        int clockW = textClock.getMeasuredWidth(), battW = textBattery.getMeasuredWidth();
+        int groupW = clockW + capGap + battW;
+        int groupLeft = cx - groupW / 2;
+        placeAt(textClock, groupLeft, capBaseline - textClock.getMeasuredHeight() / 2);
+        placeAt(textBattery, groupLeft + clockW + capGap,
                 capBaseline - textBattery.getMeasuredHeight() / 2);
         // 顶部胶囊透明点击层：覆盖弧段（-116°~-64°）外接矩形，厚度 DCAP*scale，
         // 让整条胶囊（含文字间空白）都可点击，而不只是时间/电量文字。
@@ -1219,7 +1230,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         textBattery.setVisibility(hidden);
         if (capHitArea != null) capHitArea.setVisibility(hidden);
         textProgress.setVisibility(hidden);
-        textOnline.setVisibility(hidden);
+        //人数显隐除了锁屏，还要遵从「显示实时人数」开关：关掉时即使解锁也不显示
+        textOnline.setVisibility((!locked && onlineShown) ? View.VISIBLE : View.GONE);
         scrollOverlay.setVisibility((!locked && moreOpened) ? View.VISIBLE : View.GONE);
         refreshMoreSlots();
         if (locked) for (ImageButton b : moreSlots) b.setVisibility(View.GONE);
@@ -1236,6 +1248,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public void setClockShown(boolean shown) {
         clockShown = shown;
         textClock.setVisibility(!isLocked && shown ? View.VISIBLE : View.GONE);
+    }
+    /** 跟随播放页「显示实时人数」开关：关掉时隐藏人数（含初始与运行中切换）。 */
+    public void setOnlineShown(boolean shown) {
+        onlineShown = shown;
+        textOnline.setVisibility(!isLocked && shown ? View.VISIBLE : View.GONE);
     }
     public void setBattery(String s) { textBattery.setText(s); requestLayout(); }
     public void setProgressText(String s) {

@@ -70,7 +70,7 @@ public class QookieMenuPMSettingsTest {
         //视频卡片封面样式开关已按需求移到「设置 → 界面设置」，本页不再保留
         assertFalse("封面卡片开关不应再留在 qookie 页面样式页",
                 hasId(s, SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE));
-        assertTrue("应有随滚动刷新按钮开关", hasId(s, SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE));
+        assertFalse("随滚动刷新按钮已删除，不应再有该开关", hasId(s, SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE));
         assertTrue("应有屏幕正中滚动开关", hasId(s, SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE));
         //半圆边缘已按用户要求移除
         for (SettingSection x : s) {
@@ -81,8 +81,8 @@ public class QookieMenuPMSettingsTest {
 
     @Test
     public void pageStylePageIsRegisteredInSearchIndex() throws Exception {
-        //测52：qookie 页面样式页承载「随滚动刷新按钮」「屏幕正中滚动」，必须注册进设置搜索，
-        //否则这两个开关搜不到。反射读 AUTO_PAGES 钉死注册。
+        //qookie 页面样式页承载「屏幕正中滚动」，必须注册进设置搜索，
+        //否则该开关搜不到。反射读 AUTO_PAGES 钉死注册。
         java.lang.reflect.Field f = SettingSearchActivity.class.getDeclaredField("AUTO_PAGES");
         f.setAccessible(true);
         Object[] pages = (Object[]) f.get(null);
