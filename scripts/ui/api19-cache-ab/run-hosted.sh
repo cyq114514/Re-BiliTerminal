@@ -27,6 +27,11 @@ runner=app/src/androidTest/java/com/RobinNotBad/BiliClient/service/LegacyIjkPlay
 grep -q 'kitkatIjkTest' "$src/app/build.gradle"
 grep -q 'com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest' "$src/app/build.gradle"
 cp "$here/LegacyIjkPlaybackTest.java" "$src/$runner"
+(cd "$here"; sha256sum -c reference.sha256) | tee "$report/fixture-check.txt"
+mkdir -p "$src/app/src/androidTest/assets"
+asset="$src/app/src/androidTest/assets/ab19-reference.mp4"
+[[ ! -e "$asset" ]]
+cp "$here/reference.mp4" "$asset"
 if [[ -n "${JAVA_HOME_17_X64:-}" && -x "$JAVA_HOME_17_X64/bin/java" ]]; then
   export JAVA_HOME="$JAVA_HOME_17_X64"; export PATH="$JAVA_HOME/bin:$PATH"
 fi
@@ -36,5 +41,4 @@ cp "$src/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" "$ds
 printf '%s\n' "$ref" >"$dst/source-sha.txt"
 bash "$here/fixture.sh" apk "$dst/app.apk" | tee "$report/app-inspect.txt"
 grep -Eq '^APK packaged ABIs:.* x86( |$)' "$report/app-inspect.txt"
-(cd "$here"; sha256sum -c reference.sha256) | tee "$report/fixture-check.txt"
 bash "$here/secondary.sh" "$role" "$api" "$work/build" "$here/reference.mp4" "$report"

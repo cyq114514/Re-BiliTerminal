@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
@@ -20,6 +21,9 @@ import android.view.SurfaceView;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.security.MessageDigest;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -55,6 +59,13 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         try {
             check(Build.VERSION.SDK_INT == 19, "requires stock API19");
             mode = args.getString("abMode");
+            if ("seed".equals(mode)) {
+                context = getTargetContext();
+                String digest = seedFixture(args.getString("abSha256"));
+                result.putString("stream", "\nAB_RESULT seed PASS sha256=" + digest + "\n");
+                resultCode = Activity.RESULT_OK;
+                return;
+            }
             check("audio".equals(mode) || "texture".equals(mode) || "surface".equals(mode)
                     || "route".equals(mode), "invalid mode");
             context = getTargetContext();
@@ -93,6 +104,53 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
                 }
             } finally { finish(resultCode, result); }
         }
+    }
+
+    private String seedFixture(String expected) throws Exception {
+        check(expected != null && expected.matches("[0-9a-f]{64}"), "invalid fixture digest");
+        check((NS + "re.test").equals(context.getPackageName()), "not the debug fixture target");
+        String state = Environment.getExternalStorageState();
+        check(Environment.MEDIA_MOUNTED.equals(state), "primary media not writable: " + state);
+        File root = Environment.getExternalStorageDirectory().getCanonicalFile();
+        File parent = new File(root, "Android/media/" + context.getPackageName());
+        check(parent.equals(parent.getCanonicalFile()), "unexpected cache directory alias");
+        check(parent.isDirectory() || parent.mkdirs(), "cannot create app's cache parent");
+        File leaf = new File(parent, "AB19-FIXTURE");
+        check(leaf.mkdir(), "fixture already exists or app cannot write app's cache");
+        File temporary = new File(leaf, "video.partial");
+        File clip = new File(leaf, "video.mp4");
+        try (InputStream input = getContext().getAssets().open("ab19-reference.mp4");
+             FileOutputStream output = new FileOutputStream(temporary)) {
+            byte[] buffer = new byte[8192];
+            int length;
+            int count = 0;
+            while ((length = input.read(buffer)) != -1) {
+                count += length;
+                check(count <= 2 * 1024 * 1024, "fixture exceeds size budget");
+                output.write(buffer, 0, length);
+            }
+            output.getFD().sync();
+        }
+        check(expected.equals(sha256(temporary)), "synthetic asset digest mismatch");
+        check(!clip.exists() && temporary.renameTo(clip), "could not publish fresh fixture");
+        String actual = sha256(clip);
+        check(expected.equals(actual), "published fixture digest mismatch");
+        return actual;
+    }
+
+    private static String sha256(File path) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = new FileInputStream(path)) {
+            byte[] buffer = new byte[8192];
+            int length;
+            while ((length = input.read(buffer)) != -1) digest.update(buffer, 0, length);
+        }
+        StringBuilder result = new StringBuilder(64);
+        for (byte value : digest.digest()) {
+            result.append(Character.forDigit((value & 255) >>> 4, 16));
+            result.append(Character.forDigit(value & 15, 16));
+        }
+        return result.toString();
     }
 
     private Activity local() {

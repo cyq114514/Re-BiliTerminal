@@ -34,7 +34,16 @@ grep -q Success "$out/install-app.txt"
 device 45s "${ADB[@]}" install "$testapk" | tee "$out/install-test.txt"
 grep -q Success "$out/install-test.txt"
 device 5s "${ADB[@]}" shell input keyevent 82
-"$HERE/fixture.sh" seed "$app" "$pkg" "$fixture" | tee "$out/seed.txt"
+"$HERE/fixture.sh" verify-installed "$app" "$pkg" app | tee "$out/verify-app.txt"
+"$HERE/fixture.sh" verify-installed "$testapk" "$pkg.test" test | tee "$out/verify-test.txt"
+expected="$(sha256sum "$fixture")"; expected="${expected%% *}"
+[[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+device 5s "${ADB[@]}" shell svc wifi disable
+device 5s "${ADB[@]}" shell svc data disable
+device 35s "${ADB[@]}" shell am instrument -w -r -e abMode seed -e abSha256 "$expected" "$runner" \
+    2>&1 | tee "$out/seed.txt"
+tr -d '\r' <"$out/seed.txt" | grep -Fx "AB_RESULT seed PASS sha256=$expected" ||
+    { echo "API19 test app did not confirm a fresh, byte-identical fixture in its media directory"; exit 2; }
 
 bad=0
 infra=0

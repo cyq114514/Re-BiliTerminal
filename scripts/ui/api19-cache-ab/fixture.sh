@@ -60,6 +60,28 @@ root_dir() {
     esac
     printf '%s/Android/media/%s/AB19-FIXTURE' "$storage" "$1"
 }
+verify_installed() (
+    local artifact="$1" pkg="$2" require_abi="$3" tmp
+    serial
+    pkg_check "$pkg"
+    if [[ "$require_abi" == app ]]; then
+        device_abis="$(prop ro.product.cpu.abilist)"
+        if [[ -z "$device_abis" ]]; then device_abis="$(prop ro.product.cpu.abi),$(prop ro.product.cpu.abi2)"; fi
+        apk="$(apk_abis "$artifact")"
+        match=0; for abi in $apk; do [[ ",$device_abis," != *",$abi,"* ]] || match=1; done
+        printf 'Device ABI: %s; APK ABI: %s\n' "$device_abis" "$apk"
+        (( match )) || die "ABI mismatch; not a valid comparison and no seed written"
+    fi
+    tmp="$(mktemp -d)"; trap 'rm -rf -- "$tmp"' EXIT
+        here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+        if ! installed="$(timeout --kill-after=1s 5s "${ADB[@]}" shell pm path "$pkg" 2>/dev/null \
+                | python3 "$here/installed-apk-path.py" "$pkg")"; then
+            die "Installed APK path not identified"
+        fi
+        timeout 30s "${ADB[@]}" pull "$installed" "$tmp/installed.apk" >/dev/null
+        cmp -s "$artifact" "$tmp/installed.apk" || die "Installed APK does not match the selected artifact"
+    printf 'Verified installed APK bytes: '; sha256sum "$artifact"
+)
 case "${1:-}" in
     fixture) [[ "$#" == 2 ]] || die "fixture <absent-output.mp4>"; fixture "$2" ;;
     apk)
@@ -68,24 +90,16 @@ case "${1:-}" in
         printf 'APK packaged ABIs: %s\n' "$(apk_abis "$2")"
         if command -v aapt >/dev/null; then aapt dump badging "$2" | grep -E "^(package:|sdkVersion:|native-code:)"; fi
         ;;
+    verify-installed)
+        [[ "$#" == 4 && -f "$2" && ( "$4" == app || "$4" == test ) ]] || die "verify-installed <apk> <installed-package> <app|test>"
+        verify_installed "$2" "$3" "$4"
+        ;;
     seed)
         [[ "$#" == 4 && -f "$2" && -f "$4" ]] || die "seed <apk-file> <installed-package> <fixture.mp4>"
         serial
         pkg="$3"; pkg_check "$pkg"
-        device_abis="$(prop ro.product.cpu.abilist)"
-        if [[ -z "$device_abis" ]]; then device_abis="$(prop ro.product.cpu.abi),$(prop ro.product.cpu.abi2)"; fi
-        apk="$(apk_abis "$2")"
-        match=0; for abi in $apk; do [[ ",$device_abis," != *",$abi,"* ]] || match=1; done
-        printf 'Device ABI: %s; APK ABI: %s\n' "$device_abis" "$apk"
-        (( match )) || die "ABI mismatch; not a valid comparison and no seed written"
-        here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-        if ! installed="$(timeout --kill-after=1s 5s "${ADB[@]}" shell pm path "$pkg" 2>/dev/null \
-                | python3 "$here/installed-apk-path.py" "$pkg")"; then
-            die "Installed APK path not identified"
-        fi
+        verify_installed "$2" "$pkg" app
         tmp="$(mktemp -d)"; trap 'rm -rf -- "$tmp"' EXIT
-        timeout 30s "${ADB[@]}" pull "$installed" "$tmp/installed.apk" >/dev/null
-        cmp -s "$2" "$tmp/installed.apk" || die "Installed APK does not match the selected artifact"
         dest="$(root_dir "$pkg")"
         # Atomic leaf reservation; never upload into an existing fixture.
         reserved="$(device_marker AB19_RESERVED "if mkdir -p '${dest%/*}' && mkdir '$dest'; then echo AB19_RESERVED=yes; else echo AB19_RESERVED=no; fi")" ||
@@ -119,5 +133,5 @@ case "${1:-}" in
         ffmpeg -nostdin -hide_banner -loglevel error -i "$2" -vf "crop=$3,scale=64:64" -f rawvideo -pix_fmt rgb24 - |
             python3 -c 'import sys; a=sys.stdin.buffer.read(); assert len(a)==64*64*3; rgb=list(zip(a[::3],a[1::3],a[2::3])); m=sum(r>165 and g<90 and b>165 for r,g,b in rgb); c=sum(r<90 and g>165 and b>165 for r,g,b in rgb); print(f"magenta={m}/4096 cyan={c}/4096"); sys.exit(0 if max(m,c)>=3072 else 1)'
         ;;
-    *) die "Commands: fixture, apk, seed, snapshot, frame" ;;
+    *) die "Commands: fixture, apk, verify-installed, seed, snapshot, frame" ;;
 esac
