@@ -17,6 +17,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 import android.view.TextureView;
 import android.view.SurfaceView;
@@ -28,6 +29,7 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -167,9 +169,71 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         return startActivitySync(intent);
     }
 
+    // Fresh installs show this app-owned modal over the cache. Handle only
+    // the exact first-party notice, using the same opt-out button a user sees.
+    private void awaitCacheFocusAfterCrashNotice(Activity activity) throws Exception {
+        SharedPreferences preferences = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        String title = activity.getString(id(activity, "string", "crash_notice_title"));
+        String disable = activity.getString(id(activity, "string", "crash_notice_disable"));
+        final boolean[] tapped = {false};
+        waitFor(() -> {
+            if (preferences.getBoolean("crash_report_notice_121", false)) {
+                return preferences.contains("crash_report_enable")
+                        && !preferences.getBoolean("crash_report_enable", true)
+                        && ui(() -> activity.getWindow().getDecorView().hasWindowFocus());
+            }
+            if (tapped[0]) return false;
+            Rect button = crashNoticeOptOut(title, disable);
+            if (button != null) {
+                screenshot("crash-notice-before-opt-out");
+                log("Opting out via the visible crash-report notice button");
+                sendTap(button.exactCenterX(), button.exactCenterY());
+                tapped[0] = true;
+            }
+            return false;
+        }, 8000, "cache window did not gain focus after the verified crash-report opt-out");
+        waitForIdleSync();
+    }
+
+    private Rect crashNoticeOptOut(String title, String disable) {
+        AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+        if (root == null) return null;
+        try {
+            String target = context.getPackageName();
+            if (root.getPackageName() == null || !target.contentEquals(root.getPackageName())) return null;
+            int window = root.getWindowId();
+            if (findExactNoticeNode(root, title, target, window, false) == null) return null;
+            return findExactNoticeNode(root, disable, target, window, true);
+        } finally { root.recycle(); }
+    }
+
+    private Rect findExactNoticeNode(AccessibilityNodeInfo root, String text, String target,
+                                     int window, boolean button) {
+        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(text);
+        Rect match = null;
+        try {
+            for (AccessibilityNodeInfo node : nodes) {
+                if (node.getWindowId() != window || node.getPackageName() == null
+                        || !target.contentEquals(node.getPackageName()) || node.getText() == null
+                        || !text.contentEquals(node.getText()) || !node.isVisibleToUser()) continue;
+                if (button && (!node.isEnabled() || !node.isClickable())) continue;
+                Rect bounds = new Rect();
+                node.getBoundsInScreen(bounds);
+                int min = button ? minimumTapSize() : 1;
+                if (bounds.width() < min || bounds.height() < min) continue;
+                if (match != null) return null;
+                match = bounds;
+            }
+        } finally {
+            for (AccessibilityNodeInfo node : nodes) node.recycle();
+        }
+        return match;
+    }
+
     private Activity enter(Activity from, String label, String expected, String evidenceName) throws Exception {
         ActivityMonitor monitor = addMonitor(expected, null, false);
         try {
+            awaitCacheFocusAfterCrashNotice(from);
             View entry = awaitEntry(from, label);
             screenshot(evidenceName);
             tapCacheEntry(from, entry, label);
@@ -375,7 +439,10 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
     }
 
     private static int id(Activity activity, String name) {
-        return activity.getResources().getIdentifier(name, "id", activity.getPackageName());
+        return id(activity, "id", name);
+    }
+    private static int id(Activity activity, String type, String name) {
+        return activity.getResources().getIdentifier(name, type, activity.getPackageName());
     }
     private long nativePosition(Activity player) throws Exception {
         return ui(() -> {
