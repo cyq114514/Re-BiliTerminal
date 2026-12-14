@@ -292,6 +292,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     /** 音量键：短按系统音量 ±1 档 + 居中提示，按住 600ms 弹无极调音 */
     private VolumeKeyHelper volumeKeyHelper;
     private boolean surfaceNeedsRebind;
+    private IjkMediaPlayer playingSurfaceForegroundPlayer;
     private boolean stoppedInBackground;
     private boolean checkTextureOnPlay;
     private boolean hasTextureFrame;
@@ -2728,6 +2729,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         cancelTextureResumeProbe();
         hasTextureFrame = false;
         hasRenderedVideo = false;
+        playingSurfaceForegroundPlayer = null;
         pausedLocalForegroundPlayer = null;
         checkTextureOnPlay = false;
         finishPausedRepaint();
@@ -2934,7 +2936,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void scheduleSurfaceRecovery() {
         if (destroyed || inBackground || mainHandler == null) return;
         if (isLiveMode ? !shouldReconnectLive()
-                : isAudioOnlyMode || (!surfaceNeedsRebind && pausedLocalForegroundPlayer == null)) return;
+                : isAudioOnlyMode || (!surfaceNeedsRebind && pausedLocalForegroundPlayer == null
+                        && playingSurfaceForegroundPlayer == null)) return;
         mainHandler.removeCallbacks(recoverSurfaceRunnable);
         mainHandler.postDelayed(recoverSurfaceRunnable, 250);
     }
@@ -2955,9 +2958,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (ijkPlayer == null || awaitingPlaybackSurface) return;
         boolean pausedLocalForeground = pausedLocalForegroundPlayer == ijkPlayer
                 && !isPlaying && isPrepared && !playerError && !finishWatching && !isAudioOnlyMode && !castStarted;
+        boolean playingSurfaceForeground = playingSurfaceForegroundPlayer == ijkPlayer
+                && isPlaying && isPrepared && !playerError && !finishWatching && !isAudioOnlyMode && !castStarted;
         // 同一次回前台只消费一次；真 Surface 丢失仍走已有的恢复路径。
+        playingSurfaceForegroundPlayer = null;
         pausedLocalForegroundPlayer = null;
-        if (!surfaceNeedsRebind && !pausedLocalForeground) return;
+        boolean replacedSurface = surfaceNeedsRebind;
+        if (!replacedSurface && !pausedLocalForeground && !playingSurfaceForeground) return;
         try {
             attachPlaybackSurface();
             surfaceNeedsRebind = false;
@@ -2967,8 +2974,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             } else if (useTextureView() && hasTextureFrame) {
                 // TextureView 可以确认新帧，先让原播放继续；只在仍没收到帧时补 seek。
                 watchTextureResume(true);
-            } else {
-                // SurfaceView 没有逐帧回调；只有确认 Surface 丢失/重建才走原有恢复路径。
+            } else if (replacedSurface) {
+                // 没收到丢失回调时只恢复绑定，不打断音频、不改变进度。
                 ijkPlayer.seekTo(video_now);
             }
         } catch (RuntimeException e) {
@@ -2985,8 +2992,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean canWatchTextureResume() {
         return !destroyed && !isFinishing() && !inBackground && !isLiveMode && !isAudioOnlyMode
                 && useTextureView() && hasPlaybackSurface() && !awaitingPlaybackSurface
-                && ijkPlayer != null && isPrepared && isPlaying && !isSeeking
-                && !finishWatching && !playerError && !isBuffering;
+                && ijkPlayer != null && isPrepared && isPlaying && !castStarted
+                && !finishWatching && !playerError;
     }
 
     private void watchTextureResume(boolean alreadyRebound) {
@@ -2996,22 +3003,33 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         SurfaceTexture texture = mSurfaceTexture;
         long frameSerial = textureFrameSerial;
         int position = video_now;
-        textureResumeProbe = () -> {
-            textureResumeProbe = null;
-            if (!canWatchTextureResume() || player != ijkPlayer || texture != mSurfaceTexture
-                    || surfaceNeedsRebind || frameSerial != textureFrameSerial) return;
-            // Surface 未报告重建时，播放时钟前进却没有新帧才认为画面可能卡住。
-            // 避免把正常加载、网络缓冲或手动暂停误判为黑屏。
-            if (!alreadyRebound && (long) video_now - position < 250) return;
-            if (!alreadyRebound) {
-                surfaceNeedsRebind = true;
-                recoverSurfaceAfterResume();
-                return;
-            }
-            try {
-                player.seekTo(video_now);
-            } catch (RuntimeException e) {
-                Logu.e("surface", "回前台刷新画面失败：" + e);
+        // Total wait is bounded: at most 4.5s before rebind, then only one 1.5s check.
+        long deadline = SystemClock.uptimeMillis() + (alreadyRebound ? 1500L : 4500L);
+        textureResumeProbe = new Runnable() {
+            @Override
+            public void run() {
+                textureResumeProbe = null;
+                if (!canWatchTextureResume() || player != ijkPlayer || texture != mSurfaceTexture
+                        || surfaceNeedsRebind || frameSerial != textureFrameSerial) return;
+                // 回前台时缓冲/拖动可能尚未结束。保留一次有上限的新帧检查，
+                // 而不是遇到暂态就永久放弃；不在缓冲或用户跳转时重挂画面。
+                if (isBuffering || isSeeking || (!alreadyRebound && (long) video_now - position < 250)) {
+                    if (SystemClock.uptimeMillis() + 250L <= deadline) {
+                        textureResumeProbe = this;
+                        mainHandler.postDelayed(this, 250);
+                    }
+                    return;
+                }
+                if (!alreadyRebound) {
+                    surfaceNeedsRebind = true;
+                    recoverSurfaceAfterResume();
+                    return;
+                }
+                try {
+                    player.seekTo(video_now);
+                } catch (RuntimeException e) {
+                    Logu.e("surface", "回前台刷新画面失败：" + e);
+                }
             }
         };
         mainHandler.postDelayed(textureResumeProbe, 1500);
@@ -6033,6 +6051,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         inBackground = true;
         hideBatteryAudioOffer();
         pausedLocalForegroundPlayer = null;
+        playingSurfaceForegroundPlayer = null;
         cancelTextureResumeProbe();
         finishPausedRepaint();
         if (!SharedPreferencesUtil.getBoolean("player_background", false)) {
@@ -6060,9 +6079,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 // 部分设备返回后 Surface 仍 valid、没有 destroyed 回调，已暂停的后缓冲却丢了。
                 // 只对已出过画面的缓存视频，在真正离开页面后补一次静音帧。
                 pausedLocalForegroundPlayer = ijkPlayer;
-            } else if (!surfaceNeedsRebind && hasTextureFrame) {
+            } else if (!surfaceNeedsRebind && hasTextureFrame && useTextureView()) {
                 if (isPlaying) watchTextureResume(false);
                 else checkTextureOnPlay = true;
+            } else if (isPlaying && hasRenderedVideo && !useTextureView() && !isLiveMode
+                    && !isAudioOnlyMode && !castStarted) {
+                // 某些 ROM 回前台时 Java Surface 仍有效，但 native 输出目标已脱离。
+                // SurfaceView 没有 TextureView 的逐帧回调，恢复一次绑定，不盲目 seek。
+                playingSurfaceForegroundPlayer = ijkPlayer;
             }
         }
         stoppedInBackground = false;
