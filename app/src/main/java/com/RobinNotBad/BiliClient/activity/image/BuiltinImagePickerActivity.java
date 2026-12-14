@@ -32,6 +32,7 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.RequestManager;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 
 import java.util.ArrayList;
@@ -328,6 +329,10 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
     }
 
     private final class PhotoAdapter extends RecyclerView.Adapter<PhotoHolder> {
+        // RecyclerView may recycle animated rows after this Activity is destroyed.
+        // Keep the original lifecycle-bound manager rather than resolving it again at teardown.
+        private final RequestManager thumbnails = Glide.with(BuiltinImagePickerActivity.this);
+
         PhotoAdapter() { setHasStableIds(true); }
         @Override public long getItemId(int position) { return photos.get(position).id; }
         @Override public int getItemCount() { return photos.size(); }
@@ -367,14 +372,14 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
             holder.itemView.setContentDescription(label);
             holder.itemView.setSelected(picked);
             holder.check.setVisibility(picked ? View.VISIBLE : View.GONE);
-            Glide.with(BuiltinImagePickerActivity.this).load(photo.uri)
+            thumbnails.load(photo.uri)
                     .override(dp(128)).centerCrop().placeholder(R.drawable.icon_image)
                     .error(R.drawable.icon_image).diskCacheStrategy(DiskCacheStrategy.NONE)
                     .into(holder.image);
         }
 
         @Override public void onViewRecycled(@NonNull PhotoHolder holder) {
-            Glide.with(holder.image).clear(holder.image);
+            thumbnails.clear(holder.image);
             super.onViewRecycled(holder);
         }
     }
