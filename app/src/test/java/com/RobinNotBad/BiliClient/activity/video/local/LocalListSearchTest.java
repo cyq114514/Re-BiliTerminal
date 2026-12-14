@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(RobolectricTestRunner.class)
@@ -72,6 +73,43 @@ public class LocalListSearchTest {
         searchFromHeader(true);
     }
 
+    @Test
+    public void blockedCacheShowsReachablePermissionActionsInsteadOfEmptyOrSearchResults() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        ContextThemeWrapper context = new ContextThemeWrapper(activity, R.style.Theme_BiliClient);
+        LocalVideoAdapter adapter = new LocalVideoAdapter(context, new ArrayList<>());
+        AtomicInteger permissionRequests = new AtomicInteger();
+        AtomicInteger settingsLaunches = new AtomicInteger();
+        adapter.setStoragePermissionActions(permissionRequests::incrementAndGet, settingsLaunches::incrementAndGet);
+        adapter.setOnSearchClickListener(() -> {});
+        RecyclerView.ViewHolder header = adapter.onCreateViewHolder(new FrameLayout(context), 1);
+        adapter.setListState("保留的搜索词", false, false, true);
+        adapter.onBindViewHolder(header, 0);
+
+        assertEquals(View.VISIBLE, header.itemView.findViewById(R.id.cache_storage_permission).getVisibility());
+        assertEquals(View.GONE, header.itemView.findViewById(R.id.local_empty).getVisibility());
+        assertEquals(View.GONE, header.itemView.findViewById(R.id.local_cache_search).getVisibility());
+        assertEquals(View.GONE, header.itemView.findViewById(R.id.local_audio_entry).getVisibility());
+        assertEquals(View.VISIBLE, header.itemView.findViewById(R.id.downloadListCard).getVisibility());
+        assertTrue(header.itemView.findViewById(R.id.cache_storage_permission_request).performClick());
+        assertTrue(header.itemView.findViewById(R.id.cache_storage_permission_settings).performClick());
+        assertEquals(1, permissionRequests.get());
+        assertEquals(1, settingsLaunches.get());
+
+        adapter.setListState("保留的搜索词", false, true, false);
+        adapter.onBindViewHolder(header, 0);
+        assertEquals(View.GONE, header.itemView.findViewById(R.id.cache_storage_permission).getVisibility());
+        assertEquals(View.GONE, header.itemView.findViewById(R.id.local_empty).getVisibility());
+
+        adapter.setListState("保留的搜索词", false, false, false);
+        adapter.onBindViewHolder(header, 0);
+        assertEquals(View.VISIBLE, header.itemView.findViewById(R.id.local_cache_search).getVisibility());
+        TextView empty = header.itemView.findViewById(R.id.local_empty);
+        assertEquals(View.VISIBLE, empty.getVisibility());
+        assertEquals(context.getString(R.string.local_list_search_no_results), empty.getText().toString());
+        activity.finish();
+    }
+
     private static void searchFromHeader(boolean audioOnly) {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         ContextThemeWrapper context = new ContextThemeWrapper(activity, R.style.Theme_BiliClient);
@@ -86,7 +124,7 @@ public class LocalListSearchTest {
                     query.set(value);
                     displayed.clear();
                     displayed.addAll(LocalListSearch.cacheResults(all, value));
-                    adapter.setSearchState(value, true, false);
+                    adapter.setListState(value, true, false, false);
                 }));
         FrameLayout parent = new FrameLayout(context);
         RecyclerView.ViewHolder header = adapter.onCreateViewHolder(parent, 1);

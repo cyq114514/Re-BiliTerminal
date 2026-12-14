@@ -300,6 +300,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean pausedForegroundRepaint;
     private boolean pausedRepaintWaitForTexture;
     private boolean pausedRepaintSeekSettled;
+    private long retainedPausedFrameTarget = -1;
+    // Keep native audio muted even after the asynchronous pause of this probe.
+    private boolean probedRetainedPausedFrame;
+    private final Runnable retainedPausedFrameFallback = this::seekAfterRetainedPausedFrameProbe;
     private final PausedSurfaceRenderTail pausedSurfaceRenderTail = new PausedSurfaceRenderTail();
     private long textureFrameSerial;
     private Runnable textureResumeProbe;
@@ -2846,7 +2850,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         pausedRepaintSeekSettled = false;
         try {
             pausedRepaintPlayer.setVolume(0, 0);
-            pausedRepaintPlayer.seekTo(target);
+            if (!isSeeking && LegacyPausedFramePolicy.isEligible(Build.VERSION.SDK_INT, confirmForegroundFrame,
+                    isLocalVideoForResume(), pausedRepaintWaitForTexture, pendingPausedSeekMs)
+                    && LegacyPausedFramePolicy.isNearTarget(target, pausedRepaintPlayer.getCurrentPosition())) {
+                // A new surface can draw from the already-paused decoder without throwing
+                // away its position. On legacy devices a repeat seek can time out near
+                // the preceding keyframe, many seconds before this exact position.
+                retainedPausedFrameTarget = target;
+                probedRetainedPausedFrame = true;
+                mainHandler.postDelayed(retainedPausedFrameFallback, LegacyPausedFramePolicy.PROBE_MS);
+            } else {
+                pausedRepaintPlayer.seekTo(target);
+            }
             mainHandler.postDelayed(pausedRepaintTimeout, confirmForegroundFrame ? 2000 : 1500);
             pausedRepaintPlayer.start();
         } catch (RuntimeException e) {
@@ -2855,8 +2870,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
+    private void seekAfterRetainedPausedFrameProbe() {
+        if (retainedPausedFrameTarget < 0 || pausedRepaintPlayer == null
+                || pausedRepaintPlayer != ijkPlayer || destroyed || inBackground) return;
+        long target = retainedPausedFrameTarget;
+        retainedPausedFrameTarget = -1;
+        pausedRepaintSeekSettled = false;
+        try {
+            // The original hard deadline still applies; never repeatedly seek an old decoder.
+            pausedRepaintPlayer.seekTo(target);
+        } catch (RuntimeException e) {
+            Logu.e("surface", "暂停帧补跳失败：" + e);
+            finishPausedRepaint();
+        }
+    }
+
     private void onPausedRepaintDecodedSeek(IMediaPlayer player) {
-        if (player != pausedRepaintPlayer) return;
+        if (player != pausedRepaintPlayer || retainedPausedFrameTarget >= 0) return;
         if (pausedForegroundRepaint) {
             // seek 完成不等于画面到达，继续等实际纹理更新或 Surface 的一次短补帧。
             pausedRepaintSeekSettled = true;
@@ -2876,7 +2906,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void finishPausedRepaint() {
         IjkMediaPlayer repainting = pausedRepaintPlayer;
         if (repainting == null) return;
-        boolean keepMutedUntilPlay = pausedSurfaceRenderTail.isActive();
+        boolean keepMutedUntilPlay = pausedSurfaceRenderTail.isActive() || probedRetainedPausedFrame;
+        retainedPausedFrameTarget = -1;
+        probedRetainedPausedFrame = false;
+        mainHandler.removeCallbacks(retainedPausedFrameFallback);
         pausedSurfaceRenderTail.clear();
         pausedRepaintPlayer = null;
         pausedForegroundRepaint = false;
@@ -3357,7 +3390,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 hasRenderedVideo = true;
                 if (mp == pausedRepaintPlayer) {
                     if (pausedRepaintWaitForTexture) {
-                        pausedRepaintSeekSettled = true;
+                        if (retainedPausedFrameTarget < 0) pausedRepaintSeekSettled = true;
                     } else if (pausedSurfaceRenderTail.isActive()) {
                         if (what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START
                                 && pausedSurfaceRenderTail.afterRenderAttempt()) {
@@ -6908,8 +6941,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             progressParams.rightMargin = ToolsUtil.dp2px(56f);
             seekbar_progress.setLayoutParams(progressParams);
 
-            text_online.setPadding(0, 0, padding * 3, 0);
-            text_progress.setPadding(padding * 3, 0, 0, 0);
+            if (legacy_control_layout) {
+                text_online.setPadding(0, 0, padding * 3, 0);
+                text_progress.setPadding(padding * 3, 0, 0, 0);
+            } else {
+                // 侧键仍放在圆盘中段。时间条和在线人数用独立的中间区域，
+                // 避免小圆屏加载中或倍速键出现时，侧键压住时间。
+                int gap = ToolsUtil.dp2px(3f);
+                text_progress.setPadding(padding * 3
+                        + ToolsUtil.dp2px(4f + 28f) + gap, 0, 0, 0);
+                text_online.setPadding(0, 0, padding * 4 + ToolsUtil.dp2px(4f + 26f) + gap, 0);
+            }
 
             //「手动跳过」按钮同样要落在可视圆内：它是该档位下唯一的跳过入口，
             //漏掉它就会掉进圆角外的触控死角（其余控件都在这里做过内缩）
@@ -7182,8 +7224,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     hasTextureFrame = true;
                     textureFrameSerial++;
                     cancelTextureResumeProbe();
-                    if (pausedRepaintPlayer == ijkPlayer && pausedRepaintWaitForTexture
-                            && pausedRepaintSeekSettled) {
+                    if (pausedRepaintPlayer != ijkPlayer || !pausedRepaintWaitForTexture) return;
+                    if (retainedPausedFrameTarget >= 0) {
+                        if (!LegacyPausedFramePolicy.isNearTarget(retainedPausedFrameTarget,
+                                ijkPlayer.getCurrentPosition())) return;
+                        // Fresh texture + nearby native position; don't re-seek when Play is pressed.
+                        foregroundRepaintResumePosition = -1;
+                        finishPausedRepaint();
+                    } else if (pausedRepaintSeekSettled) {
                         finishPausedRepaint();
                     }
                 }
