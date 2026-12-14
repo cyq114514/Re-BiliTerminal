@@ -282,7 +282,9 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         for (int i = 1; i < ids.size(); i++) {
             clip.addItem(new ClipData.Item(ContentUris.withAppendedId(IMAGES, ids.get(i))));
         }
-        return new Intent().setData(first).setClipData(clip).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent result = new Intent().setData(first).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        result.setClipData(clip);
+        return result;
     }
 
     private void cancelLoad() {
@@ -351,7 +353,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
             tile.addView(check, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.END));
             PhotoHolder holder = new PhotoHolder(tile, image, check);
             tile.setOnClickListener(v -> {
-                int position = holder.getBindingAdapterPosition();
+                int position = holder.getAdapterPosition();
                 if (position != RecyclerView.NO_POSITION) tap(photos.get(position), position);
             });
             return holder;
