@@ -35,6 +35,13 @@ public final class IjkBackend {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
     }
 
+    /** Coordinate the first decoded audio/video samples after a video seek, not live/audio playback. */
+    public static void configureVideoSeek(IjkMediaPlayer player) {
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 1);
+        // Do not use IJK's 5 s default: slow devices or distant keyframes must be allowed to recover.
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "accurate-seek-timeout", 750);
+    }
+
     public static void loadLibraries() {
         IjkMediaPlayer.loadLibrariesOnce(null);
     }

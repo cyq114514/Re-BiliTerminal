@@ -101,6 +101,7 @@ Debug 和 Release 都从 `app/libs` 打包同一套新版 IJK（`libijkffmpeg.so
 - 普通投稿和 B 站番剧开启 DASH 后请求 fnval=4048、fourk=1。普通 AAC 配合同档优先 AVC，必要时选 HEVC；
   缺档时选择不高于请求值的最高可用档，没有合适组合则回退 MP4。不自动切换码率。
 - DASH 默认档位仍为 360P。60 帧档、4K 和 HEVC 必须有已启用且支持对应尺寸和帧率的硬件解码器。
+- 内置点播启用 IJK 的精确跳转，协调目标附近的音频和视频帧；单次原生等待超时设为 750 毫秒，直播和纯音频不启用。暂停态跳转仍等待解码完成或画面提交，不把解封装完成当作画面已刷新。
 - `DashPlaybackProxy` 只监听回环地址，分别按源域设置媒体头、转发 Range、跟随受限 HTTPS 重定向，
   并在写响应头前尝试同轨备用地址；IJK 报错后仍走一次 durl 回退。
 
@@ -142,7 +143,7 @@ adb reverse tcp:18936 tcp:18936
   -Pandroid.testInstrumentationRunnerArguments.dashFixture=http://127.0.0.1:18936/
 ```
 
-测试覆盖双轨识别、播放时钟、跳转至 9 秒、单文件打开和双轨首选地址返回 404 后的备用地址切换。没有传入素材地址时不运行该专项测试。
+测试覆盖双轨识别、播放时钟、非关键帧跳转至 9.35 秒后的解码回调与时钟恢复、单文件打开和双轨首选地址返回 404 后的备用地址切换。没有传入素材地址时不运行该专项测试。
 上游源码候选可用相同的 Range 服务另提供 VP9 + Opus 的 WebM，并额外设置
 `-Pandroid.testInstrumentationRunnerArguments.vp9Fixture=http://127.0.0.1:18936/vp9.webm`。
 这个回归主动关闭 MediaCodec，检查 VP9、Opus 解码器以及实际解出的 VP9 帧。旧系统矩阵的纯视频

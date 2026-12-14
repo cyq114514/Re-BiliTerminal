@@ -10,8 +10,10 @@ import org.junit.Test;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
+import tv.danmaku.ijk.media.player.IMediaPlayer;
 import tv.danmaku.ijk.media.player.misc.ITrackInfo;
 
 import static org.junit.Assert.assertEquals;
@@ -93,9 +95,19 @@ public class DashPlaybackTest {
         assumeTrue(IjkBackend.supportsDash() && base != null);
         CountDownLatch prepared = new CountDownLatch(1);
         CountDownLatch sought = new CountDownLatch(1);
+        CountDownLatch decodedSeek = new CountDownLatch(1);
+        AtomicInteger decodedPts = new AtomicInteger(-1);
         try (DashPlaybackProxy proxy = new DashPlaybackProxy(base + "v.mp4", base + "a.mp4", 15000)) {
             IjkMediaPlayer player = IjkBackend.createPlayer();
             try {
+                IjkBackend.configureVideoSeek(player);
+                player.setOnInfoListener((mp, what, extra) -> {
+                    if (what == IMediaPlayer.MEDIA_INFO_MEDIA_ACCURATE_SEEK_COMPLETE) {
+                        decodedPts.set(extra);
+                        decodedSeek.countDown();
+                    }
+                    return false;
+                });
                 player.setOnPreparedListener(mp -> prepared.countDown());
                 player.setOnSeekCompleteListener(mp -> sought.countDown());
                 player.setDataSource(proxy.url());
@@ -110,10 +122,17 @@ public class DashPlaybackTest {
                 player.start();
                 Thread.sleep(1500);
                 assertTrue("clock running", player.getCurrentPosition() > 0);
-                player.seekTo(9000);
-                assertTrue("seek callback", sought.await(8, TimeUnit.SECONDS));
-                Thread.sleep(1200);
-                assertTrue("seek position", player.getCurrentPosition() >= 8500);
+                // Choose a target between one-second fixture keyframes.
+                player.seekTo(9350);
+                assertTrue("demux seek callback", sought.await(8, TimeUnit.SECONDS));
+                assertTrue("decoded seek callback", decodedSeek.await(8, TimeUnit.SECONDS));
+                assertTrue("decoded timestamp at target: " + decodedPts.get(),
+                        decodedPts.get() >= 9250 && decodedPts.get() <= 9650);
+                long deadline = SystemClock.elapsedRealtime() + 5000;
+                while (player.getCurrentPosition() < 9700 && SystemClock.elapsedRealtime() < deadline) {
+                    Thread.sleep(50);
+                }
+                assertTrue("seek position keeps advancing", player.getCurrentPosition() >= 9700);
             } finally {
                 player.release();
             }

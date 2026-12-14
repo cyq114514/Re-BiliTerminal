@@ -2849,7 +2849,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
-    private void onPausedRepaintSeekComplete(IMediaPlayer player) {
+    private void onPausedRepaintDecodedSeek(IMediaPlayer player) {
         if (player != pausedRepaintPlayer) return;
         if (pausedForegroundRepaint) {
             // seek 完成不等于画面到达，继续等实际纹理更新或 Surface 的一次短补帧。
@@ -3047,6 +3047,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
         }
 
+        if (!isLiveMode && !isAudioOnlyMode) IjkBackend.configureVideoSeek(ijkPlayer);
+
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles",
                 (SharedPreferencesUtil.getBoolean("player_audio", false) ? 1 : 0));
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1);
@@ -3172,7 +3174,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             throw new IllegalStateException("设置数据源失败", e);
         }
 
-        ijkPlayer.setOnSeekCompleteListener(this::onPausedRepaintSeekComplete);
         ijkPlayer.setOnCompletionListener(iMediaPlayer -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return;
             // 回到暂停画面时补帧可能碰到片尾；迟到的 native 完成事件也不能触发循环/连播。
@@ -3369,7 +3370,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     changeVideoSize();
                 }
             } else if (what == IMediaPlayer.MEDIA_INFO_MEDIA_ACCURATE_SEEK_COMPLETE) {
-                onPausedRepaintSeekComplete(mp);
+                // Demux acknowledgement alone can arrive before either stream has decoded
+                // a new sample. Wait for this event or actual seek rendering before stopping.
+                onPausedRepaintDecodedSeek(mp);
             } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_START) {
                 showBuffering();
             } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_END) {
@@ -7747,8 +7750,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (isPlaying || isAudioOnlyMode) ijkPlayer.seekTo(position);
             seekDanmakuTo(position, "USER");
             updateVideoPollVisibility((int) position);
-            //宽限期（1200ms）过后再把 tick 交还纠偏；不依赖 seek 完成回调，
-            //ijk 预编译版没有 accurate-seek 回调
+            //宽限期（1200ms）过后再把 tick 交还纠偏。仍允许 native 超时而没有完成回调。
             if (mainHandler != null) {
                 mainHandler.postDelayed(() -> isSeeking = false, DANMAKU_LANDING_GRACE_MS);
             } else {
