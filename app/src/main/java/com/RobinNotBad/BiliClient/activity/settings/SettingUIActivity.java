@@ -24,7 +24,7 @@ import com.RobinNotBad.BiliClient.util.BackgroundManager;
 import com.RobinNotBad.BiliClient.util.WallpaperFit;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder;
-import com.RobinNotBad.BiliClient.util.CrashTrace;
+import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
@@ -116,8 +116,8 @@ public class SettingUIActivity extends BaseActivity {
 
     //相册选图：minSdk 19 下 GetContent 契约内部走 ACTION_GET_CONTENT，
     //不做 Uri 持久化授权（老设备上不可靠），拿到后立刻复制并压缩进私有目录
-    private final ActivityResultLauncher<String> bgImagePicker =
-            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+    private final ActivityResultLauncher<Intent> bgImagePicker =
+            PickImageUtil.registerSingle(this, uri -> {
                 if (uri == null) return;
                 MsgUtil.showMsg("正在处理图片…");
                 //用 ApplicationContext：解码+写盘是耗时操作，不持有 Activity 引用
@@ -488,15 +488,7 @@ public class SettingUIActivity extends BaseActivity {
                     MsgUtil.showMsg(getString(R.string.wallpaper_library_original_inactive));
                     return;
                 }
-                try {
-                    bgImagePicker.launch("image/*");
-                } catch (ActivityNotFoundException e) {
-                    //部分精简 ROM / 手表（如 GLL-AL09）没有系统文件选择器：
-                    //GetContent 契约走 ACTION_GET_CONTENT + CATEGORY_OPENABLE，找不到处理者就直接抛，
-                    //不接住的话点一下闪退（线上已收到 3 例）
-                    CrashTrace.log("选图: 无可用文件选择器 " + e.getClass().getSimpleName());
-                    MsgUtil.showMsg("此设备没有可用的文件选择器\n无法选择图片");
-                }
+                PickImageUtil.launchImage(this, bgImagePicker, 1);
             });
             findViewById(R.id.btn_bg_clear).setOnClickListener(view -> {
                 if (com.RobinNotBad.BiliClient.util.WallpaperLibrary.getActiveSlot() != 0) {

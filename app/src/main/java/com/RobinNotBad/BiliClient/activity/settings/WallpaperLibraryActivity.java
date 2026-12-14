@@ -1,6 +1,6 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
-import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.Bundle;
@@ -10,7 +10,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -20,6 +19,7 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.WallpaperLibrary;
 import com.RobinNotBad.BiliClient.util.WallpaperRotation;
 import com.google.android.material.button.MaterialButton;
@@ -38,8 +38,8 @@ public final class WallpaperLibraryActivity extends BaseActivity {
     private boolean loading;
     private int available;
 
-    private final ActivityResultLauncher<String> picker =
-            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+    private final ActivityResultLauncher<Intent> picker =
+            PickImageUtil.registerSingle(this, uri -> {
                 if (uri == null) return;
                 loading = true;
                 render();
@@ -105,11 +105,7 @@ public final class WallpaperLibraryActivity extends BaseActivity {
                 MsgUtil.showMsg(getString(R.string.wallpaper_library_full));
                 return;
             }
-            try {
-                picker.launch("image/*");
-            } catch (ActivityNotFoundException error) {
-                MsgUtil.showMsg(getString(R.string.wallpaper_library_no_picker));
-            }
+            PickImageUtil.launchImage(this, picker, 1);
             return;
         }
         if (row == ORIGINAL_ROW || row == ROTATION_ROW) {

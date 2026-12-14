@@ -9,7 +9,6 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -27,6 +26,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.image.BuiltinImagePickerActivity;
 import com.RobinNotBad.BiliClient.activity.settings.WallpaperLibraryActivity;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
 import com.RobinNotBad.BiliClient.util.WallpaperLibrary;
@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Opt-in host phases on an isolated device: add two generated images via the app's
  * ActivityResult callback, then verify the app renders the correct wallpaper after real restarts.
- * An ActivityMonitor supplies the result; this deliberately does not claim to test DocumentsUI
+ * An ActivityMonitor supplies the internal picker result; this does not claim to test the picker UI
  * or cross-UID permission transfer. Reading the resulting content:// URI uses the real provider.
  */
 @RunWith(AndroidJUnit4.class)
@@ -140,11 +140,9 @@ public class WallpaperPickerRoundTripDeviceTest {
 
     private static void sendResult(Instrumentation instr, ActivityScenario<WallpaperLibraryActivity> scenario,
                                    int resultCode, Intent data) throws Exception {
-        IntentFilter request = new IntentFilter(Intent.ACTION_GET_CONTENT);
-        request.addCategory(Intent.CATEGORY_OPENABLE);
-        request.addDataType("image/*");
         Instrumentation.ActivityMonitor monitor =
-                instr.addMonitor(request, new Instrumentation.ActivityResult(resultCode, data), true);
+                instr.addMonitor(BuiltinImagePickerActivity.class.getName(),
+                        new Instrumentation.ActivityResult(resultCode, data), true);
         try {
             clickRow(scenario, instr.getTargetContext().getString(R.string.wallpaper_library_add), -1);
             await(() -> monitor.getHits() == 1);
