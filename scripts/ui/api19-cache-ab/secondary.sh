@@ -62,9 +62,20 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+prepare_sdcard() {
+    local tool="$1" target="$2"
+    [[ -x "$tool" && ! -e "$target" && ! -L "$target" ]] ||
+        { echo "Official mksdcard missing or scratch image already exists"; return 2; }
+    timeout --kill-after=3s 20s "$tool" -l REBILIAB19 128M "$target" || return 2
+    [[ -f "$target" && -s "$target" ]] ||
+        { echo "Official mksdcard did not create a nonempty image"; return 2; }
+}
+sdcard="$work/cache-ab-api19-sd.img"
+prepare_sdcard "$ANDROID_HOME/emulator/mksdcard" "$sdcard"
+echo "Prepared a fresh 128 MiB test SD card for the secondary API19 AVD"
 printf 'no\n' | timeout --kill-after=5s 45s "$avdmanager" create avd --name "$avd" --package "$image" --path "$work/$avd.avd"
 "$emulator" -avd "$avd" -port 5556 -no-window -noaudio -no-boot-anim -no-snapshot \
-    -gpu swiftshader_indirect -accel on -memory 1024 -cores 1 \
+    -gpu swiftshader_indirect -accel on -memory 1024 -cores 1 -sdcard "$sdcard" \
     >"$report/emulator.txt" 2>&1 &
 pid=$!
 ready=0

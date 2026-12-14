@@ -109,8 +109,14 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
     private String seedFixture(String expected) throws Exception {
         check(expected != null && expected.matches("[0-9a-f]{64}"), "invalid fixture digest");
         check((NS + "re.test").equals(context.getPackageName()), "not the debug fixture target");
+        long deadline = SystemClock.elapsedRealtime() + 12_000L;
         String state = Environment.getExternalStorageState();
-        check(Environment.MEDIA_MOUNTED.equals(state), "primary media not writable: " + state);
+        while (!Environment.MEDIA_MOUNTED.equals(state) && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(250);
+            state = Environment.getExternalStorageState();
+        }
+        check(Environment.MEDIA_MOUNTED.equals(state), "primary media not writable after mount wait: " + state);
+        log("Synthetic fixture primary storage mounted");
         File root = Environment.getExternalStorageDirectory().getCanonicalFile();
         File parent = new File(root, "Android/media/" + context.getPackageName());
         check(parent.equals(parent.getCanonicalFile()), "unexpected cache directory alias");
