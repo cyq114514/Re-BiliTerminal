@@ -36,6 +36,7 @@ import com.RobinNotBad.BiliClient.event.VideoFavoriteEvent;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.api.ReplyApi;
 import com.RobinNotBad.BiliClient.api.ShortVideoFeedApi;
+import com.RobinNotBad.BiliClient.api.RecommendApi;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
 import com.RobinNotBad.BiliClient.api.WatchLaterApi;
@@ -114,7 +115,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     private final List<ShortVideoItem> items = new ArrayList<>();
     private ShortVideoStreamRequests streamRequests;
-    private final ShortVideoFeedApi.StoryFeedPager pager = new ShortVideoFeedApi.StoryFeedPager();
+    private ShortVideoFeedApi.StoryFeedPager pager;
+    private ShortVideoRecommendFeed recommendFeed;
+    /** 等这一条播完后续批；滑走、退出、重播时作废，不允许旧页请求擅自跳条。 */
+    private ShortVideoItem recommendAdvance;
+    private ShortVideoItem recommendRetry;
 
     private IjkMediaPlayer player;
     private int currentIndex = -1;
@@ -154,7 +159,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private GestureDetector gestureDetector;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean controlsVisible = true;
-    private float normalSpeed = 1f;
+    private float speedBeforeBoost = 1f;
+    private IjkMediaPlayer speedBoostPlayer;
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -218,6 +224,14 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         streamRequests = new ShortVideoStreamRequests(CenterThreadPool::run, handler::post,
                 key -> ShortVideoFeedApi.fetchVideoUrl(key.aid, key.cid, key.quality));
         currentIndex = -1;
+        items.clear();
+        feedEnded = false;
+        recommendAdvance = null;
+        recommendRetry = null;
+        boolean useHomeFeed = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SHORT_VIDEO_HOME_FEED, false);
+        pager = useHomeFeed ? null : new ShortVideoFeedApi.StoryFeedPager();
+        recommendFeed = useHomeFeed
+                ? new ShortVideoRecommendFeed(new RecommendApi.FeedPager()::fetch) : null;
         loadingFeed = false;
         relatedLoading = false;
         prepared = false;
@@ -229,6 +243,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         if (textPlayHint != null) {
             //加载态/失败提示是可点的：失败时点一下就把当前这条重试一次
             textPlayHint.setOnClickListener(v -> {
+                if (recommendRetry != null && recommendRetry == currentItem()) {
+                    recommendRetry = null;
+                    onVideoCompleted();
+                    return;
+                }
                 if (currentIndex >= 0) {
                     playToken++;
                     prepared = false;
@@ -577,8 +596,17 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         }
         final boolean firstBatch = first;
         final ShortVideoStreamRequests session = streamRequests;
+        final ShortVideoRecommendFeed home = recommendFeed;
+        final ShortVideoFeedApi.StoryFeedPager story = pager;
         CenterThreadPool.run(() -> {
-            final List<ShortVideoItem> batch = pager.fetchPage();
+            List<ShortVideoItem> result;
+            try {
+                result = home == null ? story.fetchPage() : home.fetchPage();
+            } catch (Exception failure) {
+                Logu.d(TAG, "推荐续页未完成：" + failure.getClass().getSimpleName());
+                result = java.util.Collections.emptyList();
+            }
+            final List<ShortVideoItem> batch = result;
             handler.post(() -> {
                 if (destroyed || streamRequests != session) return;
                 loadingFeed = false;
@@ -587,10 +615,14 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                         loadingLayout.setVisibility(View.GONE);
                         errorLayout.setVisibility(View.VISIBLE);
                         errorText.setText("获取视频列表失败");
-                    } else {
+                    } else if (home == null) {
                         feedEnded = true;
                         MsgUtil.showMsg("没有更多短视频了");
+                    } else if (recommendAdvance == currentItem() && recommendAdvance != null) {
+                        recommendRetry = recommendAdvance;
+                        showPlayHint("暂未取到下一批，点此重试");
                     }
+                    recommendAdvance = null;
                     return;
                 }
                 int start = items.size();
@@ -612,7 +644,12 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                     onSnapTo(0);
                 } else {
                     adapter.notifyItemRangeInserted(start, batch.size());
+                    if (recommendAdvance != null && recommendAdvance == currentItem() && shellActive) {
+                        hidePlayHint();
+                        scrollTo(currentIndex + 1);
+                    }
                 }
+                recommendAdvance = null;
             });
         });
     }
@@ -657,7 +694,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             previous.setPlaying(false);
             previous.setBuffering(false);
         }
+        endSpeedBoost();
         currentIndex = position;
+        recommendAdvance = null;
+        recommendRetry = null;
         userPaused = false;
         hidePlayHint();
         //每换一条：操作栏先亮一下，3.5 秒后自动收起（双击仍可随时叫出来）
@@ -1146,6 +1186,13 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             return;
         }
         ShortVideoItem item = currentItem();
+        if (recommendFeed != null && item != null) {
+            if (!shellActive) return;
+            recommendAdvance = item;
+            showPlayHint("正在加载下一批推荐…");
+            loadFeed(false);
+            return;
+        }
         if (item == null || feedEnded) {
             MsgUtil.showMsg("没有更多短视频了");
             return;
@@ -1199,6 +1246,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     private void togglePlay() {
         if (player == null || !prepared) return;
+        if (recommendAdvance != null || recommendRetry != null) {
+            recommendAdvance = null;
+            recommendRetry = null;
+            hidePlayHint();
+        }
         if (player.isPlaying()) {
             player.pause();
             userPaused = true;
@@ -1241,7 +1293,9 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             @Override
             public void onLongPress(@NonNull MotionEvent e) {
                 if (controlsVisible && isOnControls(e)) return;
-                startSpeedBoost();
+                if (root instanceof FeedGestureLayout && startSpeedBoost()) {
+                    ((FeedGestureLayout) root).lockPagingForPress(e);
+                }
             }
         });
         //必须挂在 dispatchTouchEvent 这一级（见 FeedGestureLayout 注释）：根布局的
@@ -1271,20 +1325,29 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 && textPlayHint.getGlobalVisibleRect(rect) && rect.contains(x, y);
     }
 
-    private void startSpeedBoost() {
-        if (player == null || !prepared || !player.isPlaying()) return;
-        normalSpeed = 1f;
+    private boolean startSpeedBoost() {
+        final IjkMediaPlayer current = player;
+        if (current == null || !prepared || speedBoostPlayer != null) return false;
+        if (!SharedPreferencesUtil.getBoolean("player_longclick", true)) return false;
         try {
-            player.setSpeed(BOOST_SPEED);
-            MsgUtil.showMsg("2.0x 倍速播放中");
+            if (!current.isPlaying()) return false;
+            float rate = current.getSpeed(1f);
+            speedBeforeBoost = rate > 0f && !Float.isInfinite(rate) ? rate : 1f;
+            current.setSpeed(BOOST_SPEED);
+            speedBoostPlayer = current;
         } catch (Throwable ignored) {
+            return false;
         }
+        MsgUtil.showMsg("2.0x 倍速播放中");
+        return true;
     }
 
     private void endSpeedBoost() {
-        if (player == null || !prepared) return;
+        final IjkMediaPlayer old = speedBoostPlayer;
+        speedBoostPlayer = null;
+        if (old == null || old != player) return;
         try {
-            player.setSpeed(normalSpeed);
+            old.setSpeed(speedBeforeBoost);
         } catch (Throwable ignored) {
         }
     }
@@ -1505,6 +1568,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         if (streamRequests != null) streamRequests.clearWindow();
         releasePrebuffer();
         items.remove(currentIndex);
+        recommendAdvance = null;
+        recommendRetry = null;
         adapter.notifyItemRemoved(currentIndex);
         playToken++;
         prepared = false;
@@ -1543,6 +1608,12 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     /** 外壳翻到右侧页 / 翻回来时调用：离开第 0 页就暂停，回来再续播 */
     public void setShellPageActive(boolean active) {
         shellActive = active;
+        if (!active) {
+            endSpeedBoost();
+            if (recommendAdvance != null || recommendRetry != null) hidePlayHint();
+            recommendAdvance = null;
+            recommendRetry = null;
+        }
         if (player == null) return;
         if (!active) {
             try {
@@ -1580,6 +1651,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Override
     public void onDestroyView() {
+        endSpeedBoost();
         destroyed = true;
         playToken++;
         if (streamRequests != null) streamRequests.close();
@@ -1615,6 +1687,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     @Override
     public void onPause() {
         super.onPause();
+        endSpeedBoost();
+        if (recommendAdvance != null || recommendRetry != null) hidePlayHint();
+        recommendAdvance = null;
+        recommendRetry = null;
         handler.removeCallbacks(hideControlsRunnable);
         //进度刷新是每 500ms 自续期的 Runnable：不停掉的话退到后台仍在跑（读播放器位置 + 刷 UI）
         handler.removeCallbacks(progressRunnable);

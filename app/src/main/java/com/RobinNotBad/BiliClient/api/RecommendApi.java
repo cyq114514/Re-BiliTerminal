@@ -187,8 +187,19 @@ public class RecommendApi {
      */
     public static final String KEY_APP_RECOMMEND = "home_app_recommend";
 
-    /** app 端推荐的分页游标：把上一页最后一条的 idx 回传即可继续翻页 */
-    private static long appRecommendIdx = 0;
+    private static final FeedPager HOME_PAGER = new FeedPager();
+
+    /** 各个推荐入口持有独立游标；在同一个入口内仍按原有分页口径取数。 */
+    public static final class FeedPager {
+        private long appIndex;
+
+        public synchronized int fetch(List<VideoCard> items, int page) throws IOException, JSONException {
+            if (SharedPreferencesUtil.getBoolean(KEY_APP_RECOMMEND, true)) {
+                return getRecommendApp(items, page, this);
+            }
+            return getRecommendWeb(items, page);
+        }
+    }
 
     /**
      * 取一页推荐。
@@ -198,10 +209,7 @@ public class RecommendApi {
      * @return 本页拿到的条目数（0 表示没数据；调用方据此判断是否到底/失败）
      */
     public static int getRecommend(List<VideoCard> videoCardList, int page) throws IOException, JSONException {
-        if (SharedPreferencesUtil.getBoolean(KEY_APP_RECOMMEND, true)) {
-            return getRecommendApp(videoCardList, page);
-        }
-        return getRecommendWeb(videoCardList, page);
+        return HOME_PAGER.fetch(videoCardList, page);
     }
 
     // ------------------------------------------------------------------ 屏蔽名单
@@ -350,7 +358,7 @@ public class RecommendApi {
     }
 
     /** app 端推荐参数表：与 PiliPlus {@code rcmdVideoListApp} 同源（2026-10-31 实测可用）。 */
-    private static TreeMap<String, String> appRcmdParams(boolean fresh) {
+    private static TreeMap<String, String> appRcmdParams(boolean fresh, long appIndex) {
         TreeMap<String, String> params = new TreeMap<>();
         params.put("build", APP_BUILD);
         params.put("c_locale", "zh_CN");
@@ -367,7 +375,7 @@ public class RecommendApi {
         params.put("fourk", "1");
         params.put("guidance", "1");
         params.put("https_url_req", "1");
-        params.put("idx", String.valueOf(appRecommendIdx));
+        params.put("idx", String.valueOf(appIndex));
         params.put("mobi_app", "android_i");
         params.put("network", "wifi");
         params.put("platform", "android");
@@ -393,13 +401,13 @@ public class RecommendApi {
      * 两者默认都开——签名是"像官方客户端"的一部分；access_key 让推荐按登录账号的兴趣走，
      * 未登录或取不到凭证时自动退回匿名请求。
      */
-    private static int getRecommendApp(List<VideoCard> videoCardList, int page) throws IOException, JSONException {
+    private static int getRecommendApp(List<VideoCard> videoCardList, int page, FeedPager pager) throws IOException, JSONException {
         //第 1 页（含下拉刷新）必须把游标复位并带 pull=true：否则"刷新"拿到的是更早的下一批，
         //不是最新一批（PiliPlus 的 onRefresh 也是 page=0 + pull=true）
         final boolean fresh = page <= 1;
-        if (fresh) appRecommendIdx = 0;
+        if (fresh) pager.appIndex = 0;
 
-        TreeMap<String, String> params = appRcmdParams(fresh);
+        TreeMap<String, String> params = appRcmdParams(fresh, pager.appIndex);
         String query;
         if (SharedPreferencesUtil.getBoolean(KEY_APP_RECOMMEND_SIGN, true)) {
             if (SharedPreferencesUtil.getBoolean(KEY_APP_RECOMMEND_ACCESS_KEY, true)) {
@@ -433,6 +441,10 @@ public class RecommendApi {
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
+
+            // 游标跟随服务端原始页，而不是仅跟随可见卡，否则整页被屏蔽会原地循环。
+            long idx = item.optLong("idx", 0);
+            if (idx > 0) pager.appIndex = idx - 1;
 
             String title = item.optString("title", "");
             if (TextUtils.isEmpty(title)) continue;   //广告位与异常条目没有标题
@@ -499,9 +511,6 @@ public class RecommendApi {
             videoCardList.add(videoCard);
             added++;
 
-            //翻页游标：取最后一条的 idx，下一页从它继续
-            long idx = item.optLong("idx", 0);
-            if (idx > 0) appRecommendIdx = idx - 1;
         }
         //只记聚合结果，不打印任何卡片内容（标题/UP 名属于用户画像侧信息）
         Logu.d("recommend", "app 端解析：原始 " + items.length() + " 条，采用 " + added

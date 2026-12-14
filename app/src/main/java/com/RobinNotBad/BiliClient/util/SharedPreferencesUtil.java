@@ -141,6 +141,7 @@ public class SharedPreferencesUtil {
     //新版开屏动画单独开关：新版开屏用「图标 + 粉色短线 + 氛围光晕」，部分设备上图标与整体观感不协调，
     //允许单独关掉回到旧版纯黑+文字，而不影响其它页面的新版美学（仅在新版美学开启时生效）
     public static final String SPLASH_NEW_UI = "splash_new_ui";
+    public static final String SHORT_VIDEO_HOME_FEED = "short_video_home_feed";
     //崩溃上报授权：默认关闭，未获明确授权前不发送（见 CrashReportUtil）
     public static final String CRASH_REPORT_ENABLE = "crash_report_opt_in";
     static final String LEGACY_CRASH_REPORT_ENABLE = "crash_report_enable";
