@@ -43,6 +43,8 @@ public class QookieMenuPMSettingsTest {
     @Test
     public void menuStylePageHasAllSwitches() {
         List<SettingSection> s = SettingQookieMenuActivity.buildSections(ctx());
+        assertTrue("应有启用 qookie 菜单样式总开关",
+                hasId(s, SharedPreferencesUtil.QOOKIE_MENU_ENABLE));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_MENU_STYLE));
         //按钮顺序复用已有排序设置页
         assertTrue(hasId(s, com.RobinNotBad.BiliClient.activity.settings.SortSettingActivity.class.getName()));
@@ -54,6 +56,8 @@ public class QookieMenuPMSettingsTest {
     @Test
     public void privateMsgPageHasBothSettings() {
         List<SettingSection> s = SettingQookiePrivateMsgActivity.buildSections(ctx());
+        assertTrue("应有启用 qookie 私信样式总开关",
+                hasId(s, SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_PM_LONG_PRESS_BOTTOM));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP));
         assertEquals(48, SettingQookiePrivateMsgActivity.HIDE_THRESHOLD_DEFAULT);
@@ -93,6 +97,24 @@ public class QookieMenuPMSettingsTest {
             if (target.get(page) == SettingQookiePageActivity.class) found = true;
         }
         assertTrue("qookie 页面样式页应注册进设置搜索索引", found);
+    }
+
+    @Test
+    public void menuAndPmPagesAreRegisteredInSearchIndex() throws Exception {
+        //菜单/私信页新增启用开关后必须能被搜到，反射读 AUTO_PAGES 钉死注册
+        java.lang.reflect.Field f = SettingSearchActivity.class.getDeclaredField("AUTO_PAGES");
+        f.setAccessible(true);
+        Object[] pages = (Object[]) f.get(null);
+        boolean menuFound = false, pmFound = false;
+        for (Object page : pages) {
+            java.lang.reflect.Field target = page.getClass().getDeclaredField("target");
+            target.setAccessible(true);
+            Object t = target.get(page);
+            if (t == SettingQookieMenuActivity.class) menuFound = true;
+            if (t == SettingQookiePrivateMsgActivity.class) pmFound = true;
+        }
+        assertTrue("qookie 菜单设置页应注册进设置搜索索引", menuFound);
+        assertTrue("qookie 私信设置页应注册进设置搜索索引", pmFound);
     }
 
     @Test

@@ -26,6 +26,13 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
     public static List<SettingSection> buildSections(Context context) {
         List<SettingSection> list = new ArrayList<>();
         list.add(new SettingSection("title", "菜单样式", "", "", ""));
+
+        //启用总开关：与 MenuActivity 消费的 QOOKIE_MENU_ENABLE 一致，默认关
+        list.add(new SettingSection("switch", "启用 qookie 菜单样式",
+                SharedPreferencesUtil.QOOKIE_MENU_ENABLE,
+                "开启后主菜单在圆屏 + qookie 主题下改用环形轮盘菜单；需同时满足圆屏与 qookie 主题，默认关",
+                "false"));
+
         list.add(new SettingSection("divider",
                 "环形菜单仅在开启 qookie 主题后用于主菜单。单页最多 8 个按钮，超出自动翻页。",
                 "", "", ""));
