@@ -33,10 +33,31 @@ serial() {
 }
 prop() { timeout 5s "${ADB[@]}" shell getprop "$1" | tr -d '\r'; }
 pkg_check() { [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_.]+$ ]] || die "Invalid package"; }
+# Legacy adb shell shares the PTY for diagnostics and stdout. Match only our
+# bounded marker line; never infer a path from arbitrary output.
+device_marker() {
+    local key="$1" body="$2"
+    timeout --kill-after=1s 5s "${ADB[@]}" shell "$body" 2>/dev/null |
+        python3 -c '
+import re, sys
+key = sys.argv[1].encode("ascii") + b"="
+raw = sys.stdin.buffer.read(4097)
+lines = [line.strip(b" \r\t") for line in raw.split(b"\n")]
+matches = [line[len(key):] for line in lines if line.startswith(key)]
+if len(raw) > 4096 or len(matches) != 1 or not re.fullmatch(rb"[/A-Za-z0-9_,-]+", matches[0]):
+    sys.exit(f"AB19: {sys.argv[1]} invalid marker (bytes={len(raw)}, matches={len(matches)})")
+print(matches[0].decode("ascii"))
+' "$key"
+}
 root_dir() {
     local storage
-    storage="$(timeout 5s "${ADB[@]}" shell 'printf %s "$EXTERNAL_STORAGE"' | tr -d '\r')"
-    [[ "$storage" =~ ^/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+$ ]] || die "External storage not identified"
+    # Android 4.4 images may not expose a standalone printf executable.
+    storage="$(device_marker AB19_STORAGE 'if [ -n "$EXTERNAL_STORAGE" ]; then s="$EXTERNAL_STORAGE"; elif [ -d /sdcard ]; then s=/sdcard; else s=UNAVAILABLE; fi; if [ -d "$s" ] && [ -w "$s" ]; then echo "AB19_STORAGE=$s"; else echo AB19_STORAGE=UNAVAILABLE; fi')" ||
+        die "External storage marker not received"
+    case "$storage" in
+        /sdcard|/mnt/sdcard|/storage/sdcard0|/storage/emulated/legacy|/storage/emulated/0|/mnt/shell/emulated/0) ;;
+        *) die "Expected a writable stock primary external-storage alias" ;;
+    esac
     printf '%s/Android/media/%s/AB19-FIXTURE' "$storage" "$1"
 }
 case "${1:-}" in
@@ -66,11 +87,12 @@ case "${1:-}" in
         timeout 30s "${ADB[@]}" pull "$installed" "$tmp/installed.apk" >/dev/null
         cmp -s "$2" "$tmp/installed.apk" || die "Installed APK does not match the selected artifact"
         dest="$(root_dir "$pkg")"
-        existing="$(timeout 5s "${ADB[@]}" shell "if [ -e '$dest' ]; then echo occupied; fi" | tr -d '\r')"
-        [[ -z "$existing" ]] || die "Fixture already exists; use a clean device snapshot"
+        # Atomic leaf reservation; never upload into an existing fixture.
+        reserved="$(device_marker AB19_RESERVED "if mkdir -p '${dest%/*}' && mkdir '$dest'; then echo AB19_RESERVED=yes; else echo AB19_RESERVED=no; fi")" ||
+            die "Fixture reservation did not return its marker"
+        [[ "$reserved" == yes ]] || die "Fixture already exists or is not writable; use a clean device"
         timeout 5s "${ADB[@]}" shell svc wifi disable
         timeout 5s "${ADB[@]}" shell svc data disable
-        timeout 5s "${ADB[@]}" shell mkdir -p "$dest"
         timeout 20s "${ADB[@]}" push "$4" "$dest/video.mp4"
         timeout 15s "${ADB[@]}" pull "$dest/video.mp4" "$tmp/seeded.mp4" >/dev/null
         cmp -s "$4" "$tmp/seeded.mp4" || die "Fixture transfer mismatch"
@@ -83,7 +105,9 @@ case "${1:-}" in
         pkg="$2"; pkg_check "$pkg"
         [[ "$4" =~ ^[a-zA-Z0-9_-]+$ ]] || die "Invalid snapshot label"
         path="$(root_dir "$pkg")"
-        [[ "$(timeout 5s "${ADB[@]}" shell "if [ -f '$path/video.mp4' ]; then echo ready; fi" | tr -d '\r')" == ready ]] || die "Expected a seeded emulator"
+        present="$(device_marker AB19_PRESENT "if [ -f '$path/video.mp4' ]; then echo AB19_PRESENT=yes; else echo AB19_PRESENT=no; fi")" ||
+            die "Fixture presence marker not received"
+        [[ "$present" == yes ]] || die "Expected a seeded emulator"
         mkdir -p "$3"
         [[ ! -e "$3/$4.png" && ! -e "$3/$4.xml" ]] || die "Refusing to overwrite evidence"
         timeout 5s "${ADB[@]}" exec-out screencap -p >"$3/$4.png"
