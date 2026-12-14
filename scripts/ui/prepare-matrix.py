@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """根据触发事件生成 ui-smoke 的设备矩阵（GitHub Actions job output）。
 
-PR: 圆屏手表 + 小屏手机（快速反馈）
+PR: 圆屏手表 + 小屏手机；同仓库 main PR 标题可用 [watch-regression] 加方屏专项
 main push: 标准手机 + 方屏手表
 main push（推送到既有分支且 HEAD 提交说明含独立标记 [watch-regression]）: 圆屏手表 + 方屏手表
 schedule / workflow_dispatch: 全部四种
@@ -59,10 +59,42 @@ def is_watch_regression_push(event, ref):
     return isinstance(message, str) and "[watch-regression]" in message.split()
 
 
+def is_watch_regression_pr(event):
+    if event != "pull_request":
+        return False
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    ref = os.environ.get("GITHUB_REF", "")
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    checkout_sha = os.environ.get("GITHUB_SHA")
+    if not event_path or not repo or not checkout_sha:
+        return False
+    try:
+        with open(event_path, encoding="utf-8") as source:
+            payload = json.load(source)
+    except (OSError, ValueError):
+        return False
+    pr = payload.get("pull_request") if isinstance(payload, dict) else None
+    number = payload.get("number") if isinstance(payload, dict) else None
+    if not isinstance(pr, dict) or type(number) is not int or number <= 0:
+        return False
+    if ref != f"refs/pull/{number}/merge" or pr.get("merge_commit_sha") != checkout_sha:
+        return False
+    head, base = pr.get("head"), pr.get("base")
+    if not isinstance(head, dict) or not isinstance(base, dict) or base.get("ref") != "main":
+        return False
+    for side in (head, base):
+        side_repo = side.get("repo")
+        if not isinstance(side_repo, dict) or side_repo.get("full_name") != repo:
+            return False
+    title = pr.get("title")
+    return isinstance(title, str) and "[watch-regression]" in title.split()
+
+
 # Device test scripts can use the same gate without writing workflow outputs.
 if sys.argv[1:] == ["--check-watch-regression"]:
     raise SystemExit(0 if is_watch_regression_push(
-        os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")) else 1)
+        os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")) or is_watch_regression_pr(
+        os.environ.get("GITHUB_EVENT_NAME")) else 1)
 
 EVENT = os.environ.get("EVENT_NAME", "")
 REF = os.environ.get("REF_NAME", "")
@@ -72,6 +104,8 @@ if EVENT == "push" and REF.startswith("refs/tags/"):
     selected = []
 elif EVENT == "pull_request":
     selected = ["round-watch", "small-phone"]
+    if is_watch_regression_pr(EVENT):
+        selected.append("square-watch")
 elif EVENT == "push":
     selected = (["round-watch", "square-watch"] if is_watch_regression_push(EVENT, REF)
                 else ["standard-phone", "square-watch"])

@@ -36,7 +36,7 @@ class PrepareMatrixTest(unittest.TestCase):
                 event_file.write_text(payload if isinstance(payload, str) else json.dumps(payload),
                                       encoding="utf-8")
             env = dict(os.environ, EVENT_NAME=event, REF_NAME=ref, UI_DEVICES=inputs,
-                       GITHUB_SHA=sha, GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
+                       GITHUB_SHA=sha, GITHUB_REF=ref, GITHUB_REPOSITORY="owner/repo", GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
             subprocess.run([sys.executable, str(SCRIPT)], check=True, env=env, capture_output=True, text=True)
             output = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
         devices = [item["id"] for item in json.loads(output["matrix"])["include"]]
@@ -95,6 +95,22 @@ class PrepareMatrixTest(unittest.TestCase):
     def test_malformed_or_missing_event_data_uses_default(self):
         for payload in (None, "{", "[]", push_payload(head_commit=None), push_payload(["[watch-regression]"])):
             self.assertEqual(NORMAL, self.run_matrix(payload=payload))
+
+    def test_pr_watch_opt_in_is_exact_and_keeps_default_lanes(self):
+        branch = {"repo": {"full_name": "owner/repo"}}
+        pr = {"title": "Test [watch-regression]", "merge_commit_sha": COMMIT,
+              "head": branch, "base": {**branch, "ref": "main"}}
+        def matrix(change, ref="refs/pull/42/merge"):
+            return self.run_matrix(event="pull_request", ref=ref,
+                                   payload={"number": 42, "pull_request": {**pr, **change}})
+        self.assertEqual(PR + ["square-watch"], matrix({}))
+        self.assertEqual(PR, matrix({}, ref="refs/pull/43/merge"))
+        for update in ({"title": "Check [watch-regression]-no"},
+                       {"merge_commit_sha": "2" * 40},
+                       {"head": {"repo": {"full_name": "someone/fork"}}},
+                       {"base": {**branch, "ref": "dev"}}):
+            with self.subTest(update=update):
+                self.assertEqual(PR, matrix(update))
 
     def test_pr_tag_schedule_and_dispatch_are_unchanged(self):
         event_data = push_payload()

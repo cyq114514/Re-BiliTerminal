@@ -39,10 +39,24 @@ public class SettingMenuActivity extends BaseActivity {
                     startActivity(new Intent(this, SortSettingActivity.class)));
 
             findViewById(R.id.menu_pick_startup).setOnClickListener(v -> chooseStartupPage());
+            applyRoundSectionsPadding((View) enabledItems.getParent());
             renderSections();
             View scroll = findViewById(R.id.setting_scroll);
             scroll.requestFocus();
         });
+    }
+
+    private void applyRoundSectionsPadding(View sections) {
+        if (!getScreenProfile().roundUi) return;
+        // Only this scrolling settings column uses the central round safe width. Keep the
+        // window/background, global margin preference and square menu exactly as before.
+        View content = findViewById(android.R.id.content);
+        int parentLeft = content != null ? content.getPaddingLeft() : 0;
+        int parentRight = content != null ? content.getPaddingRight() : 0;
+        int inset = getScreenProfile().contentInsetH;
+        sections.setPadding(Math.max(sections.getPaddingLeft(), inset - parentLeft),
+                sections.getPaddingTop(), Math.max(sections.getPaddingRight(), inset - parentRight),
+                sections.getPaddingBottom());
     }
 
     @Override
