@@ -311,8 +311,15 @@ public class PlayerApi {
 
     /** 仅内置点播走双轨，外部播放器和缓存仍请求单文件。 */
     public static final class PlaybackQualityUnavailable extends JSONException {
-        private PlaybackQualityUnavailable(int target, String reason) {
+        private final boolean decoderCheckFailed;
+
+        private PlaybackQualityUnavailable(int target, String reason, boolean decoderCheckFailed) {
             super(reason + exactQualityLabel(target));
+            this.decoderCheckFailed = decoderCheckFailed;
+        }
+
+        public boolean isDecoderCheckFailed() {
+            return decoderCheckFailed;
         }
     }
 
@@ -324,13 +331,25 @@ public class PlayerApi {
     /** Exact matching still runs the same URL, codec and device checks as ordinary playback. */
     public static void getOnlineVideoExact(PlayerData data, int target, boolean singleFile)
             throws IOException, JSONException {
+        requireOnlineVideoQuality(data, target, singleFile, false);
+    }
+
+    /** Only the explicit confirmation in the built-in player's quality menu may call this. */
+    public static void getOnlineVideoWithConfirmedQuality(PlayerData data, int target)
+            throws IOException, JSONException {
+        requireOnlineVideoQuality(data, target, false, true);
+    }
+
+    private static void requireOnlineVideoQuality(PlayerData data, int target, boolean singleFile,
+                                                  boolean allowUncheckedDecoder)
+            throws IOException, JSONException {
         data.qn = data.requestedQn = target;
         data.actualQn = 0;
         data.timeStamp = 0;
         clearDash(data);
         clearDownloadCandidate(data);
         if (singleFile) getVideo(data, false);
-        else fetchOnlineVideo(data, target);
+        else fetchOnlineVideo(data, target, allowUncheckedDecoder);
         if (!FixedPlaybackQuality.matches(target, data.actualQn) || data.videoUrls.isEmpty()) {
             clearDash(data);
             clearDownloadCandidate(data);
@@ -340,14 +359,26 @@ public class PlayerApi {
     }
 
     public static PlaybackQualityUnavailable unavailableQuality(int target) {
-        return new PlaybackQualityUnavailable(target, "本次未获取到");
+        return new PlaybackQualityUnavailable(target, "本次未获取到", false);
+    }
+
+    private static PlaybackQualityUnavailable decoderRejectedQuality(int target) {
+        return new PlaybackQualityUnavailable(target, "设备未通过兼容性检查：", true);
+    }
+
+    static boolean canTryUncheckedDecoder(DashVideoStream track, int target) {
+        return track != null && track.id == target && (track.codecid == 7 || track.codecid == 12)
+                && PlaybackQualityPolicy.choices(true).containsValue(target);
     }
 
     static boolean rejectedByDecoder(PlayerData data, int target) {
         if (data.dashData == null || data.dashData.videoStreams == null) return false;
+        DashAudioStream audio = AudioTrackPicker.pick(data.dashData);
+        if (audio == null || audio.codecs == null || !audio.codecs.startsWith("mp4a")
+                || buildMediaCandidates(audio.baseUrl, audio.backupUrl).isEmpty()) return false;
         boolean rejected = false;
         for (DashVideoStream track : data.dashData.videoStreams) {
-            if (track == null || track.id != target) continue;
+            if (!canTryUncheckedDecoder(track, target)) continue;
             if (buildMediaCandidates(track.baseUrl, track.backupUrl).isEmpty()) continue;
             if (DashDecoderSupport.supports(track)) return false;
             rejected = true;
@@ -356,10 +387,11 @@ public class PlayerApi {
     }
 
     public static void getOnlineVideo(PlayerData data) throws IOException, JSONException {
-        fetchOnlineVideo(data, 0);
+        fetchOnlineVideo(data, 0, false);
     }
 
-    private static void fetchOnlineVideo(PlayerData data, int exactQuality) throws IOException, JSONException {
+    private static void fetchOnlineVideo(PlayerData data, int exactQuality, boolean allowUncheckedDecoder)
+            throws IOException, JSONException {
         if (data.isBangumi()) {
             getBangumi(data, IjkBackend.dashEnabled(), true, NetWorkUtil::getJson);
             return;
@@ -369,7 +401,7 @@ public class PlayerApi {
             try {
                 getVideoDash(data, 4048, true);
                 if (data.dashData == null) return; // getVideoDash already obtained durl
-                if (selectOnlineDashTracks(data, exactQuality)) return;
+                if (selectOnlineDashTracks(data, exactQuality, allowUncheckedDecoder)) return;
             } catch (PlaybackQualityUnavailable unavailable) {
                 throw unavailable;
             } catch (IOException | JSONException | RuntimeException unavailable) {
@@ -404,18 +436,27 @@ public class PlayerApi {
     }
 
     static boolean selectOnlineDashTracks(PlayerData data, int exactQuality) throws PlaybackQualityUnavailable {
-        boolean playable = selectPlaybackTracks(data);
+        return selectOnlineDashTracks(data, exactQuality, false);
+    }
+
+    static boolean selectOnlineDashTracks(PlayerData data, int exactQuality, boolean allowUncheckedDecoder)
+            throws PlaybackQualityUnavailable {
+        boolean playable = selectPlaybackTracks(data, allowUncheckedDecoder ? exactQuality : 0);
         if (exactQuality == 0 || (playable && data.actualQn == exactQuality)) return playable;
 
         boolean decoderRejected = rejectedByDecoder(data, exactQuality);
         clearDash(data);
         clearDownloadCandidate(data);
         data.qn = exactQuality;
-        if (decoderRejected) throw new PlaybackQualityUnavailable(exactQuality, "设备未通过兼容性检查：");
+        if (decoderRejected) throw decoderRejectedQuality(exactQuality);
         throw unavailableQuality(exactQuality);
     }
 
     static boolean selectPlaybackTracks(PlayerData data) {
+        return selectPlaybackTracks(data, 0);
+    }
+
+    private static boolean selectPlaybackTracks(PlayerData data, int uncheckedTarget) {
         DashAudioStream audio = AudioTrackPicker.pick(data.dashData);
         if (audio == null || audio.codecs == null || !audio.codecs.startsWith("mp4a")) return false;
         ArrayList<String> sounds = buildMediaCandidates(audio.baseUrl, audio.backupUrl);
@@ -428,6 +469,21 @@ public class PlayerApi {
                 if (!DashDecoderSupport.supports(track)) continue;
                 ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
                 if (!pictures.isEmpty()) streams.put(track.id, pictures);
+            }
+        }
+        // Try an unchecked stream only for the exact quality explicitly confirmed by the user.
+        // Still prefer any checked candidate of that quality; do not accept new codecs or raw URLs.
+        if (uncheckedTarget > 0 && data.qn == uncheckedTarget && !streams.containsKey(uncheckedTarget)) {
+            for (int codec : new int[]{7, 12}) {
+                for (DashVideoStream track : data.dashData.videoStreams) {
+                    if (!canTryUncheckedDecoder(track, uncheckedTarget) || track.codecid != codec) continue;
+                    ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
+                    if (!pictures.isEmpty()) {
+                        streams.put(uncheckedTarget, pictures);
+                        break;
+                    }
+                }
+                if (streams.containsKey(uncheckedTarget)) break;
             }
         }
         Map<String, Integer> levels = PlaybackQualityPolicy.choices(true);
@@ -726,12 +782,20 @@ public class PlayerApi {
         getBangumi(data, !fallback && IjkBackend.dashEnabled(), false, NetWorkUtil::getJson);
     }
 
+    /** Same exact manual selection policy for the built-in PGC player. */
+    public static void reloadBangumiForManualQuality(PlayerData data, boolean allowUncheckedDecoder)
+            throws IOException, JSONException {
+        getBangumi(data, IjkBackend.dashEnabled(), false, NetWorkUtil::getJson,
+                data.qn, allowUncheckedDecoder);
+    }
+
     interface PgcRequest {
         JSONObject get(String url) throws IOException, JSONException;
     }
 
     private static PgcPlayUrlData requestBangumiV2(PlayerData data, NetWorkUtil.FormData params,
-                                                  boolean dash, PgcRequest request) throws IOException, JSONException {
+                                                  boolean dash, PgcRequest request, int manualQuality,
+                                                  boolean allowUncheckedDecoder) throws IOException, JSONException {
         params.put("fnval", dash ? 4048 : 1);
         if (dash) params.put("fourk", 1);
         else params.remove("fourk");
@@ -741,7 +805,16 @@ public class PlayerApi {
         PlayUrlData stream = result == null ? null : result.video_info;
         if (dash && stream != null && stream.dash != null) {
             data.dashData = stream.dash;
-            if (!selectPlaybackTracks(data)) clearDash(data);
+            boolean picked = selectPlaybackTracks(data, allowUncheckedDecoder ? manualQuality : 0);
+            if (!picked || (manualQuality > 0 && data.actualQn != manualQuality)) {
+                boolean rejected = manualQuality > 0 && rejectedByDecoder(data, manualQuality);
+                clearDash(data);
+                if (manualQuality > 0) {
+                    clearDownloadCandidate(data);
+                    data.qn = manualQuality;
+                }
+                if (rejected) throw decoderRejectedQuality(manualQuality);
+            }
         }
         return result;
     }
@@ -783,6 +856,12 @@ public class PlayerApi {
      */
     static void getBangumi(PlayerData playerData, boolean dash, boolean resume, PgcRequest request)
             throws IOException, JSONException {
+        getBangumi(playerData, dash, resume, request, 0, false);
+    }
+
+    static void getBangumi(PlayerData playerData, boolean dash, boolean resume, PgcRequest request,
+                           int manualQuality, boolean allowUncheckedDecoder)
+            throws IOException, JSONException {
         clearDash(playerData);
         playerData.actualQn = 0;
         String session = ToolsUtil.md5(String.valueOf(System.currentTimeMillis() - SystemClock.currentThreadTimeMillis()));
@@ -806,7 +885,9 @@ public class PlayerApi {
             PgcPlayUrlData v2 = null;
             if (dash) {
                 try {
-                    v2 = requestBangumiV2(playerData, params, true, request);
+                    v2 = requestBangumiV2(playerData, params, true, request, manualQuality, allowUncheckedDecoder);
+                } catch (PlaybackQualityUnavailable unavailable) {
+                    throw unavailable;
                 } catch (JSONException | RuntimeException unavailable) {
                     clearDash(playerData);
                     Logu.w("player", "番剧 DASH 解析失败，回退 MP4");
@@ -814,7 +895,7 @@ public class PlayerApi {
             }
             // 优先复用响应自带的 durl。双轨不可用时仍先请求 v2，保留集级进度与片头片尾。
             if (playerData.dashData == null && (v2 == null || !hasDurl(v2.video_info))) {
-                v2 = requestBangumiV2(playerData, params, false, request);
+                v2 = requestBangumiV2(playerData, params, false, request, 0, false);
             }
             if (v2 != null) {
                 stream = v2.video_info;
@@ -836,6 +917,8 @@ public class PlayerApi {
                     }
                 }
             }
+        } catch (PlaybackQualityUnavailable unavailable) {
+            throw unavailable;
         } catch (IOException e) {
             //网络层失败（超时/断网）时不再回退 v1：getJson 内部自带重试（api_retry_max_times，默认 5 次），
             //v2 已经把重试额度用完，再对 v1 重复一轮只会把"起播失败"的等待翻倍，而结果必然相同

@@ -130,4 +130,15 @@ public class PlaybackQualityInventoryTest {
         assertEquals(label, option.label);
         assertEquals(state, option.state);
     }
+
+    @Test public void onlyViableStreamsRejectedByTheDecoderCanBeOfferedForConfirmation() throws Exception {
+        JSONObject tracks = dash().put("video", new JSONArray().put(track(116, 7)).put(track(80, 13)));
+        JSONObject stream = new JSONObject().put("dash", tracks);
+        List<PlaybackQualityInventory.Option> result = PlaybackQualityInventory.readOptions(stream, true);
+        assertOption(result.get(0), 116, "1080P 60帧", PlaybackQualityInventory.State.DECODER_UNVERIFIED);
+        assertOption(result.get(1), 80, "1080P", INCOMPATIBLE);
+        tracks.remove("audio");
+        assertOption(PlaybackQualityInventory.readOptions(stream, true).get(0),
+                116, "1080P 60帧", INCOMPATIBLE);
+    }
 }

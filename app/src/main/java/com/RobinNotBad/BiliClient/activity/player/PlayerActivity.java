@@ -9010,6 +9010,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         ArrayList<String> labels = new ArrayList<>();
         ArrayList<Integer> values = new ArrayList<>();
+        ArrayList<Integer> unverifiedDecoder = new ArrayList<>();
         ArrayList<Integer> incompatible = new ArrayList<>();
         ArrayList<Integer> unsupported = new ArrayList<>();
         java.util.Collection<Integer> supported = PlaybackQualityPolicy.choices(IjkBackend.dashEnabled()).values();
@@ -9026,8 +9027,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 else if (!supported.contains(option.quality)) {
                     name += " · 暂不支持";
                     unsupported.add(option.quality);
+                } else if (option.state == PlaybackQualityInventory.State.DECODER_UNVERIFIED) {
+                    name += " · 可尝试";
+                    unverifiedDecoder.add(option.quality);
                 } else if (option.state == PlaybackQualityInventory.State.INCOMPATIBLE) {
-                    name += " · 不兼容";
+                    name += " · 不支持";
                     incompatible.add(option.quality);
                 } else if (option.state == PlaybackQualityInventory.State.ADVERTISED_ONLY) {
                     name += " · 待验证";
@@ -9062,17 +9066,48 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 return;
             }
             if (incompatible.contains(quality)) {
-                MsgUtil.showMsg("当前设备未通过该档位的兼容性检查");
+                MsgUtil.showMsg("没有可尝试播放的音视频流");
                 return;
             }
-            layout_card_bg.setVisibility(View.GONE);
-            card_quality_selector.setVisibility(View.GONE);
-            if (quality != currentQuality) switchQuality(quality);
+            if (quality == currentQuality) {
+                hideQualitySelector();
+                return;
+            }
+            if (rejectManualSwitchWhileFixed()) return;
+            if (unverifiedDecoder.contains(quality)) {
+                confirmUnverifiedQuality(quality, displayedFor);
+            } else {
+                hideQualitySelector();
+                switchQuality(quality, Reload.QUALITY);
+            }
         });
         list.setAdapter(adapter);
     }
 
-    private enum Reload { QUALITY, RETRY, SINGLE_FILE }
+    private void hideQualitySelector() {
+        layout_card_bg.setVisibility(View.GONE);
+        card_quality_selector.setVisibility(View.GONE);
+    }
+
+    private void confirmUnverifiedQuality(int quality, QualityProbe context) {
+        if (destroyed || isFinishing() || !context.isCurrent()
+                || !canRefreshSource() || !IjkBackend.dashEnabled()) return;
+        String label = PlaybackQualityPolicy.qualityLabel(quality);
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("尝试" + (label == null ? "该画质" : " " + label) + "？")
+                .setMessage("该档未通过设备解码检查。尝试后可能卡顿、黑屏或无法播放，也可能更耗电、发热。只尝试本次，不更改默认画质。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("仍然尝试", (dialog, which) -> {
+                    if (destroyed || isFinishing() || !context.isCurrent()
+                            || !canRefreshSource() || !IjkBackend.dashEnabled()
+                            || rejectManualSwitchWhileFixed()) return;
+                    hideQualitySelector();
+                    switchQuality(quality, Reload.CONFIRMED_QUALITY);
+                })
+                .show();
+    }
+
+    private enum Reload { QUALITY, CONFIRMED_QUALITY, RETRY, SINGLE_FILE }
 
     private boolean canRefreshSource() {
         return isOnlineVideo && !isLiveMode && !isThirdPartyPlayback
@@ -9135,22 +9170,22 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         showcon();
     }
 
-    private void switchQuality(int newQuality) {
-        if (fixedOnlineQuality > 0) {
-            MsgUtil.showMsg("当前已强制 " + PlaybackQualityPolicy.qualityLabel(fixedOnlineQuality) + "，可在设置中关闭");
-            return;
-        }
-        switchQuality(newQuality, Reload.QUALITY);
+    private boolean rejectManualSwitchWhileFixed() {
+        if (fixedOnlineQuality <= 0) return false;
+        MsgUtil.showMsg("当前已强制 " + PlaybackQualityPolicy.qualityLabel(fixedOnlineQuality) + "，可在设置中关闭");
+        return true;
     }
 
     private void switchQuality(int newQuality, Reload mode) {
-        boolean recovery = mode != Reload.QUALITY;
+        boolean confirmed = mode == Reload.CONFIRMED_QUALITY;
+        boolean recovery = mode == Reload.RETRY || mode == Reload.SINGLE_FILE;
         boolean fallback = mode == Reload.SINGLE_FILE;
         if (!isOnlineVideo || refreshingSource || (!recovery && newQuality == currentQuality)
                 || pendingInteractionRewind != null || pendingInteractionRecovery != null) return;
 
         onlineReleaseWait.cancel();
         final int myToken = ++switchToken;
+        final QualityProbe requestContext = new QualityProbe();
         final long requestStart = SystemClock.elapsedRealtime();
         if (recovery) {
             refreshingSource = true;
@@ -9197,17 +9232,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         CenterThreadPool.run(() -> {
             try {
                 if (playerData.isBangumi()) {
-                    PlayerApi.reloadBangumi(playerData, fallback);
+                    if (recovery) PlayerApi.reloadBangumi(playerData, fallback);
+                    else PlayerApi.reloadBangumiForManualQuality(playerData, confirmed);
                 } else if (fixed > 0) PlayerApi.getOnlineVideoExact(playerData, fixed, fallback);
                 else if (fallback) PlayerApi.getVideo(playerData, false);
+                else if (confirmed) PlayerApi.getOnlineVideoWithConfirmedQuality(playerData, newQuality);
                 else if (!recovery) PlayerApi.getOnlineVideoExact(playerData, newQuality, false);
                 else PlayerApi.getOnlineVideo(playerData);
                 if (!recovery && !FixedPlaybackQuality.matches(newQuality, playerData.actualQn))
                     throw PlayerApi.unavailableQuality(newQuality);
 
                 runOnUiThread(() -> {
-                    if (destroyed || myToken != switchToken)
-                        return;
+                    if (destroyed || myToken != switchToken
+                            || (!recovery && !requestContext.isCurrent())) return;
 
                     Logu.i("ijk-load", mode + " 取流 ms=" + (SystemClock.elapsedRealtime() - requestStart));
                     final long currentPosition = !isPrepared ? progress_history : video_now;
@@ -9259,8 +9296,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         if (fixed > 0) offerCompatibleOnce(reason, myToken, () -> retryCompatibleOnce(fixed));
                         return;
                     }
-                    MsgUtil.showMsg(e instanceof PlayerApi.PlaybackQualityUnavailable
-                            ? e.getMessage() : "清晰度切换失败");
+                    if (!requestContext.isCurrent()) return;
+                    if (!confirmed && e instanceof PlayerApi.PlaybackQualityUnavailable
+                            && ((PlayerApi.PlaybackQualityUnavailable) e).isDecoderCheckFailed()) {
+                        confirmUnverifiedQuality(newQuality, requestContext);
+                    } else {
+                        MsgUtil.showMsg(e instanceof PlayerApi.PlaybackQualityUnavailable
+                                ? e.getMessage() : "清晰度切换失败");
+                    }
                 });
             }
         });
