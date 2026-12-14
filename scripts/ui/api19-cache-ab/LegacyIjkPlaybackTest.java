@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.Point;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -15,6 +16,7 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.TextView;
 import android.view.TextureView;
 import android.view.SurfaceView;
@@ -170,7 +172,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         try {
             View entry = awaitEntry(from, label);
             screenshot(evidenceName);
-            tap(entry, "cache entry " + label);
+            tapCacheEntry(from, entry, label);
             Activity activity = monitor.waitForActivityWithTimeout(7000);
             check(activity != null, "did not reach " + expected);
             waitForIdleSync();
@@ -310,21 +312,64 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         return null;
     }
 
+    // A card's label can be smaller than the actual touch region. Scope this
+    // to cache navigation; the player's pause/resume still uses its own bounds.
+    private void tapCacheEntry(Activity activity, View view, String label) throws Exception {
+        int min = minimumTapSize();
+        Point hit = ui(() -> {
+            View decor = activity.getWindow().getDecorView();
+            if (!(view instanceof TextView) || view.getRootView() != decor || !view.isAttachedToWindow()
+                    || !label.contentEquals(((TextView) view).getText()) || !view.isEnabled()) return null;
+            Rect text = visibleScreenRect(view);
+            if (text.isEmpty()) return null;
+            View row = view;
+            for (int depth = 0; depth <= 6 && row != null && row != decor; depth++) {
+                if (!row.isEnabled() || row.getRootView() != decor
+                        || row.getWindowToken() != view.getWindowToken()) return null;
+                if (row.isClickable()) {
+                    Rect bounds = visibleScreenRect(row);
+                    if (!row.hasOnClickListeners() || bounds.width() < min || bounds.height() < min
+                            || !bounds.contains(text.centerX(), text.centerY())) return null;
+                    log("cache tap " + label + " text=" + text + " target=" + bounds);
+                    return new Point(text.centerX(), text.centerY());
+                }
+                ViewParent parent = row.getParent();
+                row = parent instanceof View ? (View) parent : null;
+            }
+            return null;
+        });
+        check(hit != null, "no visible enabled clickable cache row for exact label " + label);
+        sendTap(hit.x, hit.y);
+    }
+
+    private static Rect visibleScreenRect(View view) {
+        Rect visible = new Rect();
+        if (!view.isShown() || !view.getLocalVisibleRect(visible)) {
+            visible.setEmpty();
+            return visible;
+        }
+        int[] location = new int[2];
+        view.getLocationOnScreen(location);
+        visible.offset(location[0], location[1]);
+        return visible;
+    }
+
+    private int minimumTapSize() {
+        return Math.round(20f * context.getResources().getDisplayMetrics().density);
+    }
+
     private void tap(View view, String why) throws Exception {
         check(view != null, "missing " + why);
-        Rect rect = ui(() -> {
-            Rect visible = new Rect();
-            if (!view.isShown() || !view.getLocalVisibleRect(visible)) return visible;
-            int[] location = new int[2];
-            view.getLocationOnScreen(location);
-            visible.offset(location[0], location[1]);
-            return visible;
-        });
-        int min = Math.round(20f * context.getResources().getDisplayMetrics().density);
+        Rect rect = ui(() -> visibleScreenRect(view));
+        int min = minimumTapSize();
         check(rect.width() >= min && rect.height() >= min, "not tappable: " + why + " " + rect);
+        sendTap(rect.exactCenterX(), rect.exactCenterY());
+    }
+
+    private void sendTap(float x, float y) {
         long now = SystemClock.uptimeMillis();
-        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, rect.exactCenterX(), rect.exactCenterY(), 0);
-        MotionEvent up = MotionEvent.obtain(now, now + 35, MotionEvent.ACTION_UP, rect.exactCenterX(), rect.exactCenterY(), 0);
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
+        MotionEvent up = MotionEvent.obtain(now, now + 35, MotionEvent.ACTION_UP, x, y, 0);
         try { sendPointerSync(down); sendPointerSync(up); }
         finally { down.recycle(); up.recycle(); }
     }

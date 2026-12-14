@@ -509,6 +509,10 @@
     <string name="about_wolfssl_license_text">查看许可全文</string>
     <string name="about_wolfssl_sources">对应源码</string>
     <string name="about_wolfssl_license_unavailable">无法读取本地许可证</string>
+    <string name="incoming_video_chooser">哔哩终端播放器</string>
+    <string name="incoming_video_title">本地视频</string>
+    <string name="incoming_video_grant_required">请从相册或文件管理器授予读取权限后打开本地 MP4</string>
+    <string name="incoming_video_unreadable">无法打开本地 MP4：请检查文件、剩余空间和读取权限（最大 256 MB）</string>
     <string name="audio_ab_set_a">A–B 复读：设 A 点</string>
     <string name="audio_ab_set_b">A %1$s · 设 B 点（长按取消）</string>
     <string name="audio_ab_stop">%1$s–%2$s · 关闭复读</string>
