@@ -28,7 +28,7 @@ def push_payload(message="test: exercise both watches\n\n[watch-regression]", **
 
 
 class PrepareMatrixTest(unittest.TestCase):
-    def run_matrix(self, event="push", ref="main", payload=None, inputs="", sha=COMMIT):
+    def run_matrix(self, event="push", ref="main", payload=None, inputs="", sha=COMMIT, cwd=None):
         with tempfile.TemporaryDirectory() as temporary:
             event_file = Path(temporary) / "event.json"
             output_file = Path(temporary) / "output"
@@ -36,8 +36,8 @@ class PrepareMatrixTest(unittest.TestCase):
                 event_file.write_text(payload if isinstance(payload, str) else json.dumps(payload),
                                       encoding="utf-8")
             env = dict(os.environ, EVENT_NAME=event, REF_NAME=ref, UI_DEVICES=inputs,
-                       GITHUB_SHA=sha, GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
-            subprocess.run([sys.executable, str(SCRIPT)], check=True, env=env, capture_output=True, text=True)
+                       GITHUB_SHA=sha, GITHUB_REF=ref, GITHUB_REPOSITORY="owner/repo", GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
+            subprocess.run([sys.executable, str(SCRIPT)], check=True, env=env, cwd=cwd, capture_output=True, text=True)
             output = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
         devices = [item["id"] for item in json.loads(output["matrix"])["include"]]
         self.assertEqual("true" if devices else "false", output["has_ui"])
@@ -95,6 +95,34 @@ class PrepareMatrixTest(unittest.TestCase):
     def test_malformed_or_missing_event_data_uses_default(self):
         for payload in (None, "{", "[]", push_payload(head_commit=None), push_payload(["[watch-regression]"])):
             self.assertEqual(NORMAL, self.run_matrix(payload=payload))
+
+    def test_pr_watch_opt_in_is_exact_and_keeps_default_lanes(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=repo, check=True, text=True,
+                                      capture_output=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            git("commit", "--allow-empty", "-qm", "main [watch-regression]")
+            git("checkout", "-qb", "topic")
+            git("commit", "--allow-empty", "-qm", "topic [watch-regression]")
+            git_head = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            git("merge", "--no-ff", "-qm", "merge", "topic")
+            checked_out = git("rev-parse", "HEAD")
+            def matrix(ref="42/merge", sha=checked_out):
+                return self.run_matrix(event="pull_request", ref=ref, sha=sha, cwd=repo)
+            self.assertEqual(PR + ["square-watch"], matrix())
+            self.assertEqual(PR + ["square-watch"], matrix(ref="refs/pull/42/merge"))
+            self.assertEqual(PR, matrix(ref="42/head"))
+            self.assertEqual(PR, matrix(sha=COMMIT))
+            git("checkout", "--detach", "-q", git_head)
+            self.assertEqual(PR, matrix(sha=git_head))
+            git("commit", "--allow-empty", "-qm", "ordinary [watch-regression]-no")
+            git("checkout", "-q", "main")
+            git("merge", "--no-ff", "-qm", "merge [watch-regression]", "-")
+            self.assertEqual(PR, matrix(sha=git("rev-parse", "HEAD")))
 
     def test_pr_tag_schedule_and_dispatch_are_unchanged(self):
         event_data = push_payload()
