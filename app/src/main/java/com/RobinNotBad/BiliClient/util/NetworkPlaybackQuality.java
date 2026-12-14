@@ -33,6 +33,15 @@ public final class NetworkPlaybackQuality {
         return requestedQuality(context, -1);
     }
 
+    /** 偏好用于说明降档，不能用实际请求值覆盖。 */
+    public static int preferredQuality(Context context) {
+        if (SharedPreferencesUtil.getSharedPreferences() == null) return 16;
+        return PlaybackQualityPolicy.resolve(network(context),
+                SharedPreferencesUtil.getInt(DEFAULT, 16),
+                SharedPreferencesUtil.getInt(MOBILE, -1),
+                SharedPreferencesUtil.getInt(WIFI, -1));
+    }
+
     public static int requestedQuality(Context context, int manual) {
         if (SharedPreferencesUtil.getSharedPreferences() == null) {
             return PlaybackQualityPolicy.request(manual, PlaybackQualityPolicy.UNKNOWN, 16, -1, -1);

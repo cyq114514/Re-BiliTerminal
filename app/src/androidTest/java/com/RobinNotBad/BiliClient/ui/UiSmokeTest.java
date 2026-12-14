@@ -10,6 +10,7 @@ import android.os.SystemClock;
 import android.text.Layout;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.RecyclerView;
@@ -20,6 +21,10 @@ import androidx.test.uiautomator.UiDevice;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
+import com.RobinNotBad.BiliClient.cast.CastSession;
+import com.RobinNotBad.BiliClient.cast.DlnaDevice;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioQueueActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
@@ -190,6 +195,71 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     @Test(timeout = 180000)
     public void audioQueuePage() {
         smokePage("audio-queue", AudioQueueActivity.class, new Intent(context, AudioQueueActivity.class));
+    }
+
+    /** 仅注入本地显示数据，保留空控制器，不连接电视。 */
+    @Test(timeout = 180000)
+    public void castRemotePage() throws Exception {
+        CastSession session = CastSession.get();
+        Field state = CastSession.class.getDeclaredField("state");
+        Field target = CastSession.class.getDeclaredField("device");
+        Field title = CastSession.class.getDeclaredField("title");
+        state.setAccessible(true);
+        target.setAccessible(true);
+        title.setAccessible(true);
+        assertTrue("需要空闲投屏会话", session.getState() == CastSession.State.IDLE && target.get(session) == null);
+        Object oldTitle = title.get(session);
+        int seed = SharedPreferencesUtil.getInt(ThemeManager.KEY_SEED, 0);
+        DlnaDevice tv = new DlnaDevice();
+        tv.friendlyName = "客厅电视";
+        try {
+            target.set(session, tv);
+            title.set(session, "城市漫游 · 沿着江边看日落");
+            state.set(session, CastSession.State.PAUSED);
+            try (ActivityScenario<Activity> scenario = ActivityScenario.launch(new Intent(context, CastRemoteActivity.class))) {
+                assertRootVisible("cast-remote", scenario, 8000);
+                scenario.onActivity(activity -> {
+                    View play = activity.findViewById(R.id.cast_remote_play);
+                    android.widget.ScrollView scroll = (android.widget.ScrollView)
+                            activity.findViewById(R.id.cast_remote_content).getParent();
+                    View row = (View) play.getParent();
+                    View stop = activity.findViewById(R.id.cast_remote_stop);
+                    int space = scroll.getHeight() - (stop.getBottom() - row.getTop());
+                    scroll.scrollTo(0, row.getTop() - Math.max(0, space / 2));
+                    for (int id : new int[]{R.id.cast_remote_back10, R.id.cast_remote_forward10}) {
+                        TextView action = activity.findViewById(id);
+                        assertTrue("跳转文字被裁切", action.getPaint().measureText(action.getText().toString())
+                                <= action.getWidth() - action.getCompoundPaddingLeft() - action.getCompoundPaddingRight());
+                    }
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                SystemClock.sleep(400);
+                capture("cast-remote");
+                scenario.onActivity(activity -> {
+                    int before = ThemeManager.getPrimary();
+                    ThemeManager.setSeed(0xFF65C8FF);
+                    assertTrue("主题色没有变化", ThemeManager.getPrimary() != before);
+                    android.widget.ImageButton button = activity.findViewById(R.id.cast_remote_play);
+                    android.graphics.drawable.GradientDrawable bg =
+                            (android.graphics.drawable.GradientDrawable) button.getBackground();
+                    if (Build.VERSION.SDK_INT >= 24) {
+                        assertTrue("播放键未跟随主题", bg.getColor().getDefaultColor() == ThemeManager.getPrimary());
+                    }
+                    assertNotNull("播放图标未着色", button.getColorFilter());
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                SystemClock.sleep(400);
+                capture("cast-remote-blue");
+            }
+        } finally {
+            state.set(session, CastSession.State.IDLE);
+            target.set(session, null);
+            title.set(session, oldTitle);
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                if (seed == 0) ThemeManager.resetToDefault();
+                else ThemeManager.setSeed(seed);
+            });
+        }
     }
 
     @Test(timeout = 180000)
@@ -388,6 +458,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
 
         if (activity instanceof DownloadListActivity) {
             assertRoundActionLabel(activity, R.id.btn_batch);
+            View search = activity.findViewById(R.id.download_search);
+            assertNotNull("下载列表缺少搜索入口", search);
+            assertTrue("圆屏搜索入口不可见", search.isShown());
+            assertTrue("搜索与批量操作应复用同一行",
+                    activity.findViewById(R.id.btn_batch).getParent() == search.getParent());
         }
     }
 
@@ -398,6 +473,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             assertTrue("圆屏推荐页应隐藏易误触的一键刷新", refresh.getVisibility() == View.GONE);
             assertTrue("圆屏推荐页应保留下拉刷新", activity.findViewById(R.id.swipeRefreshLayout).isEnabled());
             assertTrue("圆屏推荐页应保留长按时钟刷新", activity.findViewById(R.id.timeText).isLongClickable());
+            assertTrue("圆屏推荐页应支持长按标题栏刷新", activity.findViewById(R.id.top).isLongClickable());
         } else {
             assertTrue("方屏推荐页应显示已开启的一键刷新", refresh.isShown());
         }
@@ -409,7 +485,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         assertNotNull("圆屏顶栏没有操作按钮", action);
         assertNotNull("圆屏顶栏没有标题", title);
         assertTrue("圆屏顶栏操作按钮不可见", action.isShown());
-        assertTrue("操作按钮应完整显示在标题下方", action.getTop() >= title.getBottom());
+        int[] actionLocation = new int[2], titleLocation = new int[2];
+        action.getLocationOnScreen(actionLocation);
+        title.getLocationOnScreen(titleLocation);
+        assertTrue("操作按钮应完整显示在标题下方",
+                actionLocation[1] >= titleLocation[1] + title.getHeight());
         int textWidth = action.getWidth() - action.getCompoundPaddingLeft() - action.getCompoundPaddingRight();
         assertTrue("操作按钮文案被裁切：" + action.getText(),
                 textWidth >= Math.ceil(Layout.getDesiredWidth(action.getText(), action.getPaint())));
@@ -434,6 +514,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                         && rect.height() >= root.getHeight() * 0.98f;
                 if (!fullScreen) {
                     float depth = maxCornerDepth(rect, cx, cy, radius);
+                    if (depth > tolerance && (activity instanceof MenuActivity
+                            || activity instanceof SettingMainActivity
+                            || activity instanceof BgmSubjectActivity)) {
+                        depth = depthAfterScroll(view, cx, cy, radius, depth);
+                    }
                     if (depth > tolerance) {
                         String id = "";
                         try {
@@ -455,6 +540,27 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 if (out.size() >= 8) return;
             }
         }
+    }
+
+    /** 旧菜单、设置项和番剧详情可滚动。必须实际滚到可读位置，固定件保持原判定。 */
+    private static float depthAfterScroll(View view, int cx, int cy, int radius, float original) {
+        for (android.view.ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+            if (!(parent instanceof ScrollView)) continue;
+            ScrollView scroll = (ScrollView) parent;
+            int oldY = scroll.getScrollY();
+            int[] location = new int[2];
+            view.getLocationOnScreen(location);
+            try {
+                scroll.scrollBy(0, location[1] + view.getHeight() / 2 - cy);
+                Rect rect = new Rect();
+                if (!view.getGlobalVisibleRect(rect) || rect.height() != view.getHeight()
+                        || rect.width() != view.getWidth()) return original;
+                return maxCornerDepth(rect, cx, cy, radius);
+            } finally {
+                scroll.scrollTo(scroll.getScrollX(), oldY);
+            }
+        }
+        return original;
     }
 
     private static boolean hasRecyclerViewAncestor(View view) {

@@ -183,6 +183,9 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          # The watch opt-in reads the PR merge checkout and its head parent.
+          fetch-depth: 2
       - name: 生成矩阵
         id: matrix
         env:
@@ -217,6 +220,9 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          # The watch opt-in reads the PR merge checkout and its head parent.
+          fetch-depth: 2
 
       - name: 下载已构建 APK（app + androidTest）
         uses: actions/download-artifact@v4

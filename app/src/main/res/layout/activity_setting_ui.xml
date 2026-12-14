@@ -546,6 +546,39 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="4dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="4dp">
+
+                    <TextView
+                        android:id="@+id/ui_font_state"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/ui_font_system"
+                        android:textSize="12sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_ui_font_pick"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/ui_font_pick" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_ui_font_reset"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/ui_font_reset" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="6dp">
 
                 <LinearLayout
@@ -567,6 +600,13 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:text="选择图片" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_bg_fit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/wallpaper_fit_title" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_bg_clear"
@@ -605,6 +645,13 @@
                             android:textColor="@color/text_gray"
                             android:textSize="13sp" />
                     </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_wallpaper_library"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/wallpaper_library_title" />
 
                     <TextView
                         android:id="@+id/bg_image_state"
@@ -795,6 +842,14 @@
                         android:text="@string/ui_padding_description"
                         android:textSize="11sp" />
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/restore_ui_padding"
+                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="40dp"
+                        android:text="@string/ui_padding_restore_only" />
+
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -824,7 +879,7 @@
 
                         <EditText
                             android:id="@+id/density_input"
-                            android:inputType="number"
+                            android:inputType="numberSigned"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:minWidth="50dp"
@@ -835,11 +890,17 @@
                             app:layout_constraintTop_toTopOf="parent" />
                     </androidx.constraintlayout.widget.ConstraintLayout>
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_density_follow_system"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/ui_density_follow_system" />
+
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginHorizontal="2dp"
-                        android:text="@string/desc_setting_ui_density"
+                        android:text="@string/ui_density_description"
                         android:textSize="11sp" />
 
                 </LinearLayout>
@@ -876,6 +937,72 @@
                         android:layout_height="wrap_content"
                         android:layout_marginHorizontal="2dp"
                         android:text="0 = 当前效果，100 = 完全透明。只改卡片和胶囊按钮的背景，文字/图标保持不透明；返回其他页面后生效。"
+                        android:textSize="11sp" />
+
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- 视频卡片封面样式（原 qookie 页面样式设置，按需求并入界面设置） -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="4dp">
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switch_cover_card"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="视频卡片封面样式"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="默认关闭。开启后视频封面铺满整张卡片，顶部盖一层上黑下透明的渐变，标题与 UP 主信息单行显示在卡片上方；返回其他页面生效。"
+                        android:textSize="11sp" />
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switch_cover_only_recommend"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="封面样式仅在推荐页启用"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="默认关闭。开启后封面卡片样式只在推荐页生效，其它视频列表仍用原版左图右文；需先打开上面的视频卡片封面样式开关。"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="封面卡片标题字号（10-24）"
+                        android:textSize="14sp" />
+
+                    <EditText
+                        android:id="@+id/ui_cover_title_size_input"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:minWidth="50dp"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="2dp"
+                        android:text="单位 sp，默认 13，范围 10–24。只改封面卡片样式下的视频标题；返回其他页面生效。"
                         android:textSize="11sp" />
 
                 </LinearLayout>

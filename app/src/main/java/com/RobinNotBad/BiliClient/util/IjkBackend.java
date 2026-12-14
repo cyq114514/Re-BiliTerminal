@@ -13,8 +13,26 @@ public final class IjkBackend {
     }
 
     static boolean supportsDash(int sdk) {
-        // Keep the single-file request path on KitKat/Lollipop.
+        return sdk >= Build.VERSION_CODES.KITKAT;
+    }
+
+    public static final String DASH_KEY = "player_dash";
+
+    public static boolean dashEnabled() {
+        return supportsDash() && SharedPreferencesUtil.getBoolean(DASH_KEY, dashDefault());
+    }
+
+    public static boolean dashDefault() {
+        return dashDefault(Build.VERSION.SDK_INT);
+    }
+
+    static boolean dashDefault(int sdk) {
         return sdk >= Build.VERSION_CODES.M;
+    }
+
+    // 旧系统的单文件播放继续由 IJK 直连，DASH 失败后也能避开代理。
+    public static boolean proxySingleFile() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
     }
 
     public static void loadLibraries() {

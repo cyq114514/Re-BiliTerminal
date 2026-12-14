@@ -277,7 +277,7 @@
                         android:background="?android:attr/selectableItemBackground"
                         android:padding="7dp"
                         android:scaleType="fitCenter"
-                        android:src="@drawable/icon_sound_cut" />
+                        android:src="@drawable/player_volume_down" />
 
                     <ImageButton
                         android:id="@+id/button_video"
@@ -299,7 +299,7 @@
                         android:background="?android:attr/selectableItemBackground"
                         android:padding="7dp"
                         android:scaleType="fitCenter"
-                        android:src="@drawable/icon_sound_add" />
+                        android:src="@drawable/player_volume_up" />
 
                     <ImageButton
                         android:id="@+id/button_page_selector"
@@ -694,7 +694,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="end"
                 android:layout_marginTop="6dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="?android:attr/selectableItemBackground"
                 android:clickable="true"
                 android:focusable="true"
                 android:padding="4dp"

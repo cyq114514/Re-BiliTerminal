@@ -59,8 +59,7 @@ public class RecommendActivity extends RefreshMainActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        //封面卡片样式若在设置页切换过，返回本页时按新 viewType 重建 holder，避免新旧布局混排（测52/P2-3）
-        if (videoCardAdapter != null) videoCardAdapter.syncCoverStyle();
+        //封面卡片样式由 VideoCardAdapter 的实时 SP 监听自动刷新，无需在 onResume 手动同步
         //自动检查更新：推荐页是新版默认首页，回到这里时触发
         //（UpdateManager 内部读开关、6h 节流、失败重试；不在这里直接发请求）
         UpdateManager.autoCheck(this);
@@ -124,7 +123,7 @@ public class RecommendActivity extends RefreshMainActivity {
                     videoCardList.addAll(filtered);
                     if (firstRefresh) {
                         firstRefresh = false;
-                        videoCardAdapter = new VideoCardAdapter(this, videoCardList);
+                        videoCardAdapter = new VideoCardAdapter(this, videoCardList, true);
                         setAdapter(videoCardAdapter);
                     } else if (videoCardAdapter != null) {
                         videoCardAdapter.notifyItemRangeInserted(start, filtered.size());

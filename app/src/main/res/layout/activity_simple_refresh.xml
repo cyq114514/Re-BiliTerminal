@@ -20,34 +20,51 @@
             android:layout_alignParentLeft="true"
             android:layout_marginVertical="3dp"
             android:layout_marginStart="8dp"
-            android:layout_toStartOf="@id/btn_batch"
-            android:layout_toLeftOf="@id/btn_batch"
+            android:layout_toStartOf="@id/download_actions"
+            android:layout_toLeftOf="@id/download_actions"
+            android:ellipsize="end"
             android:lines="1"
             android:text="@string/pagename_default"
             android:textStyle="bold"
             app:drawableStartCompat="@drawable/arrow_back" />
 
-        <!-- 顶栏操作按钮（默认隐藏，仅下载列表等需要的页面在代码里显形）：
-             图标+文字+圆角灰卡，与 DESIGN.md 的顶栏按钮规范一致；加载中不高亮 -->
-        <TextView
-            android:id="@+id/btn_batch"
+        <!-- 下载列表独占。圆屏一起移到标题下的原批量操作行，而非添加一行。 -->
+        <LinearLayout
+            android:id="@+id/download_actions"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="wrap_content"
             android:layout_centerVertical="true"
             android:layout_marginEnd="6dp"
             android:layout_toStartOf="@id/timeText"
             android:layout_toLeftOf="@id/timeText"
-            android:background="@drawable/sel_refresh_chip"
-            android:drawablePadding="4dp"
-            android:gravity="center"
-            android:paddingHorizontal="10dp"
-            android:text="批量"
-            android:textColor="@color/text_gray"
-            android:textSize="12sp"
-            app:drawableStartCompat="@drawable/icon_check"
-            app:drawableTint="@color/text_gray"
-            app:drawableTintMode="src_in"
-            android:visibility="gone" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/download_search"
+                style="@style/Widget.BiliClient.LocalListSearchButton"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp" />
+
+            <TextView
+                android:id="@+id/btn_batch"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:background="@drawable/sel_refresh_chip"
+                android:drawablePadding="4dp"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="批量"
+                android:textColor="@color/text_gray"
+                android:textSize="12sp"
+                app:drawableStartCompat="@drawable/icon_check"
+                app:drawableTint="@color/text_gray"
+                app:drawableTintMode="src_in" />
+
+        </LinearLayout>
 
         <com.RobinNotBad.BiliClient.ui.widget.TextClock
             android:id="@+id/timeText"

@@ -83,11 +83,11 @@ public class BowSendButton extends View {
         strokePaint.setColor(border);
         strokePaint.setStrokeWidth(2f * getResources().getDisplayMetrics().density);
         arrowPaint.setStyle(Paint.Style.STROKE);
-        arrowPaint.setColor(0xFFFFFFFF);
+        arrowPaint.setColor(ThemeManager.getOnPrimaryText());
         arrowPaint.setStrokeWidth(2.2f * getResources().getDisplayMetrics().density);
         arrowPaint.setStrokeCap(Paint.Cap.ROUND);
         arrowPaint.setStrokeJoin(Paint.Join.ROUND);
-        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setColor(ThemeManager.getOnPrimaryText());
         textPaint.setTextAlign(Paint.Align.CENTER);
     }
 

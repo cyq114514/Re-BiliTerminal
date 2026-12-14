@@ -25,7 +25,7 @@ PIN = {
         "d8cf5e40d6927be8a7ed7f2ba7a7016ef92c30dc1544be7ffd60574d5f38a928",
     ),
 }
-SOURCE_IJK = "0ed5e6a44b32a706afc14764e3c28b23192f606a"
+SOURCE_IJK = "fcd780d737aa71ff4bd50f23353b77f73ab6a655"
 SOURCE_WOLFSSL = "3c5eead44904df64e6a5a1f4ebdce377d35a849a"
 MACHINE = {"armeabi-v7a": 40, "x86": 3, "arm64-v8a": 183}
 NAMES = [b"libijkffmpeg.so", b"libijksdl.so", b"libijkplayer.so"]

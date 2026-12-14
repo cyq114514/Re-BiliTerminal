@@ -25,7 +25,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textColor="?android:attr/textColorPrimary"
             android:textStyle="bold"
             android:singleLine="true"

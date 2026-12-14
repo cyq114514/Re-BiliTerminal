@@ -1,7 +1,10 @@
 package com.RobinNotBad.BiliClient.util;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
@@ -10,12 +13,43 @@ import okhttp3.Request;
 /** Lets a bounded background task cancel only the OkHttp calls it owns, including response reads. */
 public final class NetworkCallScope {
     private final List<Call> active = new ArrayList<>();
-    private volatile boolean cancelled;
+    private static final ThreadLocal<NetworkCallScope> CURRENT = new ThreadLocal<>();
+    private final CountDownLatch cancelled = new CountDownLatch(1);
+
+    public interface Binding extends AutoCloseable {
+        @Override void close();
+    }
+
+    /** 在同一 worker 上嵌套时，离开作用域恢复上层任务。 */
+    public Binding bind() {
+        NetworkCallScope previous = CURRENT.get();
+        CURRENT.set(this);
+        return () -> {
+            if (previous == null) CURRENT.remove();
+            else CURRENT.set(previous);
+        };
+    }
+
+    static Call scopedCall(OkHttpClient client, Request request) {
+        NetworkCallScope scope = CURRENT.get();
+        return scope == null ? client.newCall(request) : scope.newCall(client, request);
+    }
+
+    static boolean cancellingScope() {
+        NetworkCallScope scope = CURRENT.get();
+        return scope != null && scope.isCancelled();
+    }
+
+    static void retryDelay(long millis) throws InterruptedException, IOException {
+        NetworkCallScope scope = CURRENT.get();
+        if (scope == null) Thread.sleep(millis);
+        else if (scope.cancelled.await(millis, TimeUnit.MILLISECONDS)) throw new IOException("请求已取消");
+    }
 
     public Call newCall(OkHttpClient client, Request request) {
         Call call = client.newCall(request);
         synchronized (active) {
-            if (!cancelled) {
+            if (!isCancelled()) {
                 active.add(call);
                 return call;
             }
@@ -24,13 +58,13 @@ public final class NetworkCallScope {
         return call;
     }
 
-    public boolean isCancelled() { return cancelled; }
+    public boolean isCancelled() { return cancelled.getCount() == 0; }
 
     public void cancel() {
         List<Call> calls;
         synchronized (active) {
-            if (cancelled) return;
-            cancelled = true;
+            if (isCancelled()) return;
+            cancelled.countDown();
             calls = new ArrayList<>(active);
             active.clear();
         }

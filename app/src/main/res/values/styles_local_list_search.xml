@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:app="http://schemas.android.com/apk/res-auto">
+    <style name="Widget.BiliClient.LocalListSearchButton" parent="Widget.AppCompat.ImageButton">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:background">@drawable/sel_local_list_search</item>
+        <item name="android:contentDescription">@string/local_list_search</item>
+        <item name="android:padding">9dp</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:visibility">gone</item>
+        <item name="srcCompat">@drawable/icon_search</item>
+        <item name="tint">@color/text_gray</item>
+    </style>
+</resources>

@@ -52,6 +52,7 @@ import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.ui.theme.CardRippleGuard;
+import com.RobinNotBad.BiliClient.ui.theme.AccentSurface;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.ui.widget.AmbientBackground;
@@ -69,7 +70,9 @@ import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.TitleNavigationPolicy;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
@@ -240,7 +243,6 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
-        applyScreenCenterScroll();
     }
 
     @Override
@@ -249,7 +251,6 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
-        applyScreenCenterScroll();
     }
 
     @Override
@@ -258,18 +259,6 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
-        applyScreenCenterScroll();
-    }
-
-    /**
-     * 页面样式：让主列表从屏幕正中间开始滚动、末项也能滚到屏幕正中。
-     * 统一放在 setContentView 里，覆盖所有页面（含评论详情、视频详情等不继承
-     * RefreshListActivity/Fragment/MainActivity 的页面）。只作用于 {@code R.id.recyclerView}
-     * 且为垂直列表，horizontal/嵌套横滑列表不受影响；开关关闭时自动还原。
-     */
-    private void applyScreenCenterScroll() {
-        com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll
-                .applyFromRoot(getWindow().getDecorView());
     }
 
     /**
@@ -291,13 +280,7 @@ public class BaseActivity extends AppCompatActivity {
         try {
             ViewGroup decor = (ViewGroup) getWindow().getDecorView();
             View capsule = LayoutInflater.from(this).inflate(R.layout.view_audio_capsule, decor, false);
-            //胶囊底色跟随主题色：shape 里是实色打底，这里 setTint（SRC_IN 保留原 alpha 的 85% 观感）——
-            //此前硬编码旧版粉 #D9FB7299，自定义主题下胶囊永远是旧粉
-            android.graphics.drawable.Drawable capsuleBg = capsule.getBackground();
-            if (capsuleBg != null) {
-                capsuleBg.mutate().setTint(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary());
-                capsule.setBackground(capsuleBg);
-            }
+            AccentSurface.bindCapsule(capsule, R.id.capsuleText, R.id.capsuleIcon);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
             //水平居中：落在左侧标题与右侧时间之间；初始垂直位置在顶栏上方（4dp），
@@ -311,7 +294,7 @@ public class BaseActivity extends AppCompatActivity {
             //胶囊总宽上限 = 屏宽 38%：文字过长时省略，避免窄屏/大字号下被撑成一条横贯屏幕的横条，
             //把顶栏的标题和时钟挤掉（文本可用的宽度已扣掉 6dp×2 内边距 + 12dp 图标 + 4dp 间距）
             if (audioCapsuleText != null) {
-                int reserved = (int) (22 * getResources().getDisplayMetrics().density + 0.5f);
+                int reserved = (int) (28 * getResources().getDisplayMetrics().density + 0.5f);
                 int maxText = (int) (getResources().getDisplayMetrics().widthPixels * 0.38f) - reserved;
                 if (maxText > 0) audioCapsuleText.setMaxWidth(maxText);
             }
@@ -390,11 +373,7 @@ public class BaseActivity extends AppCompatActivity {
         try {
             ViewGroup decor = (ViewGroup) getWindow().getDecorView();
             View capsule = LayoutInflater.from(this).inflate(R.layout.view_cast_capsule, decor, false);
-            android.graphics.drawable.Drawable capsuleBg = capsule.getBackground();
-            if (capsuleBg != null) {
-                capsuleBg.mutate().setTint(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary());
-                capsule.setBackground(capsuleBg);
-            }
+            AccentSurface.bindCapsule(capsule, R.id.castCapsuleText, R.id.castCapsuleIcon);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
@@ -477,6 +456,7 @@ public class BaseActivity extends AppCompatActivity {
             View content = findViewById(android.R.id.content);
             if (content != null) {
                 ThemeApplier.apply(content);
+                com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(content);
                 //卡片/胶囊透明度：与主题色同一入口，默认 0 时 UiAlpha 直接返回
                 UiAlpha.apply(content);
                 UiAlpha.installOnLists(content);
@@ -508,7 +488,10 @@ public class BaseActivity extends AppCompatActivity {
             ambientBackground = (AmbientBackground) first;
             return;
         }
-        if (BackgroundManager.isInstalledOn(decor)) return;
+        if (BackgroundManager.isInstalledOn(decor)) {
+            BackgroundManager.refreshFit(decor);
+            return;
+        }
 
         //慢路径：每页只在 onCreate（以及"层被摘掉"后的第一次 onStart）走一次
         //自定义背景底图优先：装上了就不再叠氛围层，
@@ -526,14 +509,42 @@ public class BaseActivity extends AppCompatActivity {
         if (ambientBackground != null) ambientBackground.setBreathing(breathing);
     }
 
-    /**
-     * 测42：把「界面边距」百分比换算成像素。纯按用户设置算，不再像旧版那样对
-     * 主菜单/设置等页叠加 {@code Math.max(..., 圆内接安全区≈14.6%)} 的强制下限——
-     * 那会让用户改动边距后这些页仍被钉在约 15%。页眉页脚边距一律相同，故只算一个轴。
-     */
-    public static int computeMarginPx(int axisPx, int percent) {
-        if (axisPx <= 0 || percent <= 0) return 0;
-        return axisPx * percent / 100;
+    /** 仅补首尾项滚到圆弧内所需的行程。滚动时仍可画满列表，不改变行宽和窗口大小。 */
+    protected void allowRoundEdgeScroll(ViewGroup list) {
+        if (!screenProfile.roundUi) return;
+        int originalTop = list.getPaddingTop();
+        int originalBottom = list.getPaddingBottom();
+        int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+        list.setClipToPadding(false);
+        list.addOnLayoutChangeListener((view, left, top, right, bottom, ol, ot, or, ob) -> {
+            int[] location = new int[2];
+            view.getLocationInWindow(location);
+            int height = view.getHeight();
+            int inset = RoundGeometry.verticalInsetForWidth(screenProfile.widthPx,
+                    screenProfile.heightPx, Math.max(0, view.getWidth() - view.getPaddingLeft()
+                            - view.getPaddingRight() - 2 * side));
+            int start = Math.max(originalTop, inset - location[1]);
+            int end = Math.max(originalBottom, location[1] + height + inset - screenProfile.heightPx);
+            // 用户调大边距或窗口变矮时不能残留上次的滚动余量。
+            if (start + end >= height) {
+                start = originalTop;
+                end = originalBottom;
+            }
+            if (view.getPaddingTop() != start || view.getPaddingBottom() != end) {
+                view.setPadding(view.getPaddingLeft(), start, view.getPaddingRight(), end);
+            }
+        });
+    }
+
+    /** Fit an empty-state label without padding the containing list or changing its scroll area. */
+    protected void fitRoundEmptyTip() {
+        if (!screenProfile.roundUi) return;
+        TextView tip = findViewById(R.id.emptyTip);
+        if (tip == null || tip.getLayoutParams() == null) return;
+        ViewGroup.LayoutParams params = tip.getLayoutParams();
+        params.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        tip.setLayoutParams(params);
+        tip.setMaxWidth(Math.round(screenProfile.widthPx * 0.60f));
     }
 
     private void refreshContentPadding() {
@@ -541,9 +552,8 @@ public class BaseActivity extends AppCompatActivity {
         int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
         if (horizontal == appliedPaddingH && vertical == appliedPaddingV) return;
 
-        //测42：边距完全按用户设置生效，不再叠加圆内接安全区下限（见 computeMarginPx）。
-        int x = computeMarginPx(screenProfile.widthPx, horizontal);
-        int y = computeMarginPx(screenProfile.heightPx, vertical);
+        int x = screenProfile.widthPx * horizontal / 100;
+        int y = screenProfile.heightPx * vertical / 100;
         window_width = screenProfile.widthPx - 2 * x;
         window_height = screenProfile.heightPx - 2 * y;
         // 首次零边距保留窗口原始布局，返回时允许把已有边距清零。
@@ -826,6 +836,32 @@ public class BaseActivity extends AppCompatActivity {
         Logu.d("debug", "set_exit");
     }
 
+    private View titleNavigationHost;
+
+    private void setupTitleNavigation() {
+        // Do not attach menu shortcuts to authentication, editing, player, or other transient screens.
+        // Detail pages own their title actions, and existing long presses (e.g. refresh) always win.
+        if (!isRestorablePage()) return;
+        if (this instanceof com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity
+                || this instanceof com.RobinNotBad.BiliClient.activity.MenuActivity) return;
+        View top = findViewById(R.id.top);
+        if (top == null || top == titleNavigationHost || top.isLongClickable()) return;
+        if (!TitleNavigationPolicy.opensMenu(
+                SharedPreferencesUtil.getInt(SharedPreferencesUtil.TITLE_NAVIGATION_MODE, 0))) return;
+        titleNavigationHost = top;
+        top.setOnLongClickListener(v -> {
+            if (!TitleNavigationPolicy.opensMenu(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.TITLE_NAVIGATION_MODE, 0))) return false;
+            if (this instanceof InstanceActivity) {
+                // Preserve "from" as well as the existing title click and animations.
+                ((InstanceActivity) this).menuClick.run();
+            } else {
+                startActivity(new Intent(this, com.RobinNotBad.BiliClient.activity.MenuActivity.class));
+            }
+            return true;
+        });
+    }
+
     /**
      * 顶栏是否挂「渐隐黑」页头遮罩（2026-11-14 反馈：私信页/下载页效果好，全局化）。
      * 沉浸式页面（图片查看/直播/听歌）重写返回 false 排除；播放页直接继承 Activity 天然不受影响。
@@ -862,7 +898,8 @@ public class BaseActivity extends AppCompatActivity {
             TextView clock = findViewById(R.id.timeText);
             pagename.setMaxLines(1);
             pagename.setEllipsize(TextUtils.TruncateAt.END);
-            if (screenProfile != null && screenProfile.specialPagesRound) {
+            if (screenProfile != null && screenProfile.specialPagesRound
+                    && !(topBar instanceof com.RobinNotBad.BiliClient.ui.widget.CacheTopBar)) {
                 if (clock == null) {
                     //布局没有 timeText（如投票/音频页旧版顶栏）：圆屏重排依赖时钟居中，
                     //缺它就跳过整套重排（返回箭头/标题维持原位置）
@@ -900,9 +937,7 @@ public class BaseActivity extends AppCompatActivity {
                                 homeBtn.setVisibility(View.GONE);
                             }
 
-                            placeRoundTopbarAction(pagename, R.id.btn_refresh);
-                            placeRoundTopbarAction(pagename, R.id.btn_batch);
-                            placeRoundTopbarAction(pagename, R.id.local_video_btn);
+                            placeRoundTopbarAction(pagename, R.id.download_actions);
                             Logu.d("round", "ok");
                         }
                     } catch (Throwable e) {
@@ -1021,14 +1056,37 @@ public class BaseActivity extends AppCompatActivity {
         if (castCapsuleHandler != null) castCapsuleHandler.post(castCapsuleRefresh);
         if (audioCapsuleTicker != null) audioCapsuleTicker.start(true);
         if (!(this instanceof InstanceActivity)) setTopbarExit();
+        setupTitleNavigation();
         setRound();
-        //屏幕正中滚动：每次回前台重算（幂等），设置页切换开关后返回即时生效
-        applyScreenCenterScroll();
         //每次回到前台都补一次（幂等）：装饰层若被系统摘掉/重建，这里能把它补回去
         installAmbient();
         if (eventBusEnabled() && !eventBusInit) {
             EventBus.getDefault().register(this);
             eventBusInit = true;
+        }
+        refreshUiFont();
+    }
+
+    private boolean fragmentFontHook;
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onUiFontChanged(com.RobinNotBad.BiliClient.event.UiFontChangedEvent event) {
+        if (pageStarted && !isFinishing()) refreshUiFont();
+    }
+
+    private void refreshUiFont() {
+        com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(findViewById(android.R.id.content));
+        if (!fragmentFontHook && com.RobinNotBad.BiliClient.ui.theme.UiFontStore.isActive()) {
+            fragmentFontHook = true; // owned by this Activity's FragmentManager
+            getSupportFragmentManager().registerFragmentLifecycleCallbacks(
+                    new androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                        @Override
+                        public void onFragmentViewCreated(@androidx.annotation.NonNull androidx.fragment.app.FragmentManager manager,
+                                @androidx.annotation.NonNull androidx.fragment.app.Fragment fragment,
+                                @androidx.annotation.NonNull View view, Bundle state) {
+                            com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(view);
+                        }
+                    }, true);
         }
     }
 
@@ -1077,11 +1135,11 @@ public class BaseActivity extends AppCompatActivity {
             EventBus.getDefault().removeStickyEvent(event);
             return;
         }
-        //挂到内容容器上而不是 DecorView：内容容器带着「界面边距」的 padding，提示条才会跟着内缩，
-        //不会掉进圆屏设备的下巴里（DecorView 现在没有 padding 了，见 applyContentPadding）
         View host = findViewById(android.R.id.content);
-        // 圆屏普通页面的安全边距也用于提示条，额外抬升保留给全屏页自己的布局。
-        int bottomInset = 0;
+        ScreenProfile.Profile profile = getScreenProfile();
+        // A banner is fixed at the bottom, unlike the full-width scrolling content. Lift
+        // just the banner by the cap of a circle at an 80%-diameter chord (0.4 * radius).
+        int bottomInset = profile.roundUi ? Math.round(profile.radius * 0.4f) : 0;
         MsgUtil.processSnackEvent(event, host != null ? host : getWindow().getDecorView().getRootView(),
                 bottomInset);
         //sticky 事件只应被消费一次：此前 onStart 注册与 onResume 各取一次，换页后还会把
@@ -1188,6 +1246,7 @@ public class BaseActivity extends AppCompatActivity {
 
             setRound();
             callBack.finishInflate(view, layoutId);
+            setupTitleNavigation();
         });
     }
 

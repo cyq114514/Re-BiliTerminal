@@ -242,8 +242,13 @@ public class DownloadAdapter extends RecyclerView.Adapter<DownloadAdapter.Downlo
                 progress.setVisibility(View.GONE);
                 return;
             }
-            progress.setVisibility(View.VISIBLE);
             extra.setVisibility(View.VISIBLE);
+            if (DownloadService.isFinalStage(state)) {
+                progress.setVisibility(View.GONE);
+                extra.setText(state + "…");
+                return;
+            }
+            progress.setVisibility(View.VISIBLE);
             extra.setText(state + "：" + String.format(Locale.CHINA, "%.2f", percent * 100) + "%");
             int width = itemView.getMeasuredWidth();
             if (width > 0) {

@@ -26,6 +26,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         Bundle result = new Bundle();
         Object player = null;
         Method release = null;
+        java.io.Closeable proxy = null;
         int code = Activity.RESULT_CANCELED;
         try {
             waitForIdleSync(); // Application.attachBaseContext installs the target's secondary DEX files.
@@ -34,8 +35,16 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             String fixture = arguments.getString("kitkatFixture");
             int expectedSdk = Integer.parseInt(arguments.getString("legacyExpectedSdk", "19"));
             if (fixture == null || Build.VERSION.SDK_INT != expectedSdk
-                    || Boolean.TRUE.equals(backend.getMethod("supportsDash").invoke(null))) {
-                throw new AssertionError("Expected an old Android SDK, the single-file path and a media fixture");
+                    || !Boolean.TRUE.equals(backend.getMethod("supportsDash").invoke(null))
+                    || Boolean.TRUE.equals(backend.getMethod("dashDefault").invoke(null))) {
+                throw new AssertionError("Expected DASH capability, single-file default and a media fixture");
+            }
+            String audio = arguments.getString("legacyDashAudio");
+            if (audio != null) {
+                Class<?> proxyType = loader.loadClass("com.RobinNotBad.BiliClient.service.DashPlaybackProxy");
+                proxy = (java.io.Closeable) proxyType.getConstructor(String.class, String.class, long.class)
+                        .newInstance(fixture, audio, 15000L);
+                fixture = (String) proxyType.getMethod("url").invoke(proxy);
             }
             // Dalvik can pre-resolve direct references against only the primary DEX.
             // Load through the target's now initialized classloader instead.
@@ -60,6 +69,16 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
                     || ((Number) type.getMethod("getVideoDecoder").invoke(player)).intValue() != avcodec) {
                 throw new AssertionError("Legacy IJK could not prepare H.264 in software");
             }
+            if (proxy != null) {
+                Object[] tracks = (Object[]) type.getMethod("getTrackInfo").invoke(player);
+                boolean videoTrack = false, audioTrack = false;
+                for (Object track : tracks) {
+                    int kind = (Integer) track.getClass().getMethod("getTrackType").invoke(track);
+                    videoTrack |= kind == 1;
+                    audioTrack |= kind == 2;
+                }
+                if (!videoTrack || !audioTrack) throw new AssertionError("DASH needs both tracks");
+            }
             type.getMethod("start").invoke(player);
             final long deadline = SystemClock.elapsedRealtime() + 10000;
             Method clock = type.getMethod("getCurrentPosition");
@@ -69,7 +88,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
                 SystemClock.sleep(100);
             }
             if (position < 300) throw new AssertionError("Playback clock did not advance: " + position);
-            result.putString("stream", "\nPASS: API " + expectedSdk + " unified IJK software playback at " + position + "ms\n");
+            result.putString("stream", "\nPASS: API " + expectedSdk + (proxy == null ? " MP4" : " DASH") + " unified IJK software playback at " + position + "ms\n");
             code = Activity.RESULT_OK;
         } catch (Throwable t) {
             android.util.Log.e("LegacyIjkPlaybackTest", "KitKat playback failed", t);
@@ -80,6 +99,13 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
                     release.invoke(player);
                 } catch (Exception e) {
                     android.util.Log.e("LegacyIjkPlaybackTest", "Unable to release test player", e);
+                }
+            }
+            if (proxy != null) {
+                try {
+                    proxy.close();
+                } catch (java.io.IOException e) {
+                    android.util.Log.e("LegacyIjkPlaybackTest", "Unable to close DASH proxy", e);
                 }
             }
             finish(code, result);

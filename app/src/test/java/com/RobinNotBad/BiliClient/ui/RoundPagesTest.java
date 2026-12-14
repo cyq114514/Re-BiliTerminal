@@ -1,0 +1,210 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import android.app.Activity;
+import android.app.Application;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Rect;
+import android.os.Looper;
+import android.view.View;
+import android.widget.TextView;
+
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.test.core.app.ApplicationProvider;
+
+import com.RobinNotBad.BiliClient.BiliTerminal;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingMainActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity;
+import com.RobinNotBad.BiliClient.activity.settings.setup.SetupUIActivity;
+import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteVideoListActivity;
+import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
+import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@RunWith(RobolectricTestRunner.class)
+@Config(application = Application.class, qualifiers = "w192dp-h192dp-round-xhdpi",
+        shadows = RoundPagesTest.Offline.class)
+public class RoundPagesTest {
+    @Implements(value = CenterThreadPool.class, isInAndroidSdk = false)
+    public static class Offline {
+        @Implementation
+        protected static void run(Runnable networkOrDatabaseJob) {
+            // 只测页面布局与本地交互，不连接账号或下载服务。
+        }
+    }
+
+    private Context previous;
+    private SharedPreferences previousPrefs;
+    private SharedPreferences prefs;
+
+    @Before
+    public void setup() {
+        previous = BiliTerminal.context;
+        previousPrefs = SharedPreferencesUtil.sharedPreferences;
+        Context app = ApplicationProvider.getApplicationContext();
+        BiliTerminal.context = app;
+        prefs = app.getSharedPreferences("round_pages", Context.MODE_PRIVATE);
+        SharedPreferencesUtil.sharedPreferences = prefs;
+        prefs.edit().clear().putBoolean("setup", true).putBoolean("crash_report_asked", true)
+                .putString("last_version", BuildConfig.VERSION_NAME)
+                .putBoolean(SharedPreferencesUtil.ASYNC_INFLATE_ENABLE, false)
+                .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true).commit();
+    }
+
+    @After
+    public void restore() {
+        prefs.edit().clear().commit();
+        SharedPreferencesUtil.sharedPreferences = previousPrefs;
+        BiliTerminal.context = previous;
+    }
+
+    @Test
+    public void roundPagesUseFullWidth() {
+        pages(true, 0, 0);
+    }
+
+    @Test
+    @Config(qualifiers = "w160dp-h160dp-round-mdpi")
+    public void classicSmallWatch() {
+        prefs.edit().putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, false).commit();
+        pages(true, 0, 0);
+    }
+
+    @Test
+    public void manualMarginsAreExact() {
+        pages(true, 5, 10);
+    }
+
+    @Test
+    @Config(qualifiers = "w192dp-h192dp-notround-xhdpi")
+    public void squareWatchKeepsLayout() {
+        pages(false, 0, 0);
+    }
+
+    @Test
+    @Config(qualifiers = "w160dp-h160dp-round-mdpi")
+    public void largeTextAndThreeColumns() {
+        float previousScale = RuntimeEnvironment.getFontScale();
+        try {
+            RuntimeEnvironment.setFontScale(1.3f);
+            prefs.edit().putInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 3).commit();
+            pages(true, 0, 0);
+        } finally {
+            RuntimeEnvironment.setFontScale(previousScale);
+        }
+    }
+
+    private void assertInside(View view) {
+        Rect bounds = new Rect();
+        assertTrue(view.getGlobalVisibleRect(bounds));
+        assertEquals(view.getHeight(), bounds.height());
+        assertEquals(view.getWidth(), bounds.width());
+        int radius = view.getRootView().getWidth() / 2;
+        float depth = RoundGeometry.maxCornerDepth(bounds, radius, radius, radius);
+        assertTrue(view.getContext() + " " + view.getId() + " " + bounds + " r=" + radius,
+                depth <= 1);
+    }
+
+    private void pages(boolean round, int h, int v) {
+        prefs.edit().putInt("paddingH_percent", h).putInt("paddingV_percent", v).commit();
+        for (Class<? extends Activity> type : java.util.List.of(MenuActivity.class, SettingMainActivity.class,
+                FavoriteVideoListActivity.class, DownloadListActivity.class)) {
+            Intent intent = new Intent(BiliTerminal.context, type).putExtra("name", "很长很长很长很长的收藏夹名称");
+            try (var controller = Robolectric.buildActivity(type, intent).setup()) {
+                Activity activity = controller.get();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                ScreenProfile.Profile profile = ScreenProfile.current(activity);
+                assertEquals(type.getName(), round, profile.roundUi);
+                View root = activity.findViewById(android.R.id.content);
+                assertEquals(type.getName(), profile.widthPx * h / 100, root.getPaddingLeft());
+                assertEquals(root.getPaddingLeft(), root.getPaddingRight());
+                assertEquals(type.getName(), profile.heightPx * v / 100, root.getPaddingTop());
+                assertEquals(root.getPaddingTop(), root.getPaddingBottom());
+                int id = type == MenuActivity.class
+                        ? (prefs.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true) ? R.id.menu_grid : R.id.menu_scroll)
+                        : type == SettingMainActivity.class ? R.id.scrollView : R.id.recyclerView;
+                View list = activity.findViewById(id);
+                assertTrue(type.getName(), list.isShown());
+                assertEquals(type.getName(), root.getWidth() - 2 * root.getPaddingLeft(), list.getWidth());
+                if (round && v == 0) {
+                    Shadows.shadowOf(Looper.getMainLooper()).idleFor(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    assertTrue(type.getName(), list.getPaddingBottom() > 0);
+                    assertInside(activity.findViewById(R.id.pageName));
+                    if (type == DownloadListActivity.class) {
+                        assertInside(activity.findViewById(R.id.download_search));
+                        assertInside(activity.findViewById(R.id.btn_batch));
+                    } else if (type == SettingMainActivity.class) {
+                        assertInside(activity.findViewById(R.id.searchSetting));
+                    } else if (id == R.id.menu_scroll) {
+                        list.scrollTo(0, 10000);
+                        android.view.ViewGroup column = activity.findViewById(R.id.menu_layout);
+                        assertInside(column.getChildAt(column.getChildCount() - 1));
+                    } else if (id == R.id.menu_grid) {
+                        RecyclerView grid = (RecyclerView) list;
+                        grid.scrollBy(0, 10000);
+                        View last = grid.getLayoutManager().findViewByPosition(grid.getAdapter().getItemCount() - 1);
+                        assertInside(last.findViewById(R.id.menu_label));
+                        assertInside(last.findViewById(R.id.menu_icon));
+                    }
+                }
+                if (type == SettingMainActivity.class) assertTrue(activity.findViewById(R.id.searchSetting).performClick());
+                if (type == DownloadListActivity.class) assertTrue(activity.findViewById(R.id.download_search).performClick());
+            }
+        }
+    }
+
+    @Test
+    public void setupAndSettingsSwitchAndRestore() {
+        for (Class<? extends Activity> type : java.util.List.of(SetupUIActivity.class, SettingUIActivity.class)) {
+            prefs.edit().remove("paddingH_percent").remove("paddingV_percent")
+                    .remove("other_paddingH_percent").remove("other_paddingV_percent")
+                    .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false).commit();
+            try (var controller = Robolectric.buildActivity(type).setup()) {
+                Activity activity = controller.get();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                TextView horizontal = activity.findViewById(R.id.ui_padding_horizontal);
+                TextView vertical = activity.findViewById(R.id.ui_padding_vertical);
+                View toggle = activity.findViewById(R.id.switch_round);
+                horizontal.setText("7");
+                vertical.setText("9");
+                toggle.performClick();
+                assertEquals("0", horizontal.getText().toString());
+                assertEquals("0", vertical.getText().toString());
+                horizontal.setText("5");
+                vertical.setText("15");
+                toggle.performClick();
+                assertEquals("7", horizontal.getText().toString());
+                assertEquals("9", vertical.getText().toString());
+                toggle.performClick();
+                assertEquals("5", horizontal.getText().toString());
+                assertEquals("15", vertical.getText().toString());
+                activity.findViewById(type == SetupUIActivity.class ? R.id.reset : R.id.restore_ui_padding).performClick();
+                assertEquals("0", horizontal.getText().toString());
+                assertEquals("0", vertical.getText().toString());
+            }
+        }
+    }
+}

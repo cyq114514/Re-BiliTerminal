@@ -121,7 +121,8 @@ public class VideoInfo implements Parcelable, Serializable { // 自定义类需�
         data.cid = cids.get(index);
         data.title = pagenames.size() == 1 ? title : pagenames.get(index);
         data.mid = SharedPreferencesUtil.getLong("mid", 0);
-        data.qn = NetworkPlaybackQuality.defaultQuality(BiliTerminal.context);
+        data.requestedQn = NetworkPlaybackQuality.preferredQuality(BiliTerminal.context);
+        data.qn = com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy.effective(data.requestedQn);
         data.pagenames = pagenames;
         data.cids = cids;
         data.currentPageIndex = index;

@@ -92,12 +92,13 @@
 
 Debug 和 Release 都从 `app/libs` 打包同一套新版 IJK（`libijkffmpeg.so`、`libijksdl.so`、
 `libijkplayer.so`）。Debug 保留 ARMv7 和 x86，Release 保留 ARMv7，不加第二套播放器。
-内置播放器、短视频和后台音频共用原 JNI 接口。Android 4.4/5.x 保持单文件请求；
-Android 6.0 及以上请求 DASH，缺档或播放失败继续回退单文件。直播和第三方直连不经过点播的 DASH 代理。
+内置播放器、短视频和后台音频共用原 JNI 接口。内置点播在 Android 4.4～5.1 默认使用单文件，可手动开启 DASH，Android 6.0 及以上默认开启。
+开关位于「设置 → 内置播放器设置 → 解码与渲染 → 启用 DASH 播放」。关闭后，下次取流使用 MP4，画质偏好临时映射到不高于原值的单文件档位，重新开启时恢复原偏好。
+直播和第三方直连不经过点播的 DASH 代理，下载和后台音频的独立取流策略不受开关控制。
 原有 `-PijkDash`、`-PijkDashDual`、`-PijkDashUpstream`、`-PijkApi19` 开关不再参与选择。
 `-PemuArm64` 仍仅用于需要 ARM64 模拟器的非播放器测试，未新增 ARM64 IJK。
 
-- 普通投稿在支持 DASH 的系统上请求 fnval=4048、fourk=1。普通 AAC 配合同档优先 AVC，必要时选 HEVC；
+- 普通投稿和 B 站番剧开启 DASH 后请求 fnval=4048、fourk=1。普通 AAC 配合同档优先 AVC，必要时选 HEVC；
   缺档时选择不高于请求值的最高可用档，没有合适组合则回退 MP4。不自动切换码率。
 - DASH 默认档位仍为 360P。60 帧档、4K 和 HEVC 必须有已启用且支持对应尺寸和帧率的硬件解码器。
 - `DashPlaybackProxy` 只监听回环地址，分别按源域设置媒体头、转发 Range、跟随受限 HTTPS 重定向，
@@ -105,8 +106,10 @@ Android 6.0 及以上请求 DASH，缺档或播放失败继续回退单文件。
 
 ### 源码重建与包校验
 
-原生库来自 [AktuelleKamera/ijkplayer 0ed5e6a](https://github.com/AktuelleKamera/ijkplayer/commit/0ed5e6a44b32a706afc14764e3c28b23192f606a)
-和固定版本 WolfSSL，以 API 19 为 JNI 兼容目标。在 Linux x86_64 使用官方 NDK r10e 归档
+原生库来自 [AktuelleKamera/ijkplayer fcd780d](https://github.com/AktuelleKamera/ijkplayer/commit/fcd780d737aa71ff4bd50f23353b77f73ab6a655)
+和 [wolfSSL 3c5eead](https://github.com/wolfSSL/wolfssl/tree/3c5eead44904df64e6a5a1f4ebdce377d35a849a) 构建（wolfSSL 的 [GPLv3 许可全文](../../app/src/main/res/raw/wolfssl_gpl_v3.txt) 随应用提供），以 API 19 为 JNI 兼容目标。此版本包含大尺寸 YUV 纹理渲染和 EGL 恢复修复。
+入库的 ARMv7、x86 库使用 macOS 版 NDK r10e（Rosetta）构建，沿用项目兼容补丁和 FFmpeg 配置。
+在 Linux x86_64 使用官方 NDK r10e 归档
 （SHA-256：`ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c`）可重建：
 
 ```sh
@@ -167,7 +170,9 @@ adb -s <api19-serial> shell am instrument -w -r -e kitkatFixture http://10.0.2.2
   com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest
 ```
 
-该用例验证单库包在 KitKat 关闭 DASH、加载新版 `libijkplayer.so`、走软件解码且播放进度前进。
+该用例检查 KitKat 支持手动开启 DASH 且默认使用单文件，并验证原生库加载、软件解码和播放进度。
+首次运行以上命令测试 MP4。再用同一条命令在测试类名前加 `-e legacyDashAudio http://10.0.2.2:18936/a.mp4`，
+使用上面的 15 秒双轨样片验证代理生成的 MPD、音视频双轨识别和播放时钟。
 可传 `-e legacyExpectedSdk 21` 测 Android 5.0；x86 模拟器不替代 ARMv7 真机验证。
 
 ## 播放器按钮布局
@@ -178,3 +183,17 @@ adb -s <api19-serial> shell am instrument -w -r -e kitkatFixture http://10.0.2.2
 - 「重置」只重置草稿，保存后删除当前方案并恢复原 XML。无配置或配置无效时沿用原布局。保存后重新进入播放页生效。首次编辑以规则网格为起点，未改动直接保存仍保留默认布局。
 - Qookie 使用圆盘八槽换位。圆盘设置有独立入口。编辑后仍沿用原顺序串、显隐和随心功能设置。旧顺序只列部分按钮时，保存前提示补齐槽位。
 - 回归时检查横竖屏来回切换、软旋转、长按音量、更多菜单、显隐、分 P、清晰度和直播。检查退出未保存、重置撤销、设置备份恢复。设备测试见 `PlayerLayoutEditorDeviceTest`，配置测试见 `PlayerLayoutConfigTest`。
+
+## 内置点播启动与重试
+
+- 普通视频和官方番剧优先启动播放器，弹幕、字幕等附加请求在后台执行。弹幕晚到时对齐当前进度。
+- 普通视频和官方番剧在跳转页取流超过 25 秒可点击重试。每次请求使用独立的播放参数，超时后旧请求的结果会被丢弃。
+- 播放页等待画面或 IJK 准备时，5 秒后可点播放键重新取流。前台准备超过 25 秒，或 DASH 报错时，每次起播最多自动重取一次单文件。仅缺少画面 Surface 时直接提示重试。手动重试沿用清晰度和进度，重新按 DASH 设置取流。直播、第三方源和本地播放不走该取流策略。
+- 复测时分别模拟取流断网、音视频主地址返回 403、准备中退出和恢复网络后重试。检查只启动一次、进度保留、切 P 后旧请求不覆盖新视频。实验室开启「调试日志落文件」后，按 `ijk-load` 查看地址、准备和首帧耗时，按 `ijk-proxy` 查看音视频候选序号和 HTTP 状态，按 `ijk-err` 查看播放器错误码。
+
+### 手表更多菜单与时间跳转
+
+- 普通和 Qookie 的「更多」展开时暂停控制栏自动隐藏，手动收起后恢复计时。
+- 进度跳转保留数字键盘，并提供「插入冒号」按钮，可输入总秒数、`mm:ss` 或 `hh:mm:ss`。
+
+- 画质菜单以实际选轨或服务端明确返回的档位为准；未知不猜测。已知降档在首帧后提示，网络画质偏好与兼容回退不变。

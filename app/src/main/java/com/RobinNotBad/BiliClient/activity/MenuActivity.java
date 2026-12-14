@@ -10,14 +10,14 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.text.Spannable;
 import android.text.SpannableString;
-import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.util.Log;
 import android.util.Pair;
 import android.view.KeyEvent;
-import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityManager;
+import android.widget.RelativeLayout;
 import android.widget.LinearLayout;
 
 import androidx.lifecycle.Lifecycle;
@@ -29,6 +29,7 @@ import com.RobinNotBad.BiliClient.api.MessageApi;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity;
+import com.RobinNotBad.BiliClient.activity.dynamic.FollowVideosActivity;
 import com.RobinNotBad.BiliClient.activity.live.RecommendLiveActivity;
 import com.RobinNotBad.BiliClient.activity.message.MessageActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
@@ -49,14 +50,17 @@ import com.RobinNotBad.BiliClient.adapter.MenuGridAdapter;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView;
 import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
+import com.RobinNotBad.BiliClient.util.QookieWheelPaging;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.MenuVisibility;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.RobinNotBad.BiliClient.util.UpdateLog;
+import com.RobinNotBad.BiliClient.util.UpdateLogPolicy;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
@@ -69,6 +73,9 @@ import java.util.Objects;
 //2023-07-14
 
 public class MenuActivity extends BaseActivity {
+
+    private static final String MORE_MENU_KEY = "__hidden_menu";
+    private final List<String> hiddenMenuKeys = new ArrayList<>();
 
     private String from;
     private MaterialButton dynamicButton;
@@ -84,11 +91,10 @@ public class MenuActivity extends BaseActivity {
     };
     /** 根菜单双击返回：第一次提示，2 秒内第二次才退出（兼容手表右滑模拟返回键） */
     private long lastBackPressedAt;
-    /** qookie 环形菜单当前页（>8 项时分页，翻页键固定在正上/正下） */
-    private int wheelPage = 0;
+    private int wheelPage;
     private WheelMenuView wheelMenu;
+    private View standardMenu;
     private List<String> wheelKeys;
-    private static final int WHEEL_PAGE_SIZE = 8;
 
     /**
      * 动态/消息未读数由启动后的后台任务写入 SharedPreferences。
@@ -104,6 +110,7 @@ public class MenuActivity extends BaseActivity {
                     if (SharedPreferencesUtil.DYNAMIC_UPDATE_NUM.equals(key)
                             || SharedPreferencesUtil.MESSAGE_UPDATE_NUM.equals(key)
                             || SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE.equals(key)
+                            || SharedPreferencesUtil.MENU_PRIVATE_DND.equals(key)
                             || SharedPreferencesUtil.mid.equals(key)) {
                         runOnUiThread(MenuActivity.this::refreshBadges);
                     }
@@ -118,6 +125,7 @@ public class MenuActivity extends BaseActivity {
     public static final Map<String, Pair<String, Class<? extends InstanceActivity>>> btnNames = new LinkedHashMap<>() {{
         put("recommend", new Pair<>("推荐", RecommendActivity.class));
         put("bangumi", new Pair<>("番剧", BangumiActivity.class));
+        put("movie", new Pair<>("电影", com.RobinNotBad.BiliClient.activity.video.MovieActivity.class));
         put("short_video", new Pair<>("短视频", ShortVideoPlayerActivity.class));
         put("popular", new Pair<>("热门", PopularActivity.class));
         put("hotsearch", new Pair<>("热搜", HotSearchActivity.class));
@@ -127,6 +135,7 @@ public class MenuActivity extends BaseActivity {
         put("timeline", new Pair<>("时间线", TimelineActivity.class));
         put("search", new Pair<>("搜索", SearchActivity.class));
         put("dynamic", new Pair<>("动态", DynamicActivity.class));
+        put("follow_videos", new Pair<>("关注投稿", FollowVideosActivity.class));
         put("myspace", new Pair<>("我的", MySpaceActivity.class));
         put("message", new Pair<>("消息", MessageActivity.class));
         put("local", new Pair<>("缓存", LocalListActivity.class));
@@ -157,7 +166,10 @@ public class MenuActivity extends BaseActivity {
                 setPageName(Objects.requireNonNull(btnNames.get(from)).first);
         }
 
-        findViewById(R.id.top).setOnClickListener(view -> finish());
+        // 短视频右滑后菜单可能已是任务栈最后一页，点标题不能意外回到系统界面。
+        findViewById(R.id.top).setOnClickListener(view -> {
+            if (!isTaskRoot()) finish();
+        });
 
         List<String> btnList;
 
@@ -166,42 +178,28 @@ public class MenuActivity extends BaseActivity {
 
         btnList = parseSortConf(sortConf);
 
-        if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) {
-            btnList.add(0, "login");
-            btnList.remove("dynamic");
-            btnList.remove("message");
-            btnList.remove("myspace");
+        boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+        java.util.Iterator<String> it = btnList.iterator();
+        while (it.hasNext()) {
+            String key = it.next();
+            if (!MenuVisibility.allowed(key, signedIn)) it.remove();
+            else if (!MenuVisibility.enabled(key)) {
+                hiddenMenuKeys.add(key);
+                it.remove();
+            }
         }
-
-        //入口开关：默认值见各项第二个参数，用户可在「设置 → 菜单」里关掉
-        if (!SharedPreferencesUtil.getBoolean("menu_bangumi", true)) btnList.remove("bangumi");
-        if (!SharedPreferencesUtil.getBoolean("menu_short_video", true)) btnList.remove("short_video");
-        if (!SharedPreferencesUtil.getBoolean("menu_popular", true)) btnList.remove("popular");
-        if (!SharedPreferencesUtil.getBoolean("menu_hotsearch", true)) btnList.remove("hotsearch");
-        if (!SharedPreferencesUtil.getBoolean("menu_precious", false)) btnList.remove("precious");
-        if (!SharedPreferencesUtil.getBoolean("menu_ranking", false)) btnList.remove("ranking");
-        if (!SharedPreferencesUtil.getBoolean("menu_live", false)) btnList.remove("live");
-        if (!SharedPreferencesUtil.getBoolean("menu_timeline", false)) btnList.remove("timeline");
+        if (!signedIn) btnList.add(0, "login");
+        if (!hiddenMenuKeys.isEmpty() && SharedPreferencesUtil.getBoolean(MenuVisibility.KEY_SHOW_MORE, false)) {
+            btnList.add(MORE_MENU_KEY);
+        }
 
         btnList.add("exit"); //如果你希望用户手动把退出按钮排到第一个（
-
-        //qookie 主题：主菜单用图纸轮盘式/扇叶式环形菜单，呼出后遮盖页面内容（README ①）。
-        boolean qookieOn = SharedPreferencesUtil.getBoolean(
-                SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false);
-        //背景默认透明：默认不隐藏底层页面内容（用户要求）
-        boolean hideContent = SharedPreferencesUtil.getBoolean(
-                SharedPreferencesUtil.QOOKIE_MENU_HIDE_CONTENT, false);
-        if (qookieOn) {
-            setupWheelMenu(btnList, hideContent);
-            refreshBadges();
-            checkUpdateLogOnEnter();
-            return;
-        }
 
         LinearLayout layout = findViewById(R.id.menu_layout);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 
         boolean newUi = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true);
+        allowRoundEdgeScroll(findViewById(newUi ? R.id.menu_grid : R.id.menu_scroll));
         int dynamicUpdateNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         int messageUpdateNum = MessageApi.getMenuUnreadCount();
 
@@ -216,9 +214,15 @@ public class MenuActivity extends BaseActivity {
             int menuColumns = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 2);
             if (menuColumns != 2 && menuColumns != 3) menuColumns = 2;
             menuGrid.setLayoutManager(new CustomGridManager(this, menuColumns));
-            //圆屏 + 3 列时格子很窄，布局里固定的 48dp 图标会被裁切（自查遗留项）；
-            //收窄到 40dp 并保留内边距，方屏或 2 列仍用布局默认值。
-            int menuIconSizeDp = (menuColumns == 3 && com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundUi(this)) ? 40 : 0;
+            // 160dp 圆表三列时，每格扣除左右留白后不足 40dp。
+            int menuIconSizeDp = 0;
+            if (menuColumns == 3 && getScreenProfile().roundUi) {
+                int gridWidth = window_width - menuGrid.getPaddingLeft() - menuGrid.getPaddingRight();
+                int cellPadding = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+                int available = gridWidth / menuColumns - 2 * cellPadding;
+                menuIconSizeDp = Math.max(32, Math.min(40,
+                        (int) (available / getResources().getDisplayMetrics().density)));
+            }
             //菜单是静态内容：关掉默认 item 动画避免 notifyDataSetChanged 时整格交叉淡入，
             //setHasFixedSize 减少不必要的整表布局请求，低配手表上更顺
             menuGrid.setItemAnimator(null);
@@ -241,9 +245,7 @@ public class MenuActivity extends BaseActivity {
                 int badge = 0;
                 if (btn.equals("dynamic") && dynamicUpdateNum > 0) badge = dynamicUpdateNum;
                 else if (btn.equals("message") && messageUpdateNum > 0) badge = messageUpdateNum;
-                String label = btn.equals("exit") ? "退出"
-                        : btn.equals("login") ? "登录"
-                        : Objects.requireNonNull(btnNames.get(btn)).first;
+                String label = wheelLabel(btn);
                 entries.add(new MenuGridAdapter.MenuEntry(btn, label, menuIconRes(btn), badge));
             }
             menuGridAdapter.setEntries(entries);
@@ -271,7 +273,7 @@ public class MenuActivity extends BaseActivity {
                         updateLegacyMessageBadge(messageUpdateNum);
                         break;
                     default:
-                        materialButton.setText(Objects.requireNonNull(btnNames.get(btn)).first);
+                        materialButton.setText(wheelLabel(btn));
                         break;
                 }
                 materialButton.setOnClickListener(view -> killAndJump(btn));
@@ -283,25 +285,53 @@ public class MenuActivity extends BaseActivity {
             }
         }
 
+        // Default to the standard, accessible menu, including for existing Qookie users.
+        AccessibilityManager accessibility =
+                (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        boolean touchExploration = accessibility != null && accessibility.isTouchExplorationEnabled();
+        if (QookieWheelPaging.shouldUseWheel(getScreenProfile().roundUi,
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false),
+                touchExploration)) {
+            setupWheelMenu(btnList, findViewById(newUi ? R.id.menu_grid : R.id.menu_scroll));
+        }
+
         //把 onCreate 期间可能刚刚返回的未读数补到菜单上（旧版按钮/新版徽章都走这里）
         refreshBadges();
 
-        checkUpdateLogOnEnter();
+        maybeShowUpgradeLog();
 
         Log.e("debug", "MenuActivity onCreate in: " + (System.currentTimeMillis() - time));
     }
 
-    /** 首次安装/升级后首次进主菜单自动打开当前版本更新日志。 */
-    private void checkUpdateLogOnEnter() {
-        String lastVersion = SharedPreferencesUtil.getString(SharedPreferencesUtil.last_version, "");
-        if (!BuildConfig.VERSION_NAME.equals(lastVersion)) {
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.last_version, BuildConfig.VERSION_NAME);
-            int logIndex = UpdateLog.indexOf(BuildConfig.VERSION_NAME);
-            if (logIndex >= 0) {
-                Intent logIntent = new Intent(this, UpdateLogActivity.class);
-                logIntent.putExtra("version_index", logIndex);
-                startActivity(logIntent);
-            }
+    private void maybeShowUpgradeLog() {
+        // 「last_version」是旧版 String 键，原类型保留；内部构建号另存为 Int。
+        final int current = BuildConfig.VERSION_CODE;
+        int seen = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, -1);
+        if (seen >= current) return;
+        String legacy = seen <= 0
+                ? SharedPreferencesUtil.getString(SharedPreferencesUtil.last_version, "") : "";
+        boolean installedOverOld = seen <= 0 && legacy.isEmpty() && wasPackageUpdated();
+        boolean upgraded = UpdateLogPolicy.isUpgrade(current, seen, BuildConfig.VERSION_NAME,
+                legacy, installedOverOld);
+        SharedPreferencesUtil.getSharedPreferences().edit()
+                .putInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, current)
+                .putString(SharedPreferencesUtil.last_version, BuildConfig.VERSION_NAME)
+                .apply();
+        int logIndex = UpdateLog.indexOf(BuildConfig.VERSION_NAME);
+        if (upgraded && logIndex >= 0) {
+            Intent logIntent = new Intent(this, UpdateLogActivity.class);
+            logIntent.putExtra("version_index", logIndex);
+            startActivity(logIntent);
+        }
+    }
+
+    private boolean wasPackageUpdated() {
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.lastUpdateTime > info.firstInstallTime;
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            return false;
         }
     }
 
@@ -347,89 +377,95 @@ public class MenuActivity extends BaseActivity {
             dynamicButton.setText(btnText);
         }
         if (messageButton != null) updateLegacyMessageBadge(messageNum);
-        //qookie 轮盘：动态/消息红点角标随未读数刷新（首包/后台回包都能补上）
         if (wheelMenu != null) {
             wheelMenu.setBadge("dynamic", dynamicNum);
             wheelMenu.setBadge("message", messageNum);
         }
     }
 
-    private void updateLegacyMessageBadge(int count) {
-        String label = Objects.requireNonNull(btnNames.get("message")).first;
-        if (count <= 0) {
-            messageButton.setText(label);
-            return;
-        }
-        int dotPosition = label.length() + 1;
-        SpannableString withBadge = new SpannableString(label + " ● " + count);
-        withBadge.setSpan(new ForegroundColorSpan(ThemeManager.getUnreadIndicator()), dotPosition,
-                dotPosition + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-        messageButton.setText(withBadge);
-    }
-
-    /**
-     * qookie 环形菜单：把原菜单视图隐藏，铺上图纸轮盘覆盖层。
-     * 菜单项 >8 时分页，翻页键固定在正下方（index4）；qookie 设置可切轮盘/扇叶、单击/双击。
-     */
-    private void setupWheelMenu(List<String> keys, boolean hideContent) {
+    private void setupWheelMenu(List<String> keys, View standard) {
+        MenuActivity activity = this;
+        View title = findViewById(R.id.top);
+        RelativeLayout parent = (RelativeLayout) title.getParent();
+        standardMenu = standard;
         wheelKeys = new ArrayList<>(keys);
-        //qookie 轮盘铺满全屏，顶部标题栏（页名+时钟）会与轮盘外圈重叠，不好看：qookie 下一律隐藏标题栏
-        View top = findViewById(R.id.top);
-        if (top != null) top.setVisibility(View.GONE);
-        //隐藏原菜单内容（网格/列表）由开关控制：默认透明保留底层内容可见，可开关彻底隐藏
-        View grid = findViewById(R.id.menu_grid);
-        View scroll = findViewById(R.id.menu_scroll);
-        if (hideContent) {
-            if (grid != null) grid.setVisibility(View.GONE);
-            if (scroll != null) scroll.setVisibility(View.GONE);
-        }
-
-        ViewGroup root = findViewById(android.R.id.content);
-        View overlay = LayoutInflater.from(this).inflate(R.layout.activity_menu_wheel, root, false);
-        if (!hideContent) {
-            //呼出时保留底层内容可见：覆盖层透明（README §① hideContent 可关闭）
-            overlay.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        }
-        root.addView(overlay);
-        wheelMenu = overlay.findViewById(R.id.wheel_menu);
+        wheelMenu = new WheelMenuView(this);
+        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        params.addRule(RelativeLayout.BELOW, R.id.top);
+        parent.addView(wheelMenu, params);
+        standardMenu.setVisibility(View.GONE);
         int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
         wheelMenu.setStyle(style == 1 ? WheelMenuView.STYLE_FAN : WheelMenuView.STYLE_WHEEL);
         wheelMenu.setListener(new WheelMenuView.Listener() {
             @Override public void onItemClick(String key) {
-                if ("__next".equals(key)) { wheelPage++; bindWheelPage(); return; }
-                if ("__prev".equals(key)) { wheelPage--; bindWheelPage(); return; }
-                killAndJump(key);
+                int pages = QookieWheelPaging.pageCount(wheelKeys.size());
+                if ("__next".equals(key)) {
+                    wheelPage = QookieWheelPaging.nextPage(wheelPage, pages);
+                    bindWheelPage();
+                } else if ("__prev".equals(key)) {
+                    wheelPage = QookieWheelPaging.prevPage(wheelPage, pages);
+                    bindWheelPage();
+                } else {
+                    killAndJump(key);
+                }
             }
-            @Override public void onCancel() { finish(); }
+
+            @Override public void onItemLongClick(String key) {
+                handleMenuLongClick(key);
+            }
+
+            @Override public void onSwipeBack() {
+                activity.onBackPressed();
+            }
+
+            @Override public void onCancel() {
+                parent.removeView(wheelMenu);
+                wheelMenu = null;
+                standardMenu.setVisibility(View.VISIBLE);
+            }
         });
         bindWheelPage();
     }
 
-    /** 把当前页的菜单键喂给环形菜单（含分页翻页键）。 */
+    /**
+     * 把当前页的菜单键喂给环形菜单（含分页翻页键）。
+     *
+     * <p>槽位布局见 {@link QookieWheelPaging}：0 号正上是「上一页」、4 号正下是「下一页」，
+     * 其余 6 格放内容。两个翻页键常驻（单页时整块翻页键都不放），页码由纯函数夹住，
+     * 循环翻页保证每页双向可达。空槽位不画按钮，见 WheelMenuView 的空项跳过逻辑。
+     */
     private void bindWheelPage() {
         if (wheelMenu == null || wheelKeys == null) return;
         int total = wheelKeys.size();
-        int pages = Math.max(1, (int) Math.ceil(total / (float) (WHEEL_PAGE_SIZE - 1)));
+        int pages = QookieWheelPaging.pageCount(total);
+        wheelPage = QookieWheelPaging.clampPage(wheelPage, pages);
+        java.util.List<WheelMenuView.WheelItem> items = new ArrayList<>();
         if (pages == 1) {
-            java.util.List<WheelMenuView.WheelItem> items = new ArrayList<>();
+            //单页：不占翻页槽，8 个位置全部给内容（也顺带保留 >6 项时的紧凑排布）
             for (String k : wheelKeys) items.add(wheelItem(k));
             wheelMenu.setItems(items);
             return;
         }
-        if (wheelPage < 0) wheelPage = 0;
-        if (wheelPage >= pages) wheelPage = pages - 1;
-        int perPage = WHEEL_PAGE_SIZE - 1; // 留 1 个翻页槽（index4 正下）
-        int start = wheelPage * perPage;
-        java.util.List<WheelMenuView.WheelItem> items = new ArrayList<>();
-        for (int i = 0; i < perPage; i++) {
-            int idx = start + i;
-            if (idx < total) items.add(wheelItem(wheelKeys.get(idx)));
+        int[] indices = QookieWheelPaging.contentIndices(wheelPage, total);
+        for (int slot = 0; slot < QookieWheelPaging.SLOTS; slot++) {
+            if (slot == QookieWheelPaging.PREV_SLOT) {
+                items.add(new WheelMenuView.WheelItem("__prev", "上一页", menuIconRes("__prev")));
+                continue;
+            }
+            if (slot == QookieWheelPaging.NEXT_SLOT) {
+                items.add(new WheelMenuView.WheelItem("__next", "下一页", menuIconRes("__next")));
+                continue;
+            }
+            String key = null;
+            for (int i = 0; i < QookieWheelPaging.CONTENT_SLOTS.length; i++) {
+                if (QookieWheelPaging.CONTENT_SLOTS[i] != slot) continue;
+                if (i < indices.length) key = wheelKeys.get(indices[i]);
+                break;
+            }
+            //空槽位：key 与图标都为空的占位，WheelMenuView 直接跳过不画，也不会命中
+            items.add(key != null ? wheelItem(key) : new WheelMenuView.WheelItem("", "", 0));
         }
-        //翻页键插入 index4（正下方），不足则用空占位保持相位
-        String pager = wheelPage < pages - 1 ? "__next" : "__prev";
-        while (items.size() < 4) items.add(new WheelMenuView.WheelItem("", "", 0));
-        items.add(4, new WheelMenuView.WheelItem(pager,
-                wheelPage < pages - 1 ? "下一页" : "上一页", menuIconRes(pager)));
         wheelMenu.setItems(items);
     }
 
@@ -444,7 +480,21 @@ public class MenuActivity extends BaseActivity {
     private String wheelLabel(String key) {
         if ("exit".equals(key)) return "退出";
         if ("login".equals(key)) return "登录";
+        if (MORE_MENU_KEY.equals(key)) return getString(R.string.menu_sections_more);
         return Objects.requireNonNull(btnNames.get(key)).first;
+    }
+
+    private void updateLegacyMessageBadge(int count) {
+        String label = Objects.requireNonNull(btnNames.get("message")).first;
+        if (count <= 0) {
+            messageButton.setText(label);
+            return;
+        }
+        int dotPosition = label.length() + 1;
+        SpannableString withBadge = new SpannableString(label + " ● " + count);
+        withBadge.setSpan(new ForegroundColorSpan(ThemeManager.getUnreadIndicator()), dotPosition,
+                dotPosition + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        messageButton.setText(withBadge);
     }
 
     @Override
@@ -477,6 +527,7 @@ public class MenuActivity extends BaseActivity {
                 return R.drawable.icon_home;
             case "bangumi":
                 return R.drawable.icon_bangumi;
+            case "movie":
             case "short_video":
                 return R.drawable.icon_play_16;
             case "popular":
@@ -495,6 +546,8 @@ public class MenuActivity extends BaseActivity {
                 return R.drawable.icon_search;
             case "dynamic":
                 return R.drawable.icon_followings;
+            case "follow_videos":
+                return R.drawable.icon_play_16;
             case "myspace":
             case "login":
                 return R.drawable.icon_person;
@@ -517,8 +570,6 @@ public class MenuActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
-        //qookie 主题下菜单依旧可以右滑/返回键关闭（用户要求）：沿用下面的双击退出逻辑，
-        //不再无条件禁用。菜单里的「退出」按钮仍然保留。
         //沿用「禁用返回键」开关：开启时返回仍然不退出，只能用菜单里的退出按钮
         if (SharedPreferencesUtil.getBoolean("back_disable", false)) return;
         long now = SystemClock.uptimeMillis();
@@ -563,11 +614,33 @@ public class MenuActivity extends BaseActivity {
     }
 
     private void killAndJump(String name) {
+        if (MORE_MENU_KEY.equals(name)) {
+            boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+            ArrayList<String> choices = new ArrayList<>();
+            for (String key : hiddenMenuKeys) {
+                if (MenuVisibility.allowed(key, signedIn)) choices.add(key);
+            }
+            if (choices.isEmpty()) return;
+            String[] labels = new String[choices.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = wheelLabel(choices.get(i));
+            new AdaptiveDialog.Builder(this)
+                    .setTitle(R.string.menu_sections_more)
+                    .setItems(labels, (dialog, which) -> {
+                        String key = choices.get(which);
+                        if (MenuVisibility.allowed(key, SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0))
+                            killAndJump(key);
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
         if ("exit".equals(name)) {
             confirmExit();
             return;
         }
         if (btnNames.containsKey(name)) {
+            if (!MenuVisibility.allowed(name, SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0))
+                return;
             Class<? extends InstanceActivity> target = Objects.requireNonNull(btnNames.get(name)).second;
             InstanceActivity top = BiliTerminal.getInstanceActivityOnTop();
             //只有「点的正是菜单打开时所在的那一页，且那一页真的还活着」才只关菜单回旧页。
@@ -623,45 +696,8 @@ public class MenuActivity extends BaseActivity {
         finish();
     }
 
-    /**
-     * 解析「菜单排序」配置。
-     *
-     * <p>老实现要求「配置项数 == btnNames.size()」，于是每加一个菜单项，所有人的自定义顺序都会被打回
-     * 默认顺序。这里改成：只校验每一项都是已知 key（脏配置才回默认），然后把本次新增的项按默认顺序
-     * 补到末尾——加「短视频」入口不会再把老用户的排序清掉。
-     */
     private List<String> parseSortConf(String sortConf) {
-        if (TextUtils.isEmpty(sortConf)) return getDefaultSortList();
-        List<String> parsed = new ArrayList<>();
-        for (String name : sortConf.split(";")) {
-            if (TextUtils.isEmpty(name)) continue;
-            if (!btnNames.containsKey(name)) return getDefaultSortList();
-            if (!parsed.contains(name)) parsed.add(name);
-        }
-        for (String name : getDefaultSortList()) {
-            if (!parsed.contains(name)) parsed.add(name);
-        }
-        return parsed;
-    }
-
-    private List<String> getDefaultSortList() {
-        return new ArrayList<>() {{
-            add("recommend");
-            add("bangumi");
-            add("short_video");
-            add("popular");
-            add("hotsearch");
-            add("precious");
-            add("ranking");
-            add("live");
-            add("timeline");
-            add("search");
-            add("dynamic");
-            add("myspace");
-            add("message");
-            add("local");
-            add("settings");
-        }};
+        return MenuVisibility.sortedKeys(sortConf, btnNames.keySet());
     }
 
     @Override

@@ -15,6 +15,75 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = 33, application = android.app.Application.class)
 public class DashPlaybackTracksTest {
+    private static PlayerData prefetched() {
+        PlayerData data = new PlayerData();
+        data.aid = 1;
+        data.cid = 2;
+        data.requestedQn = 80;
+        data.qn = data.actualQn = 64;
+        data.timeStamp = 123;
+        data.forceProgressMs = 4567;
+        return data;
+    }
+
+    private static DashData tracks(int... ids) {
+        DashData dash = new DashData();
+        DashAudioStream audio = new DashAudioStream();
+        audio.id = 30280;
+        audio.codecs = "mp4a.40.2";
+        audio.baseUrl = "https://example.org/audio.m4s";
+        dash.audioStreams.add(audio);
+        for (int id : ids) {
+            DashVideoStream video = new DashVideoStream();
+            video.id = id;
+            video.codecid = 7;
+            video.baseUrl = "https://example.org/" + id + ".m4s";
+            dash.videoStreams.add(video);
+        }
+        return dash;
+    }
+
+    @Test public void mp4HistoryDoesNotCapFirstDashRequestOrSelection() {
+        PlayerData first = prefetched();
+        assertTrue(PlayerApi.prepareVideoDash(first, true));
+        assertEquals(80, first.qn);
+        assertEquals(0, first.actualQn);
+        assertEquals(0, first.timeStamp);
+        assertEquals(4567, first.forceProgressMs);
+        first.dashData = tracks(64, 80);
+        assertTrue(PlayerApi.selectPlaybackTracks(first));
+        assertEquals(80, first.actualQn);
+        assertEquals("https://example.org/80.m4s", first.videoUrl);
+    }
+
+    @Test public void onlyReturnedTracksCountEvenIfMenuAdvertises1080() {
+        PlayerData first = prefetched();
+        first.qnValueList = new int[]{80, 64};
+        assertTrue(PlayerApi.prepareVideoDash(first, true));
+        first.dashData = tracks(64);
+        assertTrue(PlayerApi.selectPlaybackTracks(first));
+        assertEquals(80, first.requestedQn);
+        assertEquals(64, first.actualQn);
+        assertArrayEquals(new int[]{64}, first.qnValueList);
+    }
+
+    @Test public void freshManualRequestAndLegacySingleFileKeepTheirTargets() {
+        PlayerData manual = prefetched();
+        manual.actualQn = 0;
+        manual.requestedQn = manual.qn = 64;
+        assertTrue(PlayerApi.prepareVideoDash(manual, true));
+        manual.dashData = tracks(80, 64);
+        assertTrue(PlayerApi.selectPlaybackTracks(manual));
+        assertEquals(64, manual.actualQn);
+
+        PlayerData legacy = prefetched();
+        assertFalse(PlayerApi.prepareVideoDash(legacy, false));
+        assertEquals(123, legacy.timeStamp);
+        assertEquals(64, legacy.qn);
+        assertEquals(64, legacy.actualQn);
+        assertEquals(80, legacy.requestedQn);
+    }
+
     @Test public void requiresExactAvcAndAacInsteadOfFirstOrPremiumTrack() {
         PlayerData data = new PlayerData();
         data.dashData = new DashData();

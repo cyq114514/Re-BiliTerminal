@@ -111,6 +111,45 @@ public class RefreshMainActivity extends InstanceActivity {
             pageTitle.setLayoutParams(lp);
         }
     }
+
+    /** 顶栏刷新按钮显示开关（上游主线保留；本地随滚动 chip 方案下仍用于长按入口判定）。 */
+    protected boolean shouldShowRefreshButton() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true);
+    }
+
+    /**
+     * 绑定顶栏/时钟的长按刷新入口（上游主线工具方法）。
+     * 本地主页改为随滚动 chip 承载点击刷新，但圆屏长按标题栏、方屏长按时钟的刷新入口仍由此判定。
+     */
+    static boolean bindRefreshActions(View button, View titleBar, View clock,
+                                      boolean round, boolean showButton, Runnable refresh) {
+        boolean show = refresh != null && !round && showButton;
+        if (button != null) {
+            button.setVisibility(show ? View.VISIBLE : View.GONE);
+            button.setOnClickListener(show ? v -> refresh.run() : null);
+        }
+        View.OnLongClickListener action = refresh == null ? null : v -> {
+            refresh.run();
+            return true;
+        };
+        if (round && titleBar != null) setRefreshLongClick(titleBar, action);
+        if (clock != null) setRefreshLongClick(clock, action);
+        return show;
+    }
+
+    private static void setRefreshLongClick(View view, View.OnLongClickListener action) {
+        view.setOnLongClickListener(action);
+        view.setLongClickable(action != null);
+        if (action != null) {
+            androidx.core.view.ViewCompat.replaceAccessibilityAction(view,
+                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+                    view.getResources().getString(R.string.refresh), (v, args) -> action.onLongClick(v));
+        } else {
+            androidx.core.view.ViewCompat.removeAccessibilityAction(view,
+                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_LONG_CLICK);
+        }
+    }
+
     private SwipeRefreshLayout.OnRefreshListener refreshListener;
 
     /**

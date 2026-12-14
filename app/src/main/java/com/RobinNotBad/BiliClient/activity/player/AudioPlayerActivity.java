@@ -64,6 +64,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 音量键之间的百分比数字（用户反馈 2026-11-08：键和滑条挤一行会互相遮挡，拆成两行后补个读数） */
     private TextView volPercent;
     private TextView btnPlayMode;
+    private TextView btnAbLoop;
     private TextView btnSleepTimer;
     /** 顶栏倍速按钮文字：点开显示当前倍速，圆屏菜单标签走 contentDescription */
     private TextView speedText;
@@ -151,9 +152,27 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         int minTouch = (int) (36 * density + 0.5f);      // 手表触控下限
         int sideBtn = Math.max((int) (widthPx * 0.20f), minTouch);
         int playBtn = Math.max((int) (widthPx * 0.26f), minTouch);
+        VideoCard item = AudioQueue.get().current();
+        boolean compactCache = item != null
+                && CacheAudioControls.pinFirst(item.localPath, widthPx, heightPx, density);
+        if (compactCache) {
+            int maxHeight = CacheAudioControls.heightCap(heightPx, density);
+            sideBtn = Math.min(sideBtn, maxHeight);
+            playBtn = Math.min(playBtn, maxHeight);
+        }
         applySize(findViewById(R.id.btnPrev), sideBtn, sideBtn);
         applySize(findViewById(R.id.btnNext), sideBtn, sideBtn);
         applyPlayButtonSize(playBtn, gap);
+        if (compactCache) {
+            View row = findViewById(R.id.controls);
+            if (row != null && row.getParent() instanceof android.widget.LinearLayout) {
+                android.widget.LinearLayout column = (android.widget.LinearLayout) row.getParent();
+                if (column.indexOfChild(row) > 0) {
+                    column.removeView(row);
+                    column.addView(row, 0);
+                }
+            }
+        }
     }
 
     private void applySize(android.view.View view, int width, int height) {
@@ -329,6 +348,16 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             btnPlayMode.setText(AudioQueue.playModeName(AudioQueue.get().getPlayMode()));
         }
 
+        btnAbLoop = findViewById(R.id.btnAbLoop);
+        if (btnAbLoop != null) {
+            btnAbLoop.setOnClickListener(v -> AudioPlayerService.cycleAbLoop());
+            btnAbLoop.setOnLongClickListener(v -> {
+                if (AudioPlayerService.getAbStartMs() < 0) return false;
+                AudioPlayerService.cancelAbLoop();
+                return true;
+            });
+        }
+
         //定时关闭：计时在服务里跑（退出本页仍生效），本页只负责选择与显示剩余
         btnSleepTimer = findViewById(R.id.btnSleepTimer);
         if (btnSleepTimer != null) {
@@ -425,6 +454,14 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             tvPosition.setText(formatTime(position));
         }
         tvDuration.setText(formatTime(duration));
+        if (btnAbLoop != null) {
+            int start = AudioPlayerService.getAbStartMs();
+            int end = AudioPlayerService.getAbEndMs();
+            btnAbLoop.setEnabled(duration > 1000 || start >= 0);
+            btnAbLoop.setText(end >= 0 ? getString(R.string.audio_ab_stop, formatTime(start), formatTime(end))
+                    : start >= 0 ? getString(R.string.audio_ab_set_b, formatTime(start))
+                    : getString(R.string.audio_ab_set_a));
+        }
         btnPlay.setImageResource(AudioPlayerService.isPlaying()
                 ? R.drawable.btn_player_pause : R.drawable.btn_player_play);
         if (lockScreenActive && lockTitle != null) lockTitle.setText(item.title);

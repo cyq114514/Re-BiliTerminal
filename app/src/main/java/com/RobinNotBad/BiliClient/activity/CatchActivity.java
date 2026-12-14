@@ -19,11 +19,9 @@ import com.RobinNotBad.BiliClient.model.ApiResult;
 import com.RobinNotBad.BiliClient.service.DownloadService;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CrashTrace;
-import com.RobinNotBad.BiliClient.util.CrashUploader;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
-import com.google.android.material.button.MaterialButton;
 
 public class CatchActivity extends BaseActivity {
     private boolean openStack = false;
@@ -36,7 +34,6 @@ public class CatchActivity extends BaseActivity {
 
         TextView reason_view = findViewById(R.id.catch_reason);
         TextView stack_view = findViewById(R.id.stack);
-        MaterialButton btn_upload = findViewById(R.id.upload_btn);
 
         Intent intent = getIntent();
         String stack = intent.getStringExtra("stack");
@@ -67,27 +64,7 @@ public class CatchActivity extends BaseActivity {
 
         } else finish();
 
-        //原来正常崩溃时这个按钮被 GONE 掉，用户没有任何手动重传入口，
-        //队列里积压的记录只能干等下次启动。现在改成常显的「重新上报未发出的记录」
-        btn_upload.setVisibility(android.view.View.VISIBLE);
-        btn_upload.setText("重新上报未发出的记录");
-        btn_upload.setOnClickListener(view -> {
-            btn_upload.setEnabled(false);
-            btn_upload.setText("正在重新上报…");
-            CenterThreadPool.run(() -> {
-                int sent = CrashUploader.pendingCount(CatchActivity.this);
-                CrashUploader.flushPending(CatchActivity.this);
-                int left = CrashUploader.pendingCount(CatchActivity.this);
-                int http = CrashUploader.lastHttpCode();
-                CenterThreadPool.runOnUiThread(() -> {
-                    btn_upload.setEnabled(true);
-                    btn_upload.setText("重新上报未发出的记录（待发 " + left + "）\n上次结果：HTTP "
-                            + (http < 0 ? "未连上" : http) + "，原待发 " + sent + " 条");
-                });
-            });
-        });
-        btn_upload.setText("重新上报未发出的记录（待发 " + CrashUploader.pendingCount(this) + "）");
-
+        // 独立 :crash 进程可能持有旧偏好；只允许重启后由主进程按当前设置补发。
         findViewById(R.id.restart_btn).setOnClickListener(view -> {
             finish();
             stopService(new Intent(this, DownloadService.class));

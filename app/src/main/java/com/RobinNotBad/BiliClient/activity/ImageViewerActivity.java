@@ -5,7 +5,10 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Gravity;
 import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -97,30 +100,15 @@ public class ImageViewerActivity extends BaseActivity {
         TextView textView = findViewById(R.id.text_page);
 
         ImageButton download = findViewById(R.id.btn_download);
-        //圆屏适配（2026-12-06 反馈：圆表上图片下载键点不到，1.4.5 起又回到左下角 8%W/6%H 内缩）：
-        //下载键改放圆屏「下巴」正中。圆表左下角那块几何上仍在圆外，按钮画得出来、点不到；
-        //水平中线处的圆弧一直延伸到屏幕底边，居中 + 底部 10dp 呼吸位才完整落在圆内。
-        //本页是 NoSwipe/沉浸式，不吃 BaseActivity 的内容内缩，只能在这里自己摆。
+        // 圆屏底部可用宽度向两侧快速收窄，把下载和页码作为一组居中。
         if (com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundLayoutEnabled(this)) {
-            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-            int edgeBottom = Math.max(1, Math.round(dm.density * 10f));
-            android.widget.RelativeLayout.LayoutParams dl = (android.widget.RelativeLayout.LayoutParams) download.getLayoutParams();
-            dl.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_START);
-            dl.removeRule(android.widget.RelativeLayout.ALIGN_PARENT_LEFT);
-            dl.addRule(android.widget.RelativeLayout.CENTER_HORIZONTAL);
-            dl.leftMargin = 0;
-            dl.rightMargin = 0;
-            dl.bottomMargin = edgeBottom;
-            download.setLayoutParams(dl);
-            //页码只做原来的角部内缩，位置口径不动（本次只挪下载键）
-            View pageText = findViewById(R.id.text_page);
-            if (pageText != null) {
-                int cornerInset = (int) (dm.widthPixels * 0.08);
-                int bottomInset = (int) (dm.heightPixels * 0.06);
-                android.widget.RelativeLayout.LayoutParams pl = (android.widget.RelativeLayout.LayoutParams) pageText.getLayoutParams();
-                pl.setMargins(0, 0, cornerInset, bottomInset);
-                pageText.setLayoutParams(pl);
-            }
+            placeRoundImageActions(download, textView);
+        }
+        int totalImages = imageList == null ? 0 : imageList.size();
+        if (totalImages > 0) textView.setText(getString(R.string.image_page_fmt, 1, totalImages));
+        else {
+            download.setVisibility(View.GONE);
+            textView.setVisibility(View.GONE);
         }
         download.setOnClickListener(v -> {
             long time_now = System.currentTimeMillis();
@@ -191,7 +179,7 @@ public class ImageViewerActivity extends BaseActivity {
             public void onPageScrolled(int position, float positionOffset, int positionOffsetPixels) {
                 if (positionOffset % 1 == 0)
                     //文案进 strings（适配审计 P3；DESIGN.md 硬编码文案约定）
-                    textView.setText(getString(R.string.image_page_fmt, position + 1, imageList.size()));
+                    textView.setText(getString(R.string.image_page_fmt, position + 1, totalImages));
             }
 
             @Override
@@ -204,6 +192,31 @@ public class ImageViewerActivity extends BaseActivity {
 
             }
         });
+    }
+
+    private void placeRoundImageActions(ImageButton download, TextView pageText) {
+        RelativeLayout parent = (RelativeLayout) download.getParent();
+        parent.removeView(download);
+        parent.removeView(pageText);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.addView(download, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams pageParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        float density = getResources().getDisplayMetrics().density;
+        pageParams.leftMargin = Math.round(6 * density);
+        pageText.setSingleLine();
+        actions.addView(pageText, pageParams);
+
+        RelativeLayout.LayoutParams row = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        row.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        row.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        row.bottomMargin = Math.round(16 * density);
+        parent.addView(actions, row);
     }
 
 }

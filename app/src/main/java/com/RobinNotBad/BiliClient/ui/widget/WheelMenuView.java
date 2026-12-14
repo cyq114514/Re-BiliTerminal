@@ -28,9 +28,9 @@ import java.util.List;
  * </pre>
  * 扇叶式（gen_fan）：8 等分径向分隔线，中心取消键 rin=56。
  *
- * <p>交互（用户要求）：长按不跳转；长按时拖动手指到某按钮只显示该按钮名称（悬停反馈），
+ * <p>交互：推荐按钮原位置长按保留经典菜单的刷新操作；长按拖动只显示名称，
  * 也不跳转；只有点击（按下与抬起都在同一按钮、且未进入长按拖动）才触发跳转。
- * 中心取消键点击关闭。背景默认透明。
+ * 中心取消键返回经典菜单。
  *
  * <p>qookie 增强：按下按钮显示半透明填充 + 图标放大的按压反馈；动态/消息按钮支持未读红点角标。
  */
@@ -81,11 +81,21 @@ public class WheelMenuView extends View {
             this.iconRes = iconRes;
             this.badge = badge;
         }
+
+        /**
+         * 空占位：分页时用来对齐相位（比如末页只放得下 4 项，尾部两格留空）。
+         * 空项不画圆、不命中——旧实现照画圆底却不画图标，用户看到 5 个空白圆，点了也没反应。
+         */
+        public boolean isEmpty() {
+            return (key == null || key.isEmpty()) && iconRes == 0;
+        }
     }
 
     public interface Listener {
         void onItemClick(String key);
         void onCancel();
+        default void onSwipeBack() { onCancel(); }
+        default void onItemLongClick(String key) {}
     }
 
     private final List<WheelItem> items = new ArrayList<>();
@@ -99,6 +109,7 @@ public class WheelMenuView extends View {
     // —— 交互状态 ——
     private int downIndex = -1;       // 按下命中的按钮
     private boolean downOnCancel = false;
+    private boolean multiTouch;
     private long downTime;
     private boolean longPressMode = false; // 已进入长按悬停浏览态（不跳转）
     private boolean movedOffDown = false;  // 手指移离了按下的按钮
@@ -107,7 +118,7 @@ public class WheelMenuView extends View {
     private boolean pressedCancel = false;
 
     // —— 右滑关闭菜单 ——
-    // 本 View 铺满全屏且 onTouchEvent 全返回 true（吞掉所有触摸），
+    // 本 View 处理所在菜单区域的触摸，
     // 系统窗口级 windowSwipeToDismiss 收不到事件；因此必须自己识别右滑手势并关闭菜单。
     private float swipeStartX = -1f, swipeStartY = -1f;
     private boolean swipeDismissing = false;
@@ -222,6 +233,7 @@ public class WheelMenuView extends View {
 
         for (int i = 0; i < n; i++) {
             WheelItem item = items.get(i);
+            if (item.isEmpty()) continue; //空占位只占相位，不画
             double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
             float bx = ox + (float) (ring * Math.cos(a)) * s;
             float by = cy0 + (float) (ring * Math.sin(a)) * s;
@@ -284,6 +296,7 @@ public class WheelMenuView extends View {
         int best = -1;
         float bestD = (BUTTON_R + 6f) * s;
         for (int i = 0; i < n; i++) {
+            if (items.get(i).isEmpty()) continue; //空占位不可点
             double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
             float bx = (float) (ring * Math.cos(a)) * s;
             float by = (float) (ring * Math.sin(a)) * s;
@@ -312,6 +325,7 @@ public class WheelMenuView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 resetTouch();
+                multiTouch = false;
                 swipeStartX = px;
                 swipeStartY = py;
                 int hit = hitTest(px, py);
@@ -329,14 +343,21 @@ public class WheelMenuView extends View {
                 invalidate();
                 return true;
             }
+            case MotionEvent.ACTION_POINTER_DOWN:
+                multiTouch = true;
+                resetTouch();
+                invalidate();
+                return true;
             case MotionEvent.ACTION_MOVE: {
-                //右滑关闭：本 View 全屏吞事件，系统 windowSwipeToDismiss 收不到，
+                if (multiTouch) return true;
+                //右滑关闭：本 View 消费菜单区域触摸，系统 windowSwipeToDismiss 收不到，
                 //必须自己识别。横向右移超过阈值且明显大于纵向位移才算右滑，
                 //避免与"长按悬停浏览"和"圆周按钮点击"冲突。
                 if (swipeStartX >= 0f) {
                     float dx = px - swipeStartX;
                     float dy = py - swipeStartY;
                     if (dx > swipeThreshold() && dx > Math.abs(dy) * SWIPE_DOMINANCE) {
+                        movedOffDown = true;
                         if (!swipeDismissing) {
                             swipeDismissing = true;
                             //右滑一旦成立，清掉按压反馈与悬停，避免误显示按钮名
@@ -368,6 +389,7 @@ public class WheelMenuView extends View {
                 return true;
             }
             case MotionEvent.ACTION_UP: {
+                if (multiTouch) return true;
                 long held = e.getEventTime() - downTime;
                 if (held >= LONG_PRESS_MS) longPressMode = true;
                 int hit = hitTest(px, py);
@@ -378,13 +400,19 @@ public class WheelMenuView extends View {
                 boolean wasDownCancel = downOnCancel;
                 resetTouch();
                 invalidate();
-                //右滑优先：一旦判定为右滑关闭，触发 onCancel（MenuActivity 里是 finish）且不跳转
+                //右滑优先：一旦判定为右滑关闭，触发 onSwipeBack 且不跳转
                 if (wasSwipe) {
-                    if (listener != null) listener.onCancel();
+                    if (listener != null) listener.onSwipeBack();
                     return true;
                 }
-                // 长按态一律不跳转（含长按后抬起、长按拖动）
-                if (wasLongPress) return true;
+                // Preserve the standard menu's stationary long-press refresh; dragging never navigates.
+                if (wasLongPress) {
+                    if (!wasMoved && wasDownIndex >= 0 && hit == wasDownIndex && hit < items.size()
+                            && listener != null && "recommend".equals(items.get(hit).key)) {
+                        listener.onItemLongClick(items.get(hit).key);
+                    }
+                    return true;
+                }
                 // 只有"按下与抬起都在同一按钮、且未进入长按"才算点击 → 跳转
                 if (!wasMoved && wasDownIndex >= 0 && hit == wasDownIndex && hit < items.size()) {
                     if (listener != null) listener.onItemClick(items.get(hit).key);

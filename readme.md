@@ -4,7 +4,7 @@
 
 哔哩终端（BiliClient）的**非官方**二次开发分支 · 轻量第三方 B 站 Android 客户端
 
-当前版本 **1.5.0**（`versionCode 20261212`）· 基于哔哩终端 2.9.8 · 许可 GPL-3.0
+当前版本 **1.5.2**（`versionCode 20261214`）· 基于哔哩终端 2.9.8 · 许可 GPL-3.0
 
 [下载最新版](https://github.com/cyq114514/Re-BiliTerminal/releases/latest)　|　[官网](https://re-biliterminal.netlify.app/)　|　[备用官网（GitHub Pages）](https://cyq114514.github.io/Re-BiliTerminal/)　|　[更新日志](docs/更新日志.md)　|　[Vibe Coding 声明](#vibe-coding-声明)
 
@@ -293,7 +293,7 @@ site/ netlify/ supabase/   官网静态页、Netlify Functions、控制台索引
 ## 技术栈
 
 - **语言 / 界面**：Java + XML（`minSdk 19`，无 Kotlin、无 Compose）
-- **播放器**：`ijkplayer-java`（模块内置，源自 [bilibili/ijkplayer](https://github.com/bilibili/ijkplayer)）
+- **播放器**：内置 `ijkplayer-java` 封装，源自 [bilibili/ijkplayer](https://github.com/bilibili/ijkplayer)；原生播放内核基于 [AktuelleKamera/ijkplayer](https://github.com/AktuelleKamera/ijkplayer)。
 - **弹幕**：`DanmakuFlameMaster`（模块内置，已打本地补丁）
 - **网络 / 解析**：OkHttp 3.12.13 · Gson 2.8.9 · protobuf-javalite（弹幕协议）
 - **其他**：Glide、EventBus、jsoup、PhotoView、zxing、Brotli（`brotlij` JNI 模块）
@@ -320,7 +320,9 @@ site/ netlify/ supabase/   官网静态页、Netlify Functions、控制台索引
 - [腕上哔哩](https://github.com/luern0313/WristBilibili) —— 部分开源代码与 API 收集参考。
 - [Re:WearBili](https://github.com/SpaceXC/Re-WearBili) —— 兄弟项目，全新 UI 与动效；v1.1.6 起的"新版美学设计"（卡片语言、氛围背景、圆形主菜单、按压反馈）移植自其开源设计语言，可在设置→界面中关闭。
 - [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) —— 番剧进度口径与动态侧部分接口实现参考。
-- [bilibili/ijkplayer](https://github.com/bilibili/ijkplayer) —— 播放内核。
+- [AktuelleKamera/ijkplayer](https://github.com/AktuelleKamera/ijkplayer) —— 当前原生播放内核的上游分支。
+- [bilibili/ijkplayer](https://github.com/bilibili/ijkplayer) —— IJK 播放器原始项目。
+- [wolfSSL](https://github.com/wolfSSL/wolfssl) —— IJK/FFmpeg 原生内核的 TLS 后端。Copyright © 2006–2026 wolfSSL Inc.；[GPLv3 许可证全文](app/src/main/res/raw/wolfssl_gpl_v3.txt)、[对应 wolfSSL 源码](https://github.com/wolfSSL/wolfssl/tree/3c5eead44904df64e6a5a1f4ebdce377d35a849a)、[本项目的原生库构建说明](docs/modules/player.md)。
 
 本分支为**非官方构建**，与哔哩哔哩（Bilibili）官方及上游项目均无隶属关系。
 使用中遇到的问题请**在本仓库提 Issue**，请勿反馈至官方或上游渠道。

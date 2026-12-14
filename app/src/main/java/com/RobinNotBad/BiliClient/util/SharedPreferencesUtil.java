@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
  * #以下代码部分来源于腕上哔哩的开源项目，有修改。感谢开源者做出的贡献！
  */
 public class SharedPreferencesUtil {
+    public static final String DOWNLOAD_MP4_RESUME = "download_mp4_resume";
     public static final String LINK_ENABLE = "link_enable";
     public static final String MENU_SORT = "menu_sort";
     //番剧页是否显示「推荐」页签（关闭后退化为 追番/索引/新番 三页签）
@@ -24,6 +25,7 @@ public class SharedPreferencesUtil {
     public static final String DYNAMIC_UPDATE_CHECK_ENABLE = "dynamic_update_check_enable";
     public static final String DYNAMIC_UPDATE_NUM = "dynamic_update_num";
     public static final String MESSAGE_UPDATE_CHECK_ENABLE = "message_update_check_enable";
+    public static final String MENU_PRIVATE_DND = "menu_private_dnd";
     public static final String MESSAGE_UPDATE_NUM = "message_update_num";
     public static final String PRIVATE_MSG_UNREAD_BADGE_ENABLE = "private_msg_unread_badge_enable";
     public static final String PRIVATE_MSG_AUTO_READ_ENABLE = "private_msg_auto_read_enable";
@@ -74,6 +76,7 @@ public class SharedPreferencesUtil {
      */
     public static final String PLAYER_UI_STYLE = "player_ui_style";
     public static final String PLAYER_LAYOUTS = "player_button_layouts_v1";
+    public static final String PLAYER_HIDE_PLAY_BUTTON = "player_hide_play_button";
     /** qookie 圆盘左上加号(-38°)绑定的功能下标，见 QookieHudView.PLUS_ACTIONS */
     public static final String PLAYER_QOOKIE_PLUS_TOP = "player_qookie_plus_top";
     /** qookie 圆盘左下加号(142°)绑定的功能下标，见 QookieHudView.PLUS_ACTIONS */
@@ -90,7 +93,7 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_QOOKIE_CAP_ACTION = "player_qookie_cap_action";
     /** qookie 按钮背景透明度 0~100（默认 100） */
     public static final String PLAYER_QOOKIE_BG_ALPHA = "player_qookie_bg_alpha";
-    /** qookie 按钮图标颜色是否随主题色（默认开=主题色，关闭=白色） */
+    /** Qookie 普通态按钮图标用主题色（默认）还是纯白。 */
     public static final String PLAYER_QOOKIE_ICON_FOLLOW_THEME = "player_qookie_icon_follow_theme";
     /**
      * qookie 圆周按钮显示顺序串（逗号分隔的按钮 id）。空/缺省=全部按钮按默认顺序显示。
@@ -109,41 +112,29 @@ public class SharedPreferencesUtil {
      * 前置条件：设备被识别为圆屏，或已打开「圆屏适配」；不满足时开关会被回滚。
      */
     public static final String PLAYER_QOOKIE_GLOBAL_ENABLE = "player_qookie_global_enable";
-    /**
-     * 圆屏用户首次询问是否启用 qookie 主题的弹窗是否已展示过（弹一次后不再弹）。
-     * 触发条件：开启圆屏适配(KEY_ROUND_ENABLED) 或设备被自动识别为圆屏，且 qookie 主题未开。
-     */
-    public static final String QOOKIE_ROUND_PROMPT_SHOWN = "qookie_round_prompt_shown";
-    // ---- qookie 环形菜单（图纸 gen_wheel 轮盘式 / gen_fan 扇叶式）----
-    /** 主菜单是否使用 qookie 环形菜单：0=轮盘式(gen_wheel)，1=扇叶式(gen_fan)。仅 qookie 主题开启时生效 */
-    public static final String QOOKIE_MENU_STYLE = "qookie_menu_style";
-    /** 环形菜单按钮是否双击才触发跳转（README：松手不跳转，可设置为双击触发）。默认关=单击跳转 */
-    public static final String QOOKIE_MENU_DOUBLE_TAP = "qookie_menu_double_tap";
-    /** 环形菜单呼出时是否隐藏页面内容（README：避免半透明重叠）。默认开 */
-    public static final String QOOKIE_MENU_HIDE_CONTENT = "qookie_menu_hide_content";
-    /** 环形菜单呼出灵敏度（滑动触发阈值，dp），数值项：默认 24 */
-    public static final String QOOKIE_MENU_SENSITIVITY = "qookie_menu_sensitivity";
-    // ---- qookie 私信设置 ----
-    /** 长按「发私信」弓形键是否回到底部（README §6）。默认开 */
+    public static final String QOOKIE_PM_COMPOSE_ENABLE = "qookie_pm_compose_enable";
     public static final String QOOKIE_PM_LONG_PRESS_BOTTOM = "qookie_pm_long_press_bottom";
-    /** 发私信键滚动隐藏的累计距离阈值（dp），数值项：默认 48 */
     public static final String QOOKIE_PM_HIDE_THRESHOLD_DP = "qookie_pm_hide_threshold_dp";
-    // ---- qookie 页面样式设置 ----
-    /** 视频卡片样式：开=封面铺满整卡+顶部渐变黑罩+单行滚动标题；关闭保持原版左图右文。默认关。不再要求 qookie 主题 */
+    public static final String QOOKIE_MENU_ENABLE = "qookie_menu_enable";
+    public static final String QOOKIE_MENU_STYLE = "qookie_menu_style";
+    // 本地保留：菜单呼出隐藏内容 / 呼出灵敏度（上游主线尚未纳入设置项）
+    public static final String QOOKIE_MENU_HIDE_CONTENT = "qookie_menu_hide_content";
+    public static final String QOOKIE_MENU_SENSITIVITY = "qookie_menu_sensitivity";
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
-    /** 封面卡片「仅在推荐页启用」：开=只在推荐页用封面卡片样式，其它页面仍原版左图右文；默认关 */
     public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
+    public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";
+    // —— 本地保留：随滚动刷新 chip / 屏幕正中滚动 / 圆屏首次 qookie 提示（上游主线尚无）——
     /** 下拉刷新页顶部随滚动的刷新按钮显示开关。默认开 */
     public static final String REFRESH_SCROLL_BUTTON_ENABLE = "refresh_scroll_button_enable";
     /** 所有列表页从屏幕正中间开始滚动、最下方内容也能滚到屏幕正中。默认开 */
     public static final String SCREEN_CENTER_SCROLL_ENABLE = "screen_center_scroll_enable";
+    /** 圆屏用户首次询问是否启用 qookie 主题的弹窗是否已展示过（弹一次后不再弹）。 */
+    public static final String QOOKIE_ROUND_PROMPT_SHOWN = "qookie_round_prompt_shown";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";
     public static final String PRIVACY_MODE = "privacy_mode";
-    //主页顶栏刷新按钮显示开关（1.3.3）：已废弃（测52）——顶栏固定按钮让位给随滚动 chip，
-    //该键不再有任何读取方，设置项与文案已删除；保留常量仅为兼容老备份导入（备份白名单仍收录此键）。
-    //刷新入口现在由 REFRESH_SCROLL_BUTTON_ENABLE 控制。
+    //主页顶栏刷新按钮显示开关（1.3.3 反馈：老是误触）；关闭后仍可长按顶栏时间刷新
     public static final String TOPBAR_REFRESH_ENABLE = "topbar_refresh_enable";
     //视频详情页的「视频摘要」「笔记」两个入口按钮总开关：有反馈嫌它们碍眼（无笔记的稿件尤其），给个显示/隐藏
     public static final String VIDEO_SUMMARY_NOTE_ENABLE = "video_summary_note_enable";
@@ -179,11 +170,16 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_LOAD_TRACE = "player_load_trace";
     //听歌快速加载：预取下一首 + 音频落盘缓存（切歌/拖动进度条直接命中本地），默认开启
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
+    /** Feature reference: BiliTerminal-RE AudioLyricProvider (163ebd64, GPLv3). */
+    public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
+    public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;
+
     //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套
     public static final String AUDIO_PLAYBACK_SPEED = "audio_playback_speed";
     //私信输入区旧版样式：默认新版（图片/表情/换行同一行，无收起按钮）；开启后恢复 2x2 带收起按钮
     public static final String PRIVATE_MSG_LEGACY_LAYOUT = "private_msg_legacy_layout";
     //标题栏「长按呼出菜单」：开启后非圆屏视频详情页隐藏回首页小房子，长按标题栏弹菜单
+    public static final String TITLE_NAVIGATION_MODE = "title_navigation_mode";
     public static final String HOME_LONG_PRESS_MENU = "home_long_press_menu";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次
     public static final String AUDIO_FAST_LOAD_ASKED = "audio_fast_load_asked";
@@ -248,6 +244,7 @@ public class SharedPreferencesUtil {
     public static String refresh_token = "refresh_token";
     public static String setup = "setup";
     public static String last_version = "last_version";
+    public static final String UPDATE_LOG_SEEN_CODE = "update_log_seen_code";
     public static String player = "player";
     public static String padding_horizontal = "padding_horizontal";
     public static String padding_vertical = "padding_vertical";

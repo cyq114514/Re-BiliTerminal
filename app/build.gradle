@@ -38,17 +38,19 @@ android {
         minSdk 19
         //noinspection ExpiredTargetSdkVersion
         targetSdk 26
-        versionCode 20261212
-        versionName "1.5.0"
+        versionCode 20261214
+        versionName "1.5.2"
 
         if (betaVer) {
             versionName += "-BETA" + betaVer
         }
 
         multiDexEnabled true
-        testInstrumentationRunner project.hasProperty('kitkatIjkTest')
-                ? "com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest"
-                : "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner project.hasProperty('kitkatWatchUiTest')
+                ? "com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest"
+                : (project.hasProperty('kitkatIjkTest')
+                   ? "com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest"
+                   : "androidx.test.runner.AndroidJUnitRunner")
 
         // NDK 27 不再提供 API 19 的 sysroot：LAME 只用基础 libc，用 21 编即可（minSdk 仍 19）
         externalNativeBuild {
@@ -222,6 +224,7 @@ dependencies {
     implementation 'com.google.code.gson:gson:2.8.9'
     //TLS 回移的仪器化验证（Apple Silicon 上唯一可行的模拟器验证通道，见 androidTest/TlsBackportInstrumentedTest）
     androidTestImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'com.squareup.okhttp3:mockwebserver:3.12.13'
     androidTestImplementation 'androidx.test:runner:1.5.2'
     androidTestImplementation 'androidx.test:core:1.5.0'
     // 云端多屏幕 UI 冒烟：AndroidJUnit4 规则 + UiAutomator（截图/窗口/系统交互）

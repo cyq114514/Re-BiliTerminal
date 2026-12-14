@@ -1,7 +1,7 @@
 package com.RobinNotBad.BiliClient.adapter.video;
 
 import android.annotation.SuppressLint;
-import android.content.ActivityNotFoundException;
+import com.RobinNotBad.BiliClient.activity.video.local.LocalCachePlayback;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -18,13 +18,11 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.LocalPageChooseActivity;
-import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.listener.OnItemLongClickListener;
 import com.RobinNotBad.BiliClient.model.LocalVideo;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
-import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.bumptech.glide.Glide;
 
@@ -43,6 +41,28 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     OnAudioItemClickListener audioClickListener;
     OnAudioEntryClickListener audioEntryClickListener;
     OnVideoEntryClickListener videoEntryClickListener;
+    private Runnable searchClickListener;
+    private String searchQuery = "";
+    private boolean hasUnfilteredVideos;
+    private boolean loading;
+    private int queueFailureCount;
+
+    public void setQueueFailureCount(int count) {
+        if (queueFailureCount == count) return;
+        queueFailureCount = count;
+        notifyItemChanged(0);
+    }
+
+    public void setOnSearchClickListener(Runnable listener) {
+        searchClickListener = listener;
+    }
+
+    public void setSearchState(String query, boolean hasVideos, boolean loading) {
+        this.searchQuery = query;
+        this.hasUnfilteredVideos = hasVideos;
+        this.loading = loading;
+        notifyDataSetChanged();
+    }
 
     /**
      * 列表头的「听缓存（音频）」入口：把缓存里的音频按列表顺序灌进听歌队列。
@@ -122,6 +142,9 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             ((LocalVideoHolder) holder).showLocalVideo(localVideo, context, audioOnlyMode);
 
             holder.itemView.setOnClickListener(view -> {
+                int boundPosition = holder.getAdapterPosition();
+                if (boundPosition <= 0 || boundPosition > localVideoList.size()
+                        || localVideoList.get(boundPosition - 1) != localVideo) return;
                 //纯音频缓存条目：交给宿主的听歌队列，从这条开始连播（1.3.5 反馈 R1）
                 if (localVideo.videoFileList != null && localVideo.videoFileList.size() == 1
                         && localVideo.videoFileList.get(0).endsWith("audio.m4a")
@@ -138,17 +161,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
                     }
                     playerData.title = localVideo.title;
 
-                    try {
-                        Intent player = PlayerApi.jumpToPlayer(playerData);
-                        // 如果是仅音频文件，标记为音频模式
-                        if (mediaPath.endsWith("audio.m4a")) {
-                            player.putExtra("audio_only", true);
-                        }
-                        context.startActivity(player);
-                    } catch (ActivityNotFoundException e) {
-                        MsgUtil.showMsg("跳转失败");
-                        e.printStackTrace();
-                    }
+                    LocalCachePlayback.open(context, playerData);
                 } else if (localVideo.videoFileList != null && localVideo.videoFileList.size() > 1) {
                     Intent intent = new Intent();
                     intent.setClass(context, LocalPageChooseActivity.class);
@@ -162,14 +175,19 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
             holder.itemView.setOnLongClickListener(view -> {
                 if (longClickListener != null) {
-                    longClickListener.onItemLongClick(realPosition);
+                    int boundPosition = holder.getAdapterPosition();
+                    if (boundPosition <= 0 || boundPosition > localVideoList.size()
+                            || localVideoList.get(boundPosition - 1) != localVideo) return false;
+                    longClickListener.onItemLongClick(boundPosition - 1);
                     return true;
                 } else
                     return false;
             });
         } else
             ((LocalHeaderHolder) holder).show(context, audioEntryClickListener, videoEntryClickListener,
-                    audioOnlyMode, localVideoList == null || localVideoList.isEmpty());
+                    audioOnlyMode, localVideoList == null || localVideoList.isEmpty(),
+                    searchClickListener == null ? localVideoList != null && !localVideoList.isEmpty()
+                            : hasUnfilteredVideos, searchClickListener, searchQuery, loading, queueFailureCount);
     }
 
     @Override
@@ -182,11 +200,14 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         final View audioEntry;
         final View videoEntry;
         final View downloadCard;
+        final TextView downloadText;
         final TextView audioTitle;
         final TextView audioSub;
         final TextView videoTitle;
         final TextView videoSub;
         final TextView localEmpty;
+        final View cacheSearch;
+        final View audioSearch;
         final ImageView audioIcon;
         final ImageView videoIcon;
 
@@ -194,8 +215,11 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             super(itemView);
             //下载列表：保持原来的位置与行为（第一个 header 行）；听歌模式页不需要它
             downloadCard = itemView.findViewById(R.id.downloadListCard);
-            itemView.findViewById(R.id.downloadListText).setOnClickListener(v ->
+            downloadText = itemView.findViewById(R.id.downloadListText);
+            downloadText.setOnClickListener(v ->
                     v.getContext().startActivity(new Intent(v.getContext(), DownloadListActivity.class)));
+            cacheSearch = itemView.findViewById(R.id.local_cache_search);
+            audioSearch = itemView.findViewById(R.id.local_audio_search);
             audioEntry = itemView.findViewById(R.id.local_audio_entry);
             audioTitle = audioEntry.findViewById(R.id.audioEntryTitle);
             audioSub = audioEntry.findViewById(R.id.audioEntrySub);
@@ -210,12 +234,21 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
         public void show(Context context, OnAudioEntryClickListener listener,
                          OnVideoEntryClickListener videoListener,
-                         boolean audioOnlyMode, boolean empty) {
+                         boolean audioOnlyMode, boolean empty, boolean hasVideos,
+                         Runnable searchListener, String searchQuery, boolean loading, int queueFailureCount) {
             if (downloadCard != null)
                 downloadCard.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
+            downloadText.setText(queueFailureCount == 0 ? context.getString(R.string.cache_download_queue)
+                    : context.getString(R.string.cache_download_queue_with_failures, queueFailureCount));
+            bindSearch(cacheSearch, !audioOnlyMode, searchListener, searchQuery);
+            bindSearch(audioSearch, audioOnlyMode, searchListener, searchQuery);
             if (localEmpty != null) {
-                localEmpty.setText(audioOnlyMode ? "还没有缓存音频~" : "还没有视频缓存~");
-                localEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
+                if (searchQuery.isEmpty()) {
+                    localEmpty.setText(audioOnlyMode ? "还没有缓存音频~" : "还没有视频缓存~");
+                } else {
+                    localEmpty.setText(R.string.local_list_search_no_results);
+                }
+                localEmpty.setVisibility(empty && !loading ? View.VISIBLE : View.GONE);
             }
             if (audioOnlyMode) {
                 audioTitle.setText("播放全部");
@@ -225,7 +258,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
                 audioSub.setText("缓存音频单独列表，点进去连播");
             }
             //听视频入口与听歌模式同款卡片，放在它下方；只在主页面且有视频缓存时显示
-            boolean showVideo = !audioOnlyMode && !empty;
+            boolean showVideo = !audioOnlyMode && hasVideos;
             if (videoEntry != null) {
                 videoEntry.setVisibility(showVideo ? View.VISIBLE : View.GONE);
                 if (showVideo) {
@@ -241,6 +274,18 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             audioEntry.setOnClickListener(v -> {
                 if (listener != null) listener.onAudioEntryClick();
             });
+        }
+
+        private void bindSearch(View button, boolean shown, Runnable listener, String query) {
+            if (button == null) return;
+            button.setVisibility(shown && listener != null ? View.VISIBLE : View.GONE);
+            Context context = button.getContext();
+            button.setContentDescription(query.isEmpty()
+                    ? context.getString(R.string.local_list_search)
+                    : context.getString(R.string.local_list_search_active, query));
+            button.setSelected(!query.isEmpty());
+            button.setAlpha(query.isEmpty() ? 0.8f : 1f);
+            button.setOnClickListener(listener == null ? null : v -> listener.run());
         }
 
         /** 入口卡片的小屏收口：副标题隐藏、图标缩到 24dp、图标跟随主题色 */

@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.model;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -63,12 +64,16 @@ public class PlayerDataMuteOnStartTest {
         PlayerData data = new PlayerData();
         data.title = "标题";
         data.muteOnStart = true;
+        data.requestedQn = 32;
+        data.actualQn = 16;
 
         Parcel parcel = Parcel.obtain();
         try {
             data.writeToParcel(parcel, 0);
             parcel.setDataPosition(0);
             PlayerData copy = PlayerData.CREATOR.createFromParcel(parcel);
+            assertEquals(32, copy.requestedQn);
+            assertEquals(16, copy.actualQn);
             assertTrue("静音标记必须随 Parcelable 传递（字段追加在末尾且读写同序）", copy.muteOnStart);
         } finally {
             parcel.recycle();

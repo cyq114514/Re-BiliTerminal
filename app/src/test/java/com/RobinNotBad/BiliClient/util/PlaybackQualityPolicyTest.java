@@ -11,11 +11,20 @@ import org.robolectric.RobolectricTestRunner;
 /**
  * 清晰度策略的合成规则：手动值优先，否则按网络取默认，网络分档非法时回退全局默认。
  *
- * <p>旧系统保留三个档位，DASH 支持的系统另提供高帧率和高分辨率。-1 只作「跟随全局」占位，
+ * <p>单文件保留三个档位，开启 DASH 后另提供高帧率和高分辨率。-1 只作「跟随全局」占位，
  * 不是合法画质。
  */
 @RunWith(RobolectricTestRunner.class)
 public class PlaybackQualityPolicyTest {
+
+    @Test public void onlyKnownDowngradesAreAnnounced() {
+        assertTrue(PlaybackQualityPolicy.isKnownDowngrade(32, 16));
+        assertFalse(PlaybackQualityPolicy.isKnownDowngrade(32, 0));
+        assertFalse(PlaybackQualityPolicy.isKnownDowngrade(32, 32));
+        assertFalse(PlaybackQualityPolicy.isKnownDowngrade(32, 64));
+        assertEquals("480P", PlaybackQualityPolicy.qualityLabel(32));
+        assertEquals("360P", PlaybackQualityPolicy.qualityLabel(16));
+    }
 
     @Test
     public void validOnlyAcceptsSupportedQualityLevels() {

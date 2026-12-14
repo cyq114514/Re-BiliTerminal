@@ -46,15 +46,42 @@ public class InteractionBacktrackPlayerTest {
     }
 
     @Test
-    @Config(shadows = UnavailableMedia.class)
+    @Config(shadows = UnavailableMedia.class, instrumentedPackages = "com.RobinNotBad.BiliClient.api")
     public void crossClipFetchFailureKeepsTheCurrentNodeAndAllowsRetry() {
+        UnavailableMedia.requested = null;
         assertBacktrackInLayout(R.layout.activity_player, true);
+        PlayerData request = UnavailableMedia.requested;
+        assertNotNull("应命中模拟的跨片段取流失败", request);
+        assertEquals(11L, request.cid);
+        assertEquals(80, request.requestedQn);
+        assertEquals(80, request.qn);
+        assertEquals(0, request.actualQn);
     }
 
-    @Implements(PlayerApi.class)
+    @Test
+    public void recoverySnapshotKeepsTheOriginalQualityAndAddress() {
+        PlayerActivity player = Robolectric.buildActivity(PlayerActivity.class).get();
+        ReflectionHelpers.setField(player, "cid", 10L);
+        ReflectionHelpers.setField(player, "requestedQuality", 80);
+        ReflectionHelpers.setField(player, "actualQuality", 64);
+        ReflectionHelpers.setField(player, "currentQuality", 64);
+        ReflectionHelpers.setField(player, "video_url", "https://example.org/old.mp4");
+        Object snapshot = ReflectionHelpers.callInstanceMethod(player, "snapshotInteractionOrigin");
+        PlayerData original = ReflectionHelpers.getField(snapshot, "media");
+        assertEquals(10L, original.cid);
+        assertEquals(80, original.requestedQn);
+        assertEquals(64, original.actualQn);
+        assertEquals(64, original.qn);
+        assertEquals("https://example.org/old.mp4", original.videoUrl);
+    }
+
+    @Implements(value = PlayerApi.class, isInAndroidSdk = false)
     public static class UnavailableMedia {
+        static volatile PlayerData requested;
+
         @Implementation
-        protected static void getVideo(PlayerData data, boolean download) throws IOException {
+        protected static void getOnlineVideo(PlayerData data) throws IOException {
+            requested = data;
             throw new IOException("simulated offline response");
         }
     }
@@ -86,6 +113,9 @@ public class InteractionBacktrackPlayerTest {
         state.record(saved, after);
         ReflectionHelpers.setField(player, "aid", 1L);
         ReflectionHelpers.setField(player, "cid", 10L);
+        ReflectionHelpers.setField(player, "requestedQuality", 80);
+        ReflectionHelpers.setField(player, "actualQuality", 64);
+        ReflectionHelpers.setField(player, "currentQuality", 64);
         ReflectionHelpers.setField(player, "interactionGraphVersion", 3L);
         ReflectionHelpers.setField(player, "isPrepared", true);
         ReflectionHelpers.setField(player, "interactionData", after);

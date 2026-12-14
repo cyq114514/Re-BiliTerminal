@@ -35,7 +35,10 @@ public class DownloadListActivity extends RefreshListActivity {
     private boolean destroyed;
     private boolean emptyTipShown;
     private int refreshSequence;
+    private ArrayList<DownloadSection> allSections = new ArrayList<>();
     private ArrayList<DownloadSection> sections = new ArrayList<>();
+    private View searchButton;
+    private String searchQuery = "";
     private final Set<Long> pendingDeletes = new HashSet<>();
     private float lastPercent = -1;
     private String lastState = null;
@@ -47,20 +50,51 @@ public class DownloadListActivity extends RefreshListActivity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        fitRoundEmptyTip();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        allowRoundEdgeScroll(recyclerView);
         setPageName("下载列表");
+        if (savedInstanceState != null)
+            searchQuery = savedInstanceState.getString(LocalListSearch.STATE_QUERY, "");
         setRefreshing(false);
         weakRef = new WeakReference<>(this);
 
-        //顶栏「批量」入口：布局里默认 GONE（activity_simple_refresh 是共用顶栏），只在本页显形
+        findViewById(R.id.download_actions).setVisibility(View.VISIBLE);
         btnBatch = findViewById(R.id.btn_batch);
-        if (btnBatch != null) {
-            btnBatch.setVisibility(View.VISIBLE);
-            btnBatch.setOnClickListener(v -> toggleManage());
-        }
+        btnBatch.setOnClickListener(v -> toggleManage());
+        searchButton = findViewById(R.id.download_search);
+        searchButton.setVisibility(View.VISIBLE);
+        searchButton.setOnClickListener(v -> showSearch());
+        updateSearchButton();
 
         refreshList();
         mainHandler.postDelayed(updateProgress, 300);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putString(LocalListSearch.STATE_QUERY, searchQuery);
+        super.onSaveInstanceState(outState);
+    }
+
+    private void showSearch() {
+        if (managing) return;
+        LocalListSearch.show(this, R.string.local_list_search_downloads, searchQuery, query -> {
+            if (managing) return;
+            searchQuery = query;
+            updateSearchButton();
+            showFilteredSections();
+            recyclerView.scrollToPosition(0);
+        });
+    }
+
+    private void updateSearchButton() {
+        searchButton.setEnabled(!managing);
+        searchButton.setSelected(!searchQuery.isEmpty());
+        searchButton.setAlpha(managing ? 0.35f : 1f);
+        searchButton.setContentDescription(searchQuery.isEmpty()
+                ? getString(R.string.local_list_search)
+                : getString(R.string.local_list_search_active, searchQuery));
     }
 
     private final Runnable updateProgress = new Runnable() {
@@ -96,7 +130,7 @@ public class DownloadListActivity extends RefreshListActivity {
     //确认框点「删除」后的实际删除动作：原长按直删逻辑原样迁移（后台线程执行）
     private void deleteSection(final DownloadSection delete) {
         try {
-            if (delete.state.equals("downloading") && DownloadService.started) {
+            if (delete.state.equals("downloading") && DownloadService.needsServiceStop(delete.id)) {
                 stopService(new Intent(DownloadListActivity.this, DownloadService.class));
                 try {
                     Thread.sleep(500);
@@ -125,7 +159,7 @@ public class DownloadListActivity extends RefreshListActivity {
                 .setPositiveButton("删除", (dialog, which) -> {
                     if (!pendingDeletes.add(item.id)) return;
                     // 文件操作期间先隐藏该行，刷新也不会在后台删除完成前把它加回来。
-                    applySections(new ArrayList<>(sections));
+                    showFilteredSections();
                     CenterThreadPool.run(() -> deleteSection(item));
                 })
                 .setNegativeButton("取消", null)
@@ -150,6 +184,7 @@ public class DownloadListActivity extends RefreshListActivity {
                 return;
             }
             managing = true;
+            updateSearchButton();
             adapter.setSelectionMode(true);
             updateBatchButton(0);
             MsgUtil.showMsg("点选要删除的下载，选完点「删除」");
@@ -172,7 +207,7 @@ public class DownloadListActivity extends RefreshListActivity {
                     }
                     exitManage();
                     if (!targets.isEmpty()) {
-                        applySections(new ArrayList<>(sections));
+                        showFilteredSections();
                         CenterThreadPool.run(() -> deleteSections(targets));
                     }
                 })
@@ -182,6 +217,7 @@ public class DownloadListActivity extends RefreshListActivity {
 
     private void exitManage() {
         managing = false;
+        updateSearchButton();
         if (adapter != null) adapter.setSelectionMode(false);
         updateBatchButton(0);
     }
@@ -203,7 +239,7 @@ public class DownloadListActivity extends RefreshListActivity {
             //有正在下载的项：先停服务再删，避免删到一半后台还在往里写文件
             boolean hasDownloading = false;
             for (DownloadSection s : targets) {
-                if ("downloading".equals(s.state) && DownloadService.started) {
+                if ("downloading".equals(s.state) && DownloadService.needsServiceStop(s.id)) {
                     hasDownloading = true;
                     break;
                 }
@@ -245,13 +281,15 @@ public class DownloadListActivity extends RefreshListActivity {
                 ArrayList<DownloadSection> rows = DownloadService.getAll();
                 runOnUiThread(() -> {
                     if (destroyed || isFinishing() || sequence != refreshSequence) return;
-                    applySections(rows == null ? new ArrayList<>() : rows);
+                    allSections = rows == null ? new ArrayList<>() : rows;
+                    showFilteredSections();
                 });
             });
         });
     }
 
-    private void applySections(ArrayList<DownloadSection> rows) {
+    private void showFilteredSections() {
+        ArrayList<DownloadSection> rows = LocalListSearch.downloadResults(allSections, searchQuery);
         for (int i = rows.size() - 1; i >= 0; i--) {
             if (pendingDeletes.contains(rows.get(i).id)) rows.remove(i);
         }
@@ -276,10 +314,16 @@ public class DownloadListActivity extends RefreshListActivity {
             adapter.setDownloadList(rows);
         }
         if (rows.isEmpty()) {
-            if (!emptyTipShown) MsgUtil.showMsg("下载列表为空");
+            if (!searchQuery.isEmpty()) {
+                showEmptyView(getString(R.string.local_list_search_no_results));
+            } else {
+                // The inline state already communicates this on round displays; don't cover it
+                // with a second message anchored to the cut-off bottom arc.
+                if (!emptyTipShown && !getScreenProfile().roundUi) MsgUtil.showMsg("下载列表为空");
+                showEmptyView("下载列表为空");
+            }
             emptyTipShown = true;
-            showEmptyView();
-        } else if (emptyTipShown) {
+        } else {
             emptyTipShown = false;
             hideEmptyView();
         }

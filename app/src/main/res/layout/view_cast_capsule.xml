@@ -8,8 +8,8 @@
     android:background="@drawable/bg_audio_capsule"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="8dp"
-    android:paddingEnd="8dp"
+    android:paddingStart="6dp"
+    android:paddingEnd="6dp"
     android:visibility="gone">
 
     <ImageView
@@ -30,6 +30,6 @@
         android:singleLine="true"
         android:text="投屏中"
         android:textColor="@color/textwhite"
-        android:textSize="10sp" />
+        android:textSize="11sp" />
 
 </LinearLayout>

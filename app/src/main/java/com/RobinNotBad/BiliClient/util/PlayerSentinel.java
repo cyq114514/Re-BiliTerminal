@@ -183,7 +183,8 @@ public final class PlayerSentinel {
     private static String describe(String stage, String trail, long start, int streak) {
         String abi = "";
         try {
-            if (Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0) abi = Build.SUPPORTED_ABIS[0];
+            if (Build.VERSION.SDK_INT < 21) abi = Build.CPU_ABI;
+            else if (Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0) abi = Build.SUPPORTED_ABIS[0];
         } catch (Throwable ignored) {
         }
         long seconds = start > 0 ? (System.currentTimeMillis() - start) / 1000 : -1;

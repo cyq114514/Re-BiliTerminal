@@ -15,7 +15,6 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Looper;
 import android.view.View;
@@ -33,7 +32,6 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar;
 import com.RobinNotBad.BiliClient.ui.widget.TextClock;
-import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -52,6 +50,30 @@ import org.robolectric.annotation.GraphicsMode;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 33)
 public class QookieHudViewTest {
+
+    @Test
+    public void optionalPlaybackButtonSurvivesLockingAndCanReturnForRetry() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field playField = QookieHudView.class.getDeclaredField("btnPlay");
+        playField.setAccessible(true);
+        View play = (View) playField.get(hud);
+        assertEquals(View.VISIBLE, play.getVisibility());
+
+        hud.setPlaybackButtonHidden(true);
+        assertEquals(View.GONE, play.getVisibility());
+        hud.setLocked(true);
+        hud.setLocked(false);
+        assertEquals(View.GONE, play.getVisibility());
+
+        hud.setPlaybackButtonHidden(false);
+        assertEquals(View.VISIBLE, play.getVisibility());
+        hud.setLocked(true);
+        hud.setPlaybackButtonHidden(true);
+        hud.setPlaybackButtonHidden(false);
+        assertEquals(View.GONE, play.getVisibility());
+        hud.setLocked(false);
+        assertEquals(View.VISIBLE, play.getVisibility());
+    }
 
     @Test
     public void plusActionConstantsMatchArrayIndices() {
@@ -124,6 +146,56 @@ public class QookieHudViewTest {
         // 锁定/解锁不应抛异常
         hud.setLocked(true);
         hud.setLocked(false);
+    }
+
+    @Test
+    public void fadingMoreSlotsNeverOverlapFixedOrAdjacentButtons() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field slotsField = QookieHudView.class.getDeclaredField("moreSlots");
+        Field orbitField = QookieHudView.class.getDeclaredField("orbitButtons");
+        slotsField.setAccessible(true);
+        orbitField.setAccessible(true);
+        ImageButton[] slots = (ImageButton[]) slotsField.get(hud);
+        ImageButton[] orbitButtons = (ImageButton[]) orbitField.get(hud);
+        java.lang.reflect.Method offset = QookieHudView.class.getDeclaredMethod("setScrollOffset", float.class);
+        offset.setAccessible(true);
+        hud.setMoreOpened(true);
+        boolean sawFade = false;
+        for (int[] size : new int[][]{{160, 160}, {240, 280}, {384, 384}, {800, 480}}) {
+            int width = View.MeasureSpec.makeMeasureSpec(size[0], View.MeasureSpec.EXACTLY);
+            int height = View.MeasureSpec.makeMeasureSpec(size[1], View.MeasureSpec.EXACTLY);
+            for (int step = 0; step <= 64; step++) {
+                offset.invoke(hud, 1f + step / 64f);
+                hud.measure(width, height);
+                hud.layout(0, 0, size[0], size[1]);
+                for (int i = 0; i < slots.length; i++) {
+                    ImageButton slot = slots[i];
+                    if (slot.getVisibility() != View.VISIBLE) continue;
+                    assertTrue(slot.getWidth() > 0);
+                    android.graphics.Rect area = new android.graphics.Rect();
+                    slot.getHitRect(area);
+                    sawFade |= slot.getAlpha() > 0f && slot.getAlpha() < 1f;
+                    for (ImageButton fixed : orbitButtons) {
+                        if (fixed != null && fixed.getVisibility() == View.VISIBLE) {
+                            assertTouchRectsDisjoint(area, fixed);
+                        }
+                    }
+                    for (int j = i + 1; j < slots.length; j++) {
+                        if (slots[j].getVisibility() == View.VISIBLE) {
+                            assertTouchRectsDisjoint(area, slots[j]);
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue("at least one fading slot was laid out", sawFade);
+    }
+
+    private static void assertTouchRectsDisjoint(android.graphics.Rect area, View other) {
+        android.graphics.Rect bounds = new android.graphics.Rect();
+        other.getHitRect(bounds);
+        assertFalse("overlapping hit targets: " + area + " and " + bounds,
+                android.graphics.Rect.intersects(area, bounds));
     }
 
     @Test
@@ -817,199 +889,6 @@ public class QookieHudViewTest {
         assertEquals(Color.WHITE, bitmap.getPixel(x - 3, y));
         assertEquals(Color.WHITE, bitmap.getPixel(x + 3, y));
         assertEquals(ThemeManager.getPrimary(), bitmap.getPixel(x - 12, y));
-    }
-
-    @Test
-    public void iconColorFollowsThemeSwitch() throws Exception {
-        try (ActivityController<Activity> controller =
-                     Robolectric.buildActivity(Activity.class).setup()) {
-            Activity activity = controller.get();
-            QookieHudView hud = new QookieHudView(activity);
-            activity.setContentView(hud);
-
-            java.lang.reflect.Field btnField = findField(QookieHudView.class, "btnVolAdd");
-            btnField.setAccessible(true);
-            ImageButton btn = (ImageButton) btnField.get(hud);
-            java.lang.reflect.Method apply = QookieHudView.class.getDeclaredMethod(
-                    "applyButtonVisual", ImageButton.class, int.class);
-            apply.setAccessible(true);
-
-            android.content.SharedPreferences prev = SharedPreferencesUtil.sharedPreferences;
-            android.content.SharedPreferences sp =
-                    activity.getSharedPreferences("qookie_icon_color_test", 0);
-            SharedPreferencesUtil.sharedPreferences = sp;
-            try {
-                ThemeManager.resetToDefault();
-                ThemeManager.setSeed(0xFF006B60);
-                int primary = ThemeManager.getPrimary();
-                int onSurface = ThemeManager.getOnSurface();
-                assertNotEquals("主题色与白色应可区分", primary, onSurface);
-
-                // 关闭开关 → 白色(onSurface)
-                sp.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, false).commit();
-                apply.invoke(hud, btn, -1);
-                assertEquals("关闭后图标应为白色", onSurface,
-                        shadowOf((PorterDuffColorFilter) btn.getColorFilter()).getColor());
-
-                // 开启开关 → 主题色(primary)
-                sp.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME, true).commit();
-                apply.invoke(hud, btn, -1);
-                assertEquals("开启后图标应随主题色", primary,
-                        shadowOf((PorterDuffColorFilter) btn.getColorFilter()).getColor());
-            } finally {
-                SharedPreferencesUtil.sharedPreferences = prev;
-                ThemeManager.resetToDefault();
-            }
-        }
-    }
-
-    @Test
-    public void moreSlotsMatch149SlidingFadeLayout() throws Exception {
-        // 恢复 1.4.9（测32）：5 槽、角度 {-38,-17,4,25,46}、步进 21°、可见边缘 30°、渐隐淡出。
-        Field angles = QookieHudView.class.getDeclaredField("MORE_SLOT_ANGLES");
-        angles.setAccessible(true);
-        int[] ang = (int[]) angles.get(null);
-        int[] expected = {-38, -17, 4, 25, 46};
-        assertEquals("1.4.9 应有 5 个槽位角度", expected.length, ang.length);
-        for (int k = 0; k < expected.length; k++) assertEquals(expected[k], ang[k]);
-        Field step = QookieHudView.class.getDeclaredField("SLOT_STEP_DEG");
-        step.setAccessible(true);
-        assertEquals(21f, step.getFloat(null), 0.001f);
-        Field edge = QookieHudView.class.getDeclaredField("SLOT_VISIBLE_EDGE");
-        edge.setAccessible(true);
-        assertEquals(30f, edge.getFloat(null), 0.001f);
-        // 1.5.0 唯一偏离 1.4.9 的地方：右侧淡出收到 25°→34°（原版 30°→46°），
-        // 否则槽4 从 46° 入场途中会以半透明状态压在 +38° 的固定圆周按钮上。
-        Field fadeStart = QookieHudView.class.getDeclaredField("SLOT_FADE_START");
-        fadeStart.setAccessible(true);
-        assertEquals(25f, fadeStart.getFloat(null), 0.001f);
-        Field fadeEnd = QookieHudView.class.getDeclaredField("SLOT_FADE_END");
-        fadeEnd.setAccessible(true);
-        assertEquals(34f, fadeEnd.getFloat(null), 0.001f);
-
-        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
-        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
-        hud.measure(spec, spec);
-        hud.layout(0, 0, 480, 480);
-        hud.setMoreOpened(true);
-
-        java.lang.reflect.Field slotsField = findField(QookieHudView.class, "moreSlots");
-        slotsField.setAccessible(true);
-        ImageButton[] slots = (ImageButton[]) slotsField.get(hud);
-        assertEquals("1.4.9 应有 5 个槽位", 5, slots.length);
-        // 中间槽(0°)应完全不透明；1.4.9 边缘槽会随角度渐隐（这是与测42/测43 方案的区别）
-        java.lang.reflect.Field saF = QookieHudView.class.getDeclaredField("slotAngles");
-        saF.setAccessible(true);
-        float[] sa = (float[]) saF.get(hud);
-        float midBefore = sa[2]; // 拷贝标量，避免与滚动后同一数组引用混淆
-        assertEquals("初始中间槽角度应为 4°", 4f, midBefore, 0.001f);
-        assertEquals("初始中间槽应不透明", 1f, slots[2].getAlpha(), 0.001f);
-
-        // 角度随滚动滑动（非固定）：直接设滚动量再刷新，绕过上限钳制
-        Field scrollF = QookieHudView.class.getDeclaredField("moreScroll");
-        scrollF.setAccessible(true);
-        scrollF.setFloat(hud, 0.5f);
-        java.lang.reflect.Method refresh = QookieHudView.class.getDeclaredMethod("refreshMoreSlots");
-        refresh.setAccessible(true);
-        refresh.invoke(hud);
-        float[] sa2 = (float[]) saF.get(hud);
-        assertTrue("滚动后角度应滑动", Math.abs(sa2[2] - midBefore) > 1f);
-    }
-
-    /**
-     * 钉住滑动窗口的真实行为，防止以后再"左右横跳"：
-     * 1) 整数步时三个可见槽的角度恒回到固定视觉位置 -17°/4°/25°（功能在滑、位置不动）；
-     * 2) 可见槽数 = min(3, size-step)，即滚到最后一页只剩 1 个按钮（moreScrollMax()=size-1 的直接结果）；
-     * 3) 半格时整组按 21°/项 位移；右端缓冲槽在 34° 归零（1.4.9 是 46°，本仓库收窄以避开
-     *    +38° 的固定按钮），34°~25° 之间线性淡入；左端缓冲槽 -38° 归零、-48.5° 早已不可见。
-     */
-    @Test
-    public void visibleSlotWindowFollowsSlidingLayoutAtEveryStep() throws Exception {
-        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
-        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
-        hud.measure(spec, spec);
-        hud.layout(0, 0, 480, 480);
-
-        // 灌 6 个功能项：够滚 6 步，能覆盖"满 3 个 → 2 个 → 1 个"三种页尾形态
-        Field actionsField = findField(QookieHudView.class, "moreActions");
-        actionsField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        java.util.List<Object> actions = (java.util.List<Object>) actionsField.get(hud);
-        Object[] all = Class.forName("com.RobinNotBad.BiliClient.activity.player.QookieHudView$MoreAction")
-                .getEnumConstants();
-        actions.clear();
-        for (int i = 0; i < 6 && i < all.length; i++) actions.add(all[i]);
-
-        hud.setMoreOpened(true);
-        Field slotsField = findField(QookieHudView.class, "moreSlots");
-        slotsField.setAccessible(true);
-        ImageButton[] slots = (ImageButton[]) slotsField.get(hud);
-        Field saField = findField(QookieHudView.class, "slotAngles");
-        saField.setAccessible(true);
-        float[] sa = (float[]) saField.get(hud);
-        java.lang.reflect.Method setOffset =
-                QookieHudView.class.getDeclaredMethod("setScrollOffset", float.class);
-        setOffset.setAccessible(true);
-
-        int size = actions.size();
-        for (int step = 0; step < size; step++) {
-            setOffset.invoke(hud, (float) step);
-            int visible = 0;
-            for (ImageButton s : slots) if (s.getVisibility() == View.VISIBLE) visible++;
-            assertEquals("第 " + step + " 步可见槽数应为 min(3, size-step)",
-                    Math.min(3, size - step), visible);
-            // 整数步 frac=0：三个可见槽恒在这组角度，位移只体现在半格状态下
-            assertEquals("可见槽角度应恒为 -17°", -17f, sa[1], 0.001f);
-            assertEquals("可见槽角度应恒为 4°", 4f, sa[2], 0.001f);
-            assertEquals("可见槽角度应恒为 25°", 25f, sa[3], 0.001f);
-        }
-
-        // 半格：base=1 时槽0 的 idx=0 有效，可验证两端缓冲槽的淡出/淡入
-        setOffset.invoke(hud, 1.5f);
-        assertEquals("左端缓冲槽 -48.5° 应已淡出到不可见", View.INVISIBLE, slots[0].getVisibility());
-        assertEquals("半格时整组应左移 10.5°", -27.5f, sa[1], 0.001f);
-        assertEquals("半格时整组应左移 10.5°", 35.5f, sa[4], 0.001f);
-        // 关键回归点：35.5° 已越过 34° 归零点，必须完全不可见——
-        // 否则它会以半透明状态压在 +38° 的固定圆周按钮上（测43 的观感重影）
-        assertEquals("右端缓冲槽 35.5° 应已淡到不可见", View.INVISIBLE, slots[4].getVisibility());
-
-        // 再往前一档到 31.3°：应处在 25°~34° 线性淡入段的三分之一处
-        setOffset.invoke(hud, 1.7f);
-        assertEquals("缓冲槽应滑到 31.3°", 31.3f, sa[4], 0.05f);
-        assertEquals("31.3° 处应为 alpha=0.3", 0.3f, slots[4].getAlpha(), 0.01f);
-        assertEquals("淡入中的缓冲槽应可见可点", View.VISIBLE, slots[4].getVisibility());
-    }
-
-    @Test
-    public void moreSlotsSameSizeAsOrbitButtons() throws Exception {
-        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
-        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
-        hud.measure(spec, spec);
-        hud.layout(0, 0, 480, 480);
-        hud.setMoreOpened(true);
-
-        java.lang.reflect.Field btnRField = findField(QookieHudView.class, "btnR");
-        btnRField.setAccessible(true);
-        int btnR = (Integer) btnRField.get(hud);
-
-        java.lang.reflect.Field slotsField = findField(QookieHudView.class, "moreSlots");
-        slotsField.setAccessible(true);
-        ImageButton[] slots = (ImageButton[]) slotsField.get(hud);
-        java.lang.reflect.Field orbitField = findField(QookieHudView.class, "orbitButtons");
-        orbitField.setAccessible(true);
-        ImageButton[] orbit = (ImageButton[]) orbitField.get(hud);
-
-        ImageButton ref = null;
-        for (ImageButton b : orbit) if (b != null) { ref = b; break; }
-        assertNotNull("应有圆周按钮作为尺寸基准", ref);
-        for (ImageButton slot : slots) {
-            if (slot.getVisibility() == View.GONE) continue;
-            // 展开槽宽度必须与圆周按钮一致（都是 btnR*2），且 padding 一致（dp(6)）
-            assertEquals("更多槽宽度应与圆周按钮同尺寸", ref.getWidth(), slot.getWidth());
-            assertEquals("更多槽高度应与圆周按钮同尺寸", ref.getHeight(), slot.getHeight());
-            assertEquals("更多槽 padding 应与圆周按钮一致", ref.getPaddingLeft(), slot.getPaddingLeft());
-        }
-        assertTrue("btnR 应大于 0", btnR > 0);
     }
 
     private static java.lang.reflect.Field findField(Class<?> c, String name) {

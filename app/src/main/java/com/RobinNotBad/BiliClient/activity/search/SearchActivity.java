@@ -174,6 +174,10 @@ public class SearchActivity extends InstanceActivity {
             keywordInput = findViewById(R.id.keywordInput);
             searchBar = findViewById(R.id.searchbar);
             searchHeader = findViewById(R.id.search_header);
+            View.OnLayoutChangeListener fitRoundRow = (v, l, t, r, b, ol, ot, or, ob) ->
+                    fitRoundSearchRow();
+            searchHeader.addOnLayoutChangeListener(fitRoundRow);
+            searchBar.addOnLayoutChangeListener(fitRoundRow);
             sortButton = findViewById(R.id.sortButton);
             sortButton.setOnClickListener(view -> showSortDialog());
             historyRecyclerview = findViewById(R.id.history_recyclerview);
@@ -528,6 +532,37 @@ public class SearchActivity extends InstanceActivity {
      * <p>图标着色：默认档位（综合排序）用正文色；用户改过档位后改用主题强调色，
      * 一眼能看出"当前不是默认排序"。
      */
+    /** 只给搜索输入与按钮所在的横条留圆角空间，不收窄分类或结果列表。 */
+    private void fitRoundSearchRow() {
+        if (searchBar.getHeight() <= 0 || searchHeader.getWidth() <= 0) return;
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) searchBar.getLayoutParams();
+        int inset = 0;
+        if (getScreenProfile().roundUi) {
+            View decor = getWindow().getDecorView();
+            int width = getScreenProfile().widthPx;
+            int height = getScreenProfile().heightPx;
+            int[] rowLocation = new int[2];
+            int[] decorLocation = new int[2];
+            searchBar.getLocationInWindow(rowLocation);
+            decor.getLocationInWindow(decorLocation);
+            int rowTop = rowLocation[1] - decorLocation[1];
+            double radius = Math.min(width, height) / 2d;
+            double farthestY = Math.max(Math.abs(rowTop - height / 2d),
+                    Math.abs(rowTop + searchBar.getHeight() - height / 2d));
+            double halfChord = Math.sqrt(Math.max(0d, radius * radius - farthestY * farthestY));
+            int available = searchHeader.getWidth();
+            int minimum = Math.round(108 * getResources().getDisplayMetrics().density);
+            int needed = (int) Math.ceil(available / 2d - halfChord);
+            inset = Math.max(0, Math.min(needed, Math.max(0, (available - minimum) / 2)));
+        }
+        if (params.leftMargin == inset && params.rightMargin == inset) return;
+        params.leftMargin = inset;
+        params.rightMargin = inset;
+        params.setMarginStart(inset);
+        params.setMarginEnd(inset);
+        searchBar.setLayoutParams(params);
+    }
+
     private void updateSortButton() {
         if (sortButton == null || vpfAdapter == null || viewPager == null) return;
         SearchFragment fragment = (SearchFragment) vpfAdapter.getFragment(viewPager.getCurrentItem());
@@ -702,7 +737,7 @@ public class SearchActivity extends InstanceActivity {
         int h = header.getHeight();
         if (h <= 0) h = searchHeaderHeight;
         if (h <= 0) return 0;
-        return h + ToolsUtil.dp2px(6f);
+        return h + ToolsUtil.dp2px(2f);
     }
 
     private void syncHeaderPadding() {

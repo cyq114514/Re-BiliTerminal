@@ -5,7 +5,6 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.util.DisplayMetrics;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.SeekBar;
@@ -22,7 +21,9 @@ import com.RobinNotBad.BiliClient.ui.widget.WearEdgeCards;
 import com.RobinNotBad.BiliClient.util.RoundQookie;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
+import com.RobinNotBad.BiliClient.util.WallpaperFit;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder;
 import com.RobinNotBad.BiliClient.util.CrashTrace;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -38,9 +39,80 @@ public class SettingUIActivity extends BaseActivity {
     private EditText rotaryRecyclerInput, rotaryScrollInput;
     private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
     private SwitchMaterial liquidGlass;
+    private SwitchMaterial coverCard, coverOnlyRecommend;
+    private EditText coverTitleSizeInput;
     private EditText bgDimInput;
     private SwitchMaterial bgSwitch;
     private TextView bgImageState;
+    private View fontPick, fontReset;
+    private TextView fontState;
+
+    private final ActivityResultLauncher<String> fontPicker =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri == null) return;
+                Context app = getApplicationContext();
+                setFontActionsEnabled(false);
+                CenterThreadPool.run(() -> {
+                    boolean success;
+                    try {
+                        com.RobinNotBad.BiliClient.ui.theme.UiFontStore.install(app, uri);
+                        success = true;
+                    } catch (java.io.IOException | RuntimeException error) {
+                        success = false;
+                    }
+                    final boolean installed = success;
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing()) return;
+                        updateFontState();
+                        setFontActionsEnabled(true);
+                        MsgUtil.showMsg(getString(installed ? R.string.ui_font_installed : R.string.ui_font_invalid));
+                    });
+                });
+            });
+
+    private void setFontActionsEnabled(boolean enabled) {
+        if (fontPick != null) fontPick.setEnabled(enabled);
+        if (fontReset != null) fontReset.setEnabled(enabled);
+    }
+
+    @Override
+    public void onUiFontChanged(com.RobinNotBad.BiliClient.event.UiFontChangedEvent event) {
+        super.onUiFontChanged(event);
+        if (!isDestroyed() && !isFinishing()) updateFontState();
+    }
+
+    private void updateFontState() {
+        if (fontState != null) fontState.setText(com.RobinNotBad.BiliClient.ui.theme.UiFontStore.isActive()
+                ? R.string.ui_font_custom : R.string.ui_font_system);
+    }
+
+    private void bindFontControls() {
+        fontPick = findViewById(R.id.btn_ui_font_pick);
+        fontReset = findViewById(R.id.btn_ui_font_reset);
+        fontState = findViewById(R.id.ui_font_state);
+        updateFontState();
+        fontPick.setOnClickListener(v -> {
+            try {
+                // Some document providers label fonts as application/octet-stream; inspect the bytes.
+                fontPicker.launch("*/*");
+            } catch (ActivityNotFoundException error) {
+                MsgUtil.showMsg(getString(R.string.ui_font_picker_missing));
+            }
+        });
+        fontReset.setOnClickListener(v -> {
+            setFontActionsEnabled(false);
+            Context app = getApplicationContext();
+            CenterThreadPool.run(() -> {
+                boolean cleared = com.RobinNotBad.BiliClient.ui.theme.UiFontStore.clear(app);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    updateFontState();
+                    setFontActionsEnabled(true);
+                    MsgUtil.showMsg(getString(cleared ? R.string.ui_font_system : R.string.ui_font_reset_error));
+                });
+            });
+        });
+    }
 
     //相册选图：minSdk 19 下 GetContent 契约内部走 ACTION_GET_CONTENT，
     //不做 Uri 持久化授权（老设备上不可靠），拿到后立刻复制并压缩进私有目录
@@ -93,12 +165,21 @@ public class SettingUIActivity extends BaseActivity {
             uiPaddingH.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingH_percent", 0)));
             uiPaddingV = findViewById(R.id.ui_padding_vertical);
             uiPaddingV.setText(String.valueOf(SharedPreferencesUtil.getInt("paddingV_percent", 0)));
+            findViewById(R.id.restore_ui_padding).setOnClickListener(view -> {
+                String value = String.valueOf(UiPadding.restoreCurrentDefaults());
+                uiPaddingH.setText(value);
+                uiPaddingV.setText(value);
+                MsgUtil.showMsg(getString(R.string.ui_padding_restored));
+            });
 
             density_input = findViewById(R.id.density_input);
             int density = SharedPreferencesUtil.getInt("density", -1);
-            DisplayMetrics displayMetrics = new DisplayMetrics();
-            getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
-            density_input.setText(String.valueOf((density == -1 ? displayMetrics.densityDpi + "(默认)" : density)));
+            density_input.setText(String.valueOf(density >= 72 ? density : -1));
+            findViewById(R.id.btn_density_follow_system).setOnClickListener(view -> {
+                SharedPreferencesUtil.removeValue("density");
+                density_input.setText("-1");
+                MsgUtil.showMsg(getString(R.string.ui_density_restored));
+            });
 
             panelAlphaInput = findViewById(R.id.ui_panel_alpha_input);
             panelAlphaInput.setText(String.valueOf(
@@ -164,33 +245,18 @@ public class SettingUIActivity extends BaseActivity {
                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, isChecked);
                 MsgUtil.showMsg(isChecked ? "已开启液态玻璃\n返回其他页面后生效" : "已关闭液态玻璃");
             });
-            //视频卡片封面样式（自 qookie 页面样式设置迁入「界面设置」）：
-            //即时写 SP，返回视频列表等页面重新 build 卡片时生效；不再依赖 qookie 主题全局开关（测51 已去依赖）。
-            SwitchMaterial coverCard = findViewById(R.id.switch_cover_card);
-            if (coverCard != null) {
-                coverCard.setChecked(SharedPreferencesUtil.getBoolean(
-                        SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false));
-                coverCard.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                    //程序化 setState（如「恢复默认」拨回开关）与现状一致时忽略，避免多弹一次提示
-                    if (isChecked == SharedPreferencesUtil.getBoolean(
-                            SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false)) return;
-                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, isChecked);
-                    MsgUtil.showMsg(isChecked ? "已开启视频卡片封面样式\n返回视频列表生效"
-                            : "已关闭视频卡片封面样式");
-                });
-            }
-
-            //封面卡片「仅在推荐页启用」：即时写 SP
-            SwitchMaterial coverOnlyRec = findViewById(R.id.switch_cover_only_recommend);
-            if (coverOnlyRec != null) {
-                coverOnlyRec.setChecked(SharedPreferencesUtil.getBoolean(
-                        SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false));
-                coverOnlyRec.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                    if (isChecked == SharedPreferencesUtil.getBoolean(
-                            SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false)) return;
-                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, isChecked);
-                });
-            }
+            coverCard = findViewById(R.id.switch_cover_card);
+            coverOnlyRecommend = findViewById(R.id.switch_cover_only_recommend);
+            coverTitleSizeInput = findViewById(R.id.ui_cover_title_size_input);
+            coverCard.setChecked(SharedPreferencesUtil.getBoolean(
+                    SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false));
+            coverOnlyRecommend.setChecked(SharedPreferencesUtil.getBoolean(
+                    SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false));
+            coverTitleSizeInput.setText(String.valueOf(VideoCardHolder.coverTitleSize()));
+            coverCard.setOnCheckedChangeListener((button, checked) ->
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, checked));
+            coverOnlyRecommend.setOnCheckedChangeListener((button, checked) ->
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, checked));
 
             SwitchMaterial newUi = findViewById(R.id.switch_new_ui);
             newUi.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true));
@@ -385,6 +451,7 @@ public class SettingUIActivity extends BaseActivity {
             quickSwipe.setOnCheckedChangeListener((buttonView, isChecked) ->
                     SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QUICK_SWIPE_ENABLE, isChecked));
 
+            bindFontControls();
             bgSwitch = findViewById(R.id.switch_bg_image);
             bgSwitch.setChecked(BackgroundManager.isEnabled());
             bgSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -394,13 +461,33 @@ public class SettingUIActivity extends BaseActivity {
                 updateBgImageState();
             });
 
+            TextView bgFitButton = findViewById(R.id.btn_bg_fit);
+            updateBgFit();
+            bgFitButton.setOnClickListener(v -> {
+                String[] options = getResources().getStringArray(R.array.wallpaper_fit_options);
+                new AdaptiveDialog.Builder(this)
+                        .setTitle(R.string.wallpaper_fit_title)
+                        .setSingleChoiceItems(options, BackgroundManager.getFit().id, (dialog, which) -> {
+                            BackgroundManager.setFit(WallpaperFit.fromId(which));
+                            updateBgFit();
+                            dialog.dismiss();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            });
             bgDimInput = findViewById(R.id.bg_image_dim);
             bgDimInput.setText(String.valueOf(BackgroundManager.getDim()));
 
             bgImageState = findViewById(R.id.bg_image_state);
             updateBgImageState();
+            findViewById(R.id.btn_wallpaper_library).setOnClickListener(v ->
+                    startActivity(new Intent(this, WallpaperLibraryActivity.class)));
 
             findViewById(R.id.btn_bg_pick).setOnClickListener(view -> {
+                if (com.RobinNotBad.BiliClient.util.WallpaperLibrary.getActiveSlot() != 0) {
+                    MsgUtil.showMsg(getString(R.string.wallpaper_library_original_inactive));
+                    return;
+                }
                 try {
                     bgImagePicker.launch("image/*");
                 } catch (ActivityNotFoundException e) {
@@ -412,6 +499,10 @@ public class SettingUIActivity extends BaseActivity {
                 }
             });
             findViewById(R.id.btn_bg_clear).setOnClickListener(view -> {
+                if (com.RobinNotBad.BiliClient.util.WallpaperLibrary.getActiveSlot() != 0) {
+                    MsgUtil.showMsg(getString(R.string.wallpaper_library_original_inactive));
+                    return;
+                }
                 view.setEnabled(false);
                 Context appContext = getApplicationContext();
                 CenterThreadPool.run(() -> {
@@ -452,7 +543,7 @@ public class SettingUIActivity extends BaseActivity {
                     //一键清空边距/缩放/主题色等全部界面定制：加确认（X-35）
                     new AdaptiveDialog.Builder(SettingUIActivity.this)
                             .setTitle("恢复默认界面设置")
-                            .setMessage("将重置边距、缩放、圆屏适配与主题配色等全部界面设置，确定吗？")
+                            .setMessage("将重置边距、缩放、圆屏适配与主题配色等界面设置。自定义字体需单独恢复。确定吗？")
                             .setPositiveButton("恢复", (dialog, which) -> {
                                 UiPadding.reset();
                                 SharedPreferencesUtil.putFloat("dpi", 1.0f);
@@ -462,14 +553,15 @@ public class SettingUIActivity extends BaseActivity {
                                 uiScaleInput.setText("1.0");
                                 uiPaddingH.setText("0");
                                 uiPaddingV.setText("0");
-                                getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
-                                density_input.setText(displayMetrics.densityDpi + "(默认)");
+                                density_input.setText("-1");
                                 round.setChecked(false);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true);
                                 newUi.setChecked(true);
                                 SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.BANGUMI_SHOW_RECOMMEND, true);
                                 bangumiRecommend.setChecked(true);
-                                //背景图本身不清除（那是用户自己的图片资产），只把暗度恢复默认
+                                //背景图资产不清除，只恢复暗度和填充方式。
+                                BackgroundManager.setFit(WallpaperFit.COVER);
+                                updateBgFit();
                                 SharedPreferencesUtil.putInt(BackgroundManager.KEY_DIM, 30);
                                 if (bgDimInput != null) bgDimInput.setText("30");
                                 //卡片外观四项也回到默认（圆角 10dp / 描边 100 / 动画 100% / 底色跟随默认）
@@ -490,15 +582,12 @@ public class SettingUIActivity extends BaseActivity {
                                 if (cardStrokeInput != null) cardStrokeInput.setText("100");
                                 if (animScaleInput != null) animScaleInput.setText("100");
                                 if (liquidGlass != null) liquidGlass.setChecked(false);
-                                SharedPreferencesUtil.putBoolean(
-                                        SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false);
-                                SwitchMaterial coverCardReset = findViewById(R.id.switch_cover_card);
-                                if (coverCardReset != null) coverCardReset.setChecked(false);
-                                SharedPreferencesUtil.putBoolean(
-                                        SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false);
-                                SwitchMaterial coverOnlyRecReset = findViewById(R.id.switch_cover_only_recommend);
-                                if (coverOnlyRecReset != null) coverOnlyRecReset.setChecked(false);
+                                coverCard.setChecked(false);
+                                coverOnlyRecommend.setChecked(false);
+                                coverTitleSizeInput.setText(String.valueOf(VideoCardHolder.COVER_TITLE_SIZE_DEFAULT));
+                                saveCoverTitleSize();
                                 //主题配色一并恢复：#FE679A 及其派生色与原版完全一致
+                                SharedPreferencesUtil.removeValue(ThemeManager.KEY_AMBIENT_PLACEMENT);
                                 ThemeManager.resetToDefault();
                                 updateBgImageState();
                                 MsgUtil.showMsg("恢复完成\n主题配色已恢复默认");
@@ -558,10 +647,35 @@ public class SettingUIActivity extends BaseActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (bgSwitch != null) {
+            bgSwitch.setChecked(BackgroundManager.isEnabled());
+            updateBgImageState();
+        }
+    }
+
+    @Override
     protected void onPause() {
         // 返回上一页时，onDestroy 晚于上一页的 onStart。
         if (uiPaddingH != null && uiPaddingV != null) savePadding();
+        saveCoverTitleSize();
         super.onPause();
+    }
+
+    private void saveCoverTitleSize() {
+        if (coverTitleSizeInput == null) return;
+        int size = VideoCardHolder.coverTitleSize();
+        try {
+            size = VideoCardHolder.clampCoverTitleSize(
+                    Integer.parseInt(coverTitleSizeInput.getText().toString().trim()));
+        } catch (NumberFormatException ignored) {
+            // Empty or invalid input leaves the previous size unchanged.
+        }
+        String saved = String.valueOf(size);
+        if (!saved.contentEquals(coverTitleSizeInput.getText())) coverTitleSizeInput.setText(saved);
+        if (size != VideoCardHolder.coverTitleSize())
+            SharedPreferencesUtil.putInt(SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE, size);
     }
 
     private void savePadding() {
@@ -607,7 +721,8 @@ public class SettingUIActivity extends BaseActivity {
         if (!density_input.getText().toString().isEmpty()) {
             try {
                 int density = Integer.parseInt(density_input.getText().toString());
-                if (density >= 72) SharedPreferencesUtil.putInt("density", density);
+                if (density == -1) SharedPreferencesUtil.removeValue("density");
+                else if (density >= 72) SharedPreferencesUtil.putInt("density", density);
             } catch (Throwable ignored) {
             }
         }
@@ -685,6 +800,16 @@ public class SettingUIActivity extends BaseActivity {
     }
 
     /** 刷新背景设置的状态文案：让用户能区分"没启用"和"启用了但还没选图" */
+    private void updateBgFit() {
+        TextView bgFitButton = findViewById(R.id.btn_bg_fit);
+        if (bgFitButton == null) return;
+        String[] options = getResources().getStringArray(R.array.wallpaper_fit_options);
+        bgFitButton.setText(getString(R.string.wallpaper_fit_current, options[BackgroundManager.getFit().id]));
+        View decor = getWindow().getDecorView();
+        if (decor instanceof android.view.ViewGroup)
+            BackgroundManager.refreshFit((android.view.ViewGroup) decor);
+    }
+
     private void updateBgImageState() {
         if (bgImageState == null) return;
         String text = BackgroundManager.describeState(this);

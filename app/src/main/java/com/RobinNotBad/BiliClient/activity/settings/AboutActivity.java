@@ -17,27 +17,64 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
+import com.RobinNotBad.BiliClient.util.UpdateLog;
+import com.RobinNotBad.BiliClient.util.UpdateLogPreview;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.request.RequestOptions;
 import com.google.android.material.card.MaterialCardView;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
 public class AboutActivity extends BaseActivity {
+    private static final String STATE_UPDATE_LOG_EXPANDED = "about_update_log_expanded";
+    private boolean updateLogExpanded;
     int eggClick_authorWords = 0, eggClick_toUncle = 0, eggClick_Dev = 0;
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(STATE_UPDATE_LOG_EXPANDED, updateLogExpanded);
+    }
+
+    private void bindUpdateLogPreview() {
+        TextView body = findViewById(R.id.updatelog_view);
+        TextView toggle = findViewById(R.id.updatelog_toggle);
+        UpdateLogPreview preview = new UpdateLogPreview(UpdateLog.currentItems());
+        // The expansion state changes presentation, never what long-press copies.
+        StringUtil.setCopy(body, preview.fullText());
+        toggle.setVisibility(preview.canExpand() ? View.VISIBLE : View.GONE);
+        toggle.setOnClickListener(view -> {
+            updateLogExpanded = !updateLogExpanded;
+            renderUpdateLog(body, toggle, preview, updateLogExpanded);
+        });
+        renderUpdateLog(body, toggle, preview, updateLogExpanded);
+    }
+
+    static void renderUpdateLog(TextView body, TextView toggle, UpdateLogPreview preview, boolean expanded) {
+        body.setText(body.getContext().getString(R.string.about_update_preview_text, preview.displayedText(expanded)));
+        toggle.setText(expanded ? toggle.getContext().getString(R.string.about_update_preview_collapse)
+                : toggle.getContext().getString(R.string.about_update_preview_expand, preview.count()));
+    }
 
     @SuppressLint({"MissingInflatedId", "SetTextI18n", "InflateParams"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        updateLogExpanded = savedInstanceState != null
+                && savedInstanceState.getBoolean(STATE_UPDATE_LOG_EXPANDED, false);
 
         asyncInflate(R.layout.activity_setting_about, (layoutView, resId) -> {
             Log.e("debug", "进入关于页面");
@@ -51,8 +88,7 @@ public class AboutActivity extends BaseActivity {
                 code_str.setSpan(new StyleSpan(Typeface.BOLD), 0, 3, Spanned.SPAN_INCLUSIVE_INCLUSIVE);
                 ((TextView) findViewById(R.id.app_version_code)).setText(code_str);
 
-                String updateLog = ToolsUtil.getUpdateLog(this);
-                ((TextView) findViewById(R.id.updatelog_view)).setText("\n更新细节：" + updateLog);
+                bindUpdateLogPreview();
 
                 //动画缩放诊断：部分手表ROM默认把缩放设为0（系统级转场动画全部失效），
                 //无开发者选项的设备无法查看，这里直接读出来展示
@@ -69,7 +105,6 @@ public class AboutActivity extends BaseActivity {
                     ((TextView) findViewById(R.id.anim_scale_text)).setText(scaleText);
                 } catch (Exception ignored) {
                 }
-                StringUtil.setCopy(findViewById(R.id.updatelog_view), updateLog);
 
                 //历史更新日志子页面（按版本分选项卡）
                 findViewById(R.id.update_log_entry).setOnClickListener(v ->
@@ -129,6 +164,8 @@ public class AboutActivity extends BaseActivity {
             bindMaintainerCard(R.id.cyq_card, R.id.cyqAvatar, R.id.cyqName, 3493117674130401L);
             bindMaintainerCard(R.id.qcumber_card, R.id.qcumberAvatar, R.id.qcumberName, 675069750L);
             bindMaintainerCard(R.id.zise_card, R.id.ziseAvatar, R.id.ziseName, 591904067L);
+            bindMaintainerCard(R.id.ijk_contributor_card, R.id.ijkContributorAvatar,
+                    R.id.ijkContributorName, 245882644L);
 
             findViewById(R.id.github_repo_card).setOnClickListener(v ->
                     com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
@@ -160,6 +197,16 @@ public class AboutActivity extends BaseActivity {
                     MsgUtil.showText("给叔叔", getString(R.string.egg_about_to_uncle));
                 }
             });
+
+            findViewById(R.id.wolfssl_license_entry).setOnClickListener(v ->
+                    new AdaptiveDialog.Builder(this)
+                            .setTitle(R.string.about_wolfssl_title)
+                            .setMessage(R.string.about_wolfssl_notice)
+                            .setPositiveButton(R.string.about_wolfssl_license_text, (dialog, which) -> showWolfSslLicense())
+                            .setNegativeButton(R.string.about_wolfssl_sources, (dialog, which) ->
+                                    com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
+                                            "https://github.com/cyq114514/Re-BiliTerminal/blob/main/docs/modules/player.md"))
+                            .show());
 
             findViewById(R.id.icon_license_list).setOnClickListener(v -> {
                 StringBuilder str = new StringBuilder(getString(R.string.desc_icon_license));
@@ -193,6 +240,19 @@ public class AboutActivity extends BaseActivity {
             scrollView.requestFocus();
         });
 
+    }
+
+    private void showWolfSslLicense() {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                getResources().openRawResource(R.raw.wolfssl_gpl_v3), StandardCharsets.UTF_8))) {
+            StringBuilder license = new StringBuilder();
+            char[] buffer = new char[4096];
+            int count;
+            while ((count = reader.read(buffer)) != -1) license.append(buffer, 0, count);
+            MsgUtil.showText(getString(R.string.about_wolfssl_title), license.toString());
+        } catch (IOException e) {
+            MsgUtil.showMsg(getString(R.string.about_wolfssl_license_unavailable));
+        }
     }
 
     /**

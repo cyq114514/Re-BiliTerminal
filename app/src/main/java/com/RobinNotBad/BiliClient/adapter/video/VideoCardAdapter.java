@@ -1,6 +1,9 @@
 package com.RobinNotBad.BiliClient.adapter.video;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -43,9 +46,22 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     OnItemLongClickListener longClickListener;
     /** 搜索结果命中词高亮：只影响标题渲染，其它列表为 null */
     private String highlightKeyword;
-
-    /** 上一次生效的卡片样式 type（0=左图右文，1=封面铺满），用于返回列表页时检测开关变化 */
-    private int lastCoverStyleType;
+    private final boolean recommendationPage;
+    private boolean coverStyle;
+    private int coverTitleSize;
+    private int attachedLists;
+    private SharedPreferences coverPreferences;
+    private final Handler coverHandler = new Handler(Looper.getMainLooper());
+    private final Runnable syncCover = this::syncCoverStyle;
+    private final SharedPreferences.OnSharedPreferenceChangeListener coverListener = (prefs, key) -> {
+        if (key == null || SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE.equals(key)
+                || SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND.equals(key)
+                || SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE.equals(key)) {
+            // Coalesce preference imports/resets and don't notify during RecyclerView layout.
+            coverHandler.removeCallbacks(syncCover);
+            coverHandler.post(syncCover);
+        }
+    };
 
     // ==================== 多选模式（仅需要的页面开启，如收藏夹批量管理） ====================
     private boolean selectionMode = false;
@@ -94,9 +110,56 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     }
 
     public VideoCardAdapter(Context context, List<VideoCard> videoCardList) {
+        this(context, videoCardList, false);
+    }
+
+    public VideoCardAdapter(Context context, List<VideoCard> videoCardList, boolean recommendationPage) {
         this.context = context;
         this.videoCardList = videoCardList;
-        this.lastCoverStyleType = currentCoverStyleType();
+        this.recommendationPage = recommendationPage;
+        coverStyle = readCoverStyle();
+        coverTitleSize = VideoCardHolder.coverTitleSize();
+    }
+
+    private boolean readCoverStyle() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false)
+                && (recommendationPage || !SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false));
+    }
+
+    private void syncCoverStyle() {
+        boolean newStyle = readCoverStyle();
+        int newSize = VideoCardHolder.coverTitleSize();
+        boolean changed = coverStyle != newStyle || (newStyle && coverTitleSize != newSize);
+        coverStyle = newStyle;
+        coverTitleSize = newSize;
+        if (changed) notifyDataSetChanged();
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        if (++attachedLists == 1) {
+            coverPreferences = SharedPreferencesUtil.sharedPreferences;
+            if (coverPreferences != null) coverPreferences.registerOnSharedPreferenceChangeListener(coverListener);
+        }
+        coverHandler.removeCallbacks(syncCover);
+        coverHandler.post(syncCover);
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView);
+        if (--attachedLists == 0) {
+            if (coverPreferences != null) coverPreferences.unregisterOnSharedPreferenceChangeListener(coverListener);
+            coverPreferences = null;
+            coverHandler.removeCallbacks(syncCover);
+        }
+    }
+
+    @Override
+    public int getItemViewType(int position) {
+        return coverStyle ? 1 : 0;
     }
 
     public void setOnLongClickListener(OnItemLongClickListener listener) {
@@ -108,55 +171,9 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         this.highlightKeyword = keyword;
     }
 
-    /** 视频卡片封面样式是否启用（不再依赖 qookie 主题全局开关）。默认关 */
-    public static boolean coverStyleEnabled() {
-        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false);
-    }
-
-    /**
-     * 结合当前页面判断最终是否用封面卡片样式：
-     * 封面样式开，且未开「仅在推荐页」限制、或当前页面就是推荐页时生效。
-     * 「仅推荐页」用类名判断，避免把 MainActivity 内的推荐 Fragment 也算进来时误判——
-     * 这里按 Activity 简单类名判断即可（推荐页为 RecommendActivity）。
-     */
-    public static boolean coverStyleEnabled(Context context) {
-        if (!coverStyleEnabled()) return false;
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false))
-            return true;
-        return context != null && isRecommendPage(context);
-    }
-
-    private static boolean isRecommendPage(Context context) {
-        String name = context.getClass().getSimpleName();
-        return "RecommendActivity".equals(name);
-    }
-
-    /** 当前应使用的 viewType：0=原版左图右文，1=封面铺满。 */
-    public int currentCoverStyleType() {
-        return coverStyleEnabled(context) ? 1 : 0;
-    }
-
-    /**
-     * 页面返回时调用：开关切换后若样式 type 已变，强制全表重绑，让 RecyclerView 按新
-     * viewType 重建 holder，避免同一屏内新旧布局混排（测52/P2-3）。
-     */
-    public void syncCoverStyle() {
-        int now = currentCoverStyleType();
-        if (now == lastCoverStyleType) return;
-        lastCoverStyleType = now;
-        notifyDataSetChanged();
-    }
-
-    @Override
-    public int getItemViewType(int position) {
-        return currentCoverStyleType();
-    }
-
     @NonNull
     @Override
     public VideoCardHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        //按 viewType 选布局而非实时读开关：holder 创建时的类型必须与 getItemViewType 一致，
-        //否则回收池按旧 type 复用 holder，会出现同一屏新旧布局混排。
         int layout = viewType == 1 ? R.layout.cell_video_list_cover : R.layout.cell_video_list;
         View view = LayoutInflater.from(this.context).inflate(layout, parent, false);
         return new VideoCardHolder(view);
@@ -296,7 +313,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         if (!(context instanceof android.app.Activity)) return;
         new AdaptiveDialog.Builder((android.app.Activity) context)
                 .setTitle("视频操作")
-                .setSingleChoiceItems(new String[]{"稍后再看", "不感兴趣", "加入黑名单"}, -1,
+                .setSingleChoiceItems(new String[]{"稍后再看", "不感兴趣", "加入黑名单", "快速缓存"}, -1,
                         (dialog, which) -> {
                             dialog.dismiss();
                             switch (which) {
@@ -336,6 +353,18 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
                                         return;
                                     }
                                     confirmBlockUp(card);
+                                    break;
+                                case 3:
+                                    android.app.Activity activity = (android.app.Activity) context;
+                                    if (!com.RobinNotBad.BiliClient.util.FileUtil.checkStoragePermission()) {
+                                        com.RobinNotBad.BiliClient.util.FileUtil.requestStoragePermission(activity);
+                                        return;
+                                    }
+                                    activity.startActivity(new android.content.Intent(activity,
+                                            com.RobinNotBad.BiliClient.activity.video.QualityChooserActivity.class)
+                                            .putExtra("aid", card.aid)
+                                            .putExtra("bvid", card.bvid)
+                                            .putExtra("quick_cache", true));
                                     break;
                             }
                         })

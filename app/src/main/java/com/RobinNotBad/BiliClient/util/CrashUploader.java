@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.MediaType;
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -102,6 +103,13 @@ public final class CrashUploader {
     private static volatile int lastHttpCode = -1;
 
     private static OkHttpClient client;
+    private static final java.util.Set<Call> activeCalls = new java.util.HashSet<>();
+
+    static void cancelUploads() {
+        synchronized (activeCalls) {
+            for (Call call : activeCalls) call.cancel();
+        }
+    }
 
     private CrashUploader() {
     }
@@ -184,6 +192,7 @@ public final class CrashUploader {
      * 会直接跳过，避免同一个事件被提交两次。
      */
     public static boolean tryUpload(Context context, JSONObject report, File pending) {
+        if (!CrashReportUtil.isEnabled()) return false;
         File claimed = claim(pending);
         if (pending != null && claimed == null) {
             CrashTrace.log("上报: 文件已被其它路径认领，跳过 " + pending.getName());
@@ -208,6 +217,7 @@ public final class CrashUploader {
 
     /** 补发历史失败记录（后台线程调用）。 */
     public static void flushPending(Context context) {
+        if (!CrashReportUtil.isEnabled()) return;
         File dir = pendingDir(context);
         if (dir == null) return;
         recoverStaleInflight(dir);
@@ -216,6 +226,7 @@ public final class CrashUploader {
         //P0 优先、P1 其次，同优先级按时间（弱网设备上队列常满，不能先发哨兵）
         sortForUpload(files);
         for (File file : files) {
+            if (!CrashReportUtil.isEnabled()) return;
             //先认领再读/传：与 submit 的直传、崩溃页补发、:crash 进程互斥，
             //避免同一个待发文件被两个 POST 各发一次（线上 4 对亚秒级重复即此竞态）。
             File claimed = claim(file);
@@ -238,6 +249,7 @@ public final class CrashUploader {
             //失败要把认领收回队列；后续计次/放弃仍按原 .json 文件名，
             //否则 .fail 旁挂文件会和待发文件对不上
             releaseClaim(claimed, file);
+            if (!CrashReportUtil.isEnabled()) return;
             //旧实现"首条失败就 break"：一旦队首那条被服务端永久拒绝，后面所有记录永远发不出去。
             //现在改为逐条计次，连续失败到 MAX_RETRY 次就丢弃并留痕，保证队列能继续往前走
             int fails = bumpFail(file);
@@ -301,6 +313,7 @@ public final class CrashUploader {
      * 与 Java 崩溃的区别只是没有崩溃页要弹，所以不需要 join 等 1.5 秒。
      */
     public static boolean submit(Context context, JSONObject report) {
+        if (!CrashReportUtil.isEnabled()) return false;
         File pending = enqueue(context, report);
         if (pending == null) {
             //入队失败（目录不可写）仍尽力直传，保持旧行为
@@ -376,6 +389,8 @@ public final class CrashUploader {
 
     /** 包级可见：androidTest 的 TLS 回移验证直接驱动这条生产链路 */
     static boolean post(Context context, String endpoint, JSONObject report) {
+        if (!CrashReportUtil.isEnabled()) return false;
+        Call call = null;
         try {
             lastHttpCode = -1;
             Request request = new Request.Builder()
@@ -385,7 +400,13 @@ public final class CrashUploader {
                     .addHeader("Prefer", "return=minimal")
                     .post(RequestBody.create(JSON_TYPE, report.toString()))
                     .build();
-            try (Response response = client(context).newCall(request).execute()) {
+            OkHttpClient http = client(context);
+            synchronized (activeCalls) {
+                if (!CrashReportUtil.isEnabled()) return false;
+                call = http.newCall(request);
+                activeCalls.add(call);
+            }
+            try (Response response = call.execute()) {
                 lastHttpCode = response.code();
                 if (!response.isSuccessful()) {
                     //以前只知道"失败"，分不清断网和有响应被拒：4xx 是服务端拒绝（字段/表约束），
@@ -396,6 +417,7 @@ public final class CrashUploader {
                 return response.isSuccessful();
             }
         } catch (Throwable t) {
+            if (!CrashReportUtil.isEnabled()) return false;
             //必须带 message：之前只记异常类名，出现 SSLHandshakeException 时
             //完全看不出是证书过期、SNI 被拦还是协议不支持，等于没法定位
             String detail = t.getMessage() == null ? "" : t.getMessage();
@@ -403,6 +425,12 @@ public final class CrashUploader {
                     + (detail.isEmpty() ? "" : "：" + cut(detail, 200)));
             Logu.e("crash", "上报异常 " + t.getClass().getSimpleName() + " " + cut(detail, 120));
             return false;
+        } finally {
+            if (call != null) {
+                synchronized (activeCalls) {
+                    activeCalls.remove(call);
+                }
+            }
         }
     }
 
@@ -448,7 +476,13 @@ public final class CrashUploader {
                     .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     //失败就是失败，不在崩溃路径上自动重试
-                    .retryOnConnectionFailure(false);
+                    .retryOnConnectionFailure(false)
+                    .addNetworkInterceptor(chain -> {
+                        if (!CrashReportUtil.isEnabled()) {
+                            throw new java.io.IOException("Crash reporting disabled");
+                        }
+                        return chain.proceed(chain.request());
+                    });
             //老设备 TLS 回移（Conscrypt + 补根，仅 API≤22 生效）：兼容工厂只解决「启用 TLS1.2」，
             //但米兔手表类 ROM 的系统 OpenSSL 拿不出任何 TLS1.2+AEAD 套件，
             //两端点照样秒拒（sslv3 alert handshake failure，实测连续失败 20 次丢现场）。

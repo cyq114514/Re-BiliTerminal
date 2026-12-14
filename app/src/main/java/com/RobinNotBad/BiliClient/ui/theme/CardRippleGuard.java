@@ -144,6 +144,7 @@ public final class CardRippleGuard {
     }
 
     /** 把卡片 foreground 里的涟漪层换成透明层，保留描边/选中图标层。 */
+    @androidx.annotation.RequiresApi(23)
     private static void stripRippleLayer(MaterialCardView card) {
         Drawable foreground = card.getForeground();
         if (foreground instanceof InsetDrawable) {

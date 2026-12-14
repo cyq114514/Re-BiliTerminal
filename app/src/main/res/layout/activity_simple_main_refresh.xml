@@ -26,58 +26,7 @@
             android:text="@string/pagename_default"
             android:textStyle="bold"
             app:drawableStartCompat="@drawable/arrow_down" />
-        <!-- 标题的右留白由代码按「刷新/听歌」按钮的实际显隐设置（RefreshMainActivity 与
-             LocalListActivity）：按钮隐藏的页面（热门/热搜等）不再白白让出 80dp -->
-
-        <!-- 一键刷新（与下拉刷新等价 + 列表回顶部）：始终半透明灰卡片，与视频卡片同一套
-             card_bg_new / 10dp 圆角 / 描边；加载中不高亮。没注册刷新回调时隐藏，避免死按钮。 -->
-        <!-- 本地视频播放入口：只在本地缓存页点亮。SAF 选任意视频文件，
-             解析真实路径后走 TYPE_LOCAL 播放链（与缓存视频同一套内置播放器）。
-             听视频入口已挪到列表头「听歌模式」下方 -->
-        <TextView
-            android:id="@+id/local_video_btn"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:layout_centerVertical="true"
-            android:layout_marginEnd="6dp"
-            android:layout_toStartOf="@id/timeText"
-            android:layout_toLeftOf="@id/timeText"
-            android:background="@drawable/sel_refresh_chip"
-            android:drawablePadding="6dp"
-            android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:singleLine="true"
-            android:text="视频"
-            android:textColor="@color/text_gray"
-            android:textSize="12sp"
-            android:visibility="gone"
-            app:drawableStartCompat="@drawable/icon_play_16"
-            app:drawableTint="@color/text_gray"
-            app:drawableTintMode="src_in" />
-
-        <!-- 缓存排序入口：只在缓存列表页显形，点开选「名称 / 下载时间 / 大小」 -->
-        <TextView
-            android:id="@+id/local_sort_btn"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:layout_centerVertical="true"
-            android:layout_marginEnd="6dp"
-            android:layout_toStartOf="@id/local_video_btn"
-            android:layout_toLeftOf="@id/local_video_btn"
-            android:background="@drawable/sel_refresh_chip"
-            android:drawablePadding="6dp"
-            android:gravity="center"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:singleLine="true"
-            android:text="排序"
-            android:textColor="@color/text_gray"
-            android:textSize="12sp"
-            android:visibility="gone"
-            app:drawableStartCompat="@drawable/icon_sort"
-            app:drawableTint="@color/text_gray"
-            app:drawableTintMode="src_in" />
+        <!-- 标题的右留白由代码按「刷新/听歌」按钮的实际显隐设置（RefreshMainActivity）：按钮隐藏的页面（热门/热搜等）不再白白让出 80dp -->
 
         <TextView
             android:id="@+id/btn_refresh"

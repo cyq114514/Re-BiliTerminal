@@ -121,6 +121,11 @@
             android:process=":crash"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.TutorialManagerActivity"
+            android:exported="false"
+            android:label="@string/pagename_tutorial_manager"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.TutorialActivity"
             android:exported="false"
             android:label="教程"
@@ -174,6 +179,17 @@
             android:exported="false"
             android:label="内置播放器"
             android:theme="@style/Theme.NoSwipe" />
+        <activity
+            android:name=".activity.player.ExternalLocalVideoActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true"
+            android:label="@string/incoming_video_chooser">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="video/mp4" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".activity.player.AudioPlayerActivity"
             android:exported="false"
@@ -277,6 +293,11 @@
             android:label="动态"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.dynamic.FollowVideosActivity"
+            android:exported="false"
+            android:label="关注投稿"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.dynamic.TopicDynamicActivity"
             android:exported="false"
             android:label="话题动态"
@@ -326,14 +347,14 @@
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
         <activity
-            android:name=".activity.settings.SettingQookieMenuActivity"
-            android:exported="false"
-            android:label="菜单样式"
-            android:screenOrientation="locked" />
-        <activity
             android:name=".activity.settings.SettingQookiePrivateMsgActivity"
             android:exported="false"
             android:label="私信设置"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.settings.SettingQookieMenuActivity"
+            android:exported="false"
+            android:label="菜单样式"
             android:screenOrientation="locked" />
         <activity
             android:name=".activity.settings.SettingQookiePageActivity"
@@ -351,6 +372,11 @@
             android:label="设置导入导出"
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".activity.settings.MySpaceSectionsActivity"
+            android:exported="false"
+            android:label="@string/myspace_customize_entries"
+            android:screenOrientation="locked" />
         <activity
             android:name=".activity.settings.SortSettingActivity"
             android:exported="false"
@@ -558,6 +584,11 @@
             android:label="粉丝勋章"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.WallpaperLibraryActivity"
+            android:exported="false"
+            android:label="@string/wallpaper_library_title"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.SettingUIActivity"
             android:exported="false"
             android:label="界面设置"
@@ -586,6 +617,11 @@
             android:name=".activity.settings.AboutActivity"
             android:exported="false"
             android:label="关于"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.settings.SupportSnapshotActivity"
+            android:exported="false"
+            android:label="@string/pagename_support_snapshot"
             android:screenOrientation="locked" />
         <activity
             android:name=".activity.settings.UpdateLogActivity"
@@ -678,6 +714,11 @@
             android:name=".activity.video.BangumiActivity"
             android:exported="false"
             android:label="番剧"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.video.MovieActivity"
+            android:exported="false"
+            android:label="@string/movie_directory_title"
             android:screenOrientation="locked" />
         <activity
             android:name=".activity.video.BgmSubjectActivity"

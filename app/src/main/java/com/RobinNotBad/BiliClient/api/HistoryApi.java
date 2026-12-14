@@ -17,6 +17,7 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import okhttp3.Response;
 
@@ -248,6 +249,12 @@ public class HistoryApi {
     }
 
     public static ApiResult getHistory(ApiResult lastResult, List<VideoCard> videoList) throws IOException, JSONException {
+        return getHistory(lastResult, videoList, null);
+    }
+
+    /** Optional page-local map carrying the actual watch timestamps, not upload dates. */
+    public static ApiResult getHistory(ApiResult lastResult, List<VideoCard> videoList,
+                                       Map<VideoCard, Long> watchedAt) throws IOException, JSONException {
         //type=archive 只会返回投稿视频，番剧(business=pgc)必须用 type=all 才会出现在 list 中
         String url = "https://api.bilibili.com/x/web-interface/history/cursor?type=all&view_at=" + lastResult.timestamp + "&business=" + lastResult.business + "&max=" + lastResult.offset;
         String json = NetWorkUtil.getJson(url).toString();
@@ -287,6 +294,7 @@ public class HistoryApi {
                     card.epid = item.history != null ? item.history.epid : 0;
                 }
                 videoList.add(card);
+                if (watchedAt != null && item.view_at > 0) watchedAt.put(card, item.view_at);
             }
             if (resp.data.list.isEmpty()) apiResult.isBottom = true;
         }

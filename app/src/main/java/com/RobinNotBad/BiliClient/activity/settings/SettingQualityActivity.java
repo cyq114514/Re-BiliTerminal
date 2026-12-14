@@ -10,6 +10,8 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.adapter.QualityChooseAdapter;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
+import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
@@ -23,11 +25,8 @@ public class SettingQualityActivity extends BaseActivity {
     /** 本次要写哪个偏好键：全局 / 移动数据 / Wi-Fi。默认还是全局。 */
     private String preferenceKey = NetworkPlaybackQuality.DEFAULT;
 
-    static final LinkedHashMap<String, Integer> qnMap =
-            com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy.choices(com.RobinNotBad.BiliClient.util.IjkBackend.supportsDash());
-
     static LinkedHashMap<String, Integer> getQnMap() {
-        return qnMap;
+        return PlaybackQualityPolicy.choices(IjkBackend.dashEnabled());
     }
 
     private LinkedHashMap<String, Integer> choices() {
@@ -36,7 +35,7 @@ public class SettingQualityActivity extends BaseActivity {
         if (!NetworkPlaybackQuality.DEFAULT.equals(preferenceKey)) {
             map.put("跟随全局", -1);
         }
-        map.putAll(qnMap);
+        map.putAll(getQnMap());
         return map;
     }
 

@@ -1,19 +1,29 @@
 package com.RobinNotBad.BiliClient.activity.user;
 
 import android.annotation.SuppressLint;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
+import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
+import com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue;
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardAdapter;
+import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.api.VideoInfoApi;
 import com.RobinNotBad.BiliClient.api.WatchLaterApi;
+import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.PlayerSentinel;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.TerminalContext;
 
 import java.util.ArrayList;
 
@@ -23,8 +33,7 @@ import java.util.ArrayList;
 
 public class WatchLaterActivity extends RefreshListActivity {
 
-    private int longClickPosition = -1;
-    private long longClickTimestamp;
+    private boolean openingPlayback;
 
     /** 接口返回的当前档位列表；adapter 持有同一个引用，删除时两边是同一张表 */
     private final ArrayList<VideoCard> cards = new ArrayList<>();
@@ -44,6 +53,7 @@ public class WatchLaterActivity extends RefreshListActivity {
         setPageName("稍后再看");
         recyclerView.setHasFixedSize(true);
         adapter = new VideoCardAdapter(this, cards);
+        adapter.setOnLongClickListener(this::showItemActions);
         setAdapter(adapter);
 
         findViewById(R.id.filterBar).setVisibility(View.VISIBLE);
@@ -97,7 +107,6 @@ public class WatchLaterActivity extends RefreshListActivity {
                     else hideEmptyView();
                     loading = false;
                     setRefreshing(false);
-                    bindLongClickDelete();
                 });
             } catch (Exception e) {
                 loading = false;
@@ -135,36 +144,99 @@ public class WatchLaterActivity extends RefreshListActivity {
         });
     }
 
-    private void bindLongClickDelete() {
-        adapter.setOnLongClickListener(position -> {
-            if (position < 0 || position >= cards.size()) return;
-            long timestamp = System.currentTimeMillis();
-            if (longClickPosition == position && timestamp - longClickTimestamp < 4000) {
-                CenterThreadPool.run(() -> {
-                    try {
-                        int result = WatchLaterApi.delete(cards.get(position).aid);
-                        longClickPosition = -1;
-                        runOnUiThread(() -> {
-                            if (result == 0) {
-                                MsgUtil.showMsg("删除成功");
-                                if (position < cards.size()) {
-                                    cards.remove(position);
-                                    adapter.notifyItemRemoved(position);
-                                    adapter.notifyItemRangeChanged(position, cards.size() - position);
-                                }
-                                if (cards.isEmpty()) showEmptyView();
-                            } else {
-                                MsgUtil.showMsg("删除失败，错误码：" + result);
-                            }
-                        });
-                    } catch (Exception e) {
-                        runOnUiThread(() -> MsgUtil.showMsg("删除失败：" + e.getMessage()));
+    private void showItemActions(int position) {
+        if (loading || position < 0 || position >= cards.size()) return;
+        VideoCard chosen = cards.get(position);
+        if (chosen == null || chosen.aid <= 0) return;
+        boolean builtInPlayer = "terminalPlayer".equals(SharedPreferencesUtil.getString("player", ""));
+        ArrayList<Long> aids = new ArrayList<>();
+        for (VideoCard card : cards) {
+            if (card != null && !card.invalid) aids.add(card.aid);
+        }
+        // 固定在打开菜单时的筛选列表；回调不持有 adapter position。
+        long[] queue = WatchLaterQueue.fromSelected(aids, chosen.aid);
+        ArrayList<String> labels = new ArrayList<>();
+        ArrayList<Runnable> actions = new ArrayList<>();
+        labels.add(getString(R.string.watch_later_play_item));
+        actions.add(() -> playItem(chosen.aid, null));
+        if (builtInPlayer && queue.length > 1) {
+            labels.add(getString(R.string.watch_later_play_queue));
+            actions.add(() -> playItem(chosen.aid, queue));
+        }
+        labels.add(getString(R.string.watch_later_video_details));
+        actions.add(() -> TerminalContext.getInstance().enterVideoDetailPage(this, chosen.aid, chosen.bvid, "video"));
+        labels.add(getString(R.string.watch_later_remove));
+        actions.add(() -> confirmRemove(chosen));
+        new AdaptiveDialog.Builder(this)
+                .setTitle(chosen.title)
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> actions.get(which).run())
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void playItem(long aid, long[] queue) {
+        if (openingPlayback) return;
+        openingPlayback = true;
+        CenterThreadPool.run(() -> {
+            PlayerData playerData = null;
+            try {
+                VideoInfo info = VideoInfoApi.getVideoInfo(aid);
+                if (info != null && info.aid == aid && info.cids != null && !info.cids.isEmpty()) {
+                    playerData = info.toPlayerData(0);
+                    playerData.bvid = info.bvid;
+                }
+            } catch (Exception ignored) {
+                // Media may be unavailable; don't act on another row or remove anything automatically.
+            }
+            final PlayerData data = playerData;
+            runOnUiThread(() -> {
+                openingPlayback = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (data == null) {
+                    MsgUtil.showMsg(getString(R.string.watch_later_play_failed));
+                } else if (queue == null) {
+                    PlayerApi.startGettingUrl(data);
+                } else {
+                    PlayerSentinel.begin("稍后再看连播");
+                    startActivity(new Intent(this, JumpToPlayerActivity.class)
+                            .putExtra("data", data).putExtra(WatchLaterQueue.EXTRA_ITEMS, queue));
+                }
+            });
+        });
+    }
+
+    private void confirmRemove(VideoCard card) {
+        new AdaptiveDialog.Builder(this)
+                .setTitle(R.string.watch_later_remove)
+                .setMessage(getString(R.string.watch_later_remove_confirm, card.title))
+                .setPositiveButton(R.string.watch_later_remove_positive, (dialog, which) -> removeItem(card.aid))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void removeItem(long aid) {
+        CenterThreadPool.run(() -> {
+            try {
+                int result = WatchLaterApi.delete(aid);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    if (result != 0) {
+                        MsgUtil.showMsg("删除失败，错误码：" + result);
+                        return;
                     }
+                    for (int i = cards.size() - 1; i >= 0; i--) {
+                        if (cards.get(i).aid == aid) {
+                            cards.remove(i);
+                            adapter.notifyItemRemoved(i);
+                        }
+                    }
+                    MsgUtil.showMsg("删除成功");
+                    if (cards.isEmpty()) showEmptyView("稍后再看是空的~");
                 });
-            } else {
-                longClickPosition = position;
-                longClickTimestamp = timestamp;
-                MsgUtil.showMsg("再次长按删除");
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) MsgUtil.showMsg("删除失败");
+                });
             }
         });
     }

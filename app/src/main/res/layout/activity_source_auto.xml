@@ -52,7 +52,7 @@
             android:maxLines="2"
             android:paddingHorizontal="10dp"
             android:paddingTop="2dp"
-            android:textSize="15sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
         <TextView

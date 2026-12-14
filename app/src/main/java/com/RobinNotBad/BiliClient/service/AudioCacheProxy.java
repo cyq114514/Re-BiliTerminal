@@ -135,7 +135,7 @@ public final class AudioCacheProxy {
     }
 
     private final File cacheDir;
-    private final Map<Long, Track> tracks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Track> tracks = new ConcurrentHashMap<>();
     private final ExecutorService pool = Executors.newFixedThreadPool(MAX_CONNECTIONS);
     private ServerSocket serverSocket;
     private int port = -1;

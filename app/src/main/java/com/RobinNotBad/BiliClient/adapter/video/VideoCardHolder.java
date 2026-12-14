@@ -5,6 +5,7 @@ import android.content.Context;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
@@ -18,17 +19,28 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 
 import java.util.Locale;
 
 public class VideoCardHolder extends RecyclerView.ViewHolder {
+    public static final int COVER_TITLE_SIZE_DEFAULT = 13;
+    private final boolean coverStyle;
+
+    public static int clampCoverTitleSize(int size) {
+        return Math.max(10, Math.min(size, 24));
+    }
+
+    public static int coverTitleSize() {
+        return clampCoverTitleSize(SharedPreferencesUtil.getInt(
+                SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE, COVER_TITLE_SIZE_DEFAULT));
+    }
+
     TextView title, upName, viewCount, duration;
     ProgressBar progressLine;
     ImageView cover;
     String lastCoverUrl;   //包私有：同包 Adapter 在 onViewRecycled 时复位去重标记
-    /** qookie 封面铺满样式：封面定比 centerCrop，标题单行跑马灯 */
-    private final boolean coverStyle;
 
     public VideoCardHolder(@NonNull View itemView) {
         super(itemView);
@@ -38,13 +50,7 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         duration = itemView.findViewById(R.id.text_duration);
         progressLine = itemView.findViewById(R.id.progress_line);
         cover = itemView.findViewById(R.id.img_cover);
-        //是否为封面布局由实际布局决定（封面布局有独有遮罩 cover_shade）：
-        //这样不管开关状态如何变化，复用视图都不会错配。
         coverStyle = itemView.findViewById(R.id.cover_shade) != null;
-        if (coverStyle && cover instanceof com.RobinNotBad.BiliClient.ui.widget.RatioImageView) {
-            ((com.RobinNotBad.BiliClient.ui.widget.RatioImageView) cover).setRatio(GlideUtil.COVER_RATIO);
-            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        }
         PressFeedback.install(itemView);
     }
 
@@ -54,6 +60,8 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
 
     @SuppressLint("SetTextI18n")
     public void showVideoCard(VideoCard videoCard, Context context, String highlightKeyword) {
+        // VideoCardAdapter uses this overload (including highlighted search results).
+        if (coverStyle) title.setTextSize(TypedValue.COMPLEX_UNIT_SP, coverTitleSize());
         String str_upName = videoCard.upName;
         if (str_upName == null || str_upName.isEmpty()) {
             upName.setVisibility(View.GONE);
@@ -121,11 +129,9 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
                 if (!coverUrl.equals(lastCoverUrl)) {
                     lastCoverUrl = coverUrl;
                     if (coverStyle) {
-                        //qookie 封面样式：16:10 铺满、不要图片自身圆角（圆角交给卡片容器），
-                        //不走 requestCover（它会按 NEW_UI_DESIGN 把 ratio/scaleType 改回去）
+                        // The cover layout owns the aspect ratio and clips its corners.
                         GlideUtil.request(cover, videoCard.cover, 0, R.mipmap.placeholder);
                     } else {
-                        //新版美学：16:10 CenterCrop + 10dp 圆角；旧版 fitCenter（requestCover 内按开关切换）
                         GlideUtil.requestCover(cover, videoCard.cover, R.mipmap.placeholder);
                     }
                 }

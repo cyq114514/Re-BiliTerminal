@@ -6,6 +6,7 @@ import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -34,14 +35,14 @@ import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.request.target.CustomTarget;
+import com.bumptech.glide.request.transition.Transition;
 import com.google.android.material.tabs.TabLayout;
 
 import java.util.List;
 import java.util.Set;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Objects;
-import java.util.concurrent.ExecutionException;
 
 public class EmoteActivity extends BaseActivity {
 
@@ -62,11 +63,11 @@ public class EmoteActivity extends BaseActivity {
             }
         };
 
+        // 旧系统的 Bundle 懒解包不能与 AndroidX 在主线程复制启动参数并发执行。
+        String business = getIntent().getStringExtra("from");
+        final String from = business == null ? EmoteApi.BUSINESS_REPLY : business;
         CenterThreadPool.run(() -> {
             try {
-                String from = getIntent().getStringExtra("from");
-                if (from == null) from = EmoteApi.BUSINESS_REPLY;
-
                 //私信等场景传的 business（如 im）社区资料未完全定型：
                 //拉不到（异常或空面板）就回落 reply 面板，宁可表情少一点也不能白屏
                 List<EmotePackage> loaded;
@@ -81,6 +82,7 @@ public class EmoteActivity extends BaseActivity {
                 }
                 final List<EmotePackage> source = loaded != null ? loaded : java.util.Collections.emptyList();
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     loading.setVisibility(View.GONE);
                     //测28：把「最近使用」作为第一个包插进去——按使用次数排序，取前若干表情。
                     //用 new ArrayList 复制，绝不在接口返回的列表上 add（可能是不可变列表）。
@@ -103,58 +105,77 @@ public class EmoteActivity extends BaseActivity {
                     tabLayout.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
                         @Override
                         public void onTabSelected(TabLayout.Tab tab) {
-                            tab.setTabLabelVisibility(TabLayout.TAB_LABEL_VISIBILITY_LABELED);
+                            updateTabLabel(tab, true);
                         }
 
                         @Override
                         public void onTabUnselected(TabLayout.Tab tab) {
-                            tab.setTabLabelVisibility(TabLayout.TAB_LABEL_VISIBILITY_UNLABELED);
+                            updateTabLabel(tab, false);
                         }
 
                         @Override
                         public void onTabReselected(TabLayout.Tab tab) {
-                            tab.setTabLabelVisibility(TabLayout.TAB_LABEL_VISIBILITY_LABELED);
+                            updateTabLabel(tab, true);
                         }
                     });
                     tabLayout.setTabIconTint(null);
-                    int count = tabLayout.getTabCount();
-
-                    CenterThreadPool.run(() -> {
-                        for (int i = 0; i < count; i++) {
-                            //退出表情页后后台循环还会继续：Glide.with(Activity) 会抛
-                            //"You cannot start a load for a destroyed activity"，直接结束循环
-                            if (isFinishing() || isDestroyed()) break;
-                            int finalI = i;
-                            Objects.requireNonNull(packages);
-
-                            runOnUiThread(() -> {
-                                Objects.requireNonNull(tabLayout.getTabAt(finalI)).setText(packages.get(finalI).text);
-                                if (finalI != 0)
-                                    Objects.requireNonNull(tabLayout.getTabAt(finalI)).setTabLabelVisibility(TabLayout.TAB_LABEL_VISIBILITY_UNLABELED);
-                            });
-
-                            try {
-                                Drawable drawable = Glide.with(this).asDrawable()
-                                        .transition(GlideUtil.getTransitionOptions())
-                                        .load(packages.get(finalI).url)
-                                        .submit().get();
-                                runOnUiThread(() -> Objects.requireNonNull(tabLayout.getTabAt(finalI)).setIcon(drawable));
-                            } catch (ExecutionException e) {
-                                MsgUtil.err("加载表情列表图标时出现错误：", e);
-                                e.printStackTrace();
-                            } catch (InterruptedException e) {
-                                e.printStackTrace();
-                            } catch (IllegalArgumentException e) {
-                                //检查与真正发起请求之间页面被销毁的窄窗口：退出路径，不再继续
-                                break;
-                            }
-                        }
-                    });
+                    for (int i = 0; i < tabLayout.getTabCount(); i++) {
+                        bindPackageTab(tabLayout, i, packages.get(i));
+                    }
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> MsgUtil.err(e));
             }
         });
+    }
+
+    private void bindPackageTab(TabLayout tabLayout, int position, EmotePackage pack) {
+        TabLayout.Tab tab = tabLayout.getTabAt(position);
+        if (tab == null) return;
+        tab.setText(pack.text);
+        updateTabLabel(tab, tab.isSelected());
+        String iconUrl = packageIconUrl(pack);
+        if (iconUrl.isEmpty()) return;
+
+        // Use an Activity-scoped request sized to the tab, not a blocking original-size download.
+        int iconSize = Math.max(1, Math.round(24 * getResources().getDisplayMetrics().density));
+        Glide.with(this).asDrawable().load(iconUrl).into(new CustomTarget<Drawable>(iconSize, iconSize) {
+            @Override
+            public void onResourceReady(@NonNull Drawable icon, @Nullable Transition<? super Drawable> transition) {
+                if (tabLayout.getTabAt(position) == tab && !isFinishing() && !isDestroyed()) {
+                    applyPackageIcon(tab, icon);
+                }
+            }
+
+            @Override
+            public void onLoadFailed(@Nullable Drawable errorDrawable) {
+                Log.w("EmoteActivity", "Could not load icon for emote package " + pack.id);
+                onLoadCleared(null);
+            }
+
+            @Override
+            public void onLoadCleared(@Nullable Drawable placeholder) {
+                // Glide can release the drawable at this point; do not let the tab retain it.
+                if (tabLayout.getTabAt(position) == tab) applyPackageIcon(tab, null);
+            }
+        });
+    }
+
+    static String packageIconUrl(EmotePackage pack) {
+        // 「最近」是本地文字标签，刻意没有图标，不能把空 URL 交给 Glide。
+        return pack.id == RECENT_PACKAGE_ID || pack.url == null ? "" : pack.url.trim();
+    }
+
+    static void applyPackageIcon(TabLayout.Tab tab, @Nullable Drawable icon) {
+        tab.setIcon(icon);
+        updateTabLabel(tab, tab.isSelected());
+    }
+
+    static void updateTabLabel(TabLayout.Tab tab, boolean selected) {
+        // 有图标时延续原来的标签行为；没有图标时保留文字，让分类仍可辨认、点击。
+        tab.setTabLabelVisibility(selected || tab.getIcon() == null
+                ? TabLayout.TAB_LABEL_VISIBILITY_LABELED
+                : TabLayout.TAB_LABEL_VISIBILITY_UNLABELED);
     }
 
     /** 构造「最近使用」表情包：按使用次数取前若干，从各包里按 name 找到真实 Emote 对象。 */

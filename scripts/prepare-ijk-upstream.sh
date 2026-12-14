@@ -18,7 +18,7 @@ case "$abi" in
     *) echo "Usage: $0 {armv7a|arm64|x86}" >&2; exit 2;;
 esac
 
-ijk_rev=0ed5e6a44b32a706afc14764e3c28b23192f606a
+ijk_rev=fcd780d737aa71ff4bd50f23353b77f73ab6a655
 wolf_rev=3c5eead44904df64e6a5a1f4ebdce377d35a849a
 work=$(mktemp -d "${TMPDIR:-/tmp}/rebili-ijk.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT

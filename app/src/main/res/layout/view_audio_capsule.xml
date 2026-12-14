@@ -30,6 +30,6 @@
         android:singleLine="true"
         android:text="1/20"
         android:textColor="@color/textwhite"
-        android:textSize="10sp" />
+        android:textSize="11sp" />
 
 </LinearLayout>
