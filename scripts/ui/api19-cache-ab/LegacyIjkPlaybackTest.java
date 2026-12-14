@@ -183,7 +183,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
                         && ui(() -> activity.getWindow().getDecorView().hasWindowFocus());
             }
             if (tapped[0]) return false;
-            Rect button = crashNoticeOptOut(title, disable);
+            Rect button = visibleNoticeButton(title, disable);
             if (button != null) {
                 screenshot("crash-notice-before-opt-out");
                 log("Opting out via the visible crash-report notice button");
@@ -195,7 +195,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         waitForIdleSync();
     }
 
-    private Rect crashNoticeOptOut(String title, String disable) {
+    private Rect visibleNoticeButton(String title, String label) {
         AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
         if (root == null) return null;
         try {
@@ -203,7 +203,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             if (root.getPackageName() == null || !target.contentEquals(root.getPackageName())) return null;
             int window = root.getWindowId();
             if (findExactNoticeNode(root, title, target, window, false) == null) return null;
-            return findExactNoticeNode(root, disable, target, window, true);
+            return findExactNoticeNode(root, label, target, window, true);
         } finally { root.recycle(); }
     }
 
@@ -234,9 +234,10 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         ActivityMonitor monitor = addMonitor(expected, null, false);
         try {
             awaitCacheFocusAfterCrashNotice(from);
-            View entry = awaitEntry(from, label);
-            screenshot(evidenceName);
-            tapCacheEntry(from, entry, label);
+            View entry = "AB19-FIXTURE".equals(label)
+                    ? ui(() -> find(from.getWindow().getDecorView(), label))
+                    : awaitEntry(from, label);
+            tapCacheEntry(from, entry, label, evidenceName);
             Activity activity = monitor.waitForActivityWithTimeout(7000);
             check(activity != null, "did not reach " + expected);
             waitForIdleSync();
@@ -255,6 +256,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             Method clock = service.getMethod("getPositionMs");
             waitFor(() -> Boolean.TRUE.equals(playing.invoke(null)) && position(clock, null) >= 400,
                     10000, "cached audio queue did not start");
+            awaitAudioControlFocus(active);
             screenshot("audio-controls");
             View toggle = ui(() -> active.findViewById(id(active, "btnPlay")));
             tap(toggle, "pause must be visible without scrolling");
@@ -275,6 +277,23 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             }
             end(cache);
         }
+    }
+
+    private void awaitAudioControlFocus(Activity activity) throws Exception {
+        final boolean[] acknowledged = {false};
+        waitFor(() -> {
+            Rect button = visibleNoticeButton("听歌快速加载已开启", "知道了");
+            if (button != null) {
+                if (!acknowledged[0]) {
+                    log("Acknowledging the visible first-use audio cache information");
+                    sendTap(button.exactCenterX(), button.exactCenterY());
+                    acknowledged[0] = true;
+                }
+                return false;
+            }
+            return ui(() -> activity.getWindow().getDecorView().hasWindowFocus());
+        }, 8000, "cached audio controls did not regain focus after the first-use information");
+        waitForIdleSync();
     }
 
     private void route() throws Exception {
@@ -378,9 +397,53 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
 
     // A card's label can be smaller than the actual touch region. Scope this
     // to cache navigation; the player's pause/resume still uses its own bounds.
-    private void tapCacheEntry(Activity activity, View view, String label) throws Exception {
+    private void tapCacheEntry(Activity activity, View view, String label, String evidenceName) throws Exception {
+        Point hit = cacheEntryHit(activity, view, label);
+        // The synthetic video sits below the cache shortcuts on a 240px
+        // screen. Scroll the real list; do not assume that isShown means visible.
+        if ("AB19-FIXTURE".equals(label)) {
+            for (int attempt = 0; hit == null && attempt < 4; attempt++) {
+                if (!swipeCacheList(activity)) break;
+                SystemClock.sleep(350);
+                waitForIdleSync();
+                hit = cacheEntryHit(activity, ui(() -> find(activity.getWindow().getDecorView(), label)), label);
+            }
+        }
+        screenshot(evidenceName);
+        check(hit != null, "no visible enabled clickable cache row for exact label " + label);
+        sendTap(hit.x, hit.y);
+    }
+
+    private boolean swipeCacheList(Activity activity) throws Exception {
+        Rect visible = ui(() -> {
+            View list = activity.findViewById(id(activity, "recyclerView"));
+            return list != null && list.isShown() && list.isEnabled() && list.hasWindowFocus()
+                    && list.canScrollVertically(1) ? visibleScreenRect(list) : new Rect();
+        });
+        if (visible.width() < minimumTapSize() || visible.height() < 3 * minimumTapSize()) return false;
+        float x = visible.exactCenterX();
+        float from = visible.top + visible.height() * 0.82f;
+        float to = visible.top + visible.height() * 0.20f;
+        long down = SystemClock.uptimeMillis();
+        sendSwipeEvent(down, MotionEvent.ACTION_DOWN, x, from);
+        for (int i = 1; i <= 8; i++) {
+            SystemClock.sleep(30);
+            sendSwipeEvent(down, MotionEvent.ACTION_MOVE, x, from + (to - from) * i / 8f);
+        }
+        sendSwipeEvent(down, MotionEvent.ACTION_UP, x, to);
+        log("Scrolled real cache list to look for the synthetic video card");
+        return true;
+    }
+
+    private void sendSwipeEvent(long down, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+        try { sendPointerSync(event); }
+        finally { event.recycle(); }
+    }
+
+    private Point cacheEntryHit(Activity activity, View view, String label) throws Exception {
         int min = minimumTapSize();
-        Point hit = ui(() -> {
+        return ui(() -> {
             View decor = activity.getWindow().getDecorView();
             if (!(view instanceof TextView) || view.getRootView() != decor || !view.isAttachedToWindow()
                     || !label.contentEquals(((TextView) view).getText()) || !view.isEnabled()) return null;
@@ -402,8 +465,6 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             }
             return null;
         });
-        check(hit != null, "no visible enabled clickable cache row for exact label " + label);
-        sendTap(hit.x, hit.y);
     }
 
     private static Rect visibleScreenRect(View view) {
