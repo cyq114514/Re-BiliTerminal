@@ -26,7 +26,7 @@ import java.util.TreeMap;
 
 /** One playurl inventory snapshot; does not start playback or retain media URLs. */
 public final class PlaybackQualityInventory {
-    public enum State { PLAYABLE, INCOMPATIBLE, ADVERTISED_ONLY }
+    public enum State { PLAYABLE, DECODER_UNVERIFIED, INCOMPATIBLE, ADVERTISED_ONLY }
 
     public static final class Option {
         public final int quality;
@@ -150,10 +150,11 @@ public final class PlaybackQualityInventory {
                 if (entry == null) continue;
                 DashVideoStream track = DashVideoStream.fromJson(entry);
                 boolean candidate = !PlayerApi.buildMediaCandidates(track.baseUrl, track.backupUrl).isEmpty();
-                boolean matching = dashEnabled && audioUsable && candidate
-                        && PlaybackQualityPolicy.choices(true).containsValue(track.id)
-                        && decoderSupports(track);
-                add(labels, states, track.id, "", matching ? State.PLAYABLE : State.INCOMPATIBLE);
+                boolean usableSource = dashEnabled && audioUsable && candidate
+                        && PlayerApi.canTryUncheckedDecoder(track, track.id);
+                State state = !usableSource ? State.INCOMPATIBLE
+                        : decoderSupports(track) ? State.PLAYABLE : State.DECODER_UNVERIFIED;
+                add(labels, states, track.id, "", state);
             }
         }
         JSONArray files = stream.optJSONArray("durl");

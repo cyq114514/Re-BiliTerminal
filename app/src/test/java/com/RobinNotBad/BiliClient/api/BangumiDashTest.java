@@ -148,4 +148,25 @@ public class BangumiDashTest {
         }));
         assertEquals(1, requests.size());
     }
+
+    @Test public void manualPgcDecodeOverrideKeepsExactQualityAndActualStream() throws Exception {
+        String high = TRACKS.replace("id:80,codecid:7", "id:116,codecid:7");
+        PlayerData before = episode();
+        before.qn = 116;
+        PlayerApi.PlaybackQualityUnavailable bad = assertThrows(PlayerApi.PlaybackQualityUnavailable.class,
+                () -> PlayerApi.getBangumi(before, true, false, url -> v2(high), 116, false));
+        assertTrue(bad.isDecoderCheckFailed());
+        assertEquals(0, before.actualQn);
+
+        PlayerData after = episode();
+        after.qn = 116;
+        PlayerApi.getBangumi(after, true, false, url -> {
+            assertTrue(url.contains("qn=116"));
+            assertTrue(url.contains("fnval=4048"));
+            return v2(high);
+        }, 116, true);
+        assertEquals(116, after.actualQn);
+        assertEquals("https://example.org/v.m4s", after.videoUrl);
+        assertEquals("https://example.org/a.m4s", after.audioUrl);
+    }
 }
