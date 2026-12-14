@@ -172,6 +172,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true &&
    python3 scripts/ui/prepare-matrix.py --check-watch-regression; then
     WATCH_VISUAL_AUDIT=true
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)
+    if (( UI_API >= 29 )); then TEST_CLASSES+=(BuiltinImagePickerDeviceTest); fi
     TEST_ARGS+=(-e watchVisualAudit "${UI_SHAPE:?缺少 UI_SHAPE}")
 fi
 # 在同一轮模拟器使用合成片源验证实际播放器，不连接 B 站。
