@@ -183,6 +183,21 @@ public class WheelMenuViewTest {
         assertTrue(true);
     }
 
+    // —— 当前页面按钮高亮：来源页面 key 高亮，空值/不存在则清除 ——
+    @Test
+    public void highlightedKeyTracksCurrentPage() {
+        List<String> clicked = new ArrayList<>();
+        WheelMenuView v = viewWith(440, clicked);
+        v.setHighlightedKey("recommend");
+        assertEquals("recommend", v.getHighlightedKey());
+        v.setHighlightedKey(null);
+        assertFalse("null 应清除高亮", v.getHighlightedKey() != null);
+        v.setHighlightedKey("");
+        assertFalse("空串应清除高亮", v.getHighlightedKey() != null);
+        v.setHighlightedKey("dynamic");
+        assertEquals("dynamic", v.getHighlightedKey());
+    }
+
     // —— 右滑关闭菜单：全屏 View 自己识别右滑手势触发 onCancel（MenuActivity 里是 finish）——
     private static WheelMenuView viewWithCancel(int size, final int[] cancelled) {
         WheelMenuView v = new WheelMenuView(org.robolectric.RuntimeEnvironment.getApplication());

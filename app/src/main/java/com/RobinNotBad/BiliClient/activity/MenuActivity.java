@@ -400,11 +400,15 @@ public class MenuActivity extends BaseActivity {
         wheelMenu = new WheelMenuView(this);
         RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        params.addRule(RelativeLayout.BELOW, R.id.top);
+        //qookie 菜单启用时替换掉原来的菜单：轮盘铺满整屏并隐藏标题栏（top），
+        //不再是「标题栏 + 下方轮盘」的两段式布局。取消时再还原标题栏。
         parent.addView(wheelMenu, params);
+        title.setVisibility(View.GONE);
         standardMenu.setVisibility(View.GONE);
         int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
         wheelMenu.setStyle(style == 1 ? WheelMenuView.STYLE_FAN : WheelMenuView.STYLE_WHEEL);
+        //当前页面（from）对应按钮高亮：若该页不在第一页，自动翻到它所在页
+        applyHighlightPage();
         wheelMenu.setListener(new WheelMenuView.Listener() {
             @Override public void onItemClick(String key) {
                 int pages = QookieWheelPaging.pageCount(wheelKeys.size());
@@ -430,10 +434,34 @@ public class MenuActivity extends BaseActivity {
             @Override public void onCancel() {
                 parent.removeView(wheelMenu);
                 wheelMenu = null;
+                //还原标题栏与原来的菜单（qookie 菜单取消时退出替换态）
+                View restoredTitle = findViewById(R.id.top);
+                if (restoredTitle != null) restoredTitle.setVisibility(View.VISIBLE);
                 standardMenu.setVisibility(View.VISIBLE);
             }
         });
         bindWheelPage();
+    }
+
+    /**
+     * 把当前页面（打开菜单时携带的 from）对应按钮高亮，并在必要时翻到它所在的分页。
+     * 无 from / from 不在菜单列表里时不高亮，停在第一页。
+     */
+    private void applyHighlightPage() {
+        if (wheelMenu == null || wheelKeys == null) return;
+        if (from == null || !wheelKeys.contains(from)) {
+            wheelMenu.setHighlightedKey(null);
+            wheelPage = 0;
+            return;
+        }
+        wheelMenu.setHighlightedKey(from);
+        int pages = QookieWheelPaging.pageCount(wheelKeys.size());
+        if (pages <= 1) {
+            wheelPage = 0;
+        } else {
+            int idx = wheelKeys.indexOf(from);
+            wheelPage = QookieWheelPaging.clampPage(idx / QookieWheelPaging.PER_PAGE, pages);
+        }
     }
 
     /**

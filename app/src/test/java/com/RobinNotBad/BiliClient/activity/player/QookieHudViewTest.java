@@ -149,7 +149,8 @@ public class QookieHudViewTest {
     }
 
     @Test
-    public void fadingMoreSlotsNeverOverlapFixedOrAdjacentButtons() throws Exception {
+    public void moreSlotsSameSizeAsOrbitButtons() throws Exception {
+        //按用户反馈：「更多」列表按钮与主圆周按钮完全同尺寸（此前被缩到约一半）。
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
         Field slotsField = QookieHudView.class.getDeclaredField("moreSlots");
         Field orbitField = QookieHudView.class.getDeclaredField("orbitButtons");
@@ -168,34 +169,25 @@ public class QookieHudViewTest {
                 offset.invoke(hud, 1f + step / 64f);
                 hud.measure(width, height);
                 hud.layout(0, 0, size[0], size[1]);
+                //取一个可见主按钮的尺寸作为基准
+                int mainW = -1, mainH = -1;
+                for (ImageButton fixed : orbitButtons) {
+                    if (fixed != null && fixed.getVisibility() == View.VISIBLE && fixed.getWidth() > 0) {
+                        mainW = fixed.getWidth(); mainH = fixed.getHeight(); break;
+                    }
+                }
+                assertTrue("应有可见主按钮作为尺寸基准", mainW > 0 && mainH > 0);
                 for (int i = 0; i < slots.length; i++) {
                     ImageButton slot = slots[i];
                     if (slot.getVisibility() != View.VISIBLE) continue;
-                    assertTrue(slot.getWidth() > 0);
-                    android.graphics.Rect area = new android.graphics.Rect();
-                    slot.getHitRect(area);
+                    assertTrue("更多按钮应已布局", slot.getWidth() > 0);
                     sawFade |= slot.getAlpha() > 0f && slot.getAlpha() < 1f;
-                    for (ImageButton fixed : orbitButtons) {
-                        if (fixed != null && fixed.getVisibility() == View.VISIBLE) {
-                            assertTouchRectsDisjoint(area, fixed);
-                        }
-                    }
-                    for (int j = i + 1; j < slots.length; j++) {
-                        if (slots[j].getVisibility() == View.VISIBLE) {
-                            assertTouchRectsDisjoint(area, slots[j]);
-                        }
-                    }
+                    assertEquals("更多按钮宽度应与主按钮相同", mainW, slot.getWidth());
+                    assertEquals("更多按钮高度应与主按钮相同", mainH, slot.getHeight());
                 }
             }
         }
         assertTrue("at least one fading slot was laid out", sawFade);
-    }
-
-    private static void assertTouchRectsDisjoint(android.graphics.Rect area, View other) {
-        android.graphics.Rect bounds = new android.graphics.Rect();
-        other.getHitRect(bounds);
-        assertFalse("overlapping hit targets: " + area + " and " + bounds,
-                android.graphics.Rect.intersects(area, bounds));
     }
 
     @Test
@@ -238,6 +230,30 @@ public class QookieHudViewTest {
         setOffset.invoke(hud, 99f); // 应被钳制到 max
         assertEquals(max, moreScroll.getFloat(hud), 0.001f);
         assertTrue("末项应能滚到上限", max >= 5f);
+    }
+
+    @Test
+    public void onlineTextHiddenWhenShowOnlineOffEvenIfSetOnlineCalled() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field onlineField = QookieHudView.class.getDeclaredField("textOnline");
+        onlineField.setAccessible(true);
+        android.widget.TextView textOnline = (android.widget.TextView) onlineField.get(hud);
+
+        //关闭「显示实时人数」：即便播放 tick/定时拉取仍调用 setOnline 推人数，也必须保持隐藏
+        hud.setOnlineShown(false);
+        hud.setOnline("1234");
+        assertEquals("关闭显示人数后不应显示", android.view.View.GONE, textOnline.getVisibility());
+
+        //运行中重新开启：setOnlineShown 应立即显示，且后续 setOnline 刷新不会把它藏回去
+        hud.setOnlineShown(true);
+        hud.setOnline("5678");
+        assertEquals("开启显示人数后应显示", android.view.View.VISIBLE, textOnline.getVisibility());
+
+        //关闭后再次经 setOnline 刷新（模拟另一个定时器仍在推数据），依旧隐藏
+        hud.setOnlineShown(false);
+        hud.setOnline("9999");
+        assertEquals("再次关闭后 setOnline 不应把人数显示出来",
+                android.view.View.GONE, textOnline.getVisibility());
     }
 
     @Test

@@ -123,12 +123,17 @@ public class WheelMenuView extends View {
     private float swipeStartX = -1f, swipeStartY = -1f;
     private boolean swipeDismissing = false;
 
+    /** 当前页面对应的按钮 key：绘制时给该按钮加强调色高亮环（用户反馈「当前页面按钮高亮」）。 */
+    private String highlightedKey = null;
+
     private final Paint main = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pressFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** 当前页按钮高亮环：主题强调色、实心填充在按钮底下形成外圈。 */
+    private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     /** 原版按钮底 background_menu_button（复用系统主题颜色）。 */
     private Drawable buttonBg;
@@ -170,7 +175,18 @@ public class WheelMenuView extends View {
         badgeText.setColor(0xFFFFFFFF);
         badgeText.setTextAlign(Paint.Align.CENTER);
         badgeText.setFakeBoldText(true);
+        //当前页按钮高亮环：主题强调色描边样式，宽度在 onDraw 按密度设置
+        highlightPaint.setStyle(Paint.Style.STROKE);
+        highlightPaint.setColor(0xFFF25C7C);
     }
+
+    /** 设置当前页面对应的菜单按钮 key；该按钮在轮盘上以强调色高亮环显示。null/空=不高亮。 */
+    public void setHighlightedKey(String key) {
+        this.highlightedKey = (key == null || key.isEmpty()) ? null : key;
+        invalidate();
+    }
+
+    public String getHighlightedKey() { return highlightedKey; }
 
     public void setItems(List<WheelItem> list) {
         items.clear();
@@ -215,7 +231,9 @@ public class WheelMenuView extends View {
         float density = getResources().getDisplayMetrics().density;
         try {
             badgeFill.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getUnreadIndicator());
+            highlightPaint.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary());
         } catch (Throwable ignored) { }
+        highlightPaint.setStrokeWidth(2.5f * density);
         int n = Math.min(items.size(), BUTTON_COUNT);
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
 
@@ -244,6 +262,10 @@ public class WheelMenuView extends View {
             if (buttonBg != null) {
                 buttonBg.setBounds((int) bx - brPx, (int) by - brPx, (int) bx + brPx, (int) by + brPx);
                 buttonBg.draw(canvas);
+            }
+            // 当前页面对应按钮：强调色高亮环（半径略大于按钮，围在按钮外侧，不与按压/悬停描边冲突）
+            if (highlightedKey != null && highlightedKey.equals(item.key)) {
+                canvas.drawCircle(bx, by, brPx + 4f * density, highlightPaint);
             }
             // 悬停/按下时加一圈高亮描边
             if (i == hoverIndex) {

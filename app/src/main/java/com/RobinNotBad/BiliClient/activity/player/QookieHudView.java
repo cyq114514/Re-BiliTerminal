@@ -1076,10 +1076,10 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int slotRadius = Math.max(0, Math.min(fixedLimit, adjacentLimit));
         for (int i = 0; i < MORE_SLOT_COUNT; i++) {
             ImageButton slot = moreSlots[i];
-            //测29：图标视觉大小贴近周围圆周按钮（缩小内边距），各槽之间保留空隙不重叠。
-            int pad = slotRadius / 6;
-            slot.setPadding(pad, pad, pad, pad);
-            placeOnOrbit(slot, slotAngles[i], slotRadius * 2, slotRadius * 2);
+            //按反馈恢复：「更多」列表按钮与主圆周按钮完全同尺寸（d=btnR*2），内边距也一致 dp(6)。
+            //此前测29 用 slotRadius*2 把展开按钮缩到约主按钮一半，用户明确要求改回同尺寸。
+            slot.setPadding(dp(6), dp(6), dp(6), dp(6));
+            placeOnOrbit(slot, slotAngles[i], d, d);
         }
         // 展开区滚动覆盖层（测29 收缩）：只覆盖弧槽按钮实际占据的窄带，不再外扩到右半屏。
         // 判定矩形见 scrollOverlayRect()（纯函数、单测钉住）；按钮之间仍无缝可滚，
@@ -1283,7 +1283,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         textProgress.setText(s);
         requestLayout();
     }
-    public void setOnline(String s) { textOnline.setText(s); requestLayout(); }
+    public void setOnline(String s) {
+        textOnline.setText(s);
+        //人数是所有更新路径（初始化/播放tick/定时拉取）的汇聚点：每次刷新都按
+        //「显示实时人数」开关与锁定态校正可见性，确保关闭开关后任何路径都无法把人数显示出来。
+        textOnline.setVisibility(!isLocked && onlineShown ? View.VISIBLE : View.GONE);
+        requestLayout();
+    }
 
     public void setProgress(int progressMs, int maxMs) {
         if (seekBar.getMax() != maxMs) seekBar.setMax(Math.max(maxMs, 1));

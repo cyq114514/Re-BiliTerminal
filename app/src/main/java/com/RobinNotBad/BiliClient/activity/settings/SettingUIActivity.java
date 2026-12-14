@@ -337,6 +337,21 @@ public class SettingUIActivity extends BaseActivity {
                 MsgUtil.showMsg(isChecked ? "顶栏渐隐黑已开启\n返回页面即生效" : "顶栏渐隐黑已关闭\n返回页面即生效");
             });
 
+            //渐隐黑豁免界面边距（原在 qookie 页面设置，按反馈移到「界面设置」渐隐黑下方，
+            //且不再要求 qookie 前置条件）：BaseActivity.applyFadeExemptMargins 在每次 onStart/setRound
+            //按 key 重设页头负 margin，返回页面即生效，无需重启。
+            SwitchMaterial titlebarFadeExempt = findViewById(R.id.switch_titlebar_fade_exempt);
+            if (titlebarFadeExempt != null) {
+                titlebarFadeExempt.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT, false));
+                titlebarFadeExempt.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    SharedPreferencesUtil.putBoolean(
+                            SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT, isChecked);
+                    MsgUtil.showMsg(isChecked ? "渐隐黑豁免边距已开启\n返回页面即生效"
+                            : "渐隐黑豁免边距已关闭\n返回页面即生效");
+                });
+            }
+
             //时间居中（界面设置）：把标题栏时间调到正中央，默认关（时间贴右）。
             //BaseActivity.setRound 每次 onStart 都会复核，返回页面即生效。
             SwitchMaterial timeCenter = findViewById(R.id.switch_time_center);

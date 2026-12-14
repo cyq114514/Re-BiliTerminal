@@ -32,9 +32,7 @@ public class SettingQookiePageActivity extends RefreshListActivity {
         list.add(new SettingSection("input_int", "正中滚动上下留白",
                 SharedPreferencesUtil.SCREEN_CENTER_GAP_DP,
                 "单位 dp，调整卡片边缘距屏幕正中的留白；若下方空白过大可调小或填 0；默认 0，改后重进页面生效", "0"));
-        list.add(new SettingSection("switch", "渐隐黑豁免界面边距",
-                SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT,
-                "开启后顶部渐隐黑遮罩铺满屏幕宽度，不受「界面边距控制」内缩影响；默认关", "false"));
+        //渐隐黑豁免界面边距开关已移到「设置 → 界面设置」顶栏渐隐黑下方，且不再要求 qookie 前置条件。
         return list;
     }
 

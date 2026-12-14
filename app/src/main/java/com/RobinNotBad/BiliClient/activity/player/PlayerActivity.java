@@ -6111,6 +6111,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
         stoppedInBackground = false;
+        //返回播放页即复核「显示实时人数」开关：在设置里关掉后返回，HUD 人数立即隐藏。
+        //setOnlineShown 会同步校正可见性，setOnline 的每次刷新也会再次按该状态校正。
+        if (qookieHud != null) {
+            qookieHud.setOnlineShown(SharedPreferencesUtil.getBoolean("player_show_online", false));
+        }
         scheduleSurfaceRecovery();
         //回前台补算一次画面尺寸：切后台期间 Surface/窗口可能已重建，而布局还停在
         //onPrepared 当时算出的结果上（表现是「载入中切后台再回来画面比例奇怪」）。

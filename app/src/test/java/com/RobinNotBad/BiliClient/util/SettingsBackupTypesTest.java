@@ -199,6 +199,9 @@ public class SettingsBackupTypesTest {
             if ("SPLASH_TEXT_DEFAULT".equals(f.getName())) continue;
             String key = (String) f.get(null);
             if (key == null) continue;
+            //设备同意类键（崩溃上报/使用统计）出于隐私不随备份迁移，isValidKey 会主动排除它们，
+            //与生产逻辑同源跳过，否则上游新增同意键会让这条护栏误报。
+            if (CrashReportUtil.isDeviceConsentKey(key)) continue;
             if (!SettingsBackupUtil.isValidKey(key)) missing.add(f.getName() + "=" + key);
         }
         assertTrue("以下 SP 常量未进备份白名单，恢复备份会丢失：" + missing, missing.isEmpty());
