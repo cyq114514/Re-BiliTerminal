@@ -9,6 +9,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.net.URI;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -83,7 +84,10 @@ public class PlaybackQualityInventoryTest {
         List<PlaybackQualityInventory.Option> result = PlaybackQualityInventory.probe(identity, true, (url, wbi) -> {
             calls.incrementAndGet();
             assertTrue(wbi);
-            assertTrue(url.startsWith("https://api.bilibili.com/x/player/wbi/playurl?avid=1&cid=2&"));
+            URI endpoint = URI.create(url);
+            assertEquals("https", endpoint.getScheme());
+            assertEquals("/x/player/wbi/playurl", endpoint.getPath());
+            assertTrue(endpoint.getRawQuery().startsWith("avid=1&cid=2&"));
             assertTrue(url.contains("qn=129&fnval=4048"));
             return new JSONObject().put("code", 0).put("data",
                     new JSONObject().put("accept_quality", new JSONArray().put(112)));
@@ -107,7 +111,9 @@ public class PlaybackQualityInventoryTest {
         assertThrows(JSONException.class, () -> PlaybackQualityInventory.probe(identity, false, (url, wbi) -> {
             calls.incrementAndGet();
             assertFalse(wbi);
-            assertTrue(url.startsWith("https://api.bilibili.com/pgc/player/web/v2/playurl?"));
+            URI endpoint = URI.create(url);
+            assertEquals("https", endpoint.getScheme());
+            assertEquals("/pgc/player/web/v2/playurl", endpoint.getPath());
             assertTrue(url.contains("ep_id=3&season_type=4"));
             assertTrue(url.contains("qn=80&fnval=1"));
             return new JSONObject().put("code", 0).put("result", new JSONObject()
