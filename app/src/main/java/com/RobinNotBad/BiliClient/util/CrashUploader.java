@@ -103,11 +103,29 @@ public final class CrashUploader {
     private static volatile int lastHttpCode = -1;
 
     private static OkHttpClient client;
-    private static final java.util.Set<Call> activeCalls = new java.util.HashSet<>();
+    private enum UploadKind {
+        CRASH, USAGE;
+
+        boolean isAllowed() {
+            return this == USAGE ? CrashReportUtil.isUsageStatsEnabled() : CrashReportUtil.isEnabled();
+        }
+    }
+
+    private static final java.util.Map<Call, UploadKind> activeCalls = new java.util.HashMap<>();
 
     static void cancelUploads() {
+        cancel(UploadKind.CRASH);
+    }
+
+    static void cancelUsageStats() {
+        cancel(UploadKind.USAGE);
+    }
+
+    private static void cancel(UploadKind kind) {
         synchronized (activeCalls) {
-            for (Call call : activeCalls) call.cancel();
+            for (java.util.Map.Entry<Call, UploadKind> entry : activeCalls.entrySet()) {
+                if (entry.getValue() == kind) entry.getKey().cancel();
+            }
         }
     }
 
@@ -198,7 +216,7 @@ public final class CrashUploader {
             CrashTrace.log("上报: 文件已被其它路径认领，跳过 " + pending.getName());
             return false;
         }
-        if (upload(context, report)) {
+        if (upload(context, report, UploadKind.CRASH)) {
             CrashTrace.log("上报: 成功");
             //同时打一行 logcat：CrashTrace 只写偏好，连电脑排查时看 logcat 更快
             Logu.e("crash", "上报成功");
@@ -238,7 +256,7 @@ public final class CrashUploader {
                 clearFail(file);
                 continue;
             }
-            if (upload(context, report)) {
+            if (upload(context, report, UploadKind.CRASH)) {
                 //noinspection ResultOfMethodCallIgnored
                 claimed.delete();
                 clearFail(file);
@@ -317,7 +335,7 @@ public final class CrashUploader {
         File pending = enqueue(context, report);
         if (pending == null) {
             //入队失败（目录不可写）仍尽力直传，保持旧行为
-            return upload(context, report);
+            return upload(context, report, UploadKind.CRASH);
         }
         //先认领再传：+2s 的 flushPending 会看到同一个 pending 文件，
         //若这里不先摘走，弱网下两个 POST 会各插一行（线上 4 对亚秒级重复）。
@@ -326,7 +344,7 @@ public final class CrashUploader {
             CrashTrace.log("上报: 文件已被其它路径认领，跳过重复提交 " + pending.getName());
             return true;   // 已有路径在处理，视为已提交，不再重复 POST
         }
-        if (upload(context, report)) {
+        if (upload(context, report, UploadKind.CRASH)) {
             //noinspection ResultOfMethodCallIgnored
             claimed.delete();
             clearFail(pending);
@@ -352,7 +370,7 @@ public final class CrashUploader {
     }
 
     /** 把上次启动的早期崩溃文件转成正式上报（冷启动后台线程调用）。 */
-    public static void flushEarly(Context context) {
+    public static void flushEarly(Context context, boolean authorizedAtStartup) {
         File dir = new File(context.getFilesDir(), "crash_early");
         File[] files = dir.listFiles((d, name) -> name.endsWith(".txt"));
         if (files == null || files.length == 0) return;
@@ -363,7 +381,7 @@ public final class CrashUploader {
                     "Application.onCreate 之前崩溃（ErrorCatch 尚未安装）", "main", "", stack);
             //本地留档 + （授权时）上报，最后才删源文件：宁可重复也不要丢
             saveLocal(report);
-            if (CrashReportUtil.isEnabled()) submit(context, report);
+            if (authorizedAtStartup && CrashReportUtil.isEnabled()) submit(context, report);
             //noinspection ResultOfMethodCallIgnored
             file.delete();
             CrashTrace.log("上报: 早期崩溃已转报 " + file.getName());
@@ -372,15 +390,20 @@ public final class CrashUploader {
 
     // ---------------------------------------------------------------- 内部实现
 
-    private static boolean upload(Context context, JSONObject report) {
+    /** 活跃统计单独授权，不进入崩溃队列。 */
+    static boolean postUsageStats(Context context, JSONObject report) {
+        return upload(context, report, UploadKind.USAGE);
+    }
+
+    private static boolean upload(Context context, JSONObject report, UploadKind kind) {
         //先反代后直连：反代没连上/5xx 才付出第二次请求的代价；
         //4xx（400/401/403/422…）是服务端明确拒绝（字段/表约束），两条路结果一致，不必再试直连。
         //404 除外：反代 404 是「函数缺失/路径错」（2026-11-14 实测 netlify 函数就挂了，curl 直测 404），
         //不是表约束拒绝——按老逻辑短路会让直连永远不被尝试，所有设备的上报一起全灭
-        if (post(context, PROXY_ENDPOINT, report)) return true;
+        if (post(context, PROXY_ENDPOINT, report, kind)) return true;
         int proxyCode = lastHttpCode;
         if (proxyCode >= 400 && proxyCode < 500 && proxyCode != 404) return false;
-        boolean ok = post(context, DIRECT_ENDPOINT, report);
+        boolean ok = post(context, DIRECT_ENDPOINT, report, kind);
         if (!ok) {
             CrashTrace.log("上报: 反代与直连均失败（反代 HTTP " + proxyCode + "）");
         }
@@ -389,12 +412,17 @@ public final class CrashUploader {
 
     /** 包级可见：androidTest 的 TLS 回移验证直接驱动这条生产链路 */
     static boolean post(Context context, String endpoint, JSONObject report) {
-        if (!CrashReportUtil.isEnabled()) return false;
+        return post(context, endpoint, report, UploadKind.CRASH);
+    }
+
+    private static boolean post(Context context, String endpoint, JSONObject report, UploadKind kind) {
+        if (!kind.isAllowed()) return false;
         Call call = null;
         try {
             lastHttpCode = -1;
             Request request = new Request.Builder()
                     .url(endpoint)
+                    .tag(UploadKind.class, kind)
                     .addHeader("apikey", API_KEY)
                     .addHeader("Authorization", "Bearer " + API_KEY)
                     .addHeader("Prefer", "return=minimal")
@@ -402,9 +430,9 @@ public final class CrashUploader {
                     .build();
             OkHttpClient http = client(context);
             synchronized (activeCalls) {
-                if (!CrashReportUtil.isEnabled()) return false;
+                if (!kind.isAllowed()) return false;
                 call = http.newCall(request);
-                activeCalls.add(call);
+                activeCalls.put(call, kind);
             }
             try (Response response = call.execute()) {
                 lastHttpCode = response.code();
@@ -417,7 +445,7 @@ public final class CrashUploader {
                 return response.isSuccessful();
             }
         } catch (Throwable t) {
-            if (!CrashReportUtil.isEnabled()) return false;
+            if (!kind.isAllowed()) return false;
             //必须带 message：之前只记异常类名，出现 SSLHandshakeException 时
             //完全看不出是证书过期、SNI 被拦还是协议不支持，等于没法定位
             String detail = t.getMessage() == null ? "" : t.getMessage();
@@ -478,8 +506,9 @@ public final class CrashUploader {
                     //失败就是失败，不在崩溃路径上自动重试
                     .retryOnConnectionFailure(false)
                     .addNetworkInterceptor(chain -> {
-                        if (!CrashReportUtil.isEnabled()) {
-                            throw new java.io.IOException("Crash reporting disabled");
+                        UploadKind kind = chain.request().tag(UploadKind.class);
+                        if (kind == null || !kind.isAllowed()) {
+                            throw new java.io.IOException("Diagnostics upload not authorized");
                         }
                         return chain.proceed(chain.request());
                     });
@@ -512,7 +541,8 @@ public final class CrashUploader {
 
     private static File pendingDir(Context context) {
         try {
-            File dir = new File(context.getFilesDir(), "crash_pending");
+            // 不补发旧版默认开启时排队的记录。
+            File dir = new File(context.getFilesDir(), "crash_pending_opt_in");
             if (!dir.exists() && !dir.mkdirs()) return null;
             return dir;
         } catch (Throwable t) {

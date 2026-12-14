@@ -4,6 +4,7 @@ import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
+import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -77,6 +78,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean dragging = false;
+    private Dialog fastLoadTip;
     private String lastCover = "";
 
     //R6 锁屏模式：纯黑覆盖层 + 时间/电量 + 常亮（手表熄屏会断网）+ 上滑解锁
@@ -404,11 +406,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
      * 关掉后下一次起播就退回直连，不需要重启应用。
      */
     private void maybeShowFastLoadTip() {
+        if (isFinishing() || isDestroyed()) return;
         if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED, false)) return;
         SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED, true);
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, true)) return;
 
-        new AdaptiveDialog.Builder(this)
+        fastLoadTip = new AdaptiveDialog.Builder(this)
                 .setTitle("听歌快速加载已开启")
                 .setMessage("为了让你切歌、拖动进度条更快，会把听过的音频缓存到本地。\n\n"
                         + "最多占用约 80MB 存储空间，超出后自动清理最久没听的；"
@@ -418,6 +421,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                     SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, false);
                     MsgUtil.showMsg("已关闭，可在设置里重新开启");
                 })
+                .setOnDismissListener(ignored -> fastLoadTip = null)
                 .show();
     }
 
@@ -475,7 +479,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         String folder = AudioQueue.get().getFolderName();
         String info = AudioQueue.get().positionText()
                 + (folder == null || folder.isEmpty() ? "" : " · " + folder);
-        if (AudioPlayerService.isResolving()) info = "正在解析音源…  " + info;
+        if (AudioPlayerService.isResolving()) {
+            boolean cached = item.localPath != null && !item.localPath.isEmpty();
+            info = (cached ? "正在加载缓存音频…  " : "正在解析音源…  ") + info;
+        }
         tvQueueInfo.setText(info);
 
         ensureLyrics(item);
@@ -1035,6 +1042,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     @Override
     protected void onDestroy() {
+        if (fastLoadTip != null) {
+            fastLoadTip.dismiss();
+            fastLoadTip = null;
+        }
         handler.removeCallbacks(refreshRunnable);
         handler.removeCallbacks(lockDriftRunnable);
         if (volumeKeyHelper != null) volumeKeyHelper.cancel();

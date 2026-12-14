@@ -196,6 +196,20 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         recyclerView.scrollToPosition(0);
     }
 
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (!screenProfile.roundUi) return;
+        TextView title = findViewById(R.id.pageName);
+        View content = findViewById(android.R.id.content);
+        if (title.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+            // 基类已将标题改为居中；在第一次测量前限宽，不能等布局完成才修出圆的标题。
+            ViewGroup.MarginLayoutParams p = (ViewGroup.MarginLayoutParams) title.getLayoutParams();
+            int top = p.topMargin + content.getPaddingTop();
+            limitRoundTitleWidth(title, top, top + title.getHeight());
+        }
+    }
+
     /** 只限制标题，保留返回箭头和原有的末尾省略行为。 */
     private void fitRoundListTitle() {
         if (!screenProfile.roundUi) return;
@@ -203,11 +217,16 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         title.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             int[] position = new int[2];
             view.getLocationInWindow(position);
-            int distance = Math.abs(screenProfile.heightPx / 2 - position[1]);
-            int width = RoundGeometry.maxHeightForWidth(screenProfile.heightPx,
-                    screenProfile.widthPx, 2 * distance);
-            if (width > 0 && title.getMaxWidth() != width) title.setMaxWidth(width);
+            limitRoundTitleWidth(title, position[1], position[1] + view.getHeight());
         });
+    }
+
+    private void limitRoundTitleWidth(TextView title, int top, int bottom) {
+        int center = screenProfile.heightPx / 2;
+        int distance = Math.max(Math.abs(center - top), Math.abs(center - bottom));
+        int width = RoundGeometry.maxHeightForWidth(screenProfile.heightPx,
+                screenProfile.widthPx, 2 * distance);
+        if (width > 0 && title.getMaxWidth() != width) title.setMaxWidth(width);
     }
 
     /** 音频播放入口：独立一行放在排序条上方（不改通用布局，仅本页面态可见） */

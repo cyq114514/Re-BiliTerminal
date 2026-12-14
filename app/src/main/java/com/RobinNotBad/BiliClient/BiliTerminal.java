@@ -143,10 +143,12 @@ public class BiliTerminal extends Application {
             Handler startupHandler = new Handler(Looper.getMainLooper());
             startupHandler.postDelayed(() -> CenterThreadPool.run(() -> CrashUploader.flushPending(this)),
                     STARTUP_NET_DEFER_MS);
-            startupHandler.postDelayed(() -> CenterThreadPool.run(() -> CrashUploader.flushEarly(this)),
+            final boolean crashUploadAuthorizedAtStartup = CrashReportUtil.isEnabled();
+            startupHandler.postDelayed(() -> CenterThreadPool.run(
+                    () -> CrashUploader.flushEarly(this, crashUploadAuthorizedAtStartup)),
                     STARTUP_NET_DEFER_MS + 500);
             //系统记录的 native 崩溃/ANR/被回收原因只读本地数据、不占网络，保持立即执行
-            CenterThreadPool.run(() -> ExitReasonCollector.collect(this));
+            CenterThreadPool.run(() -> ExitReasonCollector.collect(this, crashUploadAuthorizedAtStartup));
 
             //活跃设备统计：每天一条，随机延迟 3~8 秒再发，避免所有设备在冷启动瞬间同时打点。
             //用 Handler 延迟而不是让线程 sleep：sleep 会白占一个后台线程最长 8 秒

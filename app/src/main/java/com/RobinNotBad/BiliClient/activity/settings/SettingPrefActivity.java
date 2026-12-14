@@ -49,14 +49,10 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
         final List<SettingSection> sectionList = new ArrayList<>();
         {
             sectionList.add(new SettingSection("title", "隐私与统计", "", "", ""));
-            //崩溃上报：与首启授权写同一个键，切换后由 CrashReportUtil 的偏好监听立即生效
-            //默认值必须与 CrashReportUtil.isEnabled()（默认 true）一致，
-            //否则设置页显示"关"、实际在传，用户会据此误判上报链路不通
             sectionList.add(new SettingSection("switch", "崩溃上报", SharedPreferencesUtil.CRASH_REPORT_ENABLE,
-                    context.getString(R.string.desc_crash_report), "true"));
+                    context.getString(R.string.desc_crash_report), "false"));
             sectionList.add(new SettingSection("switch", "活跃设备统计", SharedPreferencesUtil.USAGE_STATS_ENABLE,
-                    "每天最多上报一次匿名安装标识、应用版本与机型，用于统计日活/月活设备数；不含账号信息",
-                    "true"));
+                    context.getString(R.string.desc_usage_stats), "false"));
             sectionList.add(new SettingSection("title", "日常操作", "", "", ""));
             sectionList.add(new SettingSection("switch", "长按复制", "copy_enable", context.getString(R.string.desc_copy_enable), "true"));
             //「显示主页刷新按钮」开关已删除：随滚动刷新 chip 功能整体移除，下拉刷新保留。

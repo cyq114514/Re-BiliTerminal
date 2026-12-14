@@ -94,7 +94,7 @@ public class SendDynamicActivity extends BaseActivity {
         }
     });
 
-    private final ActivityResultLauncher<String> pickImageLauncher = registerForActivityResult(new ActivityResultContracts.GetMultipleContents(), (List<Uri> uris) -> {
+    private final ActivityResultLauncher<Intent> pickImageLauncher = PickImageUtil.registerMultiple(this, (List<Uri> uris) -> {
         if (uris == null || uris.isEmpty()) return;
         for (Uri uri : uris) {
             if (imageUris.size() >= MAX_IMAGE_COUNT) {
@@ -281,7 +281,7 @@ public class SendDynamicActivity extends BaseActivity {
 
             //没有系统文件选择器的手表/精简 ROM 上 GetContent 会直接抛，统一走安全入口
             addPic.setOnClickListener(view ->
-                    PickImageUtil.launchSafe(pickImageLauncher));
+                    PickImageUtil.launchImage(this, pickImageLauncher, MAX_IMAGE_COUNT - imageUris.size()));
 
             findViewById(R.id.emote).setOnClickListener(view ->
                     emoteLauncher.launch(new Intent(this, EmoteActivity.class).putExtra("from", EmoteApi.BUSINESS_DYNAMIC)));

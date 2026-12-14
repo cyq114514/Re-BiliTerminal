@@ -109,7 +109,10 @@ public class AudioPlayerService extends Service {
      * 而坏节点上 ijk 自己的 onError 不可靠（实测最坏 15.2 秒），不能只依赖它。
      * 6 秒会把"第一条候选卡死"的体感放大成 6 秒以上（实测 7.5s / 9.7s），故收紧到 3 秒。
      */
-    private static final long STARTUP_WATCHDOG_MS = 3000;
+    private static final long NETWORK_STARTUP_WATCHDOG_MS = 3000;
+    // Cold demux/decoder startup for saved media exceeded 3 s on API 19.
+    // Give file sources more time without slowing CDN failover or making the wait unbounded.
+    private static final long LOCAL_STARTUP_WATCHDOG_MS = 8000;
 
     /** 音频状态变化回调（UI 线程） */
     public interface Listener {
@@ -763,14 +766,9 @@ public class AudioPlayerService extends Service {
             } catch (Exception e) {
                 if (scope.isCancelled()) return;
                 diag("解析失败 " + item.title + " aid=" + item.aid + " cid=" + item.cid + " : " + e);
-                //提示里带上 cid：多P 展开的条目若解析失败，cid 是 0 还是真实 cid 一眼就能分辨
-                //（0=插入时没拿到 cid，真实值=接口拒绝了这个分P）
-                final String reason = (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName())
-                        + "（cid=" + item.cid + "）";
                 mainHandler.post(() -> {
                     if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
-                    MsgUtil.showMsg("《" + item.title + "》" + reason + "，已跳过");
-                    skipAfterFailure(skipped);
+                    skipAfterFailure(skipped, "无法获取音源");
                 });
             }
         }));
@@ -946,7 +944,7 @@ public class AudioPlayerService extends Service {
 
     private void prepareAndPlay(List<String> urls, VideoCard item, boolean local, int index) {
         if (urls == null || urls.isEmpty()) {
-            skipAfterFailure(0);
+            skipAfterFailure(0, "没有可用的音源");
             return;
         }
         final int generation = resolvingGeneration;
@@ -1136,8 +1134,7 @@ public class AudioPlayerService extends Service {
                         MsgUtil.showMsg("直连失败，改为缓冲后播放");
                         downloadAndPlay(source, item);
                     } else {
-                        MsgUtil.showMsg("播放出错，已跳过");
-                        skipAfterFailure(0);
+                        skipAfterFailure(0, "播放出错");
                     }
                 });
                 return true;
@@ -1161,12 +1158,13 @@ public class AudioPlayerService extends Service {
             notifyState();
 
             //起播看门狗：ijk 在部分坏节点上迟迟不回调 onPrepared/onError，只靠 4 秒读超时不够保险。
-            //超时后主动换下一条候选，保证用户最多等 STARTUP_WATCHDOG_MS 而不是十几秒。
+            // 线上尽快换线；本地没有 CDN 可换，保留更长的解码准备时间。
+            final long watchdogMs = local ? LOCAL_STARTUP_WATCHDOG_MS : NETWORK_STARTUP_WATCHDOG_MS;
             final IjkMediaPlayer watchedPlayer = thisPlayer;
             final Runnable watchdog = () -> {
                 if (destroyed || generation != resolvingGeneration || prepared || player != watchedPlayer) return;
                 startupWatchdog = null;
-                diag("起播看门狗超时 " + STARTUP_WATCHDOG_MS + "ms 未 prepared local=" + local
+                diag("起播看门狗超时 " + watchdogMs + "ms 未 prepared local=" + local
                         + " index=" + index + "/" + urls.size() + " host=" + urlHost(source));
                 if (!local && index + 1 < urls.size()) {
                     markUrlFailed(source);   //确认这条地址在限定时间内出不来数据，下次不再优先
@@ -1177,12 +1175,11 @@ public class AudioPlayerService extends Service {
                     MsgUtil.showMsg("直连超时，改为缓冲后播放");
                     downloadAndPlay(source, item);
                 } else {
-                    MsgUtil.showMsg("播放出错，已跳过");
-                    skipAfterFailure(0);
+                    skipAfterFailure(0, "音频加载超时");
                 }
             };
             startupWatchdog = watchdog;
-            mainHandler.postDelayed(watchdog, STARTUP_WATCHDOG_MS);
+            mainHandler.postDelayed(watchdog, watchdogMs);
         } catch (Throwable t) {
             // Detach failed instances even when falling back to buffering, without waiting on JNI.
             releasePlayer();
@@ -1193,7 +1190,7 @@ public class AudioPlayerService extends Service {
                 triedDownload = true;
                 downloadAndPlay(source, item);
             } else {
-                skipAfterFailure(0);
+                skipAfterFailure(0, "无法打开音源");
             }
         }
     }
@@ -1250,8 +1247,7 @@ public class AudioPlayerService extends Service {
                 diag("缓冲音频失败: " + e);
                 mainHandler.post(() -> {
                     if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
-                    MsgUtil.showMsg("缓冲失败，已跳过");
-                    skipAfterFailure(0);
+                    skipAfterFailure(0, "缓冲失败");
                 });
             } finally {
                 if (partial.exists()) partial.delete();
@@ -1404,18 +1400,20 @@ public class AudioPlayerService extends Service {
         }).start();
     }
 
-    private void skipAfterFailure(int skipped) {
+    private void skipAfterFailure(int skipped, String message) {
         consecutiveFailures++;
         if (consecutiveFailures > MAX_CONSECUTIVE_FAILURES) {
-            MsgUtil.showMsgLong("连续多首播放失败，已停止");
+            MsgUtil.toastLong("连续多首播放失败，已停止");
             stopPlayback();
             return;
         }
         if (AudioQueue.get().hasNext()) {
+            MsgUtil.showMsg(message + "，已跳过");
             AudioQueue.get().next();
             playCurrent(skipped + 1);
         } else {
-            MsgUtil.showMsgLong("已经是最后一首");
+            // Activity closes when the service stops; a system toast survives the closing window.
+            MsgUtil.toastLong(message + "，已停止");
             //最后一首也失败了：没有可播的内容，收摊而不是挂着一个"暂停"服务永远留着
             stopPlayback();
         }

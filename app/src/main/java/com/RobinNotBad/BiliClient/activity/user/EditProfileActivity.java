@@ -6,7 +6,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.MediaStore;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.util.Log;
@@ -18,6 +17,9 @@ import com.RobinNotBad.BiliClient.api.UserInfoApi;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.PickImageUtil;
+
+import androidx.activity.result.ActivityResultLauncher;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
@@ -31,11 +33,14 @@ import java.io.InputStream;
 
 public class EditProfileActivity extends BaseActivity {
 
-    private static final int REQUEST_CODE_PICK_IMAGE = 1001;
+    private boolean isUploading = false;
+
+    private final ActivityResultLauncher<Intent> avatarPicker = PickImageUtil.registerSingle(this, uri -> {
+        if (uri != null && !isUploading) uploadAvatar(uri);
+    });
 
     private ImageView avatarIcon;
     private MaterialCardView uploadAvatarCard, editSignCard;
-    private boolean isUploading = false;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -91,36 +96,7 @@ public class EditProfileActivity extends BaseActivity {
             return;
         }
 
-        //手表/精简系统上常常没有相册（没有处理 ACTION_PICK 的 Activity），
-        //直接 startActivityForResult 会抛 ActivityNotFoundException 把页面崩掉——
-        //线上 4 条崩溃都是这个原因（sdk27 的手表机型）。这里先探测，再降级到系统文件选择器
-        Intent intent = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-        if (intent.resolveActivity(getPackageManager()) == null) {
-            intent = new Intent(Intent.ACTION_GET_CONTENT);
-            intent.setType("image/*");
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            if (intent.resolveActivity(getPackageManager()) == null) {
-                MsgUtil.showMsg("这台设备没有可用的图片选择器");
-                return;
-            }
-        }
-        try {
-            startActivityForResult(intent, REQUEST_CODE_PICK_IMAGE);
-        } catch (Exception e) {
-            //探测通过但仍可能被系统拦下（部分厂商裁掉了返回的 Activity）
-            MsgUtil.err("打开图片选择器失败", e);
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_CODE_PICK_IMAGE && resultCode == RESULT_OK && data != null) {
-            Uri imageUri = data.getData();
-            if (imageUri != null) {
-                uploadAvatar(imageUri);
-            }
-        }
+        PickImageUtil.launchImage(this, avatarPicker, 1);
     }
 
     private void uploadAvatar(Uri imageUri) {

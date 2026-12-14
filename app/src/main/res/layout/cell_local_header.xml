@@ -9,6 +9,37 @@
     android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/cache_storage_permission"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
+        android:layout_marginTop="12dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="@string/cache_storage_permission_message"
+            android:textColor="@color/text_gray"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/cache_storage_permission_request"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/cache_storage_permission_request_label" />
+
+        <Button
+            android:id="@+id/cache_storage_permission_settings"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/cache_storage_permission_settings_label" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/downloadListCard"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

@@ -57,7 +57,7 @@ public class ErrorCatch implements Thread.UncaughtExceptionHandler {
      * 这之间的 MultiDex、SP 初始化、getFitDisplayContext、主题资源加载一旦抛异常，
      * 进程直接消失且<b>什么都不留</b>——正是"闪退但零记录"的一种来源。
      * 这一层拿不到任何配置，只能把堆栈落到 files/crash_early 下，
-     * 下次冷启动由 {@link com.RobinNotBad.BiliClient.util.CrashUploader#flushEarly(Context)} 转成正式上报。
+     * 下次冷启动由 {@link com.RobinNotBad.BiliClient.util.CrashUploader#flushEarly(Context, boolean)} 转成正式上报。
      */
     public static void initEarly(Context context) {
         final Context appContext = context;
