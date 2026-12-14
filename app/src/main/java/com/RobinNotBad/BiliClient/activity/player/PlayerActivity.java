@@ -359,6 +359,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private java.util.Map<String, String> thirdPartyHeaders = java.util.Collections.emptyMap();
     /** 是否第三方播放（失败文案与重试提示要与 B 站区分） */
     private boolean isThirdPartyPlayback = false;
+    private boolean isImportedVideo;
     /** 第三方播放失败提示只弹一次，避免错误码刷屏 */
     private boolean thirdPartyErrorHintShown = false;
     /** 本次播放对应的线路 ID：播放器报错时据此自动屏蔽线路 */
@@ -780,6 +781,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return false;
 
         video_url = intent.getStringExtra("url");
+        isImportedVideo = intent.getBooleanExtra(IncomingVideoCache.EXTRA_IMPORTED_VIDEO, false);
+        if (isImportedVideo) {
+            try {
+                IncomingVideoCache.checkedCacheFile(this, video_url);
+            } catch (IOException ignored) {
+                MsgUtil.showMsg(getString(R.string.incoming_video_unreadable));
+                return false;
+            }
+        }
         videoCandidates = intent.getStringArrayListExtra("videoCandidates");
         audioCandidates = intent.getStringArrayListExtra("audioCandidates");
         dashAudio = IjkBackend.supportsDash() ? intent.getStringExtra("dashAudio") : null;
@@ -833,7 +843,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //在线/直播判定必须早于本地续播读取：isLocalVideoForResume() 依赖这两个字段，
         //原先在读取之后赋值，导致在线视频与直播也会拿播放 URL 去拼本地目录（读不到数据，但守卫形同失效）
         isLiveMode = intent.getBooleanExtra("live_mode", false);
-        isOnlineVideo = video_url.contains("http");
+        isOnlineVideo = !isImportedVideo && video_url.contains("http");
 
         progress_history = intent.getIntExtra("progress", 0);
         //评论时间戳跳转：外部强制指定的起播位置优先，并记录提示文案供起播后显示
@@ -1796,7 +1806,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean isLocalVideoForResume() {
         //isLocalAudioFile 在 onCreate 里才赋值，而本方法在 getExtras（更早）就会被调用，
         //所以这里直接读 intent 里的 audio_only，避免本地音频文件被当成视频写进度
-        return !isOnlineVideo && !isLiveMode && !isLocalAudioFile
+        return !isImportedVideo && !isOnlineVideo && !isLiveMode && !isLocalAudioFile
                 && !getIntent().getBooleanExtra("audio_only", false)
                 && video_url != null && !video_url.isEmpty();
     }
@@ -3073,6 +3083,38 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         return url;
     }
 
+    private void configureImportedVideo(IjkMediaPlayer player, String path) throws IOException {
+        File copy = IncomingVideoCache.checkedCacheFile(this, path);
+        // This restricted source cannot turn into an HLS/concat playlist, follow MOV
+        // external data references, or open any network/file protocol in libavformat.
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "iformat", "mov");
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "format_whitelist", "mov");
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "protocol_whitelist", "ijkmediadatasource");
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "enable_drefs", 0);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "use_absolute_path", 0);
+        ImportedMp4DataSource source = new ImportedMp4DataSource(copy);
+        boolean accepted = false;
+        try {
+            player.setDataSource(source);
+            accepted = true;
+        } finally {
+            if (!accepted) source.close();
+        }
+    }
+
+    private void deleteImportedVideoOnFinish() {
+        if (!isImportedVideo || !isFinishing()) return;
+        final String path = video_url;
+        final Context app = getApplicationContext();
+        // FIFO with retired native players. Retain the copy across activity recreation.
+        PLAYER_OPS.execute(() -> {
+            try {
+                IncomingVideoCache.checkedCacheFile(app, path).delete();
+            } catch (IOException ignored) {
+            }
+        });
+    }
+
     private void MPPrepare(String nowurl) {
         finishPausedRepaint();
         clearBuffering();
@@ -3096,7 +3138,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         PlayerSentinel.stage("设置数据源");
         try {
-            if (isOnlineVideo) {
+            if (isImportedVideo) {
+                configureImportedVideo(ijkPlayer, nowurl);
+            } else if (isOnlineVideo) {
                 String playUrl = upgradeMediaUrlToHttps(nowurl);
                 //请求头统一走 PlayerApi.mediaHeadersFor：登录 Cookie 只发给 B 站自有媒体域，
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
@@ -6101,6 +6145,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             ijkSurface.release();
             ijkSurface = null;
         }
+
+        deleteImportedVideoOnFinish();
 
         if (isOnlineVideo && danmakuFile != null && danmakuFile.exists())
             danmakuFile.delete();

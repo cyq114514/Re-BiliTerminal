@@ -180,6 +180,17 @@
             android:label="内置播放器"
             android:theme="@style/Theme.NoSwipe" />
         <activity
+            android:name=".activity.player.ExternalLocalVideoActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true"
+            android:label="@string/incoming_video_chooser">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="video/mp4" />
+            </intent-filter>
+        </activity>
+        <activity
             android:name=".activity.player.AudioPlayerActivity"
             android:exported="false"
             android:label="正在播放"
