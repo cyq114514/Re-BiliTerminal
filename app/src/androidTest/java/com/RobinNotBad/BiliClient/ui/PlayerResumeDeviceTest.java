@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.ui;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -104,6 +105,109 @@ public class PlayerResumeDeviceTest {
             SystemClock.sleep(1800);
             assertFalse("返回前台不应擅自播放已手动暂停的视频", state(player).playing);
         }
+    }
+
+    @Test public void playingSurfaceRestoresLostNativeBindingOnFirstReturnWithoutSurfaceCallback()
+            throws Exception {
+        assertTrue(prefs.edit().putBoolean("player_display", false).putBoolean("player_loop", true).commit());
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+            awaitPlayerState(player, "片源没有绑定显示目标并推进", activity ->
+                    field("hasRenderedVideo").getBoolean(activity) && surfaceBoundToPlayer(activity)
+                            && field("video_now").getInt(activity) >= 300);
+            boolean canCopy = Build.VERSION.SDK_INT >= 24;
+            if (canCopy) assertTrue("片源尚未出画", sampleSurface(player).containsColor());
+            player.moveToState(Lifecycle.State.STARTED);
+            detachNativeOutput(player, false, false);
+            SystemClock.sleep(300L); // Allow a last already-queued buffer to reach the display.
+            SurfaceProbe detached = canCopy ? sampleSurface(player) : null;
+            int stoppedPosition = state(player).position;
+            player.moveToState(Lifecycle.State.RESUMED);
+            awaitPlayerState(player, "首次返回没有绑定当前 SurfaceHolder 并继续播放", activity ->
+                    surfaceBoundToPlayer(activity) && field("isPlaying").getBoolean(activity)
+                            && field("video_now").getInt(activity) >= stoppedPosition + 300L);
+            if (canCopy) {
+                long deadline = SystemClock.elapsedRealtime() + 6000L;
+                SurfaceProbe after;
+                do {
+                    after = sampleSurface(player);
+                    if (after.containsColor() && after.fingerprint != detached.fingerprint) break;
+                    SystemClock.sleep(100L);
+                } while (SystemClock.elapsedRealtime() < deadline);
+                assertTrue("首次返回没有恢复新视频帧：detached=" + detached + ", after=" + after,
+                        after.containsColor() && after.fingerprint != detached.fingerprint);
+            }
+        }
+    }
+
+    private interface ReflectivePlayerCondition {
+        boolean test(PlayerActivity activity) throws ReflectiveOperationException;
+    }
+
+    private static void awaitPlayerState(ActivityScenario<PlayerActivity> player, String message,
+            ReflectivePlayerCondition condition) {
+        awaitSubtitleUi(player, message, 12000L, activity -> {
+            try {
+                return condition.test(activity);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        });
+    }
+
+    private static boolean surfaceBoundToPlayer(PlayerActivity activity) throws ReflectiveOperationException {
+        SurfaceView view = (SurfaceView) field("surfaceView").get(activity);
+        Object player = field("ijkPlayer").get(activity);
+        Field holder = tv.danmaku.ijk.media.player.IjkMediaPlayer.class.getDeclaredField("mSurfaceHolder");
+        holder.setAccessible(true);
+        return player != null && view != null && holder.get(player) == view.getHolder();
+    }
+
+    @Test public void textureResumeProbeSurvivesBriefSeekingWithoutSurfaceCallback() throws Exception {
+        assertTrue(prefs.edit().putBoolean("player_loop", true).commit());
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+            State before = awaitFrames(player, 0, 0);
+            player.moveToState(Lifecycle.State.STARTED);
+            detachNativeOutput(player, true, true);
+            player.moveToState(Lifecycle.State.RESUMED);
+            // Cover the original one-shot probe at 1.5s, then clear the transient state.
+            SystemClock.sleep(1900L);
+            player.onActivity(activity -> {
+                try {
+                    assertNotNull("暂态期间不能永久丢弃画面检查", field("textureResumeProbe").get(activity));
+                    field("isSeeking").setBoolean(activity, false);
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            awaitFrames(player, before.frames, before.position);
+            assertTrue("新纹理应包含实际视频像素", textureContainsVideoPixels(player));
+        }
+    }
+
+    private static void detachNativeOutput(ActivityScenario<PlayerActivity> player,
+            boolean texture, boolean seeking) {
+        // STARTED retains the real view. Simulate the missing callback separately from ActivityScenario
+        // so this does not rely on the test emulator reproducing a specific watch ROM's behavior.
+        player.onActivity(activity -> {
+            try {
+                tv.danmaku.ijk.media.player.IjkMediaPlayer ijk =
+                        (tv.danmaku.ijk.media.player.IjkMediaPlayer) field("ijkPlayer").get(activity);
+                if (texture) {
+                    TextureView view = (TextureView) field("textureView").get(activity);
+                    assertTrue("测试前提：纹理仍有效", view != null && view.isAvailable());
+                    ijk.setSurface(null);
+                } else {
+                    SurfaceView view = (SurfaceView) field("surfaceView").get(activity);
+                    assertTrue("测试前提：Surface 仍有效", view != null && view.getHolder().getSurface().isValid());
+                    ijk.setDisplay(null);
+                }
+                field("stoppedInBackground").setBoolean(activity, true);
+                field("surfaceNeedsRebind").setBoolean(activity, false);
+                field("isSeeking").setBoolean(activity, seeking);
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
+        });
     }
 
     @Test public void returningWithBackgroundPlaybackOffDrawsAPausedCacheFrameOnTexture() {
@@ -242,9 +346,17 @@ public class PlayerResumeDeviceTest {
                     return;
                 }
                 PixelCopy.request(surface, bitmap, status -> {
+                    int fingerprint = status == PixelCopy.SUCCESS ? bitmap.getPixel(0, 0) : 0;
+                    if (status == PixelCopy.SUCCESS) {
+                        for (int y = 0; y < bitmap.getHeight(); y += 3) {
+                            for (int x = 0; x < bitmap.getWidth(); x += 3) {
+                                fingerprint = 31 * fingerprint + bitmap.getPixel(x, y);
+                            }
+                        }
+                    }
                     int colored = status == PixelCopy.SUCCESS ? countColorAndRecycle(bitmap) : -1;
                     if (status != PixelCopy.SUCCESS) bitmap.recycle();
-                    result.set(new SurfaceProbe("pixelcopy-" + status, identity, colored));
+                    result.set(new SurfaceProbe("pixelcopy-" + status, identity, colored, fingerprint));
                     copied.countDown();
                 }, new Handler(Looper.getMainLooper()));
             } catch (ReflectiveOperationException error) {
@@ -261,11 +373,15 @@ public class PlayerResumeDeviceTest {
 
     private static final class SurfaceProbe {
         final String result;
-        final int surfaceIdentity, colored;
+        final int surfaceIdentity, colored, fingerprint;
         SurfaceProbe(String result, int surfaceIdentity, int colored) {
+            this(result, surfaceIdentity, colored, 0);
+        }
+        SurfaceProbe(String result, int surfaceIdentity, int colored, int fingerprint) {
             this.result = result;
             this.surfaceIdentity = surfaceIdentity;
             this.colored = colored;
+            this.fingerprint = fingerprint;
         }
         boolean containsColor() { return colored > 40; }
         @Override public String toString() {
