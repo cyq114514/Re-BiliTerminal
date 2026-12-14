@@ -83,6 +83,7 @@ import com.RobinNotBad.BiliClient.model.VideoPoll;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
+import com.RobinNotBad.BiliClient.util.FixedPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.PlayerSeekPolicies;
 import com.RobinNotBad.BiliClient.util.PlayerViewportPolicy;
 import com.RobinNotBad.BiliClient.util.VideoMetaManager;
@@ -91,6 +92,7 @@ import com.RobinNotBad.BiliClient.api.DanmakuApi;
 import com.RobinNotBad.BiliClient.api.HistoryApi;
 import com.RobinNotBad.BiliClient.api.InteractionVideoApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.api.PlaybackQualityInventory;
 import com.RobinNotBad.BiliClient.api.VideoInfoApi;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
 import com.RobinNotBad.BiliClient.model.Collection;
@@ -709,15 +711,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private int[] qnValueList;
     private int currentQuality = 0;
     private int requestedQuality = -1, actualQuality = 0;
-    private int lastNotifiedRequest, lastNotifiedActual;
+    private volatile int fixedOnlineQuality;
 
-    private void maybeShowQualityDowngrade() {
-        if (!PlaybackQualityPolicy.isKnownDowngrade(requestedQuality, actualQuality)
-                || (lastNotifiedRequest == requestedQuality && lastNotifiedActual == actualQuality)) return;
-        lastNotifiedRequest = requestedQuality;
-        lastNotifiedActual = actualQuality;
-        MsgUtil.showMsg(getString(R.string.playback_quality_downgraded,
-                PlaybackQualityPolicy.qualityLabel(requestedQuality), PlaybackQualityPolicy.qualityLabel(actualQuality)));
+    private void offerCompatibleOnce(String reason, int token, Runnable playCompatible) {
+        if (destroyed || isFinishing() || token != switchToken) return;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("强制画质无法播放")
+                .setMessage(reason)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("仅本次用兼容画质", (dialog, which) -> {
+                    if (!destroyed && !isFinishing() && token == switchToken) playCompatible.run();
+                })
+                .show();
     }
 
     private volatile InteractionVideoData interactionData;
@@ -893,6 +898,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qnStrList = intent.getStringArrayExtra("qnStrList");
             qnValueList = intent.getIntArrayExtra("qnValueList");
         }
+        fixedOnlineQuality = intent.getIntExtra(FixedPlaybackQuality.EXTRA, 0);
         requestedQuality = intent.getIntExtra("requestedQuality", -1);
         actualQuality = intent.getIntExtra("actualQuality", 0);
         if (actualQuality > 0) {
@@ -3265,8 +3271,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     + " | 第三方=" + isThirdPartyPlayback
                     + " | url=" + com.RobinNotBad.BiliClient.source.resolve.MediaUrls.summarize(video_url)
                     + " | 头=" + thirdPartyHeaders.keySet());
-            if (dashProxy != null && dashAudio != null && canRefreshSource()) {
-                onSourceFailure("DASH 播放失败");
+            if (canRefreshSource() && (fixedOnlineQuality > 0
+                    || (dashProxy != null && dashAudio != null))) {
+                onSourceFailure(dashAudio == null ? "所选画质播放失败" : "DASH 播放失败");
                 return true;
             }
             //第三方线路实测播不了：自动屏蔽，返回选集页后这条不会再出现，也不再为它等超时。
@@ -3364,7 +3371,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         waitingForFrame = false;
                         Logu.i("ijk-load", "首帧 ms=" + (SystemClock.elapsedRealtime() - prepareStarted));
                         PlayerSentinel.stage("首帧就绪");
-                        maybeShowQualityDowngrade();
                     }
                     changeVideoSize();
                 }
@@ -8697,6 +8703,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void switchToPage(int pageIndex) {
+        switchToPage(pageIndex, 0);
+    }
+
+    private void switchToPage(int pageIndex, int skippedFixed) {
         if (refreshingSource || pendingInteractionRewind != null || pendingInteractionRecovery != null) return;
         if (!hasMultiplePages())
             return;
@@ -8708,13 +8718,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //切走前把旧P当前位置立即上报：周期上报粒度15s，不兜底的话旧P尾部进度会丢
         reportProgressNow(true);
 
-        currentPageIndex = pageIndex;
         long newCid = cids.get(pageIndex);
         String newTitle = pagenames.get(pageIndex);
 
         MsgUtil.showMsg("切换到 P" + (pageIndex + 1));
 
         final int myToken = ++switchToken;
+        final int fixed = skippedFixed > 0 ? 0 : FixedPlaybackQuality.savedQuality();
 
         CenterThreadPool.run(() -> {
             try {
@@ -8724,13 +8734,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 playerData.title = newTitle;
                 playerData.mid = mid;
                 playerData.requestedQn = NetworkPlaybackQuality.preferredQuality(this);
+                if (skippedFixed > 0) playerData.requestedQn = FixedPlaybackQuality.compatibleQuality(
+                        skippedFixed, playerData.requestedQn);
                 playerData.qn = PlaybackQualityPolicy.effective(playerData.requestedQn);
                 playerData.pagenames = pagenames;
                 playerData.cids = cids;
-                playerData.currentPageIndex = currentPageIndex;
+                playerData.currentPageIndex = pageIndex;
 
                 if (isOnlineVideo) {
-                    PlayerApi.getOnlineVideo(playerData);
+                    if (fixed > 0) PlayerApi.getOnlineVideoExact(playerData, fixed, false);
+                    else PlayerApi.getOnlineVideo(playerData);
                 } else {
                     runOnUiThread(() -> MsgUtil.showMsg("本地视频暂不支持切换分P"));
                     return;
@@ -8757,6 +8770,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
 
                     cid = newCid;
+                    currentPageIndex = pageIndex;
+                    fixedOnlineQuality = fixed;
                     //节流字段按cid区分语义：切P后必须重置，否则新P前15s的上报会被旧P的进度数值拦掉
                     lastReportedProgressSec = -1;
                     lastReportedProgressMs = -1;
@@ -8832,7 +8847,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             } catch (Exception e) {
                 //提示一次就够：再叠一条「网络错误」会让人以为整段播放都断了（R4）
                 Logu.e("切P", "切换失败：" + e);
-                runOnUiThread(() -> MsgUtil.showMsg("切换失败"));
+                runOnUiThread(() -> {
+                    if (destroyed || myToken != switchToken) return;
+                    if (e instanceof PlayerApi.PlaybackQualityUnavailable) {
+                        offerCompatibleOnce(e.getMessage(), myToken, () -> switchToPage(pageIndex, fixed));
+                    } else MsgUtil.showMsg("切换失败");
+                });
             }
         });
     }
@@ -8914,29 +8934,140 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         return null;
     }
 
-    private void showQualitySelectorCard() {
-        if (qnStrList == null || qnValueList == null || qnStrList.length == 0) {
-            MsgUtil.showMsg("清晰度列表未加载");
-            return;
-        }
+    private final class QualityProbe {
+        final int mediaToken = switchToken;
+        final long accountGeneration = NetWorkUtil.getAccountGeneration();
+        final long videoAid = aid, videoCid = cid, videoEpid = epid;
 
+        boolean isCurrent() {
+            return mediaToken == switchToken && accountGeneration == NetWorkUtil.getAccountGeneration()
+                    && videoAid == aid && videoCid == cid && videoEpid == epid;
+        }
+    }
+
+    private QualityProbe pendingQualityProbe;
+
+    private void showQualitySelectorCard() {
         runOnUiThread(() -> {
-            RecyclerView qualitySelectorRecycler = findViewById(R.id.quality_selector_list);
-            QualitySelectorAdapter adapter = new QualitySelectorAdapter();
-            adapter.setLegacyStyle(legacy_control_layout);
-            adapter.setData(qnStrList, qnValueList, actualQuality);
-            adapter.setOnItemClickListener(index -> {
-                layout_card_bg.setVisibility(View.GONE);
-                card_quality_selector.setVisibility(View.GONE);
-                if (index >= 0 && index < qnValueList.length && qnValueList[index] != currentQuality) {
-                    switchQuality(qnValueList[index]);
+            if (destroyed || isFinishing()) return;
+            RecyclerView list = findViewById(R.id.quality_selector_list);
+            list.setLayoutManager(new CustomLinearManager(this, LinearLayoutManager.HORIZONTAL, false));
+            boolean probe = canRefreshSource();
+            renderQualitySelector(null, probe ? "正在探测服务端画质…" : null);
+            showFloatingCard(card_quality_selector);
+            if (probe) probeQualitySelector();
+        });
+    }
+
+    private void probeQualitySelector() {
+        if (pendingQualityProbe != null && pendingQualityProbe.isCurrent()) return;
+        final QualityProbe request = new QualityProbe();
+        pendingQualityProbe = request;
+
+        PlayerData identity = new PlayerData();
+        identity.aid = aid;
+        identity.cid = cid;
+        if (isBangumi) {
+            identity.type = PlayerData.TYPE_BANGUMI;
+            identity.epid = epid;
+            identity.seasonId = seasonId;
+            identity.seasonType = seasonType;
+        }
+        CenterThreadPool.run(() -> {
+            List<PlaybackQualityInventory.Option> options = null;
+            try {
+                options = PlaybackQualityInventory.probe(identity);
+            } catch (Exception ignored) {
+                // Show only a generic error. Do not log URLs, headers or server payloads.
+            }
+            final List<PlaybackQualityInventory.Option> result = options;
+            runOnUiThread(() -> {
+                if (pendingQualityProbe != request) return;
+                pendingQualityProbe = null;
+                if (destroyed || isFinishing() || card_quality_selector.getVisibility() != View.VISIBLE) return;
+                if (!request.isCurrent()) {
+                    // Never display another P's or account's late result.
+                    layout_card_bg.setVisibility(View.GONE);
+                    card_quality_selector.setVisibility(View.GONE);
+                    return;
+                }
+                if (result == null || result.isEmpty()) {
+                    renderQualitySelector(null, "探测未成功 · 重新打开可重试");
+                } else {
+                    renderQualitySelector(result, null);
                 }
             });
-            qualitySelectorRecycler
-                    .setLayoutManager(new CustomLinearManager(this, LinearLayoutManager.HORIZONTAL, false));
-            qualitySelectorRecycler.setAdapter(adapter);
-            showFloatingCard(card_quality_selector);
         });
+    }
+
+    private void renderQualitySelector(List<PlaybackQualityInventory.Option> live, String status) {
+        RecyclerView list = findViewById(R.id.quality_selector_list);
+        TextView title = findViewById(R.id.quality_selector_title);
+        String actualLabel = PlaybackQualityPolicy.qualityLabel(actualQuality);
+        if (actualLabel == null && actualQuality > 0) actualLabel = "档位 " + actualQuality;
+
+        ArrayList<String> labels = new ArrayList<>();
+        ArrayList<Integer> values = new ArrayList<>();
+        ArrayList<Integer> incompatible = new ArrayList<>();
+        ArrayList<Integer> unsupported = new ArrayList<>();
+        java.util.Collection<Integer> supported = PlaybackQualityPolicy.choices(IjkBackend.dashEnabled()).values();
+        if (live == null) {
+            int size = qnValueList == null || qnStrList == null ? 0 : Math.min(qnValueList.length, qnStrList.length);
+            for (int i = 0; i < size; i++) {
+                labels.add(qnStrList[i]);
+                values.add(qnValueList[i]);
+            }
+        } else {
+            for (PlaybackQualityInventory.Option option : live) {
+                String name = option.label;
+                if (option.quality == actualQuality) actualLabel = name;
+                else if (!supported.contains(option.quality)) {
+                    name += " · 暂不支持";
+                    unsupported.add(option.quality);
+                } else if (option.state == PlaybackQualityInventory.State.INCOMPATIBLE) {
+                    name += " · 不兼容";
+                    incompatible.add(option.quality);
+                } else if (option.state == PlaybackQualityInventory.State.ADVERTISED_ONLY) {
+                    name += " · 待验证";
+                }
+                labels.add(name);
+                values.add(option.quality);
+            }
+            if (actualQuality > 0 && !values.contains(actualQuality)) {
+                labels.add(0, actualLabel);
+                values.add(0, actualQuality);
+            }
+        }
+
+        String caption = actualLabel == null ? "选择清晰度" : "当前画质：" + actualLabel;
+        if (title != null) title.setText(status == null ? caption : caption + "\n" + status);
+        int[] qualities = new int[values.size()];
+        for (int i = 0; i < qualities.length; i++) qualities[i] = values.get(i);
+        QualitySelectorAdapter adapter = new QualitySelectorAdapter();
+        adapter.setLegacyStyle(legacy_control_layout);
+        adapter.setData(labels.toArray(new String[0]), qualities, actualQuality);
+        final QualityProbe displayedFor = new QualityProbe();
+        adapter.setOnItemClickListener(index -> {
+            if (!displayedFor.isCurrent()) {
+                layout_card_bg.setVisibility(View.GONE);
+                card_quality_selector.setVisibility(View.GONE);
+                return;
+            }
+            if (index < 0 || index >= qualities.length) return;
+            int quality = qualities[index];
+            if (unsupported.contains(quality)) {
+                MsgUtil.showMsg("当前播放模式暂不支持该档位");
+                return;
+            }
+            if (incompatible.contains(quality)) {
+                MsgUtil.showMsg("当前设备未通过该档位的兼容性检查");
+                return;
+            }
+            layout_card_bg.setVisibility(View.GONE);
+            card_quality_selector.setVisibility(View.GONE);
+            if (quality != currentQuality) switchQuality(quality);
+        });
+        list.setAdapter(adapter);
     }
 
     private enum Reload { QUALITY, RETRY, SINGLE_FILE }
@@ -8959,11 +9090,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void onSourceFailure(String reason) {
         Logu.w("ijk-load", reason);
         PlayerSentinel.stage(reason);
-        if (!awaitingPlaybackSurface && startup.takeRetry()) {
+        if (fixedOnlineQuality > 0 && !awaitingPlaybackSurface) {
+            showSourceError(reason);
+            final int failedQuality = fixedOnlineQuality;
+            offerCompatibleOnce(reason, switchToken, () -> retryCompatibleOnce(failedQuality));
+        } else if (!awaitingPlaybackSurface && startup.takeRetry()) {
             switchQuality(currentQuality, Reload.SINGLE_FILE);
         } else {
             showSourceError(reason);
         }
+    }
+
+    private void retryCompatibleOnce(int failedQuality) {
+        fixedOnlineQuality = 0;
+        startup.reset();
+        int quality = FixedPlaybackQuality.compatibleQuality(failedQuality,
+                NetworkPlaybackQuality.defaultQuality(this));
+        requestedQuality = PlaybackQualityPolicy.effective(quality);
+        switchQuality(requestedQuality, Reload.RETRY);
     }
 
     private void onOnlinePlayerReleaseTimeout() {
@@ -8990,6 +9134,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void switchQuality(int newQuality) {
+        if (fixedOnlineQuality > 0) {
+            MsgUtil.showMsg("当前已强制 " + PlaybackQualityPolicy.qualityLabel(fixedOnlineQuality) + "，可在设置中关闭");
+            return;
+        }
         switchQuality(newQuality, Reload.QUALITY);
     }
 
@@ -9024,8 +9172,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 Logu.w("ijk-load", "重取地址超时");
                 showSourceError("重取地址超时");
             });
-        } else {
-            MsgUtil.showMsg("正在切换清晰度...");
         }
 
         // 在主线程固定当前分P和番剧参数，不在网络任务里读 View。
@@ -9036,7 +9182,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         playerData.mid = mid;
         playerData.qn = newQuality;
         playerData.requestedQn = recovery && requestedQuality > 0 ? requestedQuality : newQuality;
-        if (!recovery) lastNotifiedRequest = lastNotifiedActual = 0;
         playerData.pagenames = pagenames;
         playerData.cids = cids;
         playerData.currentPageIndex = currentPageIndex;
@@ -9046,12 +9191,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             playerData.seasonId = seasonId;
             playerData.seasonType = seasonType;
         }
+        final int fixed = fixedOnlineQuality;
         CenterThreadPool.run(() -> {
             try {
                 if (playerData.isBangumi()) {
                     PlayerApi.reloadBangumi(playerData, fallback);
-                } else if (fallback) PlayerApi.getVideo(playerData, false);
+                } else if (fixed > 0) PlayerApi.getOnlineVideoExact(playerData, fixed, fallback);
+                else if (fallback) PlayerApi.getVideo(playerData, false);
+                else if (!recovery) PlayerApi.getOnlineVideoExact(playerData, newQuality, false);
                 else PlayerApi.getOnlineVideo(playerData);
+                if (!recovery && !FixedPlaybackQuality.matches(newQuality, playerData.actualQn))
+                    throw PlayerApi.unavailableQuality(newQuality);
 
                 runOnUiThread(() -> {
                     if (destroyed || myToken != switchToken)
@@ -9101,10 +9251,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 runOnUiThread(() -> {
                     if (destroyed || myToken != switchToken) return;
                     if (recovery) {
-                        showSourceError("重新获取播放地址失败");
+                        String reason = e instanceof PlayerApi.PlaybackQualityUnavailable
+                                ? e.getMessage() : "重新获取播放地址失败";
+                        showSourceError(reason);
+                        if (fixed > 0) offerCompatibleOnce(reason, myToken, () -> retryCompatibleOnce(fixed));
                         return;
                     }
-                    MsgUtil.showMsg("清晰度切换失败");
+                    MsgUtil.showMsg(e instanceof PlayerApi.PlaybackQualityUnavailable
+                            ? e.getMessage() : "清晰度切换失败");
                 });
             }
         });
@@ -9881,8 +10035,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         return playerData;
     }
 
-    private static void fetchInteractionPage(PlayerData target) throws IOException, JSONException {
-        PlayerApi.getOnlineVideo(target);
+    private void fetchInteractionPage(PlayerData target) throws IOException, JSONException {
+        if (fixedOnlineQuality > 0) PlayerApi.getOnlineVideoExact(target, fixedOnlineQuality, false);
+        else PlayerApi.getOnlineVideo(target);
         if (target.videoUrl == null || target.videoUrl.isEmpty()) throw new IOException("互动片段无播放地址");
     }
 

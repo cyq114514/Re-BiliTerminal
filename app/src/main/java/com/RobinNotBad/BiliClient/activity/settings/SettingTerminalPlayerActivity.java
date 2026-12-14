@@ -9,6 +9,7 @@ import com.RobinNotBad.BiliClient.activity.player.PlayerSubtitlePreference;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
+import com.RobinNotBad.BiliClient.util.FixedPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.SegmentSkipController;
 import com.RobinNotBad.BiliClient.util.SegmentSkipMode;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -44,6 +45,11 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
     public static List<SettingSection> buildSections(Context context) {
         final List<SettingSection> sectionList = new ArrayList<>();
         sectionList.add(new SettingSection("title", "播放行为", "", "", ""));
+        sectionList.add(new SettingSection("choose", "强制画质", FixedPlaybackQuality.KEY,
+                "仅限内置播放器的普通在线视频，优先于按网络设置的默认档。片源或账号没有该档、"
+                        + "设备不兼容时不会自动降档，可选择仅本次用兼容画质。高画质可能更卡、"
+                        + "更耗流量和电；番剧、短视频、直播和缓存不受影响。",
+                "0", FixedPlaybackQuality.labels()));
         sectionList.add(new SettingSection("switch", "长按倍速", "player_longclick", "", "true"));
         sectionList.add(new SettingSection("switch", "双击快进快退", "player_doubletap_seek", "", "false"));
         sectionList.add(new SettingSection("input_int", "快进快退秒数", "player_doubletap_seek_seconds", "", "10"));

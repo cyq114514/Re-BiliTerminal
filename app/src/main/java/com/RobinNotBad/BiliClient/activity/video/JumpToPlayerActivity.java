@@ -24,6 +24,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
+import com.RobinNotBad.BiliClient.util.FixedPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
@@ -187,12 +188,24 @@ public class JumpToPlayerActivity extends BaseActivity {
     }
 
     private void requestVideo() {
+        requestVideo(0);
+    }
+
+    private void requestVideo(int skippedFixed) {
         PlayerSentinel.stage("解析播放地址");
         final boolean internal = download == 0 && "terminalPlayer".equals(
                 SharedPreferencesUtil.getString("player", "null"));
         int token = ++requestId;
         PlayerData request = internal ? copyForRequest(playerData) : playerData;
+        final int fixed = internal && request.isVideo() && skippedFixed == 0
+                ? FixedPlaybackQuality.savedQuality() : 0;
         if (internal) {
+            if (skippedFixed > 0) {
+                request.qn = FixedPlaybackQuality.compatibleQuality(skippedFixed,
+                        NetworkPlaybackQuality.defaultQuality(this));
+                request.requestedQn = request.qn;
+                request.actualQn = 0;
+            }
             if (token > 1) request.timeStamp = 0;
             textView.setOnClickListener(null);
             textView.setText(R.string.text_getting_video);
@@ -201,13 +214,23 @@ public class JumpToPlayerActivity extends BaseActivity {
         long start = android.os.SystemClock.elapsedRealtime();
         CenterThreadPool.run(() -> {
             try {
-                if (internal) PlayerApi.getOnlineVideo(request);
+                if (fixed > 0) PlayerApi.getOnlineVideoExact(request, fixed, false);
+                else if (internal) PlayerApi.getOnlineVideo(request);
                 else if (request.isBangumi()) PlayerApi.getBangumi(request);
                 else PlayerApi.getVideo(request, download != 0);
             } catch (IOException | JSONException | RuntimeException e) {
                 runOnUiThread(() -> {
                     if (token != requestId || isFinishing() || isDestroyed()) return;
                     textView.removeCallbacks(addressTimeout);
+                    if (e instanceof PlayerApi.PlaybackQualityUnavailable) {
+                        PlayerSentinel.finish();
+                        textView.setText(e.getMessage() + "\n点击仅本次用兼容画质，返回退出");
+                        textView.setOnClickListener(view -> {
+                            PlayerSentinel.beginOrContinue("仅本次用兼容画质");
+                            requestVideo(fixed);
+                        });
+                        return;
+                    }
                     String reason = e instanceof IOException ? "网络错误，请检查网络连接"
                             : "视频获取失败，请检查播放权限或稍后再试";
                     if (internal) addressFailed(reason, e.getClass().getSimpleName());
@@ -226,7 +249,7 @@ public class JumpToPlayerActivity extends BaseActivity {
                 PlayerSentinel.stage("地址已就绪");
                 Logu.d("history", String.valueOf(playerData.progress));
                 try {
-                    jump();
+                    jump(fixed);
                 } catch (ActivityNotFoundException e) {
                     PlayerSentinel.finish();
                     setClickExit("跳转失败！\n请安装对应的播放器或更新到最新版本");
@@ -290,10 +313,11 @@ public class JumpToPlayerActivity extends BaseActivity {
         textView.setOnClickListener(view -> prepareWatchLaterItem(nextAid));
     }
 
-    private void jump() {
+    private void jump(int fixed) {
         if (isDestroyed()) return;
         if (download == 0) {
             Intent intent = PlayerApi.jumpToPlayer(playerData);
+            if (fixed > 0) intent.putExtra(FixedPlaybackQuality.EXTRA, fixed);
             if ("terminalPlayer".equals(SharedPreferencesUtil.getString("player", "null"))
                     && playerData.isVideo() && WatchLaterQueue.contains(watchLaterQueue, playerData.aid)) {
                 intent.putExtra(WatchLaterQueue.EXTRA_ACTIVE, true);

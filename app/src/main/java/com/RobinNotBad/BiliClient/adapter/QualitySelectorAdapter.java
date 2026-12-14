@@ -22,14 +22,12 @@ public class QualitySelectorAdapter extends RecyclerView.Adapter<QualitySelector
      */
     private boolean legacyStyle;
     private String[] qualityNames;
-    private int[] qualityValues;
     public OnItemClickListener listener;
-    public int selectedItemIndex = 0;
+    private int selectedItemIndex = -1;
 
     @SuppressLint("NotifyDataSetChanged")
     public void setData(String[] qualityNames, int[] qualityValues, int currentQuality) {
         this.qualityNames = qualityNames;
-        this.qualityValues = qualityValues;
         this.selectedItemIndex = -1;
 
         for (int i = 0; i < qualityValues.length; i++) {
@@ -37,10 +35,6 @@ public class QualitySelectorAdapter extends RecyclerView.Adapter<QualitySelector
                 this.selectedItemIndex = i;
                 break;
             }
-        }
-
-        if (this.selectedItemIndex == -1 && qualityValues.length > 0) {
-            this.selectedItemIndex = 0;
         }
 
         notifyDataSetChanged();
@@ -52,13 +46,6 @@ public class QualitySelectorAdapter extends RecyclerView.Adapter<QualitySelector
 
     public void setLegacyStyle(boolean legacyStyle) {
         this.legacyStyle = legacyStyle;
-    }
-
-    public void setSelectedItemIndex(int selectedItemIndex) {
-        int previousSelectedIndex = this.selectedItemIndex;
-        this.selectedItemIndex = selectedItemIndex;
-        notifyItemChanged(previousSelectedIndex);
-        notifyItemChanged(selectedItemIndex);
     }
 
     @NonNull
@@ -109,7 +96,6 @@ public class QualitySelectorAdapter extends RecyclerView.Adapter<QualitySelector
                 PlayerChipStyle.apply(chip, isSelected);
             }
             chip.setOnClickListener(v -> {
-                setSelectedItemIndex(currentIndex);
                 if (listener != null) {
                     listener.onItemClick(currentIndex);
                 }
