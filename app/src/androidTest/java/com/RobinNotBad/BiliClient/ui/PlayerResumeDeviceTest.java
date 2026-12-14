@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Handler;
@@ -26,6 +27,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.uiautomator.UiDevice;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
@@ -584,6 +586,7 @@ public class PlayerResumeDeviceTest {
                     RecyclerView list = activity.findViewById(R.id.subtitle_list);
                     return list.findViewHolderForAdapterPosition(1) != null;
                 });
+                captureWatchAuditPng("watch-audit-player-subtitle-menu-before");
                 player.onActivity(activity -> {
                     TextView text = activity.findViewById(R.id.text_subtitle);
                     RecyclerView list = activity.findViewById(R.id.subtitle_list);
@@ -600,6 +603,7 @@ public class PlayerResumeDeviceTest {
                     assertEquals("", text.getText().toString());
                     assertFalse("关字幕不应恢复播放", playerIsPlaying(activity));
                 });
+                captureWatchAuditPng("watch-audit-player-subtitle-off");
             }
         } finally {
             SharedPreferences.Editor restore = prefs.edit();
@@ -615,6 +619,21 @@ public class PlayerResumeDeviceTest {
             media.delete();
             folder.delete();
         }
+    }
+
+    private void captureWatchAuditPng(String name) {
+        String shape = InstrumentationRegistry.getArguments().getString("watchVisualAudit");
+        if (!"round".equals(shape) && !"square".equals(shape)) return;
+        File shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
+        assertTrue("无法创建截图目录：" + shotDir, shotDir.isDirectory() || shotDir.mkdirs());
+        File output = new File(shotDir, name + ".png");
+        UiDevice device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        assertTrue("截图失败：" + output, device.takeScreenshot(output));
+        BitmapFactory.Options dimensions = new BitmapFactory.Options();
+        dimensions.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(output.getAbsolutePath(), dimensions);
+        assertTrue("截图并非有效 PNG：" + output,
+                dimensions.outWidth > 0 && dimensions.outHeight > 0 && "image/png".equals(dimensions.outMimeType));
     }
 
     private static void copyFixture(File file, File target) throws IOException {
