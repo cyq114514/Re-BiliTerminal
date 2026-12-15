@@ -47,6 +47,7 @@ public final class UiAlpha {
             R.drawable.player_panel_bg,
             R.drawable.bg_share_more,
             R.drawable.background_card_soft,
+            R.drawable.background_edittext_setting,
             R.drawable.bg_episode_card,
             R.drawable.background_card_gradient_border,
             R.drawable.background_searchhistory,
