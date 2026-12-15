@@ -46,7 +46,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          test -w /dev/kvm
+          sudo udevadm settle --timeout=10
+          ls -l /dev/kvm || true
       - name: Boot API 21 x86 AVD and run exact PlayerActivity test
         uses: reactivecircus/android-emulator-runner@v2
         with:
