@@ -169,7 +169,8 @@ TEST_ARGS=(-e p2_fixture 1)
 WATCH_VISUAL_AUDIT=false
 if [[ "${GITHUB_ACTIONS:-}" == true &&
       ("$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch) ]] &&
-   python3 scripts/ui/prepare-matrix.py --check-watch-regression; then
+   { [[ "${UI_ACCEPTANCE_RUN:-false}" == true ]] ||
+      python3 scripts/ui/prepare-matrix.py --check-watch-regression; }; then
     WATCH_VISUAL_AUDIT=true
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)
     if (( UI_API >= 29 )); then TEST_CLASSES+=(BuiltinImagePickerDeviceTest); fi

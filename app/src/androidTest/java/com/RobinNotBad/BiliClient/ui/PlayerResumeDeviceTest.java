@@ -91,8 +91,7 @@ public class PlayerResumeDeviceTest {
     @Test public void textureDrawsNewFramesAfterBackgroundAndManualPauseStaysPaused() {
         try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
             State started = awaitFrames(player, 0, 0);
-            player.moveToState(Lifecycle.State.CREATED);
-            player.moveToState(Lifecycle.State.RESUMED);
+            WearHomeRoundTrip.run(player, null);
             awaitFrames(player, started.frames, started.position);
 
             player.onActivity(activity -> {
@@ -100,8 +99,7 @@ public class PlayerResumeDeviceTest {
                 assertTrue("暂停按钮未响应", playPause.performClick());
             });
             assertFalse(state(player).playing);
-            player.moveToState(Lifecycle.State.CREATED);
-            player.moveToState(Lifecycle.State.RESUMED);
+            WearHomeRoundTrip.run(player, null);
             SystemClock.sleep(1800);
             assertFalse("返回前台不应擅自播放已手动暂停的视频", state(player).playing);
         }
@@ -214,10 +212,13 @@ public class PlayerResumeDeviceTest {
         assertTrue(prefs.edit().putBoolean("player_background", false).commit());
         try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
             awaitFrames(player, 0, 0);
-            player.moveToState(Lifecycle.State.CREATED);
-            State paused = state(player);
-            assertFalse("后台播放关闭时离开页面应暂停", paused.playing);
-            player.moveToState(Lifecycle.State.RESUMED);
+            AtomicReference<State> pausedOnHome = new AtomicReference<>();
+            WearHomeRoundTrip.run(player, activity -> {
+                State paused = state(activity);
+                assertFalse("后台播放关闭时离开页面应暂停", paused.playing);
+                pausedOnHome.set(paused);
+            });
+            State paused = pausedOnHome.get();
             long deadline = SystemClock.elapsedRealtime() + 7000;
             State after;
             do {
@@ -285,10 +286,13 @@ public class PlayerResumeDeviceTest {
             assertTrue("测试片源未启动", state(player).position >= 600);
             SurfaceProbe before = sampleSurface(player);
             assertTrue("离开前应有实际视频像素：" + before, before.containsColor());
-            player.moveToState(Lifecycle.State.CREATED);
-            State paused = state(player);
-            assertFalse(paused.playing);
-            player.moveToState(Lifecycle.State.RESUMED);
+            AtomicReference<State> pausedOnHome = new AtomicReference<>();
+            WearHomeRoundTrip.run(player, activity -> {
+                State paused = state(activity);
+                assertFalse(paused.playing);
+                pausedOnHome.set(paused);
+            });
+            State paused = pausedOnHome.get();
             deadline = SystemClock.elapsedRealtime() + 7000;
             boolean visible = false;
             java.util.Map<String, Integer> copyOutcomes = new java.util.LinkedHashMap<>();
@@ -814,16 +818,18 @@ public class PlayerResumeDeviceTest {
 
     private static State state(ActivityScenario<PlayerActivity> scenario) {
         AtomicReference<State> result = new AtomicReference<>();
-        scenario.onActivity(activity -> {
-            try {
-                result.set(new State(field("textureFrameSerial").getLong(activity),
-                        field("video_now").getInt(activity), field("isPlaying").getBoolean(activity),
-                        field("pausedRepaintPlayer").get(activity) != null));
-            } catch (ReflectiveOperationException error) {
-                throw new AssertionError(error);
-            }
-        });
+        scenario.onActivity(activity -> result.set(state(activity)));
         return result.get();
+    }
+
+    private static State state(PlayerActivity activity) {
+        try {
+            return new State(field("textureFrameSerial").getLong(activity),
+                    field("video_now").getInt(activity), field("isPlaying").getBoolean(activity),
+                    field("pausedRepaintPlayer").get(activity) != null);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
     }
 
     private static Field field(String name) throws ReflectiveOperationException {
