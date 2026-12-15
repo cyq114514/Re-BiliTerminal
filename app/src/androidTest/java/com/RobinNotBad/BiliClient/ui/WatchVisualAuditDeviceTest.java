@@ -163,6 +163,12 @@ public class WatchVisualAuditDeviceTest {
                 if (!checked.get()) SystemClock.sleep(50L);
             } while (!checked.get() && SystemClock.elapsedRealtime() < deadline);
             assertTrue("Search tabs and offline results did not finish laying out", checked.get());
+            assertTrue("The first result is not visible to the user", device.wait(
+                    androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text(
+                            "视频结果：利兹与青鸟")), 8000));
+            device.waitForIdle(1500);
+            // Wear can still be compositing the Activity entrance transition after layout.
+            SystemClock.sleep(300L);
             capture("watch-audit-search-compact-results");
         }
     }
