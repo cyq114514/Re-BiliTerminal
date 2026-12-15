@@ -26,12 +26,12 @@ public class SettingQookiePageActivity extends RefreshListActivity {
         list.add(new SettingSection("title", "页面样式", "", "", ""));
         list.add(new SettingSection("divider",
                 "以下为 qookie 页面样式，改后重进对应页面生效。", "", "", ""));
-        list.add(new SettingSection("switch", "屏幕正中滚动",
+        list.add(new SettingSection("switch", "列表上下内缩",
                 SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE,
-                "开启后首卡上边缘/末卡下边缘可滚到屏幕正中；默认开", "true"));
-        list.add(new SettingSection("input_int", "正中滚动上下留白",
+                "开启后列表上下各留一点内缩，首尾卡片可完整滚入屏幕；默认开", "true"));
+        list.add(new SettingSection("input_int", "上下内缩距离",
                 SharedPreferencesUtil.SCREEN_CENTER_GAP_DP,
-                "单位 dp，调整卡片边缘距屏幕正中的留白；若下方空白过大可调小或填 0；默认 0，改后重进页面生效", "0"));
+                "单位 dp，列表上下固定内缩距离；内容可完整滚入不被裁切、供页眉页尾提示留位，默认 40；改后重进页面生效", "40"));
         //渐隐黑豁免界面边距开关已移到「设置 → 界面设置」顶栏渐隐黑下方，且不再要求 qookie 前置条件。
         return list;
     }

@@ -132,9 +132,9 @@ public class SharedPreferencesUtil {
     // —— 本地保留：屏幕正中滚动 / 圆屏首次 qookie 提示（上游主线尚无）——
     /** 历史遗留键：随滚动刷新按钮已删除，保留常量仅为兼容老备份导入（设置页与消费者均已移除）。 */
     public static final String REFRESH_SCROLL_BUTTON_ENABLE = "refresh_scroll_button_enable";
-    /** 所有列表页从屏幕正中间开始滚动、最下方内容也能滚到屏幕正中。默认开 */
+    /** 列表上下内缩开关（测32 起由「屏幕正中滚动」改为固定内缩）。默认开 */
     public static final String SCREEN_CENTER_SCROLL_ENABLE = "screen_center_scroll_enable";
-    /** 屏幕正中滚动的上下留白(dp)：正数让首/末卡边缘离屏幕中心更远，可抵消「下方空白过大」。默认 0。 */
+    /** 列表上下固定内缩(dp)：测32 起不再按屏幕中心动态算 padding，用此值让首尾卡片完整滚入并为 tips 留位。默认 40。 */
     public static final String SCREEN_CENTER_GAP_DP = "screen_center_gap_dp";
     /** 圆屏用户首次询问是否启用 qookie 主题的弹窗是否已展示过（弹一次后不再弹）。 */
     public static final String QOOKIE_ROUND_PROMPT_SHOWN = "qookie_round_prompt_shown";

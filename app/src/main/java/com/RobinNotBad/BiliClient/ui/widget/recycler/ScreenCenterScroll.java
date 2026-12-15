@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.ui.widget.recycler;
 
+import android.app.Activity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ScrollView;
@@ -14,13 +15,12 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 /**
  * 列表顶部 padding 统一管理：屏幕正中滚动。
  *
- * <p>① 屏幕正中滚动（测29 边缘对齐）：让「第一个卡片的上边缘」和「最后一个卡片的下边缘」
- * 都能滚到屏幕物理正中。按屏幕物理中心算（列表位于顶栏下、可视区中心≠屏幕中心）：
- * paddingTop = 屏幕中心 - 列表顶边 + 上下留白，
- * paddingBottom = 列表底边 - 屏幕中心 + 上下留白，配合 clipToPadding=false。
- * 旧版按「卡片中心」对齐（减 卡片高/2），卡片高时 padding 变小，会出现「下方空白过大
- * 而上方没有空白」；改为边缘对齐后 padding 与卡片高度无关，位置稳定。上下留白由
- * {@link SharedPreferencesUtil#SCREEN_CENTER_GAP_DP} 调节。受
+ * <p>① 列表内缩（测32）：首页/列表上下加一个固定内缩
+ * {@link #DEFAULT_INSET_DP}（由 {@link SharedPreferencesUtil#SCREEN_CENTER_GAP_DP} 覆盖），
+ * 配合 clipToPadding=false，让首/末卡片能完整滚入屏幕、贴边时留一点呼吸空间，又不被
+ * padding 裁切遮挡。测29 以前按「屏幕物理正中」动态算 padding（约半屏），空白过大——
+ * 已废弃；旧的 computeTopPadding/computeBottomPadding 纯函数仅保留供历史测试比对，
+ * 页面实际一律走 {@link #fixedInsetPadding(int)}。受
  * {@link SharedPreferencesUtil#SCREEN_CENTER_SCROLL_ENABLE} 控制，默认开。
  *
  * <p>② 覆盖范围：三个 Refresh 基类各自 apply，其余页面由 BaseActivity 的 setContentView /
@@ -79,10 +79,26 @@ public final class ScreenCenterScroll {
         return computeBottomPadding(listBottomY, screenCenterY, cardHeight, 0);
     }
 
-    /** 读取上下留白(dp)并换算成像素；缺省 0，允许负数钳到 0。 */
+    /**
+     * 固定内缩(dp)：测32 起 padding 不再按屏幕中心动态计算，改用此固定值。
+     * 40dp 既能容纳一行页眉/页尾 tips（14sp 约 20dp 行高、上下各留 10dp），
+     * 又远小于旧版半屏留白——内容可完整滚入、不会有大片空白，tips 文字也不与卡片重叠。
+     */
+    public static final int DEFAULT_INSET_DP = 40;
+
+    /** 读取上下内缩(dp)并换算成像素；缺省 {@link #DEFAULT_INSET_DP}，允许负数钳到 0。 */
     public static int gapPixels(android.content.res.Resources res) {
-        int dp = SharedPreferencesUtil.getInt(SharedPreferencesUtil.SCREEN_CENTER_GAP_DP, 0);
+        int dp = SharedPreferencesUtil.getInt(SharedPreferencesUtil.SCREEN_CENTER_GAP_DP, DEFAULT_INSET_DP);
         return Math.round(Math.max(0, dp) * res.getDisplayMetrics().density);
+    }
+
+    /**
+     * 固定内缩 padding（测32）：不再用「屏幕中心 - 列表顶边」动态算半屏留白，
+     * 而是上下各留一个固定内缩值。配合 clipToPadding=false，内容能完整滚进屏幕、
+     * 首尾卡片贴边时留一点呼吸空间，且不会被 padding 裁切遮挡。
+     */
+    public static int fixedInsetPadding(int gapPx) {
+        return Math.max(0, gapPx);
     }
 
     /** 卡片高度未知时的估算值：视高 40%。 */
@@ -237,16 +253,10 @@ public final class ScreenCenterScroll {
         int centerTop = 0;
         int centerBottom = 0;
         if (enabled()) {
-            int[] location = new int[2];
-            list.getLocationOnScreen(location);
-            int listTopY = location[1];
-            int listBottomY = listTopY + list.getHeight();
-            int screenCenterY = list.getResources().getDisplayMetrics().heightPixels / 2;
-
+            //测32：固定内缩，不再按屏幕中心动态算半屏留白（「空白太大」根因）。
             int gapPx = gapPixels(list.getResources());
-            //边缘对齐：首卡上边缘 / 末卡下边缘贴屏幕中心，与卡片高度无关。
-            centerTop = computeTopPadding(screenCenterY, listTopY, 0, gapPx);
-            centerBottom = computeBottomPadding(listBottomY, screenCenterY, 0, gapPx);
+            centerTop = fixedInsetPadding(gapPx);
+            centerBottom = fixedInsetPadding(gapPx);
         }
 
         applyPadding(list, original, centerTop, centerBottom);
@@ -269,14 +279,12 @@ public final class ScreenCenterScroll {
                 && !list.getClipToPadding();
 
         if (padTop == 0 && padBottom == 0) {
-            // 正中关闭：还原到原始值（开关关闭即时生效），并撤掉留白 tips 层
+            // 内缩关闭：还原到原始值（开关关闭即时生效），并撤掉 tips 装饰
             if (applied != null) restorePaddingOnly(list, original);
-            restoreTips(list);
+            detachTips(list);
             return;
         }
         if (alreadyApplied) {
-            // padding 未变也同步一次 tips 留白高度（首帧真实高度可能变化）
-            updateTips(list, padTop, padBottom);
             return;
         }
 
@@ -284,34 +292,47 @@ public final class ScreenCenterScroll {
         list.setPadding(targetLeft, targetTop, targetRight, targetBottom);
         list.setTag(R.id.screen_center_applied,
                 new int[]{targetLeft, targetTop, targetRight, targetBottom});
-        updateTips(list, padTop, padBottom);
+        attachTipsIfNeeded(list);
     }
 
-    /** 把列表背景包一层留白 tips drawable（幂等），并同步留白高度。tips 画在内容之下。 */
-    private static void updateTips(ViewGroup list, int topPad, int bottomPad) {
-        android.graphics.drawable.Drawable bg = list.getBackground();
-        CenterGapTipsDrawable tips = null;
-        if (bg instanceof CenterGapTipsDrawable) {
-            tips = (CenterGapTipsDrawable) bg;
-        } else if (list.getTag(R.id.screen_center_tips_original_bg) == null) {
-            //首次包装：记住原背景（可能为 null，用 null 值标记已包装过需借助 tips 实例判断）
-            list.setTag(R.id.screen_center_tips_original_bg, bg == null ? Boolean.TRUE : bg);
-            float density = list.getResources() != null
-                    ? list.getResources().getDisplayMetrics().density : 1f;
-            tips = new CenterGapTipsDrawable(bg,
-                    CenterGapTipsDrawable.DEFAULT_TOP_TIP,
-                    CenterGapTipsDrawable.DEFAULT_BOTTOM_TIP, density);
-            list.setBackground(tips);
+    /**
+     * 测32：tips 从「画在背景」改为 {@link CenterGapTipsDecoration} 挂在 RecyclerView 上，
+     * 文字随内容滚动、不遮卡片。搜索/设置/私信页不挂；ScrollView 无 ItemDecoration 能力，不挂。
+     */
+    private static void attachTipsIfNeeded(ViewGroup list) {
+        if (!(list instanceof RecyclerView)) return;
+        RecyclerView rv = (RecyclerView) list;
+        if (rv.getTag(R.id.screen_center_tips_decoration) != null) return; //幂等
+        android.content.Context ctx = rv.getContext();
+        String page = ctx == null || ctx.getClass() == null
+                ? "" : ctx.getClass().getSimpleName();
+        if (!CenterGapTipsDecoration.showTipsOn(page)) return;
+        Activity host = CenterGapTipsDecoration.activityOf(ctx);
+        float density = rv.getResources() != null
+                ? rv.getResources().getDisplayMetrics().density : 1f;
+        CenterGapTipsDecoration deco = new CenterGapTipsDecoration(host,
+                CenterGapTipsDrawable.DEFAULT_TOP_TIP,
+                CenterGapTipsDrawable.DEFAULT_BOTTOM_TIP, density);
+        try {
+            rv.addItemDecoration(deco);
+            deco.attach(rv);
+            rv.setTag(R.id.screen_center_tips_decoration, deco);
+        } catch (Throwable ignored) {
+            //装饰是增强项，失败不影响列表可用
         }
-        if (tips != null) tips.setGaps(topPad, bottomPad);
     }
 
-    /** 关闭正中滚动时撤掉 tips 包装，还原原始背景。 */
-    private static void restoreTips(ViewGroup list) {
-        Object orig = list.getTag(R.id.screen_center_tips_original_bg);
-        if (orig == null) return;
-        list.setBackground(orig == Boolean.TRUE ? null : (android.graphics.drawable.Drawable) orig);
-        list.setTag(R.id.screen_center_tips_original_bg, null);
+    /** 关闭内缩时撤掉 tips 装饰（若有）。 */
+    private static void detachTips(ViewGroup list) {
+        if (!(list instanceof RecyclerView)) return;
+        RecyclerView rv = (RecyclerView) list;
+        Object tag = rv.getTag(R.id.screen_center_tips_decoration);
+        if (!(tag instanceof CenterGapTipsDecoration)) return;
+        try {
+            rv.removeItemDecoration((CenterGapTipsDecoration) tag);
+        } catch (Throwable ignored) {
+        }
+        rv.setTag(R.id.screen_center_tips_decoration, null);
     }
 
     /** 估算卡片高度：取第一个子 View 的高度；列表为空返回 0（调用方用估算值）。 */
@@ -341,7 +362,7 @@ public final class ScreenCenterScroll {
         }
         list.setTag(R.id.screen_center_original_padding, null);
         list.setTag(R.id.screen_center_original_clip, null);
-        restoreTips(list);
+        detachTips(list);
     }
 
     /** 只把 padding/裁剪复位，不动监听对象（重算时「正中关闭」走这条）。 */
@@ -399,15 +420,10 @@ public final class ScreenCenterScroll {
         int centerTop = 0;
         int centerBottom = 0;
         if (enabled()) {
-            int[] location = new int[2];
-            scroll.getLocationOnScreen(location);
-            int topY = location[1];
-            int bottomY = topY + scroll.getHeight();
-            int screenCenterY = scroll.getResources().getDisplayMetrics().heightPixels / 2;
+            //测32：与 RecyclerView 一致，ScrollView 也改用固定内缩，去掉半屏空白。
             int gapPx = gapPixels(scroll.getResources());
-            //ScrollView 同样按边缘对齐，与内容高度无关
-            centerTop = computeTopPadding(screenCenterY, topY, 0, gapPx);
-            centerBottom = computeBottomPadding(bottomY, screenCenterY, 0, gapPx);
+            centerTop = fixedInsetPadding(gapPx);
+            centerBottom = fixedInsetPadding(gapPx);
         }
         applyPadding(scroll, original, centerTop, centerBottom);
     }

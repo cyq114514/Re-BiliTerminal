@@ -39,7 +39,6 @@ import com.RobinNotBad.BiliClient.model.PrivateMessage;
 import com.RobinNotBad.BiliClient.ui.widget.BowSendButton;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
-import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
@@ -87,8 +86,6 @@ public class PrivateMsgActivity extends BaseActivity {
     private boolean composeExpanded;
     private boolean newMessagesBelow;
     private int qookieScrollDistance;
-    /** 最近一次 onScrolled 的纵向增量，供 DRAGGING 时判断用户是否在向历史方向(上)拖动。 */
-    private int lastScrollDy;
     private final Handler composeHandler = new Handler(Looper.getMainLooper());
     private final Runnable restoreComposeButton = () -> {
         qookieScrollDistance = 0;
@@ -359,9 +356,8 @@ public class PrivateMsgActivity extends BaseActivity {
                     manager.setStackFromEnd(true);
                     msgView.setLayoutManager(manager);
                     msgView.setAdapter(adapter);
-                    //私信页也支持「滚动到最中间」（测29）：msg_view 非标准 id，applyFromRoot 找不到，
-                    //这里显式接入；边缘对齐 + 上下留白由 ScreenCenterScroll 统一处理。
-                    ScreenCenterScroll.apply(msgView);
+                    //测32：私信页取消「滚动到屏幕正中」——历史消息应贴顶连续排列，
+                    //不再加半屏 top/bottom padding；否则拖动到顶触发加载更多的判定被 padding 干扰。
                     messageHistoryLoaded = true;
                     updateStrangerMessageWarning();
                     //列表已上屏，同帧收掉首屏加载插画，避免中间出现空窗
@@ -372,12 +368,9 @@ public class PrivateMsgActivity extends BaseActivity {
                             super.onScrollStateChanged(recyclerView, newState);
                             switch (newState) {
                                 case RecyclerView.SCROLL_STATE_DRAGGING:
-                                    //「滚动一点就加载更多并跳回」修复：canScrollVertically(-1) 在
-                                    //stackFromEnd + 正中滚动大 padding 下会误判到顶。改为纯函数判断：
-                                    //第一个可见项已是列表首项、贴近列表顶、且用户正向历史方向(上)拖动才触发。
-                                    if (!isLoadingMore && isDraggedToHistoryTop(recyclerView, lastScrollDy)) {
-                                        loadMore();
-                                    }
+                                    //测32：加载更多判定已从「进入 DRAGGING 的那一瞬间」移到 onScrolled 每帧。
+                                    //原因：下拉到顶是拖动过程中逐渐发生的，stateChanged 只在手指按下时触发一次，
+                                    //且用的是上一次残留的 lastScrollDy，导致到顶后再也检测不到 → 无法加载更多。
                                     break;
                                 case RecyclerView.SCROLL_STATE_IDLE:
                                     if (bowSendButton != null) break;
@@ -404,7 +397,13 @@ public class PrivateMsgActivity extends BaseActivity {
                         @Override
                         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                             super.onScrolled(recyclerView, dx, dy);
-                            lastScrollDy = dy;
+                            //测32：加载更多改为拖动过程中逐帧判定——用户「下拉到顶部」是渐进发生的，
+                            //只在进入 DRAGGING 时检查一次（用残留 dy）根本抓不到到顶那一刻。
+                            //纯函数判断：首项已可见、贴近列表顶、且本次 dy<0（正向历史方向拖动）。
+                            //isLoadingMore 守卫防止重复触发；加载后插入历史会把首项顶离顶部，天然不重入。
+                            if (!isLoadingMore && isDraggedToHistoryTop(recyclerView, dy)) {
+                                loadMore();
+                            }
                             if (bowSendButton != null) {
                                 onQookieMessageScroll(dy);
                                 return;

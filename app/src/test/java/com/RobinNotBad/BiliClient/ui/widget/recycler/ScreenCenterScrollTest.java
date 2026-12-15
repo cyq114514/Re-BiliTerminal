@@ -54,4 +54,15 @@ public class ScreenCenterScrollTest {
         assertEquals(0, ScreenCenterScroll.estimateCardHeight(-100));
         assertEquals(200, ScreenCenterScroll.estimateCardHeight(500)); // 40%
     }
+
+    @Test
+    public void fixedInsetIsConstantRegardlessOfGeometry() {
+        //测32：padding 改为固定内缩，不再随屏幕中心/列表边界变化（「空白太大」修复）。
+        assertEquals(16, ScreenCenterScroll.fixedInsetPadding(16));
+        assertEquals(0, ScreenCenterScroll.fixedInsetPadding(0));
+        //负数钳到 0
+        assertEquals(0, ScreenCenterScroll.fixedInsetPadding(-20));
+        //默认内缩需容纳一行 tips 文字（14sp≈20dp + 上下留白），且远小于旧半屏留白
+        assertEquals(40, ScreenCenterScroll.DEFAULT_INSET_DP);
+    }
 }

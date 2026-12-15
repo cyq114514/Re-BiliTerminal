@@ -162,6 +162,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private boolean moreOpened = false;
     /** 左侧「进度快进/快退」面板是否展开（与右侧 more 对称，仅 2 个按钮、不滚动）。 */
     private boolean seekPanelOpened = false;
+    /** 展开左侧进度面板时是否盖住锁定按钮（锁头在 180°，两按钮在其两侧 ±17°）。 */
+    private boolean seekPanelHidesLock = false;
     private boolean isLocked = false;
     private boolean liveMode = false;
     private boolean playbackButtonHidden;
@@ -211,11 +213,15 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         return new int[]{left, top, Math.max(1, right - left), Math.max(1, bottom - top)};
     }
     private ImageButton[] moreSlots;
-    //左侧进度面板：与右侧弧槽镜像的 2 个按钮（快进/快退 n 秒），只有两项、不滚动
-    private static final float[] SEEK_SLOT_ANGLES = {146f, -146f};
+    //左侧进度面板：与右侧弧槽镜像的 2 个按钮（快进/快退 n 秒），只有两项、不滚动。
+    //测32：移到锁定按钮（180°）两侧 ±17°，展开时盖住锁头——即 163°/-163°（等价于 197°）。
+    //槽位顺序：SEEK_BACK 在下方 163°（逆时针向 -180°），SEEK_FWD 在上方 -163°（顺时针向 -180°）。
+    private static final float[] SEEK_SLOT_ANGLES = {163f, -163f};
     private static final int SEEK_BACK = 0, SEEK_FWD = 1;
     private ImageButton[] seekSlots;
     private final float[] seekSlotAngles = new float[SEEK_SLOT_ANGLES.length];
+    /** 供单测/外部读取的只读副本：左侧进度面板槽位角度（锁头两侧 ±17°）。 */
+    public static float[] seekSlotAngles() { return SEEK_SLOT_ANGLES.clone(); }
     private final float[] slotAngles = new float[MORE_SLOT_COUNT];
     /** 槽位当前绑定的功能缓存：滚动逐帧只在「功能真的变了」时才重设图标/背景，
      * 避免每帧 setImageResource + setBackgroundResource 造成图标抖动、抽搐。 */
@@ -376,6 +382,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         // 秒数由宿主 seekBySeconds 读取「快进快退秒数」设置（player_doubletap_seek_seconds）。
         seekSlots = new ImageButton[SEEK_SLOT_ANGLES.length];
         for (int i = 0; i < seekSlots.length; i++) {
+            //关键（测32）：此前 seekSlotAngles 声明后从未赋值，数组全为 0，
+            //两个按钮实际都堆在 0°（正右），而非左侧锁头两侧。这里补上初始化。
+            seekSlotAngles[i] = SEEK_SLOT_ANGLES[i];
             ImageButton b = makeButton(R.drawable.arrow_forward);
             b.setVisibility(View.GONE);
             final int which = i;
@@ -752,6 +761,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                 orbitButtons[i].setVisibility(View.GONE);
             }
         }
+        //测32：左侧进度面板展开时盖住锁头（即使顺序串重排也不让锁头冒出来）
+        if (seekPanelHidesLock && btnLock != null) btnLock.setVisibility(View.GONE);
         refreshAllButtonVisuals();
         requestLayout();
         invalidate();
@@ -1261,6 +1272,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                     ? R.drawable.arrow_back : R.drawable.arrow_forward);
             applyButtonVisual(seekSlots[i], i == SEEK_BACK ? ACT_SEEK_BACK : ACT_SEEK_FWD);
             seekSlots[i].setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+        //测32：展开进度面板时盖住锁定按钮（两按钮落在锁头 180° 两侧），收起时恢复。
+        //恢复走 applyButtonOrder 以尊重用户的按钮顺序串/锁定开关配置，不擅自常亮锁头。
+        this.seekPanelHidesLock = show;
+        if (btnLock != null) {
+            if (show) btnLock.setVisibility(View.GONE);
+            else if (!isLocked) applyButtonOrder();
         }
         invalidate();
     }

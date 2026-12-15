@@ -553,6 +553,38 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void seekPanelSlotsSitBesideLockAndArrayIsInitialized() throws Exception {
+        //测32：两按钮落在锁头(180°)两侧 ±17°（163°/-163°），不再是旧 ±146°，更不能堆在 0°。
+        float[] angles = QookieHudView.seekSlotAngles();
+        assertEquals(2, angles.length);
+        assertEquals(163f, angles[0], 0.001f);
+        assertEquals(-163f, angles[1], 0.001f);
+        //回归隐藏 bug：seekSlotAngles 实例数组此前从未赋值（全 0），此处钉死已按常量初始化。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field arrF = QookieHudView.class.getDeclaredField("seekSlotAngles");
+        arrF.setAccessible(true);
+        float[] instanceAngles = (float[]) arrF.get(hud);
+        assertEquals(163f, instanceAngles[0], 0.001f);
+        assertEquals(-163f, instanceAngles[1], 0.001f);
+    }
+
+    @Test
+    public void seekPanelCoversLockButtonWhileOpen() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field lockF = QookieHudView.class.getDeclaredField("btnLock");
+        lockF.setAccessible(true);
+        ImageButton lock = (ImageButton) lockF.get(hud);
+        //默认锁头可见
+        assertEquals(View.VISIBLE, lock.getVisibility());
+        //展开进度面板：盖住锁头
+        hud.setSeekPanelOpened(true);
+        assertEquals(View.GONE, lock.getVisibility());
+        //收起：锁头恢复
+        hud.setSeekPanelOpened(false);
+        assertEquals(View.VISIBLE, lock.getVisibility());
+    }
+
+    @Test
     public void capHitAreaExistsAndHidesWhenLocked() throws Exception {
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
         int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
