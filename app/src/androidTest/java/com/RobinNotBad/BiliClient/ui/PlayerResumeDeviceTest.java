@@ -34,6 +34,7 @@ import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue;
 import com.RobinNotBad.BiliClient.model.PlayerData;
+import com.RobinNotBad.BiliClient.util.LoadStageTracker;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import java.io.File;
 import java.io.FileInputStream;
@@ -91,6 +92,13 @@ public class PlayerResumeDeviceTest {
     @Test public void textureDrawsNewFramesAfterBackgroundAndManualPauseStaysPaused() {
         try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
             State started = awaitFrames(player, 0, 0);
+            String trace = LoadStageTracker.get().format();
+            int surface = trace.indexOf("播放画面已挂载");
+            int prepared = trace.indexOf("播放器已准备");
+            int start = trace.indexOf("已请求起播");
+            int frame = trace.indexOf("首帧就绪");
+            assertTrue("本地视频需要分别记录挂载、准备、起播和首帧：" + trace,
+                    surface >= 0 && surface < prepared && prepared < start && start < frame);
             WearHomeRoundTrip.run(player, null);
             awaitFrames(player, started.frames, started.position);
 

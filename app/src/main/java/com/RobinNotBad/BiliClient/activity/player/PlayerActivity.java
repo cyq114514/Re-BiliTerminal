@@ -1059,14 +1059,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             // 先把弹幕连接注释掉
         }
 
-        // 点播地址已就绪。先准备播放器，弹幕分段、字幕和互动信息不阻塞首帧。
-        final boolean startBeforeExtras = canRefreshSource();
+        // 点播地址/本地文件已就绪，优先提交播放。Surface 尚未可用时由回调继续，
+        // 不需要固定延时，也不必把本地弹幕/字幕放到启动请求之前。
+        final boolean startBeforeExtras = canRefreshSource()
+                || (!isOnlineVideo && !isLiveMode && !isAudioOnlyMode);
         final int initialGeneration = danmakuContentGeneration;
         if (startBeforeExtras) {
-            danmakuFile = new File(cachepath, "danmaku.xml");
-            layout_control.postDelayed(() -> {
-                startInitialPlayer(initialGeneration);
-            }, 60);
+            if (isOnlineVideo) danmakuFile = new File(cachepath, "danmaku.xml");
+            layout_control.post(() -> startInitialPlayer(initialGeneration));
         }
         layout_control.postDelayed(() -> CenterThreadPool.run(() -> { // 等界面加载完成
             if (destroyed || initialGeneration != danmakuContentGeneration) return;
@@ -2794,6 +2794,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             surfaceNeedsRebind = false;
             try {
                 attachPlaybackSurface();
+                if (!isAudioOnlyMode) LoadStageTracker.get().stage("播放画面已挂载");
                 MPPrepare(video_url);
             } catch (RuntimeException e) {
                 startup.cancel();
@@ -3697,6 +3698,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             restoreInteractionOrigin(original);
         } else if ((!inBackground || SharedPreferencesUtil.getBoolean("player_background", false)) && !userPaused) {
             ijkPlayer.start();
+            LoadStageTracker.get().stage("已请求起播");
         } else {
             isPlaying = false;
             if (isLiveMode) {
@@ -3758,7 +3760,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                                     ? "已出现" : "加载中"));
 
                 //「视频正常播放 + 弹幕出现」判定：无弹幕视频把弹幕条件视为已满足。
-                boolean videoOK = isPrepared && isPlaying && video_now > 0;
+                boolean videoOK = isPrepared && isPlaying
+                        && (isAudioOnlyMode ? video_now > 0 : hasRenderedVideo || hasTextureFrame);
                 boolean danmakuOK = !hasDanmaku
                         || (mDanmakuView != null && mDanmakuView.isPrepared() && isDanmakuVisible);
                 if (videoOK && danmakuOK) {

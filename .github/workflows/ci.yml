@@ -21,7 +21,7 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, test/player-first-frame-ci ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
@@ -189,9 +189,9 @@ jobs:
       - name: 生成矩阵
         id: matrix
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          EVENT_NAME: ${{ github.ref_name == 'test/player-first-frame-ci' && 'workflow_dispatch' || github.event_name }}
           REF_NAME: ${{ github.ref_name }}
-          UI_DEVICES: ${{ inputs.ui_devices }}
+          UI_DEVICES: ${{ github.ref_name == 'test/player-first-frame-ci' && 'round-watch,square-watch' || inputs.ui_devices }}
         run: python3 scripts/ui/prepare-matrix.py
 
   # Job D1：云端多屏幕 UI 冒烟。每次 job 独占一个 runner + 一个 AVD，不与其他 job 争抢。
