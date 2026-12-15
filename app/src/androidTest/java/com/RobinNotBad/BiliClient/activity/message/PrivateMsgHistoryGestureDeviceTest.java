@@ -7,6 +7,7 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -43,6 +44,10 @@ public class PrivateMsgHistoryGestureDeviceTest {
                 list.setLayoutManager(new LinearLayoutManager(activity));
                 list.setAdapter(new Rows(1));
                 list.addOnItemTouchListener(new PrivateMsgHistoryGesture(list, () -> loads[0]++));
+                // RecyclerView asks its parent not to intercept once a drag crosses touch slop.
+                FrameLayout host = new FrameLayout(activity);
+                host.addView(list);
+                activity.setContentView(host);
                 layout(list);
                 assertFalse(list.canScrollVertically(-1));
                 float dp = activity.getResources().getDisplayMetrics().density;
