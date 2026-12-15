@@ -7,11 +7,15 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.animation.ValueAnimator;
+import android.view.animation.LinearInterpolator;
 import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 /**
  * 屏幕内缩留白区的 tips（测32）：从「画在列表背景上、固定不动」改为
@@ -36,6 +40,11 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
     //最近一次绘制的命中矩形（ RecyclerView 坐标系），onDraw 每次重算
     private final Rect topRect = new Rect();
     private final Rect bottomRect = new Rect();
+    //测36：跑马灯（与标题同一实验室开关 marquee_enable）。超长文案左右滚动，短文案静态居中。
+    private final boolean marqueeEnabled;
+    private float marqueePhase = 0f;
+    private ValueAnimator marqueeAnimator;
+    private java.lang.ref.WeakReference<RecyclerView> marqueeRef;
 
     public CenterGapTipsDecoration(Activity host, String topTip, String bottomTip, float density) {
         this.host = host;
@@ -45,8 +54,10 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         this.topLine = com.RobinNotBad.BiliClient.util.EchoTipsPicker.tipLine(this.topTip);
         this.bottomLine = com.RobinNotBad.BiliClient.util.EchoTipsPicker.tipLine(this.bottomTip);
         this.density = density > 0f ? density : 1f;
+        this.marqueeEnabled = SharedPreferencesUtil.getBoolean("marquee_enable", true);
         textPaint.setColor(Color.argb(150, 235, 224, 226));
-        textPaint.setTextAlign(Paint.Align.CENTER);
+        //统一用 LEFT 对齐：短文案算居中起点、长文案按 marqueeX 滚动起点，都从文字左缘落笔。
+        textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setTextSize(14f * this.density);
     }
 
@@ -55,14 +66,15 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
     }
 
     /**
-     * 页面是否显示 tips。搜索页 / 设置页 / 私信页不显示（用户点名「搜索等页面」）。
+     * 页面是否显示 tips：搜索页 / 设置页 / 发私信页不显示，消息页等其余页面显示。
      * 用例名取 Activity 的 simpleName，避免依赖具体包路径。
      */
     public static boolean showTipsOn(String activitySimpleName) {
         if (activitySimpleName == null) return true;
         if (activitySimpleName.contains("Search")) return false;
         if (activitySimpleName.startsWith("Setting")) return false;
-        //测33：私信页从「不显示」改为显示 tips（仅搜索/设置页不显示）
+        //测36：发私信页不显示 tips（消息页 MessageActivity 仍显示）
+        if (activitySimpleName.contains("PrivateMsg")) return false;
         return true;
     }
 
@@ -75,6 +87,30 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         String ellipsis = "…";
         int cutoff = Math.max(0, (int) (text.length() * maxWidth / textWidth) - 1);
         return text.substring(0, Math.min(cutoff, text.length())) + ellipsis;
+    }
+
+    /**
+     * 跑马灯位移（纯逻辑，供单测）：返回文字绘制起点的 x 偏移（相对视图左边缘）。
+     * 文字放得下（含等于）时返回 0，调用方按居中对齐绘制即可；放不下时随 phase∈[0,1)
+     * 从「右缘刚进视图」滚到「左缘完全移出视图」，形成无缝循环滚动。
+     *
+     * @param phase     动画相位 0..1
+     * @param textWidth 文字总宽（px）
+     * @param viewWidth 可用视图宽（px）
+     */
+    public static float marqueeX(float phase, float textWidth, float viewWidth) {
+        if (viewWidth <= 0 || textWidth <= viewWidth) return 0f;
+        float p = phase - (float) Math.floor(phase);
+        //起点：文字左缘在视图右缘（刚好要出现）；终点：文字右缘在视图左缘（完全移出）
+        float span = textWidth + viewWidth;
+        return viewWidth - span * p;
+    }
+
+    /** 文案绘制起点 x（相对视图左缘）：短文案居中、超长文案按开关决定跑马灯或静态。 */
+    public static float tipStartX(float phase, float textWidth, float viewWidth, boolean marqueeEnabled) {
+        if (viewWidth <= 0) return 0f;
+        if (textWidth <= viewWidth) return (viewWidth - textWidth) / 2f;
+        return marqueeEnabled ? marqueeX(phase, textWidth, viewWidth) : 0f;
     }
 
     /** 点击是否命中顶部/底部 tips 矩形。空矩形（宽<=0）视为不可命中。 */
@@ -108,7 +144,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         int padBottom = parent.getPaddingBottom();
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baselineOffset = (fm.ascent + fm.descent) / 2f;
-        int cx = parent.getWidth() / 2;
+        ensureMarquee();
 
         //顶部：仅当第一个子项确实是数据首项（滚动到顶时才画），画在其上方的留白区中央。
         View first = parent.getChildAt(0);
@@ -116,8 +152,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
             int top = first.getTop() - padTop;
             int bottom = first.getTop();
             if (bottom > top) {
-                String line = fitToWidth(topLine, textPaint.measureText(topLine), parent.getWidth() - dp(16));
-                c.drawText(line, cx, (top + bottom) / 2f - baselineOffset, textPaint);
+                drawTipLine(c, topLine, top, bottom, baselineOffset, parent.getWidth());
                 topRect.set(0, top, parent.getWidth(), bottom);
             } else {
                 topRect.setEmpty();
@@ -132,8 +167,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
             int top = last.getBottom();
             int bottom = top + padBottom;
             if (bottom > top) {
-                String line = fitToWidth(bottomLine, textPaint.measureText(bottomLine), parent.getWidth() - dp(16));
-                c.drawText(line, cx, (top + bottom) / 2f - baselineOffset, textPaint);
+                drawTipLine(c, bottomLine, top, bottom, baselineOffset, parent.getWidth());
                 bottomRect.set(0, top, parent.getWidth(), bottom);
             } else {
                 bottomRect.setEmpty();
@@ -141,6 +175,26 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         } else {
             bottomRect.setEmpty();
         }
+    }
+
+    /** 绘制单行 tips：短文案静态居中，超长文案按 marquee_enable 跑马灯滚动（关闭则截断）。 */
+    private void drawTipLine(Canvas c, String line, int top, int bottom,
+                             float baselineOffset, int viewWidth) {
+        if (line == null || line.isEmpty()) return;
+        float avail = viewWidth - dp(16);
+        float textWidth = textPaint.measureText(line);
+        String toDraw = line;
+        if (textWidth > avail && !marqueeEnabled) {
+            toDraw = fitToWidth(line, textWidth, avail);
+            textWidth = textPaint.measureText(toDraw);
+        }
+        float startX = tipStartX(marqueePhase, textWidth, avail, marqueeEnabled);
+        float baseY = (top + bottom) / 2f - baselineOffset;
+        c.save();
+        //裁剪到留白区，滚动文字不越界压到卡片
+        c.clipRect(0, top, viewWidth, bottom);
+        c.drawText(toDraw, startX, baseY, textPaint);
+        c.restore();
     }
 
     /** 把点击监听挂到列表：命中 tips 则弹窗并显示全文，同时消费事件避免误触卡片。 */
@@ -170,5 +224,48 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
             @Override
             public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) { }
         });
+        if (!marqueeEnabled) return;
+        //attach 时列表宽度可能为 0，无法可靠判断是否有超长文案；注册 attach/detach 监听，
+        //实际是否启动动画由首次 onDraw 按真实宽度决定（见 ensureMarquee）。
+        final java.lang.ref.WeakReference<RecyclerView> ref = new java.lang.ref.WeakReference<>(list);
+        list.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { }
+            @Override public void onViewDetachedFromWindow(View v) { stopAnim(); }
+        });
+        marqueeRef = ref;
+    }
+
+    /** onDraw 首次确认有超长文案时启动动画（懒启动，避免短文案页空转耗电）。 */
+    private void ensureMarquee() {
+        if (!marqueeEnabled || marqueeAnimator != null || marqueeRef == null) return;
+        RecyclerView rv = marqueeRef.get();
+        if (rv == null || rv.getWidth() <= 0) return;
+        float widest = Math.max(textPaint.measureText(topLine), textPaint.measureText(bottomLine));
+        if (widest <= rv.getWidth() - dp(16)) return; //放得下，保持静态
+        startAnim(marqueeRef);
+    }
+
+    private void startAnim(final java.lang.ref.WeakReference<RecyclerView> ref) {
+        stopAnim();
+        marqueeAnimator = ValueAnimator.ofFloat(0f, 1f);
+        //约 28px/秒的滚动速度：文案越长一轮越慢，保证可读；线性无加减速。
+        float widest = Math.max(textPaint.measureText(topLine), textPaint.measureText(bottomLine));
+        long durationMs = (long) Math.max(3000L, widest / Math.max(1f, density) * 45L);
+        marqueeAnimator.setDuration(durationMs);
+        marqueeAnimator.setInterpolator(new LinearInterpolator());
+        marqueeAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        marqueeAnimator.addUpdateListener(a -> {
+            marqueePhase = (float) a.getAnimatedValue();
+            RecyclerView rv = ref.get();
+            if (rv != null) rv.invalidateItemDecorations();
+        });
+        marqueeAnimator.start();
+    }
+
+    private void stopAnim() {
+        if (marqueeAnimator != null) {
+            marqueeAnimator.cancel();
+            marqueeAnimator = null;
+        }
     }
 }

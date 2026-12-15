@@ -92,13 +92,18 @@ public class Measure34RegressionTest {
         //测35：标题锚在时钟下方（BELOW），不再与时钟重叠
         assertTrue("标题应锚在时钟下方避免重叠",
                 src.contains("pnParams.addRule(RelativeLayout.BELOW, R.id.timeText)"));
+        //测36：标题整体上移（topShift=0）而非加 padding/padding 撑高顶栏（会挤压列表导致裁切）
+        assertTrue("时钟+标题应上移避免贴圆下沿",
+                src.contains("int topShift = 0;"));
     }
 
     @Test
     public void moreSlotSpacingEnlargedWithRadiusFloor() {
         String src = readSource("activity/player/QookieHudView.java");
-        assertTrue("更多槽位角度应加大到 ±23°", src.contains("{-46, -23, 0, 23, 46}"));
-        assertTrue("槽位间隔应加大到 23°", src.contains("SLOT_STEP_DEG = 23f"));
+        //测36：整组槽位偏移半槽 +11.5°，默认按钮停在 ±11.5°（两槽中间），不与 ±38° 固定键重叠
+        assertTrue("槽位应偏移半槽、默认停在 ±11.5°",
+                src.contains("{-34.5f, -11.5f, 11.5f, 34.5f, 57.5f}"));
+        assertTrue("槽位间隔应保持 23°", src.contains("SLOT_STEP_DEG = 23f"));
         //测35：判定区半径要有下限保底，避免渐隐角加大后无法滚动
         assertTrue("判定区半径应有保底", src.contains("SLOT_RADIUS_MIN"));
         assertTrue("判定区应用保底值", src.contains("Math.max(SLOT_RADIUS_MIN"));
@@ -116,5 +121,25 @@ public class Measure34RegressionTest {
         assertTrue("tips 应使用随机轮换选择器",
                 src.contains("EchoTipsPicker.pickIndices"));
         assertTrue("tips 文案应取自 eggs 数组", src.contains("R.array.eggs"));
+    }
+
+    @Test
+    public void tipsHideOnPrivateMsgAndSupportMarquee() {
+        String deco = readSource("ui/widget/recycler/CenterGapTipsDecoration.java");
+        //测36：发私信页不显示、消息页显示；tips 支持跑马灯滚动
+        assertTrue("发私信页应被排除", deco.contains("contains(\"PrivateMsg\")"));
+        assertTrue("跑马灯纯函数应存在", deco.contains("float marqueeX("));
+        assertTrue("跑马灯开关应复用 marquee_enable", deco.contains("\"marquee_enable\""));
+    }
+
+    @Test
+    public void tipsAttachedOnMessagePageNotPrivateMsg() {
+        String msg = readSource("activity/message/MessageActivity.java");
+        assertTrue("消息页应挂 tips", msg.contains("ScreenCenterScroll.attachTipsOnly(sessionsView)"));
+        assertTrue("消息页应为 tips 留上 padding",
+                msg.contains("setPadding(0, tipsGap, 0, tipsGap)"));
+        String priv = readSource("activity/message/PrivateMsgActivity.java");
+        assertFalse("发私信页不应再挂 tips",
+                priv.contains("ScreenCenterScroll.attachTipsOnly("));
     }
 }

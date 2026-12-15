@@ -1011,9 +1011,9 @@ public class BaseActivity extends AppCompatActivity {
                     try {
                         ViewGroup.LayoutParams params = pagename.getLayoutParams();
                         if (params instanceof RelativeLayout.LayoutParams) {
-                            //时钟原先贴着 y=0，圆屏顶部会切掉 1dp；整体下移 2dp，标题跟着下移同样距离，
-                            //两者相对间距不变
-                            int topShift = ToolsUtil.dp2px(2);
+                            //测36：原先把时钟整体下移 2dp，标题跟着下移、更贴圆下沿，看着像"溢出标题栏"。
+                            //改回 0，把时钟+标题整体上移 2dp：顶栏更矮、标题离圆边更远，且不挤压列表布局。
+                            int topShift = 0;
                             RelativeLayout.LayoutParams clockParams = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                             clockParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
                             clockParams.topMargin = topShift;

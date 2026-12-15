@@ -994,6 +994,27 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void defaultHalfSlotOffsetClearsFixedButton() throws Exception {
+        //测36：默认展开按钮停在 ±11.5°，最外可见槽到 ±38° 固定键的弧距须大于按钮直径，
+        //否则最上按钮会压住上方固定键。用轨道/按钮基准尺寸按纯几何核对。
+        java.lang.reflect.Field angF = QookieHudView.class.getDeclaredField("MORE_SLOT_ANGLES");
+        angF.setAccessible(true);
+        float[] angles = (float[]) angF.get(null);
+        assertEquals("默认最外可见槽角度应为 11.5°", 11.5f, Math.abs(angles[2]), 0.001f);
+        java.lang.reflect.Field orbF = QookieHudView.class.getDeclaredField("DORBIT");
+        orbF.setAccessible(true);
+        float orbitR = orbF.getFloat(null);
+        java.lang.reflect.Field btnF = QookieHudView.class.getDeclaredField("DBTN");
+        btnF.setAccessible(true);
+        float btnR = btnF.getFloat(null);
+        // 固定键 38° 与最外可见槽 11.5° 的直线中心距（弦长）
+        double dRad = Math.toRadians(38f - 11.5f);
+        double chord = 2 * orbitR * Math.sin(dRad / 2);
+        assertTrue("默认最外按钮不应压住固定键：弦距=" + chord + " 直径=" + (2 * btnR),
+                chord > 2 * btnR);
+    }
+
+    @Test
     public void moreSlotFadeEndsLaterNearFixedButton() {
         //测35b：可见槽（23°）及渐隐起点（26°）必须完全不透明——按钮一滚动就淡出是旧问题
         assertEquals(1f, QookieHudView.slotFadeAlpha(0f), 0.001f);

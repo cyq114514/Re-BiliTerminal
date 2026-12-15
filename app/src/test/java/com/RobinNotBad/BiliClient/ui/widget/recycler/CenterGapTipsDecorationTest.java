@@ -56,17 +56,37 @@ public class CenterGapTipsDecorationTest {
 
     @Test
     public void hiddenPagesDoNotShowTips() {
-        //搜索页 / 设置页 / 私信页不显示 tips（用户点名）
+        //搜索页 / 设置页 / 发私信页不显示 tips（测36）
         assertFalse(CenterGapTipsDecoration.showTipsOn("SearchActivity"));
         assertFalse(CenterGapTipsDecoration.showTipsOn("SearchVideoFragment"));
         assertFalse(CenterGapTipsDecoration.showTipsOn("HotSearchActivity"));
         assertFalse(CenterGapTipsDecoration.showTipsOn("SettingMainActivity"));
         assertFalse(CenterGapTipsDecoration.showTipsOn("SettingQookiePageActivity"));
-        //测33：私信页改为显示 tips（仅搜索/设置页不显示）
-        assertTrue("私信页应显示 tips", CenterGapTipsDecoration.showTipsOn("PrivateMsgActivity"));
+        assertFalse("发私信页不显示 tips",
+                CenterGapTipsDecoration.showTipsOn("PrivateMsgActivity"));
+        //测36：消息页显示 tips
+        assertTrue("消息页应显示 tips", CenterGapTipsDecoration.showTipsOn("MessageActivity"));
         //其他页面显示
         assertTrue(CenterGapTipsDecoration.showTipsOn("RecommendActivity"));
         assertTrue(CenterGapTipsDecoration.showTipsOn("VideoInfoActivity"));
         assertTrue(CenterGapTipsDecoration.showTipsOn(null));
+    }
+
+    @Test
+    public void marqueeScrollsOnlyWhenTextTooWide() {
+        //短文案：不滚动，返回 0，起点由 tipStartX 居中
+        assertEquals(0f, CenterGapTipsDecoration.marqueeX(0.3f, 100f, 200f), 0.001f);
+        assertEquals(50f, CenterGapTipsDecoration.tipStartX(0.3f, 100f, 200f, true), 0.001f);
+        //超长文案：phase=0 文字左缘在视图右缘（=viewWidth），随相位增大向左移
+        float at0 = CenterGapTipsDecoration.marqueeX(0f, 300f, 200f);
+        float half = CenterGapTipsDecoration.marqueeX(0.5f, 300f, 200f);
+        float threeQ = CenterGapTipsDecoration.marqueeX(0.75f, 300f, 200f);
+        assertEquals(200f, at0, 0.001f);
+        assertTrue("相位增大应向左移动", half < at0 && threeQ < half);
+        assertEquals("相位 1 等价于 0（无缝循环）", at0,
+                CenterGapTipsDecoration.marqueeX(1f, 300f, 200f), 0.001f);
+        //关闭跑马灯时超长文案不滚动（返回 0，走 fitToWidth 截断）
+        assertEquals(0f, CenterGapTipsDecoration.tipStartX(0.5f, 300f, 200f, false), 0.001f);
+        assertEquals(half, CenterGapTipsDecoration.tipStartX(0.5f, 300f, 200f, true), 0.001f);
     }
 }

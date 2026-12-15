@@ -187,7 +187,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     // 原先按钮滚到 28° 就没了，距 38° 弧边还差 10°（约半个按钮）；后移到 33° 后，
     // 按钮要滚到更贴弧边才消失，滚动中「旧按钮已没、新按钮未出」的空档从 28° 缩到 33°。
     // 33° 距固定键 38° 仍留 5°，不会盖住固定按钮；判定区见 SLOT_EDGE_TO_FIXED_GAP。
-    private static final int[] MORE_SLOT_ANGLES = {-46, -23, 0, 23, 46};
+    // 测36（用户反馈「第一个按钮和上方按钮重叠、让它从中间开始」）：整组槽位偏移半槽 +11.5°，
+    // 默认展开时按钮落在 ±11.5°（两槽中间）而非 ±23°——最上按钮距固定键 -38° 从 15° 拉到
+    // 26.5°（弧距 62px > 按钮直径 48px），静止不再重叠；间距仍 23°、滚动/末项可达不变。
+    // 代价：默认可见居中两颗（±11.5°），第三颗在 34.5° 超出渐隐终点自动隐藏，滚动时再出现。
+    private static final float[] MORE_SLOT_ANGLES = {-34.5f, -11.5f, 11.5f, 34.5f, 57.5f};
     private static final int MORE_VISIBLE = 3;
     private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
     private static final float SLOT_STEP_DEG = 23f;

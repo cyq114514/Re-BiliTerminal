@@ -39,7 +39,6 @@ import com.RobinNotBad.BiliClient.model.PrivateMessage;
 import com.RobinNotBad.BiliClient.ui.widget.BowSendButton;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
-import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
@@ -357,9 +356,8 @@ public class PrivateMsgActivity extends BaseActivity {
                     manager.setStackFromEnd(true);
                     msgView.setLayoutManager(manager);
                     msgView.setAdapter(adapter);
-                    //测33：私信页取消居中滚动但仍显示 tips（仅挂装饰、不改 padding）
-                    ScreenCenterScroll.attachTipsOnly(msgView);
-                    //测32：私信页取消「滚动到屏幕正中」——历史消息应贴顶连续排列，
+                    //测36：私信页（发私信）不显示 tips，移除 attachTipsOnly；tips 改到消息页显示。
+                    //私信页取消「滚动到屏幕正中」——历史消息应贴顶连续排列，
                     //不再加半屏 top/bottom padding；否则拖动到顶触发加载更多的判定被 padding 干扰。
                     messageHistoryLoaded = true;
                     updateStrangerMessageWarning();
