@@ -12,6 +12,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
+import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.MenuVisibility;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -128,6 +129,7 @@ public class SettingMenuActivity extends BaseActivity {
                     new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                             LinearLayout.LayoutParams.WRAP_CONTENT));
             ThemeApplier.apply(toggle);
+            UiAlpha.apply(toggle); // Rows are rebuilt after a setting changes, outside the initial apply pass.
             toggle.setOnCheckedChangeListener((button, isChecked) -> {
                 MenuVisibility.setEnabled(key, isChecked);
                 if (!isChecked && SharedPreferencesUtil.getInt(SharedPreferencesUtil.LAUNCH_PAGE, 0)
