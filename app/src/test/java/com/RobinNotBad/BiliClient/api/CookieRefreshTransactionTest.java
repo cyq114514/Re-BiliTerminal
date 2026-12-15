@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(manifest = Config.NONE, sdk = 30, application = android.app.Application.class)
+@Config(manifest = Config.NONE, sdk = 33, application = android.app.Application.class)
 public class CookieRefreshTransactionTest {
     private static final String PASSPORT = "https://" + WebSession.PASSPORT_HOST + "/";
     private static final String OLD = pair("SESSDATA", "fixture-before")
