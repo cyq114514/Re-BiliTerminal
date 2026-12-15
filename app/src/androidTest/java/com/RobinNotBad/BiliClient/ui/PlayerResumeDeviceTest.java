@@ -686,6 +686,13 @@ public class PlayerResumeDeviceTest {
                 player.onActivity(activity -> {
                     assertTrue("播放暂停键未响应", activity.findViewById(R.id.button_video).performClick());
                     assertFalse("切换字幕前必须已暂停", playerIsPlaying(activity));
+                    TextView progress = activity.findViewById(R.id.text_progress);
+                    android.widget.SeekBar slider = activity.findViewById(R.id.videoprogress);
+                    assertTrue("测试片源应有已知时长", slider.getMax() >= 1000);
+                    assertEquals("已出帧后应显示进度条的当前位置和时长",
+                            com.RobinNotBad.BiliClient.util.StringUtil.toTime(slider.getProgress() / 1000)
+                                    + "/" + com.RobinNotBad.BiliClient.util.StringUtil.toTime(slider.getMax() / 1000),
+                            progress.getText().toString());
                     assertTrue("更多按钮未响应", activity.findViewById(R.id.menu_btn).performClick());
                     assertTrue("字幕按钮未响应", activity.findViewById(R.id.subtitle_btn).performClick());
                 });
