@@ -54,6 +54,10 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
                 "关闭后右下角加号不再显示", "true"));
         list.add(new SettingSection("switch", "显示左侧锁定按钮", SharedPreferencesUtil.PLAYER_QOOKIE_LOCK_ENABLE,
                 "关闭后圆盘左侧锁头按钮不再显示", "true"));
+        //随心按钮绑定「进度快进/快退」后，左侧展开的两个按钮每次跳转的秒数。
+        //与原版「双击快进快退」共用同一设置项，改这里两处同时生效。
+        list.add(new SettingSection("input_int", "进度快进/快退秒数", "player_doubletap_seek_seconds",
+                "随心按钮绑定「进度快进/快退」后，左侧展开的两个按钮每次跳转的秒数；与原版双击快进共用", "10"));
 
         list.add(new SettingSection("title", "布局与外观", "", "", ""));
         list.add(new SettingSection("open", "圆盘布局编辑器", QookieLayoutEditorActivity.class.getName(),

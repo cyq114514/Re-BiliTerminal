@@ -705,6 +705,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private long aid, cid;
     //mid 在 getExtras（主线程）与上传前兜底解析（主线程）里写，却会被 progressTimer 线程读，故 volatile
     private volatile long mid;
+    //视频 UP 主的 mid：从 intent 快照，独立于会被进度上报覆盖成登录用户的 mid，
+    //供 qookie 视频详情弹窗显示真实的「UP主 ID」。
+    private long upMid;
 
     private ArrayList<String> pagenames;
     private ArrayList<Long> cids;
@@ -817,6 +820,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         aid = intent.getLongExtra("aid", 0);
         cid = intent.getLongExtra("cid", 0);
         mid = intent.getLongExtra("mid", 0);
+        upMid = mid; //快照 UP 主 mid：下方 mid 会被进度上报覆盖为登录用户 mid，详情弹窗须用此值
         //番剧维度（jumpToPlayer 补传），播放中的周期进度上报依赖这几个值
         epid = intent.getLongExtra("epid", 0);
         seasonId = intent.getLongExtra("seasonId", 0);
@@ -2344,27 +2348,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (!qookieLocked) autohideReset();
     }
 
-    /** 视频详细信息弹窗（每行可单独复制，含 UP 主名称）。 */
+    /** 视频详细信息弹窗（每行可单独复制，UP 主显示 ID/MID）。 */
     private Dialog showQookieVideoInfo() {
-        //UP 主名称：从已缓存的 VideoInfo.staff 取（无网络/无缓存时回退到 MID）
-        String upName = null;
-        try {
-            com.RobinNotBad.BiliClient.model.VideoInfo info =
-                    com.RobinNotBad.BiliClient.api.VideoInfoApi.getVideoInfo(aid);
-            if (info != null && info.staff != null && !info.staff.isEmpty()) {
-                java.util.List<String> names = new java.util.ArrayList<>();
-                for (com.RobinNotBad.BiliClient.model.UserInfo u : info.staff) {
-                    if (u != null && u.name != null && !u.name.isEmpty()) names.add(u.name);
-                }
-                if (!names.isEmpty()) upName = String.join("、", names);
-            }
-        } catch (Throwable ignored) {
-        }
-
         String[] rows = {
                 "标题：" + (videoTitle != null ? videoTitle : "-"),
-                "UP主：" + (upName != null ? upName : ("MID " + mid)),
-                "UP主 MID：" + mid,
+                //按反馈：UP 主要显示 ID（MID）而不是名称。用 upMid 快照值，
+                //避免 mid 被进度上报覆盖成登录用户自己（播放中点开弹窗时）。
+                "UP主 ID：" + upMid,
                 "BV号：" + (bvid != null && !bvid.isEmpty() ? bvid : "-"),
                 "AV号：" + aid,
                 "CID：" + cid,

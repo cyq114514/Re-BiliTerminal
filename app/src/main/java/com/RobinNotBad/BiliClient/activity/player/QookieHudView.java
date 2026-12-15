@@ -69,12 +69,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public static final String[] PLUS_ACTIONS = {
             "展开更多菜单", "播放/暂停", "音量+", "音量-", "快进10秒", "快退10秒",
             "弹幕开关", "字幕", "循环", "定时关闭", "跳转时间", "视频详情", "锁定屏幕", "返回",
-            "倍速", "发弹幕", "分P/选集", "自动续播", "视频分段跳转"
+            "倍速", "发弹幕", "分P/选集", "自动续播", "视频分段跳转", "进度快进/快退"
     };
     public static final int ACT_MORE = 0, ACT_PLAY = 1, ACT_VOL_UP = 2, ACT_VOL_DOWN = 3,
             ACT_SEEK_FWD = 4, ACT_SEEK_BACK = 5, ACT_DANMAKU = 6, ACT_SUBTITLE = 7,
             ACT_LOOP = 8, ACT_SLEEP = 9, ACT_JUMP = 10, ACT_INFO = 11, ACT_LOCK = 12, ACT_BACK = 13,
-            ACT_SPEED = 14, ACT_SEND = 15, ACT_PAGE = 16, ACT_AUTONEXT = 17, ACT_VIEWPOINT = 18;
+            ACT_SPEED = 14, ACT_SEND = 15, ACT_PAGE = 16, ACT_AUTONEXT = 17, ACT_VIEWPOINT = 18,
+            ACT_SEEK_PANEL = 19;
 
     /**
      * 「随心按钮」可选择绑定的功能值：从 {@link #PLUS_ACTIONS} 中剔除
@@ -84,7 +85,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
      */
     public static final int[] SELECTABLE_PLUS_VALUES = {
             ACT_MORE, ACT_DANMAKU, ACT_SUBTITLE, ACT_LOOP, ACT_SLEEP, ACT_JUMP,
-            ACT_INFO, ACT_SPEED, ACT_SEND, ACT_PAGE, ACT_AUTONEXT, ACT_VIEWPOINT
+            ACT_INFO, ACT_SPEED, ACT_SEND, ACT_PAGE, ACT_AUTONEXT, ACT_VIEWPOINT,
+            ACT_SEEK_PANEL
     };
     public static String[] selectablePlusLabels() {
         String[] out = new String[SELECTABLE_PLUS_VALUES.length];
@@ -158,6 +160,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     private QookieActions actions;
     private boolean moreOpened = false;
+    /** 左侧「进度快进/快退」面板是否展开（与右侧 more 对称，仅 2 个按钮、不滚动）。 */
+    private boolean seekPanelOpened = false;
     private boolean isLocked = false;
     private boolean liveMode = false;
     private boolean playbackButtonHidden;
@@ -207,6 +211,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         return new int[]{left, top, Math.max(1, right - left), Math.max(1, bottom - top)};
     }
     private ImageButton[] moreSlots;
+    //左侧进度面板：与右侧弧槽镜像的 2 个按钮（快进/快退 n 秒），只有两项、不滚动
+    private static final float[] SEEK_SLOT_ANGLES = {146f, -146f};
+    private static final int SEEK_BACK = 0, SEEK_FWD = 1;
+    private ImageButton[] seekSlots;
+    private final float[] seekSlotAngles = new float[SEEK_SLOT_ANGLES.length];
     private final float[] slotAngles = new float[MORE_SLOT_COUNT];
     /** 槽位当前绑定的功能缓存：滚动逐帧只在「功能真的变了」时才重设图标/背景，
      * 避免每帧 setImageResource + setBackgroundResource 造成图标抖动、抽搐。 */
@@ -363,6 +372,20 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         attachScrollGesture(scrollOverlay);
         scrollOverlay.setVisibility(View.GONE);
 
+        // 左侧「进度快进/快退」面板：与右侧 more 弧槽对称的 2 个按钮，只有两项、不滚动。
+        // 秒数由宿主 seekBySeconds 读取「快进快退秒数」设置（player_doubletap_seek_seconds）。
+        seekSlots = new ImageButton[SEEK_SLOT_ANGLES.length];
+        for (int i = 0; i < seekSlots.length; i++) {
+            ImageButton b = makeButton(R.drawable.arrow_forward);
+            b.setVisibility(View.GONE);
+            final int which = i;
+            b.setOnClickListener(v -> {
+                if (which == SEEK_BACK) call(QookieActions::qookieSeekBack);
+                else call(QookieActions::qookieSeekForward);
+            });
+            seekSlots[i] = b;
+        }
+
         textClock = new TextClock(getContext());
         styleText(textClock, 16, true);
         //顶栏胶囊宽度固定，12 小时制在部分 locale 下带上午/下午前缀会变宽、溢出胶囊被两侧按钮遮挡；
@@ -423,6 +446,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         // 层级：滚动层与展开槽底层，圆周按钮上层，文本/进度最上层
         addView(scrollOverlay);
         for (ImageButton b : moreSlots) addView(b);
+        for (ImageButton b : seekSlots) addView(b);
         addView(btnBack); addView(btnPlusTop); addView(btnVolCut); addView(btnPlay);
         addView(btnVolAdd); addView(btnMenu); addView(btnPlusBottom); addView(btnLock);
         addView(textClock); addView(textBattery); addView(textProgress); addView(textOnline);
@@ -473,6 +497,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         }
         Arrays.fill(slotBoundIdx, Integer.MIN_VALUE);
         refreshMoreSlots();
+        //左侧进度面板展开时也要跟随主题重新着色
+        if (seekPanelOpened && seekSlots != null) {
+            for (int i = 0; i < seekSlots.length; i++)
+                applyButtonVisual(seekSlots[i], i == SEEK_BACK ? ACT_SEEK_BACK : ACT_SEEK_FWD);
+        }
     }
 
     private enum MoreAction { INFO, SEND, SUBTITLE, LOOP, SLEEP, JUMP, PAGE, AUTONEXT, VIEWPOINT,
@@ -891,6 +920,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //新增两项用旧版图标：自动续播=icon_auto_next_off，分段跳转=icon_folder
             case ACT_AUTONEXT: return R.drawable.icon_auto_next_off;
             case ACT_VIEWPOINT: return R.drawable.icon_folder;
+            case ACT_SEEK_PANEL: return R.drawable.icon_seek_panel_qookie;
             default: return R.drawable.icon_plus_qookie;
         }
     }
@@ -919,8 +949,17 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case ACT_PAGE: call(QookieActions::qookiePageSelector); break;
             case ACT_AUTONEXT: call(QookieActions::qookieAutoNext); break;
             case ACT_VIEWPOINT: call(QookieActions::qookieViewPoint); break;
+            case ACT_SEEK_PANEL:
+                //左侧进度面板与右侧「更多」对称，二者互斥，避免两侧同时展开显拥挤
+                setSeekPanelOpened(!seekPanelOpened);
+                if (seekPanelOpened && moreOpened) setMoreOpened(false);
+                break;
             case ACT_MORE:
-            default: call(QookieActions::qookieToggleMore); break;
+            default:
+                //展开「更多」时收起左侧进度面板
+                if (!moreOpened) setSeekPanelOpened(false);
+                call(QookieActions::qookieToggleMore);
+                break;
         }
     }
     private void triggerMore(MoreAction ma) {
@@ -1081,6 +1120,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             slot.setPadding(dp(6), dp(6), dp(6), dp(6));
             placeOnOrbit(slot, slotAngles[i], d, d);
         }
+        // 左侧进度面板：两个按钮与主按钮同尺寸，镜像布置在左侧 ±146°（与右侧弧槽对称）
+        for (int i = 0; i < seekSlots.length; i++) {
+            ImageButton slot = seekSlots[i];
+            slot.setPadding(dp(6), dp(6), dp(6), dp(6));
+            placeOnOrbit(slot, seekSlotAngles[i], d, d);
+        }
         // 展开区滚动覆盖层（测29 收缩）：只覆盖弧槽按钮实际占据的窄带，不再外扩到右半屏。
         // 判定矩形见 scrollOverlayRect()（纯函数、单测钉住）；按钮之间仍无缝可滚，
         // 但右侧大块空白不再被判定为「更多」滚动区。它是最底层子 View，不挡按钮点击。
@@ -1203,6 +1248,24 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     }
     public boolean isMoreOpened() { return moreOpened; }
 
+    /**
+     * 展开/收起左侧「进度快进/快退」面板（2 按钮、不滚动，与右侧 more 对称）。
+     * 快进/快退图标分别用右/左箭头；实际跳转秒数由宿主从「快进快退秒数」设置读取。
+     */
+    public void setSeekPanelOpened(boolean opened) {
+        if (opened && isLocked) return;
+        this.seekPanelOpened = opened;
+        boolean show = opened && !isLocked;
+        for (int i = 0; i < seekSlots.length; i++) {
+            seekSlots[i].setImageResource(i == SEEK_BACK
+                    ? R.drawable.arrow_back : R.drawable.arrow_forward);
+            applyButtonVisual(seekSlots[i], i == SEEK_BACK ? ACT_SEEK_BACK : ACT_SEEK_FWD);
+            seekSlots[i].setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+        invalidate();
+    }
+    public boolean isSeekPanelOpened() { return seekPanelOpened; }
+
     /** 表冠（旋转编码器）滚动更多展开区：一格对应一个槽位；返回 true 表示已消费。 */
     public boolean onCrownScroll(float axisValue) {
         if (!moreOpened || isLocked || getVisibility() != VISIBLE) return false;
@@ -1231,6 +1294,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public void setLocked(boolean locked) {
         this.isLocked = locked;
         if (locked) setMoreOpened(false);
+        if (locked) setSeekPanelOpened(false);
         removeCallbacks(hideLockHint);
         int hidden = locked ? View.GONE : View.VISIBLE;
         if (locked) {

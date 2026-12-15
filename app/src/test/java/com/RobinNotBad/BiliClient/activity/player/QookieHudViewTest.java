@@ -78,7 +78,7 @@ public class QookieHudViewTest {
     @Test
     public void plusActionConstantsMatchArrayIndices() {
         String[] a = QookieHudView.PLUS_ACTIONS;
-        assertEquals(19, a.length);
+        assertEquals(20, a.length);
         assertEquals("展开更多菜单", a[QookieHudView.ACT_MORE]);
         assertEquals("播放/暂停", a[QookieHudView.ACT_PLAY]);
         assertEquals("音量+", a[QookieHudView.ACT_VOL_UP]);
@@ -92,6 +92,8 @@ public class QookieHudViewTest {
         assertEquals("分P/选集", a[QookieHudView.ACT_PAGE]);
         assertEquals("自动续播", a[QookieHudView.ACT_AUTONEXT]);
         assertEquals("视频分段跳转", a[QookieHudView.ACT_VIEWPOINT]);
+        assertEquals("进度快进/快退", a[QookieHudView.ACT_SEEK_PANEL]);
+        assertEquals(19, QookieHudView.ACT_SEEK_PANEL); // 追加在末尾，不改动历史下标
         assertEquals("字幕", a[QookieHudView.ACT_SUBTITLE]);
         assertEquals("循环", a[QookieHudView.ACT_LOOP]);
         assertEquals("定时关闭", a[QookieHudView.ACT_SLEEP]);
@@ -515,6 +517,39 @@ public class QookieHudViewTest {
         for (int v : values) for (int r : removed) assertFalse(v == r);
         String[] labels = QookieHudView.selectablePlusLabels();
         assertEquals(values.length, labels.length);
+    }
+
+    @Test
+    public void seekPanelActionIsSelectableWithComboIcon() throws Exception {
+        //新增「进度快进/快退」应可选，且图标资源存在
+        boolean found = false;
+        for (int v : QookieHudView.SELECTABLE_PLUS_VALUES)
+            if (v == QookieHudView.ACT_SEEK_PANEL) found = true;
+        assertTrue("进度面板动作应可作为随心按钮绑定项", found);
+        assertNotNullRes(R.drawable.icon_seek_panel_qookie);
+    }
+
+    @Test
+    public void seekPanelOpensTwoButtonsAndCloses() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field slotsF = QookieHudView.class.getDeclaredField("seekSlots");
+        slotsF.setAccessible(true);
+        android.widget.ImageButton[] seekSlots =
+                (android.widget.ImageButton[]) slotsF.get(hud);
+        assertEquals("左侧进度面板恰好两个按钮（不滚动）", 2, seekSlots.length);
+
+        hud.setSeekPanelOpened(true);
+        assertTrue(hud.isSeekPanelOpened());
+        for (android.widget.ImageButton b : seekSlots)
+            assertEquals(View.VISIBLE, b.getVisibility());
+        //快退在左、快进在右，均设置了图标
+        assertTrue(seekSlots[0].getDrawable() != null);
+        assertTrue(seekSlots[1].getDrawable() != null);
+
+        hud.setSeekPanelOpened(false);
+        assertFalse(hud.isSeekPanelOpened());
+        for (android.widget.ImageButton b : seekSlots)
+            assertEquals(View.GONE, b.getVisibility());
     }
 
     @Test

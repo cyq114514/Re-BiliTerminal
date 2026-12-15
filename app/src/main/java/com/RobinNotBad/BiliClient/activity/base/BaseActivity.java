@@ -675,28 +675,34 @@ public class BaseActivity extends AppCompatActivity {
      */
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
-        // 先把事件交给正常分发：播放器/看图页的 onGenericMotionEvent 可能要用表冠缩放
-        boolean handled = super.dispatchGenericMotionEvent(ev);
-        if (!com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)) return handled;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return handled;
-        if (!SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) return handled;
-        // 页面自己消费了（正在缩放画面/图片），不重复滚动
-        if (handled || rotaryHandledByPage()) return true;
+        boolean isRotary = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev);
+        boolean sdkOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O;
+        boolean enabled = SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false);
+        boolean pageHandles = rotaryHandledByPage();
 
-        float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
-        if (multiple <= 0f) multiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
-        if (multiple <= 0f) multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
+        //普通页面独占消费表冠：只滚竖直目标，不再交给 super。
+        //否则 super 默认分发会把 ACTION_SCROLL 同时分发给水平容器（如番剧页 tab 的
+        //HorizontalScrollView、横向 RecyclerView），造成水平+竖直一起滚（用户反馈）。
+        //播放器/看图页必须走 super，让自身 onGenericMotionEvent 做画面缩放。
+        if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                .shouldConsumeRotaryAlone(isRotary, sdkOk, enabled, pageHandles)) {
+            float multipleAlone = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
+            if (multipleAlone <= 0f) multipleAlone = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
+            if (multipleAlone <= 0f) multipleAlone = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
+            float axisAlone = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+            int dyAlone = Math.round(-axisAlone
+                    * androidx.core.view.ViewConfigurationCompat.getScaledVerticalScrollFactor(
+                    android.view.ViewConfiguration.get(this), this) * 2 * multipleAlone);
+            if (dyAlone == 0) return true;
+            android.view.View rootAlone = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
+            android.view.View targetAlone = com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                    .findScrollTarget(rootAlone, dyAlone);
+            com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(targetAlone, dyAlone);
+            return true;
+        }
 
-        float axis = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
-        int dy = Math.round(-axis
-                * androidx.core.view.ViewConfigurationCompat.getScaledVerticalScrollFactor(
-                        android.view.ViewConfiguration.get(this), this) * 2f * multiple);
-        if (dy == 0) return true;
-        View root = getWindow() != null ? getWindow().getDecorView() : null;
-        View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
-        if (target == null) return true;
-        com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
-        return true;
+        // 非表冠事件、系统版本不支持或未开启表冠滚动：走系统默认分发
+        return super.dispatchGenericMotionEvent(ev);
     }
 
     /**

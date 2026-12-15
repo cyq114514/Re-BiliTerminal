@@ -493,9 +493,14 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         });
     }
 
-    public void addItem(ArrayList<PrivateMessage> list) {
+    /**
+     * 头部插入（加载更多历史消息），返回实际插入条数。
+     * 返回条数供调用方恢复滚动位置：stackFromEnd 列表在头部插入后视口会跳走，
+     * 需用 scrollToPositionWithOffset 把视口停回原处，才能继续向上翻历史。
+     */
+    public int addItem(ArrayList<PrivateMessage> list) {
         if (list == null || list.isEmpty())
-            return;
+            return 0;
         //头部插入去重（用户反馈 2026-11-07：发消息偶发连弹多条重复）：
         //翻页游标与服务端返回窗口在边界可能重叠，按 msgSeqno 过滤已存在的消息
         java.util.Set<Long> seen = new java.util.HashSet<>();
@@ -504,9 +509,10 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         for (PrivateMessage m : list) {
             if (m != null && seen.add(keyOf(m))) fresh.add(m);
         }
-        if (fresh.isEmpty()) return;
+        if (fresh.isEmpty()) return 0;
         mPrivateMsgList.addAll(0, fresh);
         this.notifyItemRangeInserted(0, fresh.size());
+        return fresh.size();
     }
 
     /**

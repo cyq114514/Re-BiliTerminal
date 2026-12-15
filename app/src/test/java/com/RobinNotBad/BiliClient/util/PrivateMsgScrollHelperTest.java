@@ -1,0 +1,38 @@
+package com.RobinNotBad.BiliClient.util;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/**
+ * 私信「加载更多」触发条件单测（修复「滚动一点就加载更多并跳回、永远滚不上去」）。
+ */
+public class PrivateMsgScrollHelperTest {
+
+    @Test
+    public void loadsOnlyAtHistoryTopDraggingUp() {
+        // 首项可见、贴顶、向上拖(dy<0) → 触发
+        assertTrue(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(0, 4, 40, -12));
+        assertTrue(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(0, 0, 40, -3));
+        assertTrue(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(-1, 10, 40, -6));
+    }
+
+    @Test
+    public void neverLoadsWhenScrollingDownOrNotAtTop() {
+        // 向下拖(看新消息) → 不触发
+        assertFalse(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(0, 0, 40, 8));
+        assertFalse(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(0, 0, 40, 0));
+        // 顶部还有旧消息(position>0) → 不触发
+        assertFalse(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(3, 0, 40, -12));
+        // 首项离顶部还远(超出容差) → 不触发（避免滚动一点就误判到顶）
+        assertFalse(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(0, 120, 40, -12));
+    }
+
+    @Test
+    public void thresholdClampsNegativeToZero() {
+        // 负容差按 0 处理：仅当首项 top<=0 才触发
+        assertFalse(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(0, 1, -10, -5));
+        assertTrue(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(0, 0, -10, -5));
+    }
+}

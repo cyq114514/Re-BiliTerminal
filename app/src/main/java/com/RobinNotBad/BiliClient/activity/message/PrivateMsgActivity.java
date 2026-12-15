@@ -87,6 +87,8 @@ public class PrivateMsgActivity extends BaseActivity {
     private boolean composeExpanded;
     private boolean newMessagesBelow;
     private int qookieScrollDistance;
+    /** 最近一次 onScrolled 的纵向增量，供 DRAGGING 时判断用户是否在向历史方向(上)拖动。 */
+    private int lastScrollDy;
     private final Handler composeHandler = new Handler(Looper.getMainLooper());
     private final Runnable restoreComposeButton = () -> {
         qookieScrollDistance = 0;
@@ -370,7 +372,10 @@ public class PrivateMsgActivity extends BaseActivity {
                             super.onScrollStateChanged(recyclerView, newState);
                             switch (newState) {
                                 case RecyclerView.SCROLL_STATE_DRAGGING:
-                                    if (!recyclerView.canScrollVertically(-1) && !isLoadingMore) {
+                                    //「滚动一点就加载更多并跳回」修复：canScrollVertically(-1) 在
+                                    //stackFromEnd + 正中滚动大 padding 下会误判到顶。改为纯函数判断：
+                                    //第一个可见项已是列表首项、贴近列表顶、且用户正向历史方向(上)拖动才触发。
+                                    if (!isLoadingMore && isDraggedToHistoryTop(recyclerView, lastScrollDy)) {
                                         loadMore();
                                     }
                                     break;
@@ -399,6 +404,7 @@ public class PrivateMsgActivity extends BaseActivity {
                         @Override
                         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                             super.onScrolled(recyclerView, dx, dy);
+                            lastScrollDy = dy;
                             if (bowSendButton != null) {
                                 onQookieMessageScroll(dy);
                                 return;
@@ -766,6 +772,24 @@ public class PrivateMsgActivity extends BaseActivity {
         }
     }
 
+    /**
+     * 是否已真正拖到历史顶部：第一个可见项为列表首项、贴近列表顶、且正向历史方向(上)拖动。
+     * 用纯函数钉死判定，避免 canScrollVertically 在大 padding / stackFromEnd 下误触发。
+     */
+    private boolean isDraggedToHistoryTop(RecyclerView rv, int dy) {
+        RecyclerView.LayoutManager lm = rv.getLayoutManager();
+        if (!(lm instanceof androidx.recyclerview.widget.LinearLayoutManager)) return false;
+        androidx.recyclerview.widget.LinearLayoutManager linear =
+                (androidx.recyclerview.widget.LinearLayoutManager) lm;
+        int first = linear.findFirstVisibleItemPosition();
+        android.view.View firstView = linear.findViewByPosition(first);
+        int firstTop = firstView == null ? Integer.MAX_VALUE : firstView.getTop() - rv.getPaddingTop();
+        //容差取一屏的 1/4，允许首项尚未完全贴顶但已明显到达历史起点
+        int threshold = Math.max(0, rv.getHeight() / 4);
+        return com.RobinNotBad.BiliClient.util.PrivateMsgScrollHelper
+                .shouldLoadMoreOnDrag(first, firstTop, threshold, dy);
+    }
+
     @SuppressLint("SuspiciousIndentation")
     private void loadMore() {
         isLoadingMore = true;
@@ -782,7 +806,27 @@ public class PrivateMsgActivity extends BaseActivity {
 
                     runOnUiThread(() -> {
                         if (destroyed) return;
-                        adapter.addItem(newList);
+                        //加载更多在头部插入历史消息：stackFromEnd 会把视口重新顶到底部，
+                        //表现为「跳回来、永远滚不上去」。记录锚点并在插入后恢复，视口停在原处，
+                        //新增的历史加在上方，用户可继续向上翻。
+                        RecyclerView.LayoutManager lm = msgView.getLayoutManager();
+                        int anchorPos = -1, anchorTop = 0;
+                        if (lm instanceof androidx.recyclerview.widget.LinearLayoutManager) {
+                            androidx.recyclerview.widget.LinearLayoutManager linear =
+                                    (androidx.recyclerview.widget.LinearLayoutManager) lm;
+                            int first = linear.findFirstVisibleItemPosition();
+                            android.view.View fv = linear.findViewByPosition(first);
+                            if (first >= 0 && fv != null) {
+                                anchorPos = first;
+                                anchorTop = fv.getTop() - msgView.getPaddingTop();
+                            }
+                        }
+                        int inserted = adapter.addItem(newList);
+                        if (anchorPos >= 0 && inserted > 0 && lm
+                                instanceof androidx.recyclerview.widget.LinearLayoutManager) {
+                            ((androidx.recyclerview.widget.LinearLayoutManager) lm)
+                                    .scrollToPositionWithOffset(anchorPos + inserted, anchorTop);
+                        }
                         updateStrangerMessageWarning();
                         MsgUtil.showMsg("已加载更多消息！");
                     });

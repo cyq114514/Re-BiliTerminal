@@ -269,16 +269,49 @@ public final class ScreenCenterScroll {
                 && !list.getClipToPadding();
 
         if (padTop == 0 && padBottom == 0) {
-            // 正中关闭：还原到原始值（开关关闭即时生效）
+            // 正中关闭：还原到原始值（开关关闭即时生效），并撤掉留白 tips 层
             if (applied != null) restorePaddingOnly(list, original);
+            restoreTips(list);
             return;
         }
-        if (alreadyApplied) return;
+        if (alreadyApplied) {
+            // padding 未变也同步一次 tips 留白高度（首帧真实高度可能变化）
+            updateTips(list, padTop, padBottom);
+            return;
+        }
 
         list.setClipToPadding(false);
         list.setPadding(targetLeft, targetTop, targetRight, targetBottom);
         list.setTag(R.id.screen_center_applied,
                 new int[]{targetLeft, targetTop, targetRight, targetBottom});
+        updateTips(list, padTop, padBottom);
+    }
+
+    /** 把列表背景包一层留白 tips drawable（幂等），并同步留白高度。tips 画在内容之下。 */
+    private static void updateTips(ViewGroup list, int topPad, int bottomPad) {
+        android.graphics.drawable.Drawable bg = list.getBackground();
+        CenterGapTipsDrawable tips = null;
+        if (bg instanceof CenterGapTipsDrawable) {
+            tips = (CenterGapTipsDrawable) bg;
+        } else if (list.getTag(R.id.screen_center_tips_original_bg) == null) {
+            //首次包装：记住原背景（可能为 null，用 null 值标记已包装过需借助 tips 实例判断）
+            list.setTag(R.id.screen_center_tips_original_bg, bg == null ? Boolean.TRUE : bg);
+            float density = list.getResources() != null
+                    ? list.getResources().getDisplayMetrics().density : 1f;
+            tips = new CenterGapTipsDrawable(bg,
+                    CenterGapTipsDrawable.DEFAULT_TOP_TIP,
+                    CenterGapTipsDrawable.DEFAULT_BOTTOM_TIP, density);
+            list.setBackground(tips);
+        }
+        if (tips != null) tips.setGaps(topPad, bottomPad);
+    }
+
+    /** 关闭正中滚动时撤掉 tips 包装，还原原始背景。 */
+    private static void restoreTips(ViewGroup list) {
+        Object orig = list.getTag(R.id.screen_center_tips_original_bg);
+        if (orig == null) return;
+        list.setBackground(orig == Boolean.TRUE ? null : (android.graphics.drawable.Drawable) orig);
+        list.setTag(R.id.screen_center_tips_original_bg, null);
     }
 
     /** 估算卡片高度：取第一个子 View 的高度；列表为空返回 0（调用方用估算值）。 */
@@ -308,6 +341,7 @@ public final class ScreenCenterScroll {
         }
         list.setTag(R.id.screen_center_original_padding, null);
         list.setTag(R.id.screen_center_original_clip, null);
+        restoreTips(list);
     }
 
     /** 只把 padding/裁剪复位，不动监听对象（重算时「正中关闭」走这条）。 */
