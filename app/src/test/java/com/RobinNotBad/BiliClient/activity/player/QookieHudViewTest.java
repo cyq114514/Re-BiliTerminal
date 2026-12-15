@@ -993,6 +993,22 @@ public class QookieHudViewTest {
         assertEquals(ThemeManager.getPrimary(), bitmap.getPixel(x - 12, y));
     }
 
+    @Test
+    public void moreSlotFadeEndsLaterNearFixedButton() {
+        //测35b：可见槽（23°）及渐隐起点（26°）必须完全不透明——按钮一滚动就淡出是旧问题
+        assertEquals(1f, QookieHudView.slotFadeAlpha(0f), 0.001f);
+        assertEquals(1f, QookieHudView.slotFadeAlpha(23f), 0.001f);
+        assertEquals(1f, QookieHudView.slotFadeAlpha(26f), 0.001f);
+        //26°~33° 之间线性渐隐，中点约半透明
+        float mid = QookieHudView.slotFadeAlpha(29.5f);
+        assertTrue("渐隐区间应线性过渡，实际=" + mid, mid > 0.4f && mid < 0.6f);
+        //滚到 33° 才完全消失，比旧版 28° 更靠边；固定键 38° 处早已不可见
+        assertEquals(0f, QookieHudView.slotFadeAlpha(33f), 0.001f);
+        assertEquals(0f, QookieHudView.slotFadeAlpha(38f), 0.001f);
+        //对称性：上下两侧渐隐一致
+        assertEquals(QookieHudView.slotFadeAlpha(30f), QookieHudView.slotFadeAlpha(-30f), 0.001f);
+    }
+
     private static java.lang.reflect.Field findField(Class<?> c, String name) {
         for (Class<?> k = c; k != null; k = k.getSuperclass()) {
             try { return k.getDeclaredField(name); } catch (NoSuchFieldException ignored) { }

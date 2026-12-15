@@ -85,9 +85,36 @@ public class Measure34RegressionTest {
         //标题必须设置 maxWidth，且用圆半径参与计算（不越出圆安全区）
         assertTrue("圆屏标题应限制最大宽度", src.contains("pagename.setMaxWidth(titleMaxWidth)"));
         assertTrue("标题最大宽度应由圆几何算出", src.contains("RoundGeometry.radius("));
-        //时钟字号用 sp，避免 setTextSize(12) 变成 12px
+        //时钟字号用显式 sp 单位
         assertTrue("时钟字号应用 sp 单位",
                 src.contains("clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12)"));
         assertTrue("应导入 TypedValue", src.contains("import android.util.TypedValue;"));
+        //测35：标题锚在时钟下方（BELOW），不再与时钟重叠
+        assertTrue("标题应锚在时钟下方避免重叠",
+                src.contains("pnParams.addRule(RelativeLayout.BELOW, R.id.timeText)"));
+    }
+
+    @Test
+    public void moreSlotSpacingEnlargedWithRadiusFloor() {
+        String src = readSource("activity/player/QookieHudView.java");
+        assertTrue("更多槽位角度应加大到 ±23°", src.contains("{-46, -23, 0, 23, 46}"));
+        assertTrue("槽位间隔应加大到 23°", src.contains("SLOT_STEP_DEG = 23f"));
+        //测35：判定区半径要有下限保底，避免渐隐角加大后无法滚动
+        assertTrue("判定区半径应有保底", src.contains("SLOT_RADIUS_MIN"));
+        assertTrue("判定区应用保底值", src.contains("Math.max(SLOT_RADIUS_MIN"));
+        //测35b：渐隐应从 23~28° 后移到 26~33°，按钮滚到更贴弧边才消失
+        assertTrue("渐隐起点应后移到 26°", src.contains("SLOT_FADE_START = 26f"));
+        assertTrue("渐隐终点应后移到 33°", src.contains("SLOT_FADE_END = 33f"));
+        assertTrue("渐隐应走可测的纯函数", src.contains("slotFadeAlpha(angle)"));
+    }
+
+    @Test
+    public void tipsComeFromEchoCaveWithRandomRotation() {
+        String src = readSource("ui/widget/recycler/ScreenCenterScroll.java");
+        assertTrue("tips 应读回声洞 egg_seen_count",
+                src.contains("getInt(\"egg_seen_count\""));
+        assertTrue("tips 应使用随机轮换选择器",
+                src.contains("EchoTipsPicker.pickIndices"));
+        assertTrue("tips 文案应取自 eggs 数组", src.contains("R.array.eggs"));
     }
 }

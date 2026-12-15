@@ -1019,22 +1019,25 @@ public class BaseActivity extends AppCompatActivity {
                             clockParams.topMargin = topShift;
                             clock.setLayoutParams(clockParams);
                             clock.setAlpha(0.85f);
-                            //测34：原先用 setTextSize(12) 是 12px（xhdpi 上仅 6sp），时钟被压得极小、
-                            //标题却是按 sp2px(12) 的间距摆的，两者对不上。改用 12sp 与标题同一口径。
+                            //setTextSize(float) 本就是 sp，这里显式写单位仅表意，字号不变。
                             clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
 
                             RelativeLayout.LayoutParams pnParams = new RelativeLayout.LayoutParams(
                                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                             pnParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-                            pnParams.topMargin = (int) (window_height * 0.01) + ToolsUtil.sp2px(12) + topShift;
-                            pnParams.bottomMargin = (int) (window_height * 0.01);
+                            //测35：标题此前用硬编码 topMargin（sp2px(12)+2dp）摆位，而时钟实际高约
+                            //12sp+行距（xhdpi 上 ~41px），结果标题顶部落在时钟底部之上、两者重叠，
+                            //长标题再被挤到顶栏下沿之外。改为用 BELOW 规则锚在时钟正下方，
+                            //顶栏 wrap_content 会自动把两者都包住，不再重叠/溢出。
+                            pnParams.addRule(RelativeLayout.BELOW, R.id.timeText);
+                            pnParams.topMargin = ToolsUtil.dp2px(2);
                             pagename.setLayoutParams(pnParams);
                             pagename.setPadding(0, 0, ToolsUtil.dp2px(5), 0);
-                            //测34：标题按内容自动撑宽（WRAP_CONTENT），长标题会顶到圆边缘、
-                            //在圆屏上被表圈裁切，看起来"出了标题栏"。用圆几何算出这段 y 高度
-                            //仍在圆内的最大宽度，超长标题交给 END 截断，不越出圆安全区。
+                            //测35：标题按内容自动撑宽（WRAP_CONTENT），长标题会顶到圆边缘被表圈裁切。
+                            //按标题顶边所在的 y 用圆几何算最大宽度，超长交给 END 截断，不越出圆安全区。
                             int radiusPx = RoundGeometry.radius(screenProfile.widthPx, screenProfile.heightPx);
-                            int titleTopPx = pnParams.topMargin;
+                            int clockViewPx = ToolsUtil.sp2px(12) + ToolsUtil.dp2px(8); //时钟行高的近似上界
+                            int titleTopPx = topShift + clockViewPx + ToolsUtil.dp2px(2);
                             int dyFromCenter = Math.max(0, radiusPx - titleTopPx);
                             int safeHalf = (int) Math.sqrt(Math.max(0,
                                     (float) radiusPx * radiusPx - (float) dyFromCenter * dyFromCenter));

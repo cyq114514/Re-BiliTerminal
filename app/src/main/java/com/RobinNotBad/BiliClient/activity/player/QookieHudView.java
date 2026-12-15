@@ -180,18 +180,42 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private final ImageButton[] orbitButtons = new ImageButton[BUTTON_IDS.length];
 
     // 「更多」展开弧槽：5 槽（2 缓冲 + 3 可见），对称布置在 ±38° 的固定按钮之间
-    // 测33：相邻槽位角度间隔 17°→19°，让按钮之间留出一点空隙（不再紧贴）；
-    // 渐隐区间 17~21°→19~24°，让按钮滚到更靠边才消失（此前未到边上就没了）。
-    private static final int[] MORE_SLOT_ANGLES = {-38, -19, 0, 19, 38};
+    // 测33：间隔 17°→19°、渐隐 17~21°→19~24°；
+    // 测35：19° 的弧长(约 45px)仍小于按钮直径(48px)，按钮依旧贴在一起——间隔再加到 23°
+    //（弧长约 54px，留出 ~6px 空隙）。
+    // 测35b（用户反馈「还隔着一个按钮就没消失」）：渐隐窗口 23~28°→26~33°。
+    // 原先按钮滚到 28° 就没了，距 38° 弧边还差 10°（约半个按钮）；后移到 33° 后，
+    // 按钮要滚到更贴弧边才消失，滚动中「旧按钮已没、新按钮未出」的空档从 28° 缩到 33°。
+    // 33° 距固定键 38° 仍留 5°，不会盖住固定按钮；判定区见 SLOT_EDGE_TO_FIXED_GAP。
+    private static final int[] MORE_SLOT_ANGLES = {-46, -23, 0, 23, 46};
     private static final int MORE_VISIBLE = 3;
     private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
-    private static final float SLOT_STEP_DEG = 19f;
-    private static final float SLOT_FADE_START = 19f;
-    private static final float SLOT_FADE_END = 24f;
+    private static final float SLOT_STEP_DEG = 23f;
+    private static final float SLOT_FADE_START = 26f;
+    private static final float SLOT_FADE_END = 33f;
+    /** 滚动判定环带的最小径向厚度：渐隐角加大后 fixedLimit 可能为负，保底避免判定区退化到 1px 无法滚动。 */
+    private static final int SLOT_RADIUS_MIN = 8;
     private static final double SLOT_EDGE_TO_FIXED_GAP = Math.sin(Math.toRadians(38))
             - Math.sin(Math.toRadians(SLOT_FADE_END));
     private static final double SLOT_MIN_VERTICAL_STEP = Math.sin(Math.toRadians(SLOT_FADE_END))
             - Math.sin(Math.toRadians(SLOT_FADE_END - SLOT_STEP_DEG));
+
+    /**
+     * 相邻弧槽在轨道上的弧长（纯算术，供单测钉死「按钮之间确有空隙」）。
+     * 按钮直径 = 2 * btnR；弧长需明显大于直径，展开时按钮才不会挤在一起。
+     */
+    static double slotArcLength(int orbitRadius) {
+        return orbitRadius * Math.toRadians(SLOT_STEP_DEG);
+    }
+
+    /**
+     * 槽内按钮在某绝对角度处的渐隐透明度（纯算术，供单测钉死「滚到更靠边才消失」）。
+     * 角度 |a| <= FADE_START 完全显示，>= FADE_END 完全消失，之间线性渐隐。
+     */
+    static float slotFadeAlpha(float absAngleDeg) {
+        return Math.max(0f, Math.min(1f,
+                (SLOT_FADE_END - Math.abs(absAngleDeg)) / (SLOT_FADE_END - SLOT_FADE_START)));
+    }
 
     //测29：收缩「更多」展开区滚动判定矩形。此前用 -52°~60° + orbitR±2btnR 的外接矩形，
     //几乎覆盖右侧半个屏幕（误触严重）。收紧到弧槽实际占据的 ±36°、半径 orbitR±1.3*slotRadius，
@@ -1084,8 +1108,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                     slotBoundAction[i] = ma;
                 }
                 // 先渐隐，再退出命中区域。布局以渐隐终点计算最坏情况下的间隙。
-                float alpha = Math.max(0f, Math.min(1f,
-                        (SLOT_FADE_END - Math.abs(angle)) / (SLOT_FADE_END - SLOT_FADE_START)));
+                float alpha = slotFadeAlpha(angle);
                 b.setAlpha(alpha);
                 b.setVisibility(alpha <= 0.01f ? View.INVISIBLE : View.VISIBLE);
             } else {
@@ -1127,7 +1150,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         // 固定键在 ±38°，相邻槽等距，因此只要保证竖向分离就不会截走对方的触摸。
         int fixedLimit = (int) (orbitR * SLOT_EDGE_TO_FIXED_GAP) - btnR - 1;
         int adjacentLimit = ((int) (orbitR * SLOT_MIN_VERTICAL_STEP) - 1) / 2;
-        int slotRadius = Math.max(0, Math.min(fixedLimit, adjacentLimit));
+        //测35：渐隐角加大后 fixedLimit 可能为负；保底 SLOT_RADIUS_MIN 防止判定环带退化到
+        //只剩 1px 宽导致滚动手势几乎无法触发。仍受 adjacentLimit 约束，不会误吞固定键点击。
+        int slotRadius = Math.max(SLOT_RADIUS_MIN, Math.max(0, Math.min(fixedLimit, adjacentLimit)));
         for (int i = 0; i < MORE_SLOT_COUNT; i++) {
             ImageButton slot = moreSlots[i];
             //按反馈恢复：「更多」列表按钮与主圆周按钮完全同尺寸（d=btnR*2），内边距也一致 dp(6)。

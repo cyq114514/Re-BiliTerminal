@@ -35,6 +35,16 @@ public class CenterGapTipsDecorationTest {
     }
 
     @Test
+    public void fitToWidthTruncatesLongText() {
+        assertEquals("原文", CenterGapTipsDecoration.fitToWidth("原文", 40f, 100f));
+        assertEquals("", CenterGapTipsDecoration.fitToWidth("", 0f, 100f));
+        String longText = "这是一段很长很长的回声洞文案需要被截断";
+        String fitted = CenterGapTipsDecoration.fitToWidth(longText, 200f, 100f);
+        assertTrue("应截断并加省略号，实际=" + fitted, fitted.endsWith("…"));
+        assertTrue("截断后应更短", fitted.length() < longText.length());
+    }
+
+    @Test
     public void emptyRectNeverHits() {
         Rect empty = new Rect();
         Rect bottom = new Rect(0, 800, 360, 840);

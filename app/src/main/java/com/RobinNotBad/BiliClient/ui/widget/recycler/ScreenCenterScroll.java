@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.util.EchoTipsPicker;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 /**
@@ -319,9 +320,25 @@ public final class ScreenCenterScroll {
         Activity host = CenterGapTipsDecoration.activityOf(ctx);
         float density = rv.getResources() != null
                 ? rv.getResources().getDisplayMetrics().density : 1f;
-        CenterGapTipsDecoration deco = new CenterGapTipsDecoration(host,
-                CenterGapTipsDrawable.DEFAULT_TOP_TIP,
-                CenterGapTipsDrawable.DEFAULT_BOTTOM_TIP, density);
+        //测35：tips 文案取自回声洞，随机轮换、优先未看过的（egg_seen_count 之前算看过）。
+        String topTip = CenterGapTipsDrawable.DEFAULT_TOP_TIP;
+        String bottomTip = CenterGapTipsDrawable.DEFAULT_BOTTOM_TIP;
+        try {
+            String[] eggs = ctx.getResources().getStringArray(
+                    com.RobinNotBad.BiliClient.R.array.eggs);
+            int seen = SharedPreferencesUtil.getInt("egg_seen_count", 0);
+            int[] picked = EchoTipsPicker.pickIndices(eggs.length, seen, new java.util.Random(), 2);
+            if (picked.length >= 2) {
+                //弹窗给全文、留白区画首行摘要（Decoration 内部会对超长文本取首行）
+                topTip = eggs[picked[0]];
+                bottomTip = eggs[picked[1]];
+            } else if (picked.length == 1) {
+                topTip = eggs[picked[0]];
+            }
+        } catch (Throwable ignored) {
+            //读不到回声洞文案时保留占位文案，装饰仍可用
+        }
+        CenterGapTipsDecoration deco = new CenterGapTipsDecoration(host, topTip, bottomTip, density);
         try {
             rv.addItemDecoration(deco);
             deco.attach(rv);

@@ -18,7 +18,7 @@ import androidx.recyclerview.widget.RecyclerView;
  * {@link RecyclerView.ItemDecoration} —— 文字画在首项之上 / 末项之下的 padding 区，
  * 位置取自子项实时坐标，因此随内容滚动、且不会与卡片重叠。
  *
- * <p>点击 tips 文字弹窗显示全文（占位文案即全文）；部分页面（搜索 / 设置 / 私信）
+ * <p>文案取自回声洞（测35）：留白区只画首行摘要、点击弹窗显示全文；部分页面（搜索 / 设置）
  * 由 {@link #showTipsOn(String)} 判定后不挂载，见 ScreenCenterScroll。
  *
  * <p>纯逻辑 {@link #hitTest(float, float, Rect, Rect)} 与 {@link #showTipsOn(String)}
@@ -29,7 +29,9 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
     public static final int NONE = -1, TOP = 0, BOTTOM = 1;
 
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final String topTip, bottomTip;
+    private final String topTip, bottomTip;          //全文（点击弹窗用）
+    private final String topLine, bottomLine;        //单行摘要（留白区绘制用）
+    private final float density;
     private final Activity host;
     //最近一次绘制的命中矩形（ RecyclerView 坐标系），onDraw 每次重算
     private final Rect topRect = new Rect();
@@ -37,12 +39,19 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
 
     public CenterGapTipsDecoration(Activity host, String topTip, String bottomTip, float density) {
         this.host = host;
-        this.topTip = topTip;
-        this.bottomTip = bottomTip;
+        this.topTip = topTip == null ? "" : topTip;
+        this.bottomTip = bottomTip == null ? "" : bottomTip;
+        //测35：回声洞文案有多段/署名，留白区只画首行摘要；弹窗仍显示全文。
+        this.topLine = com.RobinNotBad.BiliClient.util.EchoTipsPicker.tipLine(this.topTip);
+        this.bottomLine = com.RobinNotBad.BiliClient.util.EchoTipsPicker.tipLine(this.bottomTip);
+        this.density = density > 0f ? density : 1f;
         textPaint.setColor(Color.argb(150, 235, 224, 226));
         textPaint.setTextAlign(Paint.Align.CENTER);
-        float d = density > 0f ? density : 1f;
-        textPaint.setTextSize(14f * d);
+        textPaint.setTextSize(14f * this.density);
+    }
+
+    private int dp(float value) {
+        return Math.round(value * density);
     }
 
     /**
@@ -55,6 +64,17 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         if (activitySimpleName.startsWith("Setting")) return false;
         //测33：私信页从「不显示」改为显示 tips（仅搜索/设置页不显示）
         return true;
+    }
+
+    /**
+     * 按可用像素宽度截断文本并加省略号（纯逻辑，供单测）。
+     * 宽 &lt;=0 或文本为空返回原样；文本已能放下则原样返回。
+     */
+    public static String fitToWidth(String text, float textWidth, float maxWidth) {
+        if (text == null || text.isEmpty() || maxWidth <= 0 || textWidth <= maxWidth) return text;
+        String ellipsis = "…";
+        int cutoff = Math.max(0, (int) (text.length() * maxWidth / textWidth) - 1);
+        return text.substring(0, Math.min(cutoff, text.length())) + ellipsis;
     }
 
     /** 点击是否命中顶部/底部 tips 矩形。空矩形（宽<=0）视为不可命中。 */
@@ -96,7 +116,8 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
             int top = first.getTop() - padTop;
             int bottom = first.getTop();
             if (bottom > top) {
-                c.drawText(topTip, cx, (top + bottom) / 2f - baselineOffset, textPaint);
+                String line = fitToWidth(topLine, textPaint.measureText(topLine), parent.getWidth() - dp(16));
+                c.drawText(line, cx, (top + bottom) / 2f - baselineOffset, textPaint);
                 topRect.set(0, top, parent.getWidth(), bottom);
             } else {
                 topRect.setEmpty();
@@ -111,7 +132,8 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
             int top = last.getBottom();
             int bottom = top + padBottom;
             if (bottom > top) {
-                c.drawText(bottomTip, cx, (top + bottom) / 2f - baselineOffset, textPaint);
+                String line = fitToWidth(bottomLine, textPaint.measureText(bottomLine), parent.getWidth() - dp(16));
+                c.drawText(line, cx, (top + bottom) / 2f - baselineOffset, textPaint);
                 bottomRect.set(0, top, parent.getWidth(), bottom);
             } else {
                 bottomRect.setEmpty();
