@@ -117,4 +117,23 @@ public class Measure37RegressionTest {
         assertTrue("功能自定义页应注册进清单",
                 manifest.contains("QookieQuickActionsActivity"));
     }
+
+    @Test
+    public void measure38PanelWiringStaysIntact() {
+        String base = readSource("activity/base/BaseActivity.java");
+        assertTrue("表冠应转发给面板",
+                base.contains("quickPanel.onCrownScroll(axisPanel)"));
+        //返回按钮收起：定位 performQuickAction 方法体内的 ACT_BACK 分支
+        int pm = base.indexOf("private void performQuickAction(String id)");
+        assertTrue(pm >= 0);
+        String method = base.substring(pm, Math.min(base.length(), pm + 900));
+        assertTrue("返回按钮应收起面板", method.contains("dismissQuickPanel();\n            onBackPressed()"));
+
+        String view = readSource("ui/widget/QookieQuickPanelView.java");
+        assertTrue("show 应主动摆位", view.contains("layoutSlots();\n        post(this::layoutSlots);"));
+        assertTrue("应有固定收起按钮", view.contains("dismissButton.setOnClickListener"));
+        assertTrue("应显示按钮名称", view.contains("label.setText(action.label)"));
+        assertTrue("应画弧形轨道", view.contains("canvas.drawArc"));
+        assertTrue("上滑方向修正（加 dy）", view.contains("scrollDownScroll + dy / pxPerSlot"));
+    }
 }

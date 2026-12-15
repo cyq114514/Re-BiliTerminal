@@ -701,6 +701,13 @@ public class BaseActivity extends AppCompatActivity {
         boolean enabled = SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false);
         boolean pageHandles = rotaryHandledByPage();
 
+        //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
+        //约束——用户已主动呼出面板）。面板滚到头返回 false，事件继续走下面的页面滚动。
+        if (isRotary && sdkOk && isQuickPanelShowing()) {
+            float axisPanel = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+            if (axisPanel != 0f && quickPanel.onCrownScroll(axisPanel)) return true;
+        }
+
         //普通页面独占消费表冠：只滚竖直目标，不再交给 super。
         //否则 super 默认分发会把 ACTION_SCROLL 同时分发给水平容器（如番剧页 tab 的
         //HorizontalScrollView、横向 RecyclerView），造成水平+竖直一起滚（用户反馈）。
@@ -842,12 +849,13 @@ public class BaseActivity extends AppCompatActivity {
         return out;
     }
 
-    /** 执行快捷动作。菜单动作由面板在回调前收起；其余动作保持面板展开以便连续操作。 */
+    /** 执行快捷动作。菜单由面板回调前收起、返回由这里收起；其余动作保持展开以便连续操作。 */
     private void performQuickAction(String id) {
-        //测37：只有「打开菜单」由面板在点击时收起（见 QookieQuickPanelView.onSlotClick）；
-        //其余动作点击后保持面板展开，便于连续操作。真正离开本页时由 onPause 统一收起，
-        //避免返回到本页时残留浮层。
+        //测38：菜单动作由面板在点击时收起（QookieQuickPanelView.onSlotClick），返回动作在下面
+        //显式收起；刷新/回顶等页内动作保持面板展开以便连续操作，离开本页由 onPause 统一收起。
         if (QookieQuickActions.ACT_BACK.equals(id)) {
+            //测38：返回按钮也要收起面板（此前只有菜单按钮收起，返回时面板残留）。
+            dismissQuickPanel();
             onBackPressed();
         } else if (QookieQuickActions.ACT_MENU.equals(id)) {
             startActivity(new Intent(this, com.RobinNotBad.BiliClient.activity.MenuActivity.class));
