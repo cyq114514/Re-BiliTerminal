@@ -92,69 +92,171 @@ public class AccountManager {
         }
     }
 
+    private static String encodeAccounts(List<AccountInfo> accounts) {
+        JSONArray array = new JSONArray();
+        for (AccountInfo account : accounts) {
+            if (account == null || !account.isValid()) continue;
+            try {
+                array.put(account.toJson());
+            } catch (JSONException e) {
+                Logu.e("login", "无法保存账号摘要");
+            }
+        }
+        return array.toString();
+    }
+
     private static void saveAccounts(List<AccountInfo> accounts) {
         synchronized (lock) {
-            JSONArray array = new JSONArray();
-            for (AccountInfo account : accounts) {
-                if (account != null && account.isValid()) {
-                    try {
-                        array.put(account.toJson());
-                    } catch (JSONException e) {
-                        e.printStackTrace();
-                    }
-                }
-            }
-            SharedPreferencesUtil.putString(ACCOUNT_LIST_KEY, array.toString());
+            SharedPreferencesUtil.putString(ACCOUNT_LIST_KEY, encodeAccounts(accounts));
         }
     }
 
-    /**把当前登录态快照进账号列表。内部有网络请求（拉昵称头像），必须在后台线程调用。*/
-    public static void saveCurrentAccount() {
-        long mid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
-        if (mid == 0) return;
+    public static WebSession currentWebSession() {
+        return NetWorkUtil.captureWebSession();
+    }
 
-        String cookies = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
-        if (cookies.isEmpty()) return;
+    /** 同一事务写入活动凭证与切号快照。保持账号锁 -> 网络会话锁的顺序。 */
+    private static boolean writeSession(WebSession session, boolean markSetup, boolean writeRefreshFlag,
+                                        boolean durable) {
+        List<AccountInfo> accounts = getAccounts();
+        upsertSession(accounts, session, null);
+        NetWorkUtil.bumpAccountGeneration();
+        SharedPreferences.Editor editor = SharedPreferencesUtil.sharedPreferences.edit()
+                .putLong(SharedPreferencesUtil.mid, session.mid)
+                .putString(SharedPreferencesUtil.cookies, session.cookies)
+                .putString(SharedPreferencesUtil.refresh_token, session.token)
+                .putString(SharedPreferencesUtil.csrf, session.csrf)
+                .putLong(CURRENT_ACCOUNT_KEY, session.mid)
+                .putString(ACCOUNT_LIST_KEY, encodeAccounts(accounts));
+        if (writeRefreshFlag) editor.putBoolean(SharedPreferencesUtil.cookie_refresh, true);
+        if (markSetup) editor.putBoolean(SharedPreferencesUtil.setup, true);
+        boolean stored = true;
+        if (durable) stored = editor.commit();
+        else editor.apply();
+        NetWorkUtil.updateWebHeaders();
+        return stored;
+    }
 
-        String refreshToken = SharedPreferencesUtil.getString(SharedPreferencesUtil.refresh_token, "");
-        String csrf = SharedPreferencesUtil.getString(SharedPreferencesUtil.csrf, "");
-        //access_key 全仓库只写不读（本应用全走 Cookie 通道）：属"高危死凭据"，
-        //不再收集快照，顺手清掉历史遗留的全局值
-        SharedPreferencesUtil.putString(SharedPreferencesUtil.access_key, "");
-
-        String avatar = "";
-        String name = "UID:" + mid;
-
-        try {
-            UserInfo userInfo = UserInfoApi.getUserInfo(mid);
+    private static void upsertSession(List<AccountInfo> accounts, WebSession session, UserInfo userInfo) {
+        if (session.mid <= 0 || session.cookies.isEmpty()) return;
+        for (AccountInfo a : accounts) {
+            if (a.mid != session.mid) continue;
+            a.cookies = session.cookies;
+            a.refreshToken = session.token;
+            a.csrf = session.csrf;
+            a.accessKey = "";
             if (userInfo != null) {
-                avatar = userInfo.avatar;
-                name = userInfo.name;
+                a.avatar = userInfo.avatar;
+                a.name = userInfo.name;
             }
-        } catch (Exception e) {
-            e.printStackTrace();
+            return;
         }
+        accounts.add(new AccountInfo(session.mid, userInfo == null ? "UID:" + session.mid : userInfo.name,
+                session.cookies, session.token, "", session.csrf, userInfo == null ? "" : userInfo.avatar));
+    }
 
+    public static boolean completeQrLogin(long generation, WebSession issued) {
         synchronized (lock) {
-            List<AccountInfo> accounts = getAccounts();
-            boolean found = false;
-            for (int i = 0; i < accounts.size(); i++) {
-                if (accounts.get(i).mid == mid) {
-                    accounts.get(i).cookies = cookies;
-                    accounts.get(i).refreshToken = refreshToken;
-                    accounts.get(i).accessKey = "";   //access_key 停存（只写不读的高危死凭据）
-                    accounts.get(i).csrf = csrf;
-                    accounts.get(i).avatar = avatar;
-                    accounts.get(i).name = name;
-                    found = true;
-                    break;
+            synchronized (NetWorkUtil.class) {
+                if (generation != NetWorkUtil.getAccountGeneration()) return false;
+                return writeSession(issued, true, true, true);
+            }
+        }
+    }
+
+    /** Password/SMS 仍使用原有结果与令牌兼容规则；仅把写回合并为一次。 */
+    public static long completeOtherWebLogin(String refreshToken) {
+        synchronized (lock) {
+            synchronized (NetWorkUtil.class) {
+                WebSession old = currentWebSession();
+                long mid = old.mid;
+                try {
+                    mid = Long.parseLong(NetWorkUtil.getInfoFromCookie("DedeUserID", old.cookies));
+                } catch (NumberFormatException ignored) {
+                    // 保留原登录路径行为。
                 }
+                String token = WebSession.normalizeToken(refreshToken);
+                if (token.isEmpty() && old.mid == mid) token = old.token;
+                writeSession(new WebSession(0, mid, old.cookies, token), true, true, false);
+                return mid;
             }
-            if (!found) {
-                accounts.add(new AccountInfo(mid, name, cookies, refreshToken, "", csrf, avatar));
+        }
+    }
+
+    public static void importWebSession(WebSession imported) {
+        synchronized (lock) {
+            synchronized (NetWorkUtil.class) {
+                writeSession(imported, true, false, false);
             }
-            saveAccounts(accounts);
-            SharedPreferencesUtil.putLong(CURRENT_ACCOUNT_KEY, mid);
+        }
+    }
+
+    public enum RenewalCommit { SAVED, STALE, STORAGE_ERROR }
+
+    /** 确认会废止旧凭证，发确认前必须先成功持久化新凭证。 */
+    public static RenewalCommit commitRenewedWebSession(WebSession expected, WebSession issued) {
+        synchronized (lock) {
+            synchronized (NetWorkUtil.class) {
+                WebSession active = currentWebSession();
+                if (!expected.matches(active) || issued.mid != active.mid) return RenewalCommit.STALE;
+                return writeSession(issued.mergeInto(active.cookies), false, false, true)
+                        ? RenewalCommit.SAVED : RenewalCommit.STORAGE_ERROR;
+            }
+        }
+    }
+
+    public static WebSession clearWebSessionForLogout() {
+        synchronized (lock) {
+            synchronized (NetWorkUtil.class) {
+                WebSession previous = currentWebSession();
+                clearWebSession(previous);
+                return previous;
+            }
+        }
+    }
+
+    public static boolean clearWebSession(WebSession expected) {
+        synchronized (lock) {
+            synchronized (NetWorkUtil.class) {
+                WebSession active = currentWebSession();
+                if (!expected.matches(active)) return false;
+                NetWorkUtil.bumpAccountGeneration();
+                AppAuthStore.clear(active.mid);
+                SharedPreferencesUtil.sharedPreferences.edit()
+                        .putLong(SharedPreferencesUtil.mid, 0L)
+                        .putString(SharedPreferencesUtil.cookies, "")
+                        .putString(SharedPreferencesUtil.refresh_token, "")
+                        .putString(SharedPreferencesUtil.csrf, "")
+                        .putBoolean(SharedPreferencesUtil.cookie_refresh, false)
+                        .putLong(CURRENT_ACCOUNT_KEY, 0L)
+                        .apply();
+                WebViewCookieSync.clear();
+                NetWorkUtil.updateWebHeaders();
+                return true;
+            }
+        }
+    }
+
+    /** 获取昵称/头像的网络请求不能阻塞切号，也不能迟到覆盖新会话。 */
+    public static void saveCurrentAccount() {
+        WebSession snapshot = currentWebSession();
+        if (snapshot.mid <= 0 || snapshot.cookies.isEmpty()) return;
+        UserInfo info = null;
+        try {
+            info = UserInfoApi.getUserInfo(snapshot.mid);
+        } catch (Exception e) {
+            Logu.e("login", "无法获取账号昵称");
+        }
+        synchronized (lock) {
+            synchronized (NetWorkUtil.class) {
+                WebSession latest = currentWebSession();
+                if (!snapshot.matches(latest)) return;
+                List<AccountInfo> accounts = getAccounts();
+                upsertSession(accounts, latest, info);
+                saveAccounts(accounts);
+                SharedPreferencesUtil.putLong(CURRENT_ACCOUNT_KEY, latest.mid);
+                SharedPreferencesUtil.putString(SharedPreferencesUtil.access_key, "");
+            }
         }
     }
 
@@ -175,21 +277,13 @@ public class AccountManager {
         if (account == null || !account.isValid()) return;
 
         synchronized (lock) {
-            //先自增账号代际：切号瞬间在途的旧账号请求返回后，其 Set-Cookie 会被拦截器按代际丢弃，
-            //不再把旧账号的 Cookie 合并进新账号的会话
-            NetWorkUtil.bumpAccountGeneration();
-            SharedPreferences.Editor editor = SharedPreferencesUtil.sharedPreferences.edit();
-            editor.putLong(SharedPreferencesUtil.mid, account.mid);
-            editor.putString(SharedPreferencesUtil.cookies, account.cookies);
-            editor.putString(SharedPreferencesUtil.refresh_token, account.refreshToken);
-            editor.putString(SharedPreferencesUtil.csrf, account.csrf);
-            editor.putLong(CURRENT_ACCOUNT_KEY, account.mid);
-            editor.putBoolean(SharedPreferencesUtil.cookie_refresh, true);
-            editor.putBoolean(SharedPreferencesUtil.setup, true);
-            editor.apply();
-            //setCookies 会按新 cookie 重建请求头（纯内存操作），切换立即对后续请求生效；
-            //Splash 启动后还会调用 refreshHeaders() 补齐设备 Cookie
-            NetWorkUtil.setCookies(new Cookies(account.cookies));
+            synchronized (NetWorkUtil.class) {
+                // 选择页可能持有续期之前的快照；切入时取事务中最新一份。
+                AccountInfo latest = getAccountByMid(account.mid);
+                if (latest == null) return;
+                writeSession(new WebSession(0, latest.mid, latest.cookies, latest.refreshToken),
+                        true, true, false);
+            }
         }
     }
 
