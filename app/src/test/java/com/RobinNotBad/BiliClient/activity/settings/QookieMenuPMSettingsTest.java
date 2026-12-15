@@ -45,7 +45,8 @@ public class QookieMenuPMSettingsTest {
         List<SettingSection> s = SettingQookieMenuActivity.buildSections(ctx());
         assertTrue("应有启用 qookie 菜单样式总开关",
                 hasId(s, SharedPreferencesUtil.QOOKIE_MENU_ENABLE));
-        assertTrue("应有菜单页豁免界面边距开关",
+        //测33：原「菜单页豁免界面边距」开关已删除——qookie 主题启用时自动豁免边距与 density
+        assertFalse("旧菜单边距豁免开关应已移除",
                 hasId(s, SharedPreferencesUtil.QOOKIE_MENU_PADDING_EXEMPT));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_MENU_STYLE));
         //按钮顺序复用已有排序设置页
@@ -60,7 +61,8 @@ public class QookieMenuPMSettingsTest {
         List<SettingSection> s = SettingQookiePrivateMsgActivity.buildSections(ctx());
         assertTrue("应有启用 qookie 私信样式总开关",
                 hasId(s, SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE));
-        assertTrue("应有私信页豁免界面边距开关",
+        //测33：原「私信页豁免界面边距」开关已删除——qookie 主题启用时自动豁免边距与 density
+        assertFalse("旧私信边距豁免开关应已移除",
                 hasId(s, SharedPreferencesUtil.QOOKIE_PM_PADDING_EXEMPT));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_PM_LONG_PRESS_BOTTOM));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP));

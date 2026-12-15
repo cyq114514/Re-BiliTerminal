@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-int betaVer = 6 //如果为0则是正式版
+int betaVer = 7 //如果为0则是正式版
 
 android {
 
@@ -38,7 +38,7 @@ android {
         minSdk 19
         //noinspection ExpiredTargetSdkVersion
         targetSdk 26
-        versionCode 20261220
+        versionCode 20261221
         versionName "1.5.2"
 
         if (betaVer) {

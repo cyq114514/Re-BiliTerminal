@@ -35,11 +35,7 @@ public class SettingQookiePrivateMsgActivity extends RefreshListActivity {
         list.add(new SettingSection("divider",
                 "仅在开启 qookie 主题、私信页显示图纸弓形样式时生效。", "", "", ""));
 
-        list.add(new SettingSection("switch", "私信页豁免界面边距",
-                SharedPreferencesUtil.QOOKIE_PM_PADDING_EXEMPT,
-                "开启后私信页不套「界面边距控制」的边距，内容铺满屏幕；需同时启用上面的 qookie 私信样式；默认关",
-                "false"));
-
+        //测33：原「私信页豁免界面边距」开关已移除——qookie 主题启用时私信页自动豁免边距与 density。
         list.add(new SettingSection("switch", "长按发私信回到底部",
                 SharedPreferencesUtil.QOOKIE_PM_LONG_PRESS_BOTTOM,
                 "收起态长按「发私信」弓形键回到最新消息；默认开", "true"));

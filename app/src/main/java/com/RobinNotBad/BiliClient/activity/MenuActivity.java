@@ -74,12 +74,16 @@ import java.util.Objects;
 
 public class MenuActivity extends BaseActivity {
 
-    /** qookie 菜单页按开关豁免界面边距控制（测29）：开关开 + qookie 菜单启用时内容铺满。 */
+    /** 测33：本页实际使用 qookie 环形菜单时参与「qookie 主题全局豁免」。 */
     @Override
-    protected boolean contentPaddingExempt() {
-        return SharedPreferencesUtil.getBoolean(
-                SharedPreferencesUtil.QOOKIE_MENU_PADDING_EXEMPT, false)
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false);
+    protected boolean isQookieStyledPage() {
+        android.view.accessibility.AccessibilityManager am =
+                (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        boolean touchExploration = am != null && am.isTouchExplorationEnabled();
+        return QookieWheelPaging.shouldUseWheel(getScreenProfile().roundUi,
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false),
+                touchExploration);
     }
 
     private static final String MORE_MENU_KEY = "__hidden_menu";
@@ -403,6 +407,13 @@ public class MenuActivity extends BaseActivity {
         //qookie 菜单启用时替换掉原来的菜单：轮盘铺满整屏并隐藏标题栏（top），
         //不再是「标题栏 + 下方轮盘」的两段式布局。取消时再还原标题栏。
         parent.addView(wheelMenu, params);
+        //测33：菜单打开加淡入+轻微缩放动画：0.9倍放大到 1，避免生硬铺上来。
+        wheelMenu.setAlpha(0f);
+        wheelMenu.setScaleX(0.9f);
+        wheelMenu.setScaleY(0.9f);
+        wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(180).setInterpolator(
+                        new android.view.animation.DecelerateInterpolator()).start();
         title.setVisibility(View.GONE);
         standardMenu.setVisibility(View.GONE);
         int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
@@ -432,12 +443,8 @@ public class MenuActivity extends BaseActivity {
             }
 
             @Override public void onCancel() {
-                parent.removeView(wheelMenu);
-                wheelMenu = null;
-                //还原标题栏与原来的菜单（qookie 菜单取消时退出替换态）
-                View restoredTitle = findViewById(R.id.top);
-                if (restoredTitle != null) restoredTitle.setVisibility(View.VISIBLE);
-                standardMenu.setVisibility(View.VISIBLE);
+                //测33：点中间 X 与右滑关闭一致——直接退出菜单页，不再恢复显示原版菜单（消除闪烁）。
+                activity.onBackPressed();
             }
         });
         bindWheelPage();

@@ -39,6 +39,7 @@ import com.RobinNotBad.BiliClient.model.PrivateMessage;
 import com.RobinNotBad.BiliClient.ui.widget.BowSendButton;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
@@ -61,12 +62,12 @@ import java.util.TimerTask;
 
 public class PrivateMsgActivity extends BaseActivity {
 
-    /** qookie 私信页按开关豁免界面边距控制（测29）：开关开 + qookie 私信样式启用时内容铺满。 */
+    /** 测33：本页实际使用 qookie 私信弓形样式时参与「qookie 主题全局豁免」。 */
     @Override
-    protected boolean contentPaddingExempt() {
-        return SharedPreferencesUtil.getBoolean(
-                SharedPreferencesUtil.QOOKIE_PM_PADDING_EXEMPT, false)
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, false);
+    protected boolean isQookieStyledPage() {
+        return useQookieCompose(ScreenProfile.isRoundLayoutEnabled(this),
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, false));
     }
     JSONObject allMsg = new JSONObject();
     private TextView strangerMessageWarning;
@@ -356,6 +357,8 @@ public class PrivateMsgActivity extends BaseActivity {
                     manager.setStackFromEnd(true);
                     msgView.setLayoutManager(manager);
                     msgView.setAdapter(adapter);
+                    //测33：私信页取消居中滚动但仍显示 tips（仅挂装饰、不改 padding）
+                    ScreenCenterScroll.attachTipsOnly(msgView);
                     //测32：私信页取消「滚动到屏幕正中」——历史消息应贴顶连续排列，
                     //不再加半屏 top/bottom padding；否则拖动到顶触发加载更多的判定被 padding 干扰。
                     messageHistoryLoaded = true;

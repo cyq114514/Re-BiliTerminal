@@ -54,7 +54,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         if (activitySimpleName == null) return true;
         if (activitySimpleName.contains("Search")) return false;
         if (activitySimpleName.startsWith("Setting")) return false;
-        if (activitySimpleName.contains("PrivateMsg")) return false;
+        //测33：私信页从「不显示」改为显示 tips（仅搜索/设置页不显示）
         return true;
     }
 

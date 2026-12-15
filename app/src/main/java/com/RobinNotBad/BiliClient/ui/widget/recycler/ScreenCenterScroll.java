@@ -296,8 +296,17 @@ public final class ScreenCenterScroll {
     }
 
     /**
+     * 测33：只给列表挂 tips 装饰、不改 padding 也不应用正中滚动。
+     * 供私信页这类「取消居中滚动但仍要显示 tips」的页面显式调用。
+     */
+    public static void attachTipsOnly(RecyclerView list) {
+        attachTipsIfNeeded(list);
+    }
+
+    /**
      * 测32：tips 从「画在背景」改为 {@link CenterGapTipsDecoration} 挂在 RecyclerView 上，
-     * 文字随内容滚动、不遮卡片。搜索/设置/私信页不挂；ScrollView 无 ItemDecoration 能力，不挂。
+     * 文字随内容滚动、不遮卡片。搜索/设置页不挂；ScrollView 无 ItemDecoration 能力，不挂。
+     * 私信页（测33 起要显示 tips）不走正中滚动，由页面显式调 {@link #attachTipsOnly}。
      */
     private static void attachTipsIfNeeded(ViewGroup list) {
         if (!(list instanceof RecyclerView)) return;

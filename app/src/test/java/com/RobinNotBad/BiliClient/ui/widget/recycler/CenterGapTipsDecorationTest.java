@@ -52,7 +52,8 @@ public class CenterGapTipsDecorationTest {
         assertFalse(CenterGapTipsDecoration.showTipsOn("HotSearchActivity"));
         assertFalse(CenterGapTipsDecoration.showTipsOn("SettingMainActivity"));
         assertFalse(CenterGapTipsDecoration.showTipsOn("SettingQookiePageActivity"));
-        assertFalse(CenterGapTipsDecoration.showTipsOn("PrivateMsgActivity"));
+        //测33：私信页改为显示 tips（仅搜索/设置页不显示）
+        assertTrue("私信页应显示 tips", CenterGapTipsDecoration.showTipsOn("PrivateMsgActivity"));
         //其他页面显示
         assertTrue(CenterGapTipsDecoration.showTipsOn("RecommendActivity"));
         assertTrue(CenterGapTipsDecoration.showTipsOn("VideoInfoActivity"));

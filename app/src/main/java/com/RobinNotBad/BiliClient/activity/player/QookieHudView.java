@@ -180,12 +180,14 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private final ImageButton[] orbitButtons = new ImageButton[BUTTON_IDS.length];
 
     // 「更多」展开弧槽：5 槽（2 缓冲 + 3 可见），对称布置在 ±38° 的固定按钮之间
-    private static final int[] MORE_SLOT_ANGLES = {-34, -17, 0, 17, 34};
+    // 测33：相邻槽位角度间隔 17°→19°，让按钮之间留出一点空隙（不再紧贴）；
+    // 渐隐区间 17~21°→19~24°，让按钮滚到更靠边才消失（此前未到边上就没了）。
+    private static final int[] MORE_SLOT_ANGLES = {-38, -19, 0, 19, 38};
     private static final int MORE_VISIBLE = 3;
     private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
-    private static final float SLOT_STEP_DEG = 17f;
-    private static final float SLOT_FADE_START = 17f;
-    private static final float SLOT_FADE_END = 21f;
+    private static final float SLOT_STEP_DEG = 19f;
+    private static final float SLOT_FADE_START = 19f;
+    private static final float SLOT_FADE_END = 24f;
     private static final double SLOT_EDGE_TO_FIXED_GAP = Math.sin(Math.toRadians(38))
             - Math.sin(Math.toRadians(SLOT_FADE_END));
     private static final double SLOT_MIN_VERTICAL_STEP = Math.sin(Math.toRadians(SLOT_FADE_END))
@@ -385,7 +387,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //关键（测32）：此前 seekSlotAngles 声明后从未赋值，数组全为 0，
             //两个按钮实际都堆在 0°（正右），而非左侧锁头两侧。这里补上初始化。
             seekSlotAngles[i] = SEEK_SLOT_ANGLES[i];
-            ImageButton b = makeButton(R.drawable.arrow_forward);
+            //测33：快退/快进改用双三角加竖线图标（⏮/⏭），不再是单三角箭头
+            ImageButton b = makeButton(i == SEEK_BACK
+                    ? R.drawable.icon_fast_rewind_qookie : R.drawable.icon_fast_forward_qookie);
             b.setVisibility(View.GONE);
             final int which = i;
             b.setOnClickListener(v -> {
@@ -914,8 +918,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case ACT_PLAY: return R.drawable.qookie_icon_play;
             case ACT_VOL_UP: return R.drawable.icon_sound_add;
             case ACT_VOL_DOWN: return R.drawable.icon_sound_cut;
-            case ACT_SEEK_FWD: return R.drawable.arrow_forward;
-            case ACT_SEEK_BACK: return R.drawable.arrow_back;
+            case ACT_SEEK_FWD: return R.drawable.icon_fast_forward_qookie;
+            case ACT_SEEK_BACK: return R.drawable.icon_fast_rewind_qookie;
             case ACT_DANMAKU: return R.drawable.icon_danmaku_toggle;
             case ACT_SEND: return R.drawable.send;
             case ACT_SUBTITLE: return R.drawable.icon_subtitle;
@@ -1261,7 +1265,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     /**
      * 展开/收起左侧「进度快进/快退」面板（2 按钮、不滚动，与右侧 more 对称）。
-     * 快进/快退图标分别用右/左箭头；实际跳转秒数由宿主从「快进快退秒数」设置读取。
+     * 快进/快退图标分别用 ⏭/⏮（双三角加竖线，测33）；实际跳转秒数由宿主从「快进快退秒数」设置读取。
      */
     public void setSeekPanelOpened(boolean opened) {
         if (opened && isLocked) return;
@@ -1269,7 +1273,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         boolean show = opened && !isLocked;
         for (int i = 0; i < seekSlots.length; i++) {
             seekSlots[i].setImageResource(i == SEEK_BACK
-                    ? R.drawable.arrow_back : R.drawable.arrow_forward);
+                    ? R.drawable.icon_fast_rewind_qookie : R.drawable.icon_fast_forward_qookie);
             applyButtonVisual(seekSlots[i], i == SEEK_BACK ? ACT_SEEK_BACK : ACT_SEEK_FWD);
             seekSlots[i].setVisibility(show ? View.VISIBLE : View.GONE);
         }

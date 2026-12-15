@@ -132,8 +132,8 @@ public class WheelMenuView extends View {
     private final Paint pressFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeText = new Paint(Paint.ANTI_ALIAS_FLAG);
-    /** 当前页按钮高亮环：主题强调色、实心填充在按钮底下形成外圈。 */
-    private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** 测33：图标高亮当前主题色；每次绘制据此构造 filter（选中/当前页 tint 用）。 */
+    private int highlightColor = 0xFFF25C7C;
 
     /** 原版按钮底 background_menu_button（复用系统主题颜色）。 */
     private Drawable buttonBg;
@@ -175,12 +175,20 @@ public class WheelMenuView extends View {
         badgeText.setColor(0xFFFFFFFF);
         badgeText.setTextAlign(Paint.Align.CENTER);
         badgeText.setFakeBoldText(true);
-        //当前页按钮高亮环：主题强调色描边样式，宽度在 onDraw 按密度设置
-        highlightPaint.setStyle(Paint.Style.STROKE);
-        highlightPaint.setColor(0xFFF25C7C);
     }
 
-    /** 设置当前页面对应的菜单按钮 key；该按钮在轮盘上以强调色高亮环显示。null/空=不高亮。 */
+    /**
+     * 测33：图标是否高亮（改为「图标本身变主题色」而非描边环）。
+     * 选中（按下/悬停）与当前页面两种情形都算高亮。纯函数供单测钉死。
+     */
+    static boolean isIconHighlighted(int index, int hoverIndex, int pressedIndex,
+                                     String highlightedKey, String itemKey) {
+        if (index < 0) return false;
+        if (index == hoverIndex || index == pressedIndex) return true;
+        return highlightedKey != null && !highlightedKey.isEmpty() && highlightedKey.equals(itemKey);
+    }
+
+    /** 设置当前页面对应的菜单按钮 key；该按钮在轮盘上以强调色高亮。null/空=不高亮。 */
     public void setHighlightedKey(String key) {
         this.highlightedKey = (key == null || key.isEmpty()) ? null : key;
         invalidate();
@@ -231,9 +239,9 @@ public class WheelMenuView extends View {
         float density = getResources().getDisplayMetrics().density;
         try {
             badgeFill.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getUnreadIndicator());
-            highlightPaint.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary());
+            //测33：图标高亮色同步主题色
+            highlightColor = com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
         } catch (Throwable ignored) { }
-        highlightPaint.setStrokeWidth(2.5f * density);
         int n = Math.min(items.size(), BUTTON_COUNT);
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
 
@@ -263,22 +271,24 @@ public class WheelMenuView extends View {
                 buttonBg.setBounds((int) bx - brPx, (int) by - brPx, (int) bx + brPx, (int) by + brPx);
                 buttonBg.draw(canvas);
             }
-            // 当前页面对应按钮：强调色高亮环（半径略大于按钮，围在按钮外侧，不与按压/悬停描边冲突）
-            if (highlightedKey != null && highlightedKey.equals(item.key)) {
-                canvas.drawCircle(bx, by, brPx + 4f * density, highlightPaint);
-            }
-            // 悬停/按下时加一圈高亮描边
-            if (i == hoverIndex) {
-                canvas.drawCircle(bx, by, BUTTON_R * s, main);
-            }
+            // 测33：高亮从「描边环」改为「图标本身变主题色」。选中（按下/悬停）
+            // 与当前页面两种情形都让图标 tint 成主题色，不再画任何描边环。
+            boolean iconHighlighted = isIconHighlighted(i, hoverIndex, pressedIndex,
+                    highlightedKey, item.key);
             // 图标：沿用原版 drawable（与原主菜单一致），居中放置；按压时放大 1.12x
             if (item.iconRes != 0) {
                 Drawable ico = ContextCompat.getDrawable(getContext(), item.iconRes);
                 if (ico != null) {
+                    Drawable tinted = ico.mutate();
+                    if (iconHighlighted) {
+                        tinted.setColorFilter(new android.graphics.PorterDuffColorFilter(
+                                highlightColor, android.graphics.PorterDuff.Mode.SRC_IN));
+                    }
                     float iconBoost = pressed ? 1.12f : 1f;
                     int half = Math.round(BUTTON_R * s * 0.62f * iconBoost);
-                    ico.setBounds((int) bx - half, (int) by - half, (int) bx + half, (int) by + half);
-                    ico.draw(canvas);
+                    tinted.setBounds((int) bx - half, (int) by - half,
+                            (int) bx + half, (int) by + half);
+                    tinted.draw(canvas);
                 }
             }
             // 未读红点：按钮右上角，≥100 显示 99+

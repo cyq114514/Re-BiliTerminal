@@ -167,9 +167,11 @@ public class BaseActivity extends AppCompatActivity {
 
         refreshContentPadding();
 
-        // 随便加的
+        // 调整应用内密度：测33 qookie 主题豁免页跳过，避免自定义 density 破坏 qookie 图纸几何。
+        // 注意 contentPaddingExempt() 此时依赖 isQookieStyledPage()，各 qookie 页的覆写只读 SP/字段，
+        // 不依赖 onCreate 尚未完成的子页状态，故此处调用安全。
         int density;
-        if ((density = SharedPreferencesUtil.getInt("density", -1)) >= 72) {
+        if (!contentPaddingExempt() && (density = SharedPreferencesUtil.getInt("density", -1)) >= 72) {
             setDensity(density);
         }
 
@@ -569,11 +571,23 @@ public class BaseActivity extends AppCompatActivity {
     }
 
     /**
-     * 本页是否豁免「界面边距控制」（测29）：子类按自身开关覆写。
-     * 豁免页面内容不套 paddingH/V 边距（菜单页/私信页可按开关选择全屏铺满）。
+     * 本页是否实际启用了 qookie 样式（测33）：由各 qookie 页覆写。
+     * 默认 false——普通页永远不参与 qookie 主题豁免。
      */
-    protected boolean contentPaddingExempt() {
+    protected boolean isQookieStyledPage() {
         return false;
+    }
+
+    /**
+     * 本页是否豁免「界面设置」（测33 统一为 qookie 主题全局自动豁免）：
+     * qookie 主题全局开关开 + 本页实际启用 qookie 样式时，自动豁免
+     * paddingH/V 边距与 density 密度（这两项会破坏 qookie 图纸几何）；
+     * 主题色不在豁免范围，照常应用。旧的菜单/私信各自「边距豁免」开关已删除。
+     */
+    protected final boolean contentPaddingExempt() {
+        return SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false)
+                && isQookieStyledPage();
     }
 
     private void refreshContentPadding() {
@@ -916,17 +930,25 @@ public class BaseActivity extends AppCompatActivity {
                 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT, false);
     }
 
-    /** 页头渐隐黑铺满全屏：负 margin 抵消内容容器的左右 padding。 */
+    /** 页头渐隐黑铺满全屏：负 margin 抵消内容容器的上下左右 padding。 */
     private void applyFadeExemptMargins(View topBar) {
         ViewGroup.LayoutParams lp = topBar.getLayoutParams();
         if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
         ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
         if (!fadeExemptEnabled()) { clearFadeExemptMargins(topBar); return; }
         int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
+        int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
         int x = screenProfile.widthPx * horizontal / 100;
-        if (mlp.leftMargin != -x || mlp.rightMargin != -x) {
+        int y = screenProfile.heightPx * vertical / 100;
+        //测33：此前只抵消左右，顶部 paddingTop 没抵消——屏幕最上面那条露出底色，
+        //表现为「顶部还是会缺一块」。这里把顶/底 padding 也一并负 margin 抵消，
+        //让黑色渐变从屏幕物理顶边开始铺满。
+        if (mlp.leftMargin != -x || mlp.rightMargin != -x
+                || mlp.topMargin != -y || mlp.bottomMargin != -y) {
             mlp.leftMargin = -x;
             mlp.rightMargin = -x;
+            mlp.topMargin = -y;
+            mlp.bottomMargin = -y;
             topBar.setLayoutParams(mlp);
         }
     }
@@ -936,9 +958,12 @@ public class BaseActivity extends AppCompatActivity {
         ViewGroup.LayoutParams lp = topBar.getLayoutParams();
         if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
         ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
-        if (mlp.leftMargin != 0 || mlp.rightMargin != 0) {
+        if (mlp.leftMargin != 0 || mlp.rightMargin != 0
+                || mlp.topMargin != 0 || mlp.bottomMargin != 0) {
             mlp.leftMargin = 0;
             mlp.rightMargin = 0;
+            mlp.topMargin = 0;
+            mlp.bottomMargin = 0;
             topBar.setLayoutParams(mlp);
         }
     }

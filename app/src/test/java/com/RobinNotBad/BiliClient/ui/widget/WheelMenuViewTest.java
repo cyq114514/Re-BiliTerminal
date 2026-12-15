@@ -198,6 +198,25 @@ public class WheelMenuViewTest {
         assertEquals("dynamic", v.getHighlightedKey());
     }
 
+    // —— 测33：图标高亮改为「图标变主题色」，选中/当前页均算高亮（纯函数） ——
+    @Test
+    public void iconHighlightedForSelectedAndCurrentPage() {
+        //无选中、无当前页 → 不高亮
+        assertFalse(WheelMenuView.isIconHighlighted(0, -1, -1, null, "k0"));
+        //按下/悬停选中 → 高亮
+        assertTrue("按下的按钮应高亮", WheelMenuView.isIconHighlighted(2, -1, 2, null, "k2"));
+        assertTrue("悬停的按钮应高亮", WheelMenuView.isIconHighlighted(1, 1, -1, null, "k1"));
+        //当前页 key 命中 → 高亮
+        assertTrue("当前页按钮应高亮",
+                WheelMenuView.isIconHighlighted(3, -1, -1, "recommend", "recommend"));
+        //当前页 key 不匹配 → 不高亮
+        assertFalse(WheelMenuView.isIconHighlighted(4, -1, -1, "dynamic", "message"));
+        //无当前页时空串不应误命中
+        assertFalse(WheelMenuView.isIconHighlighted(4, -1, -1, "", "message"));
+        //负下标保护
+        assertFalse(WheelMenuView.isIconHighlighted(-1, -1, -1, "k0", "k0"));
+    }
+
     // —— 右滑关闭菜单：全屏 View 自己识别右滑手势触发 onCancel（MenuActivity 里是 finish）——
     private static WheelMenuView viewWithCancel(int size, final int[] cancelled) {
         WheelMenuView v = new WheelMenuView(org.robolectric.RuntimeEnvironment.getApplication());
