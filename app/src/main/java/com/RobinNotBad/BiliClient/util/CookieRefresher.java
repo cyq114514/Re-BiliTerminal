@@ -19,7 +19,7 @@ import java.util.TimerTask;
  * </ol>
  *
  * <p>失败处理原则（本次修复的核心）：<b>可重试的失败绝不清理本地登录态</b>。
- * 修复前只要 {@code refreshCookie()} 返回 false 就调用 resetLogin() 清空
+ * 修复前只要续期失败就会清空
  * mid/cookies/csrf/refresh_token，而 false 的成因包含一次网络抖动、服务端 5xx、风控
  * 或对应页面解析失败——等于一次抖动就把用户登出，并且丢掉了唯一能自救的 refresh_token。
  * 现在只有服务端明确否定凭证（{@link CookieRefreshResult#requiresRelogin()}）才清理。
@@ -86,20 +86,23 @@ public class CookieRefresher {
     }
 
     private static CookieRefreshResult doCheck() {
+        WebSession session = AccountManager.currentWebSession();
+        if (session.mid <= 0) return null;
         JSONObject cookieInfo;
         try {
-            cookieInfo = CookieRefreshApi.cookieInfo();
+            cookieInfo = CookieRefreshApi.cookieInfo(session);
         } catch (Exception e) {
             //解析失败/网络异常大概率是服务端临时故障（code!=0 时 data 也可能缺失），
             //绝不能因此清空本地登录态——真正确认「已失效」只走 refreshCookie 的 REJECTED 分支
             Logu.e("cookie-refresh", "cookie/info 查询失败，跳过本次刷新检查");
             return null;
         }
-        if (!cookieInfo.optBoolean("refresh")) return null;
+        if (cookieInfo == null || !cookieInfo.optBoolean("refresh")
+                || !session.matches(AccountManager.currentWebSession())) return null;
 
         Logu.d("cookie-refresh", "服务端提示需要刷新 Cookie");
 
-        if (SharedPreferencesUtil.getString(SharedPreferencesUtil.refresh_token, "").isEmpty()) {
+        if (session.token.isEmpty()) {
             //修复点（原 P0-D）：这里原来是"什么都不做"的死区，
             //凭证不完整却一直静默，直到 Cookie 到期直接掉登录且毫无提示
             Logu.e("cookie-refresh", "缺少 refresh_token，本次无法续期");
@@ -110,27 +113,29 @@ public class CookieRefresher {
         String correspondPath = CookieRefreshApi.getCorrespondPath(cookieInfo.optLong("timestamp", 0));
         String refreshCsrf = "";
         try {
-            refreshCsrf = CookieRefreshApi.getRefreshCsrf(correspondPath);
+            refreshCsrf = CookieRefreshApi.getRefreshCsrf(correspondPath, session);
         } catch (Exception e) {
             //取校验口令失败属瞬时故障，交给 refreshCookie 归类为可重试，不再向上抛
             Logu.e("cookie-refresh", "refresh_csrf 获取失败（按可重试处理）");
         }
 
-        CookieRefreshResult result = CookieRefreshApi.refreshCookie(refreshCsrf);
-        handleResult(result);
+        CookieRefreshResult result = CookieRefreshApi.refreshCookie(refreshCsrf, session);
+        handleResult(result, session);
         return result;
     }
 
-    private static void handleResult(CookieRefreshResult result) {
-        if (result == null) return;
+    private static void handleResult(CookieRefreshResult result, WebSession before) {
+        if (result == null || result == CookieRefreshResult.STALE_SESSION) return;
         if (result == CookieRefreshResult.OK) {
             MsgUtil.showMsg("Cookies已刷新");
-            //多账号：刷新后的 cookie 同步回账号列表快照，否则切走再切回会拿到旧凭证
-            CenterThreadPool.run(AccountManager::saveCurrentAccount);
+            return;
+        }
+        if (result == CookieRefreshResult.CONFIRM_FAILED) {
+            // 新 Cookie 和新令牌已经一起保存，后续应检查新会话。
             return;
         }
         if (result.isRetryable()) {
-            //瞬时失败：保留全部凭证，留待下次触发。绝不 resetLogin
+            //瞬时失败：保留全部凭证，留待下次触发，不清空会话
             Logu.e("cookie-refresh", "刷新失败（可重试）：" + result.name() + "，保留本地凭证待下次重试");
             return;
         }
@@ -138,10 +143,9 @@ public class CookieRefresher {
             //已在 doCheck() 里提示过，这里不重复弹
             return;
         }
-        if (result.requiresRelogin()) {
+        if (result.requiresRelogin() && AccountManager.clearWebSession(before)) {
             Logu.e("cookie-refresh", "服务端明确判定凭证失效：" + result.name());
             MsgUtil.showMsgLong("登录信息已失效，请重新登录！");
-            resetLogin();
         }
     }
 
@@ -200,20 +204,4 @@ public class CookieRefresher {
         }
     }
 
-    /**
-     * 清空本地登录态。只在服务端明确判定凭证失效时调用，不可用于「刷新失败」的兜底。
-     */
-    public static void resetLogin() {
-        //App 卡片 access_key 也是账号凭证，网页登录态失效/退出时一并清掉
-        AppAuthStore.clear(SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0L));
-        SharedPreferencesUtil.putLong(SharedPreferencesUtil.mid, 0L);
-        SharedPreferencesUtil.putString(SharedPreferencesUtil.csrf, "");
-        SharedPreferencesUtil.putString(SharedPreferencesUtil.cookies, "");
-        SharedPreferencesUtil.putString(SharedPreferencesUtil.refresh_token, "");
-        //凭证已不可信：置 false，让依赖该开关的敏感操作给出明确提示而不是发出必然失败的请求
-        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.cookie_refresh, false);
-        //内置 WebView 的 Cookie 是独立存储：凭证失效时一并清掉，避免网页里残留旧会话
-        WebViewCookieSync.clear();
-        NetWorkUtil.refreshHeaders();
-    }
 }

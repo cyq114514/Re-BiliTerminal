@@ -193,6 +193,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private SurfaceView surfaceView;
     private TextureView textureView;
+    // Only this Activity instance; never change the selected display mode in preferences.
+    private boolean legacyStartupSurfaceFallback;
     private SurfaceTexture mSurfaceTexture;
     //TextureView 模式下包给 IjkMediaPlayer 的 Surface 必须显式释放：
     //每次换源/切P/清晰度都会 new 一个，只依赖 finalizer 回收会累积 BufferQueue（native 显存 + fd），
@@ -2762,6 +2764,30 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     // ---------------------------------------------------------------- 回前台画面恢复
 
+    private void installPlaybackSurfaceView() {
+        surfaceView = new SurfaceView(this);
+        surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override
+            public void surfaceCreated(@NonNull SurfaceHolder holder) {
+                // 部分设备重建时只收到 created；等到首次准备布置 Surface 则不额外重挂。
+                if (ijkPlayer != null && isPrepared) surfaceNeedsRebind = true;
+                onPlaybackSurfaceAvailable();
+            }
+
+            @Override
+            public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height) {
+                onPlaybackSurfaceAvailable();
+            }
+
+            @Override
+            public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
+                onPlaybackSurfaceLost();
+            }
+        });
+        layout_video.addView(surfaceView, new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
     private boolean hasPlaybackSurface() {
         if (isAudioOnlyMode) return true;
         if (useTextureView()) return mSurfaceTexture != null;
@@ -3128,7 +3154,39 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
 
         awaitingPlaybackSurface = true;
+        maybeFallbackLegacyStartupSurface();
         onPlaybackSurfaceAvailable();
+    }
+
+    private void maybeFallbackLegacyStartupSurface() {
+        if (destroyed || isFinishing() || inBackground || ijkPlayer == null
+                || !awaitingPlaybackSurface || isPrepared || isLiveMode || isAudioOnlyMode
+                || castStarted || dashAudio != null || legacyStartupSurfaceFallback
+                || SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false)) return;
+
+        TextureView pending = textureView;
+        if (pending == null || pending.getParent() != layout_video
+                || !LegacyStartupSurfacePolicy.shouldFallback(Build.VERSION.SDK_INT,
+                        pending.isAttachedToWindow() && pending.isShown() && pending.hasWindowFocus(),
+                        pending.isHardwareAccelerated(),
+                        pending.isAvailable() || mSurfaceTexture != null || ijkSurface != null)) return;
+
+        // TextureView cannot create a Surface in this software-rendered window. No native output
+        // is attached yet; keep the current instance waiting for the normal SurfaceHolder callback.
+        legacyStartupSurfaceFallback = true;
+        textureView = null;
+        pending.setSurfaceTextureListener(null);
+        layout_video.removeView(pending);
+        Logu.w("surface", "Android 5 窗口无图形加速，本次改用 SurfaceView");
+        installPlaybackSurfaceView();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // setDisplay can run before the view is attached or gains focus. Check again only when
+        // Android reports foreground focus, never on a timeout or transient missing Surface.
+        if (hasFocus) maybeFallbackLegacyStartupSurface();
     }
 
     /**B 站媒体域的 http:// 播放地址升级为 https；非 B 站域或已是 https 的原样返回。*/
@@ -5776,8 +5834,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 只要有一处不一致，就会出现"视图是 TextureView 但播放器往 SurfaceView 上画"的黑屏。
      */
     private boolean useTextureView() {
-        return SharedPreferencesUtil.getBoolean("player_display", Build.VERSION.SDK_INT < 26)
-                || SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false);
+        return !legacyStartupSurfaceFallback
+                && (SharedPreferencesUtil.getBoolean("player_display", Build.VERSION.SDK_INT < 26)
+                || SharedPreferencesUtil.getBoolean("dev_player_rotate_software", false));
     }
 
     /**
@@ -7215,13 +7274,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                                                   oldLeft, oldTop, oldRight, oldBottom)
                     -> clampSeekColumnHeight());
 
-        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT);
         if (useTextureView()) {
             textureView = new TextureView(this);
             textureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
                 @Override
                 public void onSurfaceTextureAvailable(@NonNull SurfaceTexture surfaceTexture, int i, int i1) {
+                    if (legacyStartupSurfaceFallback) return;
                     if (mSurfaceTexture != surfaceTexture && ijkPlayer != null && isPrepared) {
                         surfaceNeedsRebind = true;
                     }
@@ -7265,28 +7323,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
                 }
             });
-            layout_video.addView(textureView, params);
+            layout_video.addView(textureView, new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         } else {
-            surfaceView = new SurfaceView(this);
-            surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
-                @Override
-                public void surfaceCreated(@NonNull SurfaceHolder holder) {
-                    // 部分设备重建时只收到 created；等到首次准备布置 Surface 则不额外重挂。
-                    if (ijkPlayer != null && isPrepared) surfaceNeedsRebind = true;
-                    onPlaybackSurfaceAvailable();
-                }
-
-                @Override
-                public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height) {
-                    onPlaybackSurfaceAvailable();
-                }
-
-                @Override
-                public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
-                    onPlaybackSurfaceLost();
-                }
-            });
-            layout_video.addView(surfaceView, params);
+            installPlaybackSurfaceView();
         }
 
         btn_rotate.setOnClickListener(view -> {
