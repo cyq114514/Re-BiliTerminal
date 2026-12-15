@@ -1,7 +1,6 @@
 package com.RobinNotBad.BiliClient.adapter;
 
 import android.content.Context;
-import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -67,12 +66,7 @@ public class LiveCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
 
         VideoCard videoCard = new VideoCard();
         videoCard.title = strippedTitle(room);
-        if (room.user_cover != null && !room.user_cover.startsWith("http"))
-            videoCard.cover = "http:" + room.user_cover;
-        else
-            videoCard.cover = room.user_cover;
-        if (TextUtils.isEmpty(videoCard.cover) || videoCard.cover.equals("http:"))
-            videoCard.cover = room.cover;
+        videoCard.cover = room.getCardCoverUrl();
         videoCard.upName = room.uname;
         videoCard.view = StringUtil.toWan(room.online) + "人观看";
         videoCard.type = "live";
