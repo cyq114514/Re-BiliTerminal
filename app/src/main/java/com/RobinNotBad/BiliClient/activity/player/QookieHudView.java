@@ -209,6 +209,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     private TextView textClock, textBattery;
     private boolean clockShown = true;
+    private boolean onlineShown;
     private HighEnergyProgressBar seekBar;
     private TextView textProgress, textOnline;
     /** 覆盖整条顶部胶囊弧的透明点击层：让点胶囊空白处（不只是时间/电量文字）也算点击。 */
@@ -1219,7 +1220,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         textBattery.setVisibility(hidden);
         if (capHitArea != null) capHitArea.setVisibility(hidden);
         textProgress.setVisibility(hidden);
-        textOnline.setVisibility(hidden);
+        textOnline.setVisibility(!locked && onlineShown ? View.VISIBLE : View.GONE);
         scrollOverlay.setVisibility((!locked && moreOpened) ? View.VISIBLE : View.GONE);
         refreshMoreSlots();
         if (locked) for (ImageButton b : moreSlots) b.setVisibility(View.GONE);
@@ -1249,7 +1250,15 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         textProgress.setText(s);
         requestLayout();
     }
-    public void setOnline(String s) { textOnline.setText(s); requestLayout(); }
+    public void setOnlineShown(boolean shown) {
+        onlineShown = shown;
+        textOnline.setVisibility(!isLocked && shown ? View.VISIBLE : View.GONE);
+    }
+    public void setOnline(String s) {
+        textOnline.setText(s);
+        textOnline.setVisibility(!isLocked && onlineShown ? View.VISIBLE : View.GONE);
+        requestLayout();
+    }
 
     public void setProgress(int progressMs, int maxMs) {
         if (seekBar.getMax() != maxMs) seekBar.setMax(Math.max(maxMs, 1));

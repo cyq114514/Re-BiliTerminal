@@ -2237,6 +2237,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qookieHud.setPlaying(isPlaying);
             qookieHud.setClockShown(SharedPreferencesUtil.getBoolean("player_show_clock", true));
             qookieHud.setProgressText(progress_str != null ? progress_str : "");
+            qookieHud.setOnlineShown(SharedPreferencesUtil.getBoolean("player_show_online", false));
             qookieHud.setOnline(online_number != null ? online_number : "");
             syncQookieToggleStates();
         } catch (Throwable t) {
@@ -6220,6 +6221,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
         stoppedInBackground = false;
+        if (qookieHud != null) {
+            qookieHud.setOnlineShown(SharedPreferencesUtil.getBoolean("player_show_online", false));
+        }
         scheduleSurfaceRecovery();
         //回前台补算一次画面尺寸：切后台期间 Surface/窗口可能已重建，而布局还停在
         //onPrepared 当时算出的结果上（表现是「载入中切后台再回来画面比例奇怪」）。
