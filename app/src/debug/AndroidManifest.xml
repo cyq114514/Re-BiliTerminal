@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preflight branch only: do not include this manifest in the production PR. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="com.RobinNotBad.BiliClient.activity.player.PlayerActivity"
+            android:hardwareAccelerated="false" />
+    </application>
+</manifest>
