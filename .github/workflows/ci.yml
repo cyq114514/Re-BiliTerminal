@@ -217,6 +217,7 @@ jobs:
       UI_SHAPE: ${{ matrix.shape }}
       UI_APK_DIR: ui-apk
       UI_REPORT_DIR: ui-report
+      UI_ACCEPTANCE_RUN: ${{ github.ref_name == 'test/search-compact-ci' && 'true' || 'false' }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
