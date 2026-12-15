@@ -71,7 +71,11 @@ final class WearHomeRoundTrip {
         Throwable primary = null;
         try {
             restore = true;
-            assertTrue("System HOME input was not accepted", device.pressHome());
+            // UiDevice's return value reflects an accessibility window event, which Wear can
+            // omit even when Home actually stopped the page. The lifecycle is the assertion.
+            if (!device.pressHome()) {
+                Log.i(TAG, "Home accessibility event absent; verifying actual STOPPED state");
+            }
             awaitStage(instrumentation, activity, Stage.STOPPED);
             onMain(instrumentation, () -> {
                 assertEquals("Expected the original Activity still STOPPED during assertion",
