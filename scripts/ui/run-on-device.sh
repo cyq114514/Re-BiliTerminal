@@ -251,6 +251,11 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     EXPECTED_ARGS+=(--expect-class "$CACHE_TEST")
     TEST_ARGS+=(-e downloadDashFixture true)
 fi
+if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch ]]; then
+    DM_TEST=com.RobinNotBad.BiliClient.activity.message.PrivateMsgHistoryGestureDeviceTest
+    QUALIFIED_CLASSES+=("$DM_TEST")
+    EXPECTED_ARGS+=(--expect-class "$DM_TEST")
+fi
 TEST_CSV=$(IFS=,; echo "${QUALIFIED_CLASSES[*]}")
 
 # 若重复使用 host 报告目录，不允许上一轮 XML 使本轮未产出报告的运行通过。
