@@ -564,7 +564,8 @@ public class MenuActivity extends BaseActivity {
     }
 
     //新版菜单图标映射：优先复用项目现有矢量图标，缺失的（火焰/趋势/直播）为本次新增
-    private int menuIconRes(String key) {
+    /** 供 qookie 快捷面板复用：菜单键 → 图标（只引用 R 常量，static 安全）。 */
+    public static int menuIconRes(String key) {
         switch (key) {
             case "recommend":
                 return R.drawable.icon_home;

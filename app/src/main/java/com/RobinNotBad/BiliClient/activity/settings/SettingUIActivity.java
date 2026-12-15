@@ -342,8 +342,10 @@ public class SettingUIActivity extends BaseActivity {
             //按 key 重设页头负 margin，返回页面即生效，无需重启。
             SwitchMaterial titlebarFadeExempt = findViewById(R.id.switch_titlebar_fade_exempt);
             if (titlebarFadeExempt != null) {
+                //测37：渐隐黑豁免边距改为默认开启，与 BaseActivity.TITLEBAR_FADE_EXEMPT_DEFAULT 同源
                 titlebarFadeExempt.setChecked(SharedPreferencesUtil.getBoolean(
-                        SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT, false));
+                        SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT,
+                        com.RobinNotBad.BiliClient.activity.base.BaseActivity.TITLEBAR_FADE_EXEMPT_DEFAULT));
                 titlebarFadeExempt.setOnCheckedChangeListener((buttonView, isChecked) -> {
                     SharedPreferencesUtil.putBoolean(
                             SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT, isChecked);
@@ -458,13 +460,6 @@ public class SettingUIActivity extends BaseActivity {
                     MsgUtil.showMsg("圆形按钮" + (isChecked ? "显示" : "隐藏") + "名字\n重进我的页生效");
                 });
             }
-
-            SwitchMaterial quickSwipe = findViewById(R.id.switch_quick_swipe);
-            //默认关闭（与 BaseActivity 的读取口径保持一致）
-            quickSwipe.setChecked(SharedPreferencesUtil.getBoolean(
-                    SharedPreferencesUtil.QUICK_SWIPE_ENABLE, false));
-            quickSwipe.setOnCheckedChangeListener((buttonView, isChecked) ->
-                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QUICK_SWIPE_ENABLE, isChecked));
 
             bindFontControls();
             bgSwitch = findViewById(R.id.switch_bg_image);

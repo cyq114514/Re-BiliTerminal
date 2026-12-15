@@ -34,4 +34,20 @@ public final class PrivateMsgScrollHelper {
         int threshold = Math.max(0, topThresholdPx);
         return firstVisibleTop <= threshold;             // 首项已基本贴到列表顶（含 padding 容差）
     }
+
+    /**
+     * 测37：新私信到达是否因这次滚动收起输入区（输入框 / 弓形 composer）。
+     *
+     * <p>背景：{@code applyRefresh} 插入新消息后会 {@code smoothScrollToPosition}，
+     * 程序性滚动同样触发 {@code onScrolled(dy != 0)}。旧实现无差别地把这个 dy
+     * 当成「用户在翻消息」→ 收起输入框，于是正在打字时来一条新私信就把键盘/input
+     * 顶掉，等于打断输入状态。这里把「程序性滚动」与「用户真实滚动」分开：
+     * dy=0 或程序性滚动期间都不收起，只有用户主动滚动才收起。
+     *
+     * @param dy                 本次纵向滚动增量
+     * @param programmaticScroll 当前滚动是否由新消息插入/自动置底触发
+     */
+    public static boolean shouldHideComposerOnScroll(int dy, boolean programmaticScroll) {
+        return dy != 0 && !programmaticScroll;
+    }
 }

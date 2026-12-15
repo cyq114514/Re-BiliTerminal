@@ -35,4 +35,21 @@ public class PrivateMsgScrollHelperTest {
         assertFalse(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(0, 1, -10, -5));
         assertTrue(PrivateMsgScrollHelper.shouldLoadMoreOnDrag(0, 0, -10, -5));
     }
+
+    @Test
+    public void programmaticScrollNeverHidesComposer() {
+        // 测37：新消息插入/自动置底的程序性滚动，dy 再大也不收起输入区
+        assertFalse(PrivateMsgScrollHelper.shouldHideComposerOnScroll(30, true));
+        assertFalse(PrivateMsgScrollHelper.shouldHideComposerOnScroll(-30, true));
+        assertFalse(PrivateMsgScrollHelper.shouldHideComposerOnScroll(1, true));
+    }
+
+    @Test
+    public void userScrollHidesComposerButZeroDoesNot() {
+        // 用户真实滚动任一方向都收起；dy=0 不收起
+        assertTrue(PrivateMsgScrollHelper.shouldHideComposerOnScroll(6, false));
+        assertTrue(PrivateMsgScrollHelper.shouldHideComposerOnScroll(-2, false));
+        assertFalse(PrivateMsgScrollHelper.shouldHideComposerOnScroll(0, false));
+        assertFalse(PrivateMsgScrollHelper.shouldHideComposerOnScroll(0, true));
+    }
 }

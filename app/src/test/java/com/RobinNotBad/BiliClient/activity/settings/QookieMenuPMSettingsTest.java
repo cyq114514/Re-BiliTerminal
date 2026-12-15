@@ -95,6 +95,17 @@ public class QookieMenuPMSettingsTest {
     }
 
     @Test
+    public void pageStylePageHasQuickPanelSettings() {
+        List<SettingSection> s = SettingQookiePageActivity.buildSections(ctx());
+        //测37：右缘左滑快捷面板——单独开关 + 灵敏度 + 大小 + 功能自定义入口
+        assertTrue("应有快捷面板开关", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_ENABLE));
+        assertTrue("应有灵敏度设置", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_SENSITIVITY));
+        assertTrue("应有面板大小设置", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_SIZE));
+        assertTrue("应有功能自定义入口",
+                hasId(s, com.RobinNotBad.BiliClient.activity.settings.QookieQuickActionsActivity.class.getName()));
+    }
+
+    @Test
     public void pageStylePageIsRegisteredInSearchIndex() throws Exception {
         //qookie 页面样式页承载「屏幕正中滚动」，必须注册进设置搜索，
         //否则该开关搜不到。反射读 AUTO_PAGES 钉死注册。

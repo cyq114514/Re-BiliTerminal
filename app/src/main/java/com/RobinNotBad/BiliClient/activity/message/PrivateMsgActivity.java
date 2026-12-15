@@ -47,6 +47,7 @@ import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
+import com.RobinNotBad.BiliClient.util.PrivateMsgScrollHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 
@@ -119,6 +120,12 @@ public class PrivateMsgActivity extends BaseActivity {
     // 主线程提交和接收刷新；保留一个后续触发，确保发送成功或回到页面不会漏刷新。
     private boolean refreshInFlight;
     private boolean refreshAgain;
+
+    //测37：新消息插入/自动置底引起的程序性滚动标记。此期间 onScrolled 的 dy
+    //不代表「用户在翻消息」，不据此收起输入框/弓形 composer，避免打断正在输入的状态。
+    private boolean programmaticScroll;
+    private final Handler programmaticScrollHandler = new Handler(Looper.getMainLooper());
+    private final Runnable clearProgrammaticScroll = () -> programmaticScroll = false;
 
     //相册选图；回调在主线程，IO 与网络在 sendPic 里转后台线程
     private final ActivityResultLauncher<Intent> pickImageLauncher =
@@ -214,7 +221,12 @@ public class PrivateMsgActivity extends BaseActivity {
         msgView.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener() {
             @Override
             public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent event) {
-                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) setComposeExpanded(false);
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    //用户真实触摸即解除程序性滚动标记，之后滚动照常收起 composer
+                    programmaticScroll = false;
+                    programmaticScrollHandler.removeCallbacks(clearProgrammaticScroll);
+                    setComposeExpanded(false);
+                }
                 return false;
             }
         });
@@ -222,6 +234,14 @@ public class PrivateMsgActivity extends BaseActivity {
 
     private boolean getLongPressBottomPreference() {
         return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_PM_LONG_PRESS_BOTTOM, true);
+    }
+
+    /** 标记一段程序性滚动（新消息插入/自动置底），超时或用户真实触摸后自动解除。 */
+    private void beginProgrammaticScroll() {
+        programmaticScroll = true;
+        programmaticScrollHandler.removeCallbacks(clearProgrammaticScroll);
+        //置顶滚动是平滑滚动，通常 <600ms；留 1200ms 兜底，避免个别慢机型回调丢失后标记永久不消。
+        programmaticScrollHandler.postDelayed(clearProgrammaticScroll, 1200);
     }
 
     private void onQookieMessageScroll(int dy) {
@@ -233,6 +253,8 @@ public class PrivateMsgActivity extends BaseActivity {
         // Layout-driven scroll callbacks also fire when messages are appended.
         // Only user scroll should dismiss the composer, not async refresh or IME resize.
         if (msgView.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) return;
+        //测37：新私信插入/自动置底的程序性滚动不收起 composer。
+        if (!PrivateMsgScrollHelper.shouldHideComposerOnScroll(dy, programmaticScroll)) return;
         int dp = Math.max(1, Math.min(240, SharedPreferencesUtil.getInt(
                 SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP,
                 SettingQookiePrivateMsgActivity.HIDE_THRESHOLD_DEFAULT)));
@@ -369,6 +391,9 @@ public class PrivateMsgActivity extends BaseActivity {
                             super.onScrollStateChanged(recyclerView, newState);
                             switch (newState) {
                                 case RecyclerView.SCROLL_STATE_DRAGGING:
+                                    //测37：用户开始拖动 = 真实滚动，解除新消息的程序性滚动标记
+                                    programmaticScroll = false;
+                                    programmaticScrollHandler.removeCallbacks(clearProgrammaticScroll);
                                     //测32：加载更多判定已从「进入 DRAGGING 的那一瞬间」移到 onScrolled 每帧。
                                     //原因：下拉到顶是拖动过程中逐渐发生的，stateChanged 只在手指按下时触发一次，
                                     //且用的是上一次残留的 lastScrollDy，导致到顶后再也检测不到 → 无法加载更多。
@@ -415,7 +440,8 @@ public class PrivateMsgActivity extends BaseActivity {
                             //测29改为**任一方向、任意幅度的纵向滚动都收起**（阈值 6 在圆屏慢速
                             //拖动时单帧 dy 常只有 2~3，正是"滑了却不收"的残留原因）；且无论当前
                             //是否已收起，先撤掉待显示定时器，避免刚收起又被上一次 IDLE 排的定时器弹回。
-                            if (dy != 0) {
+                            //测37：程序性滚动（新消息插入/自动置底）不收起输入框，避免打断正在输入。
+                            if (PrivateMsgScrollHelper.shouldHideComposerOnScroll(dy, programmaticScroll)) {
                                 if (animTimer != null) { animTimer.cancel(); animTimer = null; }
                                 if (animVisible && layout_input != null) {
                                     animVisible = false;
@@ -625,6 +651,7 @@ public class PrivateMsgActivity extends BaseActivity {
         refreshAgain = false;
         refreshTicker.stop();
         composeHandler.removeCallbacks(restoreComposeButton);
+        programmaticScrollHandler.removeCallbacks(clearProgrammaticScroll);
         if (bowSendButton != null) {
             bowSendButton.setVisibility(View.VISIBLE);
             qookieScrollDistance = 0;
@@ -665,6 +692,7 @@ public class PrivateMsgActivity extends BaseActivity {
         destroyed = true;
         refreshTicker.stop();
         composeHandler.removeCallbacks(restoreComposeButton);
+        programmaticScrollHandler.removeCallbacks(clearProgrammaticScroll);
         //animTimer 由聊天动画创建，不取消的话会在页面销毁后继续持有 Activity
         if (animTimer != null) animTimer.cancel();
         animTimer = null;
@@ -739,6 +767,9 @@ public class PrivateMsgActivity extends BaseActivity {
         java.util.Set<Long> seen = new java.util.HashSet<>();
         for (PrivateMessage m : list) seen.add(PrivateMsgAdapter.keyOf(m));
         int added = 0;
+        //测37：插入新消息与随后的自动置底都是程序性滚动，期间 onScrolled 的 dy
+        //不应当成「用户在翻消息」收起输入区；先置标记，滚动稳定后再清。
+        if (!newList.isEmpty()) beginProgrammaticScroll();
         for (PrivateMessage msg : newList) {
             if (msg == null || !seen.add(PrivateMsgAdapter.keyOf(msg))) continue;
             list.add(msg);

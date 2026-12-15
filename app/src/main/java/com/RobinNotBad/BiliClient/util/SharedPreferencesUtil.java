@@ -126,6 +126,15 @@ public class SharedPreferencesUtil {
     // 本地保留：菜单呼出隐藏内容 / 呼出灵敏度（上游主线尚未纳入设置项）
     public static final String QOOKIE_MENU_HIDE_CONTENT = "qookie_menu_hide_content";
     public static final String QOOKIE_MENU_SENSITIVITY = "qookie_menu_sensitivity";
+    // —— 测37：右缘左滑 qookie 快捷面板（替换旧 2×2 快捷操作）——
+    /** 快捷面板单独开关。默认关（右缘手势易误触，沿用旧快捷面板的默认口径）。 */
+    public static final String QOOKIE_QUICK_ENABLE = "qookie_quick_enable";
+    /** 呼出灵敏度：触发所需最小横向滑动距离(dp)，越小越灵敏。默认 70。 */
+    public static final String QOOKIE_QUICK_SENSITIVITY = "qookie_quick_sensitivity";
+    /** 面板大小：弧槽按钮尺寸缩放百分比(60~160)，100 = 基准。默认 100。 */
+    public static final String QOOKIE_QUICK_SIZE = "qookie_quick_size";
+    /** 自定义动作 id 串（逗号分隔），见 QookieQuickActions。 */
+    public static final String QOOKIE_QUICK_ACTIONS = "qookie_quick_actions";
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
     public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
     public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";

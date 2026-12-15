@@ -1,0 +1,120 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+
+/**
+ * 测37 回归契约：时间/标题置顶抬 Z、渐隐黑豁免边距默认开、新私信不打断输入、
+ * qookie 右缘快捷面板替换旧快捷操作。源码契约防止回退（嵌在生命周期方法里，抽不出纯函数）。
+ */
+@RunWith(RobolectricTestRunner.class)
+public class Measure37RegressionTest {
+
+    private static String readFile(String relPath) {
+        File dir = new File(System.getProperty("user.dir", ".")).getAbsoluteFile();
+        for (int up = 0; up < 6 && dir != null; up++) {
+            File found = new File(dir, relPath);
+            if (found.isFile()) {
+                try {
+                    return new String(Files.readAllBytes(found.toPath()), StandardCharsets.UTF_8);
+                } catch (Exception e) {
+                    fail("读取文件失败：" + found + " -> " + e);
+                }
+            }
+            dir = dir.getParentFile();
+        }
+        fail("找不到文件：" + relPath);
+        return "";
+    }
+
+    private static String readSource(String relPath) {
+        String full = "src/main/java/com/RobinNotBad/BiliClient/" + relPath;
+        File dir = new File(System.getProperty("user.dir", ".")).getAbsoluteFile();
+        for (int up = 0; up < 6 && dir != null; up++) {
+            File direct = new File(dir, full);
+            File underApp = new File(dir, "app/" + full);
+            File found = direct.isFile() ? direct : (underApp.isFile() ? underApp : null);
+            if (found != null) {
+                try {
+                    return new String(Files.readAllBytes(found.toPath()), StandardCharsets.UTF_8);
+                } catch (Exception e) {
+                    fail("读取源码失败：" + found + " -> " + e);
+                }
+            }
+            dir = dir.getParentFile();
+        }
+        fail("找不到源码文件：" + relPath);
+        return "";
+    }
+
+    @Test
+    public void topTextsAreBroughtToFrontAndRaised() {
+        String src = readSource("activity/base/BaseActivity.java");
+        assertTrue("应有 raiseTopTextsToFront 方法", src.contains("raiseTopTextsToFront()"));
+        int at = src.indexOf("private void raiseTopTextsToFront()");
+        assertTrue(at >= 0);
+        int end = src.indexOf("\n    }", at);
+        String body = src.substring(at, end);
+        assertTrue("标题应 bringToFront", body.contains("title.bringToFront()"));
+        assertTrue("时钟应 bringToFront", body.contains("clock.bringToFront()"));
+        assertTrue("应抬 elevation", body.contains("setElevation"));
+        assertTrue("应抬 translationZ", body.contains("setTranslationZ"));
+        assertTrue("setRound 应调用抬升", src.contains("raiseTopTextsToFront();"));
+    }
+
+    @Test
+    public void fadeExemptDefaultsTrue() {
+        assertTrue("渐隐黑豁免边距默认应为 true",
+                BaseActivity.TITLEBAR_FADE_EXEMPT_DEFAULT);
+        String ui = readSource("activity/settings/SettingUIActivity.java");
+        assertTrue("设置页开关默认值应引用同源常量",
+                ui.contains("BaseActivity.TITLEBAR_FADE_EXEMPT_DEFAULT"));
+    }
+
+    @Test
+    public void newMessageScrollGuardIsWired() {
+        String src = readSource("activity/message/PrivateMsgActivity.java");
+        assertTrue("插入新消息前应标记程序性滚动", src.contains("beginProgrammaticScroll()"));
+        assertTrue("qookie composer 应用守卫", src.contains("shouldHideComposerOnScroll(dy, programmaticScroll)"));
+        assertTrue("非 qookie 输入框应用守卫", src.contains("shouldHideComposerOnScroll(dy, programmaticScroll)"));
+    }
+
+    @Test
+    public void oldQuickPanelReplacedByQookieArc() {
+        String base = readSource("activity/base/BaseActivity.java");
+        assertTrue("应挂 qookie 弧形面板", base.contains("new QookieQuickPanelView(this)"));
+        assertTrue("手势应读新开关", base.contains(SharedPreferencesUtil_QOOKIE_QUICK_ENABLE));
+        assertTrue("旧 2×2 面板方法应删除", !base.contains("showQuickPanel2x2"));
+        assertFalse("不应再读旧 QUICK_SWIPE_ENABLE", base.contains("SharedPreferencesUtil.QUICK_SWIPE_ENABLE"));
+    }
+
+    private static final String SharedPreferencesUtil_QOOKIE_QUICK_ENABLE =
+            "SharedPreferencesUtil.QOOKIE_QUICK_ENABLE";
+
+    @Test
+    public void panelUsesThemeColorAndArcFade() {
+        String view = readSource("ui/widget/QookieQuickPanelView.java");
+        assertTrue("图标应取主题色", view.contains("ThemeManager.getPrimary()"));
+        assertTrue("应有弧线渐隐", view.contains("slotFadeAlpha"));
+        assertTrue("点击菜单动作先收起", view.contains("QookieQuickActions.shouldDismissOnClick(id)"));
+    }
+
+    @Test
+    public void quickActionsActivityRegisteredInManifest() {
+        String manifest = readFile("app/src/main/AndroidManifest.xml");
+        assertTrue("功能自定义页应注册进清单",
+                manifest.contains("QookieQuickActionsActivity"));
+    }
+}

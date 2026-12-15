@@ -32,6 +32,22 @@ public class SettingQookiePageActivity extends RefreshListActivity {
         list.add(new SettingSection("input_int", "上下内缩距离",
                 SharedPreferencesUtil.SCREEN_CENTER_GAP_DP,
                 "单位 dp，列表上下固定内缩距离；内容可完整滚入不被裁切、供页眉页尾提示留位，默认 40；改后重进页面生效", "40"));
+
+        //测37：右缘左滑 qookie 弧形快捷面板（替换旧 2×2 快捷操作）
+        list.add(new SettingSection("divider", "", "", "", ""));
+        list.add(new SettingSection("title", "右缘快捷面板", "", "", ""));
+        list.add(new SettingSection("switch", "启用快捷面板",
+                SharedPreferencesUtil.QOOKIE_QUICK_ENABLE,
+                "从右边缘左滑打开弧形快捷面板；默认关以减少误触，返回页面即生效", "false"));
+        list.add(new SettingSection("input_int", "呼出灵敏度",
+                SharedPreferencesUtil.QOOKIE_QUICK_SENSITIVITY,
+                "触发所需最小横向滑动距离(dp)，越小越灵敏，默认 70；返回页面即生效", "70"));
+        list.add(new SettingSection("input_int", "面板大小",
+                SharedPreferencesUtil.QOOKIE_QUICK_SIZE,
+                "按钮与弧线缩放百分比(60~160)，100 为基准，默认 100；返回页面即生效", "100"));
+        list.add(new SettingSection("open", "自定义功能",
+                QookieQuickActionsActivity.class.getName(),
+                "选择面板里显示哪些功能（返回/菜单/刷新/回顶/关软件/各页面入口）", ""));
         //渐隐黑豁免界面边距开关已移到「设置 → 界面设置」顶栏渐隐黑下方，且不再要求 qookie 前置条件。
         return list;
     }
