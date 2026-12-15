@@ -722,7 +722,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void offerCompatibleOnce(String reason, int token, Runnable playCompatible) {
         if (destroyed || isFinishing() || token != switchToken) return;
-        new androidx.appcompat.app.AlertDialog.Builder(this)
+        new AdaptiveDialog.Builder(this)
                 .setTitle("强制画质无法播放")
                 .setMessage(reason)
                 .setNegativeButton("取消", null)
@@ -9213,7 +9213,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (destroyed || isFinishing() || !context.isCurrent()
                 || !canRefreshSource() || !IjkBackend.dashEnabled()) return;
         String label = PlaybackQualityPolicy.qualityLabel(quality);
-        new androidx.appcompat.app.AlertDialog.Builder(this)
+        new AdaptiveDialog.Builder(this)
                 .setTitle("尝试" + (label == null ? "该画质" : " " + label) + "？")
                 .setMessage("该档未通过设备解码检查。尝试后可能卡顿、黑屏或无法播放，也可能更耗电、发热。只尝试本次，不更改默认画质。")
                 .setNegativeButton("取消", null)

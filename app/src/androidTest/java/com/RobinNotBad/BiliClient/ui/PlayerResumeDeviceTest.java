@@ -28,11 +28,15 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.uiautomator.By;
 import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.Until;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue;
+import com.RobinNotBad.BiliClient.api.PlaybackQualityInventory;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import java.io.File;
@@ -135,6 +139,137 @@ public class PlayerResumeDeviceTest {
                         after.containsColor() && after.fingerprint != detached.fingerprint);
             }
         }
+    }
+
+    @Test(timeout = 65000)
+    public void qualityDialogsWorkUnderNativePlayerTheme() throws Exception {
+        final long testAid = 91003L, testCid = 309L;
+        final String chipText = "1080P60 测试档";
+        final String wbi = "01234567890123456789012345678901";
+        final String[] keys = {"player_dash", "play_qn", "play_qn_mobile", "play_qn_wifi",
+                "wbi_mixin_key", "last_wbi_time", "privacy_mode"};
+        java.util.Map<String, ?> saved = prefs.getAll();
+        assertTrue(prefs.edit().putBoolean("player_dash", true).putInt("play_qn", 32)
+                .putInt("play_qn_mobile", -1).putInt("play_qn_wifi", -1)
+                .putString("wbi_mixin_key", wbi).putLong("last_wbi_time", System.currentTimeMillis())
+                .putBoolean("privacy_mode", true).putBoolean("player_loop", true).commit());
+        CountDownLatch manualRequest = new CountDownLatch(1), compatibleRequest = new CountDownLatch(1);
+        String localUrl = JSONObject.quote(intent().getStringExtra("url"));
+        OkHttpClient fixture = new OkHttpClient.Builder().addInterceptor(chain -> {
+            okhttp3.Request request = chain.request();
+            okhttp3.HttpUrl uri = request.url();
+            String response = "{\"code\":-404}";
+            // Only the selected offline stream is supplied; no request leaves the device.
+            if ("GET".equals(request.method()) && "api.bilibili.com".equals(uri.host())
+                    && uri.encodedPath().endsWith("/playurl")
+                    && Long.toString(testAid).equals(uri.queryParameter("avid"))
+                    && Long.toString(testCid).equals(uri.queryParameter("cid"))) {
+                if ("116".equals(uri.queryParameter("qn"))) manualRequest.countDown();
+                if ("32".equals(uri.queryParameter("qn"))) compatibleRequest.countDown();
+                response = "{\"code\":0,\"data\":{\"timelength\":45000,\"quality\":32,"
+                        + "\"durl\":[{\"url\":" + localUrl + "}]}}";
+            }
+            return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("quality dialog fixture")
+                    .body(ResponseBody.create(MediaType.parse("application/json"), response)).build();
+        }).build();
+        Field instance = NetWorkUtil.class.getDeclaredField("INSTANCE");
+        instance.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        AtomicReference<OkHttpClient> processClient = (AtomicReference<OkHttpClient>) instance.get(null);
+        OkHttpClient oldClient = processClient.getAndSet(fixture);
+        UiDevice device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        java.lang.reflect.Constructor<PlaybackQualityInventory.Option> option =
+                PlaybackQualityInventory.Option.class.getDeclaredConstructor(int.class, String.class,
+                        PlaybackQualityInventory.State.class);
+        option.setAccessible(true);
+        PlaybackQualityInventory.Option candidate = option.newInstance(116, chipText,
+                PlaybackQualityInventory.State.DECODER_UNVERIFIED);
+        AtomicInteger token = new AtomicInteger();
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+            State playing = awaitFrames(player, 0, 0);
+            player.onActivity(activity -> {
+                try {
+                    field("isOnlineVideo").setBoolean(activity, true);
+                    field("aid").setLong(activity, testAid);
+                    field("cid").setLong(activity, testCid);
+                    field("actualQuality").setInt(activity, 32);
+                    field("currentQuality").setInt(activity, 32);
+                    field("fixedOnlineQuality").setInt(activity, 0);
+                    token.set(field("switchToken").getInt(activity));
+                    RecyclerView list = activity.findViewById(R.id.quality_selector_list);
+                    list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(activity,
+                            androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false));
+                    invokePlayer(activity, "renderQualitySelector",
+                            new Class<?>[]{java.util.List.class, String.class},
+                            java.util.Collections.singletonList(candidate), null);
+                    View card = (View) field("card_quality_selector").get(activity);
+                    invokePlayer(activity, "showFloatingCard", new Class<?>[]{View.class}, card);
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+
+            tapQualityText(device, chipText + " · 可尝试");
+            assertTrue("没有显示解码风险说明", device.wait(Until.hasObject(
+                    By.textStartsWith("该档未通过设备解码检查")), 5000L));
+            tapQualityText(device, "取消");
+            assertEquals("取消不能发起取流", 1L, manualRequest.getCount());
+            awaitFrames(player, playing.frames, playing.position);
+            awaitPlayerState(player, "取消改变了播放或清晰度", activity ->
+                    field("switchToken").getInt(activity) == token.get()
+                            && field("currentQuality").getInt(activity) == 32);
+
+            tapQualityText(device, chipText + " · 可尝试");
+            tapQualityText(device, "仍然尝试");
+            assertTrue("没有发起 1080P60 请求", manualRequest.await(8, TimeUnit.SECONDS));
+            awaitPlayerState(player, "手动确认没有只提交一次画质切换", activity ->
+                    field("switchToken").getInt(activity) == token.get() + 1);
+            assertEquals("手动切档不应修改默认画质", 32, prefs.getInt("play_qn", -1));
+
+            player.onActivity(activity -> {
+                try {
+                    field("fixedOnlineQuality").setInt(activity, 116);
+                    field("awaitingPlaybackSurface").setBoolean(activity, false);
+                    invokePlayer(activity, "onSourceFailure", new Class<?>[]{String.class}, "测试片源失败");
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            assertTrue("没有显示强制画质失败提示",
+                    device.wait(Until.hasObject(By.text("强制画质无法播放")), 5000L));
+            tapQualityText(device, "仅本次用兼容画质");
+            assertTrue("没有请求本次兼容画质", compatibleRequest.await(8, TimeUnit.SECONDS));
+            awaitPlayerState(player, "一次性兼容画质没有提交", activity ->
+                    field("switchToken").getInt(activity) == token.get() + 2
+                            && field("fixedOnlineQuality").getInt(activity) == 0);
+            assertEquals("一次性兼容画质不应修改默认画质", 32, prefs.getInt("play_qn", -1));
+        } finally {
+            processClient.set(oldClient);
+            SharedPreferences.Editor edit = prefs.edit();
+            for (String key : keys) {
+                Object old = saved.get(key);
+                if (old instanceof Integer) edit.putInt(key, (Integer) old);
+                else if (old instanceof Boolean) edit.putBoolean(key, (Boolean) old);
+                else if (old instanceof Long) edit.putLong(key, (Long) old);
+                else if (old instanceof String) edit.putString(key, (String) old);
+                else edit.remove(key);
+            }
+            edit.commit();
+        }
+    }
+
+    private static void tapQualityText(UiDevice device, String text) {
+        UiObject2 button = device.wait(Until.findObject(By.text(text)), 5000L);
+        assertNotNull("没有找到并显示按钮：" + text, button);
+        button.click();
+    }
+
+    private static void invokePlayer(PlayerActivity activity, String name, Class<?>[] parameters,
+                                     Object... arguments) throws ReflectiveOperationException {
+        Method method = PlayerActivity.class.getDeclaredMethod(name, parameters);
+        method.setAccessible(true);
+        method.invoke(activity, arguments);
     }
 
     private interface ReflectivePlayerCondition {
