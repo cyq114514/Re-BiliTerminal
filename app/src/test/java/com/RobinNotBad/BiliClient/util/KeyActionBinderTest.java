@@ -139,7 +139,7 @@ public class KeyActionBinderTest {
     @Test
     public void actionListsStayAlignedAndNeverEmpty() {
         String[] labels = KeyActionBinder.actionLabels();
-        assertEquals("动作键与动作名必须一一对应", 16, labels.length);
+        assertEquals("动作键与动作名必须一一对应", 17, labels.length);
         for (int i = 0; i < labels.length; i++) {
             assertNotNull("动作名不能为 null：" + i, labels[i]);
             assertFalse("动作名不能为空串：" + i, labels[i].isEmpty());
@@ -176,6 +176,25 @@ public class KeyActionBinderTest {
         KeyActionBinder.bind(KEY, KeyActionBinder.ACTION_PLAY_PAUSE);
         assertTrue("描述里应有中文动作名：",
                 KeyActionBinder.describeBindings().contains("耳机键 → 播放/暂停"));
+    }
+
+    @Test
+    public void quickPanelActionIsBindable() {
+        //本轮：联动按键可呼出 qookie 快捷入口，动作在列表末尾、有中文名、映射可展示。
+        String[] labels = KeyActionBinder.actionLabels();
+        boolean hasQuick = false;
+        for (String label : labels) {
+            if ("快捷入口".equals(label)) hasQuick = true;
+        }
+        assertTrue("应有「快捷入口」动作", hasQuick);
+        assertEquals(KeyActionBinder.ACTION_QUICK_PANEL, KeyActionBinder.actionKey(16));
+        assertTrue(KeyActionBinder.quickPanelAction(KeyActionBinder.ACTION_QUICK_PANEL));
+        assertFalse(KeyActionBinder.quickPanelAction(KeyActionBinder.ACTION_BACK));
+
+        enableBinding(true);
+        KeyActionBinder.bind(KEY, KeyActionBinder.ACTION_QUICK_PANEL);
+        assertTrue("描述里应有中文动作名：",
+                KeyActionBinder.describeBindings().contains("耳机键 → 快捷入口"));
     }
 
     @Test

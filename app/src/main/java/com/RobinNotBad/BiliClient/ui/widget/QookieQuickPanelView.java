@@ -2,6 +2,8 @@ package com.RobinNotBad.BiliClient.ui.widget;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -35,11 +37,13 @@ import java.util.List;
  * <p>样式沿用播放器右侧「更多」弧槽：固定步距角排布、边缘渐隐、图标取主题色。
  * 测38 变化：
  * <ul>
- *   <li>滚动方向修正：手指向上滑（dy&lt;0）时 scroll 减小、按钮随之上移，所见跟随手指；表冠同向；</li>
+ *   <li>滚动方向修正：手指向上滑（dy&lt;0）时 scroll 减小、按钮随之上移，所见跟随手指；</li>
  *   <li>整体圆心再右移一些，露出更多按钮；名称显示在按钮右侧且可开关；背后画一条弧形轨道背景；</li>
  *   <li>表冠（旋转编码器）滚动由宿主 Activity 转发 onCrownScroll 实现；</li>
  *   <li>测39：撤销测38加的右侧收起按钮（改为点击空白/右滑收起）；名称移到按钮右侧并可开关；</li>
- *   <li>测39补充：呼出/收起加入弹出动画（右侧滑入 + 淡入 + 放大），收起时反向淡出。</li>
+ *   <li>测39补充：呼出/收起加入弹出动画（右侧滑入 + 淡入 + 放大），收起时反向淡出；</li>
+ *   <li>本轮：动画改为只改 alpha/平移/缩放等渲染属性，不再每帧 layoutSlots，低配机更流畅；
+ *       表冠方向按真机修正，联动按键可呼出本面板；整体水平坐标与右侧名称字号可在设置里调节。</li>
  * </ul>
  */
 public class QookieQuickPanelView extends FrameLayout {
@@ -61,8 +65,13 @@ public class QookieQuickPanelView extends FrameLayout {
     static final int LABEL_WIDTH_DP = 96;
     /** 测39：图标右缘与名称左缘之间的间距(dp)。 */
     static final float LABEL_GAP_DP = 4f;
-    /** 测38：名称文字大小(sp)，次级文字。 */
+    /** 名称文字默认大小(sp)，次级文字。 */
     static final float LABEL_TEXT_SP = 11f;
+    /** 本轮：整体水平偏移限幅(dp)，正右负左。 */
+    static final float OFFSET_LIMIT_DP = 240f;
+    /** 本轮：名称字号限幅(sp)。 */
+    static final float LABEL_SP_MIN = 8f;
+    static final float LABEL_SP_MAX = 24f;
 
     /** 测39补充：弹出/收起动画时长。 */
     static final long POP_ANIM_DURATION_MS = 220L;
@@ -101,6 +110,8 @@ public class QookieQuickPanelView extends FrameLayout {
     private View scrollOverlay;
     private Paint trackPaint;
     private boolean labelsEnabled = true;   // 测39：按钮名称是否显示，默认开
+    private float horizontalOffsetDp = 0f;  // 本轮：整体水平偏移，正右负左
+    private float labelTextSizeSp = LABEL_TEXT_SP;  // 本轮：右侧名称字号
     private float scroll = 0f;          // 当前居中槽位的浮点下标
     private float scrollMax = 0f;
     private boolean showing;
@@ -116,9 +127,9 @@ public class QookieQuickPanelView extends FrameLayout {
     //测38：松手后把 scroll 平滑吸附到最近整数槽
     private ValueAnimator settleAnimator;
 
-    //测39补充：呼出/收起的弹出动画；popScale 叠加在弧槽按钮本身的渐隐缩放之上。
+    //测39补充：呼出/收起的弹出动画。本轮改为 ObjectAnimator 只驱动 View 的渲染属性
+    //（alpha/translationX/scaleX/scaleY），不再每帧回调 layoutSlots，低配机不掉帧。
     private ValueAnimator popAnimator;
-    private float popScale = 1f;
     private boolean hasPopState;   // 首次 show 用默认起点；之后从当前状态平滑续接
 
     public QookieQuickPanelView(@NonNull Context context) {
@@ -193,6 +204,29 @@ public class QookieQuickPanelView extends FrameLayout {
 
     public boolean isLabelsEnabled() { return labelsEnabled; }
 
+    /** 本轮：整体水平偏移(dp)，正数右移、负数左移；立即重排。 */
+    public void setHorizontalOffsetDp(float dp) {
+        float next = clampHorizontalOffsetDp(dp);
+        if (next == horizontalOffsetDp) return;
+        horizontalOffsetDp = next;
+        layoutSlots();
+    }
+
+    public float getHorizontalOffsetDp() { return horizontalOffsetDp; }
+
+    /** 本轮：右侧名称字号(sp)；立即更新所有名称并重排。 */
+    public void setLabelTextSizeSp(float sp) {
+        float next = clampLabelTextSizeSp(sp);
+        if (next == labelTextSizeSp) return;
+        labelTextSizeSp = next;
+        for (TextView label : slotLabels) {
+            label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, labelTextSizeSp);
+        }
+        layoutSlots();
+    }
+
+    public float getLabelTextSizeSp() { return labelTextSizeSp; }
+
     public void setActions(List<Action> list) {
         actions.clear();
         if (list != null) actions.addAll(list);
@@ -208,15 +242,19 @@ public class QookieQuickPanelView extends FrameLayout {
         stopPopAnimator();
         showing = true;
         //首次呼出：从右侧外一点、透明、略缩小的状态弹入；再次呼出则从当前中断状态续接。
+        float startAlpha = getAlpha();
+        float startTx = getTranslationX();
+        float startScale = getScaleX();
         if (!hasPopState) {
-            setAlpha(0f);
-            setTranslationX(DesignTokens.dp(getContext(), POP_TRANSLATION_DP));
-            popScale = POP_SCALE_START;
+            startAlpha = 0f;
+            startTx = DesignTokens.dp(getContext(), POP_TRANSLATION_DP);
+            startScale = popScaleAt(0f);
+            setAlpha(startAlpha);
+            setTranslationX(startTx);
+            setScaleX(startScale);
+            setScaleY(startScale);
             hasPopState = true;
         }
-        final float startAlpha = getAlpha();
-        final float startTx = getTranslationX();
-        final float startScale = popScale;
         setVisibility(View.VISIBLE);
         scrollOverlay.setVisibility(View.VISIBLE);
         //测38修复：首次 addView 尚未测量(getWidth()=0)时 setActions 里的 layoutSlots 会提前
@@ -225,14 +263,20 @@ public class QookieQuickPanelView extends FrameLayout {
         layoutSlots();
         post(this::layoutSlots);
 
-        popAnimator = ValueAnimator.ofFloat(0f, 1f);
+        //低配优化：只改渲染属性，不触发 measure/layout/draw 重建，由合成线程直接插值。
+        popAnimator = ObjectAnimator.ofPropertyValuesHolder(this,
+                PropertyValuesHolder.ofFloat(View.ALPHA, startAlpha, 1f),
+                PropertyValuesHolder.ofFloat(View.TRANSLATION_X, startTx, 0f),
+                PropertyValuesHolder.ofFloat(View.SCALE_X, startScale, 1f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, startScale, 1f));
         popAnimator.setDuration(POP_ANIM_DURATION_MS);
-        popAnimator.addUpdateListener(animation -> {
-            float p = (Float) animation.getAnimatedValue();
-            setAlpha(startAlpha + (1f - startAlpha) * p);
-            setTranslationX(startTx * (1f - p));
-            popScale = startScale + (1f - startScale) * p;
-            layoutSlots();
+        //低配机：动画期间提升为硬件层，缩放/平移只做合成；结束立即释放。
+        setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        popAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                setLayerType(View.LAYER_TYPE_NONE, null);
+            }
         });
         popAnimator.start();
     }
@@ -244,24 +288,24 @@ public class QookieQuickPanelView extends FrameLayout {
         stopSettle();
         final float startAlpha = getAlpha();
         final float startTx = getTranslationX();
-        final float startScale = popScale;
+        final float startScale = getScaleX();
         final float targetTx = DesignTokens.dp(getContext(), POP_TRANSLATION_DP);
+        final float targetScale = popScaleAt(0f);
         //保持在最上层的浮层直到动画结束再 GONE；onDismiss 仍立即回调（原有契约）。
         setVisibility(View.VISIBLE);
         if (listener != null) listener.onDismiss();
 
-        popAnimator = ValueAnimator.ofFloat(0f, 1f);
+        popAnimator = ObjectAnimator.ofPropertyValuesHolder(this,
+                PropertyValuesHolder.ofFloat(View.ALPHA, startAlpha, 0f),
+                PropertyValuesHolder.ofFloat(View.TRANSLATION_X, startTx, targetTx),
+                PropertyValuesHolder.ofFloat(View.SCALE_X, startScale, targetScale),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, startScale, targetScale));
         popAnimator.setDuration(DISMISS_ANIM_DURATION_MS);
-        popAnimator.addUpdateListener(animation -> {
-            float p = (Float) animation.getAnimatedValue();
-            setAlpha(startAlpha * (1f - p));
-            setTranslationX(startTx + (targetTx - startTx) * p);
-            popScale = startScale + (POP_SCALE_START - startScale) * p;
-            layoutSlots();
-        });
+        setLayerType(View.LAYER_TYPE_HARDWARE, null);
         popAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
+                setLayerType(View.LAYER_TYPE_NONE, null);
                 setVisibility(View.GONE);
                 scrollOverlay.setVisibility(View.GONE);
             }
@@ -276,6 +320,7 @@ public class QookieQuickPanelView extends FrameLayout {
             popAnimator.removeAllListeners();
             popAnimator.cancel();
             popAnimator = null;
+            setLayerType(View.LAYER_TYPE_NONE, null);   //被中断时也要释放硬件层
         }
     }
 
@@ -292,6 +337,9 @@ public class QookieQuickPanelView extends FrameLayout {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        //缩放锚点放在屏幕右缘中点：面板从边缘「长出来」，缩放时弧槽不会被拽向屏幕中心。
+        setPivotX(w);
+        setPivotY(h / 2f);
         layoutSlots();
     }
 
@@ -305,7 +353,8 @@ public class QookieQuickPanelView extends FrameLayout {
         int buttonPx = DesignTokens.dp(getContext(), BASE_BUTTON_DP * sizePercent / 100f);
         int radiusPx = DesignTokens.dp(getContext(), BASE_RADIUS_DP * sizePercent / 100f);
         //测38：轨道圆心再往右移一些（除数从 3 → 2.2），更多按钮露进屏幕内。
-        int cx = getWidth() + Math.round(radiusPx / ORBIT_RIGHT_DIVISOR);
+        int offsetPx = DesignTokens.dp(getContext(), horizontalOffsetDp);
+        int cx = orbitCenterX(getWidth(), radiusPx, offsetPx);
         int cy = getHeight() / 2;
 
         for (int slot = 0; slot < VISIBLE_SLOTS; slot++) {
@@ -336,10 +385,9 @@ public class QookieQuickPanelView extends FrameLayout {
             int[] pos = slotPosition(angle, cx, cy, radiusPx);
             b.setVisibility(View.VISIBLE);
             b.setAlpha(alpha);
-            //测39补充：弹出动画的 popScale 叠加在弧边渐隐缩放之上。
-            float scale = scaleForAlpha(alpha) * popScale;
-            b.setScaleX(scale);
-            b.setScaleY(scale);
+            //弧边渐隐缩放；弹出动画只改父 View 渲染属性，不在这里每帧重算。
+            b.setScaleX(scaleForAlpha(alpha));
+            b.setScaleY(scaleForAlpha(alpha));
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) b.getLayoutParams();
             if (lp == null) {
                 lp = new FrameLayout.LayoutParams(buttonPx, buttonPx);
@@ -364,13 +412,13 @@ public class QookieQuickPanelView extends FrameLayout {
                 label.setVisibility(View.GONE);
                 continue;
             }
-            int labelW = DesignTokens.dp(getContext(), LABEL_WIDTH_DP);
+            //名称变粗放大时同步加宽文本区，避免提前省略号
+            int labelW = DesignTokens.dp(getContext(),
+                    LABEL_WIDTH_DP * labelTextSizeSp / LABEL_TEXT_SP);
             int labelH = DesignTokens.dp(getContext(), 20f);
             int gap = DesignTokens.dp(getContext(), LABEL_GAP_DP);
             label.setVisibility(View.VISIBLE);
             label.setAlpha(alpha);
-            label.setScaleX(popScale);
-            label.setScaleY(popScale);
             label.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
             FrameLayout.LayoutParams llp = (FrameLayout.LayoutParams) label.getLayoutParams();
             if (llp == null) {
@@ -400,7 +448,8 @@ public class QookieQuickPanelView extends FrameLayout {
         if (trackPaint == null || actions.isEmpty() || getWidth() <= 0) return;
         int buttonPx = DesignTokens.dp(getContext(), BASE_BUTTON_DP * sizePercent / 100f);
         int radiusPx = DesignTokens.dp(getContext(), BASE_RADIUS_DP * sizePercent / 100f);
-        int cx = getWidth() + Math.round(radiusPx / ORBIT_RIGHT_DIVISOR);
+        int offsetPx = DesignTokens.dp(getContext(), horizontalOffsetDp);
+        int cx = orbitCenterX(getWidth(), radiusPx, offsetPx);
         int cy = getHeight() / 2;
         trackPaint.setColor(trackColor(ThemeManager.getPrimary()));
         RectF oval = new RectF(cx - radiusPx, cy - radiusPx, cx + radiusPx, cy + radiusPx);
@@ -463,14 +512,15 @@ public class QookieQuickPanelView extends FrameLayout {
     }
 
     /**
-     * 测38：表冠（旋转编码器）沿弧滚动，一格(axis≈±1)对应一个槽位。
-     * 正轴值对应「上滚」→ 与手指上滑同向（scroll 减小）；返回 true 表示已消费。
+     * 表冠（旋转编码器）沿弧滚动，一格(axis≈±1)对应一个槽位。
+     * 真机表冠 axis 符号与最初假设相反：axis>0 时应让 scroll 增大，故用「加」。
+     * 返回 true 表示已消费。
      */
     public boolean onCrownScroll(float axisValue) {
         if (!showing || getVisibility() != View.VISIBLE || axisValue == 0f) return false;
         stopSettle();
         float before = scroll;
-        scroll = clampScroll(scroll - axisValue * CROWN_SLOTS_PER_TICK);
+        scroll = clampScroll(scroll + axisValue * CROWN_SLOTS_PER_TICK);
         if (scroll == before) return false;   // 到头了，让事件继续给页面滚动
         layoutSlots();
         return true;
@@ -535,18 +585,33 @@ public class QookieQuickPanelView extends FrameLayout {
         return POP_SCALE_START + (1f - POP_SCALE_START) * p;
     }
 
-    /** 测38：轨道圆心 X（右缘外），除数越小越靠右。 */
+    /** 轨道圆心 X（右缘外），除数越小越靠右。 */
     static int orbitCenterX(int width, int radius) {
-        return width + Math.round(radius / ORBIT_RIGHT_DIVISOR);
+        return orbitCenterX(width, radius, 0);
     }
 
-    /** 测38：表冠滚动后的 scroll 值（axis>0 上滚 → scroll 减小）。 */
+    /** 本轮：在默认圆心上叠加水平偏移（px），正右负左。 */
+    static int orbitCenterX(int width, int radius, int offsetPx) {
+        return width + Math.round(radius / ORBIT_RIGHT_DIVISOR) + offsetPx;
+    }
+
+    /** 本轮：水平偏移限幅(dp)。 */
+    static float clampHorizontalOffsetDp(float dp) {
+        return Math.max(-OFFSET_LIMIT_DP, Math.min(OFFSET_LIMIT_DP, dp));
+    }
+
+    /** 本轮：名称字号限幅(sp)。 */
+    static float clampLabelTextSizeSp(float sp) {
+        return Math.max(LABEL_SP_MIN, Math.min(LABEL_SP_MAX, sp));
+    }
+
+    /** 本轮：表冠滚动后的 scroll 值（真机 axis>0 → scroll 增大，与旧假设相反）。 */
     static float crownScrollAfter(float scroll, float axisValue, float scrollMax) {
-        float next = scroll - axisValue * CROWN_SLOTS_PER_TICK;
+        float next = scroll + axisValue * CROWN_SLOTS_PER_TICK;
         return Math.max(0f, Math.min(scrollMax, next));
     }
 
-    /** 测38：手指滚动后的 scroll 值（向上滑 dy<0 → scroll 减小，与表冠同向）。 */
+    /** 手指滚动后的 scroll 值（向上滑 dy<0 → scroll 减小；表冠按真机符号单独处理）。 */
     static float dragScrollAfter(float startScroll, float dy, float pxPerSlot, float scrollMax) {
         float step = dy / Math.max(1f, pxPerSlot);
         return Math.max(0f, Math.min(scrollMax, startScroll + step));

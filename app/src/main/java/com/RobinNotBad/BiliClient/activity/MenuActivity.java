@@ -408,12 +408,16 @@ public class MenuActivity extends BaseActivity {
         //不再是「标题栏 + 下方轮盘」的两段式布局。取消时再还原标题栏。
         parent.addView(wheelMenu, params);
         //测33：菜单打开加淡入+轻微缩放动画：0.9倍放大到 1，避免生硬铺上来。
+        //本轮低配优化：动画期间提升到硬件层，只合成不重绘；结束即释放，避免低配机每帧重画整屏轮盘。
         wheelMenu.setAlpha(0f);
         wheelMenu.setScaleX(0.9f);
         wheelMenu.setScaleY(0.9f);
+        wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
                 .setDuration(180).setInterpolator(
-                        new android.view.animation.DecelerateInterpolator()).start();
+                        new android.view.animation.DecelerateInterpolator())
+                .withEndAction(() -> wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null))
+                .start();
         title.setVisibility(View.GONE);
         standardMenu.setVisibility(View.GONE);
         int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);

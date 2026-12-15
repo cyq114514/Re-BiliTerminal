@@ -805,7 +805,7 @@ public class BaseActivity extends AppCompatActivity {
                     }
                     @Override
                     public void onDismiss() {
-                        //面板已自行 setVisibility(GONE)，这里无需再改 DecorView
+                        //面板收起动画结束后自行 GONE，这里无需再改 DecorView
                     }
                 });
                 decor.addView(quickPanel, new FrameLayout.LayoutParams(
@@ -816,12 +816,22 @@ public class BaseActivity extends AppCompatActivity {
             //测39：名称右侧显示开关，默认开
             boolean labels = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_LABELS, true);
             quickPanel.setLabelsEnabled(labels);
+            //本轮：整体水平偏移（可左/右移）与右侧名称字号
+            quickPanel.setHorizontalOffsetDp(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_OFFSET_X, 0));
+            quickPanel.setLabelTextSizeSp(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_LABEL_SP, 11));
             quickPanel.setActions(buildQuickPanelActions());
             quickPanel.show();
         } catch (Throwable t) {
             Logu.e("quick", "快捷面板打开失败：" + t);
             MsgUtil.showMsg("快捷面板打开失败：" + t.getClass().getSimpleName());
         }
+    }
+
+    /** 供联动按键（KeyActionBinder）调用：呼出 qookie 快捷入口。 */
+    public void showQuickPanelFromKeyBinding() {
+        showQuickPanel();
     }
 
     /** 按配置串构造面板动作；给每个动作配上文案与图标。 */

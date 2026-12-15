@@ -48,6 +48,12 @@ public class SettingQookiePageActivity extends RefreshListActivity {
         list.add(new SettingSection("switch", "显示按钮名称",
                 SharedPreferencesUtil.QOOKIE_QUICK_LABELS,
                 "在每个按钮右侧显示功能名称；默认开，返回页面即生效", "true"));
+        list.add(new SettingSection("input_int", "水平位置偏移",
+                SharedPreferencesUtil.QOOKIE_QUICK_OFFSET_X,
+                "单位 dp，正数右移、负数左移，0 为默认；返回页面即生效", "0"));
+        list.add(new SettingSection("input_int", "名称字号",
+                SharedPreferencesUtil.QOOKIE_QUICK_LABEL_SP,
+                "按钮右侧名称文字大小(sp)，默认 11，范围 8~24；返回页面即生效", "11"));
         list.add(new SettingSection("open", "自定义功能",
                 QookieQuickActionsActivity.class.getName(),
                 "选择面板里显示哪些功能（返回/菜单/刷新/回顶/关软件/各页面入口）", ""));

@@ -229,19 +229,27 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         //实际是否启动动画由首次 onDraw 按真实宽度决定（见 ensureMarquee）。
         final java.lang.ref.WeakReference<RecyclerView> ref = new java.lang.ref.WeakReference<>(list);
         list.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) { }
+            @Override public void onViewAttachedToWindow(View v) { ensureMarquee(); }
             @Override public void onViewDetachedFromWindow(View v) { stopAnim(); }
         });
         marqueeRef = ref;
+        //不等首次 onDraw 才启动：部分页面装饰加得晚/首帧未触发绘制，
+        //过去要划一下页面才开跑，静止时文案卡住。布局完成后主动启动一次。
+        list.post(this::ensureMarquee);
     }
 
-    /** onDraw 首次确认有超长文案时启动动画（懒启动，避免短文案页空转耗电）。 */
+    /** 是否需要在留白区跑马灯（纯逻辑，供单测）：视图有效且文案比可用宽度长。 */
+    static boolean needsMarquee(float widestTextWidth, int viewWidth, int paddingPx) {
+        return viewWidth > 0 && widestTextWidth > viewWidth - paddingPx;
+    }
+
+    /** 确认有超长文案时启动动画（短文案页不空转耗电）；attach 后与 onDraw 都会调用。 */
     private void ensureMarquee() {
         if (!marqueeEnabled || marqueeAnimator != null || marqueeRef == null) return;
         RecyclerView rv = marqueeRef.get();
         if (rv == null || rv.getWidth() <= 0) return;
         float widest = Math.max(textPaint.measureText(topLine), textPaint.measureText(bottomLine));
-        if (widest <= rv.getWidth() - dp(16)) return; //放得下，保持静态
+        if (!needsMarquee(widest, rv.getWidth(), dp(16))) return; //放得下，保持静态
         startAnim(marqueeRef);
     }
 
@@ -257,7 +265,9 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         marqueeAnimator.addUpdateListener(a -> {
             marqueePhase = (float) a.getAnimatedValue();
             RecyclerView rv = ref.get();
-            if (rv != null) rv.invalidateItemDecorations();
+            //直接 invalidate 整张列表：invalidateItemDecorations 在部分页面/
+            //某些机型上不会触发重绘，表现成「不滚页面跑马灯就停住」。
+            if (rv != null) rv.invalidate();
         });
         marqueeAnimator.start();
     }

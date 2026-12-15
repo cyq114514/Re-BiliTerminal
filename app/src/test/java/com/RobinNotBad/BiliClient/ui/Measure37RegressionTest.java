@@ -156,4 +156,27 @@ public class Measure37RegressionTest {
         String setting = readSource("activity/settings/SettingQookiePageActivity.java");
         assertTrue("设置页应有名称开关项", setting.contains("QOOKIE_QUICK_LABELS"));
     }
+
+    @Test
+    public void quickPanelOffsetAndLabelSizeAreWired() {
+        String view = readSource("ui/widget/QookieQuickPanelView.java");
+        assertTrue("应有水平偏移 setter", view.contains("setHorizontalOffsetDp(float dp)"));
+        assertTrue("应有名称字号 setter", view.contains("setLabelTextSizeSp(float sp)"));
+        assertTrue("水平偏移应限幅", view.contains("clampHorizontalOffsetDp"));
+        assertTrue("字号应限幅", view.contains("clampLabelTextSizeSp"));
+
+        String base = readSource("activity/base/BaseActivity.java");
+        assertTrue("BaseActivity 应读取水平偏移", base.contains("QOOKIE_QUICK_OFFSET_X"));
+        assertTrue("BaseActivity 应读取名称字号", base.contains("QOOKIE_QUICK_LABEL_SP"));
+
+        String sp = readSource("util/SharedPreferencesUtil.java");
+        assertTrue("SP 应有水平偏移常量", sp.contains("QOOKIE_QUICK_OFFSET_X"));
+        assertTrue("SP 应有名称字号常量", sp.contains("QOOKIE_QUICK_LABEL_SP"));
+        String backup = readSource("util/SettingsBackupUtil.java");
+        assertTrue("备份白名单应含水平偏移", backup.contains("qookie_quick_offset_x"));
+        assertTrue("备份白名单应含名称字号", backup.contains("qookie_quick_label_sp"));
+        String setting = readSource("activity/settings/SettingQookiePageActivity.java");
+        assertTrue("设置页应有水平偏移项", setting.contains("QOOKIE_QUICK_OFFSET_X"));
+        assertTrue("设置页应有名称字号项", setting.contains("QOOKIE_QUICK_LABEL_SP"));
+    }
 }

@@ -298,6 +298,7 @@ public final class SettingsBackupUtil {
             "player_qookie_plus_top_enable", "player_scale", "player_seek_buttons", "player_zoom_boundary_haptic",
             "qookie_menu_enable", "qookie_menu_style", "qookie_menu_padding_exempt",
             "qookie_quick_enable", "qookie_quick_sensitivity", "qookie_quick_size", "qookie_quick_actions", "qookie_quick_labels",
+            "qookie_quick_offset_x", "qookie_quick_label_sp",
             "player_show_clock", "player_show_online", "player_show_viewpoints",
             "player_speed_remember", "player_speed_value", "player_subtitle_ai_allowed",
             "player_subtitle_autoshow", "player_subtitle_delta", "player_subtitle_offset_y", "player_subtitle_start_mode",

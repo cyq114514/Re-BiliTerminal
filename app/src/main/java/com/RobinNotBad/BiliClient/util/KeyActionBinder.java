@@ -52,19 +52,21 @@ public final class KeyActionBinder {
     public static final String ACTION_VOLUME_UP = "volume_up";
     /** 音量-：无极模式=应用内细粒度调节媒体音量；系统模式=还原音量键原生行为 */
     public static final String ACTION_VOLUME_DOWN = "volume_down";
+    /** 快捷入口：呼出 qookie 右缘弧形快捷面板 */
+    public static final String ACTION_QUICK_PANEL = "quick_panel";
 
     private static final String[] ACTION_KEYS = {
             ACTION_BACK, ACTION_MENU, ACTION_EXIT, ACTION_DISGUISE,
             ACTION_SEARCH, ACTION_MINE, ACTION_FAVORITE, ACTION_HISTORY, ACTION_WATCHING,
             ACTION_TOP, ACTION_REFRESH, ACTION_PLAY_PAUSE, ACTION_NEXT_TRACK, ACTION_PREV_TRACK,
-            ACTION_VOLUME_UP, ACTION_VOLUME_DOWN
+            ACTION_VOLUME_UP, ACTION_VOLUME_DOWN, ACTION_QUICK_PANEL
     };
 
     private static final String[] ACTION_LABELS = {
             "返回上一级", "打开主菜单", "退出软件", "进入伪装模式",
             "搜索", "我的", "收藏夹", "历史记录", "稍后再看",
             "返回顶部", "刷新", "播放/暂停", "下一集/下一曲", "上一集/上一曲",
-            "音量+", "音量-"
+            "音量+", "音量-", "快捷入口"
     };
 
     private KeyActionBinder() {
@@ -277,6 +279,13 @@ public final class KeyActionBinder {
             case ACTION_VOLUME_DOWN:
                 adjustVolume(activity, false);
                 return;
+            case ACTION_QUICK_PANEL:
+                //非 BaseActivity（如播放页/伪装计算器）没有这套面板，静默忽略即可。
+                if (activity instanceof com.RobinNotBad.BiliClient.activity.base.BaseActivity) {
+                    ((com.RobinNotBad.BiliClient.activity.base.BaseActivity) activity)
+                            .showQuickPanelFromKeyBinding();
+                }
+                return;
             default:
         }
     }
@@ -284,6 +293,11 @@ public final class KeyActionBinder {
     /** 该动作是否为音量动作（纯逻辑，供单测钉住）。 */
     public static boolean volumeAction(String action) {
         return ACTION_VOLUME_UP.equals(action) || ACTION_VOLUME_DOWN.equals(action);
+    }
+
+    /** 该动作是否为「快捷入口」（纯逻辑，供单测钉住）。 */
+    public static boolean quickPanelAction(String action) {
+        return ACTION_QUICK_PANEL.equals(action);
     }
 
     /** 音量模式是否「系统」：false=无极(默认)，true=系统原生。 */

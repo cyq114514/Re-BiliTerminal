@@ -137,6 +137,10 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_QUICK_ACTIONS = "qookie_quick_actions";
     /** 测39：是否在按钮右侧显示名称。默认开。 */
     public static final String QOOKIE_QUICK_LABELS = "qookie_quick_labels";
+    /** 本轮：面板整体水平偏移(dp)，正数右移、负数左移，默认 0。 */
+    public static final String QOOKIE_QUICK_OFFSET_X = "qookie_quick_offset_x";
+    /** 本轮：按钮右侧名称字号(sp)，默认 11。 */
+    public static final String QOOKIE_QUICK_LABEL_SP = "qookie_quick_label_sp";
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
     public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
     public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";

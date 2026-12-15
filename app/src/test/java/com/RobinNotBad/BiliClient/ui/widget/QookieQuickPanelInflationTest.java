@@ -112,6 +112,53 @@ public class QookieQuickPanelInflationTest {
     }
 
     @Test
+    public void horizontalOffsetAndLabelSizeAreApplied() {
+        //本轮：整体水平偏移可左/右移，右侧名称字号实时生效。
+        QookieQuickPanelView view = new QookieQuickPanelView(ApplicationProvider.getApplicationContext());
+        view.setActions(Arrays.asList(
+                new QookieQuickPanelView.Action("menu", "打开菜单", R.drawable.icon_menu),
+                new QookieQuickPanelView.Action("back", "返回", R.drawable.arrow_back)));
+        view.layout(0, 0, 400, 800);
+        view.show();
+
+        android.widget.ImageButton btn = firstVisibleButton(view);
+        assertTrue("应有可见按钮", btn != null);
+        int before = ((android.widget.FrameLayout.LayoutParams) btn.getLayoutParams()).leftMargin;
+        view.setHorizontalOffsetDp(20f);
+        int right = ((android.widget.FrameLayout.LayoutParams) btn.getLayoutParams()).leftMargin;
+        assertTrue("正值应右移", right > before);
+        view.setHorizontalOffsetDp(-20f);
+        int left = ((android.widget.FrameLayout.LayoutParams) btn.getLayoutParams()).leftMargin;
+        assertTrue("负值应左移", left < before);
+
+        android.widget.TextView label = firstVisibleLabel(view);
+        assertTrue("应有可见名称", label != null);
+        float beforeSize = label.getTextSize();
+        view.setLabelTextSizeSp(16f);
+        assertTrue("字号应变大", label.getTextSize() > beforeSize);
+        assertEquals(16f, view.getLabelTextSizeSp(), 0.001f);
+    }
+
+    private static android.widget.ImageButton firstVisibleButton(QookieQuickPanelView view) {
+        for (int i = 0; i < view.getChildCount(); i++) {
+            View child = view.getChildAt(i);
+            if (child instanceof android.widget.ImageButton && child.getVisibility() == View.VISIBLE)
+                return (android.widget.ImageButton) child;
+        }
+        return null;
+    }
+
+    private static android.widget.TextView firstVisibleLabel(QookieQuickPanelView view) {
+        for (int i = 0; i < view.getChildCount(); i++) {
+            View child = view.getChildAt(i);
+            if (child instanceof android.widget.TextView && child.getVisibility() == View.VISIBLE
+                    && ((android.widget.TextView) child).getText().length() > 0)
+                return (android.widget.TextView) child;
+        }
+        return null;
+    }
+
+    @Test
     @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.LEGACY)
     public void showAppliesPopAnimationStartState() throws Exception {
         //测39补充：呼出时先置于右侧偏移/透明状态，再动画到完全显示。

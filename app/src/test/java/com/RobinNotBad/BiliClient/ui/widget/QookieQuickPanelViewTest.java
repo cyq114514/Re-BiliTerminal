@@ -61,13 +61,13 @@ public class QookieQuickPanelViewTest {
     }
 
     @Test
-    public void crownUpScrollsSameDirectionAsDrag() {
-        //测38：表冠 axis>0（上滚）→ scroll 减小，与手指向上滑同向。
-        assertEquals(1f, QookieQuickPanelView.crownScrollAfter(2f, 1f, 4f), 0.001f);
-        assertEquals(3f, QookieQuickPanelView.crownScrollAfter(2f, -1f, 4f), 0.001f);
+    public void crownAxisPositiveMovesScrollForward() {
+        //本轮：真机表冠 axis 符号与旧假设相反，axis>0 应让 scroll 增大。
+        assertEquals(3f, QookieQuickPanelView.crownScrollAfter(2f, 1f, 4f), 0.001f);
+        assertEquals(1f, QookieQuickPanelView.crownScrollAfter(2f, -1f, 4f), 0.001f);
         //到头钳制
-        assertEquals(0f, QookieQuickPanelView.crownScrollAfter(0f, 1f, 4f), 0.001f);
-        assertEquals(4f, QookieQuickPanelView.crownScrollAfter(4f, -1f, 4f), 0.001f);
+        assertEquals(4f, QookieQuickPanelView.crownScrollAfter(4f, 1f, 4f), 0.001f);
+        assertEquals(0f, QookieQuickPanelView.crownScrollAfter(0f, -1f, 4f), 0.001f);
     }
 
     @Test
@@ -86,6 +86,25 @@ public class QookieQuickPanelViewTest {
         assertEquals("名称左缘 = 图标右缘 + 间距", 500 + 24 + 4, p[0]);
         assertEquals("名称垂直居中 = 图标中心 - 半高", 500 - 10, p[1]);
         assertTrue("名称应在图标右侧", p[0] > 500);
+    }
+
+    @Test
+    public void horizontalOffsetMovesOrbitCenter() {
+        int base = QookieQuickPanelView.orbitCenterX(1000, 150);
+        assertEquals(base + 30, QookieQuickPanelView.orbitCenterX(1000, 150, 30));
+        assertEquals(base - 30, QookieQuickPanelView.orbitCenterX(1000, 150, -30));
+        assertTrue("正数应右移", QookieQuickPanelView.orbitCenterX(1000, 150, 30) > base);
+        assertTrue("负数应左移", QookieQuickPanelView.orbitCenterX(1000, 150, -30) < base);
+    }
+
+    @Test
+    public void offsetAndLabelSizeAreClamped() {
+        assertEquals(240f, QookieQuickPanelView.clampHorizontalOffsetDp(999f), 0.001f);
+        assertEquals(-240f, QookieQuickPanelView.clampHorizontalOffsetDp(-999f), 0.001f);
+        assertEquals(0f, QookieQuickPanelView.clampHorizontalOffsetDp(0f), 0.001f);
+        assertEquals(8f, QookieQuickPanelView.clampLabelTextSizeSp(1f), 0.001f);
+        assertEquals(24f, QookieQuickPanelView.clampLabelTextSizeSp(99f), 0.001f);
+        assertEquals(11f, QookieQuickPanelView.clampLabelTextSizeSp(11f), 0.001f);
     }
 
     @Test

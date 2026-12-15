@@ -73,6 +73,14 @@ public class CenterGapTipsDecorationTest {
     }
 
     @Test
+    public void marqueeStartsWithoutWaitingForScroll() {
+        //本轮：超长文案应主动启动跑马灯，不依赖用户滚动页面；短文案不空转。
+        assertTrue("超长文案应启动", CenterGapTipsDecoration.needsMarquee(300f, 200, 16));
+        assertFalse("放得下就不启动", CenterGapTipsDecoration.needsMarquee(100f, 200, 16));
+        assertFalse("未测量宽度不启动", CenterGapTipsDecoration.needsMarquee(300f, 0, 16));
+    }
+
+    @Test
     public void marqueeScrollsOnlyWhenTextTooWide() {
         //短文案：不滚动，返回 0，起点由 tipStartX 居中
         assertEquals(0f, CenterGapTipsDecoration.marqueeX(0.3f, 100f, 200f), 0.001f);

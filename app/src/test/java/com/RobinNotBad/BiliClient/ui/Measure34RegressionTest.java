@@ -130,6 +130,9 @@ public class Measure34RegressionTest {
         assertTrue("发私信页应被排除", deco.contains("contains(\"PrivateMsg\")"));
         assertTrue("跑马灯纯函数应存在", deco.contains("float marqueeX("));
         assertTrue("跑马灯开关应复用 marquee_enable", deco.contains("\"marquee_enable\""));
+        //本轮：不等页面滚动就启动，并直接 invalidate 保证每帧重绘
+        assertTrue("attach 后应主动启动跑马灯", deco.contains("list.post(this::ensureMarquee)"));
+        assertTrue("动画每帧应直接 invalidate", deco.contains("rv.invalidate()"));
     }
 
     @Test
