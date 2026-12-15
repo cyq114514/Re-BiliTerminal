@@ -319,6 +319,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private final Runnable pausedRepaintTimeout = this::finishPausedRepaint;
     private boolean livePausedForBackground;
     private boolean liveReconnectPending;
+    private LiveRouteAttempt liveRouteAttempt;
     private boolean liveReconnectDeferred;
     private boolean isBuffering;
     private boolean bufferingOverlayVisible;
@@ -856,6 +857,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //原先在读取之后赋值，导致在线视频与直播也会拿播放 URL 去拼本地目录（读不到数据，但守卫形同失效）
         isLiveMode = intent.getBooleanExtra("live_mode", false);
         isOnlineVideo = !isImportedVideo && video_url.contains("http");
+        ArrayList<String> liveRoutes = intent.getStringArrayListExtra("liveRoutes");
+        if (isLiveMode && isOnlineVideo && !isThirdPartyPlayback && liveRoutes != null) {
+            ArrayList<String> trusted = new ArrayList<>();
+            for (String route : liveRoutes) {
+                if (route == null) continue;
+                String normalized = upgradeMediaUrlToHttps(route);
+                okhttp3.HttpUrl parsed = okhttp3.HttpUrl.parse(normalized);
+                // Automatic retries must not expand the trust boundary to a server-provided PCDN host.
+                if (parsed != null && parsed.isHttps() && parsed.encodedUsername().isEmpty()
+                        && parsed.encodedPassword().isEmpty() && parsed.encodedFragment() == null
+                        && NetWorkUtil.isBilibiliHost(parsed.host())) trusted.add(normalized);
+            }
+            liveRouteAttempt = new LiveRouteAttempt(trusted);
+        }
 
         progress_history = intent.getIntExtra("progress", 0);
         //评论时间戳跳转：外部强制指定的起播位置优先，并记录提示文案供起播后显示
@@ -3060,6 +3075,34 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         mainHandler.postDelayed(textureResumeProbe, 1500);
     }
 
+    private boolean tryNextLiveRoute(IMediaPlayer source) {
+        if (liveRouteAttempt == null || source != ijkPlayer || destroyed || isFinishing()
+                || liveReconnectPending) return false;
+        String next = liveRouteAttempt.takeAlternate(upgradeMediaUrlToHttps(video_url), isPrepared);
+        if (next == null) return false;
+        video_url = next;
+        MsgUtil.showMsg("当前直播线路不可用，正在尝试备用线路");
+        reconnectLiveAfterBackground();
+        return true;
+    }
+
+    private void liveStartupFailed(IMediaPlayer source, String reason) {
+        if (source != ijkPlayer || destroyed || isFinishing() || isPrepared) return;
+        if (tryNextLiveRoute(source)) return;
+        closeLiveDanmaku();
+        retirePlayer();
+        playerError = true;
+        isPlaying = false;
+        loading_info.setVisibility(View.VISIBLE);
+        loading_text0.setText(reason + "\n点播放重试，或返回更换线路");
+        anim_loading.stop();
+        View circle = findViewById(R.id.circle);
+        if (circle != null) circle.setVisibility(View.GONE);
+        btn_control.setImageResource(playIconRes(false));
+        btn_control.setVisibility(View.VISIBLE);
+        showcon();
+    }
+
     private void reconnectLiveAfterBackground() {
         if (destroyed || isFinishing() || liveReconnectPending) return;
         if (inBackground || !hasPlaybackSurface()) {
@@ -3281,6 +3324,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             } else
                 ijkPlayer.setDataSource(nowurl);
         } catch (IOException e) {
+            if (liveRouteAttempt != null) {
+                liveStartupFailed(ijkPlayer, "直播数据源不可用");
+                return;
+            }
             if (canRefreshSource()) {
                 onSourceFailure("数据源设置失败");
                 return;
@@ -3380,6 +3427,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     + " | 第三方=" + isThirdPartyPlayback
                     + " | url=" + com.RobinNotBad.BiliClient.source.resolve.MediaUrls.summarize(video_url)
                     + " | 头=" + thirdPartyHeaders.keySet());
+            // Native IJK reports generic source/open failures as MEDIA_ERROR_IJK_PLAYER (-10000).
+            // Only before preparation: do not disrupt active playback for a later decoder error.
+            if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
+                    && tryNextLiveRoute(iMediaPlayer)) return true;
             if (canRefreshSource() && (fixedOnlineQuality > 0
                     || (dashProxy != null && dashAudio != null))) {
                 onSourceFailure(dashAudio == null ? "所选画质播放失败" : "DASH 播放失败");
@@ -3433,6 +3484,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     //文案要直接指到「返回换线路」，否则用户只能反复点重试
                     loading_text0.setText(isThirdPartyPlayback
                             ? "这条线路播不了\n返回上一页可换线路，或点播放键重试"
+                            : isLiveMode ? "直播播放出错\n点播放重试，或返回更换线路"
                             : "播放出错\n点屏幕中央的播放键重试");
                     if (isThirdPartyPlayback && !thirdPartyErrorHintShown) {
                         thirdPartyErrorHintShown = true;
@@ -3496,7 +3548,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
 
         ijkPlayer.setScreenOnWhilePlaying(true);
-        ijkPlayer.prepareAsync();
+        IjkMediaPlayer preparing = ijkPlayer;
+        try {
+            preparing.prepareAsync();
+        } catch (IllegalStateException e) {
+            if (liveRouteAttempt == null) throw e;
+            liveStartupFailed(preparing, "直播初始化失败");
+            return;
+        }
+        if (liveRouteAttempt != null) {
+            startup.watch(() -> liveStartupFailed(preparing, "直播线路载入超时"));
+        }
         PlayerSentinel.stage("已提交准备");
         Logu.v("开始准备");
     }
@@ -5333,7 +5395,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //错误态下点播放＝重试。error 状态的实例上 resume 不会有任何反应，必须重新走载入链路
         if (isLiveMode) {
             if (isPlaying && !playerError) playerPause();
-            else if (isPrepared || playerError || liveReconnectDeferred) reconnectLiveAfterBackground();
+            else if (isPrepared || playerError || liveReconnectDeferred) {
+                if (playerError && liveRouteAttempt != null) liveRouteAttempt.resetForManualRetry();
+                reconnectLiveAfterBackground();
+            }
             autohideReset();
             return;
         }
@@ -5922,6 +5987,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void playerResume() {
         if (isLiveMode) {
             if (!isPlaying && (isPrepared || playerError || liveReconnectDeferred)) {
+                if (playerError && liveRouteAttempt != null) liveRouteAttempt.resetForManualRetry();
                 reconnectLiveAfterBackground();
             }
             return;

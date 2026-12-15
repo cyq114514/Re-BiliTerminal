@@ -1200,6 +1200,7 @@ public class PlayerApi {
         switch (playerChoice) {
             case "terminalPlayer":
                 intent.setClass(context, PlayerActivity.class);
+                if (playerData.isLive()) intent.putStringArrayListExtra("liveRoutes", playerData.videoUrls);
                 if (IjkBackend.supportsDash() && (playerData.isVideo() || playerData.isBangumi())) {
                     intent.putStringArrayListExtra("videoCandidates", playerData.videoUrls);
                     if (playerData.dashData != null) {
