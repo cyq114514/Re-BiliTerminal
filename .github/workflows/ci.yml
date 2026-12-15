@@ -21,7 +21,7 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, test/qookie-backup-split ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
