@@ -45,6 +45,9 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
     private float marqueePhase = 0f;
     private ValueAnimator marqueeAnimator;
     private java.lang.ref.WeakReference<RecyclerView> marqueeRef;
+    //保存 attach 时注册的监听器引用，供 detach 时成对移除，避免开关切换反复叠加监听器（闭环）。
+    private RecyclerView.OnItemTouchListener touchListener;
+    private View.OnAttachStateChangeListener attachStateListener;
 
     public CenterGapTipsDecoration(Activity host, String topTip, String bottomTip, float density) {
         this.host = host;
@@ -199,7 +202,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
 
     /** 把点击监听挂到列表：命中 tips 则弹窗并显示全文，同时消费事件避免误触卡片。 */
     public void attach(RecyclerView list) {
-        list.addOnItemTouchListener(new RecyclerView.OnItemTouchListener() {
+        touchListener = new RecyclerView.OnItemTouchListener() {
             @Override
             public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
                 if (e.getActionMasked() != MotionEvent.ACTION_UP) return false;
@@ -223,19 +226,39 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
 
             @Override
             public void onRequestDisallowInterceptTouchEvent(boolean disallowIntercept) { }
-        });
+        };
+        list.addOnItemTouchListener(touchListener);
         if (!marqueeEnabled) return;
         //attach 时列表宽度可能为 0，无法可靠判断是否有超长文案；注册 attach/detach 监听，
         //实际是否启动动画由首次 onDraw 按真实宽度决定（见 ensureMarquee）。
         final java.lang.ref.WeakReference<RecyclerView> ref = new java.lang.ref.WeakReference<>(list);
-        list.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        attachStateListener = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) { ensureMarquee(); }
             @Override public void onViewDetachedFromWindow(View v) { stopAnim(); }
-        });
+        };
+        list.addOnAttachStateChangeListener(attachStateListener);
         marqueeRef = ref;
         //不等首次 onDraw 才启动：部分页面装饰加得晚/首帧未触发绘制，
         //过去要划一下页面才开跑，静止时文案卡住。布局完成后主动启动一次。
         list.post(this::ensureMarquee);
+    }
+
+    /**
+     * 撤下装饰：停掉无限跑马灯、成对移除 attach 注册的监听器、清空引用。
+     * 关闭「列表上下内缩」时由 ScreenCenterScroll.detachTips 调用；不清理会让动画空转耗电，
+     * 且再次开启时监听器叠加，点一次 tips 弹多个窗。
+     */
+    public void detach(RecyclerView list) {
+        stopAnim();
+        if (touchListener != null) {
+            try { list.removeOnItemTouchListener(touchListener); } catch (Throwable ignored) { }
+            touchListener = null;
+        }
+        if (attachStateListener != null) {
+            try { list.removeOnAttachStateChangeListener(attachStateListener); } catch (Throwable ignored) { }
+            attachStateListener = null;
+        }
+        marqueeRef = null;
     }
 
     /** 是否需要在留白区跑马灯（纯逻辑，供单测）：视图有效且文案比可用宽度长。 */

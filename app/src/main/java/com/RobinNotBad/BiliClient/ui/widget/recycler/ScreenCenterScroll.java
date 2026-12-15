@@ -354,8 +354,14 @@ public final class ScreenCenterScroll {
         RecyclerView rv = (RecyclerView) list;
         Object tag = rv.getTag(R.id.screen_center_tips_decoration);
         if (!(tag instanceof CenterGapTipsDecoration)) return;
+        CenterGapTipsDecoration deco = (CenterGapTipsDecoration) tag;
         try {
-            rv.removeItemDecoration((CenterGapTipsDecoration) tag);
+            //先停跑马灯、成对移除监听器，再撤装饰：否则无限动画空转、开关切换叠加监听器。
+            deco.detach(rv);
+        } catch (Throwable ignored) {
+        }
+        try {
+            rv.removeItemDecoration(deco);
         } catch (Throwable ignored) {
         }
         rv.setTag(R.id.screen_center_tips_decoration, null);

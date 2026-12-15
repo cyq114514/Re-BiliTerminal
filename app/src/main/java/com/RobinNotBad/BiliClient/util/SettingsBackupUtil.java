@@ -299,6 +299,9 @@ public final class SettingsBackupUtil {
             "qookie_menu_enable", "qookie_menu_style", "qookie_menu_padding_exempt",
             "qookie_quick_enable", "qookie_quick_sensitivity", "qookie_quick_size", "qookie_quick_actions", "qookie_quick_labels",
             "qookie_quick_offset_x", "qookie_quick_label_sp",
+            //上游 ea8ab4cc 新增「短视频使用首页推荐」开关：护栏测试 everySpKeyConstantIsAcceptedByBackup
+            //会遍历所有 SP 常量，合并上游后缺此项会变红，换机恢复备份也会丢这个设置。
+            "short_video_home_feed",
             "player_show_clock", "player_show_online", "player_show_viewpoints",
             "player_speed_remember", "player_speed_value", "player_subtitle_ai_allowed",
             "player_subtitle_autoshow", "player_subtitle_delta", "player_subtitle_offset_y", "player_subtitle_start_mode",

@@ -187,6 +187,14 @@ public class SettingsBackupTypesTest {
     }
 
     @Test
+    public void upstreamShortVideoFeedKeyIsAcceptedByBackup() {
+        //上游 ea8ab4cc 新增的 SP 键：PR 合并到上游后，其 SharedPreferencesUtil 会有这个常量，
+        //护栏 everySpKeyConstantIsAcceptedByBackup 要求它在白名单内，否则换机备份丢失该设置、CI 变红。
+        assertTrue("上游短视频首页推荐开关应在备份白名单",
+                SettingsBackupUtil.isValidKey("short_video_home_feed"));
+    }
+
+    @Test
     public void everySpKeyConstantIsAcceptedByBackup() throws Exception {
         //测52 护栏：SharedPreferencesUtil 里每个 public static final String 常量的「值」都必须是
         //备份导入认可的有效键。新增设置项若忘记登记白名单/前缀/敏感表，这条测试立即变红。

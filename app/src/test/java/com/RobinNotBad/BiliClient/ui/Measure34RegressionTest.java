@@ -133,6 +133,13 @@ public class Measure34RegressionTest {
         //本轮：不等页面滚动就启动，并直接 invalidate 保证每帧重绘
         assertTrue("attach 后应主动启动跑马灯", deco.contains("list.post(this::ensureMarquee)"));
         assertTrue("动画每帧应直接 invalidate", deco.contains("rv.invalidate()"));
+        //终审闭环：撤下装饰时停动画、成对移除监听器，避免空转与重复弹窗
+        assertTrue("应有 detach 清理方法", deco.contains("public void detach(RecyclerView list)"));
+        assertTrue("detach 应停跑马灯", deco.contains("stopAnim();"));
+        assertTrue("detach 应移除触摸监听", deco.contains("removeOnItemTouchListener(touchListener)"));
+        assertTrue("detach 应移除 attach 监听", deco.contains("removeOnAttachStateChangeListener(attachStateListener)"));
+        String scroll = readSource("ui/widget/recycler/ScreenCenterScroll.java");
+        assertTrue("detachTips 应调用装饰 detach", scroll.contains("deco.detach(rv)"));
     }
 
     @Test

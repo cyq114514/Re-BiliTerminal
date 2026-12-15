@@ -133,7 +133,10 @@ public class Measure37RegressionTest {
         assertTrue("show 应主动摆位", view.contains("layoutSlots();\n        post(this::layoutSlots);"));
         assertTrue("应显示按钮名称", view.contains("label.setText(action.label)"));
         assertTrue("应画弧形轨道", view.contains("canvas.drawArc"));
-        assertTrue("上滑方向修正（加 dy）", view.contains("scrollDownScroll + dy / pxPerSlot"));
+        assertTrue("上滑方向修正应复用 dragScrollAfter 纯函数",
+                view.contains("scroll = dragScrollAfter(scrollDownScroll, dy, pxPerSlot, scrollMax)"));
+        assertTrue("表冠滚动应复用 crownScrollAfter 纯函数",
+                view.contains("scroll = crownScrollAfter(scroll, axisValue, scrollMax)"));
     }
 
     @Test

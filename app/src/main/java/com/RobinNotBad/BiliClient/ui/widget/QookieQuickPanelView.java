@@ -487,7 +487,8 @@ public class QookieQuickPanelView extends FrameLayout {
                     float pxPerSlot = Math.max(1f, buttonPx * 1.1f);
                     //测38：由「减」改为「加」——手指上滑(dy<0)时 scroll 减小，
                     //使 (index-scroll) 增大、角度上移，视觉跟随手指。
-                    scroll = clampScroll(scrollDownScroll + dy / pxPerSlot);
+                    //本轮：复用纯函数（生产与单测同一份公式，避免两处漂移）。
+                    scroll = dragScrollAfter(scrollDownScroll, dy, pxPerSlot, scrollMax);
                     layoutSlots();
                 }
                 return scrollMoved;
@@ -520,7 +521,8 @@ public class QookieQuickPanelView extends FrameLayout {
         if (!showing || getVisibility() != View.VISIBLE || axisValue == 0f) return false;
         stopSettle();
         float before = scroll;
-        scroll = clampScroll(scroll + axisValue * CROWN_SLOTS_PER_TICK);
+        //本轮：复用纯函数（生产与单测同一份公式，避免两处漂移）。
+        scroll = crownScrollAfter(scroll, axisValue, scrollMax);
         if (scroll == before) return false;   // 到头了，让事件继续给页面滚动
         layoutSlots();
         return true;
