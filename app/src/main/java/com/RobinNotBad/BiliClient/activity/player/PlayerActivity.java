@@ -2242,8 +2242,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         try {
             qookieHud.setProgress(video_now, Math.max(video_all, 1));
             qookieHud.setPlaying(isPlaying);
-            String total = progress_str != null ? progress_str : StringUtil.toTime(video_all / 1000);
-            qookieHud.setProgressText(StringUtil.toTime(video_now / 1000) + "/" + total);
+            qookieHud.setProgressText(formatPlaybackProgress(video_now));
             qookieHud.setOnline(online_number != null ? online_number : "0");
             syncQookieToggleStates();
             if (qookieEdgeBar != null) qookieEdgeBar.setProgressValue(video_now, Math.max(video_all, 1));
@@ -3675,8 +3674,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //右侧三键会跟着左列同步尺寸并重新对齐
         if (left_control != null) left_control.post(this::clampSeekColumnHeight);
 
+        // Set the duration before setMax can dispatch onProgressChanged.
+        progress_str = StringUtil.toTime(Math.max(0, video_all) / 1000);
         seekbar_progress.setMax(video_all);
-        progress_str = StringUtil.toTime(video_all / 1000);
+        if (!isLiveMode) {
+            String progress = formatPlaybackProgress(seekbar_progress.getProgress());
+            text_progress.setText(progress);
+            if (qookieHud != null) qookieHud.setProgressText(progress);
+        }
 
         //显式定位（评论区时间戳 / 章节起播）：优先级最高，压过观看历史与「从上次位置播放」开关，
         //也不受下面「>5 秒才跳」的过滤——评论区里 0:02 这种短时间戳也是用户明确指的。
@@ -7616,17 +7621,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
+    private String formatPlaybackProgress(int positionMs) {
+        String duration = StringUtil.toTime(Math.max(0, video_all) / 1000);
+        return StringUtil.toTime(Math.max(0, positionMs) / 1000) + "/" + duration;
+    }
+
     private void initSeekbars() {
         seekbar_progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @SuppressLint("SetTextI18n")
             @Override
             public void onProgressChanged(SeekBar seekBar, int position, boolean fromUser) {
                 runOnUiThread(() -> {
-                    if (!isLiveMode)
-                        text_progress.setText(StringUtil.toTime(position / 1000) + "/" + progress_str);
-                    if (qookieHud != null && fromUser) {
-                        qookieHud.setProgressText(StringUtil.toTime(position / 1000) + "/" + progress_str);
-                    }
+                    String progress = formatPlaybackProgress(position);
+                    if (!isLiveMode) text_progress.setText(progress);
+                    if (qookieHud != null && fromUser) qookieHud.setProgressText(progress);
                 });
             }
 

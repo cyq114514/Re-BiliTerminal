@@ -17,6 +17,7 @@ import android.text.method.LinkMovementMethod;
 import android.text.style.ClickableSpan;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -25,6 +26,7 @@ import android.view.WindowManager;
 import android.view.animation.Animation;
 import android.view.animation.AnimationUtils;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResult;
@@ -68,6 +70,8 @@ import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
@@ -185,6 +189,17 @@ public class VideoInfoFragment extends BaseFragment {
     public void onViewCreated(@NonNull View rootview, Bundle savedInstanceState) {
         super.onViewCreated(rootview, savedInstanceState);
 
+        // Only the full detail screen owns this safe area; the embedded short-video panel is unchanged.
+        if (getActivity() instanceof VideoInfoActivity) {
+            LinearLayout column = rootview.findViewById(R.id.video_detail_column);
+            View coverFrame = rootview.findViewById(R.id.video_detail_cover_frame);
+            View title = rootview.findViewById(R.id.text_title);
+            if (column != null && coverFrame != null && title != null) {
+                column.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) ->
+                        fitDetailHero(column, coverFrame, title));
+            }
+        }
+
         TerminalContext.getInstance().getVideoInfoByAidOrBvId(aid, bvid).observe(getViewLifecycleOwner(), (videoInfoResult) -> videoInfoResult.onSuccess((videoInfo) -> {
             if (getLifecycle().getCurrentState() == Lifecycle.State.DESTROYED) return;
             this.videoInfo = videoInfo;
@@ -204,6 +219,31 @@ public class VideoInfoFragment extends BaseFragment {
             if (getActivity() instanceof VideoInfoActivity) return;
             MsgUtil.err(error);
         }));
+    }
+
+    private void fitDetailHero(LinearLayout column, View coverFrame, View title) {
+        if (!isAdded()) return;
+        int available = column.getWidth() - column.getPaddingLeft() - column.getPaddingRight();
+        if (available <= 0) return;
+        ScreenProfile.Profile profile = ScreenProfile.current(requireContext());
+        // Keep the 1.6:1 cover and its bottom-corner duration in a wide central band of the circle.
+        int safeWidth = RoundGeometry.contentWidthForBand(profile.widthPx, profile.heightPx, 0.70f);
+        if (profile.roundUi && safeWidth > 0) {
+            int width = Math.min(available, safeWidth);
+            setDetailHeroWidth(coverFrame, width, Gravity.CENTER_HORIZONTAL);
+            setDetailHeroWidth(title, width, Gravity.CENTER_HORIZONTAL);
+        } else {
+            setDetailHeroWidth(coverFrame, ViewGroup.LayoutParams.MATCH_PARENT, -1);
+            setDetailHeroWidth(title, ViewGroup.LayoutParams.MATCH_PARENT, -1);
+        }
+    }
+
+    private static void setDetailHeroWidth(View view, int width, int gravity) {
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) view.getLayoutParams();
+        if (params.width == width && params.gravity == gravity) return;
+        params.width = width;
+        params.gravity = gravity;
+        view.setLayoutParams(params);
     }
 
     // 收藏页覆盖详情页时 Fragment 处于停止态，仍需接收预览和最终结果。
