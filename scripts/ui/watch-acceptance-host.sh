@@ -79,9 +79,22 @@ if adb devices | awk '$1 == "emulator-5590" {f=1} END {exit !f}'; then
     say emulator_boot BLOCKED "Chosen serial is already in use; will not touch another emulator."
     exit 2
 fi
-if [[ ! -d "$sdk/system-images/android-$UI_API/$UI_TARGET/$UI_ARCH" ]]; then
-    timeout --kill-after=10s 6m sdkmanager --install "$image"
+packages=()
+# Hosted runners can have the CLI tools without an installed emulator package.
+if [[ ! -x "$sdk/emulator/emulator" || ! -s "$sdk/emulator/package.xml" ]]; then
+    packages+=(emulator)
 fi
+if [[ ! -d "$sdk/system-images/android-$UI_API/$UI_TARGET/$UI_ARCH" ]]; then
+    packages+=("$image")
+fi
+if (( ${#packages[@]} )); then
+    timeout --kill-after=10s 6m sdkmanager --install "${packages[@]}"
+fi
+if [[ ! -x "$sdk/emulator/emulator" ]]; then
+    say emulator_boot BLOCKED "SDK provisioning did not install the emulator executable."
+    exit 2
+fi
+export UI_AVD="$avd"
 printf 'no\n' | timeout --kill-after=5s 90s avdmanager create avd --force --name "$avd" \
     --package "$image" --device "$UI_PROFILE"
 # Each AVD lives in a new runner job. Its inherited ownership marker and a session
