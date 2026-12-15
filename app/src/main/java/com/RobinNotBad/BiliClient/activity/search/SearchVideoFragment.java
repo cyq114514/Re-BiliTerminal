@@ -3,13 +3,16 @@ package com.RobinNotBad.BiliClient.activity.search;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardAdapter;
+import com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder;
 import com.RobinNotBad.BiliClient.api.SearchApi;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
 import org.json.JSONArray;
 
@@ -36,12 +39,30 @@ public class SearchVideoFragment extends SearchFragment {
         super.onViewCreated(view, savedInstanceState);
 
         videoCardList = new ArrayList<>();
-        videoCardAdapter = new VideoCardAdapter(requireContext(), videoCardList);
+        videoCardAdapter = createVideoCardAdapter();
         videoCardAdapter.setHighlightKeyword(keyword);
         setAdapter(videoCardAdapter);
 
         setOnRefreshListener(this::refreshInternal);
         setOnLoadMoreListener(this::continueLoading);
+    }
+
+    private VideoCardAdapter createVideoCardAdapter() {
+        return new VideoCardAdapter(requireContext(), videoCardList) {
+            @NonNull
+            @Override
+            public VideoCardHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+                VideoCardHolder holder = super.onCreateViewHolder(parent, viewType);
+                // 只收视频搜索结果的外部空隙。保留卡片尺寸、左右安全区及其它页面的间距。
+                if (holder.itemView.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams lp =
+                            (ViewGroup.MarginLayoutParams) holder.itemView.getLayoutParams();
+                    lp.topMargin = lp.bottomMargin = ToolsUtil.dp2px(2f);
+                    holder.itemView.setLayoutParams(lp);
+                }
+                return holder;
+            }
+        };
     }
 
     /**视频分类的排序档位。综合排序走聚合接口 all/v2，其余档位走分类接口 search/type（见 continueLoading）。 */
@@ -116,7 +137,7 @@ public class SearchVideoFragment extends SearchFragment {
             loadGeneration++;   //清空前先作废在途的旧页请求
             page = 1;
             if (this.videoCardAdapter == null)
-                this.videoCardAdapter = new VideoCardAdapter(this.requireContext(), this.videoCardList);
+                this.videoCardAdapter = createVideoCardAdapter();
             this.videoCardAdapter.setHighlightKeyword(keyword);
             int size_old = this.videoCardList.size();
             this.videoCardList.clear();
