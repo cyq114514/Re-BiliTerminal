@@ -7,8 +7,13 @@ import static org.junit.Assert.assertTrue;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.view.View;
@@ -28,7 +33,10 @@ import com.RobinNotBad.BiliClient.activity.search.SearchVideoFragment;
 import com.RobinNotBad.BiliClient.activity.settings.SettingMenuActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import java.io.File;
 import java.lang.reflect.Field;
@@ -67,6 +75,80 @@ public class WatchVisualAuditDeviceTest {
                             context.getString(R.string.wallpaper_library_title))), 8000));
             capture("watch-audit-wallpaper-library");
             device.pressBack();
+        }
+    }
+
+    @Test(timeout = 45000)
+    public void settingsSwitchRowsUseSharedGlassCardFill() {
+        requireWatch();
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        String alphaKey = SharedPreferencesUtil.UI_PANEL_ALPHA;
+        boolean hadAlpha = prefs.contains(alphaKey);
+        int previousAlpha = prefs.getInt(alphaKey, 0);
+        assertTrue(prefs.edit().putInt(alphaKey, 0).commit());
+        int glassFill = androidx.core.content.ContextCompat.getColor(context, R.color.card_bg_new);
+        try {
+            try (ActivityScenario<SettingUIActivity> scenario = ActivityScenario.launch(
+                    new Intent(context, SettingUIActivity.class))) {
+                captureReachable(scenario, R.id.switch_list_edge_motion, "watch-audit-glass-appearance-rows");
+                scenario.onActivity(activity -> assertSwitchCardFill(
+                        activity.findViewById(R.id.switch_list_edge_motion), glassFill));
+            }
+            try (ActivityScenario<SettingMenuActivity> scenario = ActivityScenario.launch(
+                    new Intent(context, SettingMenuActivity.class))) {
+                captureReachable(scenario, R.id.menu_enabled_items, "watch-audit-glass-menu-rows");
+                scenario.onActivity(activity -> {
+                    ViewGroup active = activity.findViewById(R.id.menu_enabled_items);
+                    ViewGroup inactive = activity.findViewById(R.id.menu_disabled_items);
+                    int rows = 0;
+                    for (ViewGroup section : new ViewGroup[]{active, inactive}) {
+                        for (int i = 0; i < section.getChildCount(); i++) {
+                            View row = section.getChildAt(i);
+                            if (!(row instanceof SwitchMaterial)) continue; // Empty-state text.
+                            assertSwitchCardFill(row, glassFill);
+                            rows++;
+                        }
+                    }
+                    assertTrue("Menu did not inflate its dynamic switch rows", rows > 1);
+                    View row = active.getChildAt(0);
+                    assertTrue(prefs.edit().putInt(alphaKey, 50).commit());
+                    UiAlpha.apply(row);
+                    assertSwitchCardFill(row, UiAlpha.fade(glassFill, 50));
+                    assertTrue(prefs.edit().putInt(alphaKey, 0).commit());
+                    UiAlpha.apply(row);
+                    assertSwitchCardFill(row, glassFill);
+                });
+            }
+        } finally {
+            SharedPreferences.Editor edit = prefs.edit();
+            if (hadAlpha) edit.putInt(alphaKey, previousAlpha);
+            else edit.remove(alphaKey);
+            edit.commit();
+        }
+    }
+
+    private static void assertSwitchCardFill(View row, int expected) {
+        assertTrue("The card should still be the original interactive switch", row instanceof SwitchMaterial);
+        Drawable background = row.getBackground();
+        assertNotNull("Settings switch must have a glass background", background);
+        Rect previousBounds = new Rect(background.getBounds());
+        Bitmap sample = Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888);
+        try {
+            background.setBounds(0, 0, sample.getWidth(), sample.getHeight());
+            background.draw(new Canvas(sample));
+            int center = sample.getPixel(80, 40);
+            assertTrue("Row fill must use the standard card opacity: expected="
+                            + Color.alpha(expected) + ", actual=" + Color.alpha(center),
+                    Math.abs(Color.alpha(expected) - Color.alpha(center)) <= 1);
+            // The bitmap stores premultiplied channels; allow one rounding step at low alpha.
+            assertTrue("Row fill must use the standard card gray",
+                    Math.abs(Color.red(expected) - Color.red(center)) <= 4
+                            && Math.abs(Color.green(expected) - Color.green(center)) <= 4
+                            && Math.abs(Color.blue(expected) - Color.blue(center)) <= 4);
+            assertEquals("Rounded corners should remain transparent", 0, Color.alpha(sample.getPixel(0, 0)));
+        } finally {
+            background.setBounds(previousBounds);
+            sample.recycle();
         }
     }
 
