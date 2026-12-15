@@ -137,7 +137,8 @@ public class WatchVisualAuditDeviceTest {
             background.setBounds(0, 0, sample.getWidth(), sample.getHeight());
             background.draw(new Canvas(sample));
             int center = sample.getPixel(80, 40);
-            assertTrue("Row fill must use the standard card opacity",
+            assertTrue("Row fill must use the standard card opacity: expected="
+                            + Color.alpha(expected) + ", actual=" + Color.alpha(center),
                     Math.abs(Color.alpha(expected) - Color.alpha(center)) <= 1);
             // The bitmap stores premultiplied channels; allow one rounding step at low alpha.
             assertTrue("Row fill must use the standard card gray",
