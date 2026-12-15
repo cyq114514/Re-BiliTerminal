@@ -96,7 +96,7 @@ else
 fi
 a shell am force-stop "$PKG"
 marker=watch-acceptance-reinstall-v1
-if a shell "run-as $PKG sh -c 'printf %s $marker > acceptance-install.marker'" &&
+if a shell "run-as $PKG sh -c 'echo $marker > acceptance-install.marker'" &&
    a install -r -t "$app" > "$REPORT/install/reinstall.txt" 2>&1 &&
    grep -q Success "$REPORT/install/reinstall.txt" &&
    [[ "$(a shell run-as "$PKG" cat acceptance-install.marker | tr -d '\r')" == "$marker" ]]; then
@@ -126,4 +126,5 @@ result cross_version_upgrade NOT_TESTED "Only a same-APK replacement was tested;
 result online_dash_live BLOCKED "Network disabled for this lane; no online DASH or 10-minute livestream evidence."
 result account_social BLOCKED "No test account; no login, account mutations or protected content tested."
 result screenshot_aesthetics REVIEW_REQUIRED "Captures require human/agent visual inspection; PNG existence is not an aesthetics pass."
+trap - ERR
 (( fresh_exit == 0 && over_exit == 0 && smoke_exit == 0 && external_exit == 0 ))
