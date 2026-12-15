@@ -69,13 +69,25 @@ public class WatchVisualAuditDeviceTest {
         requireWatch();
         try (ActivityScenario<SearchActivity> scenario = ActivityScenario.launch(
                 new Intent(context, SearchActivity.class))) {
-            scenario.onActivity(activity -> {
-                Rect header = visible(activity, R.id.search_header);
-                Rect input = visible(activity, R.id.keywordInput);
-                Rect submit = visible(activity, R.id.search);
-                assertTrue("Search button no longer shares the search row", Rect.intersects(input, submit));
-                assertTrue("Search target is outside the header", header.contains(submit.centerX(), submit.centerY()));
-            });
+            // The launch scenario can be RESUMED while only the async-inflate placeholder exists.
+            long deadline = SystemClock.elapsedRealtime() + 10000L;
+            AtomicBoolean checked = new AtomicBoolean();
+            do {
+                scenario.onActivity(activity -> {
+                    if (!laidOut(activity, R.id.search_header)
+                            || !laidOut(activity, R.id.keywordInput)
+                            || !laidOut(activity, R.id.search)) return;
+                    Rect header = visible(activity, R.id.search_header);
+                    Rect input = visible(activity, R.id.keywordInput);
+                    Rect submit = visible(activity, R.id.search);
+                    assertTrue("Search button no longer shares the search row", Rect.intersects(input, submit));
+                    assertTrue("Search target is outside the header", header.contains(submit.centerX(), submit.centerY()));
+                    checked.set(true);
+                });
+                if (checked.get()) break;
+                SystemClock.sleep(50L);
+            } while (SystemClock.elapsedRealtime() < deadline);
+            assertTrue("Search header and controls did not finish inflating and measuring", checked.get());
             capture("watch-audit-search-header-idle");
         }
     }
@@ -152,6 +164,11 @@ public class WatchVisualAuditDeviceTest {
             visible(activity, view, id);
         });
         capture(shot);
+    }
+
+    private static boolean laidOut(Activity activity, int id) {
+        View view = activity.findViewById(id);
+        return view != null && view.getWidth() > 0 && view.getHeight() > 0;
     }
 
     private static Rect visible(Activity activity, int id) {

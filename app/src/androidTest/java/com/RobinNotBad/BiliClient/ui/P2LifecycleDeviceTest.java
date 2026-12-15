@@ -2,7 +2,6 @@ package com.RobinNotBad.BiliClient.ui;
 
 import android.content.SharedPreferences;
 import android.os.SystemClock;
-import androidx.lifecycle.Lifecycle;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -45,9 +44,7 @@ public class P2LifecycleDeviceTest {
         runningField.setAccessible(true);
         try (ActivityScenario<DownloadListActivity> page = ActivityScenario.launch(DownloadListActivity.class)) {
             page.onActivity(a -> assertTrue(tickerRunning(a, tickerField, runningField)));
-            page.moveToState(Lifecycle.State.CREATED);
-            page.onActivity(a -> assertFalse(tickerRunning(a, tickerField, runningField)));
-            page.moveToState(Lifecycle.State.RESUMED);
+            WearHomeRoundTrip.run(page, a -> assertFalse(tickerRunning(a, tickerField, runningField)));
             page.onActivity(a -> assertTrue(tickerRunning(a, tickerField, runningField)));
         }
     }

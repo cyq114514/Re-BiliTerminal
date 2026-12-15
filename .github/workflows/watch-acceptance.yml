@@ -8,6 +8,10 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
 
+concurrency:
+  group: watch-acceptance-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -29,7 +33,12 @@ jobs:
           git merge-base --is-ancestor "$baseline" HEAD
           while IFS= read -r -d '' path; do
             case "$path" in
-              .github/workflows/watch-acceptance.yml|scripts/ui/watch-acceptance-on-device.sh|scripts/ui/run-on-device.sh) ;;
+              .github/workflows/watch-acceptance.yml|scripts/ui/watch-acceptance-host.sh|scripts/ui/watch-acceptance-on-device.sh|scripts/ui/run-on-device.sh) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchVisualAuditDeviceTest.java) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WearHomeRoundTrip.java) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/PlayerResumeDeviceTest.java) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RoundLayoutDeviceTest.java) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/P2LifecycleDeviceTest.java) ;;
               *) echo "Rejected non-acceptance change: $path" >&2; exit 1 ;;
             esac
           done < <(git diff --name-only -z "$baseline" HEAD)
@@ -96,21 +105,9 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           command -v ffmpeg >/dev/null || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
           python3 -m pip install --quiet pillow || true
-      - name: Actual emulator acceptance
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api }}
-          target: ${{ matrix.target }}
-          arch: x86
-          profile: ${{ matrix.profile }}
-          avd-name: ${{ matrix.id }}
-          force-avd-creation: true
-          emulator-boot-timeout: 900
-          disable-animations: false
-          emulator-options: >-
-            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-            -no-snapshot -camera-back none -camera-front none
-          script: bash scripts/ui/watch-acceptance-on-device.sh
+      - name: Actual emulator acceptance (bounded owned AVD)
+        timeout-minutes: 40
+        run: bash scripts/ui/watch-acceptance-host.sh
       - name: Expose status and evidence
         if: always()
         run: |
