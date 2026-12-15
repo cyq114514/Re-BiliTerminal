@@ -15,7 +15,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(manifest = Config.NONE, sdk = 30, application = Application.class)
+@Config(manifest = Config.NONE, sdk = 33, application = Application.class)
 public class WebSessionStoreTest {
     private SharedPreferences previous;
 
