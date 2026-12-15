@@ -1,7 +1,6 @@
 package com.RobinNotBad.BiliClient.ui.widget.recycler;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.graphics.Canvas;
@@ -132,7 +131,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
                 if (hit == NONE || host == null || host.isFinishing()) return false;
                 String msg = hit == TOP ? topTip : bottomTip;
                 try {
-                    new AlertDialog.Builder(host)
+                    new com.RobinNotBad.BiliClient.util.AdaptiveDialog.Builder(host)
                             .setTitle(hit == TOP ? "顶部提示" : "底部提示")
                             .setMessage(msg)
                             .setPositiveButton("知道了", null)

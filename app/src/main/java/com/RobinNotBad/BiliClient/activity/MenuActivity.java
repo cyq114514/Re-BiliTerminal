@@ -443,8 +443,8 @@ public class MenuActivity extends BaseActivity {
             }
 
             @Override public void onCancel() {
-                //测33：点中间 X 与右滑关闭一致——直接退出菜单页，不再恢复显示原版菜单（消除闪烁）。
-                activity.onBackPressed();
+                //测34：中间 X 是「关闭菜单」而非退出应用——只结束菜单页回到来源页，不走 onBackPressed 的双击退出流程。
+                if (!activity.isFinishing()) activity.finish();
             }
         });
         bindWheelPage();

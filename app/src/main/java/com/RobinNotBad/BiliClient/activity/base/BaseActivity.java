@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -1009,10 +1010,6 @@ public class BaseActivity extends AppCompatActivity {
                 } else {
                     try {
                         ViewGroup.LayoutParams params = pagename.getLayoutParams();
-                        //顶栏标题左右留白沿用原版 18% 内容宽
-                        int paddingH = (int) (window_width * 0.18);
-                        int paddingV = (int) (window_width * 0.03);
-                        pagename.setPadding(paddingH, paddingV, paddingH, 0);
                         if (params instanceof RelativeLayout.LayoutParams) {
                             //时钟原先贴着 y=0，圆屏顶部会切掉 1dp；整体下移 2dp，标题跟着下移同样距离，
                             //两者相对间距不变
@@ -1022,14 +1019,28 @@ public class BaseActivity extends AppCompatActivity {
                             clockParams.topMargin = topShift;
                             clock.setLayoutParams(clockParams);
                             clock.setAlpha(0.85f);
-                            clock.setTextSize(12);
+                            //测34：原先用 setTextSize(12) 是 12px（xhdpi 上仅 6sp），时钟被压得极小、
+                            //标题却是按 sp2px(12) 的间距摆的，两者对不上。改用 12sp 与标题同一口径。
+                            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
 
-                            RelativeLayout.LayoutParams pnParams = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                            RelativeLayout.LayoutParams pnParams = new RelativeLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                             pnParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
                             pnParams.topMargin = (int) (window_height * 0.01) + ToolsUtil.sp2px(12) + topShift;
                             pnParams.bottomMargin = (int) (window_height * 0.01);
                             pagename.setLayoutParams(pnParams);
                             pagename.setPadding(0, 0, ToolsUtil.dp2px(5), 0);
+                            //测34：标题按内容自动撑宽（WRAP_CONTENT），长标题会顶到圆边缘、
+                            //在圆屏上被表圈裁切，看起来"出了标题栏"。用圆几何算出这段 y 高度
+                            //仍在圆内的最大宽度，超长标题交给 END 截断，不越出圆安全区。
+                            int radiusPx = RoundGeometry.radius(screenProfile.widthPx, screenProfile.heightPx);
+                            int titleTopPx = pnParams.topMargin;
+                            int dyFromCenter = Math.max(0, radiusPx - titleTopPx);
+                            int safeHalf = (int) Math.sqrt(Math.max(0,
+                                    (float) radiusPx * radiusPx - (float) dyFromCenter * dyFromCenter));
+                            int titleMaxWidth = Math.max(ToolsUtil.dp2px(80),
+                                    2 * safeHalf - ToolsUtil.dp2px(8));
+                            pagename.setMaxWidth(titleMaxWidth);
 
                             //「回首页」小房子原本锚在 timeText 左侧；圆屏把 timeText 和标题
                             //都改成居中后，它会压住标题左端的返回箭头。返回箭头已覆盖导航，
