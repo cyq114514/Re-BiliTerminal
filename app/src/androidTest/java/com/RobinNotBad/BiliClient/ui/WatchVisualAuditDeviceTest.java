@@ -15,6 +15,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
+import androidx.fragment.app.Fragment;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -22,11 +24,15 @@ import androidx.test.uiautomator.UiDevice;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
+import com.RobinNotBad.BiliClient.activity.search.SearchVideoFragment;
 import com.RobinNotBad.BiliClient.activity.settings.SettingMenuActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity;
+import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 
 import java.io.File;
+import java.lang.reflect.Field;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.Test;
@@ -89,6 +95,81 @@ public class WatchVisualAuditDeviceTest {
             } while (SystemClock.elapsedRealtime() < deadline);
             assertTrue("Search header and controls did not finish inflating and measuring", checked.get());
             capture("watch-audit-search-header-idle");
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void searchTabsAndLocalVideoResultsHaveCompactSpacing() throws ReflectiveOperationException {
+        requireWatch();
+        Field results = SearchVideoFragment.class.getDeclaredField("videoCardList");
+        results.setAccessible(true);
+        try (ActivityScenario<SearchActivity> scenario = ActivityScenario.launch(
+                new Intent(context, SearchActivity.class))) {
+            long deadline = SystemClock.elapsedRealtime() + 10000L;
+            AtomicBoolean seeded = new AtomicBoolean();
+            AtomicBoolean checked = new AtomicBoolean();
+            do {
+                scenario.onActivity(activity -> {
+                    View tags = activity.findViewById(R.id.search_tabs_scroll);
+                    if (!laidOut(activity, R.id.searchbar) || tags == null) return;
+                    for (Fragment fragment : activity.getSupportFragmentManager().getFragments()) {
+                        if (!(fragment instanceof SearchVideoFragment)) continue;
+                        RecyclerView list = ((SearchVideoFragment) fragment).recyclerView;
+                        if (list == null || list.getAdapter() == null) continue;
+                        if (seeded.compareAndSet(false, true)) {
+                            activity.findViewById(R.id.history_recyclerview).setVisibility(View.GONE);
+                            activity.findViewById(R.id.clear_history).setVisibility(View.GONE);
+                            activity.findViewById(R.id.suggestions_recyclerview).setVisibility(View.GONE);
+                            tags.setVisibility(View.VISIBLE);
+                            try {
+                                @SuppressWarnings("unchecked") List<VideoCard> cards =
+                                        (List<VideoCard>) results.get(fragment);
+                                cards.add(new VideoCard("视频结果：利兹与青鸟", "测试", "70", "", 1L, ""));
+                                cards.add(new VideoCard("视频结果：第二条", "测试", "30", "", 2L, ""));
+                                list.getAdapter().notifyItemRangeInserted(0, 2);
+                            } catch (IllegalAccessException e) {
+                                throw new AssertionError(e);
+                            }
+                            return;
+                        }
+                        RecyclerView.ViewHolder card = list.findViewHolderForAdapterPosition(0);
+                        if (!laidOut(activity, R.id.search_tabs_scroll) || card == null) return;
+                        View header = activity.findViewById(R.id.search_header);
+                        View pager = activity.findViewById(R.id.viewPager);
+                        float density = activity.getResources().getDisplayMetrics().density;
+                        int separation = Math.round(density);
+                        if (pager.isLayoutRequested() || list.isLayoutRequested()
+                                || pager.getPaddingTop() != header.getHeight() + separation) return;
+                        int[] tagsPosition = new int[2];
+                        int[] barPosition = new int[2];
+                        int[] cardPosition = new int[2];
+                        tags.getLocationOnScreen(tagsPosition);
+                        View bar = activity.findViewById(R.id.searchbar);
+                        bar.getLocationOnScreen(barPosition);
+                        card.itemView.getLocationOnScreen(cardPosition);
+                        int gap = cardPosition[1] - tagsPosition[1] - tags.getHeight();
+                        int margin = Math.round(2 * density);
+                        assertEquals(barPosition[1] + bar.getHeight(), tagsPosition[1]);
+                        assertTrue("First card overlaps tabs or leaves excess space: " + gap,
+                                gap >= 0 && gap <= separation + margin + 1);
+                        ViewGroup.MarginLayoutParams lp =
+                                (ViewGroup.MarginLayoutParams) card.itemView.getLayoutParams();
+                        assertEquals(margin, lp.topMargin);
+                        assertEquals(margin, lp.bottomMargin);
+                        checked.set(true);
+                        return;
+                    }
+                });
+                if (!checked.get()) SystemClock.sleep(50L);
+            } while (!checked.get() && SystemClock.elapsedRealtime() < deadline);
+            assertTrue("Search tabs and offline results did not finish laying out", checked.get());
+            assertTrue("The first result is not visible to the user", device.wait(
+                    androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text(
+                            "视频结果：利兹与青鸟")), 8000));
+            device.waitForIdle(1500);
+            // Wear can still be compositing the Activity entrance transition after layout.
+            SystemClock.sleep(300L);
+            capture("watch-audit-search-compact-results");
         }
     }
 
