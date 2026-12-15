@@ -135,6 +135,8 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_QUICK_SIZE = "qookie_quick_size";
     /** 自定义动作 id 串（逗号分隔），见 QookieQuickActions。 */
     public static final String QOOKIE_QUICK_ACTIONS = "qookie_quick_actions";
+    /** 测39：是否在按钮右侧显示名称。默认开。 */
+    public static final String QOOKIE_QUICK_LABELS = "qookie_quick_labels";
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
     public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
     public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";

@@ -65,8 +65,7 @@ public class QookieQuickPanelInflationTest {
         for (int i = 0; i < view.getChildCount(); i++) {
             View child = view.getChildAt(i);
             if (child instanceof android.widget.ImageButton && child.getVisibility() == View.VISIBLE
-                    && child.getContentDescription() != null
-                    && !"收起快捷面板".equals(child.getContentDescription())) {
+                    && child.getContentDescription() != null) {
                 visibleIcons++;
             }
         }
@@ -74,34 +73,69 @@ public class QookieQuickPanelInflationTest {
     }
 
     @Test
-    public void dismissButtonAlwaysVisibleAndClickable() {
-        //测38：右侧收起按钮固定可见、可点击，点击触发 onDismiss。
+    public void labelsCanBeToggledOffAndOn() {
+        //测39：名称显示在按钮右侧，可通过开关隐藏/显示；且撤销了旧的右侧收起按钮。
         QookieQuickPanelView view = new QookieQuickPanelView(ApplicationProvider.getApplicationContext());
-        view.setActions(Arrays.asList(new QookieQuickPanelView.Action("menu", "菜单", R.drawable.icon_menu)));
+        view.setActions(Arrays.asList(
+                new QookieQuickPanelView.Action("menu", "打开菜单", R.drawable.icon_menu),
+                new QookieQuickPanelView.Action("back", "返回", R.drawable.arrow_back)));
         view.layout(0, 0, 400, 800);
         view.show();
-        final boolean[] dismissed = {false};
-        view.setOnActionClickListener(new QookieQuickPanelView.OnActionClickListener() {
-            @Override public void onAction(String actionId) { }
-            @Override public void onDismiss() { dismissed[0] = true; }
-        });
-        android.widget.ImageButton dismissBtn = null;
+        assertTrue("名称默认开启", view.isLabelsEnabled());
+        assertEquals("应有一个名称文字", 2, countVisibleLabels(view));
+
+        view.setLabelsEnabled(false);
+        assertFalse("关闭后应隐藏名称", view.isLabelsEnabled());
+        assertEquals("关闭后无可见名称", 0, countVisibleLabels(view));
+
+        view.setLabelsEnabled(true);
+        assertEquals("重新开启后名称恢复", 2, countVisibleLabels(view));
+
+        //测39：不应再有"收起快捷面板"按钮
         for (int i = 0; i < view.getChildCount(); i++) {
             View child = view.getChildAt(i);
-            if (child instanceof android.widget.ImageButton
-                    && "收起快捷面板".equals(child.getContentDescription())) {
-                dismissBtn = (android.widget.ImageButton) child;
+            assertTrue("不应存在旧的收起按钮",
+                    !"收起快捷面板".equals(child.getContentDescription()));
+        }
+    }
+
+    private static int countVisibleLabels(QookieQuickPanelView view) {
+        int n = 0;
+        for (int i = 0; i < view.getChildCount(); i++) {
+            View child = view.getChildAt(i);
+            if (child instanceof android.widget.TextView && child.getVisibility() == View.VISIBLE
+                    && ((android.widget.TextView) child).getText().length() > 0) {
+                n++;
             }
         }
-        assertTrue("应存在收起按钮", dismissBtn != null);
-        assertEquals("收起按钮应可见", View.VISIBLE, dismissBtn.getVisibility());
-        assertTrue("收起按钮应可点击", dismissBtn.isClickable());
-        dismissBtn.performClick();
-        assertTrue("点击收起按钮应回调 onDismiss", dismissed[0]);
+        return n;
     }
 
     @Test
-    public void dismissHidesAndNotifies() {
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.LEGACY)
+    public void showAppliesPopAnimationStartState() throws Exception {
+        //测39补充：呼出时先置于右侧偏移/透明状态，再动画到完全显示。
+        QookieQuickPanelView view = new QookieQuickPanelView(ApplicationProvider.getApplicationContext());
+        view.setActions(Arrays.asList(
+                new QookieQuickPanelView.Action("menu", "打开菜单", R.drawable.icon_menu),
+                new QookieQuickPanelView.Action("back", "返回", R.drawable.arrow_back)));
+        view.layout(0, 0, 400, 800);
+        view.show();
+        assertTrue(view.isShowing());
+        assertTrue("弹出起点应透明", view.getAlpha() < 1f);
+        assertTrue("弹出起点应从右侧滑入", view.getTranslationX() > 0f);
+        //直接把动画推到终点（Robolectric 不自动推进 ValueAnimator 帧）
+        java.lang.reflect.Field animF = QookieQuickPanelView.class.getDeclaredField("popAnimator");
+        animF.setAccessible(true);
+        android.animation.ValueAnimator anim = (android.animation.ValueAnimator) animF.get(view);
+        if (anim != null) anim.end();
+        assertEquals("动画结束后完全不透明", 1f, view.getAlpha(), 0.001f);
+        assertEquals("动画结束后回到原位", 0f, view.getTranslationX(), 0.001f);
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.LEGACY)
+    public void dismissNotifiesImmediatelyAndHidesAfterAnimation() throws Exception {
         QookieQuickPanelView view = new QookieQuickPanelView(ApplicationProvider.getApplicationContext());
         view.layout(0, 0, 400, 800);
         view.setActions(Arrays.asList(new QookieQuickPanelView.Action("menu", "菜单", R.drawable.icon_menu)));
@@ -113,7 +147,13 @@ public class QookieQuickPanelInflationTest {
         });
         view.dismiss();
         assertFalse(view.isShowing());
-        assertEquals(View.GONE, view.getVisibility());
         assertTrue("dismiss 应回调 onDismiss", dismissed[0]);
+        //测39补充：收起改为动画，动画期间仍在最上层，结束后才 GONE。
+        assertEquals("收起动画期间仍可见", View.VISIBLE, view.getVisibility());
+        java.lang.reflect.Field animF = QookieQuickPanelView.class.getDeclaredField("popAnimator");
+        animF.setAccessible(true);
+        android.animation.ValueAnimator anim = (android.animation.ValueAnimator) animF.get(view);
+        if (anim != null) anim.end();
+        assertEquals("收起动画结束后隐藏", View.GONE, view.getVisibility());
     }
 }

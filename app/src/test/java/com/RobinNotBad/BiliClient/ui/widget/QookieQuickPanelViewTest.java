@@ -79,12 +79,25 @@ public class QookieQuickPanelViewTest {
     }
 
     @Test
-    public void dismissButtonSitsAtRightEdgeMiddle() {
-        //测38：收起按钮 x 在圆心左侧 r*0.72（即靠屏幕右缘），y 与轨道中心齐平。
-        int[] p = QookieQuickPanelView.dismissButtonPosition(1000, 500, 150);
-        assertEquals(500, p[1]);
-        assertTrue("收起按钮应在屏幕右缘附近", p[0] > 800);
-        assertTrue("收起按钮不应超出屏幕", p[0] < 1000);
+    public void labelSitsToTheRightOfButton() {
+        //测39：名称贴在图标右侧、与图标垂直居中对齐；撤销了旧的右侧收起按钮。
+        //icon(中心 500,500) buttonPx=48 labelW=96 labelH=20 gap=4
+        int[] p = QookieQuickPanelView.labelPosition(500, 500, 48, 96, 20, 4);
+        assertEquals("名称左缘 = 图标右缘 + 间距", 500 + 24 + 4, p[0]);
+        assertEquals("名称垂直居中 = 图标中心 - 半高", 500 - 10, p[1]);
+        assertTrue("名称应在图标右侧", p[0] > 500);
+    }
+
+    @Test
+    public void popScaleInterpolatesFromStartToFull() {
+        //测39补充：弹出动画缩放从 0.86 插值到 1，并钳制越界进度。
+        assertEquals(QookieQuickPanelView.POP_SCALE_START,
+                QookieQuickPanelView.popScaleAt(0f), 0.001f);
+        assertEquals(1f, QookieQuickPanelView.popScaleAt(1f), 0.001f);
+        assertEquals(0.93f, QookieQuickPanelView.popScaleAt(0.5f), 0.001f);
+        assertEquals(QookieQuickPanelView.POP_SCALE_START,
+                QookieQuickPanelView.popScaleAt(-1f), 0.001f);
+        assertEquals(1f, QookieQuickPanelView.popScaleAt(2f), 0.001f);
     }
 
     @Test

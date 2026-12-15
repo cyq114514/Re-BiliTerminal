@@ -813,6 +813,9 @@ public class BaseActivity extends AppCompatActivity {
             }
             int size = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_SIZE, 100);
             quickPanel.setSizePercent(size);
+            //测39：名称右侧显示开关，默认开
+            boolean labels = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_LABELS, true);
+            quickPanel.setLabelsEnabled(labels);
             quickPanel.setActions(buildQuickPanelActions());
             quickPanel.show();
         } catch (Throwable t) {

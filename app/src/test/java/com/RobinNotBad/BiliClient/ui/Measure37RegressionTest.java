@@ -131,9 +131,29 @@ public class Measure37RegressionTest {
 
         String view = readSource("ui/widget/QookieQuickPanelView.java");
         assertTrue("show 应主动摆位", view.contains("layoutSlots();\n        post(this::layoutSlots);"));
-        assertTrue("应有固定收起按钮", view.contains("dismissButton.setOnClickListener"));
         assertTrue("应显示按钮名称", view.contains("label.setText(action.label)"));
         assertTrue("应画弧形轨道", view.contains("canvas.drawArc"));
         assertTrue("上滑方向修正（加 dy）", view.contains("scrollDownScroll + dy / pxPerSlot"));
+    }
+
+    @Test
+    public void measure39NameRightAndNoDismissButton() {
+        String view = readSource("ui/widget/QookieQuickPanelView.java");
+        assertFalse("测39应撤销收起按钮", view.contains("dismissButton"));
+        assertTrue("应有名称位置纯函数", view.contains("labelPosition("));
+        assertTrue("名称应受开关控制", view.contains("if (!labelsEnabled)"));
+        assertTrue("应有名称开关 setter", view.contains("setLabelsEnabled(boolean enabled)"));
+
+        String base = readSource("activity/base/BaseActivity.java");
+        assertTrue("BaseActivity 应读取名称开关",
+                base.contains("SharedPreferencesUtil.QOOKIE_QUICK_LABELS"));
+
+        //SP 常量 + 备份白名单 + 设置项
+        String sp = readSource("util/SharedPreferencesUtil.java");
+        assertTrue("SP 应有名称开关常量", sp.contains("QOOKIE_QUICK_LABELS"));
+        String backup = readSource("util/SettingsBackupUtil.java");
+        assertTrue("备份白名单应含名称开关", backup.contains("qookie_quick_labels"));
+        String setting = readSource("activity/settings/SettingQookiePageActivity.java");
+        assertTrue("设置页应有名称开关项", setting.contains("QOOKIE_QUICK_LABELS"));
     }
 }

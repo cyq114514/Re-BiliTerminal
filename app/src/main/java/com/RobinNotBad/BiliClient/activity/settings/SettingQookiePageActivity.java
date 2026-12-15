@@ -45,6 +45,9 @@ public class SettingQookiePageActivity extends RefreshListActivity {
         list.add(new SettingSection("input_int", "面板大小",
                 SharedPreferencesUtil.QOOKIE_QUICK_SIZE,
                 "按钮与弧线缩放百分比(60~160)，100 为基准，默认 100；返回页面即生效", "100"));
+        list.add(new SettingSection("switch", "显示按钮名称",
+                SharedPreferencesUtil.QOOKIE_QUICK_LABELS,
+                "在每个按钮右侧显示功能名称；默认开，返回页面即生效", "true"));
         list.add(new SettingSection("open", "自定义功能",
                 QookieQuickActionsActivity.class.getName(),
                 "选择面板里显示哪些功能（返回/菜单/刷新/回顶/关软件/各页面入口）", ""));
