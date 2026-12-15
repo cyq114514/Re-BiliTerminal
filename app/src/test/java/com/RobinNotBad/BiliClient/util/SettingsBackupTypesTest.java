@@ -185,4 +185,24 @@ public class SettingsBackupTypesTest {
         //只有最后一个伪造键被跳过，其余 11 个真实键全部导入
         assertEquals("仅伪造键应被跳过，实际 " + skipped[0], 1, skipped[0]);
     }
+    @Test
+    public void restoreSixExistingSettingsWithoutRestoringUnknownKeys() throws Exception {
+        String[] toggles = {SharedPreferencesUtil.DOWNLOAD_MP4_RESUME,
+                SharedPreferencesUtil.MENU_PRIVATE_DND, SharedPreferencesUtil.PLAYER_HIDE_PLAY_BUTTON,
+                SharedPreferencesUtil.SHORT_VIDEO_HOME_FEED};
+        org.json.JSONObject root = new org.json.JSONObject();
+        for (String key : toggles) root.put(key, true);
+        root.put(SharedPreferencesUtil.TITLE_NAVIGATION_MODE, 1);
+        root.put(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, 20261214);
+        root.put("zz_unknown_backup_setting", true);
+
+        int[] skipped = new int[1];
+        assertEquals(6, SettingsBackupUtil.importFromJson(root.toString(), skipped));
+        assertEquals(1, skipped[0]);
+        for (String key : toggles) assertTrue(key, sp.getBoolean(key, false));
+        assertEquals(1, sp.getInt(SharedPreferencesUtil.TITLE_NAVIGATION_MODE, -1));
+        assertEquals(20261214, sp.getInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, -1));
+        assertFalse(sp.contains("zz_unknown_backup_setting"));
+    }
+
 }

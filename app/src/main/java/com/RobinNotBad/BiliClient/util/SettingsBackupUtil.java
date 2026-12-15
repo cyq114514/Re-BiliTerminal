@@ -346,7 +346,10 @@ public final class SettingsBackupUtil {
             "original", "play_sentinel_start", "play_sentinel_streak", "play_sentinel_trail",
             "position", "share_aid", "share_author", "share_author_mid", "share_bvid",
             "share_cover", "share_title", "sleep_minutes", "state_search_keyword",
-            "state_search_page", "title", "url"
+            "state_search_page", "title", "url",
+            // Existing main settings must survive a backup/restore, independent of Qookie.
+            "download_mp4_resume", "menu_private_dnd", "player_hide_play_button",
+            "short_video_home_feed", "title_navigation_mode", "update_log_seen_code"
     ));
 
     /** 动态拼接键：以这些前缀开头的键也有效（如 bangumi_follow_<aid>、l0~lN 崩溃栈）。 */
