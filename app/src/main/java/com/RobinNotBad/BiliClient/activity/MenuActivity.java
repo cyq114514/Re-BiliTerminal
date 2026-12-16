@@ -422,6 +422,9 @@ public class MenuActivity extends BaseActivity {
         standardMenu.setVisibility(View.GONE);
         int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
         wheelMenu.setStyle(style == 1 ? WheelMenuView.STYLE_FAN : WheelMenuView.STYLE_WHEEL);
+        //本轮：qookie 主菜单按钮下方常驻显示名称（默认关）
+        wheelMenu.setShowLabels(SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.QOOKIE_MENU_SHOW_LABELS, false));
         //当前页面（from）对应按钮高亮：若该页不在第一页，自动翻到它所在页
         applyHighlightPage();
         wheelMenu.setListener(new WheelMenuView.Listener() {
@@ -528,7 +531,20 @@ public class MenuActivity extends BaseActivity {
         if ("exit".equals(key)) return "退出";
         if ("login".equals(key)) return "登录";
         if (MORE_MENU_KEY.equals(key)) return getString(R.string.menu_sections_more);
-        return Objects.requireNonNull(btnNames.get(key)).first;
+        String full = Objects.requireNonNull(btnNames.get(key)).first;
+        return qookieShortLabel(key, full);
+    }
+
+    /**
+     * qookie 菜单专用简称：仅改 qookie 轮盘/网格菜单显示文字，不动 btnNames 全局 map
+     * （排序设置页/Splash/传统按钮菜单仍用全名）。名称缩短后在按钮外缘显示不溢出/重叠。
+     */
+    public static String qookieShortLabel(String key, String full) {
+        if ("ranking".equals(key)) return "总排";
+        if ("short_video".equals(key)) return "短片";
+        if ("precious".equals(key)) return "必刷";
+        if ("follow_videos".equals(key)) return "追更";
+        return full;
     }
 
     private void updateLegacyMessageBadge(int count) {

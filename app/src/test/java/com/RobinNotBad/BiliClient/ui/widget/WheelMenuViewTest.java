@@ -307,4 +307,96 @@ public class WheelMenuViewTest {
         assertEquals(1, clicked.size());
         assertEquals("k3", clicked.get(0));
     }
+
+    // —— 本轮：主菜单按钮名称几何（不重叠、不压中心）——
+    @Test
+    public void labelsDoNotOverlapEachOther() {
+        // 相邻名称中心距必须大于名称最大宽度，否则会重叠
+        assertTrue("轮盘相邻名称不应重叠",
+                WheelMenuView.labelMinSpacing(WheelMenuView.STYLE_WHEEL) > WheelMenuView.LABEL_MAX_W);
+        assertTrue("扇叶相邻名称不应重叠",
+                WheelMenuView.labelMinSpacing(WheelMenuView.STYLE_FAN) > WheelMenuView.LABEL_MAX_W);
+    }
+
+    @Test
+    public void labelsDoNotCoverCenterCancelKey() {
+        // 名称离圆心最近距离须大于取消键半径，才不会压到中心的 X
+        assertTrue("轮盘名称不应压中心",
+                WheelMenuView.labelInnerRadius(WheelMenuView.STYLE_WHEEL) > WheelMenuView.CANCEL_R);
+        assertTrue("扇叶名称不应压中心",
+                WheelMenuView.labelInnerRadius(WheelMenuView.STYLE_FAN) > WheelMenuView.CANCEL_R);
+    }
+
+    @Test
+    public void labelsStayInsideRoundScreen() {
+        // 名称中心外缘仍在圆屏半径内（留出名称半高）
+        for (int style : new int[]{WheelMenuView.STYLE_WHEEL, WheelMenuView.STYLE_FAN}) {
+            float[] off = WheelMenuView.labelOffset(0, style); // 正上方按钮
+            float r = (float) Math.hypot(off[0], off[1]) + WheelMenuView.LABEL_H / 2f;
+            assertTrue("名称不应越出圆屏边界", r < WheelMenuView.R_OUT);
+        }
+    }
+
+    @Test
+    public void labelOffsetsAreSymmetricOnRing() {
+        // 8 个名称中心到圆心的距离一致，保证沿环均匀排布
+        float r0 = (float) Math.hypot(WheelMenuView.labelOffset(0, 0)[0], WheelMenuView.labelOffset(0, 0)[1]);
+        for (int i = 1; i < WheelMenuView.BUTTON_COUNT; i++) {
+            float[] o = WheelMenuView.labelOffset(i, 0);
+            assertEquals("名称应均匀分布在环上", r0, (float) Math.hypot(o[0], o[1]), 0.01f);
+        }
+    }
+
+    @Test
+    public void longLabelIsClipped() {
+        assertEquals("动态", WheelMenuView.clippedLabel("动态"));
+        assertEquals("视频", WheelMenuView.clippedLabel("视频分段跳转"));
+        assertEquals("", WheelMenuView.clippedLabel(null));
+    }
+
+    @Test
+    public void labelsStayInsideRoundScreenWithTextWidth() {
+        //本轮溢出修复：名称水平绘制，最远角点（中心半径+半宽，纵向+半高）须在圆屏半径内。
+        for (int style : new int[]{WheelMenuView.STYLE_WHEEL, WheelMenuView.STYLE_FAN}) {
+            for (int i = 0; i < WheelMenuView.BUTTON_COUNT; i++) {
+                float[] off = WheelMenuView.labelOffset(i, style);
+                float cx = off[0], cy = off[1];
+                float farX = Math.abs(cx) + WheelMenuView.LABEL_MAX_W / 2f;
+                float farY = Math.abs(cy) + WheelMenuView.LABEL_H / 2f;
+                float corner = (float) Math.hypot(farX, farY);
+                assertTrue("名称水平角点不应越出圆屏(style=" + style + " i=" + i + ")",
+                        corner < WheelMenuView.R_OUT);
+            }
+        }
+    }
+
+    @Test
+    public void labelsDoNotCoverButtons() {
+        //本轮：名称矩形到按钮圆心的最近距离须大于按钮半径，文字不压图标
+        final float BUTTON_R = 38f;
+        for (int style : new int[]{WheelMenuView.STYLE_WHEEL, WheelMenuView.STYLE_FAN}) {
+            float ring = (style == WheelMenuView.STYLE_FAN) ? 112f : 111f;
+            for (int i = 0; i < WheelMenuView.BUTTON_COUNT; i++) {
+                float[] off = WheelMenuView.labelOffset(i, style);
+                double a = Math.toRadians(WheelMenuView.START_ANGLE + i * WheelMenuView.STEP_ANGLE);
+                float bx = (float) (ring * Math.cos(a)), by = (float) (ring * Math.sin(a));
+                float dx = Math.max(Math.abs(off[0] - bx) - WheelMenuView.LABEL_MAX_W / 2f, 0f);
+                float dy = Math.max(Math.abs(off[1] - by) - WheelMenuView.LABEL_H / 2f, 0f);
+                float dist = (float) Math.hypot(dx, dy);
+                assertTrue("名称不应压按钮(style=" + style + " i=" + i + ", dist=" + dist + ")",
+                        dist > BUTTON_R);
+            }
+        }
+    }
+
+    @Test
+    public void showLabelsToggleRoundTrips() {
+        List<String> clicked = new ArrayList<>();
+        WheelMenuView v = viewWith(440, clicked);
+        assertFalse("默认不显示名称", v.isShowLabels());
+        v.setShowLabels(true);
+        assertTrue("开关应生效", v.isShowLabels());
+        v.setShowLabels(false);
+        assertFalse("可再次关闭", v.isShowLabels());
+    }
 }

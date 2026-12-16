@@ -238,4 +238,17 @@ public class KeyActionBinderTest {
         assertFalse("系统音量模式应把按键还给系统",
                 KeyActionBinder.handle(activity, KEY, event(KeyEvent.ACTION_DOWN, 0)));
     }
+
+    /** qookie 菜单简称：仅四个菜单项缩短，其余保持全名（不影响排序设置/传统菜单）。 */
+    @Test
+    public void qookieMenuShortLabels() {
+        assertEquals("总排", com.RobinNotBad.BiliClient.activity.MenuActivity.qookieShortLabel("ranking", "全站排行榜"));
+        assertEquals("短片", com.RobinNotBad.BiliClient.activity.MenuActivity.qookieShortLabel("short_video", "短视频"));
+        assertEquals("必刷", com.RobinNotBad.BiliClient.activity.MenuActivity.qookieShortLabel("precious", "入站必刷"));
+        assertEquals("追更", com.RobinNotBad.BiliClient.activity.MenuActivity.qookieShortLabel("follow_videos", "关注投稿"));
+        // 其余菜单项不变
+        assertEquals("推荐", com.RobinNotBad.BiliClient.activity.MenuActivity.qookieShortLabel("recommend", "推荐"));
+        assertEquals("我的", com.RobinNotBad.BiliClient.activity.MenuActivity.qookieShortLabel("myspace", "我的"));
+    }
+
 }

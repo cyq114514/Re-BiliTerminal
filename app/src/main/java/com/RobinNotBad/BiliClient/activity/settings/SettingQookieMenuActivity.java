@@ -37,6 +37,11 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
                 "环形菜单仅在开启 qookie 主题后用于主菜单。单页最多 8 个按钮，超出自动翻页。",
                 "", "", ""));
 
+        //本轮：按钮下方常驻显示名称（几何保证不重叠、不压中心；开后中心不再显示长按名）
+        list.add(new SettingSection("switch", "按钮下方显示名称",
+                SharedPreferencesUtil.QOOKIE_MENU_SHOW_LABELS,
+                "开启后在每个按钮下方显示功能名称，名称自动错开不重叠；默认关", "false"));
+
         //测33：原「菜单页豁免界面边距」开关已移除——qookie 主题启用时菜单页自动豁免边距与 density。
         //样式：0=轮盘式(gen_wheel)、1=扇叶式(gen_fan)，用数值项直接输入 0/1（简洁稳定）
         list.add(new SettingSection("input_int", "菜单样式",

@@ -296,7 +296,7 @@ public final class SettingsBackupUtil {
             "player_qookie_plus_bottom_enable", "player_qookie_plus_right",
             "player_qookie_plus_right_enable", "player_qookie_plus_top",
             "player_qookie_plus_top_enable", "player_scale", "player_seek_buttons", "player_zoom_boundary_haptic",
-            "qookie_menu_enable", "qookie_menu_style", "qookie_menu_padding_exempt",
+            "qookie_menu_enable", "qookie_menu_style", "qookie_menu_padding_exempt", "qookie_menu_show_labels",
             "qookie_quick_enable", "qookie_quick_sensitivity", "qookie_quick_size", "qookie_quick_actions", "qookie_quick_labels",
             "qookie_quick_offset_x", "qookie_quick_label_sp",
             //上游 ea8ab4cc 新增「短视频使用首页推荐」开关：护栏测试 everySpKeyConstantIsAcceptedByBackup

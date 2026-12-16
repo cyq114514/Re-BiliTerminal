@@ -816,7 +816,7 @@ public class BaseActivity extends AppCompatActivity {
             //测39：名称右侧显示开关，默认开
             boolean labels = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_LABELS, true);
             quickPanel.setLabelsEnabled(labels);
-            //本轮：整体水平偏移（可左/右移）与右侧名称字号
+            //本轮：整体水平偏移（可左/右移）与名称字号
             quickPanel.setHorizontalOffsetDp(
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_OFFSET_X, 0));
             quickPanel.setLabelTextSizeSp(
