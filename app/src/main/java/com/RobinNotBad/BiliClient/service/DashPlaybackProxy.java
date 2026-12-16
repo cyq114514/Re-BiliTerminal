@@ -54,6 +54,16 @@ public final class DashPlaybackProxy implements Closeable {
     private volatile long openingVideoLength = -1, openingAudioLength = -1;
     private long routeTargetMs;
     private volatile DashIndexedResume indexedResume;
+    private final ExecutorService audioWarmWorker =
+            Executors.newSingleThreadExecutor();
+    private final AtomicBoolean audioHandoffArmed = new AtomicBoolean();
+    private volatile DashRangeHandoff audioHandoff;
+    private static final java.util.concurrent.ScheduledExecutorService WARM_EXPIRY =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "dash-audio-expiry");
+                t.setDaemon(true);
+                return t;
+            });
     private final AtomicBoolean audioConnected = new AtomicBoolean();
     private final String path = "/" + UUID.randomUUID() + "/";
     private final String base;
@@ -215,13 +225,17 @@ public final class DashPlaybackProxy implements Closeable {
     public void armStartupResume() {
         if (audio != null && !server.isClosed() && !resumeRaceUsed.get()) {
             resumeRangeArmed.set(true);
-            if (routeTargetMs > 0) resumeAudioSampleArmed.set(true);
+            if (routeTargetMs > 0) {
+                resumeAudioSampleArmed.set(true);
+                audioHandoffArmed.set(true);
+            }
         }
     }
 
     public void disarmStartupResume() {
         resumeRangeArmed.set(false);
         resumeAudioSampleArmed.set(false);
+        stopLegacyAudioWarm();
         DashIndexedResume index = indexedResume;
         if (index != null) index.finishWarmup();
     }
@@ -391,17 +405,55 @@ public final class DashPlaybackProxy implements Closeable {
         return response.body() == null ? -1 : response.body().contentLength();
     }
 
+    private synchronized void stopLegacyAudioWarm() {
+        audioHandoffArmed.set(false);
+        if (audioHandoff != null) audioHandoff.close();
+        audioHandoff = null;
+    }
+
+    private synchronized void warmLegacyAudio(long videoOffset, long videoLength) {
+        DashIndexedResume index = indexedResume;
+        if (index == null || index.usingIndex() || audio == null || audio.isEmpty() || server.isClosed()
+                || videoOffset <= 0 || videoOffset >= videoLength
+                || !audioHandoffArmed.compareAndSet(true, false)) return;
+        HttpUrl url = audio.get(0);
+        long total = openingAudioLength;
+        long offset = index.legacyAudioOffset(url, total);
+        if (offset <= 0 || offset >= total) return;
+        String range = "bytes=" + offset + "-";
+        Request.Builder b = new Request.Builder().url(url);
+        for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url.toString()).entrySet())
+            b.header(h.getKey(), h.getValue());
+        b.header("Accept-Encoding", "identity").header("Range", range);
+        DashRangeHandoff handoff = new DashRangeHandoff(range, offset, total, client.newCall(b.build()));
+        audioHandoff = handoff;
+        if (diagnostic != null) diagnostic.stage(Stage.DASH_LEGACY_AUDIO_WARM, 1);
+        handoff.start(audioWarmWorker);
+        WARM_EXPIRY.schedule(handoff::close, 4200, TimeUnit.MILLISECONDS);
+    }
+
     private Response openForPlayback(List<HttpUrl> urls, String range, int req, Track track) {
         if (track == Track.AUDIO && !usingIndexedResume() && routeTargetMs > 0) {
             long audioOffset = DashResumeRange.start(range);
             long total = openingAudioLength;
             if (audioOffset > 0 && audioOffset < total && resumeAudioSampleArmed.compareAndSet(true, false)) {
+                DashRangeHandoff warm = audioHandoff;
+                if (warm != null) {
+                    Response reused = warm.take(range, total, 120);
+                    stopLegacyAudioWarm();
+                    if (reused != null) {
+                        if (diagnostic != null) diagnostic.stage(Stage.DASH_LEGACY_AUDIO_HIT, 1);
+                        return reused;
+                    }
+                    if (diagnostic != null) diagnostic.stage(Stage.DASH_LEGACY_AUDIO_MISS, 1);
+                }
                 // Negative total: validate only for scoring; do not change accepted playback responses.
                 return open(urls, range, req, 0, urls.size(), audioOffset, -total, null);
             }
         }
         long offset = track == Track.VIDEO ? DashResumeRange.start(range) : -1;
         long total = openingVideoLength;
+        warmLegacyAudio(offset, total);
         if (offset <= 0 || offset >= total || urls.size() < 2
                 || !resumeRangeArmed.compareAndSet(true, false) || !resumeRaceUsed.compareAndSet(false, true)) {
             return open(urls, range, req, 0, urls.size(), -1, -1, null);
@@ -604,7 +656,9 @@ public final class DashPlaybackProxy implements Closeable {
         }
         DashIndexedResume index = indexedResume;
         if (index != null) index.close();
+        stopLegacyAudioWarm();
         client.dispatcher().cancelAll();
+        audioWarmWorker.shutdownNow();
         workers.shutdownNow();
         resumeWorkers.shutdownNow();
     }

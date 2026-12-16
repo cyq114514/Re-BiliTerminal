@@ -122,7 +122,7 @@ final class DashIndexedResume implements Closeable {
     }
     private final Future<DashSegmentIndex> videoTask, audioTask;
     private final Probe videoProbe = new Probe(), audioProbe = new Probe();
-    private volatile DashSegmentIndex videoIndex, audioIndex;
+    private volatile DashSegmentIndex videoIndex, audioIndex, audioTransportHint;
     private volatile Warm videoWarm, audioWarm;
     private boolean resolved;
     private volatile String manifest;
@@ -190,6 +190,18 @@ final class DashIndexedResume implements Closeable {
             }
             return value;
         });
+    }
+
+    long legacyAudioOffset(HttpUrl url, long lastSeenLength) {
+        if (!audioUrl.equals(url)) return -1;
+        DashSegmentIndex hint = audioTransportHint;
+        if (hint == null && audioTask.isDone()) {
+            try { hint = audioTask.get(0, TimeUnit.MILLISECONDS); }
+            catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+            catch (ExecutionException | TimeoutException | java.util.concurrent.CancellationException ignored) {}
+        }
+        return hint != null && hint.fileLength == lastSeenLength
+                ? hint.hintOffset(targetMs, durationMs) : -1;
     }
 
     boolean indexesReady() { return videoTask.isDone() && audioTask.isDone(); }
@@ -298,6 +310,10 @@ final class DashIndexedResume implements Closeable {
             if (bytes == null) return null;
             DashSegmentIndex value = DashSegmentIndex.parseIndexRange(bytes, c.start, c.initLast, r.total,
                     track == Track.AUDIO && independentAacLc, failure -> detail[0] = failure);
+            if (value == null && track == Track.AUDIO && independentAacLc
+                    && detail[0] == DashSegmentIndex.Failure.TIMELINE_ORIGIN) {
+                audioTransportHint = DashSegmentIndex.audioRangeHint(bytes, c.start, c.initLast, r.total);
+            }
             result = value == null ? Result.SIDX_REJECTED : Result.VALID;
             return value;
         } catch (java.io.InterruptedIOException timeout) {

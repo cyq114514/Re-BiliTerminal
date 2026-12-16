@@ -41,6 +41,17 @@ final class DashSegmentIndex {
     // Design reference: AktuelleKamera/BiliClassic (GPL-3.0), util/LocalStreamProxy.java.
     static DashSegmentIndex parseIndexRange(byte[] raw, long rangeStart, long initLast, long fileLength,
                                             boolean independentAacLc, Rejection rejection) {
+        return parseIndexRange(raw, rangeStart, initLast, fileLength, independentAacLc, false, rejection);
+    }
+
+    // A nonzero origin is not sufficient to publish a new timeline. A small AAC-LC
+    // origin may only supply a byte-offset guess for an unchanged native request.
+    static DashSegmentIndex audioRangeHint(byte[] raw, long rangeStart, long initLast, long fileLength) {
+        return parseIndexRange(raw, rangeStart, initLast, fileLength, true, true, why -> {});
+    }
+
+    private static DashSegmentIndex parseIndexRange(byte[] raw, long rangeStart, long initLast, long fileLength,
+            boolean independentAacLc, boolean transportHint, Rejection rejection) {
         if (raw == null || raw.length < 32 || raw.length > MAX_INDEX_BYTES || initLast < 15
                 || initLast >= MAX_INIT_BYTES || rangeStart <= initLast || rangeStart >= fileLength
                 || raw.length > fileLength - rangeStart)
@@ -65,7 +76,7 @@ final class DashSegmentIndex {
         }
         if (start < 0) return fail(rejection, Failure.BOX_LAYOUT);
         byte[] box = start == 0 && stop == raw.length ? raw : Arrays.copyOfRange(raw, start, stop);
-        return parseSidx(box, rangeStart + start, initLast, fileLength, independentAacLc, rejection);
+        return parseSidx(box, rangeStart + start, initLast, fileLength, independentAacLc, transportHint, rejection);
     }
 
     private static DashSegmentIndex fail(Rejection rejection, Failure failure) {
@@ -74,7 +85,7 @@ final class DashSegmentIndex {
     }
 
     private static DashSegmentIndex parseSidx(byte[] raw, long indexStart, long initLast, long fileLength,
-                                              boolean independentAacLc, Rejection rejection) {
+                                              boolean independentAacLc, boolean transportHint, Rejection rejection) {
         ByteBuffer b = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN);
         long length = b.getInt() & UINT32;
         b.getInt(); // sidx
@@ -93,7 +104,7 @@ final class DashSegmentIndex {
         long time = version == 0 ? b.getInt() & UINT32 : b.getLong();
         long firstOffset = version == 0 ? b.getInt() & UINT32 : b.getLong();
         // Nonzero origins need verified MP4 edit/tfdt alignment before they can be exposed.
-        if (time != 0)
+        if (time != 0 && (!transportHint || time < 0 || time > scale / 2))
             return fail(rejection, Failure.TIMELINE_ORIGIN);
         int reserved = b.getShort() & 0xffff;
         int count = b.getShort() & 0xffff;
@@ -155,6 +166,12 @@ final class DashSegmentIndex {
         if (index < 0) index = -index - 2;
         if (index < 0) return null;
         return "bytes=" + offsets[index] + "-" + (offsets[index] + sizes[index] - 1);
+    }
+
+    long hintOffset(long positionMs, long durationMs) {
+        if (!contains(positionMs, durationMs)) return -1;
+        long[] bounded = DashIndexedResume.bounds(rangeFor(positionMs));
+        return bounded == null ? -1 : bounded[0];
     }
 
     static String build(String base, long durationMs, long targetMs, DashSegmentIndex video,
