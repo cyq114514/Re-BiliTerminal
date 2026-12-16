@@ -7,7 +7,7 @@ import android.view.MotionEvent;
 import android.widget.FrameLayout;
 
 /**
- * 短视频信息流的根布局：只做一件事——把触摸事件「旁听」一份给 {@link GestureDetector}。
+ * 短视频信息流的根布局：旁听手势；只在长按倍速确实启动后锁住本次滑动。
  *
  * <p>为什么不能直接 {@code setOnTouchListener}：这一层下面铺着一个铺满全屏的 RecyclerView，
  * 它的 {@code onTouchEvent} 对 ACTION_DOWN 无条件返回 true，触摸在子 View 就被消费掉了，
@@ -24,6 +24,7 @@ public class FeedGestureLayout extends FrameLayout {
 
     private GestureDetector detector;
     private Runnable touchEndListener;
+    private boolean pagingLocked;
 
     public FeedGestureLayout(Context context) {
         super(context);
@@ -46,10 +47,30 @@ public class FeedGestureLayout extends FrameLayout {
         this.touchEndListener = listener;
     }
 
+    void lockPagingForPress(MotionEvent trigger) {
+        if (pagingLocked) return;
+        pagingLocked = true;
+        // 子列表已经收过 DOWN：先取消这次触摸，不能把后续 MOVE 或 UP 留给翻页/点击。
+        MotionEvent cancel = MotionEvent.obtain(trigger);
+        try {
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(cancel);
+        } finally {
+            cancel.recycle();
+        }
+        requestDisallowInterceptTouchEvent(true);
+    }
+
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         int action = ev.getActionMasked();
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+        final boolean consume = pagingLocked && action != MotionEvent.ACTION_DOWN;
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                || (pagingLocked && action == MotionEvent.ACTION_DOWN)) {
+            if (pagingLocked) {
+                pagingLocked = false;
+                requestDisallowInterceptTouchEvent(false);
+            }
             Runnable end = touchEndListener;
             if (end != null) {
                 try {
@@ -65,6 +86,6 @@ public class FeedGestureLayout extends FrameLayout {
             } catch (Throwable ignored) {
             }
         }
-        return super.dispatchTouchEvent(ev);
+        return consume || super.dispatchTouchEvent(ev);
     }
 }

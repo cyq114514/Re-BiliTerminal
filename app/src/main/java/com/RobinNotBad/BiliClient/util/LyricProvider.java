@@ -56,7 +56,7 @@ public final class LyricProvider {
     private static final Pattern LRC_TAG = Pattern.compile("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?]");
     /** 综合评分低于这个值认为搜错了：宁可没有歌词，也不要配一首不相干的歌 */
     private static final double MIN_MATCH_SCORE = 0.45;
-    /** B 站字幕最多等这么久；超时就不等了，直接看网易云那边有没有先回来 */
+    /** B 站字幕初次等待上限；超时仍允许等待第二次，勿预先发送网易云查询 */
     private static final long BILI_TIMEOUT_MS = 1200;
     /** 网易云搜索+取词的等待上限（最多 4 个关键词，串行搜索本来就慢） */
     private static final long NETEASE_TIMEOUT_MS = 2500;
@@ -64,8 +64,8 @@ public final class LyricProvider {
     /**
      * 歌词加载专用线程池。
      *
-     * <p>B 站字幕和网易云两条路并行跑：有字幕时约 300-500ms 就能返回，
-     * 不必等网易云那串搜索；没字幕时才继续等网易云。串行做的话最坏要 3-4 秒。
+     * <p>前台只在官方字幕不可用之后发出第三方查询，避免无谓发送标题。
+     * 预取仅拉官方字幕，第三方搜索等用户实际听该曲时再发。
      */
     private static final java.util.concurrent.ExecutorService POOL =
             java.util.concurrent.Executors.newFixedThreadPool(2, runnable -> {
@@ -98,26 +98,18 @@ public final class LyricProvider {
             }
         }
 
-        //两条来源并行：有字幕时 300-500ms 就能返回，不用等网易云那串搜索。
-        //B 站字幕需要 cid，本地旧缓存条目没有 cid 就只走网易云；时长未知也能搜，
-        //bestMatch 对未知时长给 0.5 的中性分，比"完全不搜"更有机会拿到歌词。
         java.util.concurrent.Future<Lyrics> biliFuture = item.cid > 0
                 ? POOL.submit(() -> loadFromBiliSubtitle(item)) : null;
-        java.util.concurrent.Future<Lyrics> neteaseFuture =
-                POOL.submit(() -> loadFromNetease(item, durationMs));
-
         Lyrics lyrics = await(biliFuture, BILI_TIMEOUT_MS);
-        if (lyrics != null && !lyrics.isEmpty()) {
-            cancel(neteaseFuture);
-        } else {
-            Log.i("audio-lyric", "cid=" + item.cid + " B站无字幕（或超时），等网易云…");
-            Lyrics netease = await(neteaseFuture, NETEASE_TIMEOUT_MS);
-            if (netease != null && !netease.isEmpty()) {
-                lyrics = netease;
-            } else {
-                //网易云也没结果，再给 B 站一点时间——可能只是接口慢
-                lyrics = await(biliFuture, 500);
-            }
+        if (lyrics == null && biliFuture != null && !biliFuture.isDone()) {
+            lyrics = await(biliFuture, 500);
+        }
+        cancel(biliFuture);
+        if ((lyrics == null || lyrics.isEmpty()) && neteaseEnabled()) {
+            java.util.concurrent.Future<Lyrics> netease =
+                    POOL.submit(() -> loadFromNetease(item, durationMs));
+            lyrics = await(netease, NETEASE_TIMEOUT_MS);
+            cancel(netease);
         }
         if (lyrics == null) lyrics = new Lyrics();
         if (!lyrics.isEmpty()) {
@@ -143,7 +135,6 @@ public final class LyricProvider {
         POOL.execute(() -> {
             try {
                 Lyrics lyrics = item.cid > 0 ? loadFromBiliSubtitle(item) : new Lyrics();
-                if (lyrics.isEmpty()) lyrics = loadFromNetease(item, durationMs);
                 if (!lyrics.isEmpty()) {
                     writeCache(context, item.cid, lyrics);
                     writeLocal(item, lyrics);
@@ -226,17 +217,22 @@ public final class LyricProvider {
 
     // ==================== 网易云兜底 ====================
 
+    private static boolean neteaseEnabled() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.AUDIO_LYRIC_NETEASE,
+                SharedPreferencesUtil.AUDIO_LYRIC_NETEASE_DEFAULT);
+    }
+
     private static Lyrics loadFromNetease(VideoCard item, int durationMs) {
         Lyrics lyrics = new Lyrics();
         List<String> keywords = TitleCleaner.candidates(item.title);
         for (String keyword : keywords) {
+            if (!neteaseEnabled() || Thread.currentThread().isInterrupted()) return lyrics;
             List<NeteaseApi.Song> songs = NeteaseApi.search(keyword, 5);
             NeteaseApi.Song best = bestMatch(songs, durationMs, keyword);
             if (best == null) {
                 continue;
             }
-            Log.i("audio-lyric", "网易云搜索「" + keyword + "」→ " + best.name
-                    + " / " + best.artist + " (" + best.durationMs + "ms)");
+            if (!neteaseEnabled() || Thread.currentThread().isInterrupted()) return lyrics;
             NeteaseApi.Lyric raw = NeteaseApi.getLyric(best.id);
             if (raw == null) continue;
             List<Line> lines = parseLrc(raw.text);

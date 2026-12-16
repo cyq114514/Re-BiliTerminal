@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cache_storage_permission_message">未授权存储权限，无法读取缓存。</string>
+    <string name="cache_storage_permission_request_label">请求授权</string>
+    <string name="cache_storage_permission_settings_label">打开应用设置</string>
+    <string name="cache_storage_permission_manual">请在系统设置的应用权限中允许存储访问。</string>
+</resources>

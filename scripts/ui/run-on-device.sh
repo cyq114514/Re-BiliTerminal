@@ -166,8 +166,18 @@ fi
 TEST_PREFIX=com.RobinNotBad.BiliClient.ui
 TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
+WATCH_VISUAL_AUDIT=false
+if [[ "${GITHUB_ACTIONS:-}" == true &&
+      ("$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch) ]] &&
+   { [[ "${UI_ACCEPTANCE_RUN:-false}" == true ]] ||
+      python3 scripts/ui/prepare-matrix.py --check-watch-regression; }; then
+    WATCH_VISUAL_AUDIT=true
+    TEST_CLASSES+=(WatchVisualAuditDeviceTest)
+    if (( UI_API >= 29 )); then TEST_CLASSES+=(BuiltinImagePickerDeviceTest); fi
+    TEST_ARGS+=(-e watchVisualAudit "${UI_SHAPE:?缺少 UI_SHAPE}")
+fi
 # 在同一轮模拟器使用合成片源验证实际播放器，不连接 B 站。
-if [ "$UI_DEVICE_ID" = "round-watch" ] || [ "$UI_DEVICE_ID" = "small-phone" ]; then
+if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATCH_VISUAL_AUDIT" == true ]]; then
     stage "prepare offline player resume fixture"
     if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
         sudo apt-get -o Acquire::Retries=3 update -qq
@@ -181,8 +191,15 @@ if [ "$UI_DEVICE_ID" = "round-watch" ] || [ "$UI_DEVICE_ID" = "small-phone" ]; t
     adb shell -T run-as "$PKG" mkdir -p files
     adb shell -T "run-as $PKG sh -c 'cat > files/player-resume-fixture.mp4'" \
         < "$FIXTURE_DIR/player-resume-fixture.mp4"
+    stage "prepare offline H.264+AAC battery audio fixture"
+    ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=240x180:rate=12' \
+        -f lavfi -i 'sine=frequency=440:sample_rate=44100' -t 45 \
+        -c:v libx264 -preset ultrafast -crf 34 -pix_fmt yuv420p -c:a aac -ac 1 -b:a 32k \
+        -movflags +faststart "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
+    adb shell -T "run-as $PKG sh -c 'cat > files/player-battery-audio-fixture.mp4'" \
+        < "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
     rm -rf -- "$FIXTURE_DIR"
-    TEST_CLASSES+=(PlayerResumeDeviceTest)
+    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest)
 fi
 case "$UI_DEVICE_ID" in
     round-watch|square-watch)
@@ -190,6 +207,12 @@ case "$UI_DEVICE_ID" in
         # 边缘动效尊重系统「移除动画」；保留转场为 0，只恢复属性动画比例。
         adb shell settings put global animator_duration_scale 1
         TEST_CLASSES+=(WearEdgeMotionDeviceTest)
+        if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
+            TEST_CLASSES+=(PlayerLayoutEditorDeviceTest)
+            if [[ "$UI_DEVICE_ID" == round-watch ]]; then
+                TEST_CLASSES+=(QookieControlsDeviceTest)
+            fi
+        fi
         TEST_ARGS+=(-e shape "${UI_SHAPE:?缺少 UI_SHAPE}")
         ;;
     standard-phone)
@@ -205,7 +228,7 @@ for test_class in "${TEST_CLASSES[@]}"; do
     EXPECTED_ARGS+=(--expect-class "$TEST_PREFIX.$test_class")
 done
 # 在 PR 的现有设备矩阵里实跑缓存回归；所有素材在 runner 本地合成，不依赖网络或账号。
-if [ "$UI_DEVICE_ID" = "round-watch" ] || [ "$UI_DEVICE_ID" = "small-phone" ]; then
+if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATCH_VISUAL_AUDIT" == true ]]; then
     stage "prepare offline 720p cache fixtures"
     if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
         stage "install ffmpeg for offline fixtures"
@@ -228,6 +251,11 @@ if [ "$UI_DEVICE_ID" = "round-watch" ] || [ "$UI_DEVICE_ID" = "small-phone" ]; t
     EXPECTED_ARGS+=(--expect-class "$CACHE_TEST")
     TEST_ARGS+=(-e downloadDashFixture true)
 fi
+if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch ]]; then
+    DM_TEST=com.RobinNotBad.BiliClient.activity.message.PrivateMsgHistoryGestureDeviceTest
+    QUALIFIED_CLASSES+=("$DM_TEST")
+    EXPECTED_ARGS+=(--expect-class "$DM_TEST")
+fi
 TEST_CSV=$(IFS=,; echo "${QUALIFIED_CLASSES[*]}")
 
 # 若重复使用 host 报告目录，不允许上一轮 XML 使本轮未产出报告的运行通过。
@@ -248,6 +276,22 @@ SHOT_TMP="$REPORT/.shots-tmp"
 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$SHOT_TMP" >/dev/null 2>&1 || true
 find "$SHOT_TMP" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || true
 rm -rf "$SHOT_TMP"
+WATCH_VISUAL_CAPTURE_EXIT=0
+if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
+    for shot in menu-enabled menu-hidden appearance wallpaper-library search-header-idle \
+               player-subtitle-menu-before player-subtitle-off; do
+        file="watch-audit-$shot.png"
+        if [[ ! -s "$REPORT/screenshots/$file" ]]; then
+            adb exec-out run-as "$PKG" cat "/sdcard/Android/data/$PKG/files/ui-shots/$file" \
+                > "$REPORT/screenshots/$file" 2>/dev/null || true
+        fi
+        if ! python3 -c 'import sys; assert open(sys.argv[1], "rb").read(8) == b"\x89PNG\r\n\x1a\n"' "$REPORT/screenshots/$file"; then
+            stage "missing watch-audit screenshot: $file"
+            rm -f "$REPORT/screenshots/$file"
+            WATCH_VISUAL_CAPTURE_EXIT=2
+        fi
+    done
+fi
 mkdir -p "$REPORT/ui-report"
 # Android 11 可能阻止 adb pull 读取 Android/data，即使 app 已成功写入 XML。
 if adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
@@ -282,9 +326,50 @@ python3 scripts/ui/make-report.py \
     --commit "${GITHUB_SHA:-}" \
     --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
 cat "$REPORT/report-build.txt"
+
+# Reuse the already running hosted round-watch emulator; no other matrix entry/event changes.
+# The existing UI suite must pass first, and the fixture itself is a real additional gate.
+if [[ "$REPORT_EXIT" == 0 && "${GITHUB_ACTIONS:-}" == true &&
+      "${GITHUB_EVENT_NAME:-}" == pull_request && "$UI_DEVICE_ID" == round-watch ]]; then
+    stage "external MP4: separate UID, URI grant/revoke, native frame"
+    mkdir -p "$REPORT/external-mp4"
+    EXTERNAL_MP4_EXIT=0
+    APP_ID="$PKG" ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}" EXPECTED_API="$UI_API" \
+        OUT_DIR="$REPORT/external-mp4" bash scripts/ui/external-mp4-fixture/run.sh 2>&1 \
+        | tee "$REPORT/external-mp4/run.txt" || EXTERNAL_MP4_EXIT=$?
+    if [[ "$EXTERNAL_MP4_EXIT" == 0 ]]; then
+        printf '\n- External MP4 (separate UID, API %s): PASS.\n' "$UI_API" >> "$REPORT/job-summary.md"
+    else
+        printf '\n- External MP4 (separate UID, API %s): FAILED (exit %s); see external-mp4/run.txt.\n' \
+            "$UI_API" "$EXTERNAL_MP4_EXIT" >> "$REPORT/job-summary.md"
+        stage "external MP4 FAILED (exit $EXTERNAL_MP4_EXIT)"
+        exit "$EXTERNAL_MP4_EXIT"
+    fi
+fi
+
 case "$REPORT_EXIT" in
     0) stage "RESULT=PASS" ;;
     1) stage "RESULT=FAILED（存在失败用例）" ;;
     *) stage "RESULT=INFRA_FAILED（仪器化未完成或专项未执行）" ;;
 esac
-exit "$REPORT_EXIT"
+# Finish and collect all existing smoke assertions first. If this checkout supplies the
+# optional wallpaper test, use only the hosted PR's disposable small-phone Debug AVD.
+# Local, release/tag, push and manual runs keep their original behavior.
+FIXTURE_EXIT=0
+WALLPAPER_FIXTURE=scripts/ui/run-wallpaper-picker-fixture.sh
+WALLPAPER_TEST=app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WallpaperPickerRoundTripDeviceTest.java
+if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request &&
+      "$UI_DEVICE_ID" == small-phone && -f "$WALLPAPER_FIXTURE" && -f "$WALLPAPER_TEST" ]]; then
+    stage "wallpaper fixture: provider result and independent cold starts"
+    bash "$WALLPAPER_FIXTURE" "$PKG" "$TEST_PKG" \
+        > "$REPORT/wallpaper-picker-fixture.txt" 2>&1 || FIXTURE_EXIT=$?
+    cat "$REPORT/wallpaper-picker-fixture.txt"
+    if (( FIXTURE_EXIT == 0 )); then
+        stage "wallpaper fixture: PASS"
+    else
+        stage "wallpaper fixture: FAILED (exit $FIXTURE_EXIT)"
+    fi
+fi
+if (( REPORT_EXIT != 0 )); then exit "$REPORT_EXIT"; fi
+if (( WATCH_VISUAL_CAPTURE_EXIT != 0 )); then exit "$WATCH_VISUAL_CAPTURE_EXIT"; fi
+exit "$FIXTURE_EXIT"

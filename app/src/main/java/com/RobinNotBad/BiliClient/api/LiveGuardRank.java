@@ -44,8 +44,14 @@ public final class LiveGuardRank {
             if (data == null) throw new IOException("Missing ranking");
             TreeMap<Integer, Entry> ranks = new TreeMap<>();
             // The official endpoint supplies the first three separately. Preserve first occurrence.
-            append(ranks, data.get("top3"), 3);
-            append(ranks, data.get("list"), PAGE_SIZE);
+            JsonArray top = readRows(data, "top3");
+            JsonArray list = readRows(data, "list");
+            if (top == null && list == null) throw new IOException("Missing ranking rows");
+            append(ranks, top, 3);
+            append(ranks, list, PAGE_SIZE);
+            if (ranks.isEmpty() && ((top != null && top.size() > 0) || (list != null && list.size() > 0))) {
+                throw new IOException("No recognizable ranking rows");
+            }
             return new ArrayList<>(ranks.values());
         } catch (RuntimeException invalid) {
             throw new IOException("Invalid ranking response");
@@ -73,9 +79,15 @@ public final class LiveGuardRank {
         }
     }
 
-    private static void append(TreeMap<Integer, Entry> ranks, JsonElement value, int limit) {
-        if (value == null || !value.isJsonArray()) return;
-        JsonArray rows = value.getAsJsonArray();
+    private static JsonArray readRows(JsonObject data, String key) throws IOException {
+        JsonElement value = data.get(key);
+        if (value == null || value.isJsonNull()) return null;
+        if (!value.isJsonArray()) throw new IOException("Invalid ranking rows");
+        return value.getAsJsonArray();
+    }
+
+    private static void append(TreeMap<Integer, Entry> ranks, JsonArray rows, int limit) {
+        if (rows == null) return;
         for (int i = 0; i < Math.min(limit, rows.size()); i++) {
             JsonObject row = object(rows.get(i));
             int rank = number(row, "rank", 0);

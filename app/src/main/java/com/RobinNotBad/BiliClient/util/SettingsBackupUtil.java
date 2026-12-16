@@ -100,7 +100,7 @@ public final class SettingsBackupUtil {
             JSONObject types = new JSONObject();
             for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
                 String key = e.getKey();
-                if (SNAPSHOT_KEY.equals(key)) continue;
+                if (SNAPSHOT_KEY.equals(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
                 if (!includeCookie && isSensitive(key)) continue;
                 Object v = e.getValue();
                 //记下真实类型，导入时按它恢复；否则 1.0f 的 dpi 会被还原成 Integer 并在
@@ -255,7 +255,7 @@ public final class SettingsBackupUtil {
      */
     private static final java.util.Set<String> VALID_EXACT_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
             "_uuid", "api_retry_interval_seconds", "api_retry_max_times", "app_version_last",
-            "async_inflate_enable", "audio_fast_load", "audio_fast_load_asked",
+            "async_inflate_enable", "audio_fast_load", "audio_fast_load_asked", "audio_lyric_netease_enable",
             "audio_playback_speed", "auto_refresh_on_enter", "avatar", "b_lsid", "b_nut",
             "back_disable", "bangumi_show_recommend", "battery_low_alert_enable",
             "battery_low_threshold", "bgm_base_mode", "bgm_image_proxy", "bili_ticket",
@@ -271,13 +271,14 @@ public final class SettingsBackupUtil {
             "force_high_quality_options", "home_long_press_menu", "image_no_load_onscroll",
             "image_request_jpg", "last_wbi_time", "launch_page", "like_one_triple", "link_enable",
             "live_by_guest", "list_edge_fade", "list_edge_motion", "list_edge_scale",
-            "load_transition", "marquee_enable", "menu_bangumi",
+            "load_transition", "marquee_enable", "menu_bangumi", "menu_movie", "menu_follow_videos",
+            "menu_dynamic", "menu_myspace", "menu_message", "menu_show_hidden_entries",
             "menu_grid_columns", "menu_hotsearch", "menu_live", "menu_popular", "menu_precious",
             "menu_ranking", "menu_short_video", "menu_sort", "menu_timeline",
             "message_update_check_enable", "message_update_num", "mid", "msg_ui_legacy",
             "myspace_round_buttons", "myspace_show_labels", "new_danmaku_api", "new_ui_design",
             "night_reminder_enable", "no_medal", "no_vip_color", "paddingH_percent",
-            "paddingV_percent", "other_paddingH_percent", "other_paddingV_percent", "play_qn", "player", "player_audio", "player_audio_only",
+            "paddingV_percent", "other_paddingH_percent", "other_paddingV_percent", "play_qn", "player", "player_audio", "player_audio_only", "player_battery_audio_offer",
             "player_auto_next_default", "player_autolandscape", "player_background",
             "player_codec", "player_danmaku_airborne", "player_danmaku_allowoverlap",
             "player_danmaku_feed_mode", "player_danmaku_forceR2L", "player_danmaku_max_visible",
@@ -294,11 +295,11 @@ public final class SettingsBackupUtil {
             "player_qookie_more_hidden", "player_qookie_more_order", "player_qookie_plus_bottom",
             "player_qookie_plus_bottom_enable", "player_qookie_plus_right",
             "player_qookie_plus_right_enable", "player_qookie_plus_top",
-            "player_qookie_plus_top_enable", "player_scale", "player_seek_buttons",
+            "player_qookie_plus_top_enable", "player_scale", "player_seek_buttons", "player_zoom_boundary_haptic",
             "qookie_menu_enable", "qookie_menu_style",
             "player_show_clock", "player_show_online", "player_show_viewpoints",
             "player_speed_remember", "player_speed_value", "player_subtitle_ai_allowed",
-            "player_subtitle_autoshow", "player_subtitle_delta", "player_subtitle_offset_y",
+            "player_subtitle_autoshow", "player_subtitle_delta", "player_subtitle_offset_y", "player_subtitle_start_mode",
             "player_subtitle_text_size", "player_swipe_seek", "player_swipe_seek_scale",
             "player_ui_legacy_control", "player_ui_round", "player_ui_showDanmakuBtn",
             "player_ui_showPageBtn", "player_ui_showQualityBtn", "player_ui_showRotateBtn",
@@ -326,7 +327,7 @@ public final class SettingsBackupUtil {
             "ui_splashtext", "update_check_on_start", "usage_stats_enable", "usage_stats_last_day",
             "video_summary_note_enable", "wbi_mixin_key",
             //以下为定义在别的类常量里、同样被 SP 读写使用的键（第二遍扫描补漏）
-            "account_list", "app_buvid", "audio_progress_state", "bg_image_dim", "bg_image_enable",
+            "account_list", "app_buvid", "audio_progress_state", "bg_image_dim", "bg_image_enable", "bg_image_fit",
             "bg_image_luma", "bg_image_path", "bg_image_seed", "bg_image_seed_done", "bg_image_seed_ver",
             "bgm_device_id", "bgm_local_follow", "calc_haptic", "cookie_refresh_last_auth_fail",
             "cookie_refresh_last_check", "crash_fp_index", "crash_report_device_id",
@@ -355,7 +356,7 @@ public final class SettingsBackupUtil {
 
     /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。 */
     private static boolean isValidKey(String key) {
-        if (key == null) return false;
+        if (key == null || CrashReportUtil.isDeviceConsentKey(key)) return false;
         if (VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
         for (String p : VALID_KEY_PREFIXES) if (key.startsWith(p)) return true;
         return false;
@@ -403,7 +404,7 @@ public final class SettingsBackupUtil {
             for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
                 String key = e.getKey();
                 Object v = e.getValue();
-                if (SNAPSHOT_KEY.equals(key)) continue;
+                if (SNAPSHOT_KEY.equals(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
                 String tag = types == null ? null : types.optString(key, null);
                 if (tag == null) tag = knownTag(key);
                 if (tag == null || !(v instanceof Number)) continue;

@@ -48,7 +48,7 @@ public final class ExitReasonCollector {
     }
 
     /** 冷启动时调用（后台线程）。任何异常都不外抛 */
-    public static void collect(Context context) {
+    public static void collect(Context context, boolean authorizedAtStartup) {
         if (Build.VERSION.SDK_INT < 30) {
             CrashTrace.log("退出原因: 系统低于 Android 11，跳过");
             return;
@@ -106,7 +106,7 @@ public final class ExitReasonCollector {
                     CrashTrace.log("退出原因: 仅本地（" + decision.reason + "）");
                     continue;
                 }
-                if (CrashReportUtil.isEnabled()) CrashUploader.submit(context, report);
+                if (authorizedAtStartup && CrashReportUtil.isEnabled()) CrashUploader.submit(context, report);
             }
             //水位用 commit 同步落盘：进程可能在启动早期被杀，apply 丢失会让同一批退出记录
             //下次冷启动再报一遍（apply 的异步落盘是设计隐患）。

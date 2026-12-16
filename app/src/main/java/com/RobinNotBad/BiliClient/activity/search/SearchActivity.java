@@ -184,7 +184,6 @@ public class SearchActivity extends InstanceActivity {
             suggestionsRecyclerview = findViewById(R.id.suggestions_recyclerview);
             clearHistory = findViewById(R.id.clear_history);
             clearHistory.setOnClickListener(v -> confirmClearSearchHistory());
-            viewPager.setOffscreenPageLimit(4);
 
             keywordInput.setOnFocusChangeListener((view, b) -> {
                 if (b) {
@@ -223,6 +222,7 @@ public class SearchActivity extends InstanceActivity {
             }
             appliedCategoryOrder = SearchSortActivity.getSortConf();
             vpfAdapter = new ViewPagerFragmentAdapter(getSupportFragmentManager(), fragmentList);
+            viewPager.setOffscreenPageLimit(Math.max(1, fragmentList.size() - 1));
             viewPager.setAdapter(vpfAdapter);
             //fragment 实例化完成后才能读到排序能力，post 一次把按钮状态刷出来
             viewPager.post(this::updateSortButton);
@@ -495,8 +495,8 @@ public class SearchActivity extends InstanceActivity {
         }
         appliedCategoryOrder = SearchSortActivity.getSortConf();
         vpfAdapter = new ViewPagerFragmentAdapter(getSupportFragmentManager(), fragmentList);
+        viewPager.setOffscreenPageLimit(Math.max(1, fragmentList.size() - 1));
         viewPager.setAdapter(vpfAdapter);
-        viewPager.setOffscreenPageLimit(4);
         viewPager.post(this::updateSortButton);
         buildSearchTabs(tabKeys);
 
@@ -511,6 +511,8 @@ public class SearchActivity extends InstanceActivity {
                 return SearchVideoFragment.newInstance();
             case "bangumi":
                 return SearchBangumiFragment.newInstance();
+            case "movie":
+                return new SearchMovieFragment();
             case "article":
                 return SearchArticleFragment.newInstance();
             case "user":
@@ -525,7 +527,7 @@ public class SearchActivity extends InstanceActivity {
     /**
      * 按当前 tab 的排序能力刷新左侧排序按钮。
      *
-     * <p>只按"分类是否支持排序"决定显隐（视频/专栏显示，番剧/用户/直播隐藏），
+     * <p>只按"分类是否支持排序"决定显隐（视频/专栏显示，番剧/电影/用户/直播隐藏），
      * 不再要求"已经搜出结果"——那个耦合正是 1.2.7 修过的"按钮不出现、要左右滑一次分类才冒出来"。
      * 关键词为空时点按钮只提示、不发请求，所以常显是安全的。
      *
@@ -681,7 +683,7 @@ public class SearchActivity extends InstanceActivity {
         //给内容区腾出「整个头部」的高度：搜索框与类别页签都悬浮在 ViewPager 上（viewPager 顶部锚的是顶栏，
         //见 activity_search.xml），不垫的话第一行结果卡会被压住。此前只垫了页签高度，
         //搜索栏那 40 余 dp 也算漏了，于是分类条正好压在结果卡头上（2026-11-27 用户反馈）。
-        //高度不能写死：字体放大后 13sp 文字会撑高胶囊，改为按 search_header 实测高度垫，另留 6dp 间隙。
+        //高度不能写死：字体放大后 13sp 文字会撑高胶囊，改为按 search_header 实测高度垫，保留紧凑的分隔。
         //监听挂在 search_header 上（原来挂页签）：页签显隐、旋屏、字体变化都会改变头部高度，只盯页签会漏
         if (!headerPaddingBound && searchHeader != null) {
             headerPaddingBound = true;
@@ -722,7 +724,7 @@ public class SearchActivity extends InstanceActivity {
     }
 
     /**
-     * 结果列表顶部要给「悬浮头部」让出的高度（搜索框 + 类别页签 + 6dp 间隙）。
+     * 结果列表顶部要给「悬浮头部」让出的高度（搜索框 + 类别页签 + 1dp 分隔）。
      *
      * <p>viewPager 的顶边锚在顶栏上沿，整个 search_header 是浮在它上面的，所以列表必须整体下移
      * 一个头部高度。此前只垫了页签高度，搜索栏那一段没算，分类条就压在结果卡头上
@@ -737,7 +739,7 @@ public class SearchActivity extends InstanceActivity {
         int h = header.getHeight();
         if (h <= 0) h = searchHeaderHeight;
         if (h <= 0) return 0;
-        return h + ToolsUtil.dp2px(2f);
+        return h + ToolsUtil.dp2px(1f);
     }
 
     private void syncHeaderPadding() {
@@ -936,7 +938,7 @@ public class SearchActivity extends InstanceActivity {
                     runOnUiThread(() -> {
                         TextView textView = findViewById(R.id.text_tutorial_pager);
                         textView.setVisibility(View.VISIBLE);
-                        textView.setText(getString(R.string.tutorial_pager, 4));
+                        textView.setText(getString(R.string.tutorial_pager, vpfAdapter.getCount()));
                     });
                 }
             }

@@ -55,10 +55,26 @@ public class CookieGenerator {
     }
 
     public static String getCookieString(boolean forVideoQuality) {
+        return buildCookieString(forVideoQuality, true);
+    }
+
+    /** 申请/轮询新的扫码会话，不把旧账号会话带到新登录里。 */
+    public static String getDeviceCookieString() {
+        return buildCookieString(false, false);
+    }
+
+    public static String withDeviceCookies(String accountCookies) {
+        String device = getDeviceCookieString();
+        if (accountCookies.isEmpty()) return device;
+        if (device.isEmpty()) return accountCookies;
+        return accountCookies + (accountCookies.endsWith("; ") ? "" : "; ") + device;
+    }
+
+    private static String buildCookieString(boolean forVideoQuality, boolean includeAccount) {
         StringBuilder sb = new StringBuilder();
 
         boolean privacyMode = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PRIVACY_MODE, false);
-        if (!privacyMode || forVideoQuality) {
+        if (includeAccount && (!privacyMode || forVideoQuality)) {
             String loggedCookie = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
             if (!loggedCookie.isEmpty()) {
                 sb.append(loggedCookie);

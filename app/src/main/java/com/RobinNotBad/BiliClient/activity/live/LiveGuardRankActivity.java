@@ -59,9 +59,15 @@ public final class LiveGuardRankActivity extends RefreshListActivity {
     private void load() {
         if (isDestroyed() || isFinishing()) return;
         if (request != null) request.cancel();
+        request = null;
         setRefreshing(true);
         hideEmptyView();
-        request = LiveGuardRankApi.firstPage(roomId, anchorId);
+        try {
+            request = LiveGuardRankApi.firstPage(roomId, anchorId);
+        } catch (RuntimeException invalid) {
+            publish(null, null);
+            return;
+        }
         request.enqueue(new Callback() {
             @Override public void onFailure(@NonNull Call call, @NonNull IOException error) {
                 publish(call, null);

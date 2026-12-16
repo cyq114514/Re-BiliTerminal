@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallpaper_library_title">壁纸库与轮换</string>
+    <string name="wallpaper_library_limits">最多保存 5 张；不自动删除或替换已有图片。每次重新启动应用后换一张，同一次使用不换图。</string>
+    <string name="wallpaper_library_original">原背景图</string>
+    <string name="wallpaper_library_rotate">启动时轮换</string>
+    <string name="wallpaper_library_add">添加本地壁纸</string>
+    <string name="wallpaper_library_slot">壁纸 %1$d</string>
+    <string name="wallpaper_library_saved">已添加壁纸 %1$d。点开可预览、单独使用或设置轮换。</string>
+    <string name="wallpaper_library_full">壁纸库已满，已有图片均保留</string>
+    <string name="wallpaper_library_invalid">未能添加壁纸。请选可读取且不超过 8 MB 的图片。</string>
+    <string name="wallpaper_library_no_picker">设备没有可用的图片选择器</string>
+    <string name="wallpaper_library_no_rotation">先添加并选择至少一张参与轮换的壁纸</string>
+    <string name="wallpaper_library_only_this">只使用这张</string>
+    <string name="wallpaper_library_exclude">暂停此图轮换</string>
+    <string name="wallpaper_library_include">加入轮换</string>
+    <string name="wallpaper_library_exclude_suffix">（暂停轮换）</string>
+    <string name="wallpaper_library_include_suffix">（参与轮换）</string>
+    <string name="wallpaper_library_close">关闭</string>
+    <string name="wallpaper_library_selected">%1$s（已选）</string>
+    <string name="wallpaper_library_next_launch">设置已保存，彻底退出再打开后生效</string>
+    <string name="wallpaper_library_active">当前使用壁纸库图片 %1$d</string>
+    <string name="wallpaper_library_original_inactive">当前使用壁纸库。切回原单张并重启后，才可更换或清除原图。</string>
+</resources>

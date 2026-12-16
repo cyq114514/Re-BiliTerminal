@@ -46,6 +46,7 @@ import com.RobinNotBad.BiliClient.util.ClickGuard;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
@@ -113,8 +114,8 @@ public class PrivateMsgActivity extends BaseActivity {
     private boolean refreshAgain;
 
     //相册选图；回调在主线程，IO 与网络在 sendPic 里转后台线程
-    private final ActivityResultLauncher<String> pickImageLauncher =
-            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+    private final ActivityResultLauncher<Intent> pickImageLauncher =
+            PickImageUtil.registerSingle(this, uri -> {
                 //选图后不直接上传：先让用户确认，避免手滑把图片发出去
                 if (uri != null) confirmSendPic(uri);
             });
@@ -352,16 +353,14 @@ public class PrivateMsgActivity extends BaseActivity {
                     updateStrangerMessageWarning();
                     //列表已上屏，同帧收掉首屏加载插画，避免中间出现空窗
                     if (msgLoading != null) msgLoading.setVisibility(View.GONE);
+                    PrivateMsgHistoryGesture historyGesture = new PrivateMsgHistoryGesture(msgView,
+                            () -> msgView.post(this::loadMore));
+                    msgView.addOnItemTouchListener(historyGesture);
                     msgView.addOnScrollListener(new RecyclerView.OnScrollListener() {
                         @Override
                         public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
                             super.onScrollStateChanged(recyclerView, newState);
                             switch (newState) {
-                                case RecyclerView.SCROLL_STATE_DRAGGING:
-                                    if (!recyclerView.canScrollVertically(-1) && !isLoadingMore) {
-                                        loadMore();
-                                    }
-                                    break;
                                 case RecyclerView.SCROLL_STATE_IDLE:
                                     if (bowSendButton != null) break;
                                     //用户反馈"滑半天输入框也不弹"：原来只有 !animVisible 时才安排显示，
@@ -387,6 +386,8 @@ public class PrivateMsgActivity extends BaseActivity {
                         @Override
                         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                             super.onScrolled(recyclerView, dx, dy);
+                            historyGesture.afterScroll(recyclerView, dy);
+                            if (recyclerView.getScrollState() != RecyclerView.SCROLL_STATE_DRAGGING) return;
                             if (bowSendButton != null) {
                                 onQookieMessageScroll(dy);
                                 return;
@@ -420,7 +421,7 @@ public class PrivateMsgActivity extends BaseActivity {
         View.OnClickListener picClick = view -> {
             if (sendingImage) MsgUtil.showMsg("正在发送图片，稍等喵~");
             //没有系统文件选择器的手表/精简 ROM 上 GetContent 会直接抛，统一走安全入口
-            else PickImageUtil.launchSafe(pickImageLauncher);
+            else PickImageUtil.launchImage(this, pickImageLauncher, 1);
         };
         bindAuxClick(R.id.pic_new_btn, picClick);
         bindAuxClick(R.id.pic_btn, picClick);
@@ -715,6 +716,8 @@ public class PrivateMsgActivity extends BaseActivity {
     private void applyRefresh(ArrayList<PrivateMessage> newList, org.json.JSONArray emotes) {
         int oldListSize = list.size();
         boolean wasAtBottom = !msgView.canScrollVertically(1);
+        boolean follow = PrivateMsgHistoryGesture.mayFollowRefresh(wasAtBottom,
+                contentEt.hasFocus(), msgView.getScrollState());
         adapter.addEmotes(emotes);
         //追加去重（用户反馈 2026-11-07：同一条消息偶发重复弹出）：
         //服务端 seq 窗口偶发重叠/多端同步时基线不推进，按 msgSeqno 过滤
@@ -730,9 +733,9 @@ public class PrivateMsgActivity extends BaseActivity {
         if (added > 0) {
             if (oldListSize > 0) adapter.notifyItemChanged(oldListSize - 1);
             updateStrangerMessageWarning();
-            if (bowSendButton == null || wasAtBottom) {
+            if (follow) {
                 msgView.smoothScrollToPosition(list.size() - 1);
-            } else {
+            } else if (bowSendButton != null && !wasAtBottom) {
                 newMessagesBelow = true;
                 updateComposeLabel();
             }
@@ -754,34 +757,58 @@ public class PrivateMsgActivity extends BaseActivity {
         }
     }
 
-    @SuppressLint("SuspiciousIndentation")
     private void loadMore() {
+        if (destroyed || !chatVisible || adapter == null || isLoadingMore
+                || currentAccountId() != draftAccountId || list.isEmpty()
+                || allMsg.optInt("has_more", 0) != 1) return;
+        final int epoch = visibilityEpoch;
+        final long account = draftAccountId;
+        final long accountGeneration = NetWorkUtil.getAccountGeneration();
+        final long before = list.get(0).msgSeqno;
+        if (before <= 0) return;
         isLoadingMore = true;
         MsgUtil.showMsg("加载更多中...");
         CenterThreadPool.run(() -> {
+            JSONObject page = null;
+            ArrayList<PrivateMessage> messages = null;
+            org.json.JSONArray emotes = null;
             try {
-                int hasMore = allMsg.optInt("has_more", 0);
-                if (hasMore == 1 && !list.isEmpty()) {
-                    allMsg = PrivateMsgApi.getPrivateMsg(uid, 15, 0, list.get(0).msgSeqno);
-                    ArrayList<PrivateMessage> newList = PrivateMsgApi.getPrivateMsgList(allMsg);
-                    Collections.reverse(newList);
-
-                    adapter.addEmotes(PrivateMsgApi.getEmoteJsonArray(allMsg));
-
-                    runOnUiThread(() -> {
-                        if (destroyed) return;
-                        adapter.addItem(newList);
-                        updateStrangerMessageWarning();
-                        MsgUtil.showMsg("已加载更多消息！");
-                    });
-                } else {
-                    runOnUiThread(() -> MsgUtil.showMsg("没有更多消息了"));
+                if (!destroyed && epoch == visibilityEpoch && currentAccountId() == account
+                        && NetWorkUtil.getAccountGeneration() == accountGeneration) {
+                    page = PrivateMsgApi.getPrivateMsg(uid, 15, 0, before);
+                    emotes = PrivateMsgApi.getEmoteJsonArray(page);
+                    messages = PrivateMsgApi.getPrivateMsgList(page);
+                    for (int j = messages.size() - 1; j >= 0; j--) {
+                        PrivateMessage message = messages.get(j);
+                        if (message == null || message.msgSeqno >= before) messages.remove(j);
+                    }
+                    Collections.reverse(messages);
                 }
-            } catch (Exception e) {
-                runOnUiThread(() -> MsgUtil.showMsg("加载失败，请稍后重试"));
-            } finally {
-                isLoadingMore = false;
+            } catch (Exception ignored) {
+                messages = null;
             }
+            final JSONObject received = page;
+            final ArrayList<PrivateMessage> older = messages;
+            final org.json.JSONArray receivedEmotes = emotes;
+            runOnUiThread(() -> {
+                try {
+                    if (destroyed || !chatVisible || epoch != visibilityEpoch
+                            || currentAccountId() != account
+                            || NetWorkUtil.getAccountGeneration() != accountGeneration) return;
+                    if (older == null) {
+                        MsgUtil.showMsg("加载失败，请稍后重试");
+                        return;
+                    }
+                    adapter.addEmotes(receivedEmotes);
+                    int inserted = PrivateMsgHistoryGesture.prependPreservingViewport(msgView,
+                            () -> adapter.addItem(older));
+                    if (inserted > 0 || received.optInt("has_more", 0) != 1) allMsg = received;
+                    updateStrangerMessageWarning();
+                    MsgUtil.showMsg(inserted > 0 ? "已加载更多消息！" : "没有加载到更早的消息");
+                } finally {
+                    isLoadingMore = false;
+                }
+            });
         });
     }
 }

@@ -119,7 +119,9 @@ public class BiliTerminal extends Application {
 
             //崩溃捕获始终由 ErrorCatch 承担；上报开关只决定"传不传"，不影响崩溃页
             ErrorCatch.getInstance().init(context);
+            com.RobinNotBad.BiliClient.util.WallpaperLibrary.start(this);
             CrashReportUtil.registerPreferenceListener(this);
+            com.RobinNotBad.BiliClient.ui.theme.UiFontStore.preload(this);
             //静音起播的兜底还原：上次若在静音状态被崩溃/系统回收/直接杀进程带走，
             //onDestroy 不会执行，系统媒体音量会停在 0。这里在每次冷启动最早的机会补还原一次
             //（无待还原记录时是纯读 SP，开销可忽略）
@@ -137,10 +139,12 @@ public class BiliTerminal extends Application {
             Handler startupHandler = new Handler(Looper.getMainLooper());
             startupHandler.postDelayed(() -> CenterThreadPool.run(() -> CrashUploader.flushPending(this)),
                     STARTUP_NET_DEFER_MS);
-            startupHandler.postDelayed(() -> CenterThreadPool.run(() -> CrashUploader.flushEarly(this)),
+            final boolean crashUploadAuthorizedAtStartup = CrashReportUtil.isEnabled();
+            startupHandler.postDelayed(() -> CenterThreadPool.run(
+                    () -> CrashUploader.flushEarly(this, crashUploadAuthorizedAtStartup)),
                     STARTUP_NET_DEFER_MS + 500);
             //系统记录的 native 崩溃/ANR/被回收原因只读本地数据、不占网络，保持立即执行
-            CenterThreadPool.run(() -> ExitReasonCollector.collect(this));
+            CenterThreadPool.run(() -> ExitReasonCollector.collect(this, crashUploadAuthorizedAtStartup));
 
             //活跃设备统计：每天一条，随机延迟 3~8 秒再发，避免所有设备在冷启动瞬间同时打点。
             //用 Handler 延迟而不是让线程 sleep：sleep 会白占一个后台线程最长 8 秒

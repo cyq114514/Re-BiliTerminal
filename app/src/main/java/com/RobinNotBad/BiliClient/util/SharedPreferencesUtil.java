@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
  * #以下代码部分来源于腕上哔哩的开源项目，有修改。感谢开源者做出的贡献！
  */
 public class SharedPreferencesUtil {
+    public static final String DOWNLOAD_MP4_RESUME = "download_mp4_resume";
     public static final String LINK_ENABLE = "link_enable";
     public static final String MENU_SORT = "menu_sort";
     //番剧页是否显示「推荐」页签（关闭后退化为 追番/索引/新番 三页签）
@@ -24,6 +25,7 @@ public class SharedPreferencesUtil {
     public static final String DYNAMIC_UPDATE_CHECK_ENABLE = "dynamic_update_check_enable";
     public static final String DYNAMIC_UPDATE_NUM = "dynamic_update_num";
     public static final String MESSAGE_UPDATE_CHECK_ENABLE = "message_update_check_enable";
+    public static final String MENU_PRIVATE_DND = "menu_private_dnd";
     public static final String MESSAGE_UPDATE_NUM = "message_update_num";
     public static final String PRIVATE_MSG_UNREAD_BADGE_ENABLE = "private_msg_unread_badge_enable";
     public static final String PRIVATE_MSG_AUTO_READ_ENABLE = "private_msg_auto_read_enable";
@@ -139,13 +141,15 @@ public class SharedPreferencesUtil {
     //新版开屏动画单独开关：新版开屏用「图标 + 粉色短线 + 氛围光晕」，部分设备上图标与整体观感不协调，
     //允许单独关掉回到旧版纯黑+文字，而不影响其它页面的新版美学（仅在新版美学开启时生效）
     public static final String SPLASH_NEW_UI = "splash_new_ui";
-    //崩溃上报授权：默认关闭，未授权时全程不初始化 Bugly（见 CrashReportUtil）
-    public static final String CRASH_REPORT_ENABLE = "crash_report_enable";
+    public static final String SHORT_VIDEO_HOME_FEED = "short_video_home_feed";
+    //崩溃上报授权：默认关闭，未获明确授权前不发送（见 CrashReportUtil）
+    public static final String CRASH_REPORT_ENABLE = "crash_report_opt_in";
+    static final String LEGACY_CRASH_REPORT_ENABLE = "crash_report_enable";
     //是否已就崩溃上报征求过意见，避免每次进引导页都弹窗
     public static final String CRASH_REPORT_ASKED = "crash_report_asked";
     //活跃设备统计：每天最多上报一次「匿名安装标识 + 版本 + 机型」，用于统计日活/月活。
-    //与崩溃上报分开授权（同一张表、同一通道，crash_type=launch），默认开启，可单独关闭
-    public static final String USAGE_STATS_ENABLE = "usage_stats_enable";
+    //与崩溃上报分开授权（同一张表、同一通道，crash_type=launch），默认关闭，可单独开启
+    public static final String USAGE_STATS_ENABLE = "usage_stats_opt_in";
     //上次上报活跃统计的日期（yyyyMMdd），用于每天只报一次
     public static final String USAGE_STATS_LAST_DAY = "usage_stats_last_day";
     //关闭界面过渡动画：关掉 Activity 转场与页面渐入渐出（低配设备/晕动症用户），默认关闭（动画照常）
@@ -158,11 +162,16 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_LOAD_TRACE = "player_load_trace";
     //听歌快速加载：预取下一首 + 音频落盘缓存（切歌/拖动进度条直接命中本地），默认开启
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
+    /** Feature reference: BiliTerminal-RE AudioLyricProvider (163ebd64, GPLv3). */
+    public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
+    public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;
+
     //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套
     public static final String AUDIO_PLAYBACK_SPEED = "audio_playback_speed";
     //私信输入区旧版样式：默认新版（图片/表情/换行同一行，无收起按钮）；开启后恢复 2x2 带收起按钮
     public static final String PRIVATE_MSG_LEGACY_LAYOUT = "private_msg_legacy_layout";
     //标题栏「长按呼出菜单」：开启后非圆屏视频详情页隐藏回首页小房子，长按标题栏弹菜单
+    public static final String TITLE_NAVIGATION_MODE = "title_navigation_mode";
     public static final String HOME_LONG_PRESS_MENU = "home_long_press_menu";
     //是否已经就"快速加载会占用本地存储"提示过用户，只提示一次
     public static final String AUDIO_FAST_LOAD_ASKED = "audio_fast_load_asked";
@@ -227,6 +236,7 @@ public class SharedPreferencesUtil {
     public static String refresh_token = "refresh_token";
     public static String setup = "setup";
     public static String last_version = "last_version";
+    public static final String UPDATE_LOG_SEEN_CODE = "update_log_seen_code";
     public static String player = "player";
     public static String padding_horizontal = "padding_horizontal";
     public static String padding_vertical = "padding_vertical";

@@ -44,7 +44,6 @@ import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
-import okhttp3.Call;
 import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
@@ -63,28 +62,10 @@ import okhttp3.ResponseBody;
 public class NetWorkUtil {
     private static final AtomicReference<OkHttpClient> INSTANCE = new AtomicReference<>();
 
-    // Per worker, never changes authentication, retry policy, or unrelated requests.
-    private static final ThreadLocal<NetworkCallScope> CALL_SCOPE = new ThreadLocal<>();
-
     public static void withCallScope(NetworkCallScope scope, Runnable work) {
-        NetworkCallScope previous = CALL_SCOPE.get();
-        CALL_SCOPE.set(scope);
-        try {
+        try (NetworkCallScope.Binding ignored = scope.bind()) {
             work.run();
-        } finally {
-            if (previous == null) CALL_SCOPE.remove();
-            else CALL_SCOPE.set(previous);
         }
-    }
-
-    private static Call scopedCall(OkHttpClient client, Request request) {
-        NetworkCallScope scope = CALL_SCOPE.get();
-        return scope == null ? client.newCall(request) : scope.newCall(client, request);
-    }
-
-    private static boolean cancellingScope() {
-        NetworkCallScope scope = CALL_SCOPE.get();
-        return scope != null && scope.isCancelled();
     }
 
     public static class Inet4Selector implements Dns {
@@ -117,7 +98,9 @@ public class NetWorkUtil {
                         Request request = chain.request();
                         int hops = 0;
                         Response response = chain.proceed(request);
-                        while (response.isRedirect()) {
+                        // 带资源校验符的续传请求只允许直达原始地址，不把 If-Range 转给另一资源。
+                        while (response.isRedirect() && request.header("If-Range") == null
+                                && request.tag(ExplicitWebSession.class) == null) {
                             String location = response.header("Location");
                             if (location == null) break;
 
@@ -418,18 +401,23 @@ public class NetWorkUtil {
             }
 
             try {
-                latestResponse = scopedCall(client, request).execute();
+                if (NetworkCallScope.cancellingScope()) throw new IOException("请求已取消");
+                latestResponse = NetworkCallScope.scopedCall(client, request).execute();
                 if (!isDoctypeResponse(latestResponse)) {
                     return latestResponse;
                 }
             } catch (IOException e) {
-                if (cancellingScope()) throw e;
+                if (NetworkCallScope.cancellingScope()) throw e;
                 latestException = e;
             }
 
             if (attempt < maxTimes && intervalMillis > 0) {
+                if (latestResponse != null) {
+                    latestResponse.close();
+                    latestResponse = null;
+                }
                 try {
-                    Thread.sleep(intervalMillis);
+                    NetworkCallScope.retryDelay(intervalMillis);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
@@ -460,9 +448,10 @@ public class NetWorkUtil {
             IOException callFailure = null;
             try {
                 // 这里直接执行一次 HTTP 调用；不能再走内部自带重试的 get()。
-                response = scopedCall(client, request).execute();
+                if (NetworkCallScope.cancellingScope()) throw new IOException("请求已取消");
+                response = NetworkCallScope.scopedCall(client, request).execute();
             } catch (IOException e) {
-                if (attempt == maxTimes - 1 || cancellingScope() || Thread.currentThread().isInterrupted()) throw e;
+                if (attempt == maxTimes - 1 || NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted()) throw e;
                 callFailure = e;
             }
 
@@ -481,7 +470,7 @@ public class NetWorkUtil {
             if (Thread.currentThread().isInterrupted()) break;
             if (attempt < maxTimes - 1 && intervalMillis > 0) {
                 try {
-                    Thread.sleep(intervalMillis);
+                    NetworkCallScope.retryDelay(intervalMillis);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     if (callFailure != null) throw callFailure;
@@ -604,11 +593,54 @@ public class NetWorkUtil {
      */
     private static volatile long accountGeneration = 0;
 
-    public static void bumpAccountGeneration() {
+    public static long getAccountGeneration() {
+        return accountGeneration;
+    }
+
+    public static synchronized void bumpAccountGeneration() {
         accountGeneration++;
     }
 
+    static synchronized WebSession captureWebSession() {
+        return new WebSession(accountGeneration,
+                SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0L),
+                SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, ""),
+                SharedPreferencesUtil.getString(SharedPreferencesUtil.refresh_token, ""));
+    }
+
+    /**
+     * 仅给 Passport/Web 会话操作使用。不跟跳，不自动重发 POST，不写全局 Cookie；
+     * 调用方按本次响应和会话代际验证后再成对提交。
+     */
+    public static Response requestWebSession(String url, String form, String cookies) throws IOException {
+        HttpUrl target = HttpUrl.parse(url);
+        if (target == null || !target.isHttps()
+                || (!"passport.bilibili.com".equals(target.host()) && !"www.bilibili.com".equals(target.host()))) {
+            throw new IOException("无效的会话接口");
+        }
+        Request.Builder request = new Request.Builder().url(target)
+                .tag(ExplicitWebSession.class, ExplicitWebSession.INSTANCE);
+        List<String> headers = webHeadersWithoutCookie();
+        for (int i = 0; i < headers.size(); i += 2) {
+            if (!headers.get(i).equalsIgnoreCase("Content-Type")) {
+                request.addHeader(headers.get(i), headers.get(i + 1));
+            }
+        }
+        if (target.encodedPath().startsWith("/x/passport-login/web/qrcode/")) {
+            request.header("Sec-Fetch-Site", "same-site")
+                    .header("Sec-Fetch-Mode", "cors")
+                    .header("Sec-Fetch-Dest", "empty");
+        }
+        if (!cookies.isEmpty()) request.header("Cookie", cookies);
+        if (form != null) request.post(RequestBody.create(
+                MediaType.parse("application/x-www-form-urlencoded; charset=utf-8"), form));
+        return executeWithDoctypeRetry(getOkHttpInstance(), request.build(), form == null);
+    }
+
+    private enum ExplicitWebSession { INSTANCE }
+
     private static void saveCookiesFromResponse(Response response) {
+        if (response.request().tag(ExplicitWebSession.class) != null) return;
         List<String> newCookies = response.headers("Set-Cookie");
 
         //如果没有新cookies，直接返回
@@ -831,7 +863,7 @@ public class NetWorkUtil {
      * CookieSaveInterceptor / putCookie / setCookies 必须走这里：
      * 它们运行在 OkHttp 线程上，若触发 ensureCookies 的嵌套网络请求，会递归占用请求线程并拖慢所有接口。
      */
-    public static void updateWebHeaders() {
+    public static synchronized void updateWebHeaders() {
         ArrayList<String> updated = new ArrayList<>(webHeaders);
         updated.set(1, CookieGenerator.getCookieString(true));
         webHeaders = updated;

@@ -8,6 +8,7 @@
     tools:context=".activity.video.info.VideoInfoFragment">
 
     <LinearLayout
+        android:id="@+id/video_detail_column"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -15,6 +16,7 @@
         android:paddingBottom="4dp">
 
         <RelativeLayout
+            android:id="@+id/video_detail_cover_frame"
             android:layout_width="match_parent"
             android:layout_height="wrap_content">
 

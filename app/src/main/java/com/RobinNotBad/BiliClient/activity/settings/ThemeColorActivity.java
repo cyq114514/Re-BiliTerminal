@@ -17,11 +17,13 @@ import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.ui.theme.AmbientPlacement;
 import com.RobinNotBad.BiliClient.ui.theme.ReColorScheme;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeContrast;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.BiliCardView;
 import com.RobinNotBad.BiliClient.ui.widget.ColorPickerView;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.button.MaterialButton;
@@ -74,6 +76,21 @@ public class ThemeColorActivity extends BaseActivity {
             presetContainer = findViewById(R.id.preset_container);
 
             buildPresets();
+
+            MaterialButton ambientButton = findViewById(R.id.btn_ambient_placement);
+            updateAmbientButton(ambientButton);
+            ambientButton.setOnClickListener(v -> {
+                String[] labels = getResources().getStringArray(R.array.ambient_glow_positions);
+                new AdaptiveDialog.Builder(this)
+                        .setTitle(getString(R.string.ambient_glow_position_title))
+                        .setSingleChoiceItems(labels, ThemeManager.getAmbientPlacement().id, (dialog, which) -> {
+                            ThemeManager.setAmbientPlacement(AmbientPlacement.fromId(which));
+                            updateAmbientButton(ambientButton);
+                            dialog.dismiss();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            });
             setUpColorPicker();
 
             findViewById(R.id.btn_apply_hex).setOnClickListener(view -> applyPickedColor());
@@ -100,6 +117,12 @@ public class ThemeColorActivity extends BaseActivity {
             scrollView.setFocusableInTouchMode(true);
             scrollView.requestFocus();
         });
+    }
+
+    private void updateAmbientButton(MaterialButton button) {
+        String[] labels = getResources().getStringArray(R.array.ambient_glow_positions);
+        button.setText(getString(R.string.ambient_glow_position_current,
+                labels[ThemeManager.getAmbientPlacement().id]));
     }
 
     // ---------------------------------------------------------------- 预设色块

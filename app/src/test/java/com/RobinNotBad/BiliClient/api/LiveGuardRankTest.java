@@ -23,8 +23,15 @@ public class LiveGuardRankTest {
     }
 
     @Test public void toleratesMalformedMembersButSeparatesFailedFromEmpty() throws IOException {
-        assertTrue(LiveGuardRank.parse("{\"code\":0,\"data\":{\"top3\":[null,{},"
-                + row(99, 10, "榜单外") + "],\"list\":[]}}").isEmpty());
+        assertEquals(1, LiveGuardRank.parse("{\"code\":0,\"data\":{\"top3\":[null,{},"
+                + row(1, 10, "有效成员") + "],\"list\":[]}}").size());
+        assertTrue(LiveGuardRank.parse("{\"code\":0,\"data\":{\"top3\":[],\"list\":[]}}").isEmpty());
+        assertTrue(LiveGuardRank.parse("{\"code\":0,\"data\":{\"top3\":null,\"list\":[]}}").isEmpty());
+        for (String data : new String[]{"{}", "{\"top3\":{},\"list\":[]}",
+                "{\"top3\":[],\"list\":\"bad\"}", "{\"top3\":[null,{},"
+                        + row(99, 10, "榜单外") + "],\"list\":[]}"}) {
+            assertThrows(IOException.class, () -> LiveGuardRank.parse("{\"code\":0,\"data\":" + data + "}"));
+        }
         assertThrows(IOException.class, () -> LiveGuardRank.parse("{\"code\":-101,\"data\":{}}"));
         assertThrows(IOException.class, () -> LiveGuardRank.parse("{\"code\":0}"));
         assertThrows(IOException.class, () -> LiveGuardRank.parse("not json"));

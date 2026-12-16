@@ -1,0 +1,128 @@
+# Temporary acceptance lane. No release, signing, account secrets, repository writes or deployment.
+name: Watch acceptance (test only)
+
+on:
+  push:
+    branches: [audit/watch-acceptance-e95b651]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: watch-acceptance-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'audit/watch-acceptance-e95b651')
+    name: Build one unsigned Debug pair
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require exact main baseline and test-only changes
+        run: |
+          set -euo pipefail
+          baseline=e95b6511d850e3324e1f2475ec139e7f3bb3e54f
+          git merge-base --is-ancestor "$baseline" HEAD
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              .github/workflows/watch-acceptance.yml|scripts/ui/watch-acceptance-host.sh|scripts/ui/watch-acceptance-on-device.sh|scripts/ui/run-on-device.sh) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchVisualAuditDeviceTest.java) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WearHomeRoundTrip.java) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/PlayerResumeDeviceTest.java) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RoundLayoutDeviceTest.java) ;;
+              app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/P2LifecycleDeviceTest.java) ;;
+              *) echo "Rejected non-acceptance change: $path" >&2; exit 1 ;;
+            esac
+          done < <(git diff --name-only -z "$baseline" HEAD)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: ./scripts/ci-prepare-sdk.sh
+      - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - run: python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/debug/app-debug.apk armeabi-v7a x86
+      - name: Record APK digest and checkouts
+        run: |
+          printf 'application_baseline=e95b6511d850e3324e1f2475ec139e7f3bb3e54f\nrunner_commit=%s\n' "$GITHUB_SHA" > acceptance-build.txt
+          sha256sum app/build/outputs/apk/{debug,androidTest/debug}/*.apk | sed -E 's@  .*/@  @' > acceptance.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watch-acceptance-debug
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/androidTest/debug/*.apk
+            acceptance-build.txt
+            acceptance.sha256
+          if-no-files-found: error
+          retention-days: 7
+  device:
+    name: ${{ matrix.label }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: round-watch, label: 'Android 9 圆屏手表', api: 28, target: android-wear, profile: wearos_small_round, round: 1, shape: round}
+          - {id: square-watch, label: 'Android 9 方屏手表', api: 28, target: android-wear, profile: wearos_square, round: 0, shape: square}
+          - {id: kitkat-phone, label: 'Android 4.4 x86 兼容性补测', api: 19, target: default, profile: 'Nexus One', round: 0, shape: legacy-phone}
+    env:
+      UI_DEVICE_ID: ${{ matrix.id }}
+      UI_LABEL: ${{ matrix.label }}
+      UI_API: ${{ matrix.api }}
+      UI_TARGET: ${{ matrix.target }}
+      UI_ARCH: x86
+      UI_PROFILE: ${{ matrix.profile }}
+      UI_AVD: ${{ matrix.id }}
+      UI_ROUND: ${{ matrix.round }}
+      UI_SHAPE: ${{ matrix.shape }}
+      UI_APK_DIR: ui-apk
+      UI_REPORT_DIR: ui-report
+      UI_ACCEPTANCE_RUN: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: watch-acceptance-debug
+          path: ui-apk
+      - name: Enable KVM and install test dependencies
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          command -v ffmpeg >/dev/null || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
+          python3 -m pip install --quiet pillow || true
+      - name: Actual emulator acceptance (bounded owned AVD)
+        timeout-minutes: 40
+        run: bash scripts/ui/watch-acceptance-host.sh
+      - name: Expose status and evidence
+        if: always()
+        run: |
+          mkdir -p ui-report
+          if [ ! -f ui-report/acceptance-phase.tsv ]; then
+            printf 'emulator_boot\tBLOCKED\tNo device-side acceptance started. Check runner/AVD logs.\n' > ui-report/acceptance-phase.tsv
+          fi
+          printf '### %s\n\n```text\n' "$UI_LABEL" >> "$GITHUB_STEP_SUMMARY"
+          cat ui-report/acceptance-phase.tsv >> "$GITHUB_STEP_SUMMARY"
+          printf '```\n\n' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f ui-report/job-summary.md ]; then cat ui-report/job-summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: watch-acceptance-${{ matrix.id }}-api${{ matrix.api }}
+          path: ui-report/
+          if-no-files-found: error
+          retention-days: 14

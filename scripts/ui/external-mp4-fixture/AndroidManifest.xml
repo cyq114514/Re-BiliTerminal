@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Standalone host-test APK only. Never packaged into Re-BiliTerminal. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.rebiliterminal.fixture.externalmp4">
+    <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="28" />
+    <application android:label="External MP4 CI fixture">
+        <activity android:name=".DriveActivity" android:exported="true" />
+        <provider android:name=".FixtureProvider"
+            android:authorities="org.rebiliterminal.fixture.externalmp4.media"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

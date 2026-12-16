@@ -15,11 +15,13 @@ import com.RobinNotBad.BiliClient.util.AccountManager;
 import com.RobinNotBad.BiliClient.util.AppAuthStore;
 import com.RobinNotBad.BiliClient.util.AppSign;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.CookieGenerator;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.QRCodeUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
+import com.RobinNotBad.BiliClient.util.WebSession;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -42,19 +44,52 @@ import okhttp3.Response;
  */
 
 public class LoginApi {
-    //扫码会话的 qrcode_key：跟二维码一一对应，必须由调用方传递，
-    //静态字段在两次并发扫码（多账号切换）时会被后一次覆盖，前一次轮询到错误的 key
-    private static volatile String oauthKey;
+    public static final class QrLoginAttempt {
+        public final Bitmap image;
+        private final String key;
+        private final long generation;
+        private final String deviceCookies;
 
-    public static Bitmap getLoginQR() throws JSONException, IOException {
-        String url = "https://passport.bilibili.com/x/passport-login/web/qrcode/generate?source=main-fe-header&go_url=https:%2F%2Fwww.bilibili.com%2F";
-        JSONObject loginUrlJson = NetWorkUtil.getJson(url, CookiesApi.genWebHeaders()).getJSONObject("data");
-        oauthKey = loginUrlJson.getString("qrcode_key");
-        return QRCodeUtil.createQRCodeBitmap(loginUrlJson.getString("url"), 320, 320);
+        private QrLoginAttempt(Bitmap image, String key, long generation, String deviceCookies) {
+            this.image = image;
+            this.key = key;
+            this.generation = generation;
+            this.deviceCookies = deviceCookies;
+        }
     }
 
-    public static Response getLoginState() throws IOException {
-        return NetWorkUtil.get("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?source=main-fe-header&qrcode_key=" + oauthKey, CookiesApi.genWebHeaders());
+    public static QrLoginAttempt getLoginQR() throws JSONException, IOException {
+        String url = "https://passport.bilibili.com/x/passport-login/web/qrcode/generate?source=main-fe-header&go_url=https:%2F%2Fwww.bilibili.com%2F";
+        long generation = NetWorkUtil.getAccountGeneration();
+        String deviceCookies = CookieGenerator.getDeviceCookieString();
+        try (Response response = NetWorkUtil.requestWebSession(url, null, deviceCookies)) {
+            if (!response.isSuccessful() || response.body() == null) throw new IOException("二维码请求失败");
+            JSONObject data = new JSONObject(response.body().string()).getJSONObject("data");
+            return new QrLoginAttempt(QRCodeUtil.createQRCodeBitmap(data.getString("url"), 320, 320),
+                    data.getString("qrcode_key"), generation, deviceCookies);
+        }
+    }
+
+    public static Response getLoginState(QrLoginAttempt attempt) throws IOException {
+        return NetWorkUtil.requestWebSession(
+                "https://passport.bilibili.com/x/passport-login/web/qrcode/poll?source=main-fe-header&qrcode_key="
+                        + NetWorkUtil.urlEncode(attempt.key), null, attempt.deviceCookies);
+    }
+
+    /** 扫码的 Cookie 与令牌必须来自同一成功响应，不能从现有 Cookie jar 补齐。 */
+    public static boolean finishQrLogin(Context context, QrLoginAttempt attempt, JSONObject loginData,
+                                        Response response) {
+        WebSession issued = readQrSession(loginData, response);
+        if (issued == null || !AccountManager.completeQrLogin(attempt.generation, issued)) return false;
+        // 扫码会话已完整，不再用响应里的跳转 URL 或旧全局会话补写登录 Cookie。
+        finishLoginUi(context, issued.mid, null, false);
+        return true;
+    }
+
+    static WebSession readQrSession(JSONObject loginData, Response response) {
+        if (loginData == null || !response.isSuccessful()) return null;
+        return WebSession.readIssued(response.request().url(), response.headers("Set-Cookie"),
+                extractRefreshToken(loginData), 0);
     }
 
     public static void requestSSOs() throws JSONException, IOException {
@@ -171,46 +206,24 @@ public class LoginApi {
      * @param loginData 登录接口返回的 data 对象，可为 null
      */
     public static void finishLogin(Context context, JSONObject loginData) {
-        long previousMid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
+        long mid = AccountManager.completeOtherWebLogin(extractRefreshToken(loginData));
+        finishLoginUi(context, mid, loginData, true);
+    }
 
-        String cookies = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
-        String midStr = NetWorkUtil.getInfoFromCookie("DedeUserID", cookies);
-        long loggedInMid = previousMid;
-        if (!TextUtils.isEmpty(midStr)) {
-            try {
-                loggedInMid = Long.parseLong(midStr);
-                SharedPreferencesUtil.putLong(SharedPreferencesUtil.mid, loggedInMid);
-            } catch (NumberFormatException ignored) {
-                //Cookie里的DedeUserID异常时不覆盖原有mid，避免写入脏数据
-            }
-        }
-        SharedPreferencesUtil.putString(SharedPreferencesUtil.csrf, NetWorkUtil.getInfoFromCookie("bili_jct", cookies));
-
-        //refresh_token 存在新旧两种返回结构，两种都要兜住
-        String refreshToken = extractRefreshToken(loginData);
-        if (!TextUtils.isEmpty(refreshToken)) {
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.refresh_token, refreshToken);
-        } else if (previousMid != 0 && loggedInMid != previousMid) {
-            //换号登录却没拿到新 token：本地残留的是上一个账号的凭据，
-            //留着会拿它去给错误的账号续期，必须清掉
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.refresh_token, "");
-            Logu.e("login", "换号登录未携带 refresh_token，已清空旧账号残留凭据");
-        } else {
-            //只记事实不记凭证内容：自动续期能力将不可用，由 CookieRefresher 负责提示用户
-            Logu.e("login", "登录响应未携带 refresh_token，自动续期将不可用");
-        }
-
-        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.cookie_refresh, true);
-        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.setup, true);
-
+    private static void finishLoginUi(Context context, long loggedInMid,
+                                      JSONObject loginData, boolean followWebLogin) {
         InstanceActivity instance = BiliTerminal.getInstanceActivityOnTop();
-        if (instance != null && !instance.isDestroyed()) instance.finish();
+        if (instance != null) new Handler(Looper.getMainLooper()).post(() -> {
+            if (!instance.isDestroyed()) instance.finish();
+        });
 
         NetWorkUtil.refreshHeaders();
 
-        try {
-            requestSSOs();
-        } catch (Throwable ignored) {
+        if (followWebLogin) {
+            try {
+                requestSSOs();
+            } catch (Throwable ignored) {
+            }
         }
 
         //返回体里的url需要访问一次才能触发Set-Cookie落盘
@@ -427,11 +440,11 @@ public class LoginApi {
         JSONObject tokenInfo = loginData.optJSONObject("token_info");
         if (tokenInfo != null) token = tokenInfo.optString("refresh_token", "");
         if (isBlankToken(token)) token = loginData.optString("refresh_token", "");
-        return isBlankToken(token) ? "" : token;
+        return WebSession.normalizeToken(token);
     }
 
     private static boolean isBlankToken(String token) {
-        return TextUtils.isEmpty(token) || "null".equals(token);
+        return WebSession.normalizeToken(token).isEmpty();
     }
 
     /** 跳回启动页。调用方可能在轮询线程等非 UI 线程上，必须切回主线程再 startActivity。 */

@@ -70,6 +70,7 @@ import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.TitleNavigationPolicy;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
@@ -455,6 +456,7 @@ public class BaseActivity extends AppCompatActivity {
             View content = findViewById(android.R.id.content);
             if (content != null) {
                 ThemeApplier.apply(content);
+                com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(content);
                 //卡片/胶囊透明度：与主题色同一入口，默认 0 时 UiAlpha 直接返回
                 UiAlpha.apply(content);
                 UiAlpha.installOnLists(content);
@@ -486,7 +488,10 @@ public class BaseActivity extends AppCompatActivity {
             ambientBackground = (AmbientBackground) first;
             return;
         }
-        if (BackgroundManager.isInstalledOn(decor)) return;
+        if (BackgroundManager.isInstalledOn(decor)) {
+            BackgroundManager.refreshFit(decor);
+            return;
+        }
 
         //慢路径：每页只在 onCreate（以及"层被摘掉"后的第一次 onStart）走一次
         //自定义背景底图优先：装上了就不再叠氛围层，
@@ -831,6 +836,32 @@ public class BaseActivity extends AppCompatActivity {
         Logu.d("debug", "set_exit");
     }
 
+    private View titleNavigationHost;
+
+    private void setupTitleNavigation() {
+        // Do not attach menu shortcuts to authentication, editing, player, or other transient screens.
+        // Detail pages own their title actions, and existing long presses (e.g. refresh) always win.
+        if (!isRestorablePage()) return;
+        if (this instanceof com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity
+                || this instanceof com.RobinNotBad.BiliClient.activity.MenuActivity) return;
+        View top = findViewById(R.id.top);
+        if (top == null || top == titleNavigationHost || top.isLongClickable()) return;
+        if (!TitleNavigationPolicy.opensMenu(
+                SharedPreferencesUtil.getInt(SharedPreferencesUtil.TITLE_NAVIGATION_MODE, 0))) return;
+        titleNavigationHost = top;
+        top.setOnLongClickListener(v -> {
+            if (!TitleNavigationPolicy.opensMenu(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.TITLE_NAVIGATION_MODE, 0))) return false;
+            if (this instanceof InstanceActivity) {
+                // Preserve "from" as well as the existing title click and animations.
+                ((InstanceActivity) this).menuClick.run();
+            } else {
+                startActivity(new Intent(this, com.RobinNotBad.BiliClient.activity.MenuActivity.class));
+            }
+            return true;
+        });
+    }
+
     /**
      * 顶栏是否挂「渐隐黑」页头遮罩（2026-11-14 反馈：私信页/下载页效果好，全局化）。
      * 沉浸式页面（图片查看/直播/听歌）重写返回 false 排除；播放页直接继承 Activity 天然不受影响。
@@ -1025,12 +1056,37 @@ public class BaseActivity extends AppCompatActivity {
         if (castCapsuleHandler != null) castCapsuleHandler.post(castCapsuleRefresh);
         if (audioCapsuleTicker != null) audioCapsuleTicker.start(true);
         if (!(this instanceof InstanceActivity)) setTopbarExit();
+        setupTitleNavigation();
         setRound();
         //每次回到前台都补一次（幂等）：装饰层若被系统摘掉/重建，这里能把它补回去
         installAmbient();
         if (eventBusEnabled() && !eventBusInit) {
             EventBus.getDefault().register(this);
             eventBusInit = true;
+        }
+        refreshUiFont();
+    }
+
+    private boolean fragmentFontHook;
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onUiFontChanged(com.RobinNotBad.BiliClient.event.UiFontChangedEvent event) {
+        if (pageStarted && !isFinishing()) refreshUiFont();
+    }
+
+    private void refreshUiFont() {
+        com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(findViewById(android.R.id.content));
+        if (!fragmentFontHook && com.RobinNotBad.BiliClient.ui.theme.UiFontStore.isActive()) {
+            fragmentFontHook = true; // owned by this Activity's FragmentManager
+            getSupportFragmentManager().registerFragmentLifecycleCallbacks(
+                    new androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                        @Override
+                        public void onFragmentViewCreated(@androidx.annotation.NonNull androidx.fragment.app.FragmentManager manager,
+                                @androidx.annotation.NonNull androidx.fragment.app.Fragment fragment,
+                                @androidx.annotation.NonNull View view, Bundle state) {
+                            com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(view);
+                        }
+                    }, true);
         }
     }
 
@@ -1190,6 +1246,7 @@ public class BaseActivity extends AppCompatActivity {
 
             setRound();
             callBack.finishInflate(view, layoutId);
+            setupTitleNavigation();
         });
     }
 

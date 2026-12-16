@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.api;
 
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,22 +18,27 @@ import okhttp3.ResponseBody;
 public final class LiveGuardRankApi {
     private static final int MAX_RESPONSE = 256 * 1024;
 
-    private static class Client {
-        static final OkHttpClient INSTANCE = new OkHttpClient.Builder()
-                .cookieJar(CookieJar.NO_COOKIES)
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .retryOnConnectionFailure(false)
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
-                .callTimeout(8, TimeUnit.SECONDS)
-                .build();
+    private static OkHttpClient anonymousClient;
+
+    private static synchronized OkHttpClient client() {
+        if (anonymousClient == null) {
+            anonymousClient = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                    .cookieJar(CookieJar.NO_COOKIES)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .retryOnConnectionFailure(false)
+                    .connectTimeout(5, TimeUnit.SECONDS)
+                    .readTimeout(5, TimeUnit.SECONDS)
+                    .callTimeout(8, TimeUnit.SECONDS)
+                    .build();
+        }
+        return anonymousClient;
     }
 
     private LiveGuardRankApi() {}
 
     public static Call firstPage(long room, long anchor) {
-        return Client.INSTANCE.newCall(new Request.Builder()
+        return client().newCall(new Request.Builder()
                 .url(LiveGuardRank.firstPageUrl(room, anchor))
                 .header("Accept", "application/json")
                 .get()

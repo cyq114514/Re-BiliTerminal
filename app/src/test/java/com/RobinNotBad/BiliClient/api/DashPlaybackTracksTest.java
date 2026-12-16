@@ -124,4 +124,89 @@ public class DashPlaybackTracksTest {
         data.dashData.audioStreams.clear();
         assertFalse(PlayerApi.selectPlaybackTracks(data));
     }
+
+    @Test public void automaticDowngradeKeepsPreferenceButExactNeverReturnsLowerTrack() throws Exception {
+        PlayerData auto = prefetched();
+        auto.qn = auto.requestedQn = 112;
+        auto.dashData = tracks(80);
+        assertTrue(PlayerApi.selectOnlineDashTracks(auto, 0));
+        assertEquals(112, auto.requestedQn);
+        assertEquals(80, auto.actualQn);
+
+        PlayerData exact = prefetched();
+        exact.qn = exact.requestedQn = 112;
+        exact.dashData = tracks(80);
+        PlayerApi.PlaybackQualityUnavailable failure = assertThrows(PlayerApi.PlaybackQualityUnavailable.class,
+                () -> PlayerApi.selectOnlineDashTracks(exact, 112));
+        assertTrue(failure.getMessage().contains("未获取到"));
+        assertEquals(0, exact.actualQn);
+        assertTrue(exact.videoUrl.isEmpty());
+        assertEquals(112, exact.requestedQn);
+    }
+
+    @Test public void exactSelectsMatchingTrackWithoutPreferringHigherTrack() throws Exception {
+        PlayerData exact = prefetched();
+        exact.qn = exact.requestedQn = 80;
+        exact.dashData = tracks(64, 80, 112);
+        assertTrue(PlayerApi.selectOnlineDashTracks(exact, 80));
+        assertEquals(80, exact.actualQn);
+        assertEquals("https://example.org/80.m4s", exact.videoUrl);
+    }
+
+    @Test public void distinguishesMissingTrackFromRejectedDecoderWithoutWeakeningCheck() {
+        PlayerData exact = prefetched();
+        exact.qn = exact.requestedQn = 116;
+        exact.dashData = tracks(80, 116); // 116 track invalid dimensions; guarded even in exact mode.
+        PlayerApi.PlaybackQualityUnavailable failure = assertThrows(PlayerApi.PlaybackQualityUnavailable.class,
+                () -> PlayerApi.selectOnlineDashTracks(exact, 116));
+        assertTrue(failure.getMessage().contains("设备未通过兼容性检查"));
+        assertEquals(0, exact.actualQn);
+    }
+
+    @Test public void manualConfirmationCanTryTheExactRejectedDASHTrack() throws Exception {
+        PlayerData data = prefetched();
+        data.qn = data.requestedQn = 116;
+        data.dashData = tracks(80, 116, 120);
+        PlayerApi.PlaybackQualityUnavailable rejection = assertThrows(PlayerApi.PlaybackQualityUnavailable.class,
+                () -> PlayerApi.selectOnlineDashTracks(data, 116));
+        assertTrue(rejection.isDecoderCheckFailed());
+        assertEquals(0, data.actualQn);
+
+        data.dashData = tracks(80, 116, 120);
+        assertTrue(PlayerApi.selectOnlineDashTracks(data, 116, true));
+        assertEquals(116, data.actualQn);
+        assertEquals("https://example.org/116.m4s", data.videoUrl);
+        assertArrayEquals(new int[]{116, 80}, data.qnValueList);
+    }
+
+    @Test public void confirmationDoesNotTrustUnsupportedCodecAbsentAudioOrUnsafeVideo() {
+        for (int invalidChoice = 0; invalidChoice < 4; invalidChoice++) {
+            PlayerData data = prefetched();
+            data.qn = data.requestedQn = 116;
+            data.dashData = tracks(80, 116);
+            DashVideoStream high = data.dashData.videoStreams.get(1);
+            if (invalidChoice == 0) high.codecid = 13; // AV1 is not supported by this path.
+            if (invalidChoice == 1) data.dashData.audioStreams.clear();
+            if (invalidChoice == 2) high.baseUrl = "http://example.org/malformed.m4s";
+            if (invalidChoice == 3) data.dashData.videoStreams.remove(high);
+            PlayerApi.PlaybackQualityUnavailable failure = assertThrows(PlayerApi.PlaybackQualityUnavailable.class,
+                    () -> PlayerApi.selectOnlineDashTracks(data, 116, true));
+            assertFalse(failure.isDecoderCheckFailed());
+            assertEquals(0, data.actualQn);
+            assertTrue(data.videoUrls.isEmpty());
+        }
+    }
+
+    @Test public void confirmationStillPrefersAnyCheckedTrackOfTheSameQuality() throws Exception {
+        PlayerData data = prefetched();
+        data.qn = data.requestedQn = 80;
+        data.dashData = tracks(80);
+        DashVideoStream rejected = new DashVideoStream();
+        rejected.id = 80;
+        rejected.codecid = 12;
+        rejected.baseUrl = "https://example.org/rejected.m4s";
+        data.dashData.videoStreams.add(0, rejected);
+        assertTrue(PlayerApi.selectOnlineDashTracks(data, 80, true));
+        assertEquals("https://example.org/80.m4s", data.videoUrl);
+    }
 }
