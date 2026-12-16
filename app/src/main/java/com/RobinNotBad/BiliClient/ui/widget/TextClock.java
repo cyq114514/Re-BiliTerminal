@@ -85,6 +85,20 @@ public class TextClock extends TextView {
     };
 
 
+    /**
+     * 覆盖默认时间格式。Qookie 播放器顶栏胶囊宽度固定，12 小时制在部分 locale 下会带
+     * 上午/下午前缀导致文本变宽、溢出胶囊被相邻按钮遮挡；HUD 里改用紧凑的 24 小时制。
+     * 传入 null 恢复跟随系统。
+     */
+    @SuppressLint("SimpleDateFormat")
+    public void setFormatPattern(String pattern) {
+        boolean is24Hour = pattern == null && android.text.format.DateFormat.is24HourFormat(
+                getContext().getApplicationContext());
+        dateFormat = new SimpleDateFormat(pattern != null ? pattern : (is24Hour ? "HH:mm" : "h:mm"));
+        // 立刻刷新当前显示，不必等下一次 tick（60s）
+        if (!stopped && dateFormat != null) setText(dateFormat.format(System.currentTimeMillis()));
+    }
+
     public void startTick() {
         stopped = false;
         ticker.run();
