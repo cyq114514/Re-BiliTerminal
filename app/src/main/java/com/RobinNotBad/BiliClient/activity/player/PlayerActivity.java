@@ -120,6 +120,7 @@ import com.RobinNotBad.BiliClient.util.MediaVolumeRestorer;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
+import com.RobinNotBad.BiliClient.util.PlaybackDiagnosticsLog;
 import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics;
 import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.Stage;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
@@ -266,6 +267,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private DashPlaybackProxy dashProxy;
     private int diagnosticAudioId, diagnosticVideoCodec;
     private PlaybackStartupDiagnostics startupDiagnostic;
+    private String diagnosticSessionId;
+    private String lastQueuedDiagnostic;
+    private boolean diagnosticSaveErrorShown;
+    private final Runnable checkpointStartupDiagnostic = this::saveStartupDiagnostic;
     private final java.util.ArrayDeque<PlaybackStartupDiagnostics> diagnosticAttempts = new java.util.ArrayDeque<>();
     //MediaSession 的类型被隔离在 MediaSessionHelper 里（API21+ 才加载）：
     //PlayerActivity 自身不能再出现 android.media.session.* 签名，否则 EventBus 反射会在 4.4 上崩
@@ -3930,6 +3935,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         startupDiagnostic = diag;
         if (diagnosticAttempts.size() == 3) diagnosticAttempts.removeFirst();
         diagnosticAttempts.addLast(diag);
+        if (diagnosticSessionId == null) diagnosticSessionId = java.util.UUID.randomUUID().toString();
+        if (mainHandler != null) {
+            mainHandler.removeCallbacks(checkpointStartupDiagnostic);
+            mainHandler.postDelayed(checkpointStartupDiagnostic, 15_000L);
+        }
         if (mainHandler != null) mainHandler.post(new Runnable() {
             @Override public void run() {
                 if (destroyed || player != ijkPlayer || diag != startupDiagnostic || !diag.active()) return;
@@ -3948,41 +3958,41 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (diag != null) diag.stage(stage, value);
     }
 
-    private void exportStartupDiagnostic() {
-        if (diagnosticAttempts.isEmpty()) {
-            MsgUtil.showMsg("诊断尚未开始，请稍等再长按");
-            return;
-        }
-        // Export the separate structured trace, never the general app log or raw server responses.
+    private String startupDiagnosticSnapshot() {
         StringBuilder out = new StringBuilder(LoadStageTracker.get().startupExport());
         for (PlaybackStartupDiagnostics diag : diagnosticAttempts) out.append(diag.snapshot()).append('\n');
-        final String report = out.toString();
-        boolean copied = false;
+        return out.toString();
+    }
+
+    private void saveStartupDiagnostic() {
+        if (diagnosticSessionId == null || diagnosticAttempts.isEmpty()
+                || !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_LOAD_TRACE, false)) return;
+        String snapshot = startupDiagnosticSnapshot();
+        if (snapshot.equals(lastQueuedDiagnostic)) return;
+        lastQueuedDiagnostic = snapshot;
+        File directory = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS), "ReBiliDiag");
+        PlaybackDiagnosticsLog.save(directory, diagnosticSessionId, snapshot, () -> runOnUiThread(() -> {
+            if (snapshot.equals(lastQueuedDiagnostic)) lastQueuedDiagnostic = null;
+            if (!destroyed && !diagnosticSaveErrorShown) {
+                diagnosticSaveErrorShown = true;
+                MsgUtil.showMsg("无法自动写入诊断，请检查存储权限；也可长按复制");
+            }
+        }));
+    }
+
+    private void exportStartupDiagnostic() {
+        if (diagnosticAttempts.isEmpty()) {
+            MsgUtil.showMsg("诊断尚未开始，请稍等");
+            return;
+        }
+        // Fallback for devices without a writable shared Downloads directory.
         try {
-            StringUtil.copyText(this, report);
-            copied = true;
-        } catch (RuntimeException ignored) { }
-        final boolean clipboardOk = copied;
-        CenterThreadPool.run(() -> {
-            boolean saved = false;
-            String filename = "dash-startup-" + System.currentTimeMillis() + ".txt";
-            try {
-                File directory = new File(android.os.Environment.getExternalStoragePublicDirectory(
-                        android.os.Environment.DIRECTORY_DOWNLOADS), "ReBiliDiag");
-                if (directory.isDirectory() || directory.mkdirs()) {
-                    try (java.io.FileOutputStream stream = new java.io.FileOutputStream(new File(directory, filename))) {
-                        stream.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    }
-                    saved = true;
-                }
-            } catch (IOException | RuntimeException ignored) { }
-            final boolean ok = saved;
-            runOnUiThread(() -> {
-                if (!destroyed) MsgUtil.showMsg(ok
-                        ? "已保存至 Download/ReBiliDiag/" + filename
-                        : (clipboardOk ? "无法写入下载目录；请从剪贴板粘贴诊断" : "导出失败：下载目录和剪贴板不可用"));
-            });
-        });
+            StringUtil.copyText(this, startupDiagnosticSnapshot());
+            MsgUtil.showMsg("已复制本次诊断");
+        } catch (RuntimeException ignored) {
+            MsgUtil.showMsg("无法复制诊断");
+        }
     }
 
     /** 加载可视化刷新任务：每 500ms 读一次进度，播放+弹幕都正常后打终态标记并停刷（保留卡片供查看）。 */
@@ -3994,7 +4004,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             boolean done = false;
             try {
                 StringBuilder sb = new StringBuilder();
-                if (isOnlineVideo && !isLiveMode && !isThirdPartyPlayback) sb.append("长按日志：保存并复制\n");
+                if (isOnlineVideo && !isLiveMode && !isThirdPartyPlayback) sb.append("诊断自动保存 · 长按可复制\n");
                 sb.append(LoadStageTracker.get().format());
                 sb.append("\n———— 实时 ————");
                 sb.append("\n进度 ").append(StringUtil.toTime(video_now))
@@ -6410,6 +6420,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onStop() {
+        saveStartupDiagnostic();
         super.onStop();
         Logu.v("onStop");
         stoppedInBackground = true;
