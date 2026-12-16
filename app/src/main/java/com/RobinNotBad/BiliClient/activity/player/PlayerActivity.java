@@ -3574,6 +3574,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     if (waitingForFrame) {
                         waitingForFrame = false;
                         Logu.i("ijk-load", "首帧 ms=" + (SystemClock.elapsedRealtime() - prepareStarted));
+                        if (dashProxy != null) dashProxy.disarmStartupResume();
                         diagnosticStage(Stage.FIRST_FRAME, 0);
                         PlayerSentinel.stage("首帧就绪");
                     }
@@ -3819,6 +3820,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (audioTarget > 0) ijkPlayer.seekTo(audioTarget);
         } else if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
+                if (dashProxy != null && waitingForFrame && !jumpFromComment) dashProxy.armStartupResume();
                 ijkPlayer.seekTo(progress_history);
                 seekDanmakuTo(progress_history, "START");
                 Logu.d("进度跳转", String.valueOf(progress_history));
@@ -8095,6 +8097,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void seekToPosition(long position) {
+        if (dashProxy != null) dashProxy.disarmStartupResume();
         diagnosticStage(Stage.SEEK, (int) Math.min(Integer.MAX_VALUE, Math.max(0L, position)));
         midstreamWatchdog.resetObservation();
         if (!isLiveMode && ijkPlayer != null && isPrepared) {

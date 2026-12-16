@@ -80,6 +80,11 @@ public final class PlaybackStartupDiagnostics {
         t[3] += waitingMs;
     }
 
+    public synchronized void hedge(int request, int winner) {
+        if (request != 0 && active()) add(events, "request=" + request
+                + (winner < 0 ? " hedge=backup_started" : " hedge_winner=" + winner), 64);
+    }
+
     public synchronized void finish(int request, boolean eof) {
         if (request != 0 && active()) add(events, "request=" + request + " end=" + (eof ? "eof" : "stopped"), 64);
     }

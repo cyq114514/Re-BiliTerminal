@@ -22,10 +22,16 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -38,13 +44,19 @@ import okhttp3.Response;
 public final class DashPlaybackProxy implements Closeable {
     private final ServerSocket server;
     private final PlaybackStartupDiagnostics diagnostic;
+    static final long RESUME_FIRST_BYTE_MS = 900;
     private final AtomicBoolean videoConnected = new AtomicBoolean();
+    private final AtomicBoolean resumeRangeArmed = new AtomicBoolean();
+    private final AtomicBoolean resumeRaceUsed = new AtomicBoolean();
+    private volatile long openingVideoLength = -1;
     private final AtomicBoolean audioConnected = new AtomicBoolean();
     private final String path = "/" + UUID.randomUUID() + "/";
     private final String base;
     private final List<HttpUrl> video, audio;
     private final long duration;
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
+    // Pool threads are created only when this player's one-shot resume race actually runs.
+    private final ExecutorService resumeWorkers = Executors.newFixedThreadPool(2);
     private final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
             .followRedirects(false).followSslRedirects(false)
@@ -83,6 +95,14 @@ public final class DashPlaybackProxy implements Closeable {
             if (!result.contains(url)) result.add(url);
         }
         return result;
+    }
+
+    public void armStartupResume() {
+        if (audio != null && !server.isClosed() && !resumeRaceUsed.get()) resumeRangeArmed.set(true);
+    }
+
+    public void disarmStartupResume() {
+        resumeRangeArmed.set(false);
     }
 
     public String url() {
@@ -163,14 +183,15 @@ public final class DashPlaybackProxy implements Closeable {
         }
     }
 
-    private Response open(List<HttpUrl> urls, String range, int req) {
+    private Response open(List<HttpUrl> urls, String range, int req, int first, int limit,
+                          long offset, long expectedTotal, RouteProbe probe) {
         long start = System.nanoTime();
         AtomicBoolean connected = urls == video ? videoConnected : audioConnected;
         String track = urls == video ? "video" : "audio";
-        for (int i = 0; i < urls.size(); i++) {
+        for (int i = first; i < Math.min(limit, urls.size()); i++) {
             HttpUrl url = urls.get(i);
             for (int hop = 0; hop <= 3; hop++) {
-                if (server.isClosed()) return null;
+                if (server.isClosed() || (probe != null && probe.cancelled())) return null;
                 Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
                 for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url.toString()).entrySet())
                     request.header(h.getKey(), h.getValue());
@@ -179,7 +200,9 @@ public final class DashPlaybackProxy implements Closeable {
                 long attempt = req != 0 ? diagnostic.elapsed() : 0;
                 long headers;
                 try {
-                    response = client.newCall(request.build()).execute();
+                    Call call = client.newCall(request.build());
+                    if (probe != null && !probe.attach(call)) return null;
+                    response = call.execute();
                     headers = req != 0 ? diagnostic.elapsed() - attempt : -1;
                 } catch (IOException e) {
                     if (req != 0) diagnostic.response(req, i, hop, url.host(), -1, -1,
@@ -187,7 +210,11 @@ public final class DashPlaybackProxy implements Closeable {
                     if (!server.isClosed()) Logu.w("ijk-proxy", track + " #" + i + " " + e.getClass().getSimpleName());
                     break;
                 }
-                boolean hasBytes = (response.code() == 200 || response.code() == 206) && hasMediaBytes(response);
+                boolean valid = expectedTotal > 0
+                        ? DashResumeRange.accepts(response.code(), response.header("Content-Range"),
+                            response.header("Content-Encoding"), bodyLength(response), offset, expectedTotal)
+                        : response.code() == 200 || response.code() == 206;
+                boolean hasBytes = valid && hasMediaBytes(response);
                 if (req != 0) diagnostic.response(req, i, hop, url.host(), response.code(), response.protocol().ordinal(),
                         headers, hasBytes ? diagnostic.elapsed() - attempt : -1);
                 if (hasBytes) {
@@ -213,13 +240,128 @@ public final class DashPlaybackProxy implements Closeable {
         return null;
     }
 
+    private static long bodyLength(Response response) {
+        return response.body() == null ? -1 : response.body().contentLength();
+    }
+
+    private Response openForPlayback(List<HttpUrl> urls, String range, int req, Track track) {
+        long offset = track == Track.VIDEO ? DashResumeRange.start(range) : -1;
+        long total = openingVideoLength;
+        if (offset <= 0 || offset >= total || urls.size() < 2
+                || !resumeRangeArmed.compareAndSet(true, false) || !resumeRaceUsed.compareAndSet(false, true)) {
+            return open(urls, range, req, 0, urls.size(), -1, -1, null);
+        }
+        return openResumeRange(urls, range, req, offset, total);
+    }
+
+    private Response openResumeRange(List<HttpUrl> urls, String range, int req, long offset, long total) {
+        RouteProbe primary = new RouteProbe();
+        RouteProbe backup = new RouteProbe();
+        ExecutorCompletionService<RouteProbe> done = new ExecutorCompletionService<>(resumeWorkers);
+        try {
+            launch(done, primary, urls, range, req, offset, total, 0);
+            Future<RouteProbe> early = done.poll(RESUME_FIRST_BYTE_MS, TimeUnit.MILLISECONDS);
+            if (early != null) {
+                Response response = take(early, req, 0);
+                if (response != null) return response;
+            }
+            if (server.isClosed()) return null;
+            if (req != 0) diagnostic.hedge(req, -1);
+            launch(done, backup, urls, range, req, offset, total, 1);
+            int pending = early == null ? 2 : 1;
+            while (pending-- > 0) {
+                Future<RouteProbe> finished = done.take();
+                RouteProbe probe = completed(finished);
+                if (probe == null) continue;
+                Response response = probe.take();
+                if (response != null) {
+                    if (req != 0) diagnostic.hedge(req, probe == primary ? 0 : 1);
+                    return response;
+                }
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (RejectedExecutionException stopped) {
+            return null;
+        } finally {
+            primary.abortUnclaimed();
+            backup.abortUnclaimed();
+        }
+        if (server.isClosed() || Thread.currentThread().isInterrupted()) return null;
+        // Preserve serial fallback for any remaining mirrors, with the same exact-byte check.
+        return open(urls, range, req, 2, urls.size(), offset, total, null);
+    }
+
+    private void launch(ExecutorCompletionService<RouteProbe> done, RouteProbe probe, List<HttpUrl> urls,
+                        String range, int req, long offset, long total, int index) {
+        done.submit(() -> {
+            probe.publish(open(urls, range, req, index, index + 1, offset, total, probe));
+            return probe;
+        });
+    }
+
+    private static RouteProbe completed(Future<RouteProbe> done) throws InterruptedException {
+        try { return done.get(); }
+        catch (ExecutionException failed) { return null; }
+    }
+
+    private Response take(Future<RouteProbe> done, int req, int winner) throws InterruptedException {
+        RouteProbe probe = completed(done);
+        Response response = probe == null ? null : probe.take();
+        if (response != null && req != 0) diagnostic.hedge(req, winner);
+        return response;
+    }
+
+    /** A cancelled or late probe must close its response; ownership of the winner goes to forward(). */
+    private static final class RouteProbe {
+        private Call call;
+        private Response ready;
+        private boolean stopped;
+        private boolean claimed;
+
+        synchronized boolean cancelled() { return stopped; }
+
+        synchronized boolean attach(Call next) {
+            if (stopped) return false;
+            call = next;
+            return true;
+        }
+
+        synchronized void publish(Response response) {
+            if (response == null) return;
+            if (stopped) response.close();
+            else ready = response;
+        }
+
+        synchronized Response take() {
+            if (stopped || ready == null) return null;
+            Response winner = ready;
+            ready = null;
+            claimed = true;
+            return winner;
+        }
+
+        synchronized void abortUnclaimed() {
+            if (claimed) return;
+            stopped = true;
+            if (call != null) call.cancel();
+            if (ready != null) ready.close();
+            ready = null;
+        }
+    }
+
     private void forward(List<HttpUrl> urls, String range, OutputStream out, Track track) throws IOException {
         int req = diagnostic == null ? 0 : diagnostic.request(track, range, sockets.size());
         boolean eof = false;
-        try (Response response = open(urls, range, req)) {
+        try (Response response = openForPlayback(urls, range, req, track)) {
             if (response == null) {
                 write(out, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
                 return;
+            }
+            if (track == Track.VIDEO && DashResumeRange.start(range) == 0 && response.code() == 206) {
+                long length = DashResumeRange.total(response.header("Content-Range"), 0, bodyLength(response));
+                if (length > 0) openingVideoLength = length;
             }
             write(out, "HTTP/1.1 " + response.code() + " OK\r\nConnection: close\r\n");
             for (String name : new String[]{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"}) {
@@ -274,5 +416,6 @@ public final class DashPlaybackProxy implements Closeable {
         }
         client.dispatcher().cancelAll();
         workers.shutdownNow();
+        resumeWorkers.shutdownNow();
     }
 }
