@@ -20,6 +20,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.WebSession;
 import com.google.android.material.card.MaterialCardView;
 
 import org.json.JSONException;
@@ -38,7 +39,7 @@ public class SpecialLoginActivity extends BaseActivity {
         try {
             JSONObject jsonObject = new JSONObject(loginInfo);
             String cookies = jsonObject.optString("cookies", "").trim();
-            String refreshToken = jsonObject.optString("refresh_token", "").trim();
+            String refreshToken = WebSession.normalizeToken(jsonObject.optString("refresh_token", ""));
 
             //逐项校验后才写凭证：getInfoFromCookie 取不到 DedeUserID 时返回空串，
             //原来的 Long.parseLong 直接抛 NumberFormatException 且 catch 只接 JSONException，必崩
@@ -63,12 +64,8 @@ public class SpecialLoginActivity extends BaseActivity {
                 return;
             }
 
-            SharedPreferencesUtil.putLong(SharedPreferencesUtil.mid, mid);
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.csrf, NetWorkUtil.getInfoFromCookie("bili_jct", cookies));
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.cookies, cookies);
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.refresh_token, refreshToken);
+            AccountManager.importWebSession(new WebSession(0, mid, cookies, refreshToken));
             MsgUtil.showMsg("登录成功！");
-            SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.setup, true);
 
             //refreshHeaders 可能触发 buvid/bili_ticket 的网络请求（带重试），绝不能在主线程做
             CenterThreadPool.run(NetWorkUtil::refreshHeaders);

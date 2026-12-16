@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.ui;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -27,11 +28,15 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.uiautomator.By;
 import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.Until;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue;
+import com.RobinNotBad.BiliClient.api.PlaybackQualityInventory;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import java.io.File;
@@ -90,8 +95,7 @@ public class PlayerResumeDeviceTest {
     @Test public void textureDrawsNewFramesAfterBackgroundAndManualPauseStaysPaused() {
         try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
             State started = awaitFrames(player, 0, 0);
-            player.moveToState(Lifecycle.State.CREATED);
-            player.moveToState(Lifecycle.State.RESUMED);
+            WearHomeRoundTrip.run(player, null);
             awaitFrames(player, started.frames, started.position);
 
             player.onActivity(activity -> {
@@ -99,21 +103,257 @@ public class PlayerResumeDeviceTest {
                 assertTrue("暂停按钮未响应", playPause.performClick());
             });
             assertFalse(state(player).playing);
-            player.moveToState(Lifecycle.State.CREATED);
-            player.moveToState(Lifecycle.State.RESUMED);
+            WearHomeRoundTrip.run(player, null);
             SystemClock.sleep(1800);
             assertFalse("返回前台不应擅自播放已手动暂停的视频", state(player).playing);
         }
+    }
+
+    @Test public void playingSurfaceRestoresLostNativeBindingOnFirstReturnWithoutSurfaceCallback()
+            throws Exception {
+        assertTrue(prefs.edit().putBoolean("player_display", false).putBoolean("player_loop", true).commit());
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+            awaitPlayerState(player, "片源没有绑定显示目标并推进", activity ->
+                    field("hasRenderedVideo").getBoolean(activity) && surfaceBoundToPlayer(activity)
+                            && field("video_now").getInt(activity) >= 300);
+            boolean canCopy = Build.VERSION.SDK_INT >= 24;
+            if (canCopy) assertTrue("片源尚未出画", sampleSurface(player).containsColor());
+            player.moveToState(Lifecycle.State.STARTED);
+            detachNativeOutput(player, false, false);
+            SystemClock.sleep(300L); // Allow a last already-queued buffer to reach the display.
+            SurfaceProbe detached = canCopy ? sampleSurface(player) : null;
+            int stoppedPosition = state(player).position;
+            player.moveToState(Lifecycle.State.RESUMED);
+            awaitPlayerState(player, "首次返回没有绑定当前 SurfaceHolder 并继续播放", activity ->
+                    surfaceBoundToPlayer(activity) && field("isPlaying").getBoolean(activity)
+                            && field("video_now").getInt(activity) >= stoppedPosition + 300L);
+            if (canCopy) {
+                long deadline = SystemClock.elapsedRealtime() + 6000L;
+                SurfaceProbe after;
+                do {
+                    after = sampleSurface(player);
+                    if (after.containsColor() && after.fingerprint != detached.fingerprint) break;
+                    SystemClock.sleep(100L);
+                } while (SystemClock.elapsedRealtime() < deadline);
+                assertTrue("首次返回没有恢复新视频帧：detached=" + detached + ", after=" + after,
+                        after.containsColor() && after.fingerprint != detached.fingerprint);
+            }
+        }
+    }
+
+    @Test(timeout = 65000)
+    public void qualityDialogsWorkUnderNativePlayerTheme() throws Exception {
+        final long testAid = 91003L, testCid = 309L;
+        final String chipText = "1080P60 测试档";
+        final String wbi = "01234567890123456789012345678901";
+        final String[] keys = {"player_dash", "play_qn", "play_qn_mobile", "play_qn_wifi",
+                "wbi_mixin_key", "last_wbi_time", "privacy_mode"};
+        java.util.Map<String, ?> saved = prefs.getAll();
+        assertTrue(prefs.edit().putBoolean("player_dash", true).putInt("play_qn", 32)
+                .putInt("play_qn_mobile", -1).putInt("play_qn_wifi", -1)
+                .putString("wbi_mixin_key", wbi).putLong("last_wbi_time", System.currentTimeMillis())
+                .putBoolean("privacy_mode", true).putBoolean("player_loop", true).commit());
+        CountDownLatch manualRequest = new CountDownLatch(1), compatibleRequest = new CountDownLatch(1);
+        String localUrl = JSONObject.quote(intent().getStringExtra("url"));
+        OkHttpClient fixture = new OkHttpClient.Builder().addInterceptor(chain -> {
+            okhttp3.Request request = chain.request();
+            okhttp3.HttpUrl uri = request.url();
+            String response = "{\"code\":-404}";
+            // Only the selected offline stream is supplied; no request leaves the device.
+            if ("GET".equals(request.method()) && "api.bilibili.com".equals(uri.host())
+                    && uri.encodedPath().endsWith("/playurl")
+                    && Long.toString(testAid).equals(uri.queryParameter("avid"))
+                    && Long.toString(testCid).equals(uri.queryParameter("cid"))) {
+                if ("116".equals(uri.queryParameter("qn"))) manualRequest.countDown();
+                if ("32".equals(uri.queryParameter("qn"))) compatibleRequest.countDown();
+                response = "{\"code\":0,\"data\":{\"timelength\":45000,\"quality\":32,"
+                        + "\"durl\":[{\"url\":" + localUrl + "}]}}";
+            }
+            return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("quality dialog fixture")
+                    .body(ResponseBody.create(MediaType.parse("application/json"), response)).build();
+        }).build();
+        Field instance = NetWorkUtil.class.getDeclaredField("INSTANCE");
+        instance.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        AtomicReference<OkHttpClient> processClient = (AtomicReference<OkHttpClient>) instance.get(null);
+        OkHttpClient oldClient = processClient.getAndSet(fixture);
+        UiDevice device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        java.lang.reflect.Constructor<PlaybackQualityInventory.Option> option =
+                PlaybackQualityInventory.Option.class.getDeclaredConstructor(int.class, String.class,
+                        PlaybackQualityInventory.State.class);
+        option.setAccessible(true);
+        PlaybackQualityInventory.Option candidate = option.newInstance(116, chipText,
+                PlaybackQualityInventory.State.DECODER_UNVERIFIED);
+        AtomicInteger token = new AtomicInteger();
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+            State playing = awaitFrames(player, 0, 0);
+            player.onActivity(activity -> {
+                try {
+                    field("isOnlineVideo").setBoolean(activity, true);
+                    field("aid").setLong(activity, testAid);
+                    field("cid").setLong(activity, testCid);
+                    field("actualQuality").setInt(activity, 32);
+                    field("currentQuality").setInt(activity, 32);
+                    field("fixedOnlineQuality").setInt(activity, 0);
+                    token.set(field("switchToken").getInt(activity));
+                    RecyclerView list = activity.findViewById(R.id.quality_selector_list);
+                    list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(activity,
+                            androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false));
+                    invokePlayer(activity, "renderQualitySelector",
+                            new Class<?>[]{java.util.List.class, String.class},
+                            java.util.Collections.singletonList(candidate), null);
+                    View card = (View) field("card_quality_selector").get(activity);
+                    invokePlayer(activity, "showFloatingCard", new Class<?>[]{View.class}, card);
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+
+            tapQualityText(device, chipText + " · 可尝试");
+            assertTrue("没有显示解码风险说明", device.wait(Until.hasObject(
+                    By.textStartsWith("该档未通过设备解码检查")), 5000L));
+            tapQualityText(device, "取消");
+            assertEquals("取消不能发起取流", 1L, manualRequest.getCount());
+            awaitFrames(player, playing.frames, playing.position);
+            awaitPlayerState(player, "取消改变了播放或清晰度", activity ->
+                    field("switchToken").getInt(activity) == token.get()
+                            && field("currentQuality").getInt(activity) == 32);
+
+            tapQualityText(device, chipText + " · 可尝试");
+            tapQualityText(device, "仍然尝试");
+            assertTrue("没有发起 1080P60 请求", manualRequest.await(8, TimeUnit.SECONDS));
+            awaitPlayerState(player, "手动确认没有只提交一次画质切换", activity ->
+                    field("switchToken").getInt(activity) == token.get() + 1);
+            assertEquals("手动切档不应修改默认画质", 32, prefs.getInt("play_qn", -1));
+
+            player.onActivity(activity -> {
+                try {
+                    field("fixedOnlineQuality").setInt(activity, 116);
+                    field("awaitingPlaybackSurface").setBoolean(activity, false);
+                    invokePlayer(activity, "onSourceFailure", new Class<?>[]{String.class}, "测试片源失败");
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            assertTrue("没有显示强制画质失败提示",
+                    device.wait(Until.hasObject(By.text("强制画质无法播放")), 5000L));
+            tapQualityText(device, "仅本次用兼容画质");
+            assertTrue("没有请求本次兼容画质", compatibleRequest.await(8, TimeUnit.SECONDS));
+            awaitPlayerState(player, "一次性兼容画质没有提交", activity ->
+                    field("switchToken").getInt(activity) == token.get() + 2
+                            && field("fixedOnlineQuality").getInt(activity) == 0);
+            assertEquals("一次性兼容画质不应修改默认画质", 32, prefs.getInt("play_qn", -1));
+        } finally {
+            processClient.set(oldClient);
+            SharedPreferences.Editor edit = prefs.edit();
+            for (String key : keys) {
+                Object old = saved.get(key);
+                if (old instanceof Integer) edit.putInt(key, (Integer) old);
+                else if (old instanceof Boolean) edit.putBoolean(key, (Boolean) old);
+                else if (old instanceof Long) edit.putLong(key, (Long) old);
+                else if (old instanceof String) edit.putString(key, (String) old);
+                else edit.remove(key);
+            }
+            edit.commit();
+        }
+    }
+
+    private static void tapQualityText(UiDevice device, String text) {
+        UiObject2 button = device.wait(Until.findObject(By.text(text)), 5000L);
+        assertNotNull("没有找到并显示按钮：" + text, button);
+        button.click();
+    }
+
+    private static void invokePlayer(PlayerActivity activity, String name, Class<?>[] parameters,
+                                     Object... arguments) throws ReflectiveOperationException {
+        Method method = PlayerActivity.class.getDeclaredMethod(name, parameters);
+        method.setAccessible(true);
+        method.invoke(activity, arguments);
+    }
+
+    private interface ReflectivePlayerCondition {
+        boolean test(PlayerActivity activity) throws ReflectiveOperationException;
+    }
+
+    private static void awaitPlayerState(ActivityScenario<PlayerActivity> player, String message,
+            ReflectivePlayerCondition condition) {
+        awaitSubtitleUi(player, message, 12000L, activity -> {
+            try {
+                return condition.test(activity);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        });
+    }
+
+    private static boolean surfaceBoundToPlayer(PlayerActivity activity) throws ReflectiveOperationException {
+        SurfaceView view = (SurfaceView) field("surfaceView").get(activity);
+        Object player = field("ijkPlayer").get(activity);
+        Field holder = tv.danmaku.ijk.media.player.IjkMediaPlayer.class.getDeclaredField("mSurfaceHolder");
+        holder.setAccessible(true);
+        return player != null && view != null && holder.get(player) == view.getHolder();
+    }
+
+    @Test public void textureResumeProbeSurvivesBriefSeekingWithoutSurfaceCallback() throws Exception {
+        assertTrue(prefs.edit().putBoolean("player_loop", true).commit());
+        try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+            State before = awaitFrames(player, 0, 0);
+            player.moveToState(Lifecycle.State.STARTED);
+            detachNativeOutput(player, true, true);
+            player.moveToState(Lifecycle.State.RESUMED);
+            // Cover the original one-shot probe at 1.5s, then clear the transient state.
+            SystemClock.sleep(1900L);
+            player.onActivity(activity -> {
+                try {
+                    assertNotNull("暂态期间不能永久丢弃画面检查", field("textureResumeProbe").get(activity));
+                    field("isSeeking").setBoolean(activity, false);
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            awaitFrames(player, before.frames, before.position);
+            assertTrue("新纹理应包含实际视频像素", textureContainsVideoPixels(player));
+        }
+    }
+
+    private static void detachNativeOutput(ActivityScenario<PlayerActivity> player,
+            boolean texture, boolean seeking) {
+        // STARTED retains the real view. Simulate the missing callback separately from ActivityScenario
+        // so this does not rely on the test emulator reproducing a specific watch ROM's behavior.
+        player.onActivity(activity -> {
+            try {
+                tv.danmaku.ijk.media.player.IjkMediaPlayer ijk =
+                        (tv.danmaku.ijk.media.player.IjkMediaPlayer) field("ijkPlayer").get(activity);
+                if (texture) {
+                    TextureView view = (TextureView) field("textureView").get(activity);
+                    assertTrue("测试前提：纹理仍有效", view != null && view.isAvailable());
+                    ijk.setSurface(null);
+                } else {
+                    SurfaceView view = (SurfaceView) field("surfaceView").get(activity);
+                    assertTrue("测试前提：Surface 仍有效", view != null && view.getHolder().getSurface().isValid());
+                    ijk.setDisplay(null);
+                }
+                field("stoppedInBackground").setBoolean(activity, true);
+                field("surfaceNeedsRebind").setBoolean(activity, false);
+                field("isSeeking").setBoolean(activity, seeking);
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
+        });
     }
 
     @Test public void returningWithBackgroundPlaybackOffDrawsAPausedCacheFrameOnTexture() {
         assertTrue(prefs.edit().putBoolean("player_background", false).commit());
         try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
             awaitFrames(player, 0, 0);
-            player.moveToState(Lifecycle.State.CREATED);
-            State paused = state(player);
-            assertFalse("后台播放关闭时离开页面应暂停", paused.playing);
-            player.moveToState(Lifecycle.State.RESUMED);
+            AtomicReference<State> pausedOnHome = new AtomicReference<>();
+            WearHomeRoundTrip.run(player, activity -> {
+                State paused = state(activity);
+                assertFalse("后台播放关闭时离开页面应暂停", paused.playing);
+                pausedOnHome.set(paused);
+            });
+            State paused = pausedOnHome.get();
             long deadline = SystemClock.elapsedRealtime() + 7000;
             State after;
             do {
@@ -181,10 +421,13 @@ public class PlayerResumeDeviceTest {
             assertTrue("测试片源未启动", state(player).position >= 600);
             SurfaceProbe before = sampleSurface(player);
             assertTrue("离开前应有实际视频像素：" + before, before.containsColor());
-            player.moveToState(Lifecycle.State.CREATED);
-            State paused = state(player);
-            assertFalse(paused.playing);
-            player.moveToState(Lifecycle.State.RESUMED);
+            AtomicReference<State> pausedOnHome = new AtomicReference<>();
+            WearHomeRoundTrip.run(player, activity -> {
+                State paused = state(activity);
+                assertFalse(paused.playing);
+                pausedOnHome.set(paused);
+            });
+            State paused = pausedOnHome.get();
             deadline = SystemClock.elapsedRealtime() + 7000;
             boolean visible = false;
             java.util.Map<String, Integer> copyOutcomes = new java.util.LinkedHashMap<>();
@@ -242,9 +485,17 @@ public class PlayerResumeDeviceTest {
                     return;
                 }
                 PixelCopy.request(surface, bitmap, status -> {
+                    int fingerprint = status == PixelCopy.SUCCESS ? bitmap.getPixel(0, 0) : 0;
+                    if (status == PixelCopy.SUCCESS) {
+                        for (int y = 0; y < bitmap.getHeight(); y += 3) {
+                            for (int x = 0; x < bitmap.getWidth(); x += 3) {
+                                fingerprint = 31 * fingerprint + bitmap.getPixel(x, y);
+                            }
+                        }
+                    }
                     int colored = status == PixelCopy.SUCCESS ? countColorAndRecycle(bitmap) : -1;
                     if (status != PixelCopy.SUCCESS) bitmap.recycle();
-                    result.set(new SurfaceProbe("pixelcopy-" + status, identity, colored));
+                    result.set(new SurfaceProbe("pixelcopy-" + status, identity, colored, fingerprint));
                     copied.countDown();
                 }, new Handler(Looper.getMainLooper()));
             } catch (ReflectiveOperationException error) {
@@ -261,11 +512,15 @@ public class PlayerResumeDeviceTest {
 
     private static final class SurfaceProbe {
         final String result;
-        final int surfaceIdentity, colored;
+        final int surfaceIdentity, colored, fingerprint;
         SurfaceProbe(String result, int surfaceIdentity, int colored) {
+            this(result, surfaceIdentity, colored, 0);
+        }
+        SurfaceProbe(String result, int surfaceIdentity, int colored, int fingerprint) {
             this.result = result;
             this.surfaceIdentity = surfaceIdentity;
             this.colored = colored;
+            this.fingerprint = fingerprint;
         }
         boolean containsColor() { return colored > 40; }
         @Override public String toString() {
@@ -570,6 +825,13 @@ public class PlayerResumeDeviceTest {
                 player.onActivity(activity -> {
                     assertTrue("播放暂停键未响应", activity.findViewById(R.id.button_video).performClick());
                     assertFalse("切换字幕前必须已暂停", playerIsPlaying(activity));
+                    TextView progress = activity.findViewById(R.id.text_progress);
+                    android.widget.SeekBar slider = activity.findViewById(R.id.videoprogress);
+                    assertTrue("测试片源应有已知时长", slider.getMax() >= 1000);
+                    assertEquals("已出帧后应显示进度条的当前位置和时长",
+                            com.RobinNotBad.BiliClient.util.StringUtil.toTime(slider.getProgress() / 1000)
+                                    + "/" + com.RobinNotBad.BiliClient.util.StringUtil.toTime(slider.getMax() / 1000),
+                            progress.getText().toString());
                     assertTrue("更多按钮未响应", activity.findViewById(R.id.menu_btn).performClick());
                     assertTrue("字幕按钮未响应", activity.findViewById(R.id.subtitle_btn).performClick());
                 });
@@ -619,6 +881,93 @@ public class PlayerResumeDeviceTest {
             media.delete();
             folder.delete();
         }
+    }
+
+    @Test public void roundLiveClockStaysAboveBottomControlsAfterTheyHide() {
+        org.junit.Assume.assumeTrue("round".equals(
+                InstrumentationRegistry.getArguments().getString("shape")));
+        String styleKey = "player_ui_style";
+        String roundKey = "player_ui_round";
+        String shapeKey = "round_ui_mode";
+        String[] keys = {styleKey, roundKey, shapeKey};
+        java.util.Map<String, ?> saved = prefs.getAll();
+        try {
+            for (int style = 0; style <= 1; style++) {
+                final int layout = style;
+                assertTrue(prefs.edit().putInt(styleKey, style).putBoolean(roundKey, true)
+                        .putString(shapeKey, "round").commit());
+                try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(
+                        intent().putExtra("live_mode", true).putExtra("title", "圆屏直播计时回归"))) {
+                    awaitSubtitleUi(player, "未更新直播时间", 20000L, activity -> {
+                        TextView time = activity.findViewById(R.id.text_progress);
+                        String value = time.getText().toString();
+                        return value.matches("[0-9]+(:[0-9]{2}){1,2}")
+                                && value.matches(".*[1-9].*");
+                    });
+                    int[] shown = new int[1];
+                    player.onActivity(activity -> setPlayerControlsShown(activity, true));
+                    awaitSubtitleUi(player, "底栏没有显示", 2000L, activity ->
+                            activity.findViewById(R.id.bottom_control).getVisibility() == View.VISIBLE);
+                    player.onActivity(activity -> shown[0] = assertClockInsideRoundScreen(activity));
+                    captureWatchAuditPng("round-live-timer-" + layout + "-shown");
+
+                    player.onActivity(activity -> setPlayerControlsShown(activity, false));
+                    awaitSubtitleUi(player, "底栏没有收起", 2500L, activity ->
+                            activity.findViewById(R.id.bottom_control).getVisibility() == View.INVISIBLE);
+                    player.onActivity(activity -> assertEquals("收起底栏不能把直播计时推向表圈",
+                            shown[0], assertClockInsideRoundScreen(activity)));
+                    captureWatchAuditPng("round-live-timer-" + layout + "-hidden");
+                }
+            }
+        } finally {
+            SharedPreferences.Editor restore = prefs.edit();
+            for (String key : keys) {
+                Object value = saved.get(key);
+                if (value instanceof Integer) restore.putInt(key, (int) value);
+                else if (value instanceof Boolean) restore.putBoolean(key, (boolean) value);
+                else if (value instanceof String) restore.putString(key, (String) value);
+                else restore.remove(key);
+            }
+            restore.commit();
+        }
+    }
+
+    private static void setPlayerControlsShown(PlayerActivity activity, boolean shown) {
+        try {
+            Method fade = PlayerActivity.class.getDeclaredMethod("fadeControls", boolean.class);
+            fade.setAccessible(true);
+            fade.invoke(activity, shown);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static int assertClockInsideRoundScreen(PlayerActivity activity) {
+        View root = activity.findViewById(R.id.control_layout);
+        View bottom = activity.findViewById(R.id.bottom_control);
+        TextView time = activity.findViewById(R.id.text_progress);
+        assertEquals(View.GONE, activity.findViewById(R.id.videoprogress).getVisibility());
+        assertEquals(View.VISIBLE, time.getVisibility());
+        int[] rootXY = new int[2], timeXY = new int[2], bottomXY = new int[2];
+        root.getLocationInWindow(rootXY);
+        time.getLocationInWindow(timeXY);
+        bottom.getLocationInWindow(bottomXY);
+        int y = timeXY[1] - rootXY[1] + time.getHeight();
+        assertTrue("直播计时必须在底栏上方", timeXY[1] + time.getHeight() < bottomXY[1]);
+        android.text.Layout line = time.getLayout();
+        assertNotNull(line);
+        assertEquals(1, line.getLineCount());
+        float x = timeXY[0] - rootXY[0] + time.getTotalPaddingLeft();
+        float cx = root.getWidth() / 2f;
+        float cy = root.getHeight() / 2f;
+        float r = Math.min(root.getWidth(), root.getHeight()) / 2f;
+        for (float edge : new float[]{line.getLineLeft(0), line.getLineRight(0)}) {
+            for (int yy : new int[]{y - time.getHeight(), y}) {
+                assertTrue("直播计时被表圈裁切: x=" + (x + edge) + ", y=" + yy,
+                        Math.hypot(x + edge - cx, yy - cy) < r);
+            }
+        }
+        return y;
     }
 
     private void captureWatchAuditPng(String name) {
@@ -691,16 +1040,18 @@ public class PlayerResumeDeviceTest {
 
     private static State state(ActivityScenario<PlayerActivity> scenario) {
         AtomicReference<State> result = new AtomicReference<>();
-        scenario.onActivity(activity -> {
-            try {
-                result.set(new State(field("textureFrameSerial").getLong(activity),
-                        field("video_now").getInt(activity), field("isPlaying").getBoolean(activity),
-                        field("pausedRepaintPlayer").get(activity) != null));
-            } catch (ReflectiveOperationException error) {
-                throw new AssertionError(error);
-            }
-        });
+        scenario.onActivity(activity -> result.set(state(activity)));
         return result.get();
+    }
+
+    private static State state(PlayerActivity activity) {
+        try {
+            return new State(field("textureFrameSerial").getLong(activity),
+                    field("video_now").getInt(activity), field("isPlaying").getBoolean(activity),
+                    field("pausedRepaintPlayer").get(activity) != null);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
     }
 
     private static Field field(String name) throws ReflectiveOperationException {

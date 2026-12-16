@@ -4,10 +4,12 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.appcompat.content.res.AppCompatResources;
+import androidx.appcompat.widget.SwitchCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
@@ -47,6 +49,7 @@ public final class UiAlpha {
             R.drawable.player_panel_bg,
             R.drawable.bg_share_more,
             R.drawable.background_card_soft,
+            R.drawable.background_edittext_setting,
             R.drawable.bg_episode_card,
             R.drawable.background_card_gradient_border,
             R.drawable.background_searchhistory,
@@ -329,6 +332,11 @@ public final class UiAlpha {
     private static boolean isPillBackground(View view) {
         Drawable bg = view.getBackground();
         if (bg == null) return false;
+        // A styled switch can receive a separately inflated or mutated drawable state.
+        // In this theme a gradient-backed SwitchCompat is a shared settings card;
+        // switches with explicit transparent backgrounds must stay untouched.
+        if (bg instanceof GradientDrawable
+                && (view instanceof SwitchCompat || view.getId() == R.id.ui_scale_input)) return true;
         Drawable.ConstantState state = bg.getConstantState();
         if (state == null) return false;
         if (pillStates == null) initPillStates(view.getContext());

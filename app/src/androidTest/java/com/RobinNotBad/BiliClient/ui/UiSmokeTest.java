@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.ui;
 
 import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,11 +14,19 @@ import android.view.ViewGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.collection.LruCache;
+import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitor;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
+import androidx.test.uiautomator.By;
 import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.Until;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
@@ -38,8 +47,13 @@ import com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity;
 import com.RobinNotBad.BiliClient.api.BgmCache;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.model.ContentType;
+import com.RobinNotBad.BiliClient.model.PlayerData;
+import com.RobinNotBad.BiliClient.model.Stats;
+import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.TerminalContext;
 
 import org.junit.After;
 import org.junit.Assume;
@@ -173,10 +187,101 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     }
 
     @Test(timeout = 180000)
-    public void videoDetailPage() {
-        Intent intent = new Intent(context, VideoInfoActivity.class);
-        intent.putExtra("aid", 2L);
-        smokePage("video-detail", VideoInfoActivity.class, intent);
+    public void videoDetailPage() throws Exception {
+        VideoInfo info = new VideoInfo() {
+            @Override public PlayerData toPlayerData(int index) {
+                PlayerData data = super.toPlayerData(index);
+                data.videoUrl = "https://example.invalid/watch-fixture.mp4";
+                data.timeStamp = System.currentTimeMillis();
+                return data;
+            }
+        };
+        info.aid = 2_000_000_002L;
+        info.bvid = "BV1Fixture01";
+        info.epid = -1;
+        info.title = "视频详情测试";
+        info.description = "";
+        info.cover = "";
+        info.duration = "04:32";
+        info.timeDesc = "";
+        info.argueMsg = "";
+        info.stats = new Stats();
+        info.cids.add(2_000_000_003L);
+        info.pagenames.add(info.title);
+
+        Field field = TerminalContext.class.getDeclaredField("contentLruCache");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        LruCache<String, Object> cache = (LruCache<String, Object>) field.get(TerminalContext.getInstance());
+        String key = ContentType.Video.getTypeCode() + "_" + info.aid;
+        Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        ActivityLifecycleMonitor monitor = ActivityLifecycleMonitorRegistry.getInstance();
+        ActivityLifecycleCallback seed = (activity, stage) -> {
+            if (activity instanceof VideoInfoActivity && stage == Stage.PRE_ON_CREATE) cache.put(key, info);
+        };
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        String[] keys = {"tags_enable", "related_enable"};
+        java.util.Map<String, ?> previous = prefs.getAll();
+        SharedPreferences.Editor overrides = prefs.edit();
+        for (String pref : keys) overrides.putBoolean(pref, false);
+        assertTrue(overrides.commit());
+        instrumentation.runOnMainSync(() -> monitor.addLifecycleCallback(seed));
+        try {
+            Intent intent = new Intent(context, VideoInfoActivity.class).putExtra("aid", info.aid);
+            wake();
+            try (ActivityScenario<VideoInfoActivity> scenario = ActivityScenario.launch(intent)) {
+                try {
+                    for (int pass = 0; pass < 2; pass++) {
+                        assertTrue("视频详情应从离线样本加载",
+                                device.wait(Until.hasObject(By.res(context.getPackageName(), "durationText")
+                                        .text(info.duration)), 8000));
+                        scenario.onActivity(this::assertVideoDetailHero);
+                        assertRootVisible("video-detail", scenario, 8000);
+                        capture(pass == 0 ? "video-detail" : "video-detail-recreated");
+                        if (pass == 0) scenario.recreate();
+                    }
+                } catch (Throwable failure) {
+                    // Capture the detail page before ActivityScenario returns to the watch face.
+                    dumpFailure("video-detail");
+                    capture("video-detail-FAILED");
+                    throw failure;
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync(() -> monitor.removeLifecycleCallback(seed));
+            cache.remove(key);
+            SharedPreferences.Editor restore = prefs.edit();
+            for (String pref : keys) {
+                Object value = previous.get(pref);
+                if (value instanceof Boolean) restore.putBoolean(pref, (Boolean) value);
+                else restore.remove(pref);
+            }
+            restore.commit();
+        }
+    }
+
+    private void assertVideoDetailHero(VideoInfoActivity activity) {
+        View cover = activity.findViewById(R.id.img_cover);
+        View column = activity.findViewById(R.id.video_detail_column);
+        assertNotNull(cover);
+        assertNotNull(column);
+        if (!ScreenProfile.isRoundUi(activity)) {
+            assertTrue("方屏详情封面应保留原可用宽度",
+                    cover.getWidth() == column.getWidth() - column.getPaddingLeft() - column.getPaddingRight());
+            return;
+        }
+        View decor = activity.getWindow().getDecorView();
+        int cx = decor.getWidth() / 2, cy = decor.getHeight() / 2;
+        int radius = Math.min(cx, cy);
+        for (int id : new int[]{R.id.img_cover, R.id.durationText, R.id.text_title}) {
+            View child = activity.findViewById(id);
+            assertNotNull(child);
+            Rect rect = new Rect();
+            assertTrue("圆屏详情控件应完整显示：" + id,
+                    child.getGlobalVisibleRect(rect) && rect.width() == child.getWidth()
+                            && rect.height() == child.getHeight()
+                            && maxCornerDepth(rect, cx, cy, radius) <= 2f * activity.getResources().getDisplayMetrics().density);
+        }
     }
 
     @Test(timeout = 180000)
@@ -389,7 +494,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         }
     }
 
-    private void assertRootVisible(String name, ActivityScenario<Activity> scenario, long timeoutMs) {
+    private void assertRootVisible(String name, ActivityScenario<? extends Activity> scenario, long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
         AtomicBoolean visible = new AtomicBoolean(false);
         AtomicBoolean destroyed = new AtomicBoolean(false);
@@ -518,7 +623,8 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     float depth = maxCornerDepth(rect, cx, cy, radius);
                     if (depth > tolerance && (activity instanceof MenuActivity
                             || activity instanceof SettingMainActivity
-                            || activity instanceof BgmSubjectActivity)) {
+                            || activity instanceof BgmSubjectActivity
+                            || activity instanceof VideoInfoActivity)) {
                         depth = depthAfterScroll(view, cx, cy, radius, depth);
                     }
                     if (depth > tolerance) {
@@ -544,11 +650,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         }
     }
 
-    /** 旧菜单、设置项和番剧详情可滚动。必须实际滚到可读位置，固定件保持原判定。 */
+    /** 可滚动页面必须实际滚到可读位置，固定件保持原判定。 */
     private static float depthAfterScroll(View view, int cx, int cy, int radius, float original) {
         for (android.view.ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
-            if (!(parent instanceof ScrollView)) continue;
-            ScrollView scroll = (ScrollView) parent;
+            if (!(parent instanceof ScrollView) && !(parent instanceof NestedScrollView)) continue;
+            View scroll = (View) parent;
             int oldY = scroll.getScrollY();
             int[] location = new int[2];
             view.getLocationOnScreen(location);

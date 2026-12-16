@@ -2,9 +2,11 @@ package com.RobinNotBad.BiliClient.api;
 
 import android.util.Base64;
 
+import com.RobinNotBad.BiliClient.util.AccountManager;
+import com.RobinNotBad.BiliClient.util.CookieGenerator;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
-import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.WebSession;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -23,22 +25,26 @@ import javax.crypto.spec.OAEPParameterSpec;
 import javax.crypto.spec.PSource;
 
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /*
 这里是Cookie刷新逻辑
 https://socialsisteryi.github.io/bilibili-API-collect/docs/login/cookie_refresh.html#%E8%8E%B7%E5%8F%96refresh-csrf
  */
 public class CookieRefreshApi {
-    public static JSONObject cookieInfo() throws IOException, JSONException {
+    public static JSONObject cookieInfo(WebSession session) throws IOException, JSONException {
         String url = "https://passport.bilibili.com/x/passport-login/web/cookie/info";
-        JSONObject result = NetWorkUtil.getJson(url);
-        return result.getJSONObject("data");
+        try (Response response = NetWorkUtil.requestWebSession(url, null, CookieGenerator.withDeviceCookies(session.cookies))) {
+            JSONObject result = json(response);
+            return result.optInt("code", -1) == 0 ? result.getJSONObject("data") : null;
+        }
     }
 
     public static String getCorrespondPath(long timestamp) { //时间戳要精准到毫秒！
         /*
         https://socialsisteryi.github.io/bilibili-API-collect/docs/login/cookie_refresh.html#%E7%94%9F%E6%88%90correspondpath%E7%AE%97%E6%B3%95
          */
+        if (timestamp <= 0) return "";
         try {
             String publicKeyPEM = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDLgd2OAkcGVtoE3ThUREbio0EgUc/prcajMKXvkCKFCWhJYJcLkcM2DKKcSeFpD/j6Boy538YXnR6VhcuUJOhH2x71nzPjfdTcqMz7djHum0qSZA0AyCBDABUqCrfNgCiJ00Ra7GmRj+YCK1NJEuewlb40JNrRuoEUXpabUzGB8QIDAQAB";
             X509EncodedKeySpec x509EncodedKeySpec = new X509EncodedKeySpec(Base64.decode(publicKeyPEM, Base64.DEFAULT));
@@ -55,12 +61,12 @@ public class CookieRefreshApi {
         return "";
     }
 
-    public static String getRefreshCsrf(String CorrespondPath) throws IOException {
+    public static String getRefreshCsrf(String CorrespondPath, WebSession session) throws IOException {
         if (Objects.equals(CorrespondPath, "")) return "";
         String url = "https://www.bilibili.com/correspond/1/" + CorrespondPath;
         //try-with-resources：此前响应从不关闭，登录检测高频路径会泄漏连接
-        try (Response response = NetWorkUtil.get(url)) {
-            if (response.body() != null) {
+        try (Response response = NetWorkUtil.requestWebSession(url, null, CookieGenerator.withDeviceCookies(session.cookies))) {
+            if (response.isSuccessful() && response.body() != null) {
                 Document document = Jsoup.parse(response.body().string());
                 if (document.select("#1-name").size() > 0)
                     return document.select("#1-name").get(0).text();
@@ -69,103 +75,82 @@ public class CookieRefreshApi {
         }
     }
 
-    /**
-     * 刷新 Cookie。
-     *
-     * <p>返回 {@link CookieRefreshResult} 而不是 boolean：调用方需要区分「瞬时失败」与
-     * 「服务端判定失效」——前者必须保留本地凭证等待重试，后者才应该清理登录态。
-     *
-     * <p>本方法不再向外抛 JSONException/IOException：所有异常都归类为可重试结果，
-     * 避免调用方把「网络抖动」误当成「登录失效」（这正是掉登录问题的放大器之一）。
-     */
-    public static CookieRefreshResult refreshCookie(String RefreshCsrf) {
-        //必须的参数不能为空
-        if (Objects.equals(RefreshCsrf, "")) return CookieRefreshResult.NO_REFRESH_CSRF;
-        String refreshToken = SharedPreferencesUtil.getString(SharedPreferencesUtil.refresh_token, "");
-        if (Objects.equals(refreshToken, "")) return CookieRefreshResult.NO_REFRESH_TOKEN;
+    private static final String REFRESH_URL =
+            "https://passport.bilibili.com/x/passport-login/web/cookie/refresh";
+    private static final String CONFIRM_URL =
+            "https://passport.bilibili.com/x/passport-login/web/confirm/refresh";
 
-        String cookies_old = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
-
-        //请求一个新的cookie
-        String url = "https://passport.bilibili.com/x/passport-login/web/cookie/refresh";
-        String args = "csrf=" + NetWorkUtil.getInfoFromCookie("bili_jct", cookies_old)
-                + "&refresh_csrf=" + RefreshCsrf
-                + "&source=main_web"
-                + "&refresh_token=" + refreshToken;
-        JSONObject result;
-        try {
-            Response response = NetWorkUtil.post(url, args, NetWorkUtil.webHeaders);
-            result = new JSONObject(Objects.requireNonNull(response.body()).string());
-        } catch (Exception e) {
-            //网络层失败属瞬时故障：保留全部凭证，下次再试
-            Logu.e("Cookie刷新失败", "刷新请求异常（按可重试处理，保留凭证）");
-            return CookieRefreshResult.NETWORK_ERROR;
-        }
-        int refreshCode = result.optInt("code", -1);
-        if (refreshCode != 0) {
-            Logu.e("Cookie刷新失败", "刷新时返回:" + refreshCode);
-            //-111 是 csrf 校验失败：本地 bili_jct 与 Cookie 里的实时值不一致（切号、只落了部分
-            //Set-Cookie、并发刷新）就会命中，与 refresh_token 是否有效无关，必须按可重试处理；
-            //此前归入 REFRESH_REJECTED 会直接 resetLogin()，一次抖动就强制用户重新登录
-            if (refreshCode == -111) return CookieRefreshResult.CSRF_MISMATCH;
-            //只有服务端明确否定凭证本身才判为失效；风控(-412)/限流(-509)/服务端错误等都属于可重试
-            if (refreshCode == -101) return CookieRefreshResult.REFRESH_REJECTED;
-            return CookieRefreshResult.REFRESH_RETRYABLE;
-        }
-
-        JSONObject data = result.optJSONObject("data");
-        String refreshToken_new = data != null ? data.optString("refresh_token", "") : "";
-        //不打印 refresh_token（长期登录凭证）
-
-        String cookies_new = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
-        //不打印新 Cookie（登录凭证）
-
-        //使老的Cookie失效。此处必须用「新的 bili_jct + 旧的 refresh_token」：
-        //新 token 要到下面 putString 才写入，所以这里读到的仍是旧值，与官方流程一致
-        int confirmCode;
-        try {
-            confirmCode = new JSONObject(Objects.requireNonNull(NetWorkUtil.post(
-                    "https://passport.bilibili.com/x/passport-login/web/confirm/refresh",
-                    "csrf=" + NetWorkUtil.getInfoFromCookie("bili_jct", cookies_new)
-                            + "&refresh_token=" + refreshToken,
-                    NetWorkUtil.webHeaders).body()).string()).optInt("code", -1);
-        } catch (Exception e) {
-            //确认请求本身失败：旧凭证很可能仍然有效，按可重试处理并回滚，不当成失效
-            Logu.e("Cookie刷新失败", "确认刷新请求异常（按可重试处理）");
-            rollbackCookies(cookies_old);
-            return CookieRefreshResult.CONFIRM_FAILED;
-        }
-        if (confirmCode != 0) { //必须要等确认更新Cookie成功，不然就无法完成Cookie的刷新
-            Logu.e("Cookie刷新失败", "确认刷新时返回:" + confirmCode);
-            rollbackCookies(cookies_old);
-            return CookieRefreshResult.CONFIRM_FAILED;
-        }
-        if (!refreshToken_new.isEmpty())
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.refresh_token, refreshToken_new);
-        //DedeUserID 理论上不因刷新而变；新 Cookie 缺失该字段时 parseLong 会抛 NFE 并中断刷新（此时 refresh_token 已更新，状态不一致），改为沿用本地已知的 mid
-        long mid_new;
-        try {
-            mid_new = Long.parseLong(NetWorkUtil.getInfoFromCookie("DedeUserID", cookies_new));
-        } catch (NumberFormatException e) {
-            mid_new = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0L);
-        }
-        SharedPreferencesUtil.putLong(SharedPreferencesUtil.mid, mid_new);
-        SharedPreferencesUtil.putString(SharedPreferencesUtil.csrf, NetWorkUtil.getInfoFromCookie("bili_jct", cookies_new));
-        Logu.v("Cookie刷新成功");
-        NetWorkUtil.refreshHeaders();
-        return CookieRefreshResult.OK;
+    interface Exchange {
+        WebSession current();
+        AccountManager.RenewalCommit commit(WebSession before, WebSession issued);
+        Response request(String url, String form, String cookies) throws IOException;
     }
 
-    /**
-     * 把 Cookie 回滚到刷新前的串。
-     * 内存请求头必须一起回滚：只改持久层会让 webHeaders 里的 Cookie 仍是新值，
-     * 之后任何 Set-Cookie 合并都会基于错误的基线，登出/切号时状态更乱。
-     */
-    private static void rollbackCookies(String cookiesOld) {
-        synchronized (CookieRefreshApi.class) {
-            SharedPreferencesUtil.putString(SharedPreferencesUtil.cookies, cookiesOld);
+    private static final Exchange WEB = new Exchange() {
+        @Override public WebSession current() { return AccountManager.currentWebSession(); }
+        @Override public AccountManager.RenewalCommit commit(WebSession before, WebSession issued) {
+            return AccountManager.commitRenewedWebSession(before, issued);
         }
-        NetWorkUtil.updateWebHeaders();
+        @Override public Response request(String url, String form, String cookies) throws IOException {
+            return NetWorkUtil.requestWebSession(url, form, CookieGenerator.withDeviceCookies(cookies));
+        }
+    };
+
+    public static CookieRefreshResult refreshCookie(String refreshCsrf, WebSession before) {
+        return refreshCookie(refreshCsrf, before, WEB);
+    }
+
+    static CookieRefreshResult refreshCookie(String refreshCsrf, WebSession before, Exchange exchange) {
+        if (refreshCsrf.isEmpty() || before.csrf.isEmpty()) return CookieRefreshResult.NO_REFRESH_CSRF;
+        if (before.token.isEmpty()) return CookieRefreshResult.NO_REFRESH_TOKEN;
+        if (!before.matches(exchange.current())) return CookieRefreshResult.STALE_SESSION;
+
+        String refreshForm = new NetWorkUtil.FormData()
+                .put("csrf", before.csrf).put("refresh_csrf", refreshCsrf)
+                .put("source", "main_web").put("refresh_token", before.token).toString();
+        WebSession issued;
+        try (Response response = exchange.request(REFRESH_URL, refreshForm, before.cookies)) {
+            JSONObject result = json(response);
+            int code = result.optInt("code", -1);
+            if (code == -111) return CookieRefreshResult.CSRF_MISMATCH;
+            if (code == -101) return CookieRefreshResult.REFRESH_REJECTED;
+            if (code != 0) {
+                Logu.e("cookie-refresh", "续期返回码：" + code);
+                return CookieRefreshResult.REFRESH_RETRYABLE;
+            }
+            JSONObject data = result.optJSONObject("data");
+            issued = WebSession.readIssued(response.request().url(), response.headers("Set-Cookie"),
+                    data == null ? "" : data.optString("refresh_token", ""), before.mid);
+            if (issued == null) return CookieRefreshResult.INCOMPLETE_REFRESH;
+        } catch (IOException | JSONException e) {
+            return CookieRefreshResult.NETWORK_ERROR;
+        }
+
+        AccountManager.RenewalCommit commit = exchange.commit(before, issued);
+        if (commit == AccountManager.RenewalCommit.STALE) return CookieRefreshResult.STALE_SESSION;
+        if (commit != AccountManager.RenewalCommit.SAVED) return CookieRefreshResult.STORAGE_ERROR;
+        WebSession active = exchange.current();
+        WebSession expected = new WebSession(before.generation + 1, issued.mid, issued.cookies, issued.token);
+        if (!expected.matches(active)) return CookieRefreshResult.STALE_SESSION;
+
+        // 服务端收到确认后即可能废止旧会话；网络异常不代表它没执行。
+        // 此时保留已成对落盘的新凭证，绝不回写旧 Cookie，也不自动重复发送确认。
+        String confirmForm = new NetWorkUtil.FormData()
+                .put("csrf", active.csrf).put("refresh_token", before.token).toString();
+        try (Response response = exchange.request(CONFIRM_URL, confirmForm, active.cookies)) {
+            int code = json(response).optInt("code", -1);
+            if (code == 0) return CookieRefreshResult.OK;
+            Logu.e("cookie-refresh", "确认续期返回码：" + code);
+        } catch (IOException | JSONException e) {
+            Logu.e("cookie-refresh", "未收到续期确认，保留已保存的新会话");
+        }
+        return CookieRefreshResult.CONFIRM_FAILED;
+    }
+
+    private static JSONObject json(Response response) throws IOException, JSONException {
+        ResponseBody body = response.body();
+        if (!response.isSuccessful() || body == null) throw new IOException("会话接口响应无效");
+        return new JSONObject(body.string());
     }
 
     public static String base16Encode(byte[] src) {

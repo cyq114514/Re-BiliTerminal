@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.model.Bangumi;
 import com.RobinNotBad.BiliClient.model.LivePlayInfo;
 import com.RobinNotBad.BiliClient.model.LiveRoom;
+import com.RobinNotBad.BiliClient.model.LiveRoutes;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
@@ -62,7 +63,8 @@ public class LiveInfoActivity extends BaseActivity {
     private RecyclerView host_list;
     private int selectedHost = 0;
     private MediaEpisodeAdapter hostAdapter;
-    private LivePlayInfo playInfo;
+    private List<String> liveRoutes = new ArrayList<>();
+    private int qualityRequest;
 
     @SuppressLint("SetTextI18n")
     @Override
@@ -97,7 +99,7 @@ public class LiveInfoActivity extends BaseActivity {
                 if (!ToolsUtil.isHostAlive(this)) return;   //页面已销毁：回调里再动 View 会把 Glide 的"destroyed activity"异常带出来
                 room = liveInfo.getLiveRoom();
                 UserInfo userInfo = liveInfo.getUserInfo();
-                playInfo = liveInfo.getLivePlayInfo();
+                liveRoutes = LiveRoutes.from(liveInfo.getLivePlayInfo());
 
                 GlideUtil.requestCover(cover, room.user_cover, R.mipmap.placeholder);
 
@@ -151,36 +153,23 @@ public class LiveInfoActivity extends BaseActivity {
                     else description.setMaxLines(512);
                     desc_expand = !desc_expand;
                 });
-                play.setOnClickListener(view -> CenterThreadPool.run(() -> {
+                play.setOnClickListener(view -> {
+                    ArrayList<String> ordered = LiveRoutes.selectedFirst(liveRoutes, selectedHost);
+                    if (ordered.isEmpty()) return;
+                    PlayerData playerData = new PlayerData(PlayerData.TYPE_LIVE);
+                    playerData.videoUrl = ordered.get(0);
+                    playerData.videoUrls = ordered;
+                    playerData.title = "直播·" + room.title;
+                    playerData.aid = room_id;
+                    playerData.mid = SharedPreferencesUtil.getLong("mid", 0);
                     try {
-                        LivePlayInfo.Codec codec;
-                        if (playInfo != null) {
-                            codec = playInfo.playUrl.stream.get(0).format.get(0).codec.get(0);
-                            LivePlayInfo.UrlInfo urlInfo = codec.url_info.get(selectedHost);
-                            String play_url = urlInfo.host + codec.base_url + urlInfo.extra;
-
-                            PlayerData playerData = new PlayerData(PlayerData.TYPE_LIVE);
-                            playerData.videoUrl = play_url;
-                            playerData.title = "直播·" + room.title;
-                            playerData.aid = room_id;
-                            playerData.mid = SharedPreferencesUtil.getLong("mid", 0);
-
-                            runOnUiThread(() -> {
-                                try {
-
-                                    Intent player = PlayerApi.jumpToPlayer(playerData);
-                                    startActivity(player);
-                                } catch (ActivityNotFoundException e) {
-                                    MsgUtil.showMsg("没有找到播放器，请检查是否安装");
-                                } catch (Exception e) {
-                                    MsgUtil.err(e);
-                                }
-                            });
-                        }
+                        startActivity(PlayerApi.jumpToPlayer(playerData));
+                    } catch (ActivityNotFoundException e) {
+                        MsgUtil.showMsg("没有找到播放器，请检查是否安装");
                     } catch (Exception e) {
-                        runOnUiThread(() -> MsgUtil.err(e));
+                        MsgUtil.err(e);
                     }
-                }));
+                });
                 play.setOnLongClickListener(view -> {
                     if (!SharedPreferencesUtil.getString("player", "null").equals("terminalPlayer"))
                         MsgUtil.showMsgLong("若无法播放请更换为内置播放器");
@@ -189,26 +178,39 @@ public class LiveInfoActivity extends BaseActivity {
                     startActivity(intent);
                     return true;
                 });
-                if (playInfo == null || playInfo.playUrl == null) {
-                    MsgUtil.showMsg("直播已结束");
+                if (liveRoutes.isEmpty()) {
+                    MsgUtil.showMsg(room.live_status == 0 ? "直播已结束" : "暂无可用直播线路");
                     play.setVisibility(View.GONE);
                 } else {
                     //清晰度选择
                     MediaEpisodeAdapter qualityAdapter = new MediaEpisodeAdapter();
                     ArrayList<Bangumi.Episode> qualityList = new ArrayList<>();
+                    final int[] loadedQuality = {0};
                     qualityAdapter.setOnItemClickListener(index -> {
-                        hostAdapter.setData(new ArrayList<>()); //先留空
+                        int request = ++qualityRequest;
+                        int qn = (int) qualityList.get(index).id;
                         play.setEnabled(false);
                         CenterThreadPool.run(() -> {
+                            List<String> fetched;
                             try {
-                                playInfo = LiveApi.getRoomPlayInfo(room_id, (int) qualityList.get(index).id);
-                                runOnUiThread(() -> {
-                                    refresh_host_list();
-                                    play.setEnabled(true);
-                                });
+                                LivePlayInfo info = LiveApi.getRoomPlayInfo(room_id, qn);
+                                fetched = LiveRoutes.from(info);
                             } catch (Exception e) {
-                                runOnUiThread(() -> MsgUtil.err(e));
+                                fetched = java.util.Collections.emptyList();
                             }
+                            final List<String> routes = fetched;
+                            runOnUiThread(() -> {
+                                if (!ToolsUtil.isHostAlive(this) || request != qualityRequest) return;
+                                if (routes.isEmpty()) {
+                                    qualityAdapter.setSelectedItemIndex(loadedQuality[0]);
+                                    MsgUtil.showMsg("无法获取该画质，已保留原线路");
+                                } else {
+                                    liveRoutes = routes;
+                                    loadedQuality[0] = index;
+                                    refresh_host_list();
+                                }
+                                play.setEnabled(true);
+                            });
                         });
                     });
                     for (Map.Entry<String, Integer> entry : LiveApi.QualityMap.entrySet()) {
@@ -249,7 +251,7 @@ public class LiveInfoActivity extends BaseActivity {
 
     private void refresh_host_list() {
         ArrayList<Bangumi.Episode> hostList = new ArrayList<>();
-        for (int i = 0; i < playInfo.playUrl.stream.get(0).format.get(0).codec.get(0).url_info.size(); i++) {
+        for (int i = 0; i < liveRoutes.size(); i++) {
             Bangumi.Episode episode = new Bangumi.Episode();
             episode.id = i;
             episode.title = "路线" + (i + 1);

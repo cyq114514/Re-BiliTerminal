@@ -169,7 +169,8 @@ TEST_ARGS=(-e p2_fixture 1)
 WATCH_VISUAL_AUDIT=false
 if [[ "${GITHUB_ACTIONS:-}" == true &&
       ("$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch) ]] &&
-   python3 scripts/ui/prepare-matrix.py --check-watch-regression; then
+   { [[ "${UI_ACCEPTANCE_RUN:-false}" == true ]] ||
+      python3 scripts/ui/prepare-matrix.py --check-watch-regression; }; then
     WATCH_VISUAL_AUDIT=true
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)
     if (( UI_API >= 29 )); then TEST_CLASSES+=(BuiltinImagePickerDeviceTest); fi
@@ -249,6 +250,11 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     QUALIFIED_CLASSES+=("$CACHE_TEST")
     EXPECTED_ARGS+=(--expect-class "$CACHE_TEST")
     TEST_ARGS+=(-e downloadDashFixture true)
+fi
+if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch ]]; then
+    DM_TEST=com.RobinNotBad.BiliClient.activity.message.PrivateMsgHistoryGestureDeviceTest
+    QUALIFIED_CLASSES+=("$DM_TEST")
+    EXPECTED_ARGS+=(--expect-class "$DM_TEST")
 fi
 TEST_CSV=$(IFS=,; echo "${QUALIFIED_CLASSES[*]}")
 

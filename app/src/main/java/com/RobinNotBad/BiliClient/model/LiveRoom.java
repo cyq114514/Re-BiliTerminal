@@ -6,6 +6,8 @@ import android.os.Parcelable;
 import com.google.gson.annotations.SerializedName;
 
 import java.io.Serializable;
+import java.net.URI;
+import java.net.URISyntaxException;
 
 public class LiveRoom implements Parcelable, Serializable {
     @SerializedName(value = "roomid", alternate = {"room_id"})
@@ -324,6 +326,29 @@ public class LiveRoom implements Parcelable, Serializable {
     }
 
     public LiveRoom() {
+    }
+
+    /** Keep the existing preferred covers, then use alternate live-list artwork. */
+    public String getCardCoverUrl() {
+        for (String candidate : new String[]{user_cover, cover, show_cover, keyframe, system_cover}) {
+            String url = normalizeCoverUrl(candidate);
+            if (url != null) return url;
+        }
+        return null;
+    }
+
+    public static String normalizeCoverUrl(String value) {
+        if (value == null) return null;
+        String url = value.trim();
+        if (url.startsWith("//")) url = "https:" + url;
+        try {
+            URI uri = new URI(url);
+            if (("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null && uri.getRawUserInfo() == null) return url;
+        } catch (URISyntaxException ignored) {
+            // Malformed/placeholder values must not prevent trying the remaining cover fields.
+        }
+        return null;
     }
 
     protected LiveRoom(Parcel in) {

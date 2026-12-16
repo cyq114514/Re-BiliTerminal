@@ -99,7 +99,8 @@ public class NetWorkUtil {
                         int hops = 0;
                         Response response = chain.proceed(request);
                         // 带资源校验符的续传请求只允许直达原始地址，不把 If-Range 转给另一资源。
-                        while (response.isRedirect() && request.header("If-Range") == null) {
+                        while (response.isRedirect() && request.header("If-Range") == null
+                                && request.tag(ExplicitWebSession.class) == null) {
                             String location = response.header("Location");
                             if (location == null) break;
 
@@ -596,11 +597,50 @@ public class NetWorkUtil {
         return accountGeneration;
     }
 
-    public static void bumpAccountGeneration() {
+    public static synchronized void bumpAccountGeneration() {
         accountGeneration++;
     }
 
+    static synchronized WebSession captureWebSession() {
+        return new WebSession(accountGeneration,
+                SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0L),
+                SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, ""),
+                SharedPreferencesUtil.getString(SharedPreferencesUtil.refresh_token, ""));
+    }
+
+    /**
+     * 仅给 Passport/Web 会话操作使用。不跟跳，不自动重发 POST，不写全局 Cookie；
+     * 调用方按本次响应和会话代际验证后再成对提交。
+     */
+    public static Response requestWebSession(String url, String form, String cookies) throws IOException {
+        HttpUrl target = HttpUrl.parse(url);
+        if (target == null || !target.isHttps()
+                || (!"passport.bilibili.com".equals(target.host()) && !"www.bilibili.com".equals(target.host()))) {
+            throw new IOException("无效的会话接口");
+        }
+        Request.Builder request = new Request.Builder().url(target)
+                .tag(ExplicitWebSession.class, ExplicitWebSession.INSTANCE);
+        List<String> headers = webHeadersWithoutCookie();
+        for (int i = 0; i < headers.size(); i += 2) {
+            if (!headers.get(i).equalsIgnoreCase("Content-Type")) {
+                request.addHeader(headers.get(i), headers.get(i + 1));
+            }
+        }
+        if (target.encodedPath().startsWith("/x/passport-login/web/qrcode/")) {
+            request.header("Sec-Fetch-Site", "same-site")
+                    .header("Sec-Fetch-Mode", "cors")
+                    .header("Sec-Fetch-Dest", "empty");
+        }
+        if (!cookies.isEmpty()) request.header("Cookie", cookies);
+        if (form != null) request.post(RequestBody.create(
+                MediaType.parse("application/x-www-form-urlencoded; charset=utf-8"), form));
+        return executeWithDoctypeRetry(getOkHttpInstance(), request.build(), form == null);
+    }
+
+    private enum ExplicitWebSession { INSTANCE }
+
     private static void saveCookiesFromResponse(Response response) {
+        if (response.request().tag(ExplicitWebSession.class) != null) return;
         List<String> newCookies = response.headers("Set-Cookie");
 
         //如果没有新cookies，直接返回
@@ -823,7 +863,7 @@ public class NetWorkUtil {
      * CookieSaveInterceptor / putCookie / setCookies 必须走这里：
      * 它们运行在 OkHttp 线程上，若触发 ensureCookies 的嵌套网络请求，会递归占用请求线程并拖慢所有接口。
      */
-    public static void updateWebHeaders() {
+    public static synchronized void updateWebHeaders() {
         ArrayList<String> updated = new ArrayList<>(webHeaders);
         updated.set(1, CookieGenerator.getCookieString(true));
         webHeaders = updated;

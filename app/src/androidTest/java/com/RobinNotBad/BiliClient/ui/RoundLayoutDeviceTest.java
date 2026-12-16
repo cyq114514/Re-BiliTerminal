@@ -14,7 +14,6 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 
-import androidx.lifecycle.Lifecycle;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
@@ -132,13 +131,11 @@ public class RoundLayoutDeviceTest {
         try (ActivityScenario<UIPreviewActivity> scenario =
                      ActivityScenario.launch(new Intent(context, UIPreviewActivity.class))) {
             scenario.onActivity(activity -> assertPadding(activity, 15, 15));
-            scenario.moveToState(Lifecycle.State.CREATED);
-            prefs.edit().putInt("paddingH_percent", 5).putInt("paddingV_percent", 10).apply();
-            scenario.moveToState(Lifecycle.State.RESUMED);
+            WearHomeRoundTrip.run(scenario, activity -> prefs.edit()
+                    .putInt("paddingH_percent", 5).putInt("paddingV_percent", 10).apply());
             scenario.onActivity(activity -> assertPadding(activity, 5, 10));
-            scenario.moveToState(Lifecycle.State.CREATED);
-            prefs.edit().putInt("paddingH_percent", 0).putInt("paddingV_percent", 0).apply();
-            scenario.moveToState(Lifecycle.State.RESUMED);
+            WearHomeRoundTrip.run(scenario, activity -> prefs.edit()
+                    .putInt("paddingH_percent", 0).putInt("paddingV_percent", 0).apply());
             scenario.onActivity(activity -> assertPadding(activity, 0, 0));
         } finally {
             prefs.edit().putBoolean(ScreenProfile.KEY_ROUND_ENABLED, enabled)

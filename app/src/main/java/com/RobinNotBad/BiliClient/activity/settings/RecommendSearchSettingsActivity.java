@@ -39,6 +39,8 @@ public class RecommendSearchSettingsActivity extends RefreshListActivity {
                         "填 UP 主 mid（数字），多个用逗号或换行分隔；命中就不在首页推荐里出现。填错的行会被忽略", ""));
                 add(new SettingSection("input_string", "推荐屏蔽的关键词", RecommendApi.KEY_BLOCK_WORDS,
                         "按视频标题做包含匹配，不区分大小写，多个用逗号或换行分隔", ""));
+                add(new SettingSection("switch", "短视频使用首页推荐", SharedPreferencesUtil.SHORT_VIDEO_HOME_FEED,
+                        "下次进入短视频生效。开启后跟随首页的 App／网页推荐源及屏蔽规则；关闭则保留原短视频流。", "false"));
                 add(new SettingSection("title", "搜索", "", "", ""));
                 add(new SettingSection("switch", "搜索建议", "search_suggestions_enable",
                         context.getString(R.string.desc_search_suggestions_enable), "true"));

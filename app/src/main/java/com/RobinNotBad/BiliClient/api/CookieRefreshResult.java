@@ -41,8 +41,17 @@ public enum CookieRefreshResult {
      */
     REFRESH_RETRYABLE,
 
-    /** 确认更新失败：本地 Cookie 已回滚到刷新前的串，旧凭证仍可能有效，保留待重试 */
+    /** 确认失败或结果不明：保留已落盘的新凭证，旧凭证可能已失效。 */
     CONFIRM_FAILED,
+
+    /** 返回成功但未同时提供完整的新 Cookie 与新令牌。 */
+    INCOMPLETE_REFRESH,
+
+    /** 登录态已替换（包括同账号重登、切号和退出）。 */
+    STALE_SESSION,
+
+    /** 新凭证未可靠写入磁盘，不能确认废止旧会话。 */
+    STORAGE_ERROR,
 
     /** 网络层异常（超时/断网），属瞬时失败 */
     NETWORK_ERROR;
@@ -53,7 +62,7 @@ public enum CookieRefreshResult {
     public boolean isRetryable() {
         return this == NO_REFRESH_CSRF || this == REFRESH_RETRYABLE
                 || this == CONFIRM_FAILED || this == NETWORK_ERROR
-                || this == CSRF_MISMATCH;
+                || this == CSRF_MISMATCH || this == INCOMPLETE_REFRESH || this == STORAGE_ERROR;
     }
 
     /** 是否需要清理本地登录态（唯一条件：服务端明确判定凭证失效） */

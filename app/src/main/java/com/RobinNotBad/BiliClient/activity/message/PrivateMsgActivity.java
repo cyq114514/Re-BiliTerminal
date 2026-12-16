@@ -1,6 +1,5 @@
 package com.RobinNotBad.BiliClient.activity.message;
 
-import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -46,6 +45,7 @@ import com.RobinNotBad.BiliClient.util.ClickGuard;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.PrivateMsgScrollHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -385,6 +385,9 @@ public class PrivateMsgActivity extends BaseActivity {
                     updateStrangerMessageWarning();
                     //列表已上屏，同帧收掉首屏加载插画，避免中间出现空窗
                     if (msgLoading != null) msgLoading.setVisibility(View.GONE);
+                    PrivateMsgHistoryGesture historyGesture = new PrivateMsgHistoryGesture(msgView,
+                            () -> msgView.post(this::loadMore));
+                    msgView.addOnItemTouchListener(historyGesture);
                     msgView.addOnScrollListener(new RecyclerView.OnScrollListener() {
                         @Override
                         public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
@@ -394,9 +397,6 @@ public class PrivateMsgActivity extends BaseActivity {
                                     //测37：用户开始拖动 = 真实滚动，解除新消息的程序性滚动标记
                                     programmaticScroll = false;
                                     programmaticScrollHandler.removeCallbacks(clearProgrammaticScroll);
-                                    //测32：加载更多判定已从「进入 DRAGGING 的那一瞬间」移到 onScrolled 每帧。
-                                    //原因：下拉到顶是拖动过程中逐渐发生的，stateChanged 只在手指按下时触发一次，
-                                    //且用的是上一次残留的 lastScrollDy，导致到顶后再也检测不到 → 无法加载更多。
                                     break;
                                 case RecyclerView.SCROLL_STATE_IDLE:
                                     if (bowSendButton != null) break;
@@ -423,13 +423,8 @@ public class PrivateMsgActivity extends BaseActivity {
                         @Override
                         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                             super.onScrolled(recyclerView, dx, dy);
-                            //测32：加载更多改为拖动过程中逐帧判定——用户「下拉到顶部」是渐进发生的，
-                            //只在进入 DRAGGING 时检查一次（用残留 dy）根本抓不到到顶那一刻。
-                            //纯函数判断：首项已可见、贴近列表顶、且本次 dy<0（正向历史方向拖动）。
-                            //isLoadingMore 守卫防止重复触发；加载后插入历史会把首项顶离顶部，天然不重入。
-                            if (!isLoadingMore && isDraggedToHistoryTop(recyclerView, dy)) {
-                                loadMore();
-                            }
+                            historyGesture.afterScroll(recyclerView, dy);
+                            if (recyclerView.getScrollState() != RecyclerView.SCROLL_STATE_DRAGGING) return;
                             if (bowSendButton != null) {
                                 onQookieMessageScroll(dy);
                                 return;
@@ -761,6 +756,8 @@ public class PrivateMsgActivity extends BaseActivity {
     private void applyRefresh(ArrayList<PrivateMessage> newList, org.json.JSONArray emotes) {
         int oldListSize = list.size();
         boolean wasAtBottom = !msgView.canScrollVertically(1);
+        boolean follow = PrivateMsgHistoryGesture.mayFollowRefresh(wasAtBottom,
+                contentEt.hasFocus(), msgView.getScrollState());
         adapter.addEmotes(emotes);
         //追加去重（用户反馈 2026-11-07：同一条消息偶发重复弹出）：
         //服务端 seq 窗口偶发重叠/多端同步时基线不推进，按 msgSeqno 过滤
@@ -779,9 +776,9 @@ public class PrivateMsgActivity extends BaseActivity {
         if (added > 0) {
             if (oldListSize > 0) adapter.notifyItemChanged(oldListSize - 1);
             updateStrangerMessageWarning();
-            if (bowSendButton == null || wasAtBottom) {
+            if (follow) {
                 msgView.smoothScrollToPosition(list.size() - 1);
-            } else {
+            } else if (bowSendButton != null && !wasAtBottom) {
                 newMessagesBelow = true;
                 updateComposeLabel();
             }
@@ -803,72 +800,58 @@ public class PrivateMsgActivity extends BaseActivity {
         }
     }
 
-    /**
-     * 是否已真正拖到历史顶部：第一个可见项为列表首项、贴近列表顶、且正向历史方向(上)拖动。
-     * 用纯函数钉死判定，避免 canScrollVertically 在大 padding / stackFromEnd 下误触发。
-     */
-    private boolean isDraggedToHistoryTop(RecyclerView rv, int dy) {
-        RecyclerView.LayoutManager lm = rv.getLayoutManager();
-        if (!(lm instanceof androidx.recyclerview.widget.LinearLayoutManager)) return false;
-        androidx.recyclerview.widget.LinearLayoutManager linear =
-                (androidx.recyclerview.widget.LinearLayoutManager) lm;
-        int first = linear.findFirstVisibleItemPosition();
-        android.view.View firstView = linear.findViewByPosition(first);
-        int firstTop = firstView == null ? Integer.MAX_VALUE : firstView.getTop() - rv.getPaddingTop();
-        //容差取一屏的 1/4，允许首项尚未完全贴顶但已明显到达历史起点
-        int threshold = Math.max(0, rv.getHeight() / 4);
-        return com.RobinNotBad.BiliClient.util.PrivateMsgScrollHelper
-                .shouldLoadMoreOnDrag(first, firstTop, threshold, dy);
-    }
-
-    @SuppressLint("SuspiciousIndentation")
     private void loadMore() {
+        if (destroyed || !chatVisible || adapter == null || isLoadingMore
+                || currentAccountId() != draftAccountId || list.isEmpty()
+                || allMsg.optInt("has_more", 0) != 1) return;
+        final int epoch = visibilityEpoch;
+        final long account = draftAccountId;
+        final long accountGeneration = NetWorkUtil.getAccountGeneration();
+        final long before = list.get(0).msgSeqno;
+        if (before <= 0) return;
         isLoadingMore = true;
         MsgUtil.showMsg("加载更多中...");
         CenterThreadPool.run(() -> {
+            JSONObject page = null;
+            ArrayList<PrivateMessage> messages = null;
+            org.json.JSONArray emotes = null;
             try {
-                int hasMore = allMsg.optInt("has_more", 0);
-                if (hasMore == 1 && !list.isEmpty()) {
-                    allMsg = PrivateMsgApi.getPrivateMsg(uid, 15, 0, list.get(0).msgSeqno);
-                    ArrayList<PrivateMessage> newList = PrivateMsgApi.getPrivateMsgList(allMsg);
-                    Collections.reverse(newList);
-
-                    adapter.addEmotes(PrivateMsgApi.getEmoteJsonArray(allMsg));
-
-                    runOnUiThread(() -> {
-                        if (destroyed) return;
-                        //加载更多在头部插入历史消息：stackFromEnd 会把视口重新顶到底部，
-                        //表现为「跳回来、永远滚不上去」。记录锚点并在插入后恢复，视口停在原处，
-                        //新增的历史加在上方，用户可继续向上翻。
-                        RecyclerView.LayoutManager lm = msgView.getLayoutManager();
-                        int anchorPos = -1, anchorTop = 0;
-                        if (lm instanceof androidx.recyclerview.widget.LinearLayoutManager) {
-                            androidx.recyclerview.widget.LinearLayoutManager linear =
-                                    (androidx.recyclerview.widget.LinearLayoutManager) lm;
-                            int first = linear.findFirstVisibleItemPosition();
-                            android.view.View fv = linear.findViewByPosition(first);
-                            if (first >= 0 && fv != null) {
-                                anchorPos = first;
-                                anchorTop = fv.getTop() - msgView.getPaddingTop();
-                            }
-                        }
-                        int inserted = adapter.addItem(newList);
-                        if (anchorPos >= 0 && inserted > 0 && lm
-                                instanceof androidx.recyclerview.widget.LinearLayoutManager) {
-                            ((androidx.recyclerview.widget.LinearLayoutManager) lm)
-                                    .scrollToPositionWithOffset(anchorPos + inserted, anchorTop);
-                        }
-                        updateStrangerMessageWarning();
-                        MsgUtil.showMsg("已加载更多消息！");
-                    });
-                } else {
-                    runOnUiThread(() -> MsgUtil.showMsg("没有更多消息了"));
+                if (!destroyed && epoch == visibilityEpoch && currentAccountId() == account
+                        && NetWorkUtil.getAccountGeneration() == accountGeneration) {
+                    page = PrivateMsgApi.getPrivateMsg(uid, 15, 0, before);
+                    emotes = PrivateMsgApi.getEmoteJsonArray(page);
+                    messages = PrivateMsgApi.getPrivateMsgList(page);
+                    for (int j = messages.size() - 1; j >= 0; j--) {
+                        PrivateMessage message = messages.get(j);
+                        if (message == null || message.msgSeqno >= before) messages.remove(j);
+                    }
+                    Collections.reverse(messages);
                 }
-            } catch (Exception e) {
-                runOnUiThread(() -> MsgUtil.showMsg("加载失败，请稍后重试"));
-            } finally {
-                isLoadingMore = false;
+            } catch (Exception ignored) {
+                messages = null;
             }
+            final JSONObject received = page;
+            final ArrayList<PrivateMessage> older = messages;
+            final org.json.JSONArray receivedEmotes = emotes;
+            runOnUiThread(() -> {
+                try {
+                    if (destroyed || !chatVisible || epoch != visibilityEpoch
+                            || currentAccountId() != account
+                            || NetWorkUtil.getAccountGeneration() != accountGeneration) return;
+                    if (older == null) {
+                        MsgUtil.showMsg("加载失败，请稍后重试");
+                        return;
+                    }
+                    adapter.addEmotes(receivedEmotes);
+                    int inserted = PrivateMsgHistoryGesture.prependPreservingViewport(msgView,
+                            () -> adapter.addItem(older));
+                    if (inserted > 0 || received.optInt("has_more", 0) != 1) allMsg = received;
+                    updateStrangerMessageWarning();
+                    MsgUtil.showMsg(inserted > 0 ? "已加载更多消息！" : "没有加载到更早的消息");
+                } finally {
+                    isLoadingMore = false;
+                }
+            });
         });
     }
 }

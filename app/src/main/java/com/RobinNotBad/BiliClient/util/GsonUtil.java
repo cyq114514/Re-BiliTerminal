@@ -149,7 +149,15 @@ public class GsonUtil {
                 obj.remove("verify");
             }
 
-            return INNER_GSON.fromJson(obj, LiveRoom.class);
+            LiveRoom room = INNER_GSON.fromJson(obj, LiveRoom.class);
+            // The followed-live endpoint returns cover_from_user, not user_cover. Keep
+            // the canonical field preferred when both appear, regardless of JSON key order.
+            JsonElement followedCover = obj.get("cover_from_user");
+            if (LiveRoom.normalizeCoverUrl(room.user_cover) == null && followedCover != null
+                    && followedCover.isJsonPrimitive() && followedCover.getAsJsonPrimitive().isString()) {
+                room.user_cover = LiveRoom.normalizeCoverUrl(followedCover.getAsString());
+            }
+            return room;
         }
     }
 }
