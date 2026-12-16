@@ -34,7 +34,6 @@ import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
 import com.RobinNotBad.BiliClient.util.LaunchPing;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
-import com.RobinNotBad.BiliClient.util.QookieRoundPrompt;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SettingsBackupUtil;
@@ -203,8 +202,6 @@ public class BiliTerminal extends Application {
                     if (!(activity instanceof SplashActivity)) {
                         topActivity = new WeakReference<>(activity);
                         GlobalUnreadBubble.check(activity);
-                        //圆屏用户首次提示启用 qookie 主题（弹一次后 SP 记忆不再弹），内部自带条件与幂等
-                        QookieRoundPrompt.maybeShow(activity);
                     }
 
                     //首屏之后的启动弹窗：此刻首屏已在栈顶，弹窗才会盖在它上面。

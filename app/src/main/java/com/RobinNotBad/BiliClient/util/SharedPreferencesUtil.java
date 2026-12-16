@@ -156,7 +156,7 @@ public class SharedPreferencesUtil {
     public static final String SCREEN_CENTER_SCROLL_ENABLE = "screen_center_scroll_enable";
     /** 列表上下固定内缩(dp)：测32 起不再按屏幕中心动态算 padding，用此值让首尾卡片完整滚入并为 tips 留位。默认 40。 */
     public static final String SCREEN_CENTER_GAP_DP = "screen_center_gap_dp";
-    /** 圆屏用户首次询问是否启用 qookie 主题的弹窗是否已展示过（弹一次后不再弹）。 */
+    /** 历史遗留键：「要不要尝试新主题」弹窗已移除，保留常量仅为兼容老备份导入（弹窗类与消费者均已删除）。 */
     public static final String QOOKIE_ROUND_PROMPT_SHOWN = "qookie_round_prompt_shown";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
