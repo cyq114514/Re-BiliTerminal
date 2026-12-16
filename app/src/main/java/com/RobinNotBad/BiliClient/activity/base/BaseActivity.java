@@ -641,13 +641,23 @@ public class BaseActivity extends AppCompatActivity {
      */
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
-        // 先把事件交给正常分发：播放器/看图页的 onGenericMotionEvent 可能要用表冠缩放
-        boolean handled = super.dispatchGenericMotionEvent(ev);
-        if (!com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)) return handled;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return handled;
-        if (!SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) return handled;
-        // 页面自己消费了（正在缩放画面/图片），不重复滚动
-        if (handled || rotaryHandledByPage()) return true;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || !com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)
+                || !SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) {
+            return super.dispatchGenericMotionEvent(ev);
+        }
+
+        // 分页容器可能保留可见状态的离屏子页。先锁定当前页，避免焦点控件
+        // 或整棵视图树搜索先把事件交给别的页；正在编辑时仍按系统方式分发。
+        View root = rotaryScrollScope();
+        if (root != null) {
+            if (root.findFocus() instanceof android.widget.EditText) {
+                return super.dispatchGenericMotionEvent(ev);
+            }
+        } else {
+            if (super.dispatchGenericMotionEvent(ev) || rotaryHandledByPage()) return true;
+            root = getWindow() != null ? getWindow().getDecorView() : null;
+        }
 
         float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
         if (multiple <= 0f) multiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
@@ -658,11 +668,16 @@ public class BaseActivity extends AppCompatActivity {
                 * androidx.core.view.ViewConfigurationCompat.getScaledVerticalScrollFactor(
                         android.view.ViewConfiguration.get(this), this) * 2f * multiple);
         if (dy == 0) return true;
-        View root = getWindow() != null ? getWindow().getDecorView() : null;
         View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
         if (target == null) return true;
         com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
         return true;
+    }
+
+    /** 若页面主动限定表冠范围，只搜索此子树，到列表边界时也不滚动其他子页。 */
+    @Nullable
+    protected View rotaryScrollScope() {
+        return null;
     }
 
     /**

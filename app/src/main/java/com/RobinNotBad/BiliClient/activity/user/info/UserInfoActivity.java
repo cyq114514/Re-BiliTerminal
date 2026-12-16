@@ -24,6 +24,7 @@ import java.util.List;
 public class UserInfoActivity extends BaseActivity {
 
     UserDynamicFragment udFragment;
+    private ViewPager viewPager;
 
     //页面内容完全由 intent 的 mid 决定，冷启动可恢复
     @Override
@@ -44,7 +45,7 @@ public class UserInfoActivity extends BaseActivity {
 
         TutorialHelper.showTutorialList(this, R.array.tutorial_space, 2);
 
-        ViewPager viewPager = findViewById(R.id.viewPager);
+        viewPager = findViewById(R.id.viewPager);
 
         List<Fragment> fragmentList = new ArrayList<>();
         udFragment = UserDynamicFragment.newInstance(mid);
@@ -65,6 +66,22 @@ public class UserInfoActivity extends BaseActivity {
 
         TutorialHelper.showPagerTutorial(this, 3);
 
+    }
+
+    @Nullable
+    @Override
+    protected View rotaryScrollScope() {
+        if (viewPager == null || !(viewPager.getAdapter() instanceof ViewPagerFragmentAdapter)) {
+            return null;
+        }
+        View tutorial = findViewById(R.id.text_tutorial_pager);
+        if (tutorial != null && tutorial.getVisibility() == View.VISIBLE) return tutorial;
+
+        ViewPagerFragmentAdapter adapter = (ViewPagerFragmentAdapter) viewPager.getAdapter();
+        Fragment active = adapter.getFragment(viewPager.getCurrentItem());
+        View activeView = active == null ? null : active.getView();
+        // 首次布局还没有子页时，不回退去滚动已附着的离屏页。
+        return activeView != null ? activeView : findViewById(R.id.loading);
     }
 
     @Override

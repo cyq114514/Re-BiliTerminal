@@ -206,7 +206,7 @@ case "$UI_DEVICE_ID" in
         adb shell dumpsys battery unplug >/dev/null
         # 边缘动效尊重系统「移除动画」；保留转场为 0，只恢复属性动画比例。
         adb shell settings put global animator_duration_scale 1
-        TEST_CLASSES+=(WearEdgeMotionDeviceTest)
+        TEST_CLASSES+=(WearEdgeMotionDeviceTest UserInfoRotaryDeviceTest)
         if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
             TEST_CLASSES+=(PlayerLayoutEditorDeviceTest)
             if [[ "$UI_DEVICE_ID" == round-watch ]]; then
