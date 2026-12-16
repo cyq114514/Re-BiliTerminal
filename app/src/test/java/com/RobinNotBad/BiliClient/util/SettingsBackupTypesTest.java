@@ -60,6 +60,18 @@ public class SettingsBackupTypesTest {
     }
 
     @Test
+    public void unreadBubbleOptInSurvivesSettingsBackup() throws Exception {
+        String key = SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE;
+        sp.edit().putBoolean(key, true).commit();
+        File out = SettingsBackupUtil.exportToFile(ctx, false);
+        assertNotNull(out);
+        String json = new String(Files.readAllBytes(out.toPath()), StandardCharsets.UTF_8);
+        sp.edit().remove(key).commit();
+        assertTrue(SettingsBackupUtil.importFromJson(json) > 0);
+        assertTrue(sp.getBoolean(key, false));
+    }
+
+    @Test
     public void exportRecordsTypesAndImportRestoresThem() throws Exception {
         sp.edit()
                 .putFloat("dpi", 1.0f)

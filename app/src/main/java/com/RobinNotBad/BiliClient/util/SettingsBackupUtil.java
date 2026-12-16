@@ -275,7 +275,7 @@ public final class SettingsBackupUtil {
             "menu_dynamic", "menu_myspace", "menu_message", "menu_show_hidden_entries",
             "menu_grid_columns", "menu_hotsearch", "menu_live", "menu_popular", "menu_precious",
             "menu_ranking", "menu_short_video", "menu_sort", "menu_timeline",
-            "message_update_check_enable", "message_update_num", "mid", "msg_ui_legacy",
+            "global_unread_bubble", "message_update_check_enable", "message_update_num", "mid", "msg_ui_legacy",
             "myspace_round_buttons", "myspace_show_labels", "new_danmaku_api", "new_ui_design",
             "night_reminder_enable", "no_medal", "no_vip_color", "paddingH_percent",
             "paddingV_percent", "other_paddingH_percent", "other_paddingV_percent", "play_qn", "player", "player_audio", "player_audio_only", "player_battery_audio_offer",
