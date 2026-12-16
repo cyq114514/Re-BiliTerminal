@@ -59,6 +59,7 @@ public class RecommendActivity extends RefreshMainActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        //封面卡片样式由 VideoCardAdapter 的实时 SP 监听自动刷新，无需在 onResume 手动同步
         //自动检查更新：推荐页是新版默认首页，回到这里时触发
         //（UpdateManager 内部读开关、6h 节流、失败重试；不在这里直接发请求）
         UpdateManager.autoCheck(this);

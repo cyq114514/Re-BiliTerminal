@@ -2,20 +2,19 @@ package com.RobinNotBad.BiliClient.activity.base;
 
 import static com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity.getRelayDynamicLauncher;
 
-import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.content.res.Resources;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -25,7 +24,6 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
@@ -40,16 +38,10 @@ import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
-import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
-import com.RobinNotBad.BiliClient.activity.user.HistoryActivity;
-import com.RobinNotBad.BiliClient.activity.user.WatchLaterActivity;
-import com.RobinNotBad.BiliClient.api.HistoryApi;
 import com.RobinNotBad.BiliClient.cast.CastSession;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
 import com.RobinNotBad.BiliClient.event.NetworkRestoredEvent;
-import com.RobinNotBad.BiliClient.model.ApiResult;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
-import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.ui.theme.CardRippleGuard;
 import com.RobinNotBad.BiliClient.ui.theme.AccentSurface;
@@ -57,24 +49,24 @@ import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.ui.widget.AmbientBackground;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
+import com.RobinNotBad.BiliClient.ui.widget.QookieQuickPanelView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.AsyncLayoutInflaterX;
-import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
-import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CrashReportUtil;
 import com.RobinNotBad.BiliClient.util.CrashTrace;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.QookieQuickActions;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TitleNavigationPolicy;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
-import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
 import org.greenrobot.eventbus.EventBus;
@@ -96,6 +88,18 @@ public class BaseActivity extends AppCompatActivity {
     private boolean roundUi;
     private int appliedPaddingH = -1;
     private int appliedPaddingV = -1;
+    private boolean appliedPaddingExempt;
+
+    /**
+     * 测37：时间与标题置于所在容器的最顶层。
+     * 顶栏渐隐黑铺满全屏（负 margin）后会盖在滚动内容之上；但 qookie 私信等页把
+     * R.id.top 放在列表之后、音频/投屏胶囊挂在 DecorView 上层，某些层级顺序下
+     * 时间/标题仍可能被内容或胶囊压住。这里把时钟与标题 bringToFront 并抬升
+     * elevation/translationZ，确保它们始终是顶栏内最靠上的图层。
+     */
+    private static final float TOP_TEXT_Z_DP = 4f;
+    static float topTextElevationDp() { return TOP_TEXT_Z_DP; }
+    private View topTextsRaisedOn;
 
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
     private View audioCapsule;
@@ -111,9 +115,12 @@ public class BaseActivity extends AppCompatActivity {
     /** 胶囊默认垂直位置（顶栏底边下方），与音频胶囊叠加时在此基础上再下移 */
     private int castCapsuleBaseTop = -1;
 
-    //右边缘左滑快捷面板：GestureDetector 只“旁听”事件，不消费，页面原有滑动不受影响
+    //测37：右缘左滑 qookie 快捷面板（替换旧 2×2 面板）。GestureDetector 只“旁听”，
+    //不消费事件；面板本体展开时才 addView 到 DecorView 并接收触摸。
     private GestureDetector quickSwipeDetector;
-    private boolean quickSwipePanelShowing;
+    private QookieQuickPanelView quickPanel;
+    private static final int QUICK_SENSITIVITY_DEFAULT = 70;
+    static int quickSensitivityDefault() { return QUICK_SENSITIVITY_DEFAULT; }
 
 
 
@@ -165,9 +172,11 @@ public class BaseActivity extends AppCompatActivity {
 
         refreshContentPadding();
 
-        // 随便加的
+        // 调整应用内密度：测33 qookie 主题豁免页跳过，避免自定义 density 破坏 qookie 图纸几何。
+        // 注意 contentPaddingExempt() 此时依赖 isQookieStyledPage()，各 qookie 页的覆写只读 SP/字段，
+        // 不依赖 onCreate 尚未完成的子页状态，故此处调用安全。
         int density;
-        if ((density = SharedPreferencesUtil.getInt("density", -1)) >= 72) {
+        if (!contentPaddingExempt() && (density = SharedPreferencesUtil.getInt("density", -1)) >= 72) {
             setDensity(density);
         }
 
@@ -243,6 +252,7 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterFromRoot();
     }
 
     @Override
@@ -251,6 +261,7 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterFromRoot();
     }
 
     @Override
@@ -259,6 +270,23 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterFromRoot();
+    }
+
+    /**
+     * 屏幕正中滚动的「全页面统一接入」（测29）：此前类注释声称 BaseActivity 统一 apply，
+     * 但实际没有任何调用点，导致只有三个 Refresh 基类与少数手动页面生效，其余页面无效。
+     * 这里在 setContentView 后从内容根找主列表/滚动容器统一应用，覆盖所有 BaseActivity 页面；
+     * {@link ScreenCenterScroll#apply} 幂等（tag 判重），与各页面已有的手动 apply 不冲突。
+     */
+    private void applyScreenCenterFromRoot() {
+        if (!ScreenCenterScroll.enabled()) return;
+        //顶栏渐隐黑开启时该页豁免边距：此时列表几何仍在，正常应用正中滚动。
+        try {
+            ScreenCenterScroll.applyFromRoot(findViewById(android.R.id.content));
+        } catch (Throwable ignored) {
+            //非 AppCompat 主题页 findViewById 可能抛，正中滚动是增强项，失败不影响页面可用
+        }
     }
 
     /**
@@ -547,22 +575,47 @@ public class BaseActivity extends AppCompatActivity {
         tip.setMaxWidth(Math.round(screenProfile.widthPx * 0.60f));
     }
 
+    /**
+     * 本页是否实际启用了 qookie 样式（测33）：由各 qookie 页覆写。
+     * 默认 false——普通页永远不参与 qookie 主题豁免。
+     */
+    protected boolean isQookieStyledPage() {
+        return false;
+    }
+
+    /**
+     * 本页是否豁免「界面设置」（测33 统一为 qookie 主题全局自动豁免）：
+     * qookie 主题全局开关开 + 本页实际启用 qookie 样式时，自动豁免
+     * paddingH/V 边距与 density 密度（这两项会破坏 qookie 图纸几何）；
+     * 主题色不在豁免范围，照常应用。旧的菜单/私信各自「边距豁免」开关已删除。
+     */
+    protected final boolean contentPaddingExempt() {
+        return SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false)
+                && isQookieStyledPage();
+    }
+
     private void refreshContentPadding() {
         int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
         int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
-        if (horizontal == appliedPaddingH && vertical == appliedPaddingV) return;
+        boolean exempt = contentPaddingExempt();
+        if (horizontal == appliedPaddingH && vertical == appliedPaddingV
+                && exempt == appliedPaddingExempt) return;
 
+        //豁免页面：忽略界面边距百分比，内容铺满（x/y 归零）
+        if (exempt) { horizontal = 0; vertical = 0; }
         int x = screenProfile.widthPx * horizontal / 100;
         int y = screenProfile.heightPx * vertical / 100;
         window_width = screenProfile.widthPx - 2 * x;
         window_height = screenProfile.heightPx - 2 * y;
         // 首次零边距保留窗口原始布局，返回时允许把已有边距清零。
-        if (appliedPaddingH != -1 || x != 0 || y != 0) {
+        if (appliedPaddingH != -1 || x != 0 || y != 0 || appliedPaddingExempt != exempt) {
             Logu.d("debug", "调整边距");
             applyContentPadding(x, y, x, y);
         }
-        appliedPaddingH = horizontal;
-        appliedPaddingV = vertical;
+        appliedPaddingH = exempt ? SharedPreferencesUtil.getInt("paddingH_percent", 0) : horizontal;
+        appliedPaddingV = exempt ? SharedPreferencesUtil.getInt("paddingV_percent", 0) : vertical;
+        appliedPaddingExempt = exempt;
         roundAppliedOn = null;
     }
 
@@ -619,6 +672,8 @@ public class BaseActivity extends AppCompatActivity {
     protected void onPause() {
         //离开页面/切后台时停掉呼吸动画，不留空转的 ValueAnimator
         setAmbientBreathing(false);
+        //测37：离开本页时收起快捷面板，返回时不会残留浮层
+        dismissQuickPanel();
         super.onPause();
     }
 
@@ -641,28 +696,41 @@ public class BaseActivity extends AppCompatActivity {
      */
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
-        // 先把事件交给正常分发：播放器/看图页的 onGenericMotionEvent 可能要用表冠缩放
-        boolean handled = super.dispatchGenericMotionEvent(ev);
-        if (!com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)) return handled;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return handled;
-        if (!SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) return handled;
-        // 页面自己消费了（正在缩放画面/图片），不重复滚动
-        if (handled || rotaryHandledByPage()) return true;
+        boolean isRotary = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev);
+        boolean sdkOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O;
+        boolean enabled = SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false);
+        boolean pageHandles = rotaryHandledByPage();
 
-        float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
-        if (multiple <= 0f) multiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
-        if (multiple <= 0f) multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
+        //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
+        //约束——用户已主动呼出面板）。面板滚到头返回 false，事件继续走下面的页面滚动。
+        if (isRotary && sdkOk && isQuickPanelShowing()) {
+            float axisPanel = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+            if (axisPanel != 0f && quickPanel.onCrownScroll(axisPanel)) return true;
+        }
 
-        float axis = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
-        int dy = Math.round(-axis
-                * androidx.core.view.ViewConfigurationCompat.getScaledVerticalScrollFactor(
-                        android.view.ViewConfiguration.get(this), this) * 2f * multiple);
-        if (dy == 0) return true;
-        View root = getWindow() != null ? getWindow().getDecorView() : null;
-        View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
-        if (target == null) return true;
-        com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
-        return true;
+        //普通页面独占消费表冠：只滚竖直目标，不再交给 super。
+        //否则 super 默认分发会把 ACTION_SCROLL 同时分发给水平容器（如番剧页 tab 的
+        //HorizontalScrollView、横向 RecyclerView），造成水平+竖直一起滚（用户反馈）。
+        //播放器/看图页必须走 super，让自身 onGenericMotionEvent 做画面缩放。
+        if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                .shouldConsumeRotaryAlone(isRotary, sdkOk, enabled, pageHandles)) {
+            float multipleAlone = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
+            if (multipleAlone <= 0f) multipleAlone = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
+            if (multipleAlone <= 0f) multipleAlone = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
+            float axisAlone = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+            int dyAlone = Math.round(-axisAlone
+                    * androidx.core.view.ViewConfigurationCompat.getScaledVerticalScrollFactor(
+                    android.view.ViewConfiguration.get(this), this) * 2 * multipleAlone);
+            if (dyAlone == 0) return true;
+            android.view.View rootAlone = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
+            android.view.View targetAlone = com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                    .findScrollTarget(rootAlone, dyAlone);
+            com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(targetAlone, dyAlone);
+            return true;
+        }
+
+        // 非表冠事件、系统版本不支持或未开启表冠滚动：走系统默认分发
+        return super.dispatchGenericMotionEvent(ev);
     }
 
     /**
@@ -677,15 +745,20 @@ public class BaseActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        //本轮（开发者复核意见）：快捷面板展开时，系统返回应先收起面板而不是退出页面。
+        if (isQuickPanelShowing()) {
+            dismissQuickPanel();
+            return;
+        }
         if (!SharedPreferencesUtil.getBoolean("back_disable", false)) super.onBackPressed();
     }
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        //只在非沉浸页旁听；播放器/看图/短视频自己管手势，不抢。
-        //默认关闭（2026-11-22 用户要求）：右边缘左滑快捷面板容易被列表横滑/返回手势误触
+        //测37：右缘左滑快捷面板（qookie 弧形，替换旧 2×2 面板）。只在非沉浸页旁听，
+        //GestureDetector 不消费事件，页面原有横滑/返回手势不受影响。
         if (!isNoSwipeThemedPage()
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QUICK_SWIPE_ENABLE, false)) {
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false)) {
             if (quickSwipeDetector == null) {
                 quickSwipeDetector = new GestureDetector(this, new QuickSwipeListener());
             }
@@ -694,6 +767,7 @@ public class BaseActivity extends AppCompatActivity {
         return super.dispatchTouchEvent(ev);
     }
 
+    /** 右缘左滑打开面板；面板已展开时右滑由面板自身处理收起，这里只管打开。 */
     private final class QuickSwipeListener extends GestureDetector.SimpleOnGestureListener {
         @Override
         public boolean onDown(MotionEvent e) {
@@ -702,121 +776,151 @@ public class BaseActivity extends AppCompatActivity {
 
         @Override
         public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
-            if (quickSwipePanelShowing || e1 == null || e2 == null) return false;
+            if (isQuickPanelShowing() || e1 == null || e2 == null) return false;
             int screenWidth = getResources().getDisplayMetrics().widthPixels;
-            //必须从右边缘起手，且是明确的向左横滑；避免和视频详情/收藏夹的左右翻页混淆
+            //必须从右边缘起手，且是明确的向左横滑；灵敏度决定所需最小横向距离。
             if (e1.getX() < screenWidth * 0.80f) return false;
             float dx = e1.getX() - e2.getX();
             float dy = Math.abs(e1.getY() - e2.getY());
-            if (dx < ToolsUtil.dp2px(70f) || dx < dy * 1.5f) return false;
-            if (Math.abs(velocityX) < 250f) return false;
+            int thresholdDp = SharedPreferencesUtil.getInt(
+                    SharedPreferencesUtil.QOOKIE_QUICK_SENSITIVITY, quickSensitivityDefault());
+            thresholdDp = Math.max(20, Math.min(200, thresholdDp));
+            if (dx < ToolsUtil.dp2px(thresholdDp) || dx < dy * 1.2f) return false;
+            if (Math.abs(velocityX) < 200f) return false;
             showQuickPanel();
             return true;
         }
     }
 
+    private boolean isQuickPanelShowing() {
+        return quickPanel != null && quickPanel.isShowing();
+    }
+
+    /** 展示 qookie 弧形快捷面板：懒加载挂到 DecorView 顶层，按配置重建动作。 */
     private void showQuickPanel() {
-        if (quickSwipePanelShowing || isFinishing()) return;
-        quickSwipePanelShowing = true;
-
+        if (isQuickPanelShowing() || isFinishing()) return;
         try {
-        //4 个动作用 2×2 网格：AdaptiveDialog 的竖向列表在 384 圆屏上只分到一行高，
-        //后三个要滚动才能看到；2×2 两行就能全部露出，且每格仍有 48dp 触摸区。
-        final String[] labels = {"最近观看", "播放历史", "稍后再看", "搜索"};
-        int gap = ToolsUtil.dp2px(3);
-        LinearLayout grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        for (int row = 0; row < 2; row++) {
-            LinearLayout rowView = new LinearLayout(this);
-            rowView.setOrientation(LinearLayout.HORIZONTAL);
-            for (int col = 0; col < 2; col++) {
-                TextView cell = new TextView(this);
-                cell.setText(labels[row * 2 + col]);
-                cell.setTextColor(0xFFFFFFFF);
-                cell.setTextSize(12);
-                cell.setGravity(Gravity.CENTER);
-                cell.setClickable(true);
-                cell.setFocusable(true);
-                GradientDrawable bg = new GradientDrawable();
-                //面板是临时浮层，不跟随全局卡片透明度：深色底保证任何页面/视频上都读得清
-                bg.setColor(0xCC262626);
-                bg.setCornerRadius(ToolsUtil.dp2px(8));
-                bg.setStroke(ToolsUtil.dp2px(1), 0x33FFFFFF);
-                cell.setBackground(bg);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        0, ToolsUtil.dp2px(44), 1f);
-                lp.setMargins(gap, gap, gap, gap);
-                cell.setLayoutParams(lp);
-                rowView.addView(cell);
-            }
-            grid.addView(rowView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-        //面板由明确的右边缘左滑触发，不存在“手指抖动误触”的问题；允许点外/返回关闭，
-        //省掉底部「取消」占的一整行，2×2 四格才能完整落在圆内。
-        grid.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        AdaptiveDialog.Builder builder = new AdaptiveDialog.Builder(this)
-                .setCancelable(true)
-                .setView(grid)
-                .setOnDismissListener(d -> quickSwipePanelShowing = false);
-        Dialog dialog = builder.create();
-        for (int row = 0; row < 2; row++) {
-            LinearLayout rowView = (LinearLayout) grid.getChildAt(row);
-            for (int col = 0; col < 2; col++) {
-                final int which = row * 2 + col;
-                rowView.getChildAt(col).setOnClickListener(v -> {
-                    dialog.dismiss();
-                    if (which == 0) openRecentWatched();
-                    else if (which == 1) startActivity(new Intent(this, HistoryActivity.class));
-                    else if (which == 2) startActivity(new Intent(this, WatchLaterActivity.class));
-                    else if (which == 3) startActivity(new Intent(this, SearchActivity.class));
+            ViewGroup decor = (ViewGroup) getWindow().getDecorView();
+            if (quickPanel == null) {
+                quickPanel = new QookieQuickPanelView(this);
+                quickPanel.setOnActionClickListener(new QookieQuickPanelView.OnActionClickListener() {
+                    @Override
+                    public void onAction(String actionId) {
+                        performQuickAction(actionId);
+                    }
+                    @Override
+                    public void onDismiss() {
+                        //面板收起动画结束后自行 GONE，这里无需再改 DecorView
+                    }
                 });
+                decor.addView(quickPanel, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             }
-        }
-        dialog.show();
+            int size = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_SIZE, 100);
+            quickPanel.setSizePercent(size);
+            //测39：名称右侧显示开关，默认开
+            boolean labels = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_LABELS, true);
+            quickPanel.setLabelsEnabled(labels);
+            //本轮：整体水平偏移（可左/右移）与名称字号
+            quickPanel.setHorizontalOffsetDp(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_OFFSET_X, 0));
+            quickPanel.setLabelTextSizeSp(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_LABEL_SP, 11));
+            quickPanel.setActions(buildQuickPanelActions());
+            quickPanel.show();
         } catch (Throwable t) {
-            quickSwipePanelShowing = false;
             Logu.e("quick", "快捷面板打开失败：" + t);
             MsgUtil.showMsg("快捷面板打开失败：" + t.getClass().getSimpleName());
         }
     }
 
-    private void openRecentWatched() {
-        CenterThreadPool.run(() -> {
-            ArrayList<VideoCard> list = new ArrayList<>();
-            ApiResult result = new ApiResult();
-            Exception error = null;
-            try {
-                result = HistoryApi.getHistory(result, list);
-            } catch (Exception e) {
-                error = e;
+    /** 供联动按键（KeyActionBinder）调用：呼出 qookie 快捷入口。 */
+    public void showQuickPanelFromKeyBinding() {
+        showQuickPanel();
+    }
+
+    /** 按配置串构造面板动作；给每个动作配上文案与图标。 */
+    private java.util.List<QookieQuickPanelView.Action> buildQuickPanelActions() {
+        java.util.List<String> ids = QookieQuickActions.parseConfig(
+                SharedPreferencesUtil.getString(SharedPreferencesUtil.QOOKIE_QUICK_ACTIONS, null));
+        java.util.List<QookieQuickPanelView.Action> out = new java.util.ArrayList<>();
+        for (String id : ids) {
+            if (QookieQuickActions.ACT_BACK.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "返回", R.drawable.arrow_back));
+            else if (QookieQuickActions.ACT_MENU.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "打开菜单", R.drawable.icon_menu));
+            else if (QookieQuickActions.ACT_REFRESH.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "刷新", R.drawable.icon_refresh));
+            else if (QookieQuickActions.ACT_TOP.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "返回顶部", R.drawable.arrow_up));
+            else if (QookieQuickActions.ACT_CLOSE.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "关闭软件", R.drawable.icon_logout));
+            else if (QookieQuickActions.isPageAction(id)) {
+                String key = QookieQuickActions.pageKeyOf(id);
+                android.util.Pair<String, Class<? extends com.RobinNotBad.BiliClient.activity.base.InstanceActivity>> entry =
+                        com.RobinNotBad.BiliClient.activity.MenuActivity.btnNames.get(key);
+                String label = entry != null ? entry.first : key;
+                out.add(new QookieQuickPanelView.Action(id, label,
+                        com.RobinNotBad.BiliClient.activity.MenuActivity.menuIconRes(key)));
             }
-            final ApiResult finalResult = result;
-            final Exception finalError = error;
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (finalError != null || finalResult.code != 0) {
-                    String msg = finalResult.message == null ? "" : finalResult.message;
-                    MsgUtil.showMsg("获取最近观看失败" + (msg.isEmpty() ? "" : "：" + msg));
-                    return;
-                }
-                VideoCard target = null;
-                for (VideoCard card : list) {
-                    if (card != null && card.aid > 0 && !"media_bangumi".equals(card.type)) {
-                        target = card;
-                        break;
-                    }
-                }
-                if (target == null) {
-                    MsgUtil.showMsg("没有最近观看记录");
-                    return;
-                }
-                TerminalContext.getInstance().enterVideoDetailPage(
-                        this, target.aid, target.bvid, "video");
-            });
-        });
+        }
+        return out;
+    }
+
+    /** 执行快捷动作。菜单由面板回调前收起、返回由这里收起；其余动作保持展开以便连续操作。 */
+    private void performQuickAction(String id) {
+        //测38：菜单动作由面板在点击时收起（QookieQuickPanelView.onSlotClick），返回动作在下面
+        //显式收起；刷新/回顶等页内动作保持面板展开以便连续操作，离开本页由 onPause 统一收起。
+        if (QookieQuickActions.ACT_BACK.equals(id)) {
+            //测38：返回按钮也要收起面板（此前只有菜单按钮收起，返回时面板残留）。
+            dismissQuickPanel();
+            onBackPressed();
+        } else if (QookieQuickActions.ACT_MENU.equals(id)) {
+            startActivity(new Intent(this, com.RobinNotBad.BiliClient.activity.MenuActivity.class));
+        } else if (QookieQuickActions.ACT_REFRESH.equals(id)) {
+            //本轮（开发者复核意见）：刷新统一走 KeyActionBinder 入口，覆盖纯 Activity 承载的列表页。
+            com.RobinNotBad.BiliClient.util.KeyActionBinder.triggerCurrentRefresh(this);
+        } else if (QookieQuickActions.ACT_TOP.equals(id)) {
+            scrollCurrentPageToTop();
+        } else if (QookieQuickActions.ACT_CLOSE.equals(id)) {
+            exitApp();
+        } else if (QookieQuickActions.isPageAction(id)) {
+            String key = QookieQuickActions.pageKeyOf(id);
+            android.util.Pair<String, Class<? extends com.RobinNotBad.BiliClient.activity.base.InstanceActivity>> entry =
+                    com.RobinNotBad.BiliClient.activity.MenuActivity.btnNames.get(key);
+            if (entry != null) {
+                Intent intent = new Intent(this, entry.second);
+                intent.putExtra("from", key);
+                intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(intent);
+            }
+        }
+    }
+
+    private void dismissQuickPanel() {
+        if (quickPanel != null && quickPanel.isShowing()) quickPanel.dismiss();
+    }
+
+    /** 返回顶部：复用表冠的滚动目标查找，向前滚一大段到底部或顶部。 */
+    private void scrollCurrentPageToTop() {
+        View root = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
+        if (root == null) return;
+        View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, -1);
+        com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, -100000);
+    }
+
+    /** 关闭软件：清恢复栈 + 结束整个任务栈 + 杀进程，与菜单退出一致。 */
+    private void exitApp() {
+        try {
+            com.RobinNotBad.BiliClient.util.MediaVolumeRestorer.restoreIfPending(this);
+        } catch (Throwable ignored) {
+        }
+        com.RobinNotBad.BiliClient.util.ResumePageUtil.clear();
+        try {
+            finishAffinity();
+        } catch (Throwable ignored) {
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     public void setPageName(String name) {
@@ -870,6 +974,84 @@ public class BaseActivity extends AppCompatActivity {
         return true;
     }
 
+    /** 渐隐黑是否豁免界面边距：开关键 + 本页非边距豁免豁免页（豁免页本身无边距，无需负 margin）。 */
+    /** 测37：渐隐黑豁免边距改为默认开启（用户首次进入即铺满全屏，可在界面设置关闭）。 */
+    public static final boolean TITLEBAR_FADE_EXEMPT_DEFAULT = true;
+
+    private boolean fadeExemptEnabled() {
+        return !contentPaddingExempt()
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT,
+                TITLEBAR_FADE_EXEMPT_DEFAULT);
+    }
+
+    /**
+     * 测37：把时间与标题提到顶栏最上层并抬升 Z。
+     * bringToFront 只改同父 View 的绘制/触摸顺序，抬 Z 进一步保证即便有平级装饰层
+     * （如胶囊、渐隐遮罩）也不会盖住时钟与标题。幂等：判重由调用方 setRound 的
+     * roundAppliedOn / applyTimeCenter 的双判重承担；这里只做无副作用的属性设置。
+     */
+    private void raiseTopTextsToFront() {
+        TextView title = findViewById(R.id.pageName);
+        //同一标题视图只做一次：bringToFront 会重排父容器子 View 顺序，
+        //每次 onStart 都调会反复 requestLayout。asyncInflate 换新视图时判重自动失效。
+        if (title == null || title == topTextsRaisedOn) return;
+        topTextsRaisedOn = title;
+        TextView clock = findViewById(R.id.timeText);
+        float z = ToolsUtil.dp2px(TOP_TEXT_Z_DP);
+        if (title != null) {
+            title.bringToFront();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                title.setElevation(z);
+                title.setTranslationZ(z);
+            }
+        }
+        if (clock != null) {
+            clock.bringToFront();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                clock.setElevation(z);
+                clock.setTranslationZ(z);
+            }
+        }
+    }
+
+    /** 页头渐隐黑铺满全屏：负 margin 抵消内容容器的上下左右 padding。 */
+    private void applyFadeExemptMargins(View topBar) {
+        ViewGroup.LayoutParams lp = topBar.getLayoutParams();
+        if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
+        ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+        if (!fadeExemptEnabled()) { clearFadeExemptMargins(topBar); return; }
+        int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
+        int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
+        int x = screenProfile.widthPx * horizontal / 100;
+        int y = screenProfile.heightPx * vertical / 100;
+        //测33：此前只抵消左右，顶部 paddingTop 没抵消——屏幕最上面那条露出底色，
+        //表现为「顶部还是会缺一块」。这里把顶/底 padding 也一并负 margin 抵消，
+        //让黑色渐变从屏幕物理顶边开始铺满。
+        if (mlp.leftMargin != -x || mlp.rightMargin != -x
+                || mlp.topMargin != -y || mlp.bottomMargin != -y) {
+            mlp.leftMargin = -x;
+            mlp.rightMargin = -x;
+            mlp.topMargin = -y;
+            mlp.bottomMargin = -y;
+            topBar.setLayoutParams(mlp);
+        }
+    }
+
+    /** 撤销渐隐黑的全屏负 margin，回到内容容器内。 */
+    private void clearFadeExemptMargins(View topBar) {
+        ViewGroup.LayoutParams lp = topBar.getLayoutParams();
+        if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
+        ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+        if (mlp.leftMargin != 0 || mlp.rightMargin != 0
+                || mlp.topMargin != 0 || mlp.bottomMargin != 0) {
+            mlp.leftMargin = 0;
+            mlp.rightMargin = 0;
+            mlp.topMargin = 0;
+            mlp.bottomMargin = 0;
+            topBar.setLayoutParams(mlp);
+        }
+    }
+
     public void setRound() {
         //顶栏渐隐黑全局化（2026-11-14 反馈）：私信页/下载页同款页头遮罩挂到所有普通页面。
         //放判重之前每次 onStart 都设：设置页切换开关后返回页面立即生效，setBackground 同值
@@ -878,8 +1060,12 @@ public class BaseActivity extends AppCompatActivity {
         if (topBar != null) {
             if (titlebarFadeEnabled() && SharedPreferencesUtil.getBoolean("titlebar_fade", true)) {
                 topBar.setBackgroundResource(R.drawable.background_titlebar_fade);
+                //渐隐黑豁免边距（测29）：开启后页头遮罩用负 margin 抵消内容容器的左右边距，
+                //让黑色渐变铺满整屏宽度，而不是随内容内缩留出两侧空白。
+                applyFadeExemptMargins(topBar);
             } else {
                 topBar.setBackground(null);
+                clearFadeExemptMargins(topBar);
             }
         }
 
@@ -907,27 +1093,40 @@ public class BaseActivity extends AppCompatActivity {
                 } else {
                     try {
                         ViewGroup.LayoutParams params = pagename.getLayoutParams();
-                        //顶栏标题左右留白沿用原版 18% 内容宽
-                        int paddingH = (int) (window_width * 0.18);
-                        int paddingV = (int) (window_width * 0.03);
-                        pagename.setPadding(paddingH, paddingV, paddingH, 0);
                         if (params instanceof RelativeLayout.LayoutParams) {
-                            //时钟原先贴着 y=0，圆屏顶部会切掉 1dp；整体下移 2dp，标题跟着下移同样距离，
-                            //两者相对间距不变
-                            int topShift = ToolsUtil.dp2px(2);
+                            //测36：原先把时钟整体下移 2dp，标题跟着下移、更贴圆下沿，看着像"溢出标题栏"。
+                            //改回 0，把时钟+标题整体上移 2dp：顶栏更矮、标题离圆边更远，且不挤压列表布局。
+                            int topShift = 0;
                             RelativeLayout.LayoutParams clockParams = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                             clockParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
                             clockParams.topMargin = topShift;
                             clock.setLayoutParams(clockParams);
                             clock.setAlpha(0.85f);
-                            clock.setTextSize(12);
+                            //setTextSize(float) 本就是 sp，这里显式写单位仅表意，字号不变。
+                            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
 
-                            RelativeLayout.LayoutParams pnParams = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                            RelativeLayout.LayoutParams pnParams = new RelativeLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                             pnParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-                            pnParams.topMargin = (int) (window_height * 0.01) + ToolsUtil.sp2px(12) + topShift;
-                            pnParams.bottomMargin = (int) (window_height * 0.01);
+                            //测35：标题此前用硬编码 topMargin（sp2px(12)+2dp）摆位，而时钟实际高约
+                            //12sp+行距（xhdpi 上 ~41px），结果标题顶部落在时钟底部之上、两者重叠，
+                            //长标题再被挤到顶栏下沿之外。改为用 BELOW 规则锚在时钟正下方，
+                            //顶栏 wrap_content 会自动把两者都包住，不再重叠/溢出。
+                            pnParams.addRule(RelativeLayout.BELOW, R.id.timeText);
+                            pnParams.topMargin = ToolsUtil.dp2px(2);
                             pagename.setLayoutParams(pnParams);
                             pagename.setPadding(0, 0, ToolsUtil.dp2px(5), 0);
+                            //测35：标题按内容自动撑宽（WRAP_CONTENT），长标题会顶到圆边缘被表圈裁切。
+                            //按标题顶边所在的 y 用圆几何算最大宽度，超长交给 END 截断，不越出圆安全区。
+                            int radiusPx = RoundGeometry.radius(screenProfile.widthPx, screenProfile.heightPx);
+                            int clockViewPx = ToolsUtil.sp2px(12) + ToolsUtil.dp2px(8); //时钟行高的近似上界
+                            int titleTopPx = topShift + clockViewPx + ToolsUtil.dp2px(2);
+                            int dyFromCenter = Math.max(0, radiusPx - titleTopPx);
+                            int safeHalf = (int) Math.sqrt(Math.max(0,
+                                    (float) radiusPx * radiusPx - (float) dyFromCenter * dyFromCenter));
+                            int titleMaxWidth = Math.max(ToolsUtil.dp2px(80),
+                                    2 * safeHalf - ToolsUtil.dp2px(8));
+                            pagename.setMaxWidth(titleMaxWidth);
 
                             //「回首页」小房子原本锚在 timeText 左侧；圆屏把 timeText 和标题
                             //都改成居中后，它会压住标题左端的返回箭头。返回箭头已覆盖导航，
@@ -950,6 +1149,9 @@ public class BaseActivity extends AppCompatActivity {
         //时间居中（界面设置）：与圆屏无关，普通页面也能把时间调到标题栏正中央。
         //放判重门外、每次 onStart 都复核，设置页切换返回即生效；内部自带幂等判重。
         applyTimeCenter();
+
+        //测37：时间/标题提到顶栏最顶层 + 抬 Z，避免滚动内容/胶囊压住时钟标题。
+        raiseTopTextsToFront();
 
         //卡片/胶囊透明度：onStart 每次返回都复核一次，设置页改完返回立即生效；
         //默认 0 且从未用过该设置时 apply/installOnLists 都在入口直接返回。
@@ -1117,6 +1319,11 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         if (isRestorablePage()) ResumePageUtil.pop(this, resumeToken);
+        //快捷面板挂在 DecorView 上，Activity 销毁时摘掉，避免泄漏
+        if (quickPanel != null && quickPanel.getParent() != null) {
+            ((ViewGroup) quickPanel.getParent()).removeView(quickPanel);
+        }
+        quickPanel = null;
         if (audioCapsuleTicker != null) audioCapsuleTicker.stop();
         audioCapsuleTicker = null;
         super.onDestroy();
