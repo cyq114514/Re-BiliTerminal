@@ -4,6 +4,7 @@ import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics;
 import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.Track;
+import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.Stage;
 
 import java.io.BufferedInputStream;
 import java.io.Closeable;
@@ -49,6 +50,7 @@ public final class DashPlaybackProxy implements Closeable {
     private final AtomicBoolean resumeRangeArmed = new AtomicBoolean();
     private final AtomicBoolean resumeRaceUsed = new AtomicBoolean();
     private volatile long openingVideoLength = -1;
+    private volatile DashIndexedResume indexedResume;
     private final AtomicBoolean audioConnected = new AtomicBoolean();
     private final String path = "/" + UUID.randomUUID() + "/";
     private final String base;
@@ -76,6 +78,10 @@ public final class DashPlaybackProxy implements Closeable {
         this.diagnostic = diagnostic;
         this.video = candidates(video, videos);
         this.audio = audio == null ? null : candidates(audio, audios);
+        if (this.audio != null) {
+            preferNonMcdn(this.video);
+            preferNonMcdn(this.audio);
+        }
         this.duration = duration;
         server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
         base = "http://127.0.0.1:" + server.getLocalPort() + path;
@@ -97,12 +103,54 @@ public final class DashPlaybackProxy implements Closeable {
         return result;
     }
 
+    // The UPOS hostname alone is not enough: some responses carry os=mcdn.
+    // Keep server-issued URLs intact and never promote a third-party route over a trusted one.
+    static void preferNonMcdn(List<HttpUrl> urls) {
+        Collections.sort(urls, (a, b) -> Integer.compare(routeRank(a), routeRank(b)));
+    }
+
+    private static int routeRank(HttpUrl url) {
+        String host = url.host();
+        if (!NetWorkUtil.isBilibiliHost(host)) return 2;
+        if (host.contains("mcdn") || host.contains("pcdn") || host.contains("szbdyd")) return 1;
+        for (String value : url.queryParameterValues("os")) {
+            if ("mcdn".equalsIgnoreCase(value)) return 1;
+        }
+        return 0;
+    }
+
+    static int hedgeBackupIndex(List<HttpUrl> urls) {
+        if (urls.size() < 2) return -1;
+        String primaryHost = urls.get(0).host();
+        for (int i = 1; i < urls.size(); i++) {
+            if (!primaryHost.equals(urls.get(i).host())) return i;
+        }
+        return 1;
+    }
+
+    public void enableIndexedResume(long targetMs) {
+        // A private test path: short/resume-near-end, MP4, and ordinary playback are untouched.
+        if (diagnostic != null && targetMs >= 60_000 && duration - targetMs > 10_000
+                && audio != null && !audio.isEmpty() && !video.isEmpty() && !server.isClosed()
+                && indexedResume == null && video.get(0).isHttps() && audio.get(0).isHttps()
+                && routeRank(video.get(0)) == 0 && routeRank(audio.get(0)) == 0) {
+            indexedResume = new DashIndexedResume(client, video.get(0), audio.get(0), duration, targetMs, diagnostic);
+        }
+    }
+
+    public boolean usingIndexedResume() {
+        DashIndexedResume index = indexedResume;
+        return index != null && index.usingIndex();
+    }
+
     public void armStartupResume() {
         if (audio != null && !server.isClosed() && !resumeRaceUsed.get()) resumeRangeArmed.set(true);
     }
 
     public void disarmStartupResume() {
         resumeRangeArmed.set(false);
+        DashIndexedResume index = indexedResume;
+        if (index != null) index.finishWarmup();
     }
 
     public String url() {
@@ -144,7 +192,10 @@ public final class DashPlaybackProxy implements Closeable {
                 if (line.regionMatches(true, 0, "Range:", 0, 6)) range = line.substring(6).trim();
             }
             if ("manifest.mpd".equals(resource) && audio != null) {
-                byte[] bytes = manifest(base, duration).getBytes(StandardCharsets.UTF_8);
+                DashIndexedResume index = indexedResume;
+                String indexed = index == null ? null : index.manifest(base);
+                byte[] bytes = (indexed == null ? manifest(base, duration) : indexed)
+                        .getBytes(StandardCharsets.UTF_8);
                 write(out, "HTTP/1.1 200 OK\r\nContent-Type: application/dash+xml\r\nContent-Length: "
                         + bytes.length + "\r\nConnection: close\r\n\r\n");
                 out.write(bytes);
@@ -188,6 +239,14 @@ public final class DashPlaybackProxy implements Closeable {
         long start = System.nanoTime();
         AtomicBoolean connected = urls == video ? videoConnected : audioConnected;
         String track = urls == video ? "video" : "audio";
+        DashIndexedResume index = indexedResume;
+        DashSegmentIndex selected = index == null ? null : index.selected(urls == video ? Track.VIDEO : Track.AUDIO);
+        long[] bounded = selected == null ? null : DashIndexedResume.bounds(range);
+        if (selected != null) {
+            if (bounded == null || first != 0) return null;
+            // The advertised offsets came from candidate 0, not a same-length mirror.
+            limit = Math.min(limit, 1);
+        }
         for (int i = first; i < Math.min(limit, urls.size()); i++) {
             HttpUrl url = urls.get(i);
             for (int hop = 0; hop <= 3; hop++) {
@@ -210,7 +269,8 @@ public final class DashPlaybackProxy implements Closeable {
                     if (!server.isClosed()) Logu.w("ijk-proxy", track + " #" + i + " " + e.getClass().getSimpleName());
                     break;
                 }
-                boolean valid = expectedTotal > 0
+                boolean valid = bounded != null ? DashIndexedResume.matches(response, bounded, selected.fileLength)
+                        : expectedTotal > 0
                         ? DashResumeRange.accepts(response.code(), response.header("Content-Range"),
                             response.header("Content-Encoding"), bodyLength(response), offset, expectedTotal)
                         : response.code() == 200 || response.code() == 206;
@@ -228,7 +288,7 @@ public final class DashPlaybackProxy implements Closeable {
                 try {
                     Logu.w("ijk-proxy", track + " #" + i + " HTTP " + response.code());
                     String location = response.header("Location");
-                    if (!response.isRedirect() || location == null) break;
+                    if (selected != null || !response.isRedirect() || location == null) break;
                     HttpUrl next = url.resolve(location);
                     if (next == null || !next.isHttps() || !NetWorkUtil.isBilibiliHost(next.host())) break;
                     url = next;
@@ -255,6 +315,7 @@ public final class DashPlaybackProxy implements Closeable {
     }
 
     private Response openResumeRange(List<HttpUrl> urls, String range, int req, long offset, long total) {
+        int backupIndex = hedgeBackupIndex(urls);
         RouteProbe primary = new RouteProbe();
         RouteProbe backup = new RouteProbe();
         ExecutorCompletionService<RouteProbe> done = new ExecutorCompletionService<>(resumeWorkers);
@@ -267,7 +328,7 @@ public final class DashPlaybackProxy implements Closeable {
             }
             if (server.isClosed()) return null;
             if (req != 0) diagnostic.hedge(req, -1);
-            launch(done, backup, urls, range, req, offset, total, 1);
+            launch(done, backup, urls, range, req, offset, total, backupIndex);
             int pending = early == null ? 2 : 1;
             while (pending-- > 0) {
                 Future<RouteProbe> finished = done.take();
@@ -275,7 +336,7 @@ public final class DashPlaybackProxy implements Closeable {
                 if (probe == null) continue;
                 Response response = probe.take();
                 if (response != null) {
-                    if (req != 0) diagnostic.hedge(req, probe == primary ? 0 : 1);
+                    if (req != 0) diagnostic.hedge(req, probe == primary ? 0 : backupIndex);
                     return response;
                 }
             }
@@ -290,7 +351,12 @@ public final class DashPlaybackProxy implements Closeable {
         }
         if (server.isClosed() || Thread.currentThread().isInterrupted()) return null;
         // Preserve serial fallback for any remaining mirrors, with the same exact-byte check.
-        return open(urls, range, req, 2, urls.size(), offset, total, null);
+        for (int i = 1; i < urls.size(); i++) {
+            if (i == backupIndex) continue;
+            Response response = open(urls, range, req, i, i + 1, offset, total, null);
+            if (response != null) return response;
+        }
+        return null;
     }
 
     private void launch(ExecutorCompletionService<RouteProbe> done, RouteProbe probe, List<HttpUrl> urls,
@@ -354,40 +420,64 @@ public final class DashPlaybackProxy implements Closeable {
     private void forward(List<HttpUrl> urls, String range, OutputStream out, Track track) throws IOException {
         int req = diagnostic == null ? 0 : diagnostic.request(track, range, sockets.size());
         boolean eof = false;
-        try (Response response = openForPlayback(urls, range, req, track)) {
-            if (response == null) {
-                write(out, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+        try {
+            if (serveWarmRange(range, out, track)) {
+                eof = true;
                 return;
             }
-            if (track == Track.VIDEO && DashResumeRange.start(range) == 0 && response.code() == 206) {
-                long length = DashResumeRange.total(response.header("Content-Range"), 0, bodyLength(response));
-                if (length > 0) openingVideoLength = length;
-            }
-            write(out, "HTTP/1.1 " + response.code() + " OK\r\nConnection: close\r\n");
-            for (String name : new String[]{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"}) {
-                if (response.header(name) != null) write(out, name + ": " + response.header(name) + "\r\n");
-            }
-            write(out, "\r\n");
-            InputStream body = response.body().byteStream();
-            byte[] buffer = new byte[32768];
-            int n;
-            while (true) {
-                if (req == 0 || !diagnostic.active()) {
-                    while ((n = body.read(buffer)) != -1) out.write(buffer, 0, n);
-                    break;
+            try (Response response = openForPlayback(urls, range, req, track)) {
+                if (response == null) {
+                    write(out, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+                    return;
                 }
-                long readStart = diagnostic.elapsed();
-                n = body.read(buffer);
-                if (n == -1) break;
-                diagnostic.upstream(track, n, diagnostic.elapsed() - readStart);
-                long writeStart = diagnostic.elapsed();
-                out.write(buffer, 0, n);
-                diagnostic.loopback(track, n, diagnostic.elapsed() - writeStart);
+                if (track == Track.VIDEO && DashResumeRange.start(range) == 0 && response.code() == 206) {
+                    long length = DashResumeRange.total(response.header("Content-Range"), 0, bodyLength(response));
+                    if (length > 0) openingVideoLength = length;
+                }
+                write(out, "HTTP/1.1 " + response.code() + " OK\r\nConnection: close\r\n");
+                for (String name : new String[]{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"}) {
+                    if (response.header(name) != null) write(out, name + ": " + response.header(name) + "\r\n");
+                }
+                write(out, "\r\n");
+                InputStream body = response.body().byteStream();
+                byte[] buffer = new byte[32768];
+                int n;
+                while (true) {
+                    if (req == 0 || !diagnostic.active()) {
+                        while ((n = body.read(buffer)) != -1) out.write(buffer, 0, n);
+                        break;
+                    }
+                    long readStart = diagnostic.elapsed();
+                    n = body.read(buffer);
+                    if (n == -1) break;
+                    diagnostic.upstream(track, n, diagnostic.elapsed() - readStart);
+                    long writeStart = diagnostic.elapsed();
+                    out.write(buffer, 0, n);
+                    diagnostic.loopback(track, n, diagnostic.elapsed() - writeStart);
+                }
+                eof = true;
             }
-            eof = true;
         } finally {
             if (req != 0) diagnostic.finish(req, eof);
         }
+    }
+
+    private boolean serveWarmRange(String range, OutputStream out, Track track) throws IOException {
+        DashIndexedResume index = indexedResume;
+        DashSegmentIndex selected = index == null ? null : index.selected(track);
+        if (selected == null) return false;
+        long[] bounds = DashIndexedResume.bounds(range);
+        if (bounds == null) return false;
+        byte[] bytes = index.claim(track, range);
+        if (bytes == null || bytes.length != bounds[1] - bounds[0] + 1) return false;
+        write(out, "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nAccept-Ranges: bytes\r\n"
+                + "Content-Length: " + bytes.length + "\r\nContent-Range: bytes " + bounds[0] + "-"
+                + bounds[1] + "/" + selected.fileLength + "\r\n\r\n");
+        long writeStart = diagnostic.elapsed();
+        out.write(bytes);
+        diagnostic.loopback(track, bytes.length, diagnostic.elapsed() - writeStart);
+        diagnostic.stage(Stage.DASH_INDEX_PREFETCH_HIT, track.ordinal());
+        return true;
     }
 
     private static void write(OutputStream out, String value) throws IOException {
@@ -414,6 +504,8 @@ public final class DashPlaybackProxy implements Closeable {
         for (Socket socket : sockets) {
             try { socket.close(); } catch (IOException ignored) {}
         }
+        DashIndexedResume index = indexedResume;
+        if (index != null) index.close();
         client.dispatcher().cancelAll();
         workers.shutdownNow();
         resumeWorkers.shutdownNow();

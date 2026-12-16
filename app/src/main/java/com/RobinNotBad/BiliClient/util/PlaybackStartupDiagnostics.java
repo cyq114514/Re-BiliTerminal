@@ -6,7 +6,9 @@ import java.util.Locale;
 /** Bounded, local-only trace. No URLs, headers, exceptions or media/account IDs are accepted. */
 public final class PlaybackStartupDiagnostics {
     public enum Track { FILE, VIDEO, AUDIO }
-    public enum Stage { DATA_SOURCE, PREPARE_ASYNC, PREPARED, FIRST_FRAME, BUFFER_START, BUFFER_END, SEEK, ERROR }
+    public enum Stage { DATA_SOURCE, PREPARE_ASYNC, PREPARED, FIRST_FRAME, BUFFER_START, BUFFER_END, SEEK, ERROR,
+        DASH_INDEX_PROBE, DASH_INDEX_READY, DASH_INDEX_FALLBACK, DASH_INDEX_PREFETCH,
+        DASH_INDEX_PREFETCH_HIT, DASH_INDEX_RETRY }
     public interface Clock { long nowMs(); }
 
     private static final long CAPTURE_MS = 35_000;

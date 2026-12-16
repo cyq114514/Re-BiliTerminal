@@ -267,6 +267,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private DashPlaybackProxy dashProxy;
     private int diagnosticAudioId, diagnosticVideoCodec;
     private PlaybackStartupDiagnostics startupDiagnostic;
+    private boolean indexedDashResumeAttempted;
+    private boolean indexedDashResumeRetried;
+    private long indexedDashResumePosition;
     private String diagnosticSessionId;
     private String lastQueuedDiagnostic;
     private boolean diagnosticSaveErrorShown;
@@ -3358,6 +3361,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     try {
                         dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio),
                                 videoDurationMs, videoCandidates, audioCandidates, startupDiagnostic);
+                        if (startupDiagnostic != null && !indexedDashResumeAttempted && dashAudio != null
+                                && progress_history >= 60_000 && pendingExplicitSeekMs == 0
+                                && pendingProgressHint == null && pendingInteractionRewind == null
+                                && SharedPreferencesUtil.getBoolean("player_from_last", true)) {
+                            indexedDashResumeAttempted = true;
+                            indexedDashResumePosition = progress_history;
+                            dashProxy.enableIndexedResume(indexedDashResumePosition);
+                        }
                     } catch (RuntimeException proxyError) {
                         // 旧系统的 TLS 初始化也可能失败，走与代理连接失败相同的单文件回退。
                         if (dashAudio == null) throw proxyError;
@@ -3475,6 +3486,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     + " | 第三方=" + isThirdPartyPlayback
                     + " | url=" + com.RobinNotBad.BiliClient.source.resolve.MediaUrls.summarize(video_url)
                     + " | 头=" + thirdPartyHeaders.keySet());
+            if (retryUnindexedDash(iMediaPlayer)) return true;
             // Native IJK reports generic source/open failures as MEDIA_ERROR_IJK_PLAYER (-10000).
             // Only before preparation: do not disrupt active playback for a later decoder error.
             if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
@@ -3827,6 +3839,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (progress_history > 5) {
                 if (dashProxy != null && waitingForFrame && !jumpFromComment) dashProxy.armStartupResume();
                 ijkPlayer.seekTo(progress_history);
+                if (dashProxy != null && dashProxy.usingIndexedResume() && mainHandler != null) {
+                    DashPlaybackProxy indexedProxy = dashProxy;
+                    mainHandler.postDelayed(() -> {
+                        if (!destroyed && !isFinishing() && waitingForFrame
+                                && mediaPlayer == ijkPlayer && indexedProxy == dashProxy) {
+                            retryUnindexedDash(mediaPlayer);
+                        }
+                    }, 9000L);
+                }
                 seekDanmakuTo(progress_history, "START");
                 Logu.d("进度跳转", String.valueOf(progress_history));
                 final String hint = pendingProgressHint;
@@ -5616,10 +5637,27 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         autohideReset();
     }
 
+    private boolean retryUnindexedDash(IMediaPlayer player) {
+        if (indexedDashResumeRetried || dashProxy == null || !dashProxy.usingIndexedResume()) return false;
+        final long fallbackPosition = !waitingForFrame && video_now > 5
+                ? video_now : indexedDashResumePosition;
+        indexedDashResumeRetried = true;
+        diagnosticStage(Stage.DASH_INDEX_RETRY, 0);
+        runOnUiThread(() -> {
+            if (!destroyed && !isFinishing() && player == ijkPlayer) {
+                retryAfterPlayerError(fallbackPosition);
+            }
+        });
+        return true;
+    }
+
     private void retryAfterPlayerError() {
+        retryAfterPlayerError(isPrepared ? video_now : progress_history);
+    }
+
+    private void retryAfterPlayerError(final long resumePosition) {
         playerError = false;
         syncPlaybackButtonVisibility();
-        final long resumePosition = isPrepared ? video_now : progress_history;
         if (isPrepared && video_now > 5 && !isLiveMode) pendingProgressHint = "已恢复播放进度";
         isPrepared = false;
         isPlaying = false;
@@ -9495,7 +9533,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             startup.watch(this::onStartupTimeout);
             return;
         }
-        onSourceFailure(awaitingPlaybackSurface ? "等待画面超时" : "载入视频超时");
+        if (!retryUnindexedDash(ijkPlayer))
+            onSourceFailure(awaitingPlaybackSurface ? "等待画面超时" : "载入视频超时");
     }
 
     private void onSourceFailure(String reason) {
