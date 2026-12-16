@@ -16,7 +16,6 @@ import androidx.annotation.Nullable;
 import androidx.constraintlayout.widget.Guideline;
 import androidx.fragment.app.Fragment;
 
-import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.SplashActivity;
 import com.RobinNotBad.BiliClient.api.CookiesApi;
@@ -39,7 +38,8 @@ public class QRLoginFragment extends Fragment {
     private ImageView qrImageView;
     private TextView scanStat;
     Bitmap QRImage;
-    Timer timer;
+    private Timer timer;
+    private volatile int attemptId;
     //UI 线程点击监听与轮询线程都会读写，volatile 保证置位对点击监听立即可见
     volatile boolean need_refresh = false;
     boolean from_setup = false;
@@ -79,7 +79,7 @@ public class QRLoginFragment extends Fragment {
         MaterialCardView jump = view.findViewById(R.id.jump);
         jump.setOnClickListener(v -> {
             if (from_setup) startActivity(new Intent(requireContext(), SplashActivity.class));
-            if (timer != null) timer.cancel();
+            stopScanAttempt();
             if (isAdded()) requireActivity().finish();
         });
 
@@ -88,7 +88,7 @@ public class QRLoginFragment extends Fragment {
             Intent intent = new Intent(requireContext(), SpecialLoginActivity.class);
             intent.putExtra("from_setup", from_setup);
             startActivity(intent);
-            if (timer != null) timer.cancel();
+            stopScanAttempt();
             if (isAdded()) requireActivity().finish();
         });
 
@@ -128,64 +128,73 @@ public class QRLoginFragment extends Fragment {
 
     @SuppressLint("SetTextI18n")
     public void refreshQrCode() {
+        stopScanAttempt();
+        int id = attemptId;
+        scanStat.setText("正在获取二维码");
         CenterThreadPool.run(() -> {
             try {
-                CenterThreadPool.runOnUiThread(() -> scanStat.setText("正在获取二维码"));
-
                 CookiesApi.checkCookies();
-                QRImage = LoginApi.getLoginQR();
-                //CookiesApi.activeCookieInfo();
-
-                CenterThreadPool.runOnUiThread(() -> {
-                    Logu.d("debug-image", QRImage.getWidth() + "," + QRImage.getHeight());
+                LoginApi.QrLoginAttempt attempt = LoginApi.getLoginQR();
+                onCurrentScan(id, () -> {
+                    QRImage = attempt.image;
                     qrImageView.setImageBitmap(QRImage);
-                    startLoginDetect();
-                    //新二维码已就位：恢复点击为"缩放"语义；失败路径保持 true 以便重试
+                    qrImageView.setEnabled(true);
                     need_refresh = false;
+                    startLoginDetect(attempt, id);
                 });
             } catch (IOException e) {
-                CenterThreadPool.runOnUiThread(() -> {
-                    qrImageView.setEnabled(true);
-                    scanStat.setText("获取二维码失败，网络错误");
-                });
-                e.printStackTrace();
-            } catch (JSONException e) {
-                CenterThreadPool.runOnUiThread(() -> {
-                    qrImageView.setEnabled(true);
-                    scanStat.setText("登录接口可能失效，请找开发者");
-                });
-                e.printStackTrace();
+                showScanRetry(id, "获取二维码失败，请点击上方重试");
             } catch (Exception e) {
-                CenterThreadPool.runOnUiThread(() -> {
-                    qrImageView.setEnabled(true);
-                    scanStat.setText("遇到其他错误：\n" + e.getMessage());
-                });
-                e.printStackTrace();
+                showScanRetry(id, "未获取到二维码，请点击上方重试");
             }
         });
     }
 
     @Override
-    public void onDestroy() {
-        if (timer != null) timer.cancel();
-        super.onDestroy();
+    public void onDestroyView() {
+        stopScanAttempt();
+        super.onDestroyView();
     }
 
-    public void startLoginDetect() {
+    private void stopScanAttempt() {
+        attemptId++;
+        if (timer != null) {
+            timer.cancel();
+            timer = null;
+        }
+    }
+
+    private boolean isCurrentScan(int id) {
+        return attemptId == id && isAdded() && getView() != null;
+    }
+
+    private void onCurrentScan(int id, Runnable action) {
+        CenterThreadPool.runOnUiThread(() -> {
+            if (isCurrentScan(id)) action.run();
+        });
+    }
+
+    private void showScanRetry(int id, String status) {
+        onCurrentScan(id, () -> {
+            need_refresh = true;
+            qrImageView.setEnabled(true);
+            scanStat.setText(status);
+        });
+    }
+
+    private void startLoginDetect(LoginApi.QrLoginAttempt attempt, int id) {
+        if (timer != null) timer.cancel();
         timer = new Timer();
         timer.schedule(new TimerTask() {
             @SuppressLint("SetTextI18n")
             @Override
             public void run() {
-                try {
-                    Response response = LoginApi.getLoginState();
-                    if (!isAdded()) {
-                        //离开页面的竞态：先把响应关掉再退出，否则轮询连接一直被占用
-                        response.close();
+                try (Response response = LoginApi.getLoginState(attempt)) {
+                    if (!isCurrentScan(id)) {
                         this.cancel();
                         return;
                     }
-                    assert response.body() != null;
+                    if (response.body() == null) throw new IOException("二维码轮询响应为空");
 
                     String str = response.body().string();
                     JSONObject loginJson = new JSONObject(str);
@@ -195,47 +204,34 @@ public class QRLoginFragment extends Fragment {
                     Logu.v("login_state", "code=" + code);
                     switch (code) {
                         case 86090:
-                            CenterThreadPool.runOnUiThread(() -> scanStat.setText("已扫描，请在手机上点击登录"));
+                            onCurrentScan(id, () -> scanStat.setText("已扫描，请在手机上点击登录"));
                             break;
                         case 86101:
-                            CenterThreadPool.runOnUiThread(() -> scanStat.setText("请使用官方手机端哔哩哔哩扫码登录\n点击二维码可以进行放大和缩小"));
+                            onCurrentScan(id, () -> scanStat.setText("请使用官方手机端哔哩哔哩扫码登录\n点击二维码可以进行放大和缩小"));
                             break;
                         case 86038:
-                            CenterThreadPool.runOnUiThread(() -> {
-                                scanStat.setText("二维码已失效，点击上方重新获取");
-                                //必须置位：点击监听靠这个标记区分"重新获取二维码"和"缩放"，
-                                //此前从未置 true，二维码过期后永远无法在当前页刷新
-                                need_refresh = true;
-                                qrImageView.setEnabled(true);
-                            });
+                            showScanRetry(id, "二维码已失效，点击上方重新获取");
                             this.cancel();
                             break;
                         case 0:
                             this.cancel();
-                            CenterThreadPool.runOnUiThread(() -> scanStat.setText("正在处理登录……"));
+                            onCurrentScan(id, () -> scanStat.setText("正在处理登录……"));
 
-                            //统一走登录收尾：refresh_token 的双结构兜底、字符串 "null" 过滤、
-                            //换号残留清理、主线程跳转都在 LoginApi.finishLogin 里，扫码不再自己写一份。
-                            //修复前这份自写逻辑只认 data.refresh_token 且用 getString，
-                            //一旦在写 refresh_token 那一步抛异常，前面写入的 mid/csrf 已经生效，
-                            //就留下「看着已登录、其实没有续期凭据」的半登录态，Cookie 到期即掉登录。
-                            //（不再打印 Cookie 与 refresh_token：原生 Log 不受日志开关控制，release 也会输出）
-                            LoginApi.finishLogin(isAdded() ? requireContext() : BiliTerminal.context,
-                                    loginJson.optJSONObject("data"));
-
-                            if (isAdded()) requireActivity().finish();
+                            android.content.Context context = getContext();
+                            if (!isCurrentScan(id) || context == null) return;
+                            if (!LoginApi.finishQrLogin(context, attempt, loginJson.optJSONObject("data"), response)) {
+                                showScanRetry(id, "登录信息不完整，请重新扫码，或改用密码/短信登录");
+                                break;
+                            }
+                            onCurrentScan(id, () -> requireActivity().finish());
                             break;
                         default:
-                            CenterThreadPool.runOnUiThread(() -> scanStat.setText("二维码登录API可能变动，\n但你仍然可以尝试扫码登录。\n建议反馈给开发者"));
+                            onCurrentScan(id, () -> scanStat.setText("二维码登录API可能变动，\n但你仍然可以尝试扫码登录。\n建议反馈给开发者"));
                             break;
                     }
 
                 } catch (Exception e) {
-                    if (isAdded()) CenterThreadPool.runOnUiThread(() -> {
-                        qrImageView.setEnabled(true);
-                        scanStat.setText("无法获取二维码信息，点击上方重试\n" + e.getMessage());
-                        MsgUtil.err(e);
-                    });
+                    showScanRetry(id, "无法获取二维码信息，点击上方重试");
                     this.cancel();
                 }
             }

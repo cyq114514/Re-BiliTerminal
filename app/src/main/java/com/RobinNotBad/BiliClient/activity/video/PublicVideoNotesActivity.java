@@ -7,7 +7,6 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -20,10 +19,6 @@ import com.RobinNotBad.BiliClient.api.PublicVideoNotesApi;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -40,8 +35,7 @@ public final class PublicVideoNotesActivity extends RefreshListActivity {
     }
 
     private Call request;
-    private final List<PublicVideoNotes.Entry> items = new ArrayList<>();
-    private final Set<Long> seen = new HashSet<>();
+    private final PublicNotesPaging paging = new PublicNotesPaging();
     private final NotesAdapter adapter = new NotesAdapter();
 
     @Override protected void onCreate(@Nullable Bundle state) {
@@ -55,21 +49,31 @@ public final class PublicVideoNotesActivity extends RefreshListActivity {
             showEmptyView(getString(R.string.public_notes_error));
             return;
         }
-        setOnRefreshListener(() -> load(1));
-        setOnLoadMoreListener(this::load);
-        if (emptyView != null) emptyView.setOnClickListener(v -> load(1));
-        load(1);
+        setOnRefreshListener(() -> startBatch(paging.retry() ? paging.nextPage() : 1, true));
+        setOnLoadMoreListener(ignored -> startBatch(paging.nextPage(), false));
+        if (emptyView != null) emptyView.setOnClickListener(v -> startBatch(paging.nextPage(), false));
+        startBatch(1, true);
+    }
+
+    private void startBatch(int number, boolean reset) {
+        if (number <= 0 || (!reset && request != null)) return;
+        paging.startBatch();
+        load(number);
     }
 
     private void load(int number) {
         if (isFinishing() || isDestroyed()) return;
         if (request != null) request.cancel();
-        if (number == 1) {
-            page = 1;
-            hideEmptyView();
-        }
+        request = null;
+        page = number;
+        hideEmptyView();
         setRefreshing(true);
-        request = PublicVideoNotesApi.list(aid, number);
+        try {
+            request = PublicVideoNotesApi.list(aid, number);
+        } catch (RuntimeException unavailable) {
+            showRetry(number);
+            return;
+        }
         request.enqueue(new Callback() {
             @Override public void onFailure(@NonNull Call call, @NonNull IOException failure) {
                 publish(call, number, null);
@@ -89,28 +93,32 @@ public final class PublicVideoNotesActivity extends RefreshListActivity {
         runOnUiThread(() -> {
             if (request != call || isFinishing() || isDestroyed()) return;
             request = null;
-            setRefreshing(false);
             if (result == null) {
-                setBottom(true);
-                if (items.isEmpty()) showEmptyView(getString(R.string.public_notes_error));
-                else Toast.makeText(this, R.string.public_notes_retry, Toast.LENGTH_SHORT).show();
+                showRetry(number);
                 return;
             }
-            if (number == 1 || result.disabled) {
-                items.clear();
-                seen.clear();
+            if (paging.accept(number, result)) {
+                adapter.notifyDataSetChanged();
+                load(paging.nextPage());
+                return;
             }
-            int before = items.size();
-            for (PublicVideoNotes.Entry item : result.entries) {
-                if (seen.add(item.cvid)) items.add(item);
-            }
-            setBottom(!result.hasMore || before == items.size());
+            setRefreshing(false);
+            setBottom(paging.nextPage() == 0);
             adapter.notifyDataSetChanged();
-            if (items.isEmpty()) {
+            if (paging.entries().isEmpty()) {
                 showEmptyView(getString(result.disabled ? R.string.public_notes_disabled
-                        : R.string.public_notes_empty));
+                        : paging.nextPage() > 0 ? R.string.public_notes_more : R.string.public_notes_empty));
             } else hideEmptyView();
         });
+    }
+
+    private void showRetry(int number) {
+        paging.failed(number);
+        // Keep the existing list and display an explicit retry for this exact page.
+        setBottom(true);
+        setRefreshing(false);
+        adapter.notifyDataSetChanged();
+        if (paging.entries().isEmpty()) showEmptyView(getString(R.string.public_notes_error));
     }
 
     @Override protected void onDestroy() {
@@ -136,7 +144,13 @@ public final class PublicVideoNotesActivity extends RefreshListActivity {
         }
 
         @Override public void onBindViewHolder(@NonNull Row holder, int position) {
-            PublicVideoNotes.Entry item = items.get(position);
+            if (position == paging.entries().size()) {
+                holder.title.setText(paging.retry() ? R.string.public_notes_retry : R.string.public_notes_more);
+                holder.summary.setVisibility(View.GONE);
+                holder.itemView.setOnClickListener(view -> startBatch(paging.nextPage(), false));
+                return;
+            }
+            PublicVideoNotes.Entry item = paging.entries().get(position);
             holder.title.setText(item.title.isEmpty() ? getString(R.string.public_note_untitled) : item.title);
             holder.summary.setText(item.summary);
             holder.summary.setVisibility(item.summary.isEmpty() ? View.GONE : View.VISIBLE);
@@ -144,6 +158,9 @@ public final class PublicVideoNotesActivity extends RefreshListActivity {
                     PublicVideoNotesActivity.this, aid, item.cvid, timeline)));
         }
 
-        @Override public int getItemCount() { return items.size(); }
+        @Override public int getItemCount() {
+            int size = paging.entries().size();
+            return size + (size > 0 && paging.nextPage() > 0 ? 1 : 0);
+        }
     }
 }

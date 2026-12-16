@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_sections_enabled">已启用</string>
+    <string name="menu_sections_disabled">未启用</string>
+    <string name="menu_sections_more">更多入口</string>
+    <string name="menu_sections_show_more">在主菜单显示「更多入口」</string>
+    <string name="menu_sections_fixed">%1$s（固定）</string>
+    <string name="menu_sections_no_disabled">没有已隐藏的入口</string>
+    <string name="menu_sections_startup">设置启动首页</string>
+    <string name="menu_sections_startup_follow_order">跟随菜单排序</string>
+    <string name="menu_sections_startup_menu">主菜单</string>
+</resources>

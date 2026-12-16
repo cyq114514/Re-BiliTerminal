@@ -2,17 +2,21 @@ package com.RobinNotBad.BiliClient.activity.video.local;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.view.View;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
@@ -57,6 +61,9 @@ public class LocalListActivity extends InstanceActivity {
     private final ArrayList<LocalVideo> visibleVideos = new ArrayList<>(10);
     private String searchQuery = "";
     private int scanGeneration;
+    private boolean storagePermissionMissing;
+    private boolean readingQueueFailures;
+    private boolean queueFailureReadPending;
     private final Set<File> pendingDeletes = new HashSet<>();
 
     /** 全量扫描里的纯音频条目；主页面只把它作为队列来源，二级页才显示 */
@@ -136,12 +143,12 @@ public class LocalListActivity extends InstanceActivity {
             sortBtn.setOnClickListener(v -> showSortDialog());
         }
 
-        if (!FileUtil.checkStoragePermission()) {
-            FileUtil.requestStoragePermission(this);
-        }
-
         adapter = new LocalVideoAdapter(this, visibleVideos, audioOnlyMode);
         adapter.setOnSearchClickListener(this::showSearch);
+        adapter.setStoragePermissionActions(() -> {
+            if (hasCacheStorageAccess()) refresh();
+            else FileUtil.requestStoragePermission(this);
+        }, this::openStoragePermissionSettings);
         // 搜索只改变显示；点中一首仍然从它在全量队列中的位置开始播放。
         adapter.setOnAudioItemClickListener(position -> {
             if (position < 0 || position >= visibleVideos.size()) return;
@@ -179,6 +186,28 @@ public class LocalListActivity extends InstanceActivity {
     protected void onResume() {
         super.onResume();
         refresh();
+        refreshQueueFailureCount();
+    }
+
+    private boolean hasCacheStorageAccess() {
+        // KitKat/Lollipop grant manifest storage permissions at install time.
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || FileUtil.checkStoragePermission();
+    }
+
+    private void openStoragePermissionSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null)));
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+            MsgUtil.showMsg(getString(R.string.cache_storage_permission_manual));
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == FileUtil.STORAGE_PERMISSION_REQUEST_CODE) refresh();
     }
 
     @Override
@@ -207,7 +236,8 @@ public class LocalListActivity extends InstanceActivity {
     private void renderSearchResults() {
         visibleVideos.clear();
         visibleVideos.addAll(LocalListSearch.cacheResults(videoList, searchQuery));
-        if (adapter != null) adapter.setSearchState(searchQuery, !videoList.isEmpty(), swipeRefreshLayout.isRefreshing());
+        if (adapter != null) adapter.setListState(searchQuery, !videoList.isEmpty(),
+                swipeRefreshLayout.isRefreshing(), storagePermissionMissing);
     }
 
     private void scan(ArrayList<LocalVideo> into, File folder) {
@@ -600,9 +630,41 @@ public class LocalListActivity extends InstanceActivity {
         runOnUiThread(this::refreshOnMainThread);
     }
 
+    /** Coalesce callbacks during a batch and never rescan media or query SQL on the UI thread. */
+    public void refreshQueueFailureCount() {
+        runOnUiThread(() -> {
+            if (!started || audioOnlyMode || isFinishing() || isDestroyed()) return;
+            if (readingQueueFailures) {
+                queueFailureReadPending = true;
+                return;
+            }
+            readingQueueFailures = true;
+            CenterThreadPool.run(() -> {
+                int count = com.RobinNotBad.BiliClient.service.DownloadService.queueFailureCount();
+                runOnUiThread(() -> {
+                    readingQueueFailures = false;
+                    if (!started || isFinishing() || isDestroyed()) return;
+                    if (count >= 0) adapter.setQueueFailureCount(count);
+                    if (queueFailureReadPending) {
+                        queueFailureReadPending = false;
+                        refreshQueueFailureCount();
+                    }
+                });
+            });
+        });
+    }
+
     private void refreshOnMainThread() {
         if (!started || isFinishing() || isDestroyed()) return;
         int generation = ++scanGeneration;
+        storagePermissionMissing = !hasCacheStorageAccess();
+        if (storagePermissionMissing) {
+            videoList.clear();
+            audioList.clear();
+            swipeRefreshLayout.setRefreshing(false);
+            renderSearchResults();
+            return;
+        }
         swipeRefreshLayout.setRefreshing(true);
         renderSearchResults();
         CenterThreadPool.run(() -> {
@@ -610,6 +672,10 @@ public class LocalListActivity extends InstanceActivity {
             scan(newList, FileUtil.getVideoDownloadPath());
             runOnUiThread(() -> {
                 if (generation != scanGeneration || isFinishing() || isDestroyed()) return;
+                if (!hasCacheStorageAccess()) {
+                    refreshOnMainThread();
+                    return;
+                }
                 applyScan(newList);
                 swipeRefreshLayout.setRefreshing(false);
                 renderSearchResults();

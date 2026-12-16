@@ -29,6 +29,7 @@ import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
+import com.RobinNotBad.BiliClient.util.QuickPhrasePicker;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.bumptech.glide.Glide;
 import com.google.android.material.card.MaterialCardView;
@@ -71,7 +72,7 @@ public class WriteReplyActivity extends BaseActivity {
         }
     });
 
-    private final ActivityResultLauncher<String> pickImageLauncher = registerForActivityResult(new ActivityResultContracts.GetMultipleContents(), (List<Uri> uris) -> {
+    private final ActivityResultLauncher<Intent> pickImageLauncher = PickImageUtil.registerMultiple(this, (List<Uri> uris) -> {
         if (uris == null || uris.isEmpty()) return;
         for (Uri uri : uris) {
             if (imageUris.size() >= MAX_IMAGE_COUNT) {
@@ -221,7 +222,7 @@ public class WriteReplyActivity extends BaseActivity {
 
         //没有系统文件选择器的手表/精简 ROM 上 GetContent 会直接抛，统一走安全入口
         addPic.setOnClickListener(view ->
-                PickImageUtil.launchSafe(pickImageLauncher));
+                PickImageUtil.launchImage(this, pickImageLauncher, MAX_IMAGE_COUNT - imageUris.size()));
 
         findViewById(R.id.emote).setOnClickListener(view ->
                 emoteLauncher.launch(new Intent(this, EmoteActivity.class).putExtra("from", EmoteApi.BUSINESS_REPLY)));
@@ -229,6 +230,8 @@ public class WriteReplyActivity extends BaseActivity {
         //换行按钮：在光标处插入换行符，供没有换行键的软键盘/手表输入使用
         findViewById(R.id.newline).setOnClickListener(view ->
                 StringUtil.insertAtCursor(editText, "\n"));
+        findViewById(R.id.quick_phrase).setOnClickListener(view ->
+                QuickPhrasePicker.show(this, editText));
     }
 
     private void addPicPreview(Uri uri) {

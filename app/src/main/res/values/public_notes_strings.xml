@@ -7,7 +7,8 @@
     <string name="public_notes_disabled">这个视频已关闭公开笔记</string>
     <string name="public_notes_empty">这个视频还没有公开笔记</string>
     <string name="public_notes_error">公开笔记加载失败，点此重试</string>
-    <string name="public_notes_retry">加载失败，下拉刷新后重试</string>
+    <string name="public_notes_retry">加载失败，点此重试</string>
+    <string name="public_notes_more">继续加载公开笔记</string>
     <string name="public_note_untitled">未命名笔记</string>
     <string name="public_note_truncated">笔记较长，只显示前 240 个内容块</string>
     <string name="public_note_image_omitted">［图片未加载］</string>

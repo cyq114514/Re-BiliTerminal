@@ -61,6 +61,10 @@ public final class PublicVideoNotes {
         if (enabled != null && enabled.isJsonPrimitive()
                 && "false".equalsIgnoreCase(enabled.getAsString())) return new Page(true, false, entries);
         JsonElement list = data.get("list");
+        if ((list == null && enabled == null)
+                || (list != null && !list.isJsonNull() && !list.isJsonArray())) {
+            throw new IOException("Invalid public notes list");
+        }
         Set<Long> known = new HashSet<>();
         if (list != null && list.isJsonArray()) {
             JsonArray array = list.getAsJsonArray();
@@ -75,7 +79,7 @@ public final class PublicVideoNotes {
         long count = number(page, "total", 0);
         long size = number(page, "size", 0);
         long current = number(page, "num", 0);
-        boolean hasMore = !entries.isEmpty() && requestedPage >= 1 && requestedPage < MAX_PAGE
+        boolean hasMore = requestedPage >= 1 && requestedPage < MAX_PAGE
                 && current == requestedPage && size > 0 && size <= PAGE_SIZE && current * size < count;
         return new Page(false, hasMore, entries);
     }

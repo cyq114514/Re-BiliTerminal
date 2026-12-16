@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.api;
 
 import com.RobinNotBad.BiliClient.model.Note;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -20,22 +21,28 @@ import okhttp3.ResponseBody;
 public final class PublicVideoNotesApi {
     private static final int MAX_RESPONSE = 384 * 1024;
 
-    private static class Client {
-        static final OkHttpClient INSTANCE = new OkHttpClient.Builder()
-                .cookieJar(CookieJar.NO_COOKIES)
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .retryOnConnectionFailure(false)
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
-                .callTimeout(8, TimeUnit.SECONDS)
-                .build();
+    private static OkHttpClient anonymousClient;
+
+    private static synchronized OkHttpClient client() {
+        if (anonymousClient == null) {
+            // Only borrow the old-device TLS socket settings, never the shared login stack.
+            anonymousClient = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                    .cookieJar(CookieJar.NO_COOKIES)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .retryOnConnectionFailure(false)
+                    .connectTimeout(5, TimeUnit.SECONDS)
+                    .readTimeout(5, TimeUnit.SECONDS)
+                    .callTimeout(8, TimeUnit.SECONDS)
+                    .build();
+        }
+        return anonymousClient;
     }
 
     private PublicVideoNotesApi() {}
 
     private static Call get(String url) {
-        return Client.INSTANCE.newCall(new Request.Builder().url(url).get()
+        return client().newCall(new Request.Builder().url(url).get()
                 .header("Accept", "application/json").build());
     }
 

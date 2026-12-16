@@ -4,6 +4,7 @@ import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
+import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -64,6 +65,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 音量键之间的百分比数字（用户反馈 2026-11-08：键和滑条挤一行会互相遮挡，拆成两行后补个读数） */
     private TextView volPercent;
     private TextView btnPlayMode;
+    private TextView btnAbLoop;
     private TextView btnSleepTimer;
     /** 顶栏倍速按钮文字：点开显示当前倍速，圆屏菜单标签走 contentDescription */
     private TextView speedText;
@@ -76,6 +78,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean dragging = false;
+    private Dialog fastLoadTip;
     private String lastCover = "";
 
     //R6 锁屏模式：纯黑覆盖层 + 时间/电量 + 常亮（手表熄屏会断网）+ 上滑解锁
@@ -151,9 +154,27 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         int minTouch = (int) (36 * density + 0.5f);      // 手表触控下限
         int sideBtn = Math.max((int) (widthPx * 0.20f), minTouch);
         int playBtn = Math.max((int) (widthPx * 0.26f), minTouch);
+        VideoCard item = AudioQueue.get().current();
+        boolean compactCache = item != null
+                && CacheAudioControls.pinFirst(item.localPath, widthPx, heightPx, density);
+        if (compactCache) {
+            int maxHeight = CacheAudioControls.heightCap(heightPx, density);
+            sideBtn = Math.min(sideBtn, maxHeight);
+            playBtn = Math.min(playBtn, maxHeight);
+        }
         applySize(findViewById(R.id.btnPrev), sideBtn, sideBtn);
         applySize(findViewById(R.id.btnNext), sideBtn, sideBtn);
         applyPlayButtonSize(playBtn, gap);
+        if (compactCache) {
+            View row = findViewById(R.id.controls);
+            if (row != null && row.getParent() instanceof android.widget.LinearLayout) {
+                android.widget.LinearLayout column = (android.widget.LinearLayout) row.getParent();
+                if (column.indexOfChild(row) > 0) {
+                    column.removeView(row);
+                    column.addView(row, 0);
+                }
+            }
+        }
     }
 
     private void applySize(android.view.View view, int width, int height) {
@@ -329,6 +350,16 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             btnPlayMode.setText(AudioQueue.playModeName(AudioQueue.get().getPlayMode()));
         }
 
+        btnAbLoop = findViewById(R.id.btnAbLoop);
+        if (btnAbLoop != null) {
+            btnAbLoop.setOnClickListener(v -> AudioPlayerService.cycleAbLoop());
+            btnAbLoop.setOnLongClickListener(v -> {
+                if (AudioPlayerService.getAbStartMs() < 0) return false;
+                AudioPlayerService.cancelAbLoop();
+                return true;
+            });
+        }
+
         //定时关闭：计时在服务里跑（退出本页仍生效），本页只负责选择与显示剩余
         btnSleepTimer = findViewById(R.id.btnSleepTimer);
         if (btnSleepTimer != null) {
@@ -375,11 +406,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
      * 关掉后下一次起播就退回直连，不需要重启应用。
      */
     private void maybeShowFastLoadTip() {
+        if (isFinishing() || isDestroyed()) return;
         if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED, false)) return;
         SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED, true);
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, true)) return;
 
-        new AdaptiveDialog.Builder(this)
+        fastLoadTip = new AdaptiveDialog.Builder(this)
                 .setTitle("听歌快速加载已开启")
                 .setMessage("为了让你切歌、拖动进度条更快，会把听过的音频缓存到本地。\n\n"
                         + "最多占用约 80MB 存储空间，超出后自动清理最久没听的；"
@@ -389,6 +421,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                     SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, false);
                     MsgUtil.showMsg("已关闭，可在设置里重新开启");
                 })
+                .setOnDismissListener(ignored -> fastLoadTip = null)
                 .show();
     }
 
@@ -425,6 +458,14 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             tvPosition.setText(formatTime(position));
         }
         tvDuration.setText(formatTime(duration));
+        if (btnAbLoop != null) {
+            int start = AudioPlayerService.getAbStartMs();
+            int end = AudioPlayerService.getAbEndMs();
+            btnAbLoop.setEnabled(duration > 1000 || start >= 0);
+            btnAbLoop.setText(end >= 0 ? getString(R.string.audio_ab_stop, formatTime(start), formatTime(end))
+                    : start >= 0 ? getString(R.string.audio_ab_set_b, formatTime(start))
+                    : getString(R.string.audio_ab_set_a));
+        }
         btnPlay.setImageResource(AudioPlayerService.isPlaying()
                 ? R.drawable.btn_player_pause : R.drawable.btn_player_play);
         if (lockScreenActive && lockTitle != null) lockTitle.setText(item.title);
@@ -438,7 +479,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         String folder = AudioQueue.get().getFolderName();
         String info = AudioQueue.get().positionText()
                 + (folder == null || folder.isEmpty() ? "" : " · " + folder);
-        if (AudioPlayerService.isResolving()) info = "正在解析音源…  " + info;
+        if (AudioPlayerService.isResolving()) {
+            boolean cached = item.localPath != null && !item.localPath.isEmpty();
+            info = (cached ? "正在加载缓存音频…  " : "正在解析音源…  ") + info;
+        }
         tvQueueInfo.setText(info);
 
         ensureLyrics(item);
@@ -998,6 +1042,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     @Override
     protected void onDestroy() {
+        if (fastLoadTip != null) {
+            fastLoadTip.dismiss();
+            fastLoadTip = null;
+        }
         handler.removeCallbacks(refreshRunnable);
         handler.removeCallbacks(lockDriftRunnable);
         if (volumeKeyHelper != null) volumeKeyHelper.cancel();

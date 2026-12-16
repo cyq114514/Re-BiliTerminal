@@ -157,7 +157,11 @@ public class RoundPagesTest {
                         assertInside(activity.findViewById(R.id.download_search));
                         assertInside(activity.findViewById(R.id.btn_batch));
                     } else if (type == SettingMainActivity.class) {
-                        assertInside(activity.findViewById(R.id.searchSetting));
+                        // 设置搜索有意保留整行卡片触区；卡片背景可触及圆边，
+                        // 但文字必须完整在圆内，且下方继续验证卡片能启动搜索。
+                        android.view.ViewGroup card = activity.findViewById(R.id.searchSetting);
+                        assertTrue(card.isShown());
+                        assertInside(card.getChildAt(0));
                     } else if (id == R.id.menu_scroll) {
                         list.scrollTo(0, 10000);
                         android.view.ViewGroup column = activity.findViewById(R.id.menu_layout);

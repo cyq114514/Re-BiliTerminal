@@ -31,6 +31,19 @@ public class PublicVideoNotesTest {
         assertThrows(IOException.class, () -> PublicVideoNotes.parseList("{\"code\":-101}", 1));
     }
 
+    @Test public void validPaginationSurvivesAllInvalidRowsAndStillHasABound() throws IOException {
+        String raw = "{\"code\":0,\"data\":{\"list\":[{\"cvid\":0},null],"
+                + "\"page\":{\"total\":2000,\"size\":20,\"num\":2}}}";
+        PublicVideoNotes.Page middle = PublicVideoNotes.parseList(raw, 2);
+        assertTrue(middle.entries.isEmpty());
+        assertTrue(middle.hasMore);
+        assertFalse(PublicVideoNotes.parseList(raw.replace("\"num\":2", "\"num\":50"), 50).hasMore);
+        assertThrows(IOException.class, () -> PublicVideoNotes.parseList(
+                "{\"code\":0,\"data\":{\"list\":{}}}", 1));
+        assertThrows(IOException.class, () -> PublicVideoNotes.parseList(
+                "{\"code\":0,\"data\":{}}", 1));
+    }
+
     @Test public void detailRejectsMismatchedAidsAndCvidsAndStripsUnneededFields() throws IOException {
         String raw = "{\"code\":0,\"data\":{\"cvid\":9,\"arc\":{\"oid\":234,\"bvid\":\"BVexample\"},"
                 + "\"title\":\"笔记\",\"content\":\"[]\",\"private_field\":\"never propagate\"}}";

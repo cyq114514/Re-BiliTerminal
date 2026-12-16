@@ -14,6 +14,7 @@ import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.AudioTrackPicker;
 import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
+import com.RobinNotBad.BiliClient.util.FixedPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.DashDecoderSupport;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingPlayerChooseActivity;
@@ -63,6 +64,7 @@ public class PlayerApi {
 
     public static class PlayUrlData {
         @SerializedName("quality") public int quality;
+        @SerializedName("format") public String format;
         @SerializedName("durl") public List<DurlItem> durl;
         @SerializedName("dash") public DashData dash;
         @SerializedName("last_play_cid") public long last_play_cid;
@@ -76,6 +78,7 @@ public class PlayerApi {
     }
 
     public static class DurlItem {
+        @SerializedName("size") public long size;
         @SerializedName("url") public String url;
         /** 备用地址：B 站对 1080P 的 mp4 首地址常常给 PCDN，官方 upos CDN 只出现在这里 */
         @SerializedName("backup_url") public List<String> backup_url;
@@ -307,7 +310,88 @@ public class PlayerApi {
     }
 
     /** 仅内置点播走双轨，外部播放器和缓存仍请求单文件。 */
+    public static final class PlaybackQualityUnavailable extends JSONException {
+        private final boolean decoderCheckFailed;
+
+        private PlaybackQualityUnavailable(int target, String reason, boolean decoderCheckFailed) {
+            super(reason + exactQualityLabel(target));
+            this.decoderCheckFailed = decoderCheckFailed;
+        }
+
+        public boolean isDecoderCheckFailed() {
+            return decoderCheckFailed;
+        }
+    }
+
+    private static String exactQualityLabel(int target) {
+        String label = PlaybackQualityPolicy.qualityLabel(target);
+        return label == null ? "画质档位 " + target : label;
+    }
+
+    /** Exact matching still runs the same URL, codec and device checks as ordinary playback. */
+    public static void getOnlineVideoExact(PlayerData data, int target, boolean singleFile)
+            throws IOException, JSONException {
+        requireOnlineVideoQuality(data, target, singleFile, false);
+    }
+
+    /** Only the explicit confirmation in the built-in player's quality menu may call this. */
+    public static void getOnlineVideoWithConfirmedQuality(PlayerData data, int target)
+            throws IOException, JSONException {
+        requireOnlineVideoQuality(data, target, false, true);
+    }
+
+    private static void requireOnlineVideoQuality(PlayerData data, int target, boolean singleFile,
+                                                  boolean allowUncheckedDecoder)
+            throws IOException, JSONException {
+        data.qn = data.requestedQn = target;
+        data.actualQn = 0;
+        data.timeStamp = 0;
+        clearDash(data);
+        clearDownloadCandidate(data);
+        if (singleFile) getVideo(data, false);
+        else fetchOnlineVideo(data, target, allowUncheckedDecoder);
+        if (!FixedPlaybackQuality.matches(target, data.actualQn) || data.videoUrls.isEmpty()) {
+            clearDash(data);
+            clearDownloadCandidate(data);
+            data.qn = target;
+            throw unavailableQuality(target);
+        }
+    }
+
+    public static PlaybackQualityUnavailable unavailableQuality(int target) {
+        return new PlaybackQualityUnavailable(target, "本次未获取到", false);
+    }
+
+    private static PlaybackQualityUnavailable decoderRejectedQuality(int target) {
+        return new PlaybackQualityUnavailable(target, "设备未通过兼容性检查：", true);
+    }
+
+    static boolean canTryUncheckedDecoder(DashVideoStream track, int target) {
+        return track != null && track.id == target && (track.codecid == 7 || track.codecid == 12)
+                && PlaybackQualityPolicy.choices(true).containsValue(target);
+    }
+
+    static boolean rejectedByDecoder(PlayerData data, int target) {
+        if (data.dashData == null || data.dashData.videoStreams == null) return false;
+        DashAudioStream audio = AudioTrackPicker.pick(data.dashData);
+        if (audio == null || audio.codecs == null || !audio.codecs.startsWith("mp4a")
+                || buildMediaCandidates(audio.baseUrl, audio.backupUrl).isEmpty()) return false;
+        boolean rejected = false;
+        for (DashVideoStream track : data.dashData.videoStreams) {
+            if (!canTryUncheckedDecoder(track, target)) continue;
+            if (buildMediaCandidates(track.baseUrl, track.backupUrl).isEmpty()) continue;
+            if (DashDecoderSupport.supports(track)) return false;
+            rejected = true;
+        }
+        return rejected;
+    }
+
     public static void getOnlineVideo(PlayerData data) throws IOException, JSONException {
+        fetchOnlineVideo(data, 0, false);
+    }
+
+    private static void fetchOnlineVideo(PlayerData data, int exactQuality, boolean allowUncheckedDecoder)
+            throws IOException, JSONException {
         if (data.isBangumi()) {
             getBangumi(data, IjkBackend.dashEnabled(), true, NetWorkUtil::getJson);
             return;
@@ -317,11 +401,17 @@ public class PlayerApi {
             try {
                 getVideoDash(data, 4048, true);
                 if (data.dashData == null) return; // getVideoDash already obtained durl
-                if (selectPlaybackTracks(data)) return;
+                if (selectOnlineDashTracks(data, exactQuality, allowUncheckedDecoder)) return;
+            } catch (PlaybackQualityUnavailable unavailable) {
+                throw unavailable;
             } catch (IOException | JSONException | RuntimeException unavailable) {
                 Logu.w("player", "DASH 取流失败，回退 MP4");
             }
             clearDash(data);
+            if (exactQuality > 0) {
+                clearDownloadCandidate(data);
+                data.qn = data.requestedQn = exactQuality;
+            }
         }
         getVideo(data, false);
     }
@@ -345,7 +435,28 @@ public class PlayerApi {
         data.timeStamp = 0;
     }
 
+    static boolean selectOnlineDashTracks(PlayerData data, int exactQuality) throws PlaybackQualityUnavailable {
+        return selectOnlineDashTracks(data, exactQuality, false);
+    }
+
+    static boolean selectOnlineDashTracks(PlayerData data, int exactQuality, boolean allowUncheckedDecoder)
+            throws PlaybackQualityUnavailable {
+        boolean playable = selectPlaybackTracks(data, allowUncheckedDecoder ? exactQuality : 0);
+        if (exactQuality == 0 || (playable && data.actualQn == exactQuality)) return playable;
+
+        boolean decoderRejected = rejectedByDecoder(data, exactQuality);
+        clearDash(data);
+        clearDownloadCandidate(data);
+        data.qn = exactQuality;
+        if (decoderRejected) throw decoderRejectedQuality(exactQuality);
+        throw unavailableQuality(exactQuality);
+    }
+
     static boolean selectPlaybackTracks(PlayerData data) {
+        return selectPlaybackTracks(data, 0);
+    }
+
+    private static boolean selectPlaybackTracks(PlayerData data, int uncheckedTarget) {
         DashAudioStream audio = AudioTrackPicker.pick(data.dashData);
         if (audio == null || audio.codecs == null || !audio.codecs.startsWith("mp4a")) return false;
         ArrayList<String> sounds = buildMediaCandidates(audio.baseUrl, audio.backupUrl);
@@ -358,6 +469,21 @@ public class PlayerApi {
                 if (!DashDecoderSupport.supports(track)) continue;
                 ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
                 if (!pictures.isEmpty()) streams.put(track.id, pictures);
+            }
+        }
+        // Try an unchecked stream only for the exact quality explicitly confirmed by the user.
+        // Still prefer any checked candidate of that quality; do not accept new codecs or raw URLs.
+        if (uncheckedTarget > 0 && data.qn == uncheckedTarget && !streams.containsKey(uncheckedTarget)) {
+            for (int codec : new int[]{7, 12}) {
+                for (DashVideoStream track : data.dashData.videoStreams) {
+                    if (!canTryUncheckedDecoder(track, uncheckedTarget) || track.codecid != codec) continue;
+                    ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
+                    if (!pictures.isEmpty()) {
+                        streams.put(uncheckedTarget, pictures);
+                        break;
+                    }
+                }
+                if (streams.containsKey(uncheckedTarget)) break;
             }
         }
         Map<String, Integer> levels = PlaybackQualityPolicy.choices(true);
@@ -549,9 +675,39 @@ public class PlayerApi {
         getVideo(playerData, download, PlayerApi::fetchVideoPlayUrl);
     }
 
+    public static final class SegmentedDownload extends JSONException {
+        private SegmentedDownload() {
+            super("暂不支持缓存分段视频");
+        }
+    }
+
+    /** 只在普通缓存启用续传时调用。返回服务端确认的单文件字节数，0 表示只能整份下载。 */
+    public static long getMp4ForDownload(PlayerData data) throws IOException, JSONException {
+        return getMp4ForDownload(data, PlayerApi::fetchVideoPlayUrl);
+    }
+
+    static long getMp4ForDownload(PlayerData data, VideoRequest request) throws IOException, JSONException {
+        // 强制重新取流，不能用预取候选数量推断原始 durl 分段数。
+        data.timeStamp = 0;
+        PlayUrlData raw = loadVideo(data, true, request);
+        if (raw == null || raw.durl.size() != 1) {
+            clearDownloadCandidate(data);
+            data.timeStamp = 0;
+            throw new SegmentedDownload();
+        }
+        if (data.actualQn <= 0 || data.actualQn != data.qn || raw.format == null
+                || !raw.format.matches("mp4[0-9]*")) return 0;
+        return Math.max(0, raw.durl.get(0).size);
+    }
+
     static void getVideo(PlayerData playerData, boolean download, VideoRequest request)
             throws IOException, JSONException {
-        if (!prepareSingleFileRequest(playerData, download, System.currentTimeMillis())) return;
+        loadVideo(playerData, download, request);
+    }
+
+    private static PlayUrlData loadVideo(PlayerData playerData, boolean download, VideoRequest request)
+            throws IOException, JSONException {
+        if (!prepareSingleFileRequest(playerData, download, System.currentTimeMillis())) return null;
         playerData.danmakuUrl = "https://comment.bilibili.com/" + playerData.cid + ".xml";
         boolean html5 = !download && "mtvPlayer".equals(SharedPreferencesUtil.getString("player", ""));
         String url = "https://api.bilibili.com/x/player/wbi/playurl?avid=" + playerData.aid + "&cid=" + playerData.cid + (html5 ? "&high_quality=1" : "") + "&qn=" + playerData.qn + "&fnval=1&fnver=0&platform=" + (html5 ? "html5" : "pc") + "&voice_balance=1&gaia_source=pre-load&isGaiaAvoided=true";
@@ -560,7 +716,7 @@ public class PlayerApi {
         if (resp == null || !resp.isSuccess() || resp.data == null) throw new JSONException("获取播放地址失败");
         PlayUrlData data = resp.data;
         playerData.durationMs = data.timelength;  //弹幕分段数按真实时长算（F4）
-        if (data.durl == null || data.durl.isEmpty()) throw new JSONException("durl is empty");
+        if (data.durl == null || data.durl.isEmpty() || data.durl.get(0) == null) throw new JSONException("durl is empty");
         playerData.actualQn = data.quality > 0 ? data.quality : 0;
         if (IjkBackend.supportsDash() && !download && playerData.actualQn > 0) playerData.qn = playerData.actualQn;
         playerData.videoUrls = buildMediaCandidates(data.durl.get(0).url, data.durl.get(0).backup_url);
@@ -578,6 +734,7 @@ public class PlayerApi {
         // 只有成功取得地址才能命中后续预取缓存。
         if (playerData.videoUrl == null || playerData.videoUrl.isEmpty()) throw new JSONException("empty video URL");
         playerData.timeStamp = System.currentTimeMillis();
+        return data;
     }
 
     /** 分P 列表项（音频队列展开多P 时用） */
@@ -625,12 +782,20 @@ public class PlayerApi {
         getBangumi(data, !fallback && IjkBackend.dashEnabled(), false, NetWorkUtil::getJson);
     }
 
+    /** Same exact manual selection policy for the built-in PGC player. */
+    public static void reloadBangumiForManualQuality(PlayerData data, boolean allowUncheckedDecoder)
+            throws IOException, JSONException {
+        getBangumi(data, IjkBackend.dashEnabled(), false, NetWorkUtil::getJson,
+                data.qn, allowUncheckedDecoder);
+    }
+
     interface PgcRequest {
         JSONObject get(String url) throws IOException, JSONException;
     }
 
     private static PgcPlayUrlData requestBangumiV2(PlayerData data, NetWorkUtil.FormData params,
-                                                  boolean dash, PgcRequest request) throws IOException, JSONException {
+                                                  boolean dash, PgcRequest request, int manualQuality,
+                                                  boolean allowUncheckedDecoder) throws IOException, JSONException {
         params.put("fnval", dash ? 4048 : 1);
         if (dash) params.put("fourk", 1);
         else params.remove("fourk");
@@ -640,7 +805,16 @@ public class PlayerApi {
         PlayUrlData stream = result == null ? null : result.video_info;
         if (dash && stream != null && stream.dash != null) {
             data.dashData = stream.dash;
-            if (!selectPlaybackTracks(data)) clearDash(data);
+            boolean picked = selectPlaybackTracks(data, allowUncheckedDecoder ? manualQuality : 0);
+            if (!picked || (manualQuality > 0 && data.actualQn != manualQuality)) {
+                boolean rejected = manualQuality > 0 && rejectedByDecoder(data, manualQuality);
+                clearDash(data);
+                if (manualQuality > 0) {
+                    clearDownloadCandidate(data);
+                    data.qn = manualQuality;
+                }
+                if (rejected) throw decoderRejectedQuality(manualQuality);
+            }
         }
         return result;
     }
@@ -682,6 +856,12 @@ public class PlayerApi {
      */
     static void getBangumi(PlayerData playerData, boolean dash, boolean resume, PgcRequest request)
             throws IOException, JSONException {
+        getBangumi(playerData, dash, resume, request, 0, false);
+    }
+
+    static void getBangumi(PlayerData playerData, boolean dash, boolean resume, PgcRequest request,
+                           int manualQuality, boolean allowUncheckedDecoder)
+            throws IOException, JSONException {
         clearDash(playerData);
         playerData.actualQn = 0;
         String session = ToolsUtil.md5(String.valueOf(System.currentTimeMillis() - SystemClock.currentThreadTimeMillis()));
@@ -705,7 +885,9 @@ public class PlayerApi {
             PgcPlayUrlData v2 = null;
             if (dash) {
                 try {
-                    v2 = requestBangumiV2(playerData, params, true, request);
+                    v2 = requestBangumiV2(playerData, params, true, request, manualQuality, allowUncheckedDecoder);
+                } catch (PlaybackQualityUnavailable unavailable) {
+                    throw unavailable;
                 } catch (JSONException | RuntimeException unavailable) {
                     clearDash(playerData);
                     Logu.w("player", "番剧 DASH 解析失败，回退 MP4");
@@ -713,7 +895,7 @@ public class PlayerApi {
             }
             // 优先复用响应自带的 durl。双轨不可用时仍先请求 v2，保留集级进度与片头片尾。
             if (playerData.dashData == null && (v2 == null || !hasDurl(v2.video_info))) {
-                v2 = requestBangumiV2(playerData, params, false, request);
+                v2 = requestBangumiV2(playerData, params, false, request, 0, false);
             }
             if (v2 != null) {
                 stream = v2.video_info;
@@ -735,6 +917,8 @@ public class PlayerApi {
                     }
                 }
             }
+        } catch (PlaybackQualityUnavailable unavailable) {
+            throw unavailable;
         } catch (IOException e) {
             //网络层失败（超时/断网）时不再回退 v1：getJson 内部自带重试（api_retry_max_times，默认 5 次），
             //v2 已经把重试额度用完，再对 v1 重复一轮只会把"起播失败"的等待翻倍，而结果必然相同
@@ -1016,6 +1200,7 @@ public class PlayerApi {
         switch (playerChoice) {
             case "terminalPlayer":
                 intent.setClass(context, PlayerActivity.class);
+                if (playerData.isLive()) intent.putStringArrayListExtra("liveRoutes", playerData.videoUrls);
                 if (IjkBackend.supportsDash() && (playerData.isVideo() || playerData.isBangumi())) {
                     intent.putStringArrayListExtra("videoCandidates", playerData.videoUrls);
                     if (playerData.dashData != null) {
@@ -1167,7 +1352,36 @@ public class PlayerApi {
     }
 
     public static long getInteractionGraphVersion(long aid, long cid) throws IOException, JSONException {
-        String json = NetWorkUtil.getJson(ConfInfoApi.signWBI("https://api.bilibili.com/x/player/wbi/v2?aid=" + aid + "&cid=" + cid)).toString();
+        return legacyInteractionGraphVersion(requestInteractionGraph(aid, cid));
+    }
+
+    public static final class PlaybackInteractionGraph {
+        public final long graphVersion;
+        public final boolean confirmedOrdinaryForBatteryAudio;
+
+        private PlaybackInteractionGraph(long graphVersion, boolean confirmedOrdinaryForBatteryAudio) {
+            this.graphVersion = graphVersion;
+            this.confirmedOrdinaryForBatteryAudio = confirmedOrdinaryForBatteryAudio;
+        }
+    }
+
+    /** Same request as legacy interaction discovery; fail closed for the optional battery offer. */
+    public static PlaybackInteractionGraph getPlaybackInteractionGraph(long aid, long cid)
+            throws IOException, JSONException {
+        String json = requestInteractionGraph(aid, cid);
+        long graphVersion = legacyInteractionGraphVersion(json);
+        com.google.gson.JsonObject response = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+        boolean ordinary = BatteryAudioGraphEvidence.classify(response, aid, cid)
+                == BatteryAudioGraphEvidence.Kind.ORDINARY;
+        return new PlaybackInteractionGraph(graphVersion, graphVersion == 0 && ordinary);
+    }
+
+    private static String requestInteractionGraph(long aid, long cid) throws IOException, JSONException {
+        return NetWorkUtil.getJson(ConfInfoApi.signWBI(
+                "https://api.bilibili.com/x/player/wbi/v2?aid=" + aid + "&cid=" + cid)).toString();
+    }
+
+    private static long legacyInteractionGraphVersion(String json) {
         SubtitleLinkData data = GsonUtil.fromJson(json, SubtitleLinkData.class);
         return (data != null && data.data != null && data.data.interaction != null) ? data.data.interaction.graph_version : 0;
     }

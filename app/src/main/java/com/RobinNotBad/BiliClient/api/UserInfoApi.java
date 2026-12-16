@@ -432,12 +432,14 @@ public class UserInfoApi {
         return GsonUtil.fromJson(Objects.requireNonNull(NetWorkUtil.post(url, arg, NetWorkUtil.webHeaders).body()).string(), ApiResponse.class).code;
     }
 
-    public static void exitLogin() {
-        //正式的注销端点是 POST + csrf：GET 不带参数调不动它，服务端会话（含 refresh_token）不会被失效
-        try {
-            String csrf = NetWorkUtil.getInfoFromCookie("bili_jct", SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, ""));
-            NetWorkUtil.post("https://passport.bilibili.com/login/exit/v2", "csrf=" + csrf, NetWorkUtil.webHeaders);
-        } catch (Exception ignored) {}
+    public static void exitLogin(WebSession previous) {
+        // 退出请求只带旧会话，不读取清除之后或其他账号的全局 Cookie。
+        if (previous.csrf.isEmpty()) return;
+        String form = new NetWorkUtil.FormData().put("csrf", previous.csrf).toString();
+        try (okhttp3.Response ignored = NetWorkUtil.requestWebSession(
+                "https://passport.bilibili.com/login/exit/v2", form, previous.cookies)) {
+            // 退出响应不写回全局 Cookie。
+        } catch (IOException ignored) {}
     }
 
     public static int addContract(long upMid) throws IOException, JSONException {

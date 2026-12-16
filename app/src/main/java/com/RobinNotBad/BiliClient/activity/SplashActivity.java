@@ -5,9 +5,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.text.TextUtils;
 import android.util.Log;
-import android.util.Pair;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
@@ -28,12 +26,9 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PrivacyLockUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.MenuVisibility;
 
-import org.json.JSONException;
-
-import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
@@ -48,7 +43,7 @@ public class SplashActivity extends Activity {
      * 「启动首页」设为「主菜单」时 {@link #launchPageKey()} 的返回值（哨兵值）。
      * 取值刻意带下划线，避免与 {@link MenuActivity#btnNames} 里的任何 key 冲突。
      */
-    static final String LAUNCH_MENU = "__launch_menu__";
+    static final String LAUNCH_MENU = MenuVisibility.LAUNCH_MENU;
 
     private TextView splashTextView;
     private int splashFrame;
@@ -156,15 +151,23 @@ public class SplashActivity extends Activity {
      * {@link #onActivityResult} 再完整跑一遍——所以这个方法必须可重入、无副作用残留。
      */
     private void runStartupFlow(final long splashStartMs) {
-        CenterThreadPool.run(() -> {
-            // ===== 第零步：隐私锁 —— 开着就先验密码，启动链其余动作全部押后 =====
-            //伪装模式下不走这里（桌面图标直接开计算器页），这条闸门只管「图标还是本应用」的启动
-            if (needsPrivacyUnlock()) {
-                runOnUiThread(() -> startActivityForResult(
-                        new Intent(SplashActivity.this, CalculatorActivity.class), REQUEST_UNLOCK));
-                return;
-            }
+        // 隐私锁先验密码。首次设置是本地页面，不能排在后台网络工作之后。
+        if (needsPrivacyUnlock()) {
+            startActivityForResult(new Intent(this, CalculatorActivity.class), REQUEST_UNLOCK);
+            return;
+        }
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.setup, false)) {
+            if (isFinishing() || isDestroyed()) return;
+            startActivity(new Intent(this, SetupUIActivity.class));
+            applyNoTransition();
+            interruptSplash();
+            finish();
+            // 为后续登录/推荐准备设备 Cookie，但不让首启页面等这个请求。
+            if (NetWorkUtil.isNetworkAvailable(this)) CenterThreadPool.run(this::warmUpDeviceCookies);
+            return;
+        }
 
+        CenterThreadPool.run(() -> {
             // ===== 第一步：只做本地决策，不碰网络 =====
             // 旧实现把「Cookie 续期」和「bilibili.com 取 Cookie」两个 HTTP 请求串在 startActivity 之前，
             // 冷启动要多等两个 RTT（连接超时 8s、读超时 16s），弱网/手表上就是开屏慢的主因。
@@ -175,23 +178,9 @@ public class SplashActivity extends Activity {
                     resumeIntents = restore;
             }
 
-            //有 Cookie 时是纯本地（首启才会联网生成 buvid），必须赶在首屏请求之前
-            NetWorkUtil.refreshHeaders();
-
-            if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.setup, false)) {
-                //没完成初次设置：直接进设置页，不必等任何网络请求
-                runOnUiThread(() -> {
-                    startActivity(new Intent(SplashActivity.this, SetupUIActivity.class));
-                    applyNoTransition();
-                    interruptSplash();
-                    finish();
-                });
-                return;
-            }
-
+            // 首屏需要已有的登录信息，但缺少匿名设备 Cookie 不应阻塞开屏。
+            NetWorkUtil.updateWebHeaders();
             final boolean online = NetWorkUtil.isNetworkAvailable(SplashActivity.this);
-            //首启 buvid 还没生成：首个页面的请求需要它，这一次仍然先补齐再进（一次性代价）
-            final boolean needCookieBootstrap = SharedPreferencesUtil.getString("buvid3", "").isEmpty();
 
             if (!online) {
                 //离线：以前要等上面两个请求各自超时才走到兜底，现在瞬时判定，直接进恢复链/本地库
@@ -200,26 +189,6 @@ public class SplashActivity extends Activity {
                 startRestoreChain(resumeIntents);
                 CenterThreadPool.run(() -> AppInfoApi.checkVersion(SplashActivity.this));
                 return;
-            }
-
-            if (needCookieBootstrap) {
-                try {
-                    if (SharedPreferencesUtil.getLong("mid", 0) != 0) checkCookieRefresh();
-                    CookiesApi.checkCookies();
-                } catch (IOException e) {
-                    startFallbackAfterNetworkError(e, resumeIntents);
-                    return;
-                } catch (JSONException e) {
-                    runOnUiThread(() -> {
-                        MsgUtil.err(e);
-                        interruptSplash();
-                    });
-                    startRestoreChain(resumeIntents);
-                    return;
-                } catch (Exception e) {
-                    startFallbackAfterNetworkError(e, resumeIntents);
-                    return;
-                }
             }
 
             //「启动时等待请求完成」：默认关闭，开屏秒进（1.2.3 起的行为）。
@@ -237,7 +206,7 @@ public class SplashActivity extends Activity {
 
             Log.d("startup", "进入首屏：距离开屏 onCreate "
                     + (android.os.SystemClock.uptimeMillis() - splashStartMs) + "ms（online=" + online
-                    + "，bootstrap=" + needCookieBootstrap + "，wait=" + waitForRequests + "）");
+                    + "，wait=" + waitForRequests + "）");
 
             // ===== 第三步：网络校验全部挪到首屏之后，不再挡开屏（等待模式下这里已经跑过了） =====
             if (!waitForRequests) CenterThreadPool.run(this::runStartupChecks);
@@ -352,81 +321,40 @@ public class SplashActivity extends Activity {
         });
     }
 
-    /** 菜单排序里的第一个入口（原逻辑原样搬出来，行为不变） */
+    /** First visible destination from the saved menu order. */
     private String firstActivityFromMenuSort() {
-        String firstActivity = null;
         String sortConf = SharedPreferencesUtil.getString(SharedPreferencesUtil.MENU_SORT, "");
-        if (!TextUtils.isEmpty(sortConf)) {
-            String[] splitName = sortConf.split(";");
-            for (String name : splitName) {
-                if (!MenuActivity.btnNames.containsKey(name)) {
-                    for (Map.Entry<String, Pair<String, Class<? extends InstanceActivity>>> entry : MenuActivity.btnNames.entrySet()) {
-                        firstActivity = entry.getKey();
-                        break;
-                    }
-                } else {
-                    firstActivity = name;
-                }
-                break;
-            }
-        } else {
-            for (Map.Entry<String, Pair<String, Class<? extends InstanceActivity>>> entry : MenuActivity.btnNames.entrySet()) {
-                firstActivity = entry.getKey();
-                break;
-            }
+        boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+        for (String name : MenuVisibility.sortedKeys(sortConf, MenuActivity.btnNames.keySet())) {
+            if (MenuVisibility.selectable(name, signedIn)) return name;
         }
-        if (firstActivity == null) firstActivity = "recommend";
-        return firstActivity;
+        return "recommend";
     }
 
-    /**
-     * 「启动首页」设置解析成菜单 key。
-     *
-     * <p>设置里存的是菜单项序号（0 = 跟随菜单排序），与 {@link MenuActivity#btnNames} 的插入顺序一一对应。
-     * 设置项的选项在末尾追加了一个「主菜单」，其下标恒为 {@code btnNames.size() + 1}，
-     * 返回 {@link #LAUNCH_MENU} 表示直接开菜单页本身。
-     *
-     * @return null 表示没有指定，仍按菜单排序走
-     */
+    /** Read stable startup IDs independently of current menu ordering. */
     static String launchPageKey() {
-        //多选项设置按 int 下标存（见 SettingsAdapter.bindMulti），读侧同口径
-        int index = SharedPreferencesUtil.getInt(SharedPreferencesUtil.LAUNCH_PAGE, 0);
-        if (index <= 0) return null;
-        //「主菜单」选项在 SettingPrefActivity 里追加于所有菜单入口之后：
-        //下标 0 = 跟随菜单排序，1..size() = 各菜单项，size()+1 = 主菜单
-        if (index == MenuActivity.btnNames.size() + 1) return LAUNCH_MENU;
-        int i = 1;
-        for (String key : MenuActivity.btnNames.keySet()) {
-            if (i == index) return key;
-            i++;
-        }
-        return null;
-    }
-
-    /** 网络异常时保持旧行为：提示 + 整链恢复（恢复点已在联网检查前被消费清空）。 */
-    private void startFallbackAfterNetworkError(Exception e, final List<Intent> resumeIntents) {
-        runOnUiThread(() -> {
-            MsgUtil.err(e);
-            interruptSplash();
-            if (splashTextView != null) splashTextView.setText("网络错误");
-        });
-        //指定了「启动首页」时，断网也照样进那一页（用户反馈 2026-11-07）；
-        //没指定才走原来的恢复栈/本地缓存兜底
-        if (launchPageKey() != null) {
-            startMainPage();
-        } else {
-            startRestoreChain(resumeIntents);
-        }
-        CenterThreadPool.run(() -> AppInfoApi.checkVersion(SplashActivity.this));
+        String key = MenuVisibility.launchKey(SharedPreferencesUtil.getInt(SharedPreferencesUtil.LAUNCH_PAGE, 0));
+        if (MenuVisibility.LAUNCH_FOLLOW_ORDER.equals(key)) return null;
+        if (LAUNCH_MENU.equals(key)) return LAUNCH_MENU;
+        boolean signedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0;
+        return MenuActivity.btnNames.containsKey(key) && MenuVisibility.selectable(key, signedIn)
+                ? key : "recommend";
     }
 
     /**
-     * 首屏之后的启动校验：Cookie 续期、Cookie 刷新、更新检查。
-     *
-     * <p>这三件事原来全部串在 startActivity 之前，是开屏慢的直接原因：首屏要先等两个 B 站接口
-     * 往返。挪到这里之后它们只影响提示与红点，不影响进入速度；任一失败也只在日志里留痕。
+     * 异步准备设备 Cookie；匿名网络请求不属于开屏上的本地决策。
      */
+    private void warmUpDeviceCookies() {
+        try {
+            NetWorkUtil.refreshHeaders();
+        } catch (Throwable t) {
+            Log.e("startup", "设备 Cookie 初始化失败", t);
+        }
+    }
+
+    /** 默认进入首屏后执行，只有用户主动打开等待选项时才短暂等待。 */
     private void runStartupChecks() {
+        warmUpDeviceCookies();
         try {
             if (SharedPreferencesUtil.getLong("mid", 0) != 0) {
                 //force=false：1 小时节流。续期窗口以天计，而 CookieRefresher.startPeriodicCheck()
@@ -499,19 +427,6 @@ public class SplashActivity extends Activity {
             overridePendingTransition(0, 0);
         } catch (Throwable ignored) {
         }
-    }
-
-    /**
-     * 启动时的刷新检查。
-     *
-     * <p>调度与失败分流全部收敛到 {@link CookieRefresher}：force=true 保持与修复前一致的行为
-     * （每次启动都查一次），但「刷新失败」不再清空本地凭证——只有服务端明确否定凭证时才清理。
-     * 修复前这里是 refreshCookie() 返回 false 就直接 resetLogin()，一次网络抖动即等于登出。
-     */
-    private void checkCookieRefresh() {
-        //force=false：Cookie 续期窗口以天计，CookieRefresher.startPeriodicCheck() 每小时已经查一次，
-        //原来每次启动都 force 等于白等一个 RTT。首屏之后的后台校验也走节流版本
-        CookieRefresher.check(false);
     }
 
     @SuppressLint("SetTextI18n")

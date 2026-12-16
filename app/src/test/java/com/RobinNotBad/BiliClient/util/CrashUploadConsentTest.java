@@ -56,6 +56,45 @@ public class CrashUploadConsentTest {
         client.set(null, previousClient);
     }
 
+    @Test public void freshInstallAndLegacyAutoEnableDoNotAuthorizeDiagnostics() throws Exception {
+        JSONObject report = new JSONObject();
+        assertFalse(CrashReportUtil.isEnabled());
+        assertFalse(CrashReportUtil.isUsageStatsEnabled());
+
+        prefs.edit().putBoolean("crash_report_enable", true)
+                .putBoolean("crash_report_notice_121", true)
+                .putBoolean("usage_stats_enable", true).commit();
+        assertFalse(CrashUploader.submit(context, report));
+        assertFalse(CrashUploader.postUsageStats(context, report));
+        assertEquals(0, posts.get());
+        assertEquals(0, CrashUploader.pendingCount(context));
+    }
+
+    @Test public void settingsImportAndMalformedPreferenceCannotGrantConsent() throws Exception {
+        JSONObject backup = new JSONObject().put(KEY, true)
+                .put(SharedPreferencesUtil.USAGE_STATS_ENABLE, true)
+                .put(CrashReportUtil.KEY_NOTICE_SHOWN, true);
+        assertEquals(0, SettingsBackupUtil.importFromJson(backup.toString()));
+        assertFalse(prefs.contains(CrashReportUtil.KEY_NOTICE_SHOWN));
+        prefs.edit().putString(KEY, "true").commit();
+        assertFalse(CrashReportUtil.isEnabled());
+        assertFalse(CrashReportUtil.isUsageStatsEnabled());
+    }
+
+    @Test public void statisticsAndCrashUploadsRequireSeparateConsent() throws Exception {
+        JSONObject report = new JSONObject();
+        prefs.edit().putBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, true).commit();
+        assertTrue(CrashUploader.postUsageStats(context, report));
+        assertFalse(CrashUploader.submit(context, report));
+        assertEquals(1, posts.get());
+
+        prefs.edit().putBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, false)
+                .putBoolean(KEY, true).commit();
+        assertFalse(CrashUploader.postUsageStats(context, report));
+        assertTrue(CrashUploader.submit(context, report));
+        assertEquals(2, posts.get());
+    }
+
     @Test public void disabledBeforeNoticeBlocksEveryEntryAndRetainsQueuedFile() throws Exception {
         JSONObject report = new JSONObject().put("type", "java");
         File queued = CrashUploader.enqueue(context, report);
@@ -75,6 +114,8 @@ public class CrashUploadConsentTest {
     }
 
     @Test public void disablingDuringProxyAttemptDoesNotRetryOrPenalizeTheQueue() throws Exception {
+        // Start with explicit consent so this still exercises cancellation of an actual in-flight call.
+        CrashReportUtil.setEnabled(context, true);
         installFake(() -> CrashReportUtil.setEnabled(context, false), 503);
         File queued = CrashUploader.enqueue(context, new JSONObject().put("type", "java"));
         assertNotNull(queued);

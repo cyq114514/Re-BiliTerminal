@@ -319,20 +319,33 @@ public class FavoriteApi {
      * @return 0 = 还有下一页；1 = 已到末尾/没有更多
      */
     public static int getFolderVideos(long mediaId, int page, String order, ArrayList<VideoCard> videoList) throws IOException, JSONException {
-        String url = "https://api.bilibili.com/x/v3/fav/resource/list" + new NetWorkUtil.FormData()
+        // Preserve the old no-search overload's pagination contract for background audio queues.
+        int result = getFolderVideos(mediaId, page, order, "", videoList);
+        return result < 0 ? 1 : result;
+    }
+
+    static String folderVideosUrl(long mediaId, int page, String order, String keyword) {
+        return "https://api.bilibili.com/x/v3/fav/resource/list" + new NetWorkUtil.FormData()
                 .setUrlParam(true)
                 .put("media_id", mediaId)
                 .put("pn", page)
                 .put("ps", FOLDER_PAGE_SIZE)
-                .put("keyword", "")
+                .put("keyword", keyword == null ? "" : keyword)
                 .put("order", order)
                 .put("type", 0)
                 .put("tid", 0)
                 .put("platform", "web");
+    }
+
+    /** Returns -1 on a server-side failure, 0 when there are more rows and 1 at the end. */
+    public static int getFolderVideos(long mediaId, int page, String order, String keyword,
+                                      ArrayList<VideoCard> videoList) throws IOException, JSONException {
+        String url = folderVideosUrl(mediaId, page, order, keyword);
         String json = NetWorkUtil.getJson(url).toString();
         ApiResponse<V3ResourceListData> resp = GsonUtil.fromJson(json,
                 new com.google.gson.reflect.TypeToken<ApiResponse<V3ResourceListData>>(){}.getType());
-        if (resp == null || !resp.isSuccess() || resp.data == null || resp.data.medias == null) return 1;
+        if (resp == null || !resp.isSuccess() || resp.data == null) return -1;
+        if (resp.data.medias == null) return 1;
 
         for (V3Media item : resp.data.medias) {
             if (item == null) continue;

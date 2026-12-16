@@ -2,7 +2,6 @@ package com.RobinNotBad.BiliClient.activity.settings;
 
 import android.annotation.SuppressLint;
 import android.os.Bundle;
-import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -26,7 +25,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 搜索类别排序页：拖拽调整搜索页各分类（视频/番剧/专栏/用户/直播）在 ViewPager 里的左右顺序。
+ * 搜索类别排序页：拖拽调整搜索页各分类（视频/番剧/电影/专栏/用户/直播）在 ViewPager 里的左右顺序。
  *
  * <p>与「菜单排序」（{@link SortSettingActivity}）同一套路，差异有三：
  * ① 视频钉死在第一位（长按入口与拖拽回调双重拦截 0 位）；
@@ -36,20 +35,21 @@ import java.util.Objects;
  *
  * <p>存储格式与 MENU_SORT 相同：分号分隔的类别键序（如 video;bangumi;article;user;live）。
  * 容忍式解析：保存的每一项都必须是已知类别，默认表里新增、老配置里还没有的类别按默认顺序
- * 补在末尾——以后加新分类不会把老用户排好的顺序整份作废（MenuActivity.parseSortConf 同教训）。
+ * 按默认位置补齐，不会把老用户排好的顺序整份作废（MenuActivity.parseSortConf 同教训）。
  */
 public class SearchSortActivity extends BaseActivity {
 
     /** 视频钉在首位：进搜索页先看视频结果是主场景。 */
     public static final int FIXED_POSITION = 0;
 
-    public static final String[] DEFAULT_ORDER = {"video", "bangumi", "article", "user", "live"};
+    public static final String[] DEFAULT_ORDER = {"video", "bangumi", "movie", "article", "user", "live"};
 
     /** 类别键 → 显示名。用 LinkedHashMap 固定默认顺序，新增类别往尾部加。 */
     public static final Map<String, String> CATEGORY_NAMES = new LinkedHashMap<String, String>() {
         {
             put("video", "视频");
             put("bangumi", "番剧");
+            put("movie", "电影");
             put("article", "专栏");
             put("user", "用户");
             put("live", "直播");
@@ -69,18 +69,23 @@ public class SearchSortActivity extends BaseActivity {
      * SearchActivity 用它构建 fragmentList——这是排序的唯一解析入口，改格式只改这里。
      */
     public static List<String> loadOrderedKeys() {
+        return parseOrder(getSortConf());
+    }
+
+    static List<String> parseOrder(String sortConf) {
         List<String> keys = new ArrayList<>();
         keys.add("video"); //钉死首位
-        String sortConf = getSortConf();
-        if (!TextUtils.isEmpty(sortConf)) {
+        if (sortConf != null && !sortConf.isEmpty()) {
             for (String key : sortConf.split(";")) {
                 if (key.equals("video") || !CATEGORY_NAMES.containsKey(key)) continue;
                 if (!keys.contains(key)) keys.add(key);
             }
         }
-        //本次新增、老配置里还没有的类别按默认顺序补在末尾
+        //旧配置保持原顺序；新增的电影默认插在番剧后，已有新版自定义顺序照常保留。
         for (String key : DEFAULT_ORDER) {
-            if (!keys.contains(key)) keys.add(key);
+            if (keys.contains(key)) continue;
+            if ("movie".equals(key)) keys.add(keys.indexOf("bangumi") + 1, key);
+            else keys.add(key);
         }
         return keys;
     }

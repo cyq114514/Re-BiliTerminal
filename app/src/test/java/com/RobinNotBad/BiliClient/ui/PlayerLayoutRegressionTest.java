@@ -72,6 +72,27 @@ public class PlayerLayoutRegressionTest {
         assertEquals("收起控制栏后左侧按钮不能改尺寸", sideHeight, seekBack.getHeight());
     }
 
+    @Test
+    public void modernBottomButtonsKeepClearOfRoundFooterPadding() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        activity.setTheme(R.style.Theme_NoSwipe);
+        View root = LayoutInflater.from(activity).inflate(R.layout.activity_player, null, false);
+        activity.setContentView(root);
+
+        View footer = root.findViewById(R.id.bottom_buttons);
+        View play = root.findViewById(R.id.button_video);
+        // 圆屏 initUI 会添加底边内距。按钮行不能在这块留白中再垂直居中一次。
+        footer.setPadding(48, 0, 48, 24);
+        int size = View.MeasureSpec.makeMeasureSpec(384, View.MeasureSpec.EXACTLY);
+        root.measure(size, size);
+        root.layout(0, 0, 384, 384);
+
+        assertEquals(footer.getTop(), yInRoot(play) - yInRoot((View) footer.getParent()));
+        assertTrue(yInRoot(play) + play.getHeight()
+                <= yInRoot(footer) + footer.getHeight() - footer.getPaddingBottom());
+        assertEquals(play.getWidth(), play.getHeight());
+    }
+
     private static void layout(View root) {
         int w = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY);
         int h = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY);

@@ -1,6 +1,11 @@
 package com.RobinNotBad.BiliClient.activity.user.favorite;
 
 import android.annotation.SuppressLint;
+import android.app.Dialog;
+import android.text.InputType;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
@@ -39,6 +44,12 @@ import java.util.Set;
 
 public class FavoriteVideoListActivity extends RefreshListActivity {
 
+    private static final String STATE_KEYWORD = "favorite_search_keyword";
+    private static final String STATE_ORDER = "favorite_search_order";
+    private String keyword = "";
+    private TextView searchAction, moreAction;
+    private int requestGeneration;
+    private long lastDeleteAid = -1;
     private long mid;
     private long fid;
     /** v3 内容接口（x/v3/fav/resource/list）只认 media_id，fid 仅作兜底换算 */
@@ -49,7 +60,6 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     private ArrayList<VideoCard> videoList;
     private VideoCardAdapter videoCardAdapter;
 
-    private int longClickPosition = -1;
     private long longClickTimestamp;
 
     private String order = FavoriteApi.ORDER_FAV_TIME;
@@ -74,6 +84,10 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         folderName = intent.getStringExtra("name");
         if (folderName == null) folderName = "";
         readOnly = intent.getBooleanExtra("readOnly", false);
+        if (savedInstanceState != null) {
+            keyword = savedInstanceState.getString(STATE_KEYWORD, "");
+            order = savedInstanceState.getString(STATE_ORDER, FavoriteApi.ORDER_FAV_TIME);
+        }
 
         allowRoundEdgeScroll(recyclerView);
         fitRoundEmptyTip();
@@ -87,8 +101,113 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         setOnLoadMoreListener(this::continueLoading);
 
         setupSortBar();
+        setupSearch();
+        setOnRefreshListener(this::reloadFromFirst);
         setupAudioQueueEntry();
         reloadFromFirst();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putString(STATE_KEYWORD, keyword);
+        outState.putString(STATE_ORDER, order);
+        super.onSaveInstanceState(outState);
+    }
+
+    private void setupSearch() {
+        View filterBar = findViewById(R.id.filterBar);
+        if (screenProfile.roundUi) {
+            final int originalLeft = filterBar.getPaddingLeft();
+            final int originalRight = filterBar.getPaddingRight();
+            filterBar.addOnLayoutChangeListener((bar, l, t, r, b, ol, ot, or, ob) -> {
+                int[] position = new int[2];
+                bar.getLocationInWindow(position);
+                int centerY = screenProfile.heightPx / 2;
+                int distance = Math.max(Math.abs(centerY - position[1]),
+                        Math.abs(centerY - (position[1] + bar.getHeight())));
+                int chord = RoundGeometry.maxHeightForWidth(screenProfile.heightPx,
+                        screenProfile.widthPx, 2 * distance);
+                if (chord <= 0) return;
+                int inset = Math.max(0, (bar.getWidth() - chord + 1) / 2 + 1);
+                int left = Math.max(originalLeft, inset);
+                int right = Math.max(originalRight, inset);
+                if (left != bar.getPaddingLeft() || right != bar.getPaddingRight()) {
+                    bar.setPadding(left, bar.getPaddingTop(), right, bar.getPaddingBottom());
+                }
+            });
+        }
+        filterBar.setVisibility(View.VISIBLE);
+        moreAction = findViewById(R.id.filterUnfinished);
+        moreAction.setVisibility(View.GONE);
+        moreAction.setText(R.string.favorite_search_more);
+        moreAction.setOnClickListener(view -> {
+            if (!loading && !bottom) requestPage(++page);
+        });
+        searchAction = findViewById(R.id.filterAll);
+        updateSearchLabel();
+        searchAction.setOnClickListener(view -> showSearch());
+    }
+
+    private void updateSearchLabel() {
+        searchAction.setText(keyword.isEmpty() ? getString(R.string.favorite_search_entry)
+                : getString(R.string.favorite_search_active, keyword));
+    }
+
+    private void showSearch() {
+        if (managing) {
+            MsgUtil.showMsg(getString(R.string.favorite_search_finish_manage));
+            return;
+        }
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        input.setHint(R.string.favorite_search_hint);
+        input.setText(keyword);
+        input.setSelection(input.length());
+        AdaptiveDialog.Builder builder = new AdaptiveDialog.Builder(this)
+                .setTitle(R.string.favorite_search_entry)
+                .setView(input)
+                .setPositiveButton(R.string.favorite_search_action,
+                        (d, w) -> applySearch(input.getText().toString().trim()))
+                .setNegativeButton(android.R.string.cancel, null);
+        if (!keyword.isEmpty()) builder.setNeutralButton(R.string.favorite_search_clear,
+                (d, w) -> applySearch(""));
+        Dialog dialog = builder.create();
+        input.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            applySearch(input.getText().toString().trim());
+            dialog.dismiss();
+            return true;
+        });
+        input.requestFocus();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+        dialog.show();
+    }
+
+    private void applySearch(String value) {
+        if (managing || keyword.equals(value)) return;
+        keyword = value;
+        updateSearchLabel();
+        reloadFromFirst();
+        recyclerView.scrollToPosition(0);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (!screenProfile.roundUi) return;
+        TextView title = findViewById(R.id.pageName);
+        View content = findViewById(android.R.id.content);
+        if (title.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+            // 基类已将标题改为居中；在第一次测量前限宽，不能等布局完成才修出圆的标题。
+            ViewGroup.MarginLayoutParams p = (ViewGroup.MarginLayoutParams) title.getLayoutParams();
+            int top = p.topMargin + content.getPaddingTop();
+            limitRoundTitleWidth(title, top, top + title.getHeight());
+        }
     }
 
     /** 只限制标题，保留返回箭头和原有的末尾省略行为。 */
@@ -98,11 +217,16 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         title.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             int[] position = new int[2];
             view.getLocationInWindow(position);
-            int distance = Math.abs(screenProfile.heightPx / 2 - position[1]);
-            int width = RoundGeometry.maxHeightForWidth(screenProfile.heightPx,
-                    screenProfile.widthPx, 2 * distance);
-            if (width > 0 && title.getMaxWidth() != width) title.setMaxWidth(width);
+            limitRoundTitleWidth(title, position[1], position[1] + view.getHeight());
         });
+    }
+
+    private void limitRoundTitleWidth(TextView title, int top, int bottom) {
+        int center = screenProfile.heightPx / 2;
+        int distance = Math.max(Math.abs(center - top), Math.abs(center - bottom));
+        int width = RoundGeometry.maxHeightForWidth(screenProfile.heightPx,
+                screenProfile.widthPx, 2 * distance);
+        if (width > 0 && title.getMaxWidth() != width) title.setMaxWidth(width);
     }
 
     /** 音频播放入口：独立一行放在排序条上方（不改通用布局，仅本页面态可见） */
@@ -124,9 +248,15 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         //与视频卡片同款半透明卡片：直接 inflate 卡片布局（card_bg_new #4D262626 + 描边 + 零投影 + 同款外边距），
         //不再用自绘背景，保证与列表里的视频卡片视觉完全一致
         header.addView(buildAudioEntryCard("听全部（纯音频）", "按当前列表顺序连续播放",
-                view -> startAudioQueue()));
+                view -> {
+                    if (keyword.isEmpty()) startAudioQueue();
+                    else MsgUtil.showMsg(getString(R.string.favorite_search_clear_for_all));
+                }));
         header.addView(buildAudioEntryCard("下载全部", "整夹缓存，可选视频或音频",
-                view -> chooseDownloadAll()));
+                view -> {
+                    if (keyword.isEmpty()) chooseDownloadAll();
+                    else MsgUtil.showMsg(getString(R.string.favorite_search_clear_for_all));
+                }));
         header.addView(sortBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -344,7 +474,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     }
 
     private void switchOrder(String target) {
-        if (order.equals(target)) {
+        if (managing || order.equals(target)) {
             updateSortColors();
             return;
         }
@@ -366,6 +496,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     private void toggleManage() {
         if (readOnly) return;
         if (!managing) {
+            if (loading) return;
             managing = true;
             videoCardAdapter.setSelectionMode(true);
             manageEntries.setText("取消管理");
@@ -420,84 +551,106 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         });
     }
 
-    /** 清空列表从第一页重来：切排序、批量删除之后都走这里 */
+    /** 搜索与排序都从新查询的第一页拉取，未完成的旧响应不再提交到列表。 */
+    @SuppressLint("NotifyDataSetChanged")
     private void reloadFromFirst() {
-        if (loading) return;
-        loading = true;
+        if (managing) {
+            setRefreshing(false);
+            return;
+        }
         page = 1;
         setBottom(false);
+        lastDeleteAid = -1;
+        moreAction.setVisibility(View.GONE);
         videoList.clear();
         videoCardAdapter.notifyDataSetChanged();
-        setRefreshing(true);
-        CenterThreadPool.run(() -> loadPage(page));
+        hideEmptyView();
+        requestPage(1);
     }
 
-    private void loadPage(int pageNumber) {
-        try {
-            //先在后台线程把这一页拿进临时表，再由主线程并入 adapter 持有的列表：
-            //后台线程直接往 videoList 里追加会让 RecyclerView 在没有 notify 的情况下看到 itemCount 变化，
-            //下一次 layout 就可能抛 Inconsistency detected（与收藏夹列表页崩溃同一类问题）
-            final ArrayList<VideoCard> pageItems = new ArrayList<>();
-            final int result = FavoriteApi.getFolderVideos(mediaId, pageNumber, order, pageItems);
-            runOnUiThread(() -> {
-                loading = false;
-                setRefreshing(false);
-                if (result != -1) {
-                    int lastSize = videoList.size();
-                    videoList.addAll(pageItems);
-                    videoCardAdapter.notifyItemRangeInserted(lastSize, pageItems.size());
-                    if (videoList.isEmpty()) showEmptyView();
-                    else hideEmptyView();
-                    if (result == 1) {
-                        Log.e("debug", "到底了");
-                        setBottom(true);
-                    }
-                }
-            });
-        } catch (Exception e) {
-            loading = false;
-            loadFail(e);
+    private void requestPage(int pageNumber) {
+        loading = true;
+        moreAction.setEnabled(false);
+        final int generation = ++requestGeneration;
+        final String requestOrder = order;
+        final String requestKeyword = keyword;
+        setRefreshing(true);
+        CenterThreadPool.run(() -> {
+            final ArrayList<VideoCard> rows = new ArrayList<>();
+            try {
+                int result = FavoriteApi.getFolderVideos(mediaId, pageNumber, requestOrder,
+                        requestKeyword, rows);
+                runOnUiThread(() -> deliverPage(generation, pageNumber, result, rows, null));
+            } catch (Exception e) {
+                runOnUiThread(() -> deliverPage(generation, pageNumber, -1, rows, e));
+            }
+        });
+    }
+
+    private void deliverPage(int generation, int pageNumber, int result,
+                             ArrayList<VideoCard> rows, Exception failure) {
+        if (isDestroyed() || isFinishing() || generation != requestGeneration) return;
+        loading = false;
+        moreAction.setEnabled(true);
+        setRefreshing(false);
+        if (result == -1) {
+            page = Math.max(1, pageNumber - 1);
+            if (videoList.isEmpty()) showEmptyView(getString(R.string.favorite_search_load_failed));
+            if (failure != null) report(failure);
+            else MsgUtil.showMsg(getString(R.string.favorite_search_load_failed));
+            return;
+        }
+        int start = videoList.size();
+        videoList.addAll(rows);
+        if (!rows.isEmpty()) videoCardAdapter.notifyItemRangeInserted(start, rows.size());
+        setBottom(result == 1);
+        // 非视频条目被剔除后，空页不一定代表接口到底；空列表也无法靠滚动翻页。
+        moreAction.setVisibility(videoList.isEmpty() && !bottom ? View.VISIBLE : View.GONE);
+        if (videoList.isEmpty()) {
+            showEmptyView(keyword.isEmpty() ? "啥都木有~" : getString(R.string.favorite_search_no_results));
+        } else {
+            hideEmptyView();
         }
     }
 
-    @SuppressLint("NotifyDataSetChanged")
     private void continueLoading(int pageNumber) {
-        if (loading) return;
-        loading = true;
-        setRefreshing(true);
-        CenterThreadPool.run(() -> loadPage(pageNumber));
+        if (!loading && !bottom) requestPage(pageNumber);
     }
 
     /** 长按两次删除单条（历史行为，保留） */
     private void bindLongClickDelete() {
         videoCardAdapter.setOnLongClickListener(position -> {
+            if (loading || position < 0 || position >= videoList.size()) return;
+            final long aid = videoList.get(position).aid;
             long timestamp = System.currentTimeMillis();
-            if (longClickPosition == position && timestamp - longClickTimestamp < 4000) {
-                //aid 必须在主线程先取：后台线程读 videoList 时，用户可能已经滚到下一页/删了别的条目，
-                //position 此时对不上，get() 会越界
-                if (position < 0 || position >= videoList.size()) return;
-                final long aid = videoList.get(position).aid;
+            if (lastDeleteAid == aid && timestamp - longClickTimestamp < 4000) {
+                lastDeleteAid = -1;
                 CenterThreadPool.run(() -> {
                     try {
                         int delResult = FavoriteApi.deleteFavorite(aid, mediaId);
-                        longClickPosition = -1;
-                        if (delResult == 0) runOnUiThread(() -> {
-                            MsgUtil.showMsg("删除成功");
-                            if (position < videoList.size()) {
-                                videoList.remove(position);
-                                videoCardAdapter.notifyItemRemoved(position);
-                                videoCardAdapter.notifyItemRangeChanged(position, videoList.size() - position);
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (delResult != 0) {
+                                MsgUtil.showMsg("删除失败，错误码：" + delResult);
+                                return;
                             }
-                            if (videoList.isEmpty()) showEmptyView();
+                            MsgUtil.showMsg("删除成功");
+                            // 搜索/排序可能已切换，不能用请求前的 adapter position 删新列表的其他稿件。
+                            for (int i = 0; i < videoList.size(); i++) {
+                                if (videoList.get(i).aid == aid) {
+                                    videoList.remove(i);
+                                    videoCardAdapter.notifyItemRemoved(i);
+                                    break;
+                                }
+                            }
+                            if (videoList.isEmpty()) reloadFromFirst();
                         });
-                        else
-                            runOnUiThread(() -> MsgUtil.showMsg("删除失败，错误码：" + delResult));
                     } catch (Exception e) {
                         report(e);
                     }
                 });
             } else {
-                longClickPosition = position;
+                lastDeleteAid = aid;
                 longClickTimestamp = timestamp;
                 MsgUtil.showMsg("再次长按删除");
             }
