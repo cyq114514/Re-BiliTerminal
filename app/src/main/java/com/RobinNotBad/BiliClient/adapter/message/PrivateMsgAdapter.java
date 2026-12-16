@@ -397,6 +397,12 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
 
             //长按气泡弹操作菜单：文本可复制；自己发的消息多一项「撤回」（2026-11-28 新增）。
             //图片/视频气泡也挂长按（仅自己的消息会出菜单）；已撤回消息在上方早退，不会走到这里
+            //本轮修复：文本气泡的 TextView 挂了 LinkMovementMethod 会吞掉触摸，
+            //父 CardView 收不到长按；把长按也直接挂到真正接收触摸的 TextView 上。
+            holder.textContentTv.setOnLongClickListener(view -> {
+                showMsgMenu(holder, msg);
+                return true;
+            });
             holder.textContentCard.setOnLongClickListener(view -> {
                 showMsgMenu(holder, msg);
                 return true;
