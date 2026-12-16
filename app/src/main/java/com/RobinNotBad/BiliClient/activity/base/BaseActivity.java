@@ -780,6 +780,11 @@ public class BaseActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        //本轮（开发者复核意见）：快捷面板展开时，系统返回应先收起面板而不是退出页面。
+        if (isQuickPanelShowing()) {
+            dismissQuickPanel();
+            return;
+        }
         if (!SharedPreferencesUtil.getBoolean("back_disable", false)) super.onBackPressed();
     }
 
@@ -908,7 +913,8 @@ public class BaseActivity extends AppCompatActivity {
         } else if (QookieQuickActions.ACT_MENU.equals(id)) {
             startActivity(new Intent(this, com.RobinNotBad.BiliClient.activity.MenuActivity.class));
         } else if (QookieQuickActions.ACT_REFRESH.equals(id)) {
-            refreshListFragments(getSupportFragmentManager().getFragments());
+            //本轮（开发者复核意见）：刷新统一走 KeyActionBinder 入口，覆盖纯 Activity 承载的列表页。
+            com.RobinNotBad.BiliClient.util.KeyActionBinder.triggerCurrentRefresh(this);
         } else if (QookieQuickActions.ACT_TOP.equals(id)) {
             scrollCurrentPageToTop();
         } else if (QookieQuickActions.ACT_CLOSE.equals(id)) {

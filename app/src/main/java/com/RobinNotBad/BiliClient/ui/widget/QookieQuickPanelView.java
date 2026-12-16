@@ -61,14 +61,15 @@ public class QookieQuickPanelView extends FrameLayout {
     static final int BASE_RADIUS_DP = 150;
     /** 测38：轨道圆心相对可用宽度右移的像素除数（越小越靠右），原来是 /3。 */
     static final float ORBIT_RIGHT_DIVISOR = 2.2f;
-    /** 测39：名称文字宽度(dp)。 */
+    /** 测39：名称文字宽度(dp，右侧布局)。 */
     static final int LABEL_WIDTH_DP = 96;
     /** 测39：图标右缘与名称左缘之间的间距(dp)。 */
     static final float LABEL_GAP_DP = 4f;
     /** 名称文字默认大小(sp)，次级文字。 */
     static final float LABEL_TEXT_SP = 11f;
-    /** 本轮：整体水平偏移限幅(dp)，正右负左。 */
-    static final float OFFSET_LIMIT_DP = 240f;
+    /** 整体水平偏移限幅(dp)，正右负左。开发者复核意见：原 ±240dp 会把按钮整体推出屏幕，
+     *  收紧到 ±80dp，保证最大尺寸(160%)下最左槽位仍有可点击面积留在屏内。 */
+    static final float OFFSET_LIMIT_DP = 80f;
     /** 本轮：名称字号限幅(sp)。 */
     static final float LABEL_SP_MIN = 8f;
     static final float LABEL_SP_MAX = 24f;

@@ -99,8 +99,9 @@ public class QookieQuickPanelViewTest {
 
     @Test
     public void offsetAndLabelSizeAreClamped() {
-        assertEquals(240f, QookieQuickPanelView.clampHorizontalOffsetDp(999f), 0.001f);
-        assertEquals(-240f, QookieQuickPanelView.clampHorizontalOffsetDp(-999f), 0.001f);
+        //开发者复核意见：偏移从 ±240dp 收紧到 ±80dp，避免把按钮推出屏幕
+        assertEquals(80f, QookieQuickPanelView.clampHorizontalOffsetDp(999f), 0.001f);
+        assertEquals(-80f, QookieQuickPanelView.clampHorizontalOffsetDp(-999f), 0.001f);
         assertEquals(0f, QookieQuickPanelView.clampHorizontalOffsetDp(0f), 0.001f);
         assertEquals(8f, QookieQuickPanelView.clampLabelTextSizeSp(1f), 0.001f);
         assertEquals(24f, QookieQuickPanelView.clampLabelTextSizeSp(99f), 0.001f);
