@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 随心按钮「进度快进/快退」图标：快进快退组合体（左向双三角 + 右向双三角，中间竖线分隔）。
+     点按后在 HUD 左侧展开一对「快进 n 秒 / 快退 n 秒」按钮。图标着色随主题（applyButtonVisual 上色），
+     故 fillColor 用白色，由 colorFilter 统一染成强调色/前景色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24.0"
+    android:viewportHeight="24.0">
+    <!-- 快退：指向左的双三角 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11,12l4.5,-4v8z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.5,12l4.5,-4v8z" />
+    <!-- 中间竖线 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11.3,7.5h1.4v9h-1.4z" />
+    <!-- 快进：指向右的双三角 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13,12l4.5,-4v8z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M17.5,12l4.5,-4v8z" />
+</vector>
