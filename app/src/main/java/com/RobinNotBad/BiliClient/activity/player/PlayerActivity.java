@@ -321,6 +321,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean liveReconnectPending;
     private LiveRouteAttempt liveRouteAttempt;
     private boolean liveReconnectDeferred;
+    private final MidstreamPlaybackWatchdog midstreamWatchdog = new MidstreamPlaybackWatchdog();
     private boolean isBuffering;
     private boolean bufferingOverlayVisible;
     private int bufferingStartPosition;
@@ -3899,6 +3900,30 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     };
 
+    private void checkMidstreamPlayback(IjkMediaPlayer player, int position, long sampledAt) {
+        if (player != ijkPlayer || destroyed) return;
+        if (isFinishing() || inBackground || !isPrepared || !isPlaying || userPaused
+                || isSeeking || shouldHoldSeekPosition(position) || refreshingSource || playerError
+                || finishWatching || questionShown || castStarted || isAudioOnlyMode
+                || pausedRepaintPlayer != null || !canRefreshSource()) {
+            midstreamWatchdog.resetObservation();
+            return;
+        }
+        MidstreamPlaybackWatchdog.Action action =
+                midstreamWatchdog.sample(player, position, video_all, sampledAt);
+        if (action == MidstreamPlaybackWatchdog.Action.NONE) return;
+
+        clearBuffering();
+        if (action == MidstreamPlaybackWatchdog.Action.RELOAD) {
+            // The same recovery entry used by a manual retry owns release and resumes video_now.
+            Logu.w("ijk-load", "播放进度停滞，自动重取一次地址");
+            PlayerSentinel.stage("播放中途缓冲超时");
+            switchQuality(currentQuality, Reload.RETRY);
+        } else {
+            showSourceError("播放缓冲超时");
+        }
+    }
+
     private void showBuffering() {
         if ((!isOnlineVideo && !isLiveMode) || !isPrepared || !isPlaying
                 || pausedRepaintPlayer != null || isBuffering) return;
@@ -4059,6 +4084,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         progressTimer = newTimerOrNull("进度定时器");
         if (progressTimer == null) return;   //线程耗尽的最后一道防线：目标线程本就不该崩（详见 newTimerOrNull 注释）
         TimerTask task = new TimerTask() {
+            private long lastMidstreamSample;
             @SuppressLint("SetTextI18n")
             @Override
             public void run() {
@@ -4067,6 +4093,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     if (destroyed || player == null || !isPrepared || !isPlaying || isSeeking) return;
                     int position = (int) player.getCurrentPosition();
                     if (player != ijkPlayer) return;
+                    if (isOnlineVideo && !isLiveMode && !isThirdPartyPlayback) {
+                        long now = SystemClock.elapsedRealtime();
+                        if (now - lastMidstreamSample >= 1000L) {
+                            lastMidstreamSample = now;
+                            runOnUiThread(() -> {
+                                if (SystemClock.elapsedRealtime() - now <= 1500L)
+                                    checkMidstreamPlayback(player, position, now);
+                            });
+                        }
+                    }
                     if (shouldHoldSeekPosition(position)) return;
                     seekHoldTargetMs = -1L;
                     video_now = position;
@@ -5961,6 +5997,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         finishPausedRepaint();
         isPlaying = false;
         userPaused = true;
+        midstreamWatchdog.resetObservation();
         clearBuffering();
         //用户主动暂停后，缓冲期的"待恢复"标记作废，避免缓冲结束时把弹幕又拉起来
         danmakuPausedByBuffering = false;
@@ -6179,6 +6216,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
+        midstreamWatchdog.resetObservation();
         hideBatteryAudioOffer();
         pausedLocalForegroundPlayer = null;
         playingSurfaceForegroundPlayer = null;
@@ -7912,6 +7950,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void seekToPosition(long position) {
+        midstreamWatchdog.resetObservation();
         if (!isLiveMode && ijkPlayer != null && isPrepared) {
             finishPausedRepaint();
             foregroundRepaintResumePosition = -1;
