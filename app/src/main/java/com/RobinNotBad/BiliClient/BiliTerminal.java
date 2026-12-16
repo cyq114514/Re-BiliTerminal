@@ -30,6 +30,7 @@ import com.RobinNotBad.BiliClient.util.CrashReportUtil;
 import com.RobinNotBad.BiliClient.util.CrashUploader;
 import com.RobinNotBad.BiliClient.util.ExitReasonCollector;
 import com.RobinNotBad.BiliClient.util.FrameMonitor;
+import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
 import com.RobinNotBad.BiliClient.util.LaunchPing;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
@@ -78,6 +79,8 @@ public class BiliTerminal extends Application {
     public static boolean DPI_FORCE_CHANGE = false;
 
     private static WeakReference<InstanceActivity> instance = new WeakReference<>(null);
+    /** 当前栈顶 Activity（含菜单/设置页，用于全局新消息气泡找宿主）。 */
+    private static WeakReference<Activity> topActivity = new WeakReference<>(null);
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -195,6 +198,12 @@ public class BiliTerminal extends Application {
                     //掉帧日志同样要标注页面：用户导出 app-log.txt 后能直接对上"在哪一页卡的"
                     FrameMonitor.notePage(activity);
 
+                    //全局新消息气泡：记住栈顶页并在切回前台时检查未读（内部 20s 节流）
+                    if (!(activity instanceof SplashActivity)) {
+                        topActivity = new WeakReference<>(activity);
+                        GlobalUnreadBubble.check(activity);
+                    }
+
                     //首屏之后的启动弹窗：此刻首屏已在栈顶，弹窗才会盖在它上面。
                     //延迟 250ms 是为"恢复链"场景留出余量——连续 startActivity 时第一条 resumed
                     //的可能只是栈底页，紧接着还有几条要入栈，太早弹会被后入栈的页面盖住
@@ -276,6 +285,18 @@ public class BiliTerminal extends Application {
                 startupHandler.postDelayed(() -> CenterThreadPool.run(MessageApi::refreshMenuUnread),
                         STARTUP_NET_DEFER_MS + 900);
             }
+
+            //全局新消息气泡：进程存活期间每 60s 检查一次未读，覆盖「停在某页面不动」不再 resume 的场景。
+            //宿主取当前栈顶 Activity；check 内部 20s 节流 + 登录/开关判断，未登录时是空转。
+            final Handler bubblePoll = new Handler(Looper.getMainLooper());
+            final Runnable bubblePollTask = new Runnable() {
+                @Override public void run() {
+                    Activity host = topActivity.get();
+                    GlobalUnreadBubble.check(host);
+                    bubblePoll.postDelayed(this, 60_000L);
+                }
+            };
+            bubblePoll.postDelayed(bubblePollTask, STARTUP_NET_DEFER_MS + 1_200L);
 
             android.util.Log.d("startup", "Application.onCreate 完成，距进程启动 "
                     + (SystemClock.uptimeMillis() - START_UPTIME_MS) + "ms");

@@ -83,13 +83,16 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_QOOKIE_PLUS_BOTTOM = "player_qookie_plus_bottom";
     /** qookie 圆盘右下加号(原"更多"38°)绑定的功能下标，默认=展开更多菜单 */
     public static final String PLAYER_QOOKIE_PLUS_RIGHT = "player_qookie_plus_right";
-    // ---- qookie 随心按钮（三个加号）分别开关 ----
+    /** 本轮：qookie 圆盘左上按钮(-142°)改为第4个随心按钮，绑定的功能下标。 */
+    public static final String PLAYER_QOOKIE_PLUS_LEFT = "player_qookie_plus_left";
+    // ---- qookie 随心按钮（三个加号 + 左上第4个）分别开关 ----
+    public static final String PLAYER_QOOKIE_PLUS_LEFT_ENABLE = "player_qookie_plus_left_enable";
     public static final String PLAYER_QOOKIE_PLUS_TOP_ENABLE = "player_qookie_plus_top_enable";
     public static final String PLAYER_QOOKIE_PLUS_BOTTOM_ENABLE = "player_qookie_plus_bottom_enable";
     public static final String PLAYER_QOOKIE_PLUS_RIGHT_ENABLE = "player_qookie_plus_right_enable";
     /** qookie 左侧锁定按钮(180°)是否显示 */
     public static final String PLAYER_QOOKIE_LOCK_ENABLE = "player_qookie_lock_enable";
-    /** qookie 顶部胶囊点击操作：0=无，1=退出，2=视频详细信息 */
+    /** qookie 顶部胶囊点击操作：0=无，1=退出，2=视频详细信息。默认=退出(返回) */
     public static final String PLAYER_QOOKIE_CAP_ACTION = "player_qookie_cap_action";
     /** qookie 按钮背景透明度 0~100（默认 100） */
     public static final String PLAYER_QOOKIE_BG_ALPHA = "player_qookie_bg_alpha";
@@ -116,10 +119,45 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_PM_LONG_PRESS_BOTTOM = "qookie_pm_long_press_bottom";
     public static final String QOOKIE_PM_HIDE_THRESHOLD_DP = "qookie_pm_hide_threshold_dp";
     public static final String QOOKIE_MENU_ENABLE = "qookie_menu_enable";
+    /** qookie 主页菜单豁免「界面边距控制」：开启后菜单页不套 15% 等界面边距。默认关。 */
+    public static final String QOOKIE_MENU_PADDING_EXEMPT = "qookie_menu_padding_exempt";
+    /** qookie 私信页豁免「界面边距控制」：开启后私信页不套界面边距。默认关。 */
+    public static final String QOOKIE_PM_PADDING_EXEMPT = "qookie_pm_padding_exempt";
+    /** 渐隐黑页头遮罩豁免「界面边距控制」：开启后页头渐隐黑铺满屏幕宽度。默认关。 */
+    public static final String TITLEBAR_FADE_PADDING_EXEMPT = "titlebar_fade_padding_exempt";
     public static final String QOOKIE_MENU_STYLE = "qookie_menu_style";
+    // 本地保留：菜单呼出隐藏内容 / 呼出灵敏度（上游主线尚未纳入设置项）
+    public static final String QOOKIE_MENU_HIDE_CONTENT = "qookie_menu_hide_content";
+    public static final String QOOKIE_MENU_SENSITIVITY = "qookie_menu_sensitivity";
+    // —— 测37：右缘左滑 qookie 快捷面板（替换旧 2×2 快捷操作）——
+    /** 快捷面板单独开关。默认关（右缘手势易误触，沿用旧快捷面板的默认口径）。 */
+    public static final String QOOKIE_QUICK_ENABLE = "qookie_quick_enable";
+    /** 呼出灵敏度：触发所需最小横向滑动距离(dp)，越小越灵敏。默认 70。 */
+    public static final String QOOKIE_QUICK_SENSITIVITY = "qookie_quick_sensitivity";
+    /** 面板大小：弧槽按钮尺寸缩放百分比(60~160)，100 = 基准。默认 100。 */
+    public static final String QOOKIE_QUICK_SIZE = "qookie_quick_size";
+    /** 自定义动作 id 串（逗号分隔），见 QookieQuickActions。 */
+    public static final String QOOKIE_QUICK_ACTIONS = "qookie_quick_actions";
+    /** 测39：是否在按钮右侧显示名称。默认开。 */
+    public static final String QOOKIE_QUICK_LABELS = "qookie_quick_labels";
+    /** 本轮：面板整体水平偏移(dp)，正数右移、负数左移，默认 0。 */
+    public static final String QOOKIE_QUICK_OFFSET_X = "qookie_quick_offset_x";
+    /** 本轮：按钮名称字号(sp)，默认 11。 */
+    public static final String QOOKIE_QUICK_LABEL_SP = "qookie_quick_label_sp";
+    /** 本轮：qookie 环形主菜单在按钮下方显示功能名称（默认关）。 */
+    public static final String QOOKIE_MENU_SHOW_LABELS = "qookie_menu_show_labels";
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
     public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
     public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";
+    // —— 本地保留：屏幕正中滚动 / 圆屏首次 qookie 提示（上游主线尚无）——
+    /** 历史遗留键：随滚动刷新按钮已删除，保留常量仅为兼容老备份导入（设置页与消费者均已移除）。 */
+    public static final String REFRESH_SCROLL_BUTTON_ENABLE = "refresh_scroll_button_enable";
+    /** 列表上下内缩开关（测32 起由「屏幕正中滚动」改为固定内缩）。默认开 */
+    public static final String SCREEN_CENTER_SCROLL_ENABLE = "screen_center_scroll_enable";
+    /** 列表上下固定内缩(dp)：测32 起不再按屏幕中心动态算 padding，用此值让首尾卡片完整滚入并为 tips 留位。默认 40。 */
+    public static final String SCREEN_CENTER_GAP_DP = "screen_center_gap_dp";
+    /** 历史遗留键：「要不要尝试新主题」弹窗已移除，保留常量仅为兼容老备份导入（弹窗类与消费者均已删除）。 */
+    public static final String QOOKIE_ROUND_PROMPT_SHOWN = "qookie_round_prompt_shown";
     public static final String RECENT_UP_DISPLAY_ENABLE = "recent_up_display_enable";
     public static final String API_RETRY_INTERVAL_SECONDS = "api_retry_interval_seconds";
     public static final String API_RETRY_MAX_TIMES = "api_retry_max_times";
@@ -183,8 +221,10 @@ public class SharedPreferencesUtil {
     // ================= 1.4.5 新增（各设置项放在日志指定的对应设置页面） =================
     /** 联动按键：软件在前台时把实体按键映射成自定义动作（偏好设置） */
     public static final String REFIX_KEY_BINDING_ENABLE = "refix_key_binding_enable";
-    /** 按键映射，格式 "键码:动作;键码:动作"（动作见 {@code util/KeyActionBinder}) */
+    /** 按键映射，格式 "键码:动作;键码:动作"（动作见 {@code util/KeyActionBinder}）。同一动作可绑多个键码。 */
     public static final String REFIX_KEY_BINDING_MAP = "refix_key_binding_map";
+    /** 联动按键「音量+/-」动作的模式：false=无极(应用内细粒度调节)，true=系统(还原音量键原生行为)。默认 false。 */
+    public static final String REFIX_KEY_BINDING_VOLUME_SYSTEM = "refix_key_binding_volume_system";
     /** 图片观看页禁用右滑退出（默认开：右滑返回容易误触）（偏好设置） */
     public static final String REFIX_IMAGE_DISABLE_SWIPE = "refix_image_disable_swipe";
     /** 视频详情页默认静音播放（默认关）（内置播放器设置） */

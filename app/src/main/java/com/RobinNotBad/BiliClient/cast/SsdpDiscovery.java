@@ -88,6 +88,7 @@ public final class SsdpDiscovery {
 
     private static void runSearch(Context context, int timeoutMs, Callback callback) {
         WifiManager.MulticastLock lock = null;
+        MulticastSocket local = null;
         try {
             try {
                 WifiManager wifi = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
@@ -100,7 +101,7 @@ public final class SsdpDiscovery {
                 Logu.w(TAG, "多播锁不可用：" + t);
             }
 
-            MulticastSocket local = new MulticastSocket(0);
+            local = new MulticastSocket(0);
             socket = local;
             local.setSoTimeout(600);
             local.setTimeToLive(4);
@@ -145,7 +146,19 @@ public final class SsdpDiscovery {
             callback.onProgress("搜索失败，请确认手机与电视在同一 Wi-Fi");
         } finally {
             running = false;
-            socket = null;
+            //正常超时结束也要关：此前只有 cancel() 与异常打断会 close，每轮搜索漏一个 UDP fd，
+            //要等 GC 才回收；close 幂等，cancel() 已关过时无副作用。
+            //只关本轮自己持有的 local，并只在静态引用仍指向它时清空：否则上一轮收尾时
+            //若下一轮已经启动，会把新一轮的 socket 关掉/清掉（running 置 false 到 close 之间
+            //有极小窗口，search() 的 running 判重挡不住）。
+            MulticastSocket closing = local;
+            if (closing != null && socket == closing) socket = null;
+            if (closing != null) {
+                try {
+                    closing.close();
+                } catch (Throwable ignored) {
+                }
+            }
             try {
                 if (lock != null && lock.isHeld()) lock.release();
             } catch (Throwable ignored) {

@@ -55,8 +55,9 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
                     context.getString(R.string.desc_usage_stats), "false"));
             sectionList.add(new SettingSection("title", "日常操作", "", "", ""));
             sectionList.add(new SettingSection("switch", "长按复制", "copy_enable", context.getString(R.string.desc_copy_enable), "true"));
-            sectionList.add(new SettingSection("switch", "显示主页刷新按钮", SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE,
-                    context.getString(R.string.desc_topbar_refresh), "true"));
+            //「显示主页刷新按钮」开关已删除：随滚动刷新 chip 功能整体移除，下拉刷新保留。
+
+            //旧开关自测50 起已无消费者，留着只会让用户以为设置坏了。
             //长按标题栏呼出菜单（非圆屏）：隐藏视频详情页的回首页小房子，改为长按标题栏弹菜单；
             //圆屏下小房子本就隐藏，不受影响。
             sectionList.add(new SettingSection("switch", "长按标题栏呼出菜单", SharedPreferencesUtil.HOME_LONG_PRESS_MENU,
@@ -134,7 +135,7 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
             sectionList.add(new SettingSection("switch", "禁用返回键", "back_disable", context.getString(R.string.desc_back_disable),
                     "false"));
             sectionList.add(new SettingSection("open", "联动按键", KeyBindingSettingsActivity.class.getName(),
-                    "识别实体按键并绑定返回、主菜单、搜索、刷新等动作，并拦截按键原本的作用（仅软件前台生效）", ""));
+                    "识别实体按键并绑定返回、主菜单、刷新、播放/暂停等动作；耳机键可控制视频与音乐播放器（仅软件前台生效）", ""));
             //16 图片页禁用右滑退出
             sectionList.add(new SettingSection("switch", "图片页禁用右滑退出", SharedPreferencesUtil.REFIX_IMAGE_DISABLE_SWIPE,
                     "看图时右滑退出（默认允许，保持旧行为）；开启后只能用返回键或左上角返回", "false"));
