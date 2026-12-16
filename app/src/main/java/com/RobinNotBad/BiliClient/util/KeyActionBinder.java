@@ -371,8 +371,9 @@ public final class KeyActionBinder {
         }
     }
 
-    /** 刷新：优先走列表基类的公开 triggerRefresh()，退而查找 SwipeRefreshLayout 给出可见反馈。 */
-    private static void triggerCurrentRefresh(Activity activity) {
+    /** 刷新统一入口：优先走列表基类的公开 triggerRefresh()，退而查找 SwipeRefreshLayout 给出可见反馈。
+     *  供联动按键、快捷面板、表冠边缘刷新共用，避免各页面各写一套导致「只有部分页面有效」。 */
+    public static void triggerCurrentRefresh(Activity activity) {
         //优先级 1：当前页是列表基类，直接调公开方法（不依赖私有方法反射，R8 后不会失效）
         if (activity instanceof com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity) {
             ((com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity) activity).triggerRefresh();
@@ -385,7 +386,7 @@ public final class KeyActionBinder {
         if (activity instanceof androidx.fragment.app.FragmentActivity) {
             if (triggerFragmentRefresh((androidx.fragment.app.FragmentActivity) activity)) return;
         }
-        //优先级 3：兜底——找到 SwipeRefreshLayout 只做一次可见的刷新动画（不再反射私有 doRefresh）
+        //优先级 3：兜底——找到页面里的 SwipeRefreshLayout，像手动下拉一样真正触发刷新。
         android.view.View root = activity.getWindow() != null
                 ? activity.getWindow().getDecorView() : null;
         android.view.View srlView = findFirst(root,
@@ -393,8 +394,34 @@ public final class KeyActionBinder {
         if (srlView instanceof androidx.swiperefreshlayout.widget.SwipeRefreshLayout) {
             androidx.swiperefreshlayout.widget.SwipeRefreshLayout srl =
                     (androidx.swiperefreshlayout.widget.SwipeRefreshLayout) srlView;
-            srl.setRefreshing(true);
-            srl.postDelayed(() -> srl.setRefreshing(false), 800);
+            //真正调用页面注册的 OnRefreshListener.onRefresh()——这才是"加载数据"的回调，
+            //单纯 setRefreshing(true) 只转圈不加载（表冠刷新"没生效"的根因）。
+            //字段名 mListener 由 proguard-rules.pro 的 keep 规则保护，R8 后仍可用；失败则退回仅动画。
+            if (!invokeSwipeRefreshListener(srl)) {
+                srl.setRefreshing(true);
+                srl.postDelayed(() -> srl.setRefreshing(false), 800);
+            }
+        }
+    }
+
+    /**
+     * 反射调用 SwipeRefreshLayout 私有的 OnRefreshListener.onRefresh()，等价于用户手动下拉。
+     * 成功触发返回 true；任何异常（字段被混淆/未注册监听）返回 false 让调用方退回动画兜底。
+     */
+    private static boolean invokeSwipeRefreshListener(
+            androidx.swiperefreshlayout.widget.SwipeRefreshLayout srl) {
+        try {
+            java.lang.reflect.Field f = androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class
+                    .getDeclaredField("mListener");
+            f.setAccessible(true);
+            Object listener = f.get(srl);
+            if (!(listener instanceof androidx.swiperefreshlayout.widget.SwipeRefreshLayout.OnRefreshListener)) {
+                return false;
+            }
+            ((androidx.swiperefreshlayout.widget.SwipeRefreshLayout.OnRefreshListener) listener).onRefresh();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

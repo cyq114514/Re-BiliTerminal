@@ -725,12 +725,47 @@ public class BaseActivity extends AppCompatActivity {
             android.view.View rootAlone = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
             android.view.View targetAlone = com.RobinNotBad.BiliClient.util.RotaryScrollHelper
                     .findScrollTarget(rootAlone, dyAlone);
-            com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(targetAlone, dyAlone);
+            if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                    .shouldRefreshOnCrownEdge(dyAlone, targetAlone,
+                            com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                                    .findScrollTarget(rootAlone, -dyAlone) != null)) {
+                //本轮修复：表冠滚到边缘（当前方向滚不动、反方向还能滚=列表页到头）→ 像手动上拉/下拉一样刷新。
+                maybeRefreshOnCrownEdge();
+            } else if (targetAlone != null) {
+                //关键修复：先记滚动位置，滚动后若「实际没动」说明到边缘（大 padding + clipToPadding=false
+                //会让 canScrollVertically 误报仍可滚），此时也触发刷新——这是之前"没生效"的根因。
+                int before = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollOffset(targetAlone);
+                com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(targetAlone, dyAlone);
+                int after = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollOffset(targetAlone);
+                if (before == after && com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                        .findScrollTarget(rootAlone, -dyAlone) != null) {
+                    maybeRefreshOnCrownEdge();
+                }
+            }
             return true;
         }
 
         // 非表冠事件、系统版本不支持或未开启表冠滚动：走系统默认分发
         return super.dispatchGenericMotionEvent(ev);
+    }
+
+    /** 表冠边缘刷新的节流时间戳（SystemClock.elapsedRealtime）。 */
+    private long lastCrownEdgeRefreshMs = 0L;
+    private static final long CROWN_EDGE_REFRESH_THROTTLE_MS = 1500L;
+
+    /**
+     * 表冠滚到边缘触发刷新：走 KeyActionBinder 统一刷新入口（与手动下拉、联动按键、快捷面板一致），
+     * 带节流防连续触发。调用方已确认是列表页到边缘，这里只负责节流 + 真正执行。
+     */
+    private void maybeRefreshOnCrownEdge() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastCrownEdgeRefreshMs < CROWN_EDGE_REFRESH_THROTTLE_MS) return;
+        lastCrownEdgeRefreshMs = now;
+        try {
+            com.RobinNotBad.BiliClient.util.KeyActionBinder.triggerCurrentRefresh(this);
+        } catch (Throwable ignored) {
+            //刷新是增强项，失败不影响页面可用
+        }
     }
 
     /**
