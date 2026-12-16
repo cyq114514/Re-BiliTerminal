@@ -25,9 +25,14 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.uiautomator.By;
 import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.Until;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.live.LiveGuardRankActivity;
+import com.RobinNotBad.BiliClient.api.LiveGuardRankApi;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchVideoFragment;
 import com.RobinNotBad.BiliClient.activity.settings.SettingMenuActivity;
@@ -42,9 +47,16 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /** Extra screenshots and concrete control geometry for the explicit two-watch audit. */
 @RunWith(AndroidJUnit4.class)
@@ -124,6 +136,40 @@ public class WatchVisualAuditDeviceTest {
             if (hadAlpha) edit.putInt(alphaKey, previousAlpha);
             else edit.remove(alphaKey);
             edit.commit();
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void liveGuardRankingMalformedResponseCanRetryOnWatch() throws Exception {
+        requireWatch();
+        Field clientField = LiveGuardRankApi.class.getDeclaredField("anonymousClient");
+        clientField.setAccessible(true);
+        Object previous = clientField.get(null);
+        AtomicInteger requests = new AtomicInteger();
+        OkHttpClient fixture = new OkHttpClient.Builder().addInterceptor(chain -> {
+            String json = requests.incrementAndGet() == 1
+                    ? "{\"code\":0,\"data\":{\"list\":\"bad\"}}"
+                    : "{\"code\":0,\"data\":{\"list\":[null,{\"rank\":1,\"accompany\":12,"
+                            + "\"uinfo\":{\"base\":{\"name\":\"测试成员\"}}}]}}";
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK")
+                    .body(ResponseBody.create(MediaType.parse("application/json"), json)).build();
+        }).build();
+        clientField.set(null, fixture);
+        try (ActivityScenario<LiveGuardRankActivity> scenario = ActivityScenario.launch(
+                new Intent(context, LiveGuardRankActivity.class).putExtra("room", 111L)
+                        .putExtra("anchor", 222L))) {
+            UiObject2 retry = device.wait(Until.findObject(
+                    By.text(context.getString(R.string.live_guard_error))), 8000);
+            assertNotNull("Malformed data should present a retry action", retry);
+            retry.click();
+            assertTrue("Retry should render a valid ranking item", device.wait(Until.hasObject(
+                    By.text(context.getString(R.string.live_guard_name, 1, "测试成员"))), 8000));
+            assertEquals(2, requests.get());
+            capture("watch-audit-live-guard-rank-retry");
+        } finally {
+            clientField.set(null, previous);
+            fixture.dispatcher().executorService().shutdown();
         }
     }
 
