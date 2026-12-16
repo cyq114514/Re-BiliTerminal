@@ -2511,7 +2511,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //1.4.2 口径：圆屏同样贴底（1.4.3 曾为圆屏禁用贴底，随圆屏回退一并撤销）。
         //translationY 不参与锚点计算：锚点与被锚的 View 必须各自平移同一距离。
         View bottomTextAnchor = PlayerBottomTextPolicy.stickAnchor(bottom_text_bar, text_progress);
-        float textDelta = show ? 0f : PlayerBottomTextPolicy.stickDelta(
+        float textDelta = show || keepsRoundLiveTimeAboveControls() ? 0f : PlayerBottomTextPolicy.stickDelta(
                 layout_control != null ? layout_control.getHeight() : 0,
                 bottomTextAnchor != null ? bottomTextAnchor.getBottom() : 0,
                 ToolsUtil.dp2px(6f), screen_round);
@@ -2534,6 +2534,31 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (questionShown && interactionToggleBtn != null) {
             interactionToggleBtn.setVisibility(View.VISIBLE);
         }
+    }
+
+    private boolean keepsRoundLiveTimeAboveControls() {
+        return isLiveMode && screen_round && !qookie_layout;
+    }
+
+    private void insetRoundLiveTime() {
+        // 直播隐藏进度条后，底栏变矮；计时和人数需要自己的圆弧留白，
+        // 不能依赖进度条占位。收起控制栏时继续沿用上方锚点。
+        int inset = Math.round(Math.min(screen_width, screen_height) * 0.08f);
+        int side = Math.round(screen_width * 0.24f);
+        if (bottom_text_bar != null) {
+            addRoundLiveBottomMargin(bottom_text_bar, inset);
+        } else {
+            addRoundLiveBottomMargin(text_progress, inset);
+            addRoundLiveBottomMargin(text_online, inset);
+        }
+        text_progress.setPadding(side, 0, 0, 0);
+        text_online.setPadding(0, 0, side, 0);
+    }
+
+    private static void addRoundLiveBottomMargin(View view, int inset) {
+        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) view.getLayoutParams();
+        params.bottomMargin += inset;
+        view.setLayoutParams(params);
     }
 
     /** 底部文字条 / CC 字幕的贴底平移：0 = 回到控制栏上方，与卡片淡出同一时长 */
@@ -7106,6 +7131,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         + ToolsUtil.dp2px(4f + 28f) + gap, 0, 0, 0);
                 text_online.setPadding(0, 0, padding * 4 + ToolsUtil.dp2px(4f + 26f) + gap, 0);
             }
+
+            if (keepsRoundLiveTimeAboveControls()) insetRoundLiveTime();
 
             //「手动跳过」按钮同样要落在可视圆内：它是该档位下唯一的跳过入口，
             //漏掉它就会掉进圆角外的触控死角（其余控件都在这里做过内缩）

@@ -883,6 +883,93 @@ public class PlayerResumeDeviceTest {
         }
     }
 
+    @Test public void roundLiveClockStaysAboveBottomControlsAfterTheyHide() {
+        org.junit.Assume.assumeTrue("round".equals(
+                InstrumentationRegistry.getArguments().getString("shape")));
+        String styleKey = "player_ui_style";
+        String roundKey = "player_ui_round";
+        String shapeKey = "round_ui_mode";
+        String[] keys = {styleKey, roundKey, shapeKey};
+        java.util.Map<String, ?> saved = prefs.getAll();
+        try {
+            for (int style = 0; style <= 1; style++) {
+                final int layout = style;
+                assertTrue(prefs.edit().putInt(styleKey, style).putBoolean(roundKey, true)
+                        .putString(shapeKey, "round").commit());
+                try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(
+                        intent().putExtra("live_mode", true).putExtra("title", "圆屏直播计时回归"))) {
+                    awaitSubtitleUi(player, "未更新直播时间", 20000L, activity -> {
+                        TextView time = activity.findViewById(R.id.text_progress);
+                        String value = time.getText().toString();
+                        return value.matches("[0-9]+(:[0-9]{2}){1,2}")
+                                && value.matches(".*[1-9].*");
+                    });
+                    int[] shown = new int[1];
+                    player.onActivity(activity -> setPlayerControlsShown(activity, true));
+                    awaitSubtitleUi(player, "底栏没有显示", 2000L, activity ->
+                            activity.findViewById(R.id.bottom_control).getVisibility() == View.VISIBLE);
+                    player.onActivity(activity -> shown[0] = assertClockInsideRoundScreen(activity));
+                    captureWatchAuditPng("round-live-timer-" + layout + "-shown");
+
+                    player.onActivity(activity -> setPlayerControlsShown(activity, false));
+                    awaitSubtitleUi(player, "底栏没有收起", 2500L, activity ->
+                            activity.findViewById(R.id.bottom_control).getVisibility() == View.INVISIBLE);
+                    player.onActivity(activity -> assertEquals("收起底栏不能把直播计时推向表圈",
+                            shown[0], assertClockInsideRoundScreen(activity)));
+                    captureWatchAuditPng("round-live-timer-" + layout + "-hidden");
+                }
+            }
+        } finally {
+            SharedPreferences.Editor restore = prefs.edit();
+            for (String key : keys) {
+                Object value = saved.get(key);
+                if (value instanceof Integer) restore.putInt(key, (int) value);
+                else if (value instanceof Boolean) restore.putBoolean(key, (boolean) value);
+                else if (value instanceof String) restore.putString(key, (String) value);
+                else restore.remove(key);
+            }
+            restore.commit();
+        }
+    }
+
+    private static void setPlayerControlsShown(PlayerActivity activity, boolean shown) {
+        try {
+            Method fade = PlayerActivity.class.getDeclaredMethod("fadeControls", boolean.class);
+            fade.setAccessible(true);
+            fade.invoke(activity, shown);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static int assertClockInsideRoundScreen(PlayerActivity activity) {
+        View root = activity.findViewById(R.id.control_layout);
+        View bottom = activity.findViewById(R.id.bottom_control);
+        TextView time = activity.findViewById(R.id.text_progress);
+        assertEquals(View.GONE, activity.findViewById(R.id.videoprogress).getVisibility());
+        assertEquals(View.VISIBLE, time.getVisibility());
+        int[] rootXY = new int[2], timeXY = new int[2], bottomXY = new int[2];
+        root.getLocationInWindow(rootXY);
+        time.getLocationInWindow(timeXY);
+        bottom.getLocationInWindow(bottomXY);
+        int y = timeXY[1] - rootXY[1] + time.getHeight();
+        assertTrue("直播计时必须在底栏上方", timeXY[1] + time.getHeight() < bottomXY[1]);
+        android.text.Layout line = time.getLayout();
+        assertNotNull(line);
+        assertEquals(1, line.getLineCount());
+        float x = timeXY[0] - rootXY[0] + time.getTotalPaddingLeft();
+        float cx = root.getWidth() / 2f;
+        float cy = root.getHeight() / 2f;
+        float r = Math.min(root.getWidth(), root.getHeight()) / 2f;
+        for (float edge : new float[]{line.getLineLeft(0), line.getLineRight(0)}) {
+            for (int yy : new int[]{y - time.getHeight(), y}) {
+                assertTrue("直播计时被表圈裁切: x=" + (x + edge) + ", y=" + yy,
+                        Math.hypot(x + edge - cx, yy - cy) < r);
+            }
+        }
+        return y;
+    }
+
     private void captureWatchAuditPng(String name) {
         String shape = InstrumentationRegistry.getArguments().getString("watchVisualAudit");
         if (!"round".equals(shape) && !"square".equals(shape)) return;
