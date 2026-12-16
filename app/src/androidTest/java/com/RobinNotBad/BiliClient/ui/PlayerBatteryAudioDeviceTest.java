@@ -28,6 +28,8 @@ import java.net.InetAddress;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import tv.danmaku.ijk.media.player.AbstractMediaPlayer;
+import tv.danmaku.ijk.media.player.IMediaPlayer;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -199,6 +201,92 @@ public class PlayerBatteryAudioDeviceTest {
                         android.widget.TextView status = activity.findViewById(R.id.loading_text0);
                         assertTrue(status.getText().toString().contains("点播放键重试"));
                     });
+                }
+            } finally {
+                network.compareAndSet(fixtures, original);
+                restorePrefs(prefs, previous);
+            }
+        }
+    }
+
+    @Test(timeout = 50000)
+    public void rapidBackwardSeeksClearBufferingOnlyAfterPlaybackResumes() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        Map<String, ?> previous = prefs.getAll();
+        byte[] clip = readFixture(new File(context.getFilesDir(), "player-battery-audio-fixture.mp4"));
+        AtomicReference<OkHttpClient> network = networkClient();
+        OkHttpClient original = network.get();
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new Dispatcher() {
+                @Override public MockResponse dispatch(RecordedRequest req) {
+                    return "/backward-seek.mp4".equals(req.getPath()) ? serveMedia(req, clip)
+                            : new MockResponse().setResponseCode(404);
+                }
+            });
+            server.start(InetAddress.getByName("127.0.0.1"), 0);
+            OkHttpClient fixtures = new OkHttpClient.Builder().addInterceptor(chain ->
+                    respondWithoutNetwork(chain.request())).build();
+            network.set(fixtures);
+            try {
+                assertTrue(prefs.edit().putBoolean("player_display", true)
+                        .putBoolean("player_codec", false).putBoolean("player_dash", false)
+                        .putBoolean("player_from_last", false).putBoolean("privacy_mode", true)
+                        .putBoolean("player_subtitle_autoshow", false)
+                        .putBoolean("player_show_viewpoints", false)
+                        .remove(PlayerBatteryAudioPolicy.KEY_OPT_IN).commit());
+                Intent intent = new Intent(context, PlayerActivity.class)
+                        .putExtra("url", "http://127.0.0.1:" + server.getPort() + "/backward-seek.mp4")
+                        .putExtra("title", "向后跳播回归").putExtra("aid", AID).putExtra("cid", CID)
+                        .putExtra("force_progress_ms", 14000);
+                try (ActivityScenario<PlayerActivity> scenario = ActivityScenario.launch(intent)) {
+                    State before = await(scenario, s -> s.playing && s.position >= 14500);
+                    Method seek = PlayerActivity.class.getDeclaredMethod("seekToPosition", long.class);
+                    Method buffering = PlayerActivity.class.getDeclaredMethod("showBuffering");
+                    seek.setAccessible(true);
+                    buffering.setAccessible(true);
+                    Field listenerField = AbstractMediaPlayer.class.getDeclaredField("mOnInfoListener");
+                    listenerField.setAccessible(true);
+                    AtomicReference<IMediaPlayer.OnInfoListener> previousInfo = new AtomicReference<>();
+                    IjkMediaPlayer player = (IjkMediaPlayer) before.player;
+                    try {
+                        scenario.onActivity(activity -> {
+                            try {
+                                IMediaPlayer.OnInfoListener delegate =
+                                        (IMediaPlayer.OnInfoListener) listenerField.get(player);
+                                previousInfo.set(delegate);
+                                assertNotNull("The production IJK callback must be installed", delegate);
+                                // Emulate the reported missing BUFFERING_END without replacing seek or playback.
+                                player.setOnInfoListener((mp, what, extra) ->
+                                        what != IMediaPlayer.MEDIA_INFO_BUFFERING_END
+                                                && delegate.onInfo(mp, what, extra));
+                                buffering.invoke(activity);
+                                assertTrue("Buffering overlay must initially be visible",
+                                        visible(activity, R.id.loading_info));
+                                seek.invoke(activity, 9000L);
+                                seek.invoke(activity, 3500L);
+                                assertTrue("The timestamp jump alone must not dismiss the overlay",
+                                        visible(activity, R.id.loading_info));
+                            } catch (ReflectiveOperationException e) {
+                                throw new AssertionError(e);
+                            }
+                        });
+                        // Require actual progress near the second target, far below the pre-seek anchor.
+                        // Without the fix the overlay is gated at the old 14.5s+ position.
+                        AtomicInteger advanced = new AtomicInteger();
+                        await(scenario, 9000, s -> {
+                            if (s.player != player || !s.playing || s.position < 4000 || s.position >= 11000)
+                                return false;
+                            if (advanced.get() == 0) advanced.set(s.position);
+                            return s.position >= advanced.get() + 800;
+                        });
+                        scenario.onActivity(activity -> assertFalse("The clock advanced after a backward seek",
+                                visible(activity, R.id.loading_info)));
+                    } finally {
+                        scenario.onActivity(activity -> {
+                            if (previousInfo.get() != null) player.setOnInfoListener(previousInfo.get());
+                        });
+                    }
                 }
             } finally {
                 network.compareAndSet(fixtures, original);
