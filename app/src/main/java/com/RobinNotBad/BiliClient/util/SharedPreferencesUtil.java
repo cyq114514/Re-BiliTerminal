@@ -83,13 +83,16 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_QOOKIE_PLUS_BOTTOM = "player_qookie_plus_bottom";
     /** qookie 圆盘右下加号(原"更多"38°)绑定的功能下标，默认=展开更多菜单 */
     public static final String PLAYER_QOOKIE_PLUS_RIGHT = "player_qookie_plus_right";
-    // ---- qookie 随心按钮（三个加号）分别开关 ----
+    /** 本轮：qookie 圆盘左上按钮(-142°)改为第4个随心按钮，绑定的功能下标。 */
+    public static final String PLAYER_QOOKIE_PLUS_LEFT = "player_qookie_plus_left";
+    // ---- qookie 随心按钮（三个加号 + 左上第4个）分别开关 ----
+    public static final String PLAYER_QOOKIE_PLUS_LEFT_ENABLE = "player_qookie_plus_left_enable";
     public static final String PLAYER_QOOKIE_PLUS_TOP_ENABLE = "player_qookie_plus_top_enable";
     public static final String PLAYER_QOOKIE_PLUS_BOTTOM_ENABLE = "player_qookie_plus_bottom_enable";
     public static final String PLAYER_QOOKIE_PLUS_RIGHT_ENABLE = "player_qookie_plus_right_enable";
     /** qookie 左侧锁定按钮(180°)是否显示 */
     public static final String PLAYER_QOOKIE_LOCK_ENABLE = "player_qookie_lock_enable";
-    /** qookie 顶部胶囊点击操作：0=无，1=退出，2=视频详细信息 */
+    /** qookie 顶部胶囊点击操作：0=无，1=退出，2=视频详细信息。默认=退出(返回) */
     public static final String PLAYER_QOOKIE_CAP_ACTION = "player_qookie_cap_action";
     /** qookie 按钮背景透明度 0~100（默认 100） */
     public static final String PLAYER_QOOKIE_BG_ALPHA = "player_qookie_bg_alpha";

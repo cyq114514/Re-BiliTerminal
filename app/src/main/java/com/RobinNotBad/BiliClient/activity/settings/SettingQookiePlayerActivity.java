@@ -29,7 +29,15 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
         int[] plusValues = QookieHudView.SELECTABLE_PLUS_VALUES;
 
         list.add(new SettingSection("title", "随心按钮", "", "", ""));
-        list.add(new SettingSection("text", "点下方三项弹窗选择功能，不再逐项展开占满页面。", "", "", ""));
+        list.add(new SettingSection("text", "点下方四项弹窗选择功能。", "", "", ""));
+        //左上按钮为第4个随心按钮，默认退出播放（用户更正）
+        SettingSection left = new SettingSection("choose_dialog", "左上随心按钮功能", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_LEFT,
+                "左上角按钮点击后执行的功能；默认退出播放",
+                String.valueOf(QookieHudView.DEFAULT_PLUS_ACTION_LEFT), plusActions);
+        left.choiceValues = plusValues;
+        list.add(left);
+        list.add(new SettingSection("switch", "显示左上随心按钮", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_LEFT_ENABLE,
+                "关闭后左上角随心按钮不再显示", "true"));
         //测29：三个随心按钮功能改弹窗式选择（choose_dialog），点击弹出单选框，页面不再内联展开多选项
         SettingSection top = new SettingSection("choose_dialog", "右上随心按钮功能", SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP,
                 "右上角加号点击后执行的功能；默认弹幕开关",
@@ -64,9 +72,9 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
                 "在圆盘上拖动换位，保留随心按钮的功能绑定", ""));
         list.add(new SettingSection("open", "更多菜单设置", SettingQookieMoreActivity.class.getName(),
                 "控制展开「更多」时显示哪些按钮（旋转/弹幕/清晰度/分P 等）及其排列顺序", ""));
-        list.add(new SettingSection("choose", "点击顶部胶囊操作", SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
-                "点击顶部时间/电量胶囊时执行：无动作 / 退出播放页 / 弹出视频详细信息",
-                String.valueOf(QookieHudView.CAP_NONE), new String[]{"无", "退出", "视频详细信息"}));
+        list.add(new SettingSection("choose", "点击顶部标题操作", SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
+                "点击顶部时间/电量胶囊时执行：无动作 / 退出播放页(返回) / 弹出视频详细信息；默认退出",
+                String.valueOf(QookieHudView.CAP_EXIT), new String[]{"无", "退出", "视频详细信息"}));
         list.add(new SettingSection("input_int", "按钮背景透明度", SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA,
                 "0~100，100=完全不透明，0=全透明；改后重进播放页生效", "100"));
         list.add(new SettingSection("switch", "图标颜色随主题色", SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME,

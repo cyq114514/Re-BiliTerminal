@@ -2135,8 +2135,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     else showQualitySelectorCard();
                 }
                 @Override public void qookieCapAction() {
+                    //本轮：点顶部标题默认=返回（左上按钮已让位给随心按钮）
                     int cap = SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
-                            QookieHudView.CAP_NONE);
+                            QookieHudView.CAP_EXIT);
                     if (cap == QookieHudView.CAP_EXIT) onBackPressed();
                     else if (cap == QookieHudView.CAP_INFO) qookieTogglePopup(POPUP_INFO);
                 }
@@ -2152,16 +2153,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
             });
 
-            //随心按钮（三个加号）功能绑定 + 直播态默认布局
+            //随心按钮（左上+三个加号）功能绑定 + 直播态默认布局
             qookieHud.setPlusActions(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_LEFT,
+                            QookieHudView.DEFAULT_PLUS_ACTION_LEFT),
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP,
                             QookieHudView.DEFAULT_PLUS_ACTION),
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM,
                             QookieHudView.DEFAULT_PLUS_ACTION_BOTTOM),
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT,
                             QookieHudView.DEFAULT_PLUS_ACTION_RIGHT));
-            //三个加号/锁头分别开关（默认全开）
+            //四个随心按钮/锁头分别开关（默认全开）
             qookieHud.setPlusEnable(
+                    SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_LEFT_ENABLE, true),
                     SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP_ENABLE, true),
                     SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM_ENABLE, true),
                     SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT_ENABLE, true),
@@ -2182,9 +2186,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qookieHud.setMoreConfig(
                     SharedPreferencesUtil.getString(SharedPreferencesUtil.PLAYER_QOOKIE_MORE_ORDER, ""),
                     moreHidden.toString());
-            //顶部胶囊操作 + 背景透明度
+            //顶部胶囊操作（默认=返回）+ 背景透明度
             qookieHud.setCapAction(SharedPreferencesUtil.getInt(
-                    SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION, QookieHudView.CAP_NONE));
+                    SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION, QookieHudView.CAP_EXIT));
             qookieHud.setBgAlpha(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA, 100));
             //直播态：右上详情/左下发弹幕/右下弹幕开关

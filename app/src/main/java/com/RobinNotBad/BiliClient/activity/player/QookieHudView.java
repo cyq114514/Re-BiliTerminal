@@ -68,7 +68,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     // 本批新增「自动续播(17)」「视频分段跳转(18)」只追加在末尾。
     public static final String[] PLUS_ACTIONS = {
             "展开更多菜单", "播放/暂停", "音量+", "音量-", "快进10秒", "快退10秒",
-            "弹幕开关", "字幕", "循环", "定时关闭", "跳转时间", "视频详情", "锁定屏幕", "返回",
+            "弹幕开关", "字幕", "循环", "定时关闭", "跳转时间", "视频详情", "锁定屏幕", "退出播放",
             "倍速", "发弹幕", "分P/选集", "自动续播", "视频分段跳转", "进度快进/快退"
     };
     public static final int ACT_MORE = 0, ACT_PLAY = 1, ACT_VOL_UP = 2, ACT_VOL_DOWN = 3,
@@ -79,14 +79,15 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     /**
      * 「随心按钮」可选择绑定的功能值：从 {@link #PLUS_ACTIONS} 中剔除
-     * 播放/暂停(1)、音量+(2)、音量-(3)、快进10秒(4)、快退10秒(5)、锁定屏幕(12)、返回(13)。
+     * 播放/暂停(1)、音量+(2)、音量-(3)、快进10秒(4)、快退10秒(5)、锁定屏幕(12)。
+     * 本轮：退出播放(13, ACT_BACK)重新加入可选（用户要求左上随心按钮功能里能选、默认退出播放）。
      * 注意：这里只过滤「可供用户选择」的项，绝不改动 PLUS_ACTIONS 的下标——
      * 下标即 SP 存储值，老用户已保存的下标必须保持有效。
      */
     public static final int[] SELECTABLE_PLUS_VALUES = {
             ACT_MORE, ACT_DANMAKU, ACT_SUBTITLE, ACT_LOOP, ACT_SLEEP, ACT_JUMP,
             ACT_INFO, ACT_SPEED, ACT_SEND, ACT_PAGE, ACT_AUTONEXT, ACT_VIEWPOINT,
-            ACT_SEEK_PANEL
+            ACT_SEEK_PANEL, ACT_BACK
     };
     public static String[] selectablePlusLabels() {
         String[] out = new String[SELECTABLE_PLUS_VALUES.length];
@@ -98,6 +99,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public static final int DEFAULT_PLUS_ACTION = ACT_DANMAKU;       // 右上默认弹幕开关
     public static final int DEFAULT_PLUS_ACTION_BOTTOM = ACT_SPEED;   // 左下默认倍速
     public static final int DEFAULT_PLUS_ACTION_RIGHT = ACT_MORE;     // 右下默认菜单
+    /** 左上按钮(-142°)为第4个随心按钮，默认退出播放（用户更正）。退出也可点顶部标题触发。 */
+    public static final int DEFAULT_PLUS_ACTION_LEFT = ACT_BACK;
 
     /** 圆周按钮 id（顺序串使用），与角度槽位一一对应。 */
     public static final String[] BUTTON_IDS = {
@@ -105,7 +108,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     };
     /** 每个按钮的中文名（对照表用）。 */
     public static final String[] BUTTON_NAMES = {
-            "返回", "右上随心按钮", "右下随心按钮(菜单)", "音量+", "播放/暂停", "音量-", "左下随心按钮", "锁定"
+            "左上随心按钮", "右上随心按钮", "右下随心按钮(菜单)", "音量+", "播放/暂停", "音量-", "左下随心按钮", "锁定"
     };
     /** 图纸角度槽位（顺序串第 i 个按钮落到第 i 个角度）。 */
     private static final float[] BUTTON_SLOT_ANGLES = {-142f, -38f, 38f, 64f, 90f, 116f, 142f, 180f};
@@ -291,13 +294,15 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private int plusTopAction = DEFAULT_PLUS_ACTION;
     private int plusBottomAction = DEFAULT_PLUS_ACTION_BOTTOM;
     private int plusRightAction = DEFAULT_PLUS_ACTION_RIGHT;
+    private int plusLeftAction = DEFAULT_PLUS_ACTION_LEFT;
     private boolean plusTopEnable = true, plusBottomEnable = true, plusRightEnable = true;
+    private boolean plusLeftEnable = true;
     private boolean lockBtnEnable = true;
     /** 当前视频是否有分P：非分P视频在「更多」里隐藏分P项。由宿主按选集按钮可见性传入。 */
     private boolean pageAvailable = true;
     /** 当前视频是否有分段：无分段视频隐藏分段跳转项。由宿主按分段数据是否加载成功传入。 */
     private boolean viewpointAvailable = true;
-    private int capAction = CAP_NONE;
+    private int capAction = CAP_EXIT;   //本轮：点顶部标题默认=返回
     private int bgAlpha = 100; // 0~100
     private String buttonOrder = ""; // 空=全部按钮默认顺序
     /** 「更多」菜单顺序串（逗号分隔 id）与隐藏集合，来自设置页配置。 */
@@ -341,7 +346,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         arcStrokePaint.setStrokeWidth(DesignTokens.STROKE_HAIRLINE_DP * getResources().getDisplayMetrics().density);
         arcStrokePaint.setStrokeJoin(Paint.Join.ROUND);
 
-        btnBack = makeButton(R.drawable.arrow_back);
+        btnBack = makeButton(iconForAction(DEFAULT_PLUS_ACTION_LEFT));
         btnPlusTop = makeButton(R.drawable.icon_plus_qookie);
         btnVolCut = makeButton(R.drawable.icon_sound_cut);
         //播放键沿用新版播放器的圆形实底和播放/暂停图标。
@@ -350,7 +355,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         btnMenu = makeButton(R.drawable.icon_menu); // 右下按钮（默认菜单）：三横线图标
         btnPlusBottom = makeButton(R.drawable.icon_plus_qookie);
 
-        btnBack.setOnClickListener(v -> call(QookieActions::qookieBack));
+        //左上按钮(-142°)本轮改为第4个随心按钮；返回改由点顶部标题承担（默认胶囊动作=退出）。
+        btnBack.setOnClickListener(v -> performPlus(effectiveLeftAction()));
         //长按音量键呼出无极调音（与旧版播放键长按定时一致），返回 true 消费，避免松手再触发音量±
         btnVolCut.setOnLongClickListener(v -> { call(QookieActions::qookieVolumeLongPress); return true; });
         btnVolAdd.setOnLongClickListener(v -> { call(QookieActions::qookieVolumeLongPress); return true; });
@@ -649,10 +655,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     public void setActions(QookieActions actions) { this.actions = actions; }
 
-    /** 随心按钮功能绑定（右下=菜单）。 */
-    public void setPlusActions(int top, int bottom, int right) {
+    /** 随心按钮功能绑定（左上/右上/左下/右下）。 */
+    public void setPlusActions(int left, int top, int bottom, int right) {
         //旧值校正：被删掉的可选功能（音量+/-、返回、播放/快进/快退/锁定）不再允许绑到随心按钮。
         //老用户 SP 若存了这些下标，统一回退到该位置的默认值，避免"删了还能用"的残留。
+        this.plusLeftAction = sanitizePlusAction(left, DEFAULT_PLUS_ACTION_LEFT);
         this.plusTopAction = sanitizePlusAction(top, DEFAULT_PLUS_ACTION);
         this.plusBottomAction = sanitizePlusAction(bottom, DEFAULT_PLUS_ACTION_BOTTOM);
         this.plusRightAction = sanitizePlusAction(right, DEFAULT_PLUS_ACTION_RIGHT);
@@ -664,11 +671,16 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         for (int v : SELECTABLE_PLUS_VALUES) if (v == value) return value;
         return fallback;
     }
+    /** 兼容旧调用（只有 top/bottom/right，左上沿用默认）。 */
+    public void setPlusActions(int top, int bottom, int right) {
+        setPlusActions(DEFAULT_PLUS_ACTION_LEFT, top, bottom, right);
+    }
     /** 兼容旧调用（只有 top/bottom）。 */
     public void setPlusActions(int top, int bottom) { setPlusActions(top, bottom, DEFAULT_PLUS_ACTION_RIGHT); }
 
-    /** 三个随心按钮分别开关 + 锁定按钮开关。 */
-    public void setPlusEnable(boolean top, boolean bottom, boolean right, boolean lock) {
+    /** 四个随心按钮分别开关 + 锁定按钮开关。 */
+    public void setPlusEnable(boolean left, boolean top, boolean bottom, boolean right, boolean lock) {
+        this.plusLeftEnable = left;
         this.plusTopEnable = top;
         this.plusBottomEnable = bottom;
         this.plusRightEnable = right;
@@ -676,6 +688,10 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         applyButtonOrder();
         rebuildMoreActions();
         refreshMoreSlots();
+    }
+    /** 兼容旧调用（无左上开关，默认开）。 */
+    public void setPlusEnable(boolean top, boolean bottom, boolean right, boolean lock) {
+        setPlusEnable(true, top, bottom, right, lock);
     }
 
     /** The play slot does not shift; retry and live playback can still reveal the action. */
@@ -724,10 +740,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         applyButtonOrder();
     }
 
-    /** 三个随心按钮当前真正生效的功能：直播态用 LIVE_* 覆盖，普通态用用户配置。 */
+    /** 四个随心按钮当前真正生效的功能：直播态用 LIVE_* 覆盖，普通态用用户配置。 */
     private int effectiveTopAction() { return liveMode ? LIVE_TOP : plusTopAction; }
     private int effectiveBottomAction() { return liveMode ? LIVE_BOTTOM : plusBottomAction; }
     private int effectiveRightAction() { return liveMode ? LIVE_RIGHT : plusRightAction; }
+    private int effectiveLeftAction() { return plusLeftAction; }
 
     /** 圆周按钮索引 → 当前绑定功能（加号取生效功能，其余为固定动作）。 */
     private int actionOfOrbitIndex(int i) {
@@ -735,7 +752,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case 1: return effectiveTopAction();
             case 2: return effectiveRightAction();
             case 6: return effectiveBottomAction();
-            case 0: return ACT_BACK;
+            case 0: return effectiveLeftAction();
             case 3: return ACT_VOL_UP;
             case 4: return ACT_PLAY;
             case 5: return ACT_VOL_DOWN;
@@ -744,14 +761,17 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         }
     }
 
-    /** 按当前功能/直播态刷新三个随心按钮图标。 */
+    /** 按当前功能/直播态刷新四个随心按钮图标。 */
     private void syncPlusIcons() {
+        int left = effectiveLeftAction();
         int top = effectiveTopAction();
         int bottom = effectiveBottomAction();
         int right = effectiveRightAction();
+        if (btnBack != null) btnBack.setImageResource(iconForAction(left));
         btnPlusTop.setImageResource(iconForAction(top));
         btnPlusBottom.setImageResource(iconForAction(bottom));
         btnMenu.setImageResource(iconForAction(right));
+        if (btnBack != null) applyButtonVisual(btnBack, left);
         applyButtonVisual(btnPlusTop, top);
         applyButtonVisual(btnPlusBottom, bottom);
         applyButtonVisual(btnMenu, right);
@@ -806,12 +826,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     }
     private boolean isButtonEnabled(int idx) {
         switch (idx) {
+            case 0: return plusLeftEnable;   // 左上随心按钮
             case 1: return plusTopEnable;
             case 2: return plusRightEnable;
             case 4: return !playbackButtonHidden;
             case 6: return plusBottomEnable;
             case 7: return lockBtnEnable;
-            default: return true; // back/volAdd/volCut 始终显示
+            default: return true; // volAdd/volCut 始终显示
         }
     }
 

@@ -85,7 +85,7 @@ public class QookieHudViewTest {
         assertEquals("弹幕开关", a[QookieHudView.ACT_DANMAKU]);
         assertEquals("视频详情", a[QookieHudView.ACT_INFO]);
         assertEquals("锁定屏幕", a[QookieHudView.ACT_LOCK]);
-        assertEquals("返回", a[QookieHudView.ACT_BACK]);
+        assertEquals("退出播放", a[QookieHudView.ACT_BACK]);
         assertEquals("倍速", a[QookieHudView.ACT_SPEED]);
         //发弹幕(15)、分P(16)、自动续播(17)、分段跳转(18) 追加在末尾，不改动历史下标
         assertEquals("发弹幕", a[QookieHudView.ACT_SEND]);
@@ -509,12 +509,17 @@ public class QookieHudViewTest {
 
     @Test
     public void selectablePlusActionsExcludeRemovedItems() throws Exception {
-        //随心按钮可选功能：不含播放/暂停、快进/快退10秒、锁定屏幕、音量+/-、返回（用户要求删掉）
+        //随心按钮可选功能：不含播放/暂停、快进/快退10秒、锁定屏幕、音量+/-
+        //本轮：退出播放(ACT_BACK)已重新加入可选（用户要求），故不在 removed 之列。
         int[] values = QookieHudView.SELECTABLE_PLUS_VALUES;
         int[] removed = {QookieHudView.ACT_PLAY, QookieHudView.ACT_SEEK_FWD,
                 QookieHudView.ACT_SEEK_BACK, QookieHudView.ACT_LOCK,
-                QookieHudView.ACT_VOL_UP, QookieHudView.ACT_VOL_DOWN, QookieHudView.ACT_BACK};
+                QookieHudView.ACT_VOL_UP, QookieHudView.ACT_VOL_DOWN};
         for (int v : values) for (int r : removed) assertFalse(v == r);
+        //退出播放（左上默认）必须可选
+        boolean hasBack = false;
+        for (int v : values) if (v == QookieHudView.ACT_BACK) hasBack = true;
+        assertTrue("退出播放应可作为随心按钮绑定项", hasBack);
         String[] labels = QookieHudView.selectablePlusLabels();
         assertEquals(values.length, labels.length);
     }
@@ -788,9 +793,10 @@ public class QookieHudViewTest {
 
     @Test
     public void removedActionsCannotBindToPlusButtons() throws Exception {
-        // 测27深度审查：老用户 SP 若把随心按钮绑到被删的音量+/返回，应回退到默认值，不留残留功能。
+        // 测27深度审查：老用户 SP 若把随心按钮绑到被删的音量+，应回退默认值，不留残留功能。
+        // 本轮：退出播放(ACT_BACK)已重新加入可选值，绑到它应原样保留。
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
-        // top 绑了已删的音量+ → 回退默认弹幕；bottom 绑了返回 → 回退默认倍速
+        // top 绑了已删的音量+ → 回退默认弹幕；bottom 绑了退出播放 → 保留
         hud.setPlusActions(QookieHudView.ACT_VOL_UP, QookieHudView.ACT_BACK, QookieHudView.ACT_MORE);
         java.lang.reflect.Field topF = QookieHudView.class.getDeclaredField("plusTopAction");
         topF.setAccessible(true);
@@ -798,8 +804,7 @@ public class QookieHudViewTest {
         botF.setAccessible(true);
         assertEquals("被删的音量+不应残留，应回退默认弹幕",
                 QookieHudView.DEFAULT_PLUS_ACTION, topF.getInt(hud));
-        assertEquals("被删的返回不应残留，应回退默认倍速",
-                QookieHudView.DEFAULT_PLUS_ACTION_BOTTOM, botF.getInt(hud));
+        assertEquals("退出播放是合法可选值，应保留", QookieHudView.ACT_BACK, botF.getInt(hud));
         // 合法值应原样保留
         hud.setPlusActions(QookieHudView.ACT_SUBTITLE, QookieHudView.ACT_LOOP, QookieHudView.ACT_MORE);
         assertEquals("合法值应保留", QookieHudView.ACT_SUBTITLE, topF.getInt(hud));
