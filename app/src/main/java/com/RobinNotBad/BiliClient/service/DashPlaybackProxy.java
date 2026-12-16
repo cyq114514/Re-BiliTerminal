@@ -63,9 +63,16 @@ public final class DashPlaybackProxy implements Closeable {
     // Pool threads are created only when this player's one-shot resume race actually runs.
     private final ExecutorService resumeWorkers = Executors.newFixedThreadPool(2);
     private final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
-            .followRedirects(false).followSslRedirects(false)
-            .dns(new NetWorkUtil.Inet4Selector()).build();
+    private final OkHttpClient client = newMediaClient();
+
+    private static OkHttpClient newMediaClient() {
+        return NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                .followRedirects(false).followSslRedirects(false)
+                .dns(new NetWorkUtil.Inet4Selector()).build();
+    }
+    private static final class LaunchClient {
+        static final OkHttpClient INSTANCE = newMediaClient();
+    }
 
     public DashPlaybackProxy(String video, String audio, long duration) throws IOException {
         this(video, audio, duration, null, null);
@@ -143,7 +150,8 @@ public final class DashPlaybackProxy implements Closeable {
         return url.isHttps() && routeRank(url) == 0;
     }
 
-    private void preferMeasuredResume(List<HttpUrl> routes, Track track) {
+    private static void preferMeasuredResume(List<HttpUrl> routes, Track track,
+                                             PlaybackStartupDiagnostics diagnostic) {
         long now = routeNowMs();
         long baseline = ROUTE_HISTORY.score(routeKey(routes.get(0), track), now), bestScore = baseline;
         int best = 0;
@@ -156,22 +164,46 @@ public final class DashPlaybackProxy implements Closeable {
                 bestScore = score;
             }
         }
-        diagnostic.routePreference(track, best, baseline, bestScore);
+        if (diagnostic != null) diagnostic.routePreference(track, best, baseline, bestScore);
         if (best != 0) routes.add(0, routes.remove(best));
     }
 
+    public static void primeIndexedResume(String video, String audio, long duration, long target,
+                                          List<String> videos, List<String> audios,
+                                          String vi, String vx, String ai, String ax, boolean aac) {
+        if (target < 60_000 || duration - target <= 10_000 || audio == null
+                || vi == null || vx == null || ai == null || ax == null
+                || vi.isEmpty() || vx.isEmpty() || ai.isEmpty() || ax.isEmpty()) return;
+        try {
+            List<HttpUrl> v = candidates(video, videos), a = candidates(audio, audios);
+            if (v.isEmpty() || a.isEmpty()) return;
+            preferNonMcdn(v);
+            preferNonMcdn(a);
+            if (!eligibleLearnedRoute(v.get(0)) || !eligibleLearnedRoute(a.get(0))) return;
+            preferMeasuredResume(v, Track.VIDEO, null);
+            preferMeasuredResume(a, Track.AUDIO, null);
+            DashIndexedResume.prime(LaunchClient.INSTANCE, v.get(0), a.get(0), duration, target,
+                    vi, vx, ai, ax, aac);
+        } catch (RuntimeException unavailable) {
+            // An optimization before Activity launch must never prevent ordinary playback.
+        }
+    }
+
     public void enableIndexedResume(long targetMs, String videoInit, String videoIndex,
-                                    String audioInit, String audioIndex) {
+                                    String audioInit, String audioIndex, boolean aac) {
         // A private test path: short/resume-near-end, MP4, and ordinary playback are untouched.
         if (diagnostic != null && targetMs >= 60_000 && duration - targetMs > 10_000
                 && audio != null && !audio.isEmpty() && !video.isEmpty() && !server.isClosed()
                 && indexedResume == null && video.get(0).isHttps() && audio.get(0).isHttps()
                 && routeRank(video.get(0)) == 0 && routeRank(audio.get(0)) == 0) {
             routeTargetMs = targetMs;
-            preferMeasuredResume(video, Track.VIDEO);
-            preferMeasuredResume(audio, Track.AUDIO);
-            indexedResume = new DashIndexedResume(client, video.get(0), audio.get(0), duration, targetMs, diagnostic,
-                    videoInit, videoIndex, audioInit, audioIndex);
+            preferMeasuredResume(video, Track.VIDEO, diagnostic);
+            preferMeasuredResume(audio, Track.AUDIO, diagnostic);
+            String identity = DashIndexedResume.identity(video.get(0), audio.get(0), duration, targetMs,
+                    videoInit, videoIndex, audioInit, audioIndex, aac);
+            DashIndexedResume early = DashIndexedResume.adopt(identity, diagnostic);
+            indexedResume = early != null ? early : new DashIndexedResume(client, video.get(0), audio.get(0),
+                    duration, targetMs, diagnostic, videoInit, videoIndex, audioInit, audioIndex, aac);
         }
     }
 

@@ -48,7 +48,78 @@ final class DashIndexedResume implements Closeable {
         final long time = System.nanoTime();
         Cached(DashSegmentIndex index) { this.index = index; }
     }
-    private final PlaybackStartupDiagnostics diagnostics;
+    private volatile PlaybackStartupDiagnostics diagnostics;
+    private final boolean independentAacLc;
+    private final java.util.ArrayList<Trace> earlyTraces = new java.util.ArrayList<>();
+    private static final java.util.concurrent.ScheduledExecutorService EXPIRY =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "dash-preflight-expiry");
+                t.setDaemon(true);
+                return t;
+            });
+    private static DashIndexedResume early;
+    private static String earlyIdentity;
+
+    static String identity(HttpUrl video, HttpUrl audio, long duration, long target,
+                           String vi, String vx, String ai, String ax, boolean aac) {
+        return video + "|" + audio + "|" + duration + "|" + target
+                + "|" + vi + "|" + vx + "|" + ai + "|" + ax + "|" + aac;
+    }
+
+    static synchronized void prime(OkHttpClient client, HttpUrl video, HttpUrl audio,
+                                   long duration, long target, String vi, String vx, String ai,
+                                   String ax, boolean aac) {
+        if (Coordinates.parse(vi, vx) == null || Coordinates.parse(ai, ax) == null) return;
+        String identity = identity(video, audio, duration, target, vi, vx, ai, ax, aac);
+        if (identity.equals(earlyIdentity)) return;
+        if (early != null) early.close();
+        DashIndexedResume next = new DashIndexedResume(client, video, audio, duration, target,
+                null, vi, vx, ai, ax, aac);
+        early = next;
+        earlyIdentity = identity;
+        EXPIRY.schedule(() -> expire(next), 2500, TimeUnit.MILLISECONDS);
+    }
+
+    static synchronized DashIndexedResume adopt(String identity, PlaybackStartupDiagnostics diag) {
+        if (!identity.equals(earlyIdentity)) return null;
+        DashIndexedResume plan = early;
+        early = null;
+        earlyIdentity = null;
+        plan.attach(diag);
+        return plan;
+    }
+
+    private static synchronized void expire(DashIndexedResume expected) {
+        if (early != expected) return;
+        early = null;
+        earlyIdentity = null;
+        expected.close();
+    }
+
+    private static final class Trace {
+        final Track track;
+        final IndexEvent event;
+        final Result result;
+        final int status, size;
+        final long headers, total;
+        final DashSegmentIndex.Failure detail;
+        Trace(Track track, IndexEvent event, Result result, int status, long headers, long total,
+              int size, DashSegmentIndex.Failure detail) {
+            this.track = track; this.event = event; this.result = result; this.status = status;
+            this.headers = headers; this.total = total; this.size = size; this.detail = detail;
+        }
+        void log(PlaybackStartupDiagnostics d) {
+            d.indexProbe(track, event, result, status, headers, total, size,
+                    detail == null ? null : detail.name());
+        }
+    }
+
+    private synchronized void attach(PlaybackStartupDiagnostics d) {
+        diagnostics = d;
+        log(Stage.DASH_INDEX_PROBE, 1); // prefetched before player launch
+        if (d != null) for (Trace trace : earlyTraces) trace.log(d);
+        earlyTraces.clear();
+    }
     private final Future<DashSegmentIndex> videoTask, audioTask;
     private final Probe videoProbe = new Probe(), audioProbe = new Probe();
     private volatile DashSegmentIndex videoIndex, audioIndex;
@@ -59,6 +130,14 @@ final class DashIndexedResume implements Closeable {
     DashIndexedResume(OkHttpClient client, HttpUrl video, HttpUrl audio, long durationMs,
                       long targetMs, PlaybackStartupDiagnostics diagnostics,
                       String videoInit, String videoIndex, String audioInit, String audioIndex) {
+        this(client, video, audio, durationMs, targetMs, diagnostics,
+                videoInit, videoIndex, audioInit, audioIndex, false);
+    }
+
+    DashIndexedResume(OkHttpClient client, HttpUrl video, HttpUrl audio, long durationMs,
+                      long targetMs, PlaybackStartupDiagnostics diagnostics,
+                      String videoInit, String videoIndex, String audioInit, String audioIndex,
+                      boolean independentAacLc) {
         indexClient = client.newBuilder().callTimeout(INDEX_BUDGET_MS, TimeUnit.MILLISECONDS).build();
         warmClient = client.newBuilder().callTimeout(WARM_BUDGET_MS, TimeUnit.MILLISECONDS).build();
         this.videoUrl = video;
@@ -66,6 +145,7 @@ final class DashIndexedResume implements Closeable {
         this.targetMs = targetMs;
         this.durationMs = durationMs;
         this.diagnostics = diagnostics;
+        this.independentAacLc = independentAacLc;
         log(Stage.DASH_INDEX_PROBE, 0);
         Coordinates v = Coordinates.parse(videoInit, videoIndex);
         Coordinates a = Coordinates.parse(audioInit, audioIndex);
@@ -92,7 +172,7 @@ final class DashIndexedResume implements Closeable {
     }
 
     private Future<DashSegmentIndex> schedule(HttpUrl url, Probe probe, Track track, Coordinates c) {
-        String key = url + "|" + c.initLast + "|" + c.indexRange;
+        String key = url + "|" + c.initLast + "|" + c.indexRange + "|" + track + "|" + independentAacLc;
         synchronized (INDEX_CACHE) {
             Cached cached = INDEX_CACHE.get(key);
             if (cached != null && System.nanoTime() - cached.time < CACHE_NS) {
@@ -203,6 +283,7 @@ final class DashIndexedResume implements Closeable {
         int status = 0, size = 0;
         long headMs = -1;
         Result result = Result.IO;
+        DashSegmentIndex.Failure[] detail = {null};
         try (Response response = request(indexClient, url, c.indexRange, probe)) {
             headMs = took(start);
             status = response.code();
@@ -215,7 +296,8 @@ final class DashIndexedResume implements Closeable {
             byte[] bytes = readExact(response, size);
             result = Result.BODY_MISMATCH;
             if (bytes == null) return null;
-            DashSegmentIndex value = DashSegmentIndex.parse(bytes, c.start, c.initLast, r.total);
+            DashSegmentIndex value = DashSegmentIndex.parseIndexRange(bytes, c.start, c.initLast, r.total,
+                    track == Track.AUDIO && independentAacLc, failure -> detail[0] = failure);
             result = value == null ? Result.SIDX_REJECTED : Result.VALID;
             return value;
         } catch (java.io.InterruptedIOException timeout) {
@@ -225,7 +307,7 @@ final class DashIndexedResume implements Closeable {
             result = Result.IO;
             return null;
         } finally {
-            info(track, IndexEvent.INDEX, result, status, headMs, took(start), size);
+            info(track, IndexEvent.INDEX, result, status, headMs, took(start), size, detail[0]);
         }
     }
 
@@ -275,7 +357,14 @@ final class DashIndexedResume implements Closeable {
     }
 
     private void info(Track track, IndexEvent event, Result result, int status, long headMs, long duration, int size) {
-        if (diagnostics != null) diagnostics.indexProbe(track, event, result, status, headMs, duration, size);
+        info(track, event, result, status, headMs, duration, size, null);
+    }
+
+    private synchronized void info(Track track, IndexEvent event, Result result, int status, long headMs,
+                                   long duration, int size, DashSegmentIndex.Failure detail) {
+        Trace trace = new Trace(track, event, result, status, headMs, duration, size, detail);
+        if (diagnostics != null) trace.log(diagnostics);
+        else if (earlyTraces.size() < 8) earlyTraces.add(trace);
     }
 
     private static Response request(OkHttpClient client, HttpUrl url, String range, Probe probe)

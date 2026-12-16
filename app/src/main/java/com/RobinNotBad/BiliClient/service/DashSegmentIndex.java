@@ -28,48 +28,97 @@ final class DashSegmentIndex {
         this.durations = durations;
     }
 
+    enum Failure { BAD_BOUNDS, BOX_LAYOUT, FULL_BOX, TIMELINE_ORIGIN, REFERENCE_COUNT,
+        HIERARCHY, BAD_MEDIA_RANGE, BAD_SAP }
+    interface Rejection { void rejected(Failure failure); }
+
     static DashSegmentIndex parse(byte[] raw, long indexStart, long initLast, long fileLength) {
+        return parseIndexRange(raw, indexStart, initLast, fileLength, false, failure -> {});
+    }
+
+    // BiliClassic's IJK route uses fragment index ranges. Convert a verified flat SIDX
+    // to SegmentList because the Re IJK build does not consume SegmentBase.
+    // Design reference: AktuelleKamera/BiliClassic (GPL-3.0), util/LocalStreamProxy.java.
+    static DashSegmentIndex parseIndexRange(byte[] raw, long rangeStart, long initLast, long fileLength,
+                                            boolean independentAacLc, Rejection rejection) {
         if (raw == null || raw.length < 32 || raw.length > MAX_INDEX_BYTES || initLast < 15
-                || initLast >= MAX_INIT_BYTES || indexStart <= initLast
-                || indexStart >= fileLength || raw.length > fileLength - indexStart) return null;
+                || initLast >= MAX_INIT_BYTES || rangeStart <= initLast || rangeStart >= fileLength
+                || raw.length > fileLength - rangeStart)
+            return fail(rejection, Failure.BAD_BOUNDS);
+        ByteBuffer b = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN);
+        int start = -1, stop = -1;
+        for (int count = 0; b.hasRemaining(); count++) {
+            if (count >= 8 || b.remaining() < 8) return fail(rejection, Failure.BOX_LAYOUT);
+            int at = b.position();
+            long len = b.getInt() & UINT32;
+            int kind = b.getInt();
+            if (len == 1 && b.remaining() >= 8) len = b.getLong();
+            if (len < b.position() - at || len > raw.length - at)
+                return fail(rejection, Failure.BOX_LAYOUT);
+            if (kind == SIDX && start < 0) {
+                start = at;
+                stop = at + (int)len;
+            } else if (kind != 0x66726565 && kind != 0x736b6970 && kind != 0x73747970) {
+                return fail(rejection, Failure.BOX_LAYOUT);
+            }
+            ((java.nio.Buffer)b).position(at + (int)len);
+        }
+        if (start < 0) return fail(rejection, Failure.BOX_LAYOUT);
+        byte[] box = start == 0 && stop == raw.length ? raw : Arrays.copyOfRange(raw, start, stop);
+        return parseSidx(box, rangeStart + start, initLast, fileLength, independentAacLc, rejection);
+    }
+
+    private static DashSegmentIndex fail(Rejection rejection, Failure failure) {
+        rejection.rejected(failure);
+        return null;
+    }
+
+    private static DashSegmentIndex parseSidx(byte[] raw, long indexStart, long initLast, long fileLength,
+                                              boolean independentAacLc, Rejection rejection) {
         ByteBuffer b = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN);
         long length = b.getInt() & UINT32;
-        if (b.getInt() != SIDX) return null;
+        b.getInt(); // sidx
         if (length == 1) {
-            if (raw.length < 40) return null;
+            if (raw.length < 40) return fail(rejection, Failure.FULL_BOX);
             length = b.getLong();
         }
-        if (length != raw.length || b.remaining() < 24) return null;
+        if (length != raw.length || b.remaining() < 24) return fail(rejection, Failure.FULL_BOX);
         int full = b.getInt();
         int version = full >>> 24;
         if (version > 1 || (full & 0x00ffffff) != 0 || b.remaining() < (version == 1 ? 28 : 20))
-            return null;
+            return fail(rejection, Failure.FULL_BOX);
         b.getInt(); // reference_ID
         long scale = b.getInt() & UINT32;
-        if (scale == 0) return null;
+        if (scale == 0) return fail(rejection, Failure.FULL_BOX);
         long time = version == 0 ? b.getInt() & UINT32 : b.getLong();
         long firstOffset = version == 0 ? b.getInt() & UINT32 : b.getLong();
-        // A non-zero timeline origin or indirect index needs separate offset handling.
-        if (time != 0 || firstOffset < 0) return null;
+        // Nonzero origins need verified MP4 edit/tfdt alignment before they can be exposed.
+        if (time != 0)
+            return fail(rejection, Failure.TIMELINE_ORIGIN);
         int reserved = b.getShort() & 0xffff;
         int count = b.getShort() & 0xffff;
-        if (reserved != 0 || count < 2 || count > MAX_ENTRIES || b.remaining() != count * 12) return null;
+        if (reserved != 0 || count < 2 || count > MAX_ENTRIES || b.remaining() != count * 12)
+            return fail(rejection, Failure.REFERENCE_COUNT);
         long offset = indexStart + raw.length;
-        if (firstOffset > fileLength - offset) return null;
+        if (firstOffset < 0 || firstOffset > fileLength - offset) return fail(rejection, Failure.BAD_MEDIA_RANGE);
         offset += firstOffset;
         long[] offsets = new long[count], sizes = new long[count], starts = new long[count], durations = new long[count];
         for (int i = 0; i < count; i++) {
             int ref = b.getInt();
             long duration = b.getInt() & UINT32;
             int sap = b.getInt();
-            // Reject indirect refs, zero/overflow ranges and entries not starting at a SAP.
-            if (ref <= 0 || ref > fileLength - offset || duration == 0
-                    || (sap & 0x80000000) == 0 || (sap & 0x0fffffff) != 0) return null;
+            if (ref < 0) return fail(rejection, Failure.HIERARCHY);
+            if (ref == 0 || ref > fileLength - offset || duration == 0)
+                return fail(rejection, Failure.BAD_MEDIA_RANGE);
+            // Do not apply video keyframe metadata requirements to a declared AAC-LC
+            // fragment with unspecified SAP. A declared delayed SAP still falls back.
+            if (!((sap & 0x80000000) != 0 && (sap & 0x0fffffff) == 0)
+                    && !(independentAacLc && sap == 0))
+                return fail(rejection, Failure.BAD_SAP);
             offsets[i] = offset;
             sizes[i] = ref;
             starts[i] = time;
             durations[i] = duration;
-            // Maximum total here is <= 2048 * (2^32-1), safe also after multiplying by 1000.
             offset += ref;
             time += duration;
         }
@@ -104,6 +153,7 @@ final class DashSegmentIndex {
         long time = positionMs * scale / 1000;
         int index = Arrays.binarySearch(starts, time);
         if (index < 0) index = -index - 2;
+        if (index < 0) return null;
         return "bytes=" + offsets[index] + "-" + (offsets[index] + sizes[index] - 1);
     }
 
@@ -124,7 +174,7 @@ final class DashSegmentIndex {
     boolean contains(long targetMs, long durationMs) {
         if (targetMs <= 0 || targetMs >= durationMs) return false;
         long actual = endTime * 1000 / scale;
-        return targetMs < actual && Math.abs(actual - durationMs) <= 2000;
+        return targetMs < actual && rangeFor(targetMs) != null && Math.abs(actual - durationMs) <= 2000;
     }
 
     /** URL must be a local, simple endpoint from the proxy, not an untrusted media URL. */

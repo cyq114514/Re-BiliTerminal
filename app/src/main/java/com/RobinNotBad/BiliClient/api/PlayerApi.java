@@ -431,6 +431,7 @@ public class PlayerApi {
     private static void clearDash(PlayerData data) {
         data.dashData = null;
         data.dashVideoInit = data.dashVideoIndex = data.dashAudioInit = data.dashAudioIndex = null;
+        data.dashAudioAacLc = false;
         data.diagnosticAudioId = data.diagnosticVideoCodec = 0;
         data.audioUrl = "";
         data.audioUrls.clear();
@@ -522,6 +523,7 @@ public class PlayerApi {
         data.dashVideoIndex = chosen.indexRange;
         data.dashAudioInit = audio.initializationRange;
         data.dashAudioIndex = audio.indexRange;
+        data.dashAudioAacLc = "mp4a.40.2".equalsIgnoreCase(audio.codecs);
         return true;
     }
 
@@ -1223,6 +1225,16 @@ public class PlayerApi {
                         intent.putExtra("dashVideoIndex", playerData.dashVideoIndex);
                         intent.putExtra("dashAudioInit", playerData.dashAudioInit);
                         intent.putExtra("dashAudioIndex", playerData.dashAudioIndex);
+                        intent.putExtra("dashAudioAacLc", playerData.dashAudioAacLc);
+                        if (playerData.forceProgressMs <= 0 && !playerData.isThirdParty()
+                                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_LOAD_TRACE, false)
+                                && SharedPreferencesUtil.getBoolean("player_from_last", true)) {
+                            com.RobinNotBad.BiliClient.service.DashPlaybackProxy.primeIndexedResume(
+                                    playerData.videoUrl, playerData.audioUrl, playerData.durationMs, playerData.progress,
+                                    playerData.videoUrls, playerData.audioUrls,
+                                    playerData.dashVideoInit, playerData.dashVideoIndex,
+                                    playerData.dashAudioInit, playerData.dashAudioIndex, playerData.dashAudioAacLc);
+                        }
                         intent.putExtra("diagnosticAudioId", playerData.diagnosticAudioId);
                         intent.putExtra("diagnosticVideoCodec", playerData.diagnosticVideoCodec);
                         intent.putStringArrayListExtra("audioCandidates", playerData.audioUrls);

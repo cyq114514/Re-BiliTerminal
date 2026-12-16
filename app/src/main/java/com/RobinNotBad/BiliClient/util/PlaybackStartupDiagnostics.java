@@ -31,7 +31,7 @@ public final class PlaybackStartupDiagnostics {
                                       int codecId, boolean hardware, int sdk) {
         this.clock = clock;
         start = clock.nowMs();
-        header = "Re DASH startup diag v2 mode=" + (dash ? "DASH" : "MP4")
+        header = "Re DASH startup diag v3 mode=" + (dash ? "DASH" : "MP4")
                 + " requested_qn=" + requested + " actual_qn=" + actual
                 + " audio_id=" + audioId + " codecid=" + codecId + " hw_requested=" + hardware + " sdk=" + sdk;
     }
@@ -50,10 +50,10 @@ public final class PlaybackStartupDiagnostics {
     }
 
     public synchronized void indexProbe(Track track, IndexEvent event, Result result, int status,
-                                        long headersMs, long durationMs, int size) {
+                                        long headersMs, long durationMs, int size, String detail) {
         if (active()) add(events, "dash_index track=" + track + " phase=" + event + " result=" + result
                 + " http=" + status + " headers_ms=" + headersMs + " total_ms=" + durationMs
-                + " bytes=" + size, MAX_EVENTS);
+                + " bytes=" + size + (detail == null || !detail.matches("[A-Z_]{1,24}") ? "" : " detail=" + detail), MAX_EVENTS);
     }
 
     public synchronized void routePreference(Track track, int from, long primaryMs, long chosenMs) {

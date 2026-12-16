@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.service;
 
 import org.junit.Test;
+import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics;
 import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.Track;
 
 import java.io.BufferedReader;
@@ -70,6 +71,27 @@ public class DashIndexedResumeTest {
         }
     }
 
+    @Test public void earlyLookupAdoptsOnlyTheExactTrackPairAndReplaysDiagnosticResult() throws Exception {
+        try (Fixture cdn = new Fixture(false, true)) {
+            HttpUrl v = cdn.url("v"), a = cdn.url("a");
+            DashIndexedResume.prime(new OkHttpClient(), v, a, 150000, 142000, "0-31", "32-87", "0-31", "32-87", false);
+            assertTrue(cdn.initial.await(2, TimeUnit.SECONDS));
+            assertNull(DashIndexedResume.adopt(DashIndexedResume.identity(v, a, 150000, 143000,
+                    "0-31", "32-87", "0-31", "32-87", false), null));
+            cdn.releaseIndex.countDown();
+            PlaybackStartupDiagnostics d = new PlaybackStartupDiagnostics(() -> 0, true, 80, 80, 30280, 7, true, 28);
+            try (DashIndexedResume plan = DashIndexedResume.adopt(DashIndexedResume.identity(v, a, 150000, 142000,
+                    "0-31", "32-87", "0-31", "32-87", false), d)) {
+                assertNotNull(plan);
+                awaitIndexes(plan);
+                assertNotNull(plan.manifest("http://127.0.0.1/example/"));
+                assertTrue(d.snapshot().contains("DASH_INDEX_PROBE value=1"));
+                assertTrue(d.snapshot().contains("track=AUDIO phase=INDEX result=VALID"));
+                cdn.finished.get(3, TimeUnit.SECONDS);
+            }
+        }
+    }
+
     private static void awaitIndexes(DashIndexedResume r) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
         while (!r.indexesReady() && System.nanoTime() < deadline) Thread.sleep(2);
@@ -114,10 +136,13 @@ public class DashIndexedResumeTest {
             });
         }
 
+        HttpUrl url(String track) {
+            return HttpUrl.parse("http://127.0.0.1:" + server.getLocalPort() + "/" + track);
+        }
+
         DashIndexedResume create() {
-            String base = "http://127.0.0.1:" + server.getLocalPort();
-            return new DashIndexedResume(new OkHttpClient(), HttpUrl.parse(base + "/v"),
-                    HttpUrl.parse(base + "/a"), 150000, 142000, null, "0-31", "32-87", "0-31", "32-87");
+            return new DashIndexedResume(new OkHttpClient(), url("v"), url("a"), 150000, 142000,
+                    null, "0-31", "32-87", "0-31", "32-87");
         }
 
         private void handle(Socket socket) throws Exception {

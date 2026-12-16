@@ -47,6 +47,36 @@ public class DashSegmentIndexTest {
         }
     }
 
+    @Test public void aacLcMayOmitSapWhileVideoStillRequiresIt() {
+        byte[] index = Arrays.copyOfRange(prefix(false), 32, 88);
+        ByteBuffer.wrap(index).putInt(40, 0).putInt(52, 0);
+        DashSegmentIndex.Failure[] why = {null};
+        assertNull(DashSegmentIndex.parseIndexRange(index, 32, 31, 393, false, f -> why[0] = f));
+        assertEquals(DashSegmentIndex.Failure.BAD_SAP, why[0]);
+        DashSegmentIndex parsed = DashSegmentIndex.parseIndexRange(index, 32, 31, 393, true, f -> fail(f.name()));
+        assertNotNull(parsed);
+        assertEquals("bytes=193-392", parsed.rangeFor(800));
+        ByteBuffer.wrap(index).putInt(52, 0x90000001);
+        assertNull(DashSegmentIndex.parseIndexRange(index, 32, 31, 393, true, f -> why[0] = f));
+        assertEquals(DashSegmentIndex.Failure.BAD_SAP, why[0]);
+        ByteBuffer.wrap(index).putInt(52, 0).putInt(20, 1024);
+        assertNull(DashSegmentIndex.parseIndexRange(index, 32, 31, 393, true, f -> why[0] = f));
+        assertEquals(DashSegmentIndex.Failure.TIMELINE_ORIGIN, why[0]);
+    }
+
+    @Test public void onlyCompleteTopLevelPaddingIsAllowedAndOffsetsAreBoxRelative() {
+        byte[] index = Arrays.copyOfRange(prefix(false), 32, 88);
+        byte[] range = ByteBuffer.allocate(72).putInt(8).putInt(0x73747970)
+                .put(index).putInt(8).putInt(0x66726565).array();
+        ByteBuffer.wrap(range).putInt(8 + 24, 8); // first_offset skips the trailing free box
+        DashSegmentIndex parsed = DashSegmentIndex.parseIndexRange(range, 32, 31, 408, false, f -> fail(f.name()));
+        assertNotNull(parsed);
+        assertEquals("bytes=104-203", parsed.rangeFor(0));
+        assertNull(DashSegmentIndex.parseIndexRange(Arrays.copyOf(range, 71), 32, 31, 408, false, f -> {}));
+        assertNull(DashSegmentIndex.parseIndexRange(ByteBuffer.allocate(112).put(index).put(index).array(),
+                32, 31, 512, false, f -> {}));
+    }
+
     @Test public void onlyBuildsWhenBothTracksAreUsableAndEmitsBoundedRanges() {
         DashSegmentIndex idx = DashSegmentIndex.parsePrefix(prefix(false), 393);
         assertNotNull(idx);

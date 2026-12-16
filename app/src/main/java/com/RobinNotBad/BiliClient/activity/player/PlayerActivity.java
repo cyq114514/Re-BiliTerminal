@@ -265,12 +265,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         dashVideoIndex = dashAudio == null ? null : data.dashVideoIndex;
         dashAudioInit = dashAudio == null ? null : data.dashAudioInit;
         dashAudioIndex = dashAudio == null ? null : data.dashAudioIndex;
+        dashAudioAacLc = dashAudio != null && data.dashAudioAacLc;
         videoCandidates = data.videoUrls;
         audioCandidates = data.audioUrls;
     }
     private DashPlaybackProxy dashProxy;
     private int diagnosticAudioId, diagnosticVideoCodec;
     private String dashVideoInit, dashVideoIndex, dashAudioInit, dashAudioIndex;
+    private boolean dashAudioAacLc;
     private PlaybackStartupDiagnostics startupDiagnostic;
     private boolean indexedDashResumeAttempted;
     private boolean indexedDashResumeRetried;
@@ -835,6 +837,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             dashVideoIndex = intent.getStringExtra("dashVideoIndex");
             dashAudioInit = intent.getStringExtra("dashAudioInit");
             dashAudioIndex = intent.getStringExtra("dashAudioIndex");
+            dashAudioAacLc = intent.getBooleanExtra("dashAudioAacLc", false);
         }
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
@@ -3377,7 +3380,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                             indexedDashResumeAttempted = true;
                             indexedDashResumePosition = progress_history;
                             dashProxy.enableIndexedResume(indexedDashResumePosition,
-                                    dashVideoInit, dashVideoIndex, dashAudioInit, dashAudioIndex);
+                                    dashVideoInit, dashVideoIndex, dashAudioInit, dashAudioIndex, dashAudioAacLc);
                         }
                     } catch (RuntimeException proxyError) {
                         // 旧系统的 TLS 初始化也可能失败，走与代理连接失败相同的单文件回退。
