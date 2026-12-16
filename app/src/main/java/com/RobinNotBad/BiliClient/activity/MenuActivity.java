@@ -481,7 +481,7 @@ public class MenuActivity extends BaseActivity {
     /**
      * 把当前页的菜单键喂给环形菜单（含分页翻页键）。
      *
-     * <p>槽位布局见 {@link QookieWheelPaging}：0 号正上是「上一页」、4 号正下是「下一页」，
+     * <p>槽位布局见 {@link QookieWheelPaging}：0 号正上是「上翻」、4 号正下是「下翻」，
      * 其余 6 格放内容。两个翻页键常驻（单页时整块翻页键都不放），页码由纯函数夹住，
      * 循环翻页保证每页双向可达。空槽位不画按钮，见 WheelMenuView 的空项跳过逻辑。
      */
@@ -500,11 +500,11 @@ public class MenuActivity extends BaseActivity {
         int[] indices = QookieWheelPaging.contentIndices(wheelPage, total);
         for (int slot = 0; slot < QookieWheelPaging.SLOTS; slot++) {
             if (slot == QookieWheelPaging.PREV_SLOT) {
-                items.add(new WheelMenuView.WheelItem("__prev", "上一页", menuIconRes("__prev")));
+                items.add(new WheelMenuView.WheelItem("__prev", "上翻", menuIconRes("__prev")));
                 continue;
             }
             if (slot == QookieWheelPaging.NEXT_SLOT) {
-                items.add(new WheelMenuView.WheelItem("__next", "下一页", menuIconRes("__next")));
+                items.add(new WheelMenuView.WheelItem("__next", "下翻", menuIconRes("__next")));
                 continue;
             }
             String key = null;

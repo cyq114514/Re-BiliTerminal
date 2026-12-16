@@ -6,23 +6,23 @@ package com.RobinNotBad.BiliClient.util;
  * <p>轮盘一共 8 个槽位（{@link com.RobinNotBad.BiliClient.ui.widget.WheelMenuView#BUTTON_COUNT}），
  * 角度为 {@code -90 + i*45}：0 号在正上方、4 号在正下方。翻页键固定占这两格：
  * <pre>
- *   slot 0  上一页（arrow_up）
+ *   slot 0  上翻（arrow_up）
  *   slot 1-3 / 5-7  内容，共 6 个
- *   slot 4  下一页（arrow_down）
+ *   slot 4  下翻（arrow_down）
  * </pre>
  *
- * <p>为什么要两个键：旧实现每页只放一个翻页槽，语义是"非末页=下一页，末页=上一页"。
- * 一旦总项数超过 2 页（登录状态默认 16 项 → 3 页），中间页就只剩"下一页"，
+ * <p>为什么要两个键：旧实现每页只放一个翻页槽，语义是"非末页=下翻，末页=上翻"。
+ * 一旦总项数超过 2 页（登录状态默认 16 项 → 3 页），中间页就只剩"下翻"，
  * 于是 2↔3 来回、第 1 页永远回不去。两个键都常驻 + 循环翻页后，任意页任意方向都可达，
- * 且键位固定不动（不会因为翻到末页就把"下一页"变成"上一页"）。
+ * 且键位固定不动（不会因为翻到末页就把"下翻"变成"上翻"）。
  */
 public final class QookieWheelPaging {
 
     /** 轮盘槽位总数，与 WheelMenuView.BUTTON_COUNT 一致。 */
     public static final int SLOTS = 8;
-    /** 上一页键的槽位：正上方。 */
+    /** 上翻键的槽位：正上方。 */
     public static final int PREV_SLOT = 0;
-    /** 下一页键的槽位：正下方。 */
+    /** 下翻键的槽位：正下方。 */
     public static final int NEXT_SLOT = 4;
     /** 每页能放的内容项数：8 个槽位去掉两个翻页键（仅多于 8 项、需要翻页时才用）。 */
     public static final int PER_PAGE = SLOTS - 2;
@@ -68,14 +68,14 @@ public final class QookieWheelPaging {
         return out;
     }
 
-    /** 下一页（末页回到首页）。 */
+    /** 下翻（末页回到首页）。 */
     public static int nextPage(int page, int pages) {
         int safePages = Math.max(1, pages);
         int clamped = clampPage(page, safePages);
         return (clamped + 1) % safePages;
     }
 
-    /** 上一页（首页回到末页）。 */
+    /** 上翻（首页回到末页）。 */
     public static int prevPage(int page, int pages) {
         int safePages = Math.max(1, pages);
         int clamped = clampPage(page, safePages);
