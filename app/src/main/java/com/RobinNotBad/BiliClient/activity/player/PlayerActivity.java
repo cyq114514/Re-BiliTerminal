@@ -3855,7 +3855,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         } else if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
                 if (dashProxy != null && waitingForFrame && !jumpFromComment) dashProxy.armStartupResume();
-                diagnosticStage(jumpFromComment ? Stage.SEEK : Stage.HISTORY_SEEK, progress_history);
+                diagnosticStage(jumpFromComment ? Stage.SEEK : Stage.HISTORY_SEEK,
+                        (int) Math.min(Integer.MAX_VALUE, progress_history));
                 ijkPlayer.seekTo(progress_history);
                 if (dashProxy != null && dashProxy.usingIndexedResume() && mainHandler != null) {
                     DashPlaybackProxy indexedProxy = dashProxy;
