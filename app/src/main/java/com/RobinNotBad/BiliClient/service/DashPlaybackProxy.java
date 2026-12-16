@@ -2,6 +2,8 @@ package com.RobinNotBad.BiliClient.service;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics;
+import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.Track;
 
 import java.io.BufferedInputStream;
 import java.io.Closeable;
@@ -35,6 +37,7 @@ import okhttp3.Response;
  */
 public final class DashPlaybackProxy implements Closeable {
     private final ServerSocket server;
+    private final PlaybackStartupDiagnostics diagnostic;
     private final AtomicBoolean videoConnected = new AtomicBoolean();
     private final AtomicBoolean audioConnected = new AtomicBoolean();
     private final String path = "/" + UUID.randomUUID() + "/";
@@ -53,6 +56,12 @@ public final class DashPlaybackProxy implements Closeable {
 
     public DashPlaybackProxy(String video, String audio, long duration,
                              List<String> videos, List<String> audios) throws IOException {
+        this(video, audio, duration, videos, audios, null);
+    }
+
+    public DashPlaybackProxy(String video, String audio, long duration, List<String> videos,
+                             List<String> audios, PlaybackStartupDiagnostics diagnostic) throws IOException {
+        this.diagnostic = diagnostic;
         this.video = candidates(video, videos);
         this.audio = audio == null ? null : candidates(audio, audios);
         this.duration = duration;
@@ -120,9 +129,9 @@ public final class DashPlaybackProxy implements Closeable {
                         + bytes.length + "\r\nConnection: close\r\n\r\n");
                 out.write(bytes);
             } else if ("video.mp4".equals(resource)) {
-                forward(video, range, out);
+                forward(video, range, out, audio == null ? Track.FILE : Track.VIDEO);
             } else if ("audio.m4a".equals(resource) && audio != null) {
-                forward(audio, range, out);
+                forward(audio, range, out, Track.AUDIO);
             }
         } catch (IOException ignored) {
             // IJK closes the old range request on seek or release.
@@ -154,7 +163,7 @@ public final class DashPlaybackProxy implements Closeable {
         }
     }
 
-    private Response open(List<HttpUrl> urls, String range) {
+    private Response open(List<HttpUrl> urls, String range, int req) {
         long start = System.nanoTime();
         AtomicBoolean connected = urls == video ? videoConnected : audioConnected;
         String track = urls == video ? "video" : "audio";
@@ -167,13 +176,21 @@ public final class DashPlaybackProxy implements Closeable {
                     request.header(h.getKey(), h.getValue());
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
                 Response response;
+                long attempt = req != 0 ? diagnostic.elapsed() : 0;
+                long headers;
                 try {
                     response = client.newCall(request.build()).execute();
+                    headers = req != 0 ? diagnostic.elapsed() - attempt : -1;
                 } catch (IOException e) {
+                    if (req != 0) diagnostic.response(req, i, hop, url.host(), -1, -1,
+                            diagnostic.elapsed() - attempt, -1);
                     if (!server.isClosed()) Logu.w("ijk-proxy", track + " #" + i + " " + e.getClass().getSimpleName());
                     break;
                 }
-                if ((response.code() == 200 || response.code() == 206) && hasMediaBytes(response)) {
+                boolean hasBytes = (response.code() == 200 || response.code() == 206) && hasMediaBytes(response);
+                if (req != 0) diagnostic.response(req, i, hop, url.host(), response.code(), response.protocol().ordinal(),
+                        headers, hasBytes ? diagnostic.elapsed() - attempt : -1);
+                if (hasBytes) {
                     // 首次连接和备用地址命中，不记录签名 URL、请求头或每次 seek。
                     if (connected.compareAndSet(false, true) || i > 0) {
                         Logu.i("ijk-proxy", track + " #" + i + " HTTP " + response.code()
@@ -196,8 +213,10 @@ public final class DashPlaybackProxy implements Closeable {
         return null;
     }
 
-    private void forward(List<HttpUrl> urls, String range, OutputStream out) throws IOException {
-        try (Response response = open(urls, range)) {
+    private void forward(List<HttpUrl> urls, String range, OutputStream out, Track track) throws IOException {
+        int req = diagnostic == null ? 0 : diagnostic.request(track, range, sockets.size());
+        boolean eof = false;
+        try (Response response = open(urls, range, req)) {
             if (response == null) {
                 write(out, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
                 return;
@@ -210,7 +229,22 @@ public final class DashPlaybackProxy implements Closeable {
             InputStream body = response.body().byteStream();
             byte[] buffer = new byte[32768];
             int n;
-            while ((n = body.read(buffer)) != -1) out.write(buffer, 0, n);
+            while (true) {
+                if (req == 0 || !diagnostic.active()) {
+                    while ((n = body.read(buffer)) != -1) out.write(buffer, 0, n);
+                    break;
+                }
+                long readStart = diagnostic.elapsed();
+                n = body.read(buffer);
+                if (n == -1) break;
+                diagnostic.upstream(track, n, diagnostic.elapsed() - readStart);
+                long writeStart = diagnostic.elapsed();
+                out.write(buffer, 0, n);
+                diagnostic.loopback(track, n, diagnostic.elapsed() - writeStart);
+            }
+            eof = true;
+        } finally {
+            if (req != 0) diagnostic.finish(req, eof);
         }
     }
 

@@ -430,6 +430,7 @@ public class PlayerApi {
 
     private static void clearDash(PlayerData data) {
         data.dashData = null;
+        data.diagnosticAudioId = data.diagnosticVideoCodec = 0;
         data.audioUrl = "";
         data.audioUrls.clear();
         data.timeStamp = 0;
@@ -462,13 +463,17 @@ public class PlayerApi {
         ArrayList<String> sounds = buildMediaCandidates(audio.baseUrl, audio.backupUrl);
         if (sounds.isEmpty()) return false;
         Map<Integer, ArrayList<String>> streams = new java.util.TreeMap<>(java.util.Collections.reverseOrder());
+        Map<Integer, Integer> selectedCodecs = new java.util.HashMap<>();
         // 同档优先 AVC。仅在有合适的硬解码器时使用 HEVC。
         for (int codec : new int[]{7, 12}) {
             for (DashVideoStream track : data.dashData.videoStreams) {
                 if (track.codecid != codec || streams.containsKey(track.id)) continue;
                 if (!DashDecoderSupport.supports(track)) continue;
                 ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
-                if (!pictures.isEmpty()) streams.put(track.id, pictures);
+                if (!pictures.isEmpty()) {
+                    streams.put(track.id, pictures);
+                    selectedCodecs.put(track.id, codec);
+                }
             }
         }
         // Try an unchecked stream only for the exact quality explicitly confirmed by the user.
@@ -480,6 +485,7 @@ public class PlayerApi {
                     ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
                     if (!pictures.isEmpty()) {
                         streams.put(uncheckedTarget, pictures);
+                        selectedCodecs.put(uncheckedTarget, codec);
                         break;
                     }
                 }
@@ -508,6 +514,9 @@ public class PlayerApi {
         data.videoUrl = data.videoUrls.get(0);
         data.audioUrls = sounds;
         data.audioUrl = sounds.get(0);
+        data.diagnosticAudioId = audio.id;
+        Integer selectedCodec = selectedCodecs.get(selected);
+        data.diagnosticVideoCodec = selectedCodec == null ? 0 : selectedCodec;
         return true;
     }
 
@@ -1205,6 +1214,8 @@ public class PlayerApi {
                     intent.putStringArrayListExtra("videoCandidates", playerData.videoUrls);
                     if (playerData.dashData != null) {
                         intent.putExtra("dashAudio", playerData.audioUrl);
+                        intent.putExtra("diagnosticAudioId", playerData.diagnosticAudioId);
+                        intent.putExtra("diagnosticVideoCodec", playerData.diagnosticVideoCodec);
                         intent.putStringArrayListExtra("audioCandidates", playerData.audioUrls);
                     }
                 }

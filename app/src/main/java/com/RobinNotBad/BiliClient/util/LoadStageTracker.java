@@ -82,6 +82,24 @@ public final class LoadStageTracker {
      * 生成给用户看的多行轨迹：每行一步，括号里是距上一步的耗时；
      * 末行单列「当前」与停留时长——这一行是「卡在哪」的直接答案。
      */
+    /** Only constant startup labels may leave the screen in a diagnostics export. */
+    public synchronized String startupExport() {
+        StringBuilder out = new StringBuilder();
+        for (Step step : steps) {
+            switch (step.name) {
+                case "点击播放": case "进入跳转页": case "跳转页布局完成":
+                case "解析播放地址": case "地址已就绪": case "启动内置播放页":
+                case "进入播放页": case "布局完成": case "UI初始化完成": case "加载ijk库":
+                case "配置显示": case "设置数据源": case "已提交准备": case "播放器已准备": case "首帧就绪":
+                    out.append("click_ms=").append(Math.max(0L, step.atMs - startMs))
+                            .append(' ').append(step.name).append('\n');
+                    break;
+                default: break;
+            }
+        }
+        return out.toString();
+    }
+
     public synchronized String format() {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < steps.size(); i++) {

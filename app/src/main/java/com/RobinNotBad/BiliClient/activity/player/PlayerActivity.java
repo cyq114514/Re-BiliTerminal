@@ -120,6 +120,8 @@ import com.RobinNotBad.BiliClient.util.MediaVolumeRestorer;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
+import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics;
+import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.Stage;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.ProgressDiag;
 import com.RobinNotBad.BiliClient.util.ProtobufParser;
@@ -256,10 +258,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         currentQuality = actualQuality > 0 ? actualQuality : data.qn;
         if (data.requestedQn > 0) requestedQuality = data.requestedQn;
         dashAudio = data.dashData == null ? null : data.audioUrl;
+        diagnosticAudioId = dashAudio == null ? 0 : data.diagnosticAudioId;
+        diagnosticVideoCodec = dashAudio == null ? 0 : data.diagnosticVideoCodec;
         videoCandidates = data.videoUrls;
         audioCandidates = data.audioUrls;
     }
     private DashPlaybackProxy dashProxy;
+    private int diagnosticAudioId, diagnosticVideoCodec;
+    private PlaybackStartupDiagnostics startupDiagnostic;
+    private final java.util.ArrayDeque<PlaybackStartupDiagnostics> diagnosticAttempts = new java.util.ArrayDeque<>();
     //MediaSession 的类型被隔离在 MediaSessionHelper 里（API21+ 才加载）：
     //PlayerActivity 自身不能再出现 android.media.session.* 签名，否则 EventBus 反射会在 4.4 上崩
     private MediaSessionHelper mediaSessionHelper;
@@ -808,6 +815,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         videoCandidates = intent.getStringArrayListExtra("videoCandidates");
         audioCandidates = intent.getStringArrayListExtra("audioCandidates");
         dashAudio = IjkBackend.supportsDash() ? intent.getStringExtra("dashAudio") : null;
+        if (dashAudio != null) {
+            diagnosticAudioId = intent.getIntExtra("diagnosticAudioId", 0);
+            diagnosticVideoCodec = intent.getIntExtra("diagnosticVideoCodec", 0);
+        }
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
 
@@ -3324,6 +3335,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (isLiveMode) {
             danmuSocketConnect();
         }
+        beginStartupDiagnostic(ijkPlayer);
+        diagnosticStage(Stage.DATA_SOURCE, 0);
         PlayerSentinel.stage("设置数据源");
         try {
             if (isImportedVideo) {
@@ -3339,7 +3352,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     // Keep TLS and per-host headers in OkHttp, including the single-file fallback.
                     try {
                         dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio),
-                                videoDurationMs, videoCandidates, audioCandidates);
+                                videoDurationMs, videoCandidates, audioCandidates, startupDiagnostic);
                     } catch (RuntimeException proxyError) {
                         // 旧系统的 TLS 初始化也可能失败，走与代理连接失败相同的单文件回退。
                         if (dashAudio == null) throw proxyError;
@@ -3438,6 +3451,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         });
 
         ijkPlayer.setOnErrorListener((iMediaPlayer, what, extra) -> {
+            if (!destroyed && iMediaPlayer == ijkPlayer) diagnosticStage(Stage.ERROR, what);
             if (iMediaPlayer != ijkPlayer || destroyed) return true;
             startup.cancel();
             if (rewindOrigin != null) {
@@ -3560,6 +3574,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     if (waitingForFrame) {
                         waitingForFrame = false;
                         Logu.i("ijk-load", "首帧 ms=" + (SystemClock.elapsedRealtime() - prepareStarted));
+                        diagnosticStage(Stage.FIRST_FRAME, 0);
                         PlayerSentinel.stage("首帧就绪");
                     }
                     changeVideoSize();
@@ -3569,8 +3584,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 // a new sample. Wait for this event or actual seek rendering before stopping.
                 onPausedRepaintDecodedSeek(mp);
             } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                diagnosticStage(Stage.BUFFER_START, video_now);
                 showBuffering();
             } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                diagnosticStage(Stage.BUFFER_END, video_now);
                 clearBuffering();
             }
             return false;
@@ -3579,6 +3596,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         ijkPlayer.setScreenOnWhilePlaying(true);
         IjkMediaPlayer preparing = ijkPlayer;
         try {
+            diagnosticStage(Stage.PREPARE_ASYNC, 0);
             preparing.prepareAsync();
         } catch (IllegalStateException e) {
             if (liveRouteAttempt == null) throw e;
@@ -3611,6 +3629,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //新实例不继承上一段播放的缓冲暂停标记，否则首帧后会被误 resume/pause
         danmakuPausedByBuffering = false;
         startup.reset();
+        if (startupDiagnostic != null) {
+            int decoder = 0;
+            try { decoder = ijkPlayer.getVideoDecoder(); } catch (RuntimeException ignored) { }
+            diagnosticStage(Stage.PREPARED, decoder);
+        }
         PlayerSentinel.stage("播放器已准备");
         Logu.i("ijk-load", (dashAudio == null ? "单流" : "DASH") + " 准备 ms="
                 + (SystemClock.elapsedRealtime() - prepareStarted));
@@ -3881,12 +3904,83 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (loading_trace == null || loading_trace_text == null) return;
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_LOAD_TRACE, false)) return;
         loading_trace.setVisibility(View.VISIBLE);
+        if (isOnlineVideo && !isLiveMode && !isThirdPartyPlayback) {
+            loading_trace_text.setOnLongClickListener(v -> {
+                exportStartupDiagnostic();
+                return true;
+            });
+        }
         View hideBtn = findViewById(R.id.loading_trace_hide);
         if (hideBtn != null) hideBtn.setOnClickListener(v -> {
             loading_trace.setVisibility(View.GONE);
             if (mainHandler != null) mainHandler.removeCallbacks(traceRefresh);
         });
         traceRefresh.run();
+    }
+
+    private void beginStartupDiagnostic(IjkMediaPlayer player) {
+        startupDiagnostic = null;
+        if (!isOnlineVideo || isLiveMode || isThirdPartyPlayback || isAudioOnlyMode
+                || !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_LOAD_TRACE, false)) return;
+        PlaybackStartupDiagnostics diag = new PlaybackStartupDiagnostics(SystemClock::elapsedRealtime,
+                dashAudio != null, requestedQuality, actualQuality, diagnosticAudioId, diagnosticVideoCodec,
+                hardwareDecodeEnabled(), Build.VERSION.SDK_INT);
+        startupDiagnostic = diag;
+        if (diagnosticAttempts.size() == 3) diagnosticAttempts.removeFirst();
+        diagnosticAttempts.addLast(diag);
+        if (mainHandler != null) mainHandler.post(new Runnable() {
+            @Override public void run() {
+                if (destroyed || player != ijkPlayer || diag != startupDiagnostic || !diag.active()) return;
+                try {
+                    diag.sample(player.getTcpSpeed(), video_now);
+                } catch (RuntimeException ignored) {
+                    return;
+                }
+                if (mainHandler != null) mainHandler.postDelayed(this, 500);
+            }
+        });
+    }
+
+    private void diagnosticStage(Stage stage, int value) {
+        PlaybackStartupDiagnostics diag = startupDiagnostic;
+        if (diag != null) diag.stage(stage, value);
+    }
+
+    private void exportStartupDiagnostic() {
+        if (diagnosticAttempts.isEmpty()) {
+            MsgUtil.showMsg("诊断尚未开始，请稍等再长按");
+            return;
+        }
+        // Export the separate structured trace, never the general app log or raw server responses.
+        StringBuilder out = new StringBuilder(LoadStageTracker.get().startupExport());
+        for (PlaybackStartupDiagnostics diag : diagnosticAttempts) out.append(diag.snapshot()).append('\n');
+        final String report = out.toString();
+        boolean copied = false;
+        try {
+            StringUtil.copyText(this, report);
+            copied = true;
+        } catch (RuntimeException ignored) { }
+        final boolean clipboardOk = copied;
+        CenterThreadPool.run(() -> {
+            boolean saved = false;
+            String filename = "dash-startup-" + System.currentTimeMillis() + ".txt";
+            try {
+                File directory = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                        android.os.Environment.DIRECTORY_DOWNLOADS), "ReBiliDiag");
+                if (directory.isDirectory() || directory.mkdirs()) {
+                    try (java.io.FileOutputStream stream = new java.io.FileOutputStream(new File(directory, filename))) {
+                        stream.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    saved = true;
+                }
+            } catch (IOException | RuntimeException ignored) { }
+            final boolean ok = saved;
+            runOnUiThread(() -> {
+                if (!destroyed) MsgUtil.showMsg(ok
+                        ? "已保存至 Download/ReBiliDiag/" + filename
+                        : (clipboardOk ? "无法写入下载目录；请从剪贴板粘贴诊断" : "导出失败：下载目录和剪贴板不可用"));
+            });
+        });
     }
 
     /** 加载可视化刷新任务：每 500ms 读一次进度，播放+弹幕都正常后打终态标记并停刷（保留卡片供查看）。 */
@@ -3897,7 +3991,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (loading_trace.getVisibility() != View.VISIBLE) return; //用户点了隐藏
             boolean done = false;
             try {
-                StringBuilder sb = new StringBuilder(LoadStageTracker.get().format());
+                StringBuilder sb = new StringBuilder();
+                if (isOnlineVideo && !isLiveMode && !isThirdPartyPlayback) sb.append("长按日志：保存并复制\n");
+                sb.append(LoadStageTracker.get().format());
                 sb.append("\n———— 实时 ————");
                 sb.append("\n进度 ").append(StringUtil.toTime(video_now))
                         .append(" / ").append(StringUtil.toTime(video_all));
@@ -7999,6 +8095,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void seekToPosition(long position) {
+        diagnosticStage(Stage.SEEK, (int) Math.min(Integer.MAX_VALUE, Math.max(0L, position)));
         midstreamWatchdog.resetObservation();
         if (!isLiveMode && ijkPlayer != null && isPrepared) {
             finishPausedRepaint();

@@ -52,6 +52,8 @@ public class PlayerData implements Parcelable {
     public ArrayList<Long> cids;
     public int currentPageIndex = 0;
     public DashData dashData; // DASH格式数据
+    // 派生诊断字段：实际选轨后填充，不参与 Parcel。
+    public int diagnosticAudioId, diagnosticVideoCodec;
     public String audioUrl = ""; // 单独的音频URL（用于仅音频下载）
 
     /**
