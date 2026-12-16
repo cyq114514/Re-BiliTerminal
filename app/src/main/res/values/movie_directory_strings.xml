@@ -9,4 +9,5 @@
     <string name="movie_directory_search_failed">电影搜索失败，请下拉重试</string>
     <string name="movie_directory_more">继续查找</string>
     <string name="movie_directory_continue_hint">这些结果中没有电影，可继续查找</string>
+    <string name="movie_search_retry">电影搜索失败，点我重试</string>
 </resources>

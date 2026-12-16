@@ -20,6 +20,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
+import androidx.viewpager.widget.ViewPager;
+
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
@@ -30,6 +32,8 @@ import androidx.test.uiautomator.UiDevice;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchVideoFragment;
+import com.RobinNotBad.BiliClient.activity.search.SearchMovieFragment;
+import com.RobinNotBad.BiliClient.adapter.viewpager.ViewPagerFragmentAdapter;
 import com.RobinNotBad.BiliClient.activity.settings.SettingMenuActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity;
 import com.RobinNotBad.BiliClient.model.VideoCard;
@@ -177,6 +181,43 @@ public class WatchVisualAuditDeviceTest {
             } while (SystemClock.elapsedRealtime() < deadline);
             assertTrue("Search header and controls did not finish inflating and measuring", checked.get());
             capture("watch-audit-search-header-idle");
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void movieSearchTabFollowsBangumiAndOpensMovieResults() {
+        requireWatch();
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        String key = SharedPreferencesUtil.SEARCH_CATEGORY_SORT;
+        String previous = prefs.getString(key, null);
+        prefs.edit().putString(key, "video;user;bangumi;article;live").commit();
+        try (ActivityScenario<SearchActivity> scenario = ActivityScenario.launch(
+                new Intent(context, SearchActivity.class))) {
+            AtomicBoolean checked = new AtomicBoolean();
+            long deadline = SystemClock.elapsedRealtime() + 10000L;
+            do {
+                scenario.onActivity(activity -> {
+                    ViewGroup tabs = activity.findViewById(R.id.search_tabs);
+                    if (tabs == null || tabs.getChildCount() == 0) return;
+                    assertEquals(6, tabs.getChildCount());
+                    assertEquals("用户", ((TextView) tabs.getChildAt(1)).getText().toString());
+                    assertEquals("番剧", ((TextView) tabs.getChildAt(2)).getText().toString());
+                    TextView movie = (TextView) tabs.getChildAt(3);
+                    assertEquals("电影", movie.getText().toString());
+                    ViewPager pager = activity.findViewById(R.id.viewPager);
+                    ViewPagerFragmentAdapter adapter = (ViewPagerFragmentAdapter) pager.getAdapter();
+                    if (adapter == null || adapter.getFragment(3) == null) return;
+                    assertTrue(movie.performClick());
+                    assertEquals(3, pager.getCurrentItem());
+                    assertTrue(adapter.getFragment(3) instanceof SearchMovieFragment);
+                    checked.set(true);
+                });
+                if (!checked.get()) SystemClock.sleep(50L);
+            } while (!checked.get() && SystemClock.elapsedRealtime() < deadline);
+            assertTrue("Movie search tab was not ready", checked.get());
+        } finally {
+            if (previous == null) prefs.edit().remove(key).commit();
+            else prefs.edit().putString(key, previous).commit();
         }
     }
 
