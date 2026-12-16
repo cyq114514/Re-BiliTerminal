@@ -307,7 +307,7 @@ public class PlayerResumeDeviceTest {
             player.onActivity(activity -> {
                 try {
                     assertNotNull("暂态期间不能永久丢弃画面检查", field("textureResumeProbe").get(activity));
-                    field("isSeeking").setBoolean(activity, false);
+                    setSeekDrag(activity, false);
                 } catch (ReflectiveOperationException error) {
                     throw new AssertionError(error);
                 }
@@ -315,6 +315,14 @@ public class PlayerResumeDeviceTest {
             awaitFrames(player, before.frames, before.position);
             assertTrue("新纹理应包含实际视频像素", textureContainsVideoPixels(player));
         }
+    }
+
+    private static void setSeekDrag(PlayerActivity activity, boolean dragging)
+            throws ReflectiveOperationException {
+        Object guard = field("seekGuard").get(activity);
+        Method method = guard.getClass().getDeclaredMethod(dragging ? "beginDrag" : "endDrag");
+        method.setAccessible(true);
+        method.invoke(guard);
     }
 
     private static void detachNativeOutput(ActivityScenario<PlayerActivity> player,
@@ -336,7 +344,7 @@ public class PlayerResumeDeviceTest {
                 }
                 field("stoppedInBackground").setBoolean(activity, true);
                 field("surfaceNeedsRebind").setBoolean(activity, false);
-                field("isSeeking").setBoolean(activity, seeking);
+                setSeekDrag(activity, seeking);
             } catch (ReflectiveOperationException error) {
                 throw new AssertionError(error);
             }
