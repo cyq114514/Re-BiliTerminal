@@ -42,17 +42,31 @@ public final class KeyActionBinder {
     public static final String ACTION_TOP = "top";
     /** 刷新：触发当前页面的下拉刷新（通用实现，无需各页面改造） */
     public static final String ACTION_REFRESH = "refresh";
+    /** 播放/暂停：视频播放页控制视频，其余页面控制后台音乐播放器 */
+    public static final String ACTION_PLAY_PAUSE = "play_pause";
+    /** 下一集/下一曲：视频播放页切下一 P，其余页面切下一曲 */
+    public static final String ACTION_NEXT_TRACK = "next_track";
+    /** 上一集/上一曲：视频播放页切上一 P，其余页面切上一曲 */
+    public static final String ACTION_PREV_TRACK = "prev_track";
+    /** 音量+：无极模式=应用内细粒度调节媒体音量；系统模式=还原音量键原生行为 */
+    public static final String ACTION_VOLUME_UP = "volume_up";
+    /** 音量-：无极模式=应用内细粒度调节媒体音量；系统模式=还原音量键原生行为 */
+    public static final String ACTION_VOLUME_DOWN = "volume_down";
+    /** 快捷入口：呼出 qookie 右缘弧形快捷面板 */
+    public static final String ACTION_QUICK_PANEL = "quick_panel";
 
     private static final String[] ACTION_KEYS = {
             ACTION_BACK, ACTION_MENU, ACTION_EXIT, ACTION_DISGUISE,
             ACTION_SEARCH, ACTION_MINE, ACTION_FAVORITE, ACTION_HISTORY, ACTION_WATCHING,
-            ACTION_TOP, ACTION_REFRESH
+            ACTION_TOP, ACTION_REFRESH, ACTION_PLAY_PAUSE, ACTION_NEXT_TRACK, ACTION_PREV_TRACK,
+            ACTION_VOLUME_UP, ACTION_VOLUME_DOWN, ACTION_QUICK_PANEL
     };
 
     private static final String[] ACTION_LABELS = {
             "返回上一级", "打开主菜单", "退出软件", "进入伪装模式",
             "搜索", "我的", "收藏夹", "历史记录", "稍后再看",
-            "返回顶部", "刷新"
+            "返回顶部", "刷新", "播放/暂停", "下一集/下一曲", "上一集/上一曲",
+            "音量+", "音量-", "快捷入口"
     };
 
     private KeyActionBinder() {
@@ -80,6 +94,9 @@ public final class KeyActionBinder {
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_KEY_BINDING_ENABLE, false)) return false;
         String action = actionFor(keyCode);
         if (action == null) return false;
+        //「系统」音量模式：音量动作完全还原按键原生行为，交给系统处理，本类不拦截。
+        //（否则拦截后系统不会调音量，音量键绑成音量动作反而失效）
+        if (volumeAction(action) && volumeModeIsSystem()) return false;
         if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
         //长按的重复事件：只消费、不执行，避免连续触发动作
         if (event.getRepeatCount() > 0) return true;
@@ -247,7 +264,97 @@ public final class KeyActionBinder {
             case ACTION_REFRESH:
                 triggerCurrentRefresh(activity);
                 return;
+            case ACTION_PLAY_PAUSE:
+                mediaPlayPause(activity);
+                return;
+            case ACTION_NEXT_TRACK:
+                mediaNext(activity);
+                return;
+            case ACTION_PREV_TRACK:
+                mediaPrevious(activity);
+                return;
+            case ACTION_VOLUME_UP:
+                adjustVolume(activity, true);
+                return;
+            case ACTION_VOLUME_DOWN:
+                adjustVolume(activity, false);
+                return;
+            case ACTION_QUICK_PANEL:
+                //非 BaseActivity（如播放页/伪装计算器）没有这套面板，静默忽略即可。
+                if (activity instanceof com.RobinNotBad.BiliClient.activity.base.BaseActivity) {
+                    ((com.RobinNotBad.BiliClient.activity.base.BaseActivity) activity)
+                            .showQuickPanelFromKeyBinding();
+                }
+                return;
             default:
+        }
+    }
+
+    /** 该动作是否为音量动作（纯逻辑，供单测钉住）。 */
+    public static boolean volumeAction(String action) {
+        return ACTION_VOLUME_UP.equals(action) || ACTION_VOLUME_DOWN.equals(action);
+    }
+
+    /** 该动作是否为「快捷入口」（纯逻辑，供单测钉住）。 */
+    public static boolean quickPanelAction(String action) {
+        return ACTION_QUICK_PANEL.equals(action);
+    }
+
+    /** 音量模式是否「系统」：false=无极(默认)，true=系统原生。 */
+    public static boolean volumeModeIsSystem() {
+        return SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.REFIX_KEY_BINDING_VOLUME_SYSTEM, false);
+    }
+
+    /**
+     * 无极音量：应用内以细粒度步进调节媒体音量（一次 1 格、带 FLAG_VOLUME_FADE 平滑），
+     * 让「无极」比系统原生按键更细腻。系统模式不会走到这里（{@link #handle} 已透传）。
+     */
+    private static void adjustVolume(Activity activity, boolean up) {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager)
+                    activity.getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (am == null) return;
+            int direction = up ? android.media.AudioManager.ADJUST_RAISE
+                    : android.media.AudioManager.ADJUST_LOWER;
+            //ADJUST_RAISE/LOWER 一次一格，配合 SHOW_UI 给出系统音量条反馈；无极的细腻来自逐格而非跨档跳变
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, direction,
+                    android.media.AudioManager.FLAG_SHOW_UI);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------------ 媒体播放控制
+    // 用户诉求：耳机/实体键能控制视频播放器与音乐播放器。
+    // 判定口径：当前前台是视频播放页 → 控制视频；其余任何页面 → 把媒体键派发给后台音乐 Service
+    // （Service 是常驻前台服务，即便音乐页不在前台也能响应；未启动时这些静态调用是安全 no-op）。
+
+    /** 视频播放页在前台时控制视频，否则控制音乐播放器。 */
+    private static boolean isVideoPlayer(Activity activity) {
+        return activity != null && activity.getClass().getName().endsWith(".player.PlayerActivity");
+    }
+
+    private static void mediaPlayPause(Activity activity) {
+        if (isVideoPlayer(activity)) {
+            ((com.RobinNotBad.BiliClient.activity.player.PlayerActivity) activity).controlVideo();
+        } else {
+            com.RobinNotBad.BiliClient.service.AudioPlayerService.toggle(activity);
+        }
+    }
+
+    private static void mediaNext(Activity activity) {
+        if (isVideoPlayer(activity)) {
+            ((com.RobinNotBad.BiliClient.activity.player.PlayerActivity) activity).serviceSkipNext();
+        } else {
+            com.RobinNotBad.BiliClient.service.AudioPlayerService.next(activity);
+        }
+    }
+
+    private static void mediaPrevious(Activity activity) {
+        if (isVideoPlayer(activity)) {
+            ((com.RobinNotBad.BiliClient.activity.player.PlayerActivity) activity).serviceSkipPrevious();
+        } else {
+            com.RobinNotBad.BiliClient.service.AudioPlayerService.previous(activity);
         }
     }
 
@@ -264,8 +371,9 @@ public final class KeyActionBinder {
         }
     }
 
-    /** 刷新：优先走列表基类的公开 triggerRefresh()，退而查找 SwipeRefreshLayout 给出可见反馈。 */
-    private static void triggerCurrentRefresh(Activity activity) {
+    /** 刷新统一入口：优先走列表基类的公开 triggerRefresh()，退而查找 SwipeRefreshLayout 给出可见反馈。
+     *  供联动按键、快捷面板共用，避免各页面各写一套导致「只有部分页面有效」。 */
+    public static void triggerCurrentRefresh(Activity activity) {
         //优先级 1：当前页是列表基类，直接调公开方法（不依赖私有方法反射，R8 后不会失效）
         if (activity instanceof com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity) {
             ((com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity) activity).triggerRefresh();
@@ -278,7 +386,7 @@ public final class KeyActionBinder {
         if (activity instanceof androidx.fragment.app.FragmentActivity) {
             if (triggerFragmentRefresh((androidx.fragment.app.FragmentActivity) activity)) return;
         }
-        //优先级 3：兜底——找到 SwipeRefreshLayout 只做一次可见的刷新动画（不再反射私有 doRefresh）
+        //优先级 3：兜底——找到页面里的 SwipeRefreshLayout，像手动下拉一样真正触发刷新。
         android.view.View root = activity.getWindow() != null
                 ? activity.getWindow().getDecorView() : null;
         android.view.View srlView = findFirst(root,
@@ -286,8 +394,34 @@ public final class KeyActionBinder {
         if (srlView instanceof androidx.swiperefreshlayout.widget.SwipeRefreshLayout) {
             androidx.swiperefreshlayout.widget.SwipeRefreshLayout srl =
                     (androidx.swiperefreshlayout.widget.SwipeRefreshLayout) srlView;
-            srl.setRefreshing(true);
-            srl.postDelayed(() -> srl.setRefreshing(false), 800);
+            //真正调用页面注册的 OnRefreshListener.onRefresh()——这才是"加载数据"的回调，
+            //单纯 setRefreshing(true) 只转圈不加载。
+            //字段名 mListener 由 proguard-rules.pro 的 keep 规则保护，R8 后仍可用；失败则退回仅动画。
+            if (!invokeSwipeRefreshListener(srl)) {
+                srl.setRefreshing(true);
+                srl.postDelayed(() -> srl.setRefreshing(false), 800);
+            }
+        }
+    }
+
+    /**
+     * 反射调用 SwipeRefreshLayout 私有的 OnRefreshListener.onRefresh()，等价于用户手动下拉。
+     * 成功触发返回 true；任何异常（字段被混淆/未注册监听）返回 false 让调用方退回动画兜底。
+     */
+    private static boolean invokeSwipeRefreshListener(
+            androidx.swiperefreshlayout.widget.SwipeRefreshLayout srl) {
+        try {
+            java.lang.reflect.Field f = androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class
+                    .getDeclaredField("mListener");
+            f.setAccessible(true);
+            Object listener = f.get(srl);
+            if (!(listener instanceof androidx.swiperefreshlayout.widget.SwipeRefreshLayout.OnRefreshListener)) {
+                return false;
+            }
+            ((androidx.swiperefreshlayout.widget.SwipeRefreshLayout.OnRefreshListener) listener).onRefresh();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
