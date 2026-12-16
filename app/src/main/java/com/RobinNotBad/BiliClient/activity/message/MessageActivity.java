@@ -141,10 +141,10 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
 
             sessionsView = findViewById(R.id.sessions_list);
             sessionsView.setNestedScrollingEnabled(false);
-            //测36：消息页显示 tips（发私信页不再显示）。给会话列表上下留白供 tips 绘制，
+            //本轮：tips 移到顶部内缩区域——仅顶部留白绘制 tips，底部不留白、不画底部 tips。
             //clipToPadding=false 让会话内容可滚入留白区、不被裁切。
             int tipsGap = ScreenCenterScroll.gapPixels(getResources());
-            sessionsView.setPadding(0, tipsGap, 0, tipsGap);
+            sessionsView.setPadding(0, tipsGap, 0, 0);
             sessionsView.setClipToPadding(false);
             ScreenCenterScroll.attachTipsOnly(sessionsView);
             emptyTip = findViewById(R.id.emptyTip);
