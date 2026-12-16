@@ -26,7 +26,11 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import tv.danmaku.ijk.media.player.AbstractMediaPlayer;
+import tv.danmaku.ijk.media.player.IMediaPlayer;
+import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
@@ -47,7 +51,7 @@ public class PlayerBatteryAudioDeviceTest {
     private static final long CID = 790102L;
     private static final String[] PREF_KEYS = {
             "player_display", "player_codec", "player_from_last", "player_show_viewpoints",
-            "player_subtitle_autoshow", "privacy_mode", "battery_low_alert_enable",
+            "player_subtitle_autoshow", "privacy_mode", "battery_low_alert_enable", "player_dash",
             "battery_low_threshold", "wbi_mixin_key", "last_wbi_time",
             PlayerBatteryAudioPolicy.KEY_OPT_IN
     };
@@ -133,6 +137,178 @@ public class PlayerBatteryAudioDeviceTest {
                 network.compareAndSet(fixtures, original);
                 try { battery("reset"); } finally { restorePrefs(prefs, previous); }
             }
+        }
+    }
+
+    @Test public void stalledOnlineVodReloadsOnceAndResumesNearItsPosition() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        Map<String, ?> previous = prefs.getAll();
+        byte[] clip = readFixture(new File(context.getFilesDir(), "player-battery-audio-fixture.mp4"));
+        AtomicReference<OkHttpClient> network = networkClient();
+        OkHttpClient original = network.get();
+        AtomicInteger reloads = new AtomicInteger();
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new Dispatcher() {
+                @Override public MockResponse dispatch(RecordedRequest req) {
+                    return req.getPath() != null && req.getPath().endsWith(".mp4")
+                            ? serveMedia(req, clip) : new MockResponse().setResponseCode(404);
+                }
+            });
+            server.start(InetAddress.getByName("127.0.0.1"), 0);
+            String base = "http://127.0.0.1:" + server.getPort();
+            OkHttpClient fixtures = new OkHttpClient.Builder().addInterceptor(chain -> {
+                Request req = chain.request();
+                if (req.url().encodedPath().equals("/x/player/wbi/playurl")
+                        && Long.toString(AID).equals(req.url().queryParameter("avid"))
+                        && Long.toString(CID).equals(req.url().queryParameter("cid"))) {
+                    reloads.incrementAndGet();
+                    String json = "{\"code\":0,\"data\":{\"timelength\":45000,\"quality\":32,"
+                            + "\"durl\":[{\"url\":" + org.json.JSONObject.quote(base + "/replacement.mp4") + "}]}}";
+                    return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                            .code(200).message("synthetic playback address")
+                            .body(ResponseBody.create(MediaType.parse("application/json"), json)).build();
+                }
+                return respondWithoutNetwork(req);
+            }).build();
+            network.set(fixtures);
+            try {
+                assertTrue(prefs.edit().putBoolean("player_display", true)
+                        .putBoolean("player_codec", false).putBoolean("player_dash", false)
+                        .putBoolean("player_from_last", false).putBoolean("privacy_mode", true)
+                        .putBoolean("player_subtitle_autoshow", false)
+                        .putBoolean("player_show_viewpoints", false)
+                        .putString("wbi_mixin_key", "01234567890123456789012345678901")
+                        .putLong("last_wbi_time", System.currentTimeMillis()).commit());
+                Intent launch = new Intent(context, PlayerActivity.class)
+                        .putExtra("url", base + "/initial.mp4").putExtra("title", "缓冲恢复回归")
+                        .putExtra("aid", AID).putExtra("cid", CID)
+                        .putExtra("force_progress_ms", 8000);
+                try (ActivityScenario<PlayerActivity> scenario = ActivityScenario.launch(launch)) {
+                    State before = await(scenario, s -> s.playing && s.position >= 8500);
+                    scenario.onActivity(activity -> simulateStoppedClock(activity, before));
+                    State replacement = await(scenario, 14000,
+                            s -> s.player != null && s.player != before.player && s.playing);
+                    // From zero, this short sample window cannot catch up to the 8s+ checkpoint.
+                    State advanced = await(scenario, 4400, s -> s.player == replacement.player
+                            && s.playing && s.position >= before.position + 800);
+                    assertTrue("重新取流后不能跳到远离断点的位置", advanced.position < before.position + 5000);
+                    assertEquals("自动重取只能发出一次", 1, reloads.get());
+                    scenario.onActivity(activity -> simulateStoppedClock(activity, advanced));
+                    await(scenario, 4000, s -> !s.playing && s.player == null);
+                    assertEquals("连续停住后应停在手动重试，不得再次取流", 1, reloads.get());
+                    scenario.onActivity(activity -> {
+                        android.widget.TextView status = activity.findViewById(R.id.loading_text0);
+                        assertTrue(status.getText().toString().contains("点播放键重试"));
+                    });
+                }
+            } finally {
+                network.compareAndSet(fixtures, original);
+                restorePrefs(prefs, previous);
+            }
+        }
+    }
+
+    @Test(timeout = 50000)
+    public void rapidBackwardSeeksClearBufferingOnlyAfterPlaybackResumes() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        Map<String, ?> previous = prefs.getAll();
+        byte[] clip = readFixture(new File(context.getFilesDir(), "player-battery-audio-fixture.mp4"));
+        AtomicReference<OkHttpClient> network = networkClient();
+        OkHttpClient original = network.get();
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new Dispatcher() {
+                @Override public MockResponse dispatch(RecordedRequest req) {
+                    return "/backward-seek.mp4".equals(req.getPath()) ? serveMedia(req, clip)
+                            : new MockResponse().setResponseCode(404);
+                }
+            });
+            server.start(InetAddress.getByName("127.0.0.1"), 0);
+            OkHttpClient fixtures = new OkHttpClient.Builder().addInterceptor(chain ->
+                    respondWithoutNetwork(chain.request())).build();
+            network.set(fixtures);
+            try {
+                assertTrue(prefs.edit().putBoolean("player_display", true)
+                        .putBoolean("player_codec", false).putBoolean("player_dash", false)
+                        .putBoolean("player_from_last", false).putBoolean("privacy_mode", true)
+                        .putBoolean("player_subtitle_autoshow", false)
+                        .putBoolean("player_show_viewpoints", false)
+                        .remove(PlayerBatteryAudioPolicy.KEY_OPT_IN).commit());
+                Intent intent = new Intent(context, PlayerActivity.class)
+                        .putExtra("url", "http://127.0.0.1:" + server.getPort() + "/backward-seek.mp4")
+                        .putExtra("title", "向后跳播回归").putExtra("aid", AID).putExtra("cid", CID)
+                        .putExtra("force_progress_ms", 14000);
+                try (ActivityScenario<PlayerActivity> scenario = ActivityScenario.launch(intent)) {
+                    State before = await(scenario, s -> s.playing && s.position >= 14500);
+                    Method seek = PlayerActivity.class.getDeclaredMethod("seekToPosition", long.class);
+                    Method buffering = PlayerActivity.class.getDeclaredMethod("showBuffering");
+                    seek.setAccessible(true);
+                    buffering.setAccessible(true);
+                    Field listenerField = AbstractMediaPlayer.class.getDeclaredField("mOnInfoListener");
+                    listenerField.setAccessible(true);
+                    AtomicReference<IMediaPlayer.OnInfoListener> previousInfo = new AtomicReference<>();
+                    IjkMediaPlayer player = (IjkMediaPlayer) before.player;
+                    try {
+                        scenario.onActivity(activity -> {
+                            try {
+                                IMediaPlayer.OnInfoListener delegate =
+                                        (IMediaPlayer.OnInfoListener) listenerField.get(player);
+                                previousInfo.set(delegate);
+                                assertNotNull("The production IJK callback must be installed", delegate);
+                                // Emulate the reported missing BUFFERING_END without replacing seek or playback.
+                                player.setOnInfoListener((mp, what, extra) ->
+                                        what != IMediaPlayer.MEDIA_INFO_BUFFERING_END
+                                                && delegate.onInfo(mp, what, extra));
+                                buffering.invoke(activity);
+                                assertTrue("Buffering overlay must initially be visible",
+                                        visible(activity, R.id.loading_info));
+                                seek.invoke(activity, 9000L);
+                                seek.invoke(activity, 3500L);
+                                assertTrue("The timestamp jump alone must not dismiss the overlay",
+                                        visible(activity, R.id.loading_info));
+                            } catch (ReflectiveOperationException e) {
+                                throw new AssertionError(e);
+                            }
+                        });
+                        // Require actual progress near the second target, far below the pre-seek anchor.
+                        // Without the fix the overlay is gated at the old 14.5s+ position.
+                        AtomicInteger advanced = new AtomicInteger();
+                        await(scenario, 9000, s -> {
+                            if (s.player != player || !s.playing || s.position < 4000 || s.position >= 11000)
+                                return false;
+                            if (advanced.get() == 0) advanced.set(s.position);
+                            return s.position >= advanced.get() + 800;
+                        });
+                        scenario.onActivity(activity -> assertFalse("The clock advanced after a backward seek",
+                                visible(activity, R.id.loading_info)));
+                    } finally {
+                        scenario.onActivity(activity -> {
+                            if (previousInfo.get() != null) player.setOnInfoListener(previousInfo.get());
+                        });
+                    }
+                }
+            } finally {
+                network.compareAndSet(fixtures, original);
+                restorePrefs(prefs, previous);
+            }
+        }
+    }
+
+    private static void simulateStoppedClock(PlayerActivity activity, State frozen) {
+        try {
+            IjkMediaPlayer nativePlayer = (IjkMediaPlayer) frozen.player;
+            nativePlayer.pause(); // Native clock stops while the UI still intends to play.
+            Method probe = PlayerActivity.class.getDeclaredMethod(
+                    "checkMidstreamPlayback", IjkMediaPlayer.class, int.class, long.class);
+            probe.setAccessible(true);
+            // Drive the same sampled-clock callback at 1s intervals without dragging CI out.
+            long start = SystemClock.elapsedRealtime() + 5000L;
+            for (long ms = 0; ms <= 25_000; ms += 1000) {
+                probe.invoke(activity, nativePlayer, frozen.position, start + ms);
+            }
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
         }
     }
 

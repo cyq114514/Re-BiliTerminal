@@ -265,7 +265,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private MediaSessionHelper mediaSessionHelper;
 
     private boolean isPlaying, isPrepared, hasDanmaku,
-            isOnlineVideo, isLiveMode, isSeeking, isDanmakuVisible;
+            isOnlineVideo, isLiveMode, isDanmakuVisible;
+    private final PlaybackSeekGuard seekGuard = new PlaybackSeekGuard();
     private boolean menu_opened = false;
     /**
      * 本页是否发起过投屏。
@@ -321,6 +322,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean liveReconnectPending;
     private LiveRouteAttempt liveRouteAttempt;
     private boolean liveReconnectDeferred;
+    private final MidstreamPlaybackWatchdog midstreamWatchdog = new MidstreamPlaybackWatchdog();
     private boolean isBuffering;
     private boolean bufferingOverlayVisible;
     private int bufferingStartPosition;
@@ -581,7 +583,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean ijkPropFloatLookupDone;
     private int avDriftSampleTick;
     private int avDriftStrikes;
-    private long avDriftLastFixWall;
+    private volatile long avDriftLastFixWall;
 
     private AudioManager audioManager;
 
@@ -2652,7 +2654,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 && aid == batteryOfferOrdinaryAid && cid == batteryOfferOrdinaryCid
                 && !isAudioOnlyMode && !isLocalAudioFile && !castStarted && !CastSession.get().isCasting()
                 && isPrepared && isPlaying && ijkPlayer != null && video_all > 0
-                && !playerError && !finishWatching && !isSeeking && !isBuffering && !refreshingSource
+                && !playerError && !finishWatching && !seekGuard.isSeeking() && !isBuffering && !refreshingSource
                 && !qookieLocked && !questionShown && !interactionBusy && interactionData == null
                 && currentEdgeId == 0 && initialEdgeId == 0
                 && (layout_card_bg == null || layout_card_bg.getVisibility() != View.VISIBLE);
@@ -2801,6 +2803,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * native release 在 player-ops 线程执行。release 内部含 stop 的清理动作，
      * 不必再单独调 stop（少一次 native join，阻塞面减半）。*/
     private void retirePlayer() {
+        seekGuard.reset();
         hideBatteryAudioOffer();
         batteryAudioSeekPlayer = null;
         batteryAudioSeekMs = -1;
@@ -2956,7 +2959,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         pausedRepaintSeekSettled = false;
         try {
             pausedRepaintPlayer.setVolume(0, 0);
-            if (!isSeeking && LegacyPausedFramePolicy.isEligible(Build.VERSION.SDK_INT, confirmForegroundFrame,
+            if (!seekGuard.isSeeking() && LegacyPausedFramePolicy.isEligible(Build.VERSION.SDK_INT, confirmForegroundFrame,
                     isLocalVideoForResume(), pausedRepaintWaitForTexture, pendingPausedSeekMs)
                     && LegacyPausedFramePolicy.isNearTarget(target, pausedRepaintPlayer.getCurrentPosition())) {
                 // A new surface can draw from the already-paused decoder without throwing
@@ -3117,7 +3120,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         || surfaceNeedsRebind || frameSerial != textureFrameSerial) return;
                 // 回前台时缓冲/拖动可能尚未结束。保留一次有上限的新帧检查，
                 // 而不是遇到暂态就永久放弃；不在缓冲或用户跳转时重挂画面。
-                if (isBuffering || isSeeking || (!alreadyRebound && (long) video_now - position < 250)) {
+                if (isBuffering || seekGuard.isSeeking() || (!alreadyRebound && (long) video_now - position < 250)) {
                     if (SystemClock.uptimeMillis() + 250L <= deadline) {
                         textureResumeProbe = this;
                         mainHandler.postDelayed(this, 250);
@@ -3339,6 +3342,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void MPPrepare(String nowurl) {
+        seekGuard.reset();
         finishPausedRepaint();
         clearBuffering();
         ijkPlayer.setOnPreparedListener(this);
@@ -3963,11 +3967,36 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     };
 
+    private void checkMidstreamPlayback(IjkMediaPlayer player, int position, long sampledAt) {
+        if (player != ijkPlayer || destroyed) return;
+        if (isFinishing() || inBackground || !isPrepared || !isPlaying || userPaused
+                || seekGuard.isSeeking() || shouldHoldSeekPosition(position) || refreshingSource || playerError
+                || finishWatching || questionShown || castStarted || isAudioOnlyMode
+                || pausedRepaintPlayer != null || !canRefreshSource()) {
+            midstreamWatchdog.resetObservation();
+            return;
+        }
+        MidstreamPlaybackWatchdog.Action action =
+                midstreamWatchdog.sample(player, position, video_all, sampledAt);
+        if (action == MidstreamPlaybackWatchdog.Action.NONE) return;
+
+        clearBuffering();
+        if (action == MidstreamPlaybackWatchdog.Action.RELOAD) {
+            // The same recovery entry used by a manual retry owns release and resumes video_now.
+            Logu.w("ijk-load", "播放进度停滞，自动重取一次地址");
+            PlayerSentinel.stage("播放中途缓冲超时");
+            switchQuality(currentQuality, Reload.RETRY);
+        } else {
+            showSourceError("播放缓冲超时");
+        }
+    }
+
     private void showBuffering() {
         if ((!isOnlineVideo && !isLiveMode) || !isPrepared || !isPlaying
                 || pausedRepaintPlayer != null || isBuffering) return;
         isBuffering = true;
         bufferingStartPosition = video_now;
+        seekGuard.resetBufferProgress();
         if (inBackground) return;
         bufferingOverlayVisible = true;
         loading_info.setVisibility(View.VISIBLE);
@@ -3981,6 +4010,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void clearBuffering() {
+        seekGuard.resetBufferProgress();
         isBuffering = false;
         if (loadingTimer != null) {
             loadingTimer.cancel();
@@ -4123,16 +4153,31 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         progressTimer = newTimerOrNull("进度定时器");
         if (progressTimer == null) return;   //线程耗尽的最后一道防线：目标线程本就不该崩（详见 newTimerOrNull 注释）
         TimerTask task = new TimerTask() {
+            private long lastMidstreamSample;
             @SuppressLint("SetTextI18n")
             @Override
             public void run() {
                 try {
                     IjkMediaPlayer player = ijkPlayer;
-                    if (destroyed || player == null || !isPrepared || !isPlaying || isSeeking) return;
+                    long generation = seekGuard.generation();
+                    if (destroyed || player == null || !isPrepared || !isPlaying
+                            || !seekGuard.isSettled(generation)) return;
                     int position = (int) player.getCurrentPosition();
-                    if (player != ijkPlayer) return;
-                    if (shouldHoldSeekPosition(position)) return;
-                    seekHoldTargetMs = -1L;
+                    if (player != ijkPlayer || !seekGuard.isSettled(generation)) return;
+                    long sampledAt = SystemClock.elapsedRealtime();
+                    if (isOnlineVideo && !isLiveMode && !isThirdPartyPlayback) {
+                        long now = sampledAt;
+                        if (now - lastMidstreamSample >= 1000L) {
+                            lastMidstreamSample = now;
+                            runOnUiThread(() -> {
+                                if (seekGuard.isSettled(generation)
+                                        && SystemClock.elapsedRealtime() - now <= 1500L) {
+                                    checkMidstreamPlayback(player, position, now);
+                                }
+                            });
+                        }
+                    }
+                    if (shouldHoldSeekPosition(position) || !seekGuard.isSettled(generation)) return;
                     video_now = position;
                     if (video_now_last != video_now) { // 检测进度是否在变动
                         video_now_last = video_now;
@@ -4140,11 +4185,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         diagReadbackIfNeeded();
                         maybeSkipClipSegment(video_now);
                         syncDanmakuIfDrifted(video_now);
-                        maybeResyncAvDrift(video_now);
+                        maybeResyncAvDrift(video_now, player, generation);
                         float curr_sec = video_now / 1000f;
                         runOnUiThread(() -> {
-                            if (destroyed || player != ijkPlayer) return;
-                            if (isBuffering && position >= bufferingStartPosition + 500L) {
+                            if (destroyed || player != ijkPlayer || !seekGuard.isSettled(generation)) return;
+                            seekHoldTargetMs = -1L;
+                            if (isBuffering && isPlaying && !userPaused
+                                    && (isLiveMode ? position >= bufferingStartPosition + 500L
+                                    : seekGuard.hasPlaybackProgress(generation, position, sampledAt, currentPlayerSpeed()))) {
                                 clearBuffering();
                             }
                             if (isLiveMode) {
@@ -6025,6 +6073,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         finishPausedRepaint();
         isPlaying = false;
         userPaused = true;
+        midstreamWatchdog.resetObservation();
         clearBuffering();
         //用户主动暂停后，缓冲期的"待恢复"标记作废，避免缓冲结束时把弹幕又拉起来
         danmakuPausedByBuffering = false;
@@ -6243,6 +6292,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
+        midstreamWatchdog.resetObservation();
         hideBatteryAudioOffer();
         pausedLocalForegroundPlayer = null;
         playingSurfaceForegroundPlayer = null;
@@ -7777,12 +7827,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {
-                isSeeking = true;
+                seekGuard.beginDrag();
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
-                isSeeking = false;
+                seekGuard.endDrag();
                 if (isPrepared && !destroyed) {
                     //统一走 seekToPosition：暂停态下它会同步进度条/时间文字并记下待恢复位置
                     seekToPosition(seekbar_progress.getProgress());
@@ -7982,7 +8032,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         return seekHoldTargetMs >= seekHoldFromMs ? rawMs < seekHoldTargetMs : rawMs > seekHoldTargetMs;
     }
 
+    private void beginSeekGrace(IjkMediaPlayer player) {
+        long token = seekGuard.beginGrace();
+        Handler handler = mainHandler;
+        if (handler == null || !handler.postDelayed(() -> {
+            if (!destroyed && player == ijkPlayer) seekGuard.finishGrace(token);
+        }, DANMAKU_LANDING_GRACE_MS)) {
+            seekGuard.finishGrace(token);
+        }
+    }
+
     private void seekToPosition(long position) {
+        midstreamWatchdog.resetObservation();
         if (!isLiveMode && ijkPlayer != null && isPrepared) {
             finishPausedRepaint();
             foregroundRepaintResumePosition = -1;
@@ -7991,16 +8052,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             int duration = video_all > 0 ? video_all : (int) Math.max(0, currentDurationMs());
             if (duration > 0 && position > duration) position = duration;
 
+            // 暂停进度采样和纠偏；只允许本次跳转自己的回调结束宽限期。
+            beginSeekGrace(ijkPlayer);
+
             //记录这一次跳转"还没落地"：progressChange 的 tick 会据此把读数钉住，
             //避免进度条先弹回拖动前、等解码器重定位完再跳（本地大文件/慢存储上尤其明显）
             seekHoldFromMs = video_now;
             seekHoldTargetMs = position;
             seekHoldUntilWall = SystemClock.elapsedRealtime() + SEEK_HOLD_MAX_MS;
 
-            //seek 期间先停掉纠偏：250ms tick 会拿旧播放位置与新弹幕时钟比较，
-            //可能误判成"卡顿"或"落点偏差"。此前只有进度条拖动会置 isSeeking，
-            //双击快进、±N 秒、键盘方向键都漏了。
-            isSeeking = true;
             //用户主动跳转=新的一次 seek 会话：恢复落点校正额度，
             //否则一次误判会让本视频剩余时间全部不再纠偏
             landingCorrectionCount = 0;
@@ -8013,12 +8073,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (isPlaying || isAudioOnlyMode) ijkPlayer.seekTo(position);
             seekDanmakuTo(position, "USER");
             updateVideoPollVisibility((int) position);
-            //宽限期（1200ms）过后再把 tick 交还纠偏。仍允许 native 超时而没有完成回调。
-            if (mainHandler != null) {
-                mainHandler.postDelayed(() -> isSeeking = false, DANMAKU_LANDING_GRACE_MS);
-            } else {
-                isSeeking = false;
-            }
 
             //播放中由 progressTimer 每 250ms 刷新进度条；它遇到 !isPlaying 会直接 early-return，
             //所以暂停态跳转后进度条、时间文字和画面都不会动——用户看到的就是"提示跳转了、进度没变"，
@@ -8255,7 +8309,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (danmakuFeedMode) {
             //位置驱动：没有第二套时钟，就没有可纠的偏差。这里只按位置投放，并保留心跳用于诊断。
             //卡顿/缓冲/倍速都走这条路径，全部不需要 seek。
-            if (isPrepared && isPlaying && !isSeeking) {
+            if (isPrepared && isPlaying && !seekGuard.isSeeking()) {
                 IDanmakuView view = mDanmakuView;
                 if (view != null && view.isPrepared()) {
                     feedDanmaku(playerPositionMs);
@@ -8264,7 +8318,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
             return;
         }
-        if (!isPrepared || !isPlaying || isSeeking || !isDanmakuVisible) {
+        if (!isPrepared || !isPlaying || seekGuard.isSeeking() || !isDanmakuVisible) {
             resetDanmakuTick();
             return;
         }
@@ -8466,8 +8520,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      *
      * <p>只在倍速 ≠ 1x、非直播、非纯音频模式下生效：1x 没有 SoundTouch 参与，误伤没有收益。
      */
-    private void maybeResyncAvDrift(int positionMs) {
-        if (isLiveMode || isAudioOnlyMode || !isPlaying || isSeeking) {
+    private void maybeResyncAvDrift(int positionMs, IjkMediaPlayer player, long generation) {
+        if (isLiveMode || isAudioOnlyMode || !isPlaying || seekGuard.isSeeking()) {
             avDriftStrikes = 0;
             return;
         }
@@ -8501,21 +8555,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     + AV_DRIFT_RESYNC_COOLDOWN_MS / 1000 + "s，暂不动手");
             return;
         }
-        avDriftLastFixWall = now;
         avDriftStrikes = 0;
         final int target = Math.max(0, positionMs);
         Logu.w("倍速", "音画错位 " + diff + "s 持续 " + AV_DRIFT_STRIKES_TO_FIX
                 + " 次采样，原地 seek 到 " + target + "ms 重置时钟");
         runOnUiThread(() -> {
-            if (destroyed || ijkPlayer == null || !isPrepared) return;
+            if (destroyed || player != ijkPlayer || !isPrepared || !isPlaying
+                    || userPaused || !seekGuard.isSettled(generation)) return;
             //不走 seekToPosition：它会清空并重拉弹幕，而这里只修 A/V，不该打断弹幕
-            isSeeking = true;
-            ijkPlayer.seekTo(target);
-            if (mainHandler != null) {
-                mainHandler.postDelayed(() -> isSeeking = false, DANMAKU_LANDING_GRACE_MS);
-            } else {
-                isSeeking = false;
-            }
+            avDriftLastFixWall = now;
+            beginSeekGrace(player);
+            player.seekTo(target);
         });
     }
 

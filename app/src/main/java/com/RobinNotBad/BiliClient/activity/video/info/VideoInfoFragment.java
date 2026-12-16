@@ -685,16 +685,27 @@ public class VideoInfoFragment extends BaseFragment {
             rootview.findViewById(R.id.note).setVisibility(View.GONE);
         }
 
-        //视频笔记（只读）：需登录
+        //公开笔记免登录；既有「我的笔记」保留为登录后的独立入口。
         MaterialButton note = rootview.findViewById(R.id.note);
         note.setOnClickListener(v -> {
+            final long noteAid = videoInfo.aid;
+            Intent publicNotes = com.RobinNotBad.BiliClient.activity.video.PublicVideoNotesActivity
+                    .open(requireContext(), videoInfo);
             if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) {
-                MsgUtil.showMsg("需要登录才能查看笔记");
+                startActivity(publicNotes);
                 return;
             }
-            Intent intent = new Intent(requireContext(), com.RobinNotBad.BiliClient.activity.video.NoteActivity.class);
-            intent.putExtra("aid", videoInfo.aid);
-            startActivity(intent);
+            new AdaptiveDialog.Builder(requireContext())
+                    .setTitle(R.string.note_chooser_title)
+                    .setItems(new String[]{getString(R.string.public_notes_title), getString(R.string.public_notes_mine)},
+                            (dialog, item) -> {
+                                if (!isAdded()) return;
+                                if (item == 0) startActivity(publicNotes);
+                                else if (item == 1 && SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) > 0) {
+                                    startActivity(new Intent(requireContext(),
+                                            com.RobinNotBad.BiliClient.activity.video.NoteActivity.class).putExtra("aid", noteAid));
+                                }
+                            }).show();
         });
 
         //合集按钮

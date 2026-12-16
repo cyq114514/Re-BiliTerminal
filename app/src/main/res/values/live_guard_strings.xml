@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_guard_title">大航海成员</string>
+    <string name="live_guard_room_missing">缺少直播间信息</string>
+    <string name="live_guard_error">大航海榜单加载失败，点此重试</string>
+    <string name="live_guard_refresh_error">刷新失败，仍显示上次榜单</string>
+    <string name="live_guard_empty">暂无大航海成员</string>
+    <string name="live_guard_name">%1$d. %2$s</string>
+    <string name="live_guard_days">陪伴 %1$d 天</string>
+</resources>

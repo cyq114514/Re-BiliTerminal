@@ -99,6 +99,10 @@
             android:label="直播详情页"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.live.LiveGuardRankActivity"
+            android:exported="false"
+            android:label="@string/live_guard_title" />
+        <activity
             android:name=".activity.live.FollowLiveActivity"
             android:exported="false"
             android:label="我关注的直播"
@@ -474,6 +478,10 @@
             android:exported="false"
             android:label="跳转播放"
             android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.video.PublicVideoNotesActivity"
+            android:exported="false"
+            android:label="@string/public_notes_title" />
         <activity
             android:name=".activity.video.NoteActivity"
             android:exported="false"
