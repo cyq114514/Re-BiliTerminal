@@ -91,6 +91,7 @@ public class LiveInfoActivity extends BaseActivity {
             TextView areaText = findViewById(R.id.areaText);
             TextView attentionText = findViewById(R.id.attentionText);
             TextView liveStatusText = findViewById(R.id.liveStatusText);
+            View guardRank = findViewById(R.id.live_guard_rank);
             host_list = findViewById(R.id.host_list);
             RecyclerView quality_list = findViewById(R.id.quality_list);
 
@@ -144,6 +145,12 @@ public class LiveInfoActivity extends BaseActivity {
                     statusStr = "未知";
                 }
                 liveStatusText.setText("直播状态: " + statusStr);
+
+                final long anchorId = room.uid > 0 ? room.uid : userInfo == null ? 0 : userInfo.mid;
+                final long canonicalRoomId = room.roomid > 0 ? room.roomid : room_id;
+                guardRank.setVisibility(anchorId > 0 && canonicalRoomId > 0 ? View.VISIBLE : View.GONE);
+                guardRank.setOnClickListener(view -> startActivity(
+                        LiveGuardRankActivity.newIntent(this, canonicalRoomId, anchorId)));
                 
                 StringUtil.setCopy(idText, tags, title);
 
