@@ -128,11 +128,21 @@ public class NoteApi {
             block.type = NoteBlock.TYPE_TAG;
             block.tagCid = tag.optLong("cid", 0);
             block.tagIndex = tag.optInt("index", -1);
-            block.tagSeconds = tag.optLong("seconds", 0);
+            block.tagSeconds = parseTimestampSeconds(tag.opt("seconds"));
             block.tagTitle = tag.optString("title", "");
             return block;
         }
         return null;
+    }
+
+    private static long parseTimestampSeconds(Object value) {
+        if (!(value instanceof Number) && !(value instanceof String)) return -1;
+        try {
+            long seconds = Long.parseLong(value.toString());
+            return seconds >= 0 ? seconds : -1;
+        } catch (NumberFormatException malformed) {
+            return -1;
+        }
     }
 
     public static String noteErrorMsg(int code) {

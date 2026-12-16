@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="note_chooser_title">视频笔记</string>
+    <string name="public_note_loading">正在加载公开笔记…</string>
+    <string name="public_notes_title">公开笔记</string>
+    <string name="public_notes_mine">我的笔记</string>
+    <string name="public_notes_disabled">这个视频已关闭公开笔记</string>
+    <string name="public_notes_empty">这个视频还没有公开笔记</string>
+    <string name="public_notes_error">公开笔记加载失败，点此重试</string>
+    <string name="public_notes_retry">加载失败，点此重试</string>
+    <string name="public_notes_more">继续加载公开笔记</string>
+    <string name="public_note_untitled">未命名笔记</string>
+    <string name="public_note_truncated">笔记较长，只显示前 240 个内容块</string>
+    <string name="public_note_image_omitted">［图片未加载］</string>
+    <string name="public_note_time_unavailable">这个时间点无法对应到视频分 P</string>
+    <string name="public_note_time_jump">已跳转到笔记时间点</string>
+    <string name="public_note_time_unknown">时间未知</string>
+</resources>
