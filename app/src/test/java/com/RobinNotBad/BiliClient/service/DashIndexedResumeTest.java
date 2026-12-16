@@ -27,6 +27,7 @@ public class DashIndexedResumeTest {
     @Test public void loadsBothIndexesConcurrentlyAndReusesOnlyExactMatchingWarmRanges() throws Exception {
         try (Fixture cdn = new Fixture(false);
              DashIndexedResume resume = cdn.create()) {
+            awaitIndexes(resume);
             String xml = resume.manifest("http://127.0.0.1/example/");
             assertNotNull(xml);
             assertTrue(xml.contains("<SegmentURL mediaRange='188-387'/>"));
@@ -45,11 +46,34 @@ public class DashIndexedResumeTest {
     @Test public void invalidIndexResponseFallsBackWithoutPublishingOneTrack() throws Exception {
         try (Fixture cdn = new Fixture(true);
              DashIndexedResume resume = cdn.create()) {
+            awaitIndexes(resume);
             assertNull(resume.manifest("http://127.0.0.1/example/"));
             assertFalse(resume.usingIndex());
             assertNull(resume.manifest("http://127.0.0.1/example/"));
             cdn.finished.get(3, TimeUnit.SECONDS);
         }
+    }
+
+    @Test public void coldManifestNeverWaitsAndExactCompletedIndexesCanBeReused() throws Exception {
+        try (Fixture cdn = new Fixture(false, true); DashIndexedResume cold = cdn.create()) {
+            assertTrue(cdn.initial.await(2, TimeUnit.SECONDS));
+            assertNull(cold.manifest("http://127.0.0.1/example/"));
+            assertFalse(cold.usingIndex());
+            cdn.releaseIndex.countDown();
+            awaitIndexes(cold);
+            assertFalse(cold.usingIndex());
+            try (DashIndexedResume repeat = cdn.create()) {
+                assertTrue("warm repeat never issues either index request", repeat.indexesReady());
+                assertNotNull(repeat.manifest("http://127.0.0.1/example/"));
+                cdn.finished.get(3, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private static void awaitIndexes(DashIndexedResume r) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (!r.indexesReady() && System.nanoTime() < deadline) Thread.sleep(2);
+        assertTrue(r.indexesReady());
     }
 
     static byte[] awaitClaim(DashIndexedResume r,
@@ -65,11 +89,17 @@ public class DashIndexedResumeTest {
         private final ServerSocket server = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
         private final ExecutorService threads = Executors.newFixedThreadPool(5);
         private final CountDownLatch initial = new CountDownLatch(2);
+        private final CountDownLatch releaseIndex;
         private final CountDownLatch warm = new CountDownLatch(2);
         private final Future<Void> finished;
         private final boolean badAudio;
 
         Fixture(boolean badAudio) throws IOException {
+            this(badAudio, false);
+        }
+
+        Fixture(boolean badAudio, boolean holdIndex) throws IOException {
+            releaseIndex = new CountDownLatch(holdIndex ? 1 : 0);
             this.badAudio = badAudio;
             server.setSoTimeout(2000);
             finished = threads.submit(() -> {
@@ -87,7 +117,7 @@ public class DashIndexedResumeTest {
         DashIndexedResume create() {
             String base = "http://127.0.0.1:" + server.getLocalPort();
             return new DashIndexedResume(new OkHttpClient(), HttpUrl.parse(base + "/v"),
-                    HttpUrl.parse(base + "/a"), 150000, 142000, null);
+                    HttpUrl.parse(base + "/a"), 150000, 142000, null, "0-31", "32-87", "0-31", "32-87");
         }
 
         private void handle(Socket socket) throws Exception {
@@ -98,19 +128,20 @@ public class DashIndexedResumeTest {
                 String range = null;
                 for (String line; (line = in.readLine()) != null && !line.isEmpty(); )
                     if (line.startsWith("Range: ")) range = line.substring(7);
-                boolean index = ("bytes=0-" + (DashSegmentIndex.MAX_PREFIX_BYTES - 1)).equals(range);
+                boolean index = "bytes=32-87".equals(range);
                 if (index) {
                     initial.countDown();
                     assertTrue("the second index request arrived before the first completes",
                             initial.await(2, TimeUnit.SECONDS));
+                    assertTrue(releaseIndex.await(2, TimeUnit.SECONDS));
                 } else {
                     assertEquals("bytes=188-387", range);
                     warm.countDown();
                     assertTrue("both warm requests start in parallel", warm.await(2, TimeUnit.SECONDS));
                 }
                 byte[] file = media();
-                int from = index ? 0 : 188;
-                int to = file.length - 1;
+                int from = index ? 32 : 188;
+                int to = index ? 87 : file.length - 1;
                 boolean invalid = index && badAudio && "/a".equals(path);
                 String headers = "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Length: "
                         + (to - from + 1) + "\r\nContent-Range: bytes " + from + "-" + to

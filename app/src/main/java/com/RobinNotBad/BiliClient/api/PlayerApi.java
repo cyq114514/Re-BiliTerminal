@@ -430,6 +430,7 @@ public class PlayerApi {
 
     private static void clearDash(PlayerData data) {
         data.dashData = null;
+        data.dashVideoInit = data.dashVideoIndex = data.dashAudioInit = data.dashAudioIndex = null;
         data.diagnosticAudioId = data.diagnosticVideoCodec = 0;
         data.audioUrl = "";
         data.audioUrls.clear();
@@ -463,7 +464,7 @@ public class PlayerApi {
         ArrayList<String> sounds = buildMediaCandidates(audio.baseUrl, audio.backupUrl);
         if (sounds.isEmpty()) return false;
         Map<Integer, ArrayList<String>> streams = new java.util.TreeMap<>(java.util.Collections.reverseOrder());
-        Map<Integer, Integer> selectedCodecs = new java.util.HashMap<>();
+        Map<Integer, DashVideoStream> selectedTracks = new java.util.HashMap<>();
         // 同档优先 AVC。仅在有合适的硬解码器时使用 HEVC。
         for (int codec : new int[]{7, 12}) {
             for (DashVideoStream track : data.dashData.videoStreams) {
@@ -472,7 +473,7 @@ public class PlayerApi {
                 ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
                 if (!pictures.isEmpty()) {
                     streams.put(track.id, pictures);
-                    selectedCodecs.put(track.id, codec);
+                    selectedTracks.put(track.id, track);
                 }
             }
         }
@@ -485,7 +486,7 @@ public class PlayerApi {
                     ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
                     if (!pictures.isEmpty()) {
                         streams.put(uncheckedTarget, pictures);
-                        selectedCodecs.put(uncheckedTarget, codec);
+                        selectedTracks.put(uncheckedTarget, track);
                         break;
                     }
                 }
@@ -515,8 +516,12 @@ public class PlayerApi {
         data.audioUrls = sounds;
         data.audioUrl = sounds.get(0);
         data.diagnosticAudioId = audio.id;
-        Integer selectedCodec = selectedCodecs.get(selected);
-        data.diagnosticVideoCodec = selectedCodec == null ? 0 : selectedCodec;
+        DashVideoStream chosen = selectedTracks.get(selected);
+        data.diagnosticVideoCodec = chosen.codecid;
+        data.dashVideoInit = chosen.initializationRange;
+        data.dashVideoIndex = chosen.indexRange;
+        data.dashAudioInit = audio.initializationRange;
+        data.dashAudioIndex = audio.indexRange;
         return true;
     }
 
@@ -1214,6 +1219,10 @@ public class PlayerApi {
                     intent.putStringArrayListExtra("videoCandidates", playerData.videoUrls);
                     if (playerData.dashData != null) {
                         intent.putExtra("dashAudio", playerData.audioUrl);
+                        intent.putExtra("dashVideoInit", playerData.dashVideoInit);
+                        intent.putExtra("dashVideoIndex", playerData.dashVideoIndex);
+                        intent.putExtra("dashAudioInit", playerData.dashAudioInit);
+                        intent.putExtra("dashAudioIndex", playerData.dashAudioIndex);
                         intent.putExtra("diagnosticAudioId", playerData.diagnosticAudioId);
                         intent.putExtra("diagnosticVideoCodec", playerData.diagnosticVideoCodec);
                         intent.putStringArrayListExtra("audioCandidates", playerData.audioUrls);

@@ -56,6 +56,27 @@ public class DashPlaybackTracksTest {
         assertEquals("https://example.org/80.m4s", first.videoUrl);
     }
 
+    @Test public void segmentHintsFollowOnlySelectedTrackAndBothApiSpellings() throws Exception {
+        PlayerData data = prefetched();
+        assertTrue(PlayerApi.prepareVideoDash(data, true));
+        DashData dash = tracks(64);
+        dash.videoStreams.get(0).indexRange = "200-300";
+        dash.videoStreams.add(DashVideoStream.fromJson(new org.json.JSONObject(
+                "{\"id\":80,\"codecid\":7,\"baseUrl\":\"https://example.org/selected\","
+                + "\"segment_base\":{\"initialization\":\"0-511\",\"index_range\":\"512-987\"}}")));
+        dash.audioStreams.clear();
+        dash.audioStreams.add(DashAudioStream.fromJson(new org.json.JSONObject(
+                "{\"id\":30280,\"codecs\":\"mp4a\",\"baseUrl\":\"https://example.org/aac\","
+                + "\"SegmentBase\":{\"Initialization\":\"0-243\",\"indexRange\":\"244-491\"}}")));
+        data.dashData = dash;
+        assertTrue(PlayerApi.selectPlaybackTracks(data));
+        assertEquals("https://example.org/selected", data.videoUrl);
+        assertEquals("0-511", data.dashVideoInit);
+        assertEquals("512-987", data.dashVideoIndex);
+        assertEquals("0-243", data.dashAudioInit);
+        assertEquals("244-491", data.dashAudioIndex);
+    }
+
     @Test public void onlyReturnedTracksCountEvenIfMenuAdvertises1080() {
         PlayerData first = prefetched();
         first.qnValueList = new int[]{80, 64};

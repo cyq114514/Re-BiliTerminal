@@ -11,6 +11,8 @@ import java.util.List;
  * DASH视频流信息
  */
 public class DashVideoStream {
+    public String indexRange;
+    public String initializationRange;
     public int id; // 清晰度代码
     public String baseUrl; // 默认流URL
     public List<String> backupUrl; // 备用流URL
@@ -31,6 +33,12 @@ public class DashVideoStream {
      */
     public static DashVideoStream fromJson(JSONObject json) throws JSONException {
         DashVideoStream stream = new DashVideoStream();
+        JSONObject segment = json.optJSONObject("SegmentBase");
+        if (segment == null) segment = json.optJSONObject("segment_base");
+        if (segment != null) {
+            stream.indexRange = segment.optString("indexRange", segment.optString("index_range", ""));
+            stream.initializationRange = segment.optString("Initialization", segment.optString("initialization", ""));
+        }
         stream.id = json.optInt("id", 0);
         stream.baseUrl = json.optString("baseUrl", json.optString("base_url", ""));
         stream.bandwidth = json.optLong("bandwidth", 0);

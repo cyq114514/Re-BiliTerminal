@@ -4,10 +4,14 @@ import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics;
 import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.Stage;
 import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.Track;
+import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.IndexEvent;
+import com.RobinNotBad.BiliClient.util.PlaybackStartupDiagnostics.Result;
 
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -34,7 +38,16 @@ final class DashIndexedResume implements Closeable {
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
     private final OkHttpClient indexClient, warmClient;
     private final HttpUrl videoUrl, audioUrl;
-    private final long targetMs, durationMs, deadlineNs;
+    private final long targetMs, durationMs;
+    private static final int CACHE_ENTRIES = 12;
+    private static final long CACHE_NS = TimeUnit.MINUTES.toNanos(10);
+    // Process-local, exact signed URL plus exact requested coordinates. Never persisted or logged.
+    private static final Map<String, Cached> INDEX_CACHE = new LinkedHashMap<>(16, 0.75f, true);
+    private static final class Cached {
+        final DashSegmentIndex index;
+        final long time = System.nanoTime();
+        Cached(DashSegmentIndex index) { this.index = index; }
+    }
     private final PlaybackStartupDiagnostics diagnostics;
     private final Future<DashSegmentIndex> videoTask, audioTask;
     private final Probe videoProbe = new Probe(), audioProbe = new Probe();
@@ -44,7 +57,8 @@ final class DashIndexedResume implements Closeable {
     private volatile String manifest;
 
     DashIndexedResume(OkHttpClient client, HttpUrl video, HttpUrl audio, long durationMs,
-                      long targetMs, PlaybackStartupDiagnostics diagnostics) {
+                      long targetMs, PlaybackStartupDiagnostics diagnostics,
+                      String videoInit, String videoIndex, String audioInit, String audioIndex) {
         indexClient = client.newBuilder().callTimeout(INDEX_BUDGET_MS, TimeUnit.MILLISECONDS).build();
         warmClient = client.newBuilder().callTimeout(WARM_BUDGET_MS, TimeUnit.MILLISECONDS).build();
         this.videoUrl = video;
@@ -52,18 +66,69 @@ final class DashIndexedResume implements Closeable {
         this.targetMs = targetMs;
         this.durationMs = durationMs;
         this.diagnostics = diagnostics;
-        deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(INDEX_BUDGET_MS);
-        videoTask = workers.submit(() -> index(videoUrl, videoProbe));
-        audioTask = workers.submit(() -> index(audioUrl, audioProbe));
         log(Stage.DASH_INDEX_PROBE, 0);
+        Coordinates v = Coordinates.parse(videoInit, videoIndex);
+        Coordinates a = Coordinates.parse(audioInit, audioIndex);
+        if (v == null || a == null) {
+            info(Track.VIDEO, IndexEvent.INDEX, v == null ? missing(videoInit, videoIndex) : Result.PAIR_UNAVAILABLE, 0, 0, 0);
+            info(Track.AUDIO, IndexEvent.INDEX, a == null ? missing(audioInit, audioIndex) : Result.PAIR_UNAVAILABLE, 0, 0, 0);
+            videoTask = completed(null);
+            audioTask = completed(null);
+        } else {
+            videoTask = schedule(videoUrl, videoProbe, Track.VIDEO, v);
+            audioTask = schedule(audioUrl, audioProbe, Track.AUDIO, a);
+        }
     }
+
+    private static Result missing(String init, String index) {
+        return init == null || init.isEmpty() || index == null || index.isEmpty()
+                ? Result.METADATA_MISSING : Result.METADATA_INVALID;
+    }
+
+    private static Future<DashSegmentIndex> completed(DashSegmentIndex index) {
+        FutureTask<DashSegmentIndex> task = new FutureTask<>(() -> index);
+        task.run();
+        return task;
+    }
+
+    private Future<DashSegmentIndex> schedule(HttpUrl url, Probe probe, Track track, Coordinates c) {
+        String key = url + "|" + c.initLast + "|" + c.indexRange;
+        synchronized (INDEX_CACHE) {
+            Cached cached = INDEX_CACHE.get(key);
+            if (cached != null && System.nanoTime() - cached.time < CACHE_NS) {
+                info(track, IndexEvent.INDEX, Result.CACHE_HIT, 0, 0, 0);
+                return completed(cached.index);
+            }
+            INDEX_CACHE.remove(key);
+        }
+        return workers.submit(() -> {
+            DashSegmentIndex value = index(url, probe, track, c);
+            if (value != null) synchronized (INDEX_CACHE) {
+                INDEX_CACHE.put(key, new Cached(value));
+                while (INDEX_CACHE.size() > CACHE_ENTRIES)
+                    INDEX_CACHE.remove(INDEX_CACHE.keySet().iterator().next());
+            }
+            return value;
+        });
+    }
+
+    boolean indexesReady() { return videoTask.isDone() && audioTask.isDone(); }
 
     synchronized String manifest(String base) {
         if (resolved) return manifest;
         resolved = true;
+        // Commit to a manifest once. Never block IJK's first request or switch its manifest later.
+        if (!indexesReady()) {
+            info(Track.VIDEO, IndexEvent.MANIFEST,
+                    videoTask.isDone() ? Result.AVAILABLE : Result.IN_FLIGHT, 0, 0, 0);
+            info(Track.AUDIO, IndexEvent.MANIFEST,
+                    audioTask.isDone() ? Result.AVAILABLE : Result.IN_FLIGHT, 0, 0, 0);
+            log(Stage.DASH_INDEX_FALLBACK, 0);
+            return null; // completed background reads may populate the bounded next-play cache
+        }
         try {
-            DashSegmentIndex v = remaining(videoTask);
-            DashSegmentIndex a = remaining(audioTask);
+            DashSegmentIndex v = videoTask.get(0, TimeUnit.MILLISECONDS);
+            DashSegmentIndex a = audioTask.get(0, TimeUnit.MILLISECONDS);
             String indexed = DashSegmentIndex.build(base, durationMs, targetMs, v, a, 1000000, 192000);
             if (indexed != null && !workers.isShutdown()) {
                 videoIndex = v;
@@ -72,23 +137,39 @@ final class DashIndexedResume implements Closeable {
                 audioWarm = warm(audioUrl, a, MAX_AUDIO_BYTES, Track.AUDIO);
                 manifest = indexed;
                 log(Stage.DASH_INDEX_READY, 1);
+            } else {
+                if (v != null) info(Track.VIDEO, IndexEvent.MANIFEST,
+                        v.contains(targetMs, durationMs) ? Result.AVAILABLE : Result.TIMELINE_MISMATCH, 0, 0, 0);
+                if (a != null) info(Track.AUDIO, IndexEvent.MANIFEST,
+                        a.contains(targetMs, durationMs) ? Result.AVAILABLE : Result.TIMELINE_MISMATCH, 0, 0, 0);
             }
         } catch (InterruptedException stop) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException | TimeoutException | java.util.concurrent.RejectedExecutionException
                  | java.util.concurrent.CancellationException ignored) {
             // The ordinary single-file representations remain available.
-        } finally {
-            cancel(videoTask, videoProbe);
-            cancel(audioTask, audioProbe);
-            if (manifest == null) log(Stage.DASH_INDEX_FALLBACK, 0);
         }
+        if (manifest == null) log(Stage.DASH_INDEX_FALLBACK, 0);
         return manifest;
     }
 
-    private DashSegmentIndex remaining(Future<DashSegmentIndex> future)
-            throws ExecutionException, InterruptedException, TimeoutException {
-        return future.get(Math.max(0, deadlineNs - System.nanoTime()), TimeUnit.NANOSECONDS);
+    private static final class Coordinates {
+        final long initLast, start, end;
+        final String indexRange;
+        Coordinates(long initLast, long start, long end) {
+            this.initLast = initLast;
+            this.start = start;
+            this.end = end;
+            indexRange = "bytes=" + start + "-" + end;
+        }
+        static Coordinates parse(String init, String index) {
+            if (init == null || index == null || init.length() > 40 || index.length() > 40) return null;
+            long[] i = bounds("bytes=" + init), x = bounds("bytes=" + index);
+            if (i == null || x == null || i[0] != 0 || i[1] < 15 || i[1] >= DashSegmentIndex.MAX_INIT_BYTES
+                    || x[0] <= i[1] || x[0] > DashSegmentIndex.MAX_PREFIX_BYTES
+                    || x[1] - x[0] >= DashSegmentIndex.MAX_INDEX_BYTES) return null;
+            return new Coordinates(i[1], x[0], x[1]);
+        }
     }
 
     DashSegmentIndex selected(Track track) {
@@ -117,36 +198,84 @@ final class DashIndexedResume implements Closeable {
         return null;
     }
 
-    private DashSegmentIndex index(HttpUrl url, Probe probe) {
-        long end = DashSegmentIndex.MAX_PREFIX_BYTES - 1L;
-        try (Response response = request(indexClient, url, "bytes=0-" + end, probe)) {
+    private DashSegmentIndex index(HttpUrl url, Probe probe, Track track, Coordinates c) {
+        long start = System.nanoTime();
+        int status = 0, size = 0;
+        long headMs = -1;
+        Result result = Result.IO;
+        try (Response response = request(indexClient, url, c.indexRange, probe)) {
+            headMs = took(start);
+            status = response.code();
+            result = Result.HTTP_STATUS;
+            if (status != 206) return null;
             ReturnedRange r = ReturnedRange.parse(response);
-            if (r == null || r.start != 0 || Math.min(end, r.total - 1) != r.end) return null;
-            byte[] bytes = readExact(response, (int) r.length());
-            return bytes == null ? null : DashSegmentIndex.parsePrefix(bytes, r.total);
-        } catch (IOException unavailable) {
+            result = Result.RANGE_MISMATCH;
+            if (r == null || r.start != c.start || r.end != c.end) return null;
+            size = (int)r.length();
+            byte[] bytes = readExact(response, size);
+            result = Result.BODY_MISMATCH;
+            if (bytes == null) return null;
+            DashSegmentIndex value = DashSegmentIndex.parse(bytes, c.start, c.initLast, r.total);
+            result = value == null ? Result.SIDX_REJECTED : Result.VALID;
+            return value;
+        } catch (java.io.InterruptedIOException timeout) {
+            result = Thread.currentThread().isInterrupted() ? Result.CANCELLED : Result.TIMEOUT;
             return null;
+        } catch (IOException unavailable) {
+            result = Result.IO;
+            return null;
+        } finally {
+            info(track, IndexEvent.INDEX, result, status, headMs, took(start), size);
         }
     }
 
     private Warm warm(HttpUrl url, DashSegmentIndex index, int limit, Track track) {
         String range = index.rangeFor(targetMs);
         long[] bounds = bounds(range);
-        if (bounds == null || bounds[1] - bounds[0] >= limit) return null;
+        if (bounds == null || bounds[1] - bounds[0] >= limit) {
+            info(track, IndexEvent.WARM, Result.BYTE_LIMIT, 0, 0, 0);
+            return null;
+        }
         log(Stage.DASH_INDEX_PREFETCH, track.ordinal());
         Probe probe = new Probe();
         return new Warm(range, probe, workers.submit(() -> {
-            long started = diagnostics == null ? 0 : diagnostics.elapsed();
+            long start = System.nanoTime();
+            int status = 0, size = 0;
+            long headMs = -1;
+            Result result = Result.IO;
             try (Response response = request(warmClient, url, range, probe)) {
+                headMs = took(start);
+                status = response.code();
+                result = status == 206 ? Result.RANGE_MISMATCH : Result.HTTP_STATUS;
                 if (!matches(response, bounds, index.fileLength)) return null;
                 byte[] bytes = readExact(response, (int) (bounds[1] - bounds[0] + 1));
-                if (bytes != null && diagnostics != null)
-                    diagnostics.upstream(track, bytes.length, diagnostics.elapsed() - started);
+                result = bytes == null ? Result.BODY_MISMATCH : Result.VALID;
+                if (bytes != null) {
+                    size = bytes.length;
+                    if (diagnostics != null) diagnostics.upstream(track, size, took(start));
+                }
                 return bytes;
+            } catch (java.io.InterruptedIOException e) {
+                result = Thread.currentThread().isInterrupted() ? Result.CANCELLED : Result.TIMEOUT;
+                return null;
             } catch (IOException unavailable) {
                 return null;
+            } finally {
+                info(track, IndexEvent.WARM, result, status, headMs, took(start), size);
             }
         }));
+    }
+
+    private static long took(long startNs) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+    }
+
+    private void info(Track track, IndexEvent event, Result result, int status, long duration, int size) {
+        info(track, event, result, status, -1, duration, size);
+    }
+
+    private void info(Track track, IndexEvent event, Result result, int status, long headMs, long duration, int size) {
+        if (diagnostics != null) diagnostics.indexProbe(track, event, result, status, headMs, duration, size);
     }
 
     private static Response request(OkHttpClient client, HttpUrl url, String range, Probe probe)

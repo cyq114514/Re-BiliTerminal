@@ -261,11 +261,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         dashAudio = data.dashData == null ? null : data.audioUrl;
         diagnosticAudioId = dashAudio == null ? 0 : data.diagnosticAudioId;
         diagnosticVideoCodec = dashAudio == null ? 0 : data.diagnosticVideoCodec;
+        dashVideoInit = dashAudio == null ? null : data.dashVideoInit;
+        dashVideoIndex = dashAudio == null ? null : data.dashVideoIndex;
+        dashAudioInit = dashAudio == null ? null : data.dashAudioInit;
+        dashAudioIndex = dashAudio == null ? null : data.dashAudioIndex;
         videoCandidates = data.videoUrls;
         audioCandidates = data.audioUrls;
     }
     private DashPlaybackProxy dashProxy;
     private int diagnosticAudioId, diagnosticVideoCodec;
+    private String dashVideoInit, dashVideoIndex, dashAudioInit, dashAudioIndex;
     private PlaybackStartupDiagnostics startupDiagnostic;
     private boolean indexedDashResumeAttempted;
     private boolean indexedDashResumeRetried;
@@ -826,6 +831,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (dashAudio != null) {
             diagnosticAudioId = intent.getIntExtra("diagnosticAudioId", 0);
             diagnosticVideoCodec = intent.getIntExtra("diagnosticVideoCodec", 0);
+            dashVideoInit = intent.getStringExtra("dashVideoInit");
+            dashVideoIndex = intent.getStringExtra("dashVideoIndex");
+            dashAudioInit = intent.getStringExtra("dashAudioInit");
+            dashAudioIndex = intent.getStringExtra("dashAudioIndex");
         }
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
@@ -3367,7 +3376,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                                 && SharedPreferencesUtil.getBoolean("player_from_last", true)) {
                             indexedDashResumeAttempted = true;
                             indexedDashResumePosition = progress_history;
-                            dashProxy.enableIndexedResume(indexedDashResumePosition);
+                            dashProxy.enableIndexedResume(indexedDashResumePosition,
+                                    dashVideoInit, dashVideoIndex, dashAudioInit, dashAudioIndex);
                         }
                     } catch (RuntimeException proxyError) {
                         // 旧系统的 TLS 初始化也可能失败，走与代理连接失败相同的单文件回退。
@@ -3574,6 +3584,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (mp != ijkPlayer || destroyed) return false;
             if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START
                     || what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START) {
+                if (what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START)
+                    diagnosticStage(Stage.VIDEO_SEEK_FRAME, video_now);
                 hasRenderedVideo = true;
                 if (mp == pausedRepaintPlayer) {
                     if (pausedRepaintWaitForTexture) {
@@ -3597,7 +3609,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
                     changeVideoSize();
                 }
+            } else if (what == IMediaPlayer.MEDIA_INFO_AUDIO_RENDERING_START) {
+                diagnosticStage(Stage.AUDIO_FIRST_FRAME, video_now);
+            } else if (what == IMediaPlayer.MEDIA_INFO_AUDIO_SEEK_RENDERING_START) {
+                diagnosticStage(Stage.AUDIO_SEEK_FRAME, video_now);
             } else if (what == IMediaPlayer.MEDIA_INFO_MEDIA_ACCURATE_SEEK_COMPLETE) {
+                diagnosticStage(Stage.ACCURATE_SEEK_COMPLETE, video_now);
                 // Demux acknowledgement alone can arrive before either stream has decoded
                 // a new sample. Wait for this event or actual seek rendering before stopping.
                 onPausedRepaintDecodedSeek(mp);
@@ -3838,6 +3855,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         } else if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
                 if (dashProxy != null && waitingForFrame && !jumpFromComment) dashProxy.armStartupResume();
+                diagnosticStage(jumpFromComment ? Stage.SEEK : Stage.HISTORY_SEEK, progress_history);
                 ijkPlayer.seekTo(progress_history);
                 if (dashProxy != null && dashProxy.usingIndexedResume() && mainHandler != null) {
                     DashPlaybackProxy indexedProxy = dashProxy;

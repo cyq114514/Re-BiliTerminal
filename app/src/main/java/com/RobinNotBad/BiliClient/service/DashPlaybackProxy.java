@@ -49,7 +49,10 @@ public final class DashPlaybackProxy implements Closeable {
     private final AtomicBoolean videoConnected = new AtomicBoolean();
     private final AtomicBoolean resumeRangeArmed = new AtomicBoolean();
     private final AtomicBoolean resumeRaceUsed = new AtomicBoolean();
-    private volatile long openingVideoLength = -1;
+    private static final DashRouteHistory ROUTE_HISTORY = new DashRouteHistory();
+    private final AtomicBoolean resumeAudioSampleArmed = new AtomicBoolean();
+    private volatile long openingVideoLength = -1, openingAudioLength = -1;
+    private long routeTargetMs;
     private volatile DashIndexedResume indexedResume;
     private final AtomicBoolean audioConnected = new AtomicBoolean();
     private final String path = "/" + UUID.randomUUID() + "/";
@@ -128,13 +131,47 @@ public final class DashPlaybackProxy implements Closeable {
         return 1;
     }
 
-    public void enableIndexedResume(long targetMs) {
+    private static long routeNowMs() {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
+    }
+
+    private static String routeKey(HttpUrl url, Track track) {
+        return track + ":" + url.host() + ":" + url.port();
+    }
+
+    private static boolean eligibleLearnedRoute(HttpUrl url) {
+        return url.isHttps() && routeRank(url) == 0;
+    }
+
+    private void preferMeasuredResume(List<HttpUrl> routes, Track track) {
+        long now = routeNowMs();
+        long baseline = ROUTE_HISTORY.score(routeKey(routes.get(0), track), now), bestScore = baseline;
+        int best = 0;
+        for (int i = 1; i < routes.size(); i++) {
+            HttpUrl candidate = routes.get(i);
+            if (!eligibleLearnedRoute(candidate)) continue;
+            long score = ROUTE_HISTORY.score(routeKey(candidate, track), now);
+            if (DashRouteHistory.meaningfullyFaster(score, baseline) && score < bestScore) {
+                best = i;
+                bestScore = score;
+            }
+        }
+        diagnostic.routePreference(track, best, baseline, bestScore);
+        if (best != 0) routes.add(0, routes.remove(best));
+    }
+
+    public void enableIndexedResume(long targetMs, String videoInit, String videoIndex,
+                                    String audioInit, String audioIndex) {
         // A private test path: short/resume-near-end, MP4, and ordinary playback are untouched.
         if (diagnostic != null && targetMs >= 60_000 && duration - targetMs > 10_000
                 && audio != null && !audio.isEmpty() && !video.isEmpty() && !server.isClosed()
                 && indexedResume == null && video.get(0).isHttps() && audio.get(0).isHttps()
                 && routeRank(video.get(0)) == 0 && routeRank(audio.get(0)) == 0) {
-            indexedResume = new DashIndexedResume(client, video.get(0), audio.get(0), duration, targetMs, diagnostic);
+            routeTargetMs = targetMs;
+            preferMeasuredResume(video, Track.VIDEO);
+            preferMeasuredResume(audio, Track.AUDIO);
+            indexedResume = new DashIndexedResume(client, video.get(0), audio.get(0), duration, targetMs, diagnostic,
+                    videoInit, videoIndex, audioInit, audioIndex);
         }
     }
 
@@ -144,11 +181,15 @@ public final class DashPlaybackProxy implements Closeable {
     }
 
     public void armStartupResume() {
-        if (audio != null && !server.isClosed() && !resumeRaceUsed.get()) resumeRangeArmed.set(true);
+        if (audio != null && !server.isClosed() && !resumeRaceUsed.get()) {
+            resumeRangeArmed.set(true);
+            if (routeTargetMs > 0) resumeAudioSampleArmed.set(true);
+        }
     }
 
     public void disarmStartupResume() {
         resumeRangeArmed.set(false);
+        resumeAudioSampleArmed.set(false);
         DashIndexedResume index = indexedResume;
         if (index != null) index.finishWarmup();
     }
@@ -256,6 +297,7 @@ public final class DashPlaybackProxy implements Closeable {
                     request.header(h.getKey(), h.getValue());
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
                 Response response;
+                long routeAttemptNs = System.nanoTime();
                 long attempt = req != 0 ? diagnostic.elapsed() : 0;
                 long headers;
                 try {
@@ -278,6 +320,19 @@ public final class DashPlaybackProxy implements Closeable {
                 if (req != 0) diagnostic.response(req, i, hop, url.host(), response.code(), response.protocol().ordinal(),
                         headers, hasBytes ? diagnostic.elapsed() - attempt : -1);
                 if (hasBytes) {
+                    if (routeTargetMs > 0 && hop == 0 && eligibleLearnedRoute(url)
+                            && response.code() == 206
+                            && ((expectedTotal > 0 && offset > 0)
+                            || (expectedTotal < -1 && offset > 0 && DashResumeRange.accepts(
+                                response.code(), response.header("Content-Range"),
+                                response.header("Content-Encoding"), bodyLength(response), offset, -expectedTotal))
+                            || (selected != null && bounded != null
+                            && bounded[0] > 0 && range.equals(selected.rangeFor(routeTargetMs))))) {
+                        Track measured = urls == audio ? Track.AUDIO : Track.VIDEO;
+                        long firstByteMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - routeAttemptNs);
+                        ROUTE_HISTORY.record(routeKey(url, measured), firstByteMs, routeNowMs());
+                        if (req != 0) diagnostic.routeSample(req, measured, firstByteMs);
+                    }
                     // 首次连接和备用地址命中，不记录签名 URL、请求头或每次 seek。
                     if (connected.compareAndSet(false, true) || i > 0) {
                         Logu.i("ijk-proxy", track + " #" + i + " HTTP " + response.code()
@@ -305,6 +360,14 @@ public final class DashPlaybackProxy implements Closeable {
     }
 
     private Response openForPlayback(List<HttpUrl> urls, String range, int req, Track track) {
+        if (track == Track.AUDIO && !usingIndexedResume() && routeTargetMs > 0) {
+            long audioOffset = DashResumeRange.start(range);
+            long total = openingAudioLength;
+            if (audioOffset > 0 && audioOffset < total && resumeAudioSampleArmed.compareAndSet(true, false)) {
+                // Negative total: validate only for scoring; do not change accepted playback responses.
+                return open(urls, range, req, 0, urls.size(), audioOffset, -total, null);
+            }
+        }
         long offset = track == Track.VIDEO ? DashResumeRange.start(range) : -1;
         long total = openingVideoLength;
         if (offset <= 0 || offset >= total || urls.size() < 2
@@ -430,9 +493,12 @@ public final class DashPlaybackProxy implements Closeable {
                     write(out, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
                     return;
                 }
-                if (track == Track.VIDEO && DashResumeRange.start(range) == 0 && response.code() == 206) {
+                if (track != Track.FILE && DashResumeRange.start(range) == 0 && response.code() == 206) {
                     long length = DashResumeRange.total(response.header("Content-Range"), 0, bodyLength(response));
-                    if (length > 0) openingVideoLength = length;
+                    if (length > 0) {
+                        if (track == Track.VIDEO) openingVideoLength = length;
+                        else openingAudioLength = length;
+                    }
                 }
                 write(out, "HTTP/1.1 " + response.code() + " OK\r\nConnection: close\r\n");
                 for (String name : new String[]{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"}) {

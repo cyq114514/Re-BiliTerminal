@@ -7,10 +7,16 @@ import java.util.Locale;
 public final class PlaybackStartupDiagnostics {
     public enum Track { FILE, VIDEO, AUDIO }
     public enum Stage { DATA_SOURCE, PREPARE_ASYNC, PREPARED, FIRST_FRAME, BUFFER_START, BUFFER_END, SEEK, ERROR,
+        HISTORY_SEEK, AUDIO_FIRST_FRAME, AUDIO_SEEK_FRAME, VIDEO_SEEK_FRAME, ACCURATE_SEEK_COMPLETE,
         DASH_INDEX_PROBE, DASH_INDEX_READY, DASH_INDEX_FALLBACK, DASH_INDEX_PREFETCH,
         DASH_INDEX_PREFETCH_HIT, DASH_INDEX_RETRY }
+    public enum IndexEvent { INDEX, MANIFEST, WARM }
+    public enum Result { METADATA_MISSING, METADATA_INVALID, PAIR_UNAVAILABLE, CACHE_HIT,
+        IN_FLIGHT, AVAILABLE, TIMELINE_MISMATCH, HTTP_STATUS, RANGE_MISMATCH,
+        BODY_MISMATCH, SIDX_REJECTED, VALID, TIMEOUT, CANCELLED, IO, BYTE_LIMIT }
     public interface Clock { long nowMs(); }
 
+    private static final int MAX_EVENTS = 96;
     private static final long CAPTURE_MS = 35_000;
     private final Clock clock;
     private final long start;
@@ -25,7 +31,7 @@ public final class PlaybackStartupDiagnostics {
                                       int codecId, boolean hardware, int sdk) {
         this.clock = clock;
         start = clock.nowMs();
-        header = "Re DASH startup diag v1 mode=" + (dash ? "DASH" : "MP4")
+        header = "Re DASH startup diag v2 mode=" + (dash ? "DASH" : "MP4")
                 + " requested_qn=" + requested + " actual_qn=" + actual
                 + " audio_id=" + audioId + " codecid=" + codecId + " hw_requested=" + hardware + " sdk=" + sdk;
     }
@@ -40,7 +46,24 @@ public final class PlaybackStartupDiagnostics {
     }
 
     public synchronized void stage(Stage value, int number) {
-        if (active()) add(events, value + " value=" + number, 64);
+        if (active()) add(events, value + " value=" + number, MAX_EVENTS);
+    }
+
+    public synchronized void indexProbe(Track track, IndexEvent event, Result result, int status,
+                                        long headersMs, long durationMs, int size) {
+        if (active()) add(events, "dash_index track=" + track + " phase=" + event + " result=" + result
+                + " http=" + status + " headers_ms=" + headersMs + " total_ms=" + durationMs
+                + " bytes=" + size, MAX_EVENTS);
+    }
+
+    public synchronized void routePreference(Track track, int from, long primaryMs, long chosenMs) {
+        if (active()) add(events, "dash_route track=" + track + " promoted_candidate=" + from
+                + " primary_observed_ms=" + primaryMs + " chosen_observed_ms=" + chosenMs, MAX_EVENTS);
+    }
+
+    public synchronized void routeSample(int request, Track track, long firstByteMs) {
+        if (request != 0 && active()) add(events, "request=" + request + " dash_route_track=" + track
+                + " target_first_byte_ms=" + firstByteMs, MAX_EVENTS);
     }
 
     public synchronized int request(Track track, String range, int sockets) {
@@ -48,7 +71,7 @@ public final class PlaybackStartupDiagnostics {
         int id = ++nextRequest;
         String safeRange = range != null && range.length() <= 32 && range.matches("bytes=[0-9]+-[0-9]*")
                 ? range : "-";
-        add(events, "request=" + id + " track=" + track + " range=" + safeRange + " sockets=" + sockets, 64);
+        add(events, "request=" + id + " track=" + track + " range=" + safeRange + " sockets=" + sockets, MAX_EVENTS);
         return id;
     }
 
@@ -57,7 +80,7 @@ public final class PlaybackStartupDiagnostics {
         if (request == 0 || !active()) return;
         add(events, "request=" + request + " candidate=" + candidate + " hop=" + hop + " host=" + safeHost(hostname)
                 + " http=" + status + " protocol=" + protocol + " headers_ms=" + headersMs
-                + " first_byte_ms=" + firstByteMs, 64);
+                + " first_byte_ms=" + firstByteMs, MAX_EVENTS);
     }
 
     static String safeHost(String input) {
@@ -84,11 +107,11 @@ public final class PlaybackStartupDiagnostics {
 
     public synchronized void hedge(int request, int winner) {
         if (request != 0 && active()) add(events, "request=" + request
-                + (winner < 0 ? " hedge=backup_started" : " hedge_winner=" + winner), 64);
+                + (winner < 0 ? " hedge=backup_started" : " hedge_winner=" + winner), MAX_EVENTS);
     }
 
     public synchronized void finish(int request, boolean eof) {
-        if (request != 0 && active()) add(events, "request=" + request + " end=" + (eof ? "eof" : "stopped"), 64);
+        if (request != 0 && active()) add(events, "request=" + request + " end=" + (eof ? "eof" : "stopped"), MAX_EVENTS);
     }
 
     public synchronized void sample(long nativeBytesPerSecond, int playbackPositionMs) {

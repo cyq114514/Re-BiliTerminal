@@ -11,6 +11,8 @@ import java.util.List;
  * DASH音频流信息
  */
 public class DashAudioStream {
+    public String indexRange;
+    public String initializationRange;
     public int id; // 音质代码
     public String baseUrl; // 默认流URL
     public List<String> backupUrl; // 备用流URL
@@ -28,6 +30,12 @@ public class DashAudioStream {
      */
     public static DashAudioStream fromJson(JSONObject json) throws JSONException {
         DashAudioStream stream = new DashAudioStream();
+        JSONObject segment = json.optJSONObject("SegmentBase");
+        if (segment == null) segment = json.optJSONObject("segment_base");
+        if (segment != null) {
+            stream.indexRange = segment.optString("indexRange", segment.optString("index_range", ""));
+            stream.initializationRange = segment.optString("Initialization", segment.optString("initialization", ""));
+        }
         stream.id = json.optInt("id", 0);
         stream.baseUrl = json.optString("baseUrl", json.optString("base_url", ""));
         stream.bandwidth = json.optLong("bandwidth", 0);

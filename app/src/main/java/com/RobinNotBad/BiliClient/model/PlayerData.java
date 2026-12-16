@@ -51,6 +51,8 @@ public class PlayerData implements Parcelable {
     public ArrayList<String> pagenames;
     public ArrayList<Long> cids;
     public int currentPageIndex = 0;
+    // Selected playback representation ranges; launch extras carry these separately.
+    public String dashVideoInit, dashVideoIndex, dashAudioInit, dashAudioIndex;
     public DashData dashData; // DASH格式数据
     // 派生诊断字段：实际选轨后填充，不参与 Parcel。
     public int diagnosticAudioId, diagnosticVideoCodec;
