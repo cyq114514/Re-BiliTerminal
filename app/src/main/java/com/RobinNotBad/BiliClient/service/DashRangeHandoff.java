@@ -79,6 +79,12 @@ final class DashRangeHandoff implements Closeable {
         }
     }
 
+    /** Force-stop even a transferred streaming body when the entire proxy is torn down. */
+    synchronized void abort() {
+        if (transferred) call.cancel();
+        else close();
+    }
+
     @Override public synchronized void close() {
         if (!transferred && !stopped) {
             stopped = true;

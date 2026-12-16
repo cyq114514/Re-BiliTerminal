@@ -362,6 +362,13 @@ public final class DashPlaybackProxy implements Closeable {
                         ? DashResumeRange.accepts(response.code(), response.header("Content-Range"),
                             response.header("Content-Encoding"), bodyLength(response), offset, expectedTotal)
                         : response.code() == 200 || response.code() == 206;
+                // A partial/capped transfer remains acceptable to ordinary fallback, but
+                // must not beat a complete open-ended response merely by starting faster.
+                if (valid && probe != null && expectedTotal > 0 && !DashResumeRange.coversFullTail(
+                        response.header("Content-Range"), offset, expectedTotal)) {
+                    probe.cappedTail = true;
+                    valid = false;
+                }
                 boolean hasBytes = valid && hasMediaBytes(response);
                 if (req != 0) diagnostic.response(req, i, hop, url.host(), response.code(), response.protocol().ordinal(),
                         headers, hasBytes ? diagnostic.elapsed() - attempt : -1);
@@ -408,7 +415,6 @@ public final class DashPlaybackProxy implements Closeable {
     private synchronized void stopLegacyAudioWarm() {
         audioHandoffArmed.set(false);
         if (audioHandoff != null) audioHandoff.close();
-        audioHandoff = null;
     }
 
     private synchronized void warmLegacyAudio(long videoOffset, long videoLength) {
@@ -503,7 +509,14 @@ public final class DashPlaybackProxy implements Closeable {
             Response response = open(urls, range, req, i, i + 1, offset, total, null);
             if (response != null) return response;
         }
-        return null;
+        // Preserve capped tails if no full response worked. Do not retry failed
+        // or timed-out racers; only a racer that returned a matching partial tail.
+        if (primary.cappedTail) {
+            Response response = open(urls, range, req, 0, 1, offset, total, null);
+            if (response != null) return response;
+        }
+        return backup.cappedTail
+                ? open(urls, range, req, backupIndex, backupIndex + 1, offset, total, null) : null;
     }
 
     private void launch(ExecutorCompletionService<RouteProbe> done, RouteProbe probe, List<HttpUrl> urls,
@@ -532,6 +545,7 @@ public final class DashPlaybackProxy implements Closeable {
         private Response ready;
         private boolean stopped;
         private boolean claimed;
+        private volatile boolean cappedTail;
 
         synchronized boolean cancelled() { return stopped; }
 
@@ -657,6 +671,8 @@ public final class DashPlaybackProxy implements Closeable {
         DashIndexedResume index = indexedResume;
         if (index != null) index.close();
         stopLegacyAudioWarm();
+        DashRangeHandoff warm = audioHandoff;
+        if (warm != null) warm.abort();
         client.dispatcher().cancelAll();
         audioWarmWorker.shutdownNow();
         workers.shutdownNow();

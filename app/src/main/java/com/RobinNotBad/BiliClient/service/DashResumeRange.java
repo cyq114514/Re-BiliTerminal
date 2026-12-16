@@ -31,6 +31,17 @@ final class DashResumeRange {
         } catch (NumberFormatException invalid) { return -1; }
     }
 
+    static boolean coversFullTail(String contentRange, long start, long expectedTotal) {
+        if (contentRange == null || contentRange.length() > 66) return false;
+        Matcher m = RESPONSE.matcher(contentRange);
+        if (!m.matches()) return false;
+        try {
+            return expectedTotal > start && Long.parseLong(m.group(1)) == start
+                    && Long.parseLong(m.group(2)) == expectedTotal - 1
+                    && Long.parseLong(m.group(3)) == expectedTotal;
+        } catch (NumberFormatException invalid) { return false; }
+    }
+
     static boolean accepts(int status, String range, String encoding, long length, long start, long expectedTotal) {
         return status == 206 && expectedTotal > 0 && start > 0
                 && (encoding == null || "identity".equalsIgnoreCase(encoding))
