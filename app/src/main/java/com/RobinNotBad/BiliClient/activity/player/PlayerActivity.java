@@ -711,6 +711,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private long aid, cid;
     //mid 在 getExtras（主线程）与上传前兜底解析（主线程）里写，却会被 progressTimer 线程读，故 volatile
     private volatile long mid;
+    //视频 UP 主的 mid：从 intent 快照，独立于会被进度上报覆盖成登录用户的 mid，
+    //供 qookie 视频详情弹窗显示真实的「UP主 ID」。
+    private long upMid;
 
     private ArrayList<String> pagenames;
     private ArrayList<Long> cids;
@@ -823,6 +826,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         aid = intent.getLongExtra("aid", 0);
         cid = intent.getLongExtra("cid", 0);
         mid = intent.getLongExtra("mid", 0);
+        upMid = mid; //快照 UP 主 mid：下方 mid 会被进度上报覆盖为登录用户 mid，详情弹窗须用此值
         //番剧维度（jumpToPlayer 补传），播放中的周期进度上报依赖这几个值
         epid = intent.getLongExtra("epid", 0);
         seasonId = intent.getLongExtra("seasonId", 0);
@@ -2151,8 +2155,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     else showQualitySelectorCard();
                 }
                 @Override public void qookieCapAction() {
+                    //本轮：点顶部标题默认=返回（左上按钮已让位给随心按钮）
                     int cap = SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
-                            QookieHudView.CAP_NONE);
+                            QookieHudView.CAP_EXIT);
                     if (cap == QookieHudView.CAP_EXIT) onBackPressed();
                     else if (cap == QookieHudView.CAP_INFO) qookieTogglePopup(POPUP_INFO);
                 }
@@ -2168,16 +2173,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 }
             });
 
-            //随心按钮（三个加号）功能绑定 + 直播态默认布局
+            //随心按钮（左上+三个加号）功能绑定 + 直播态默认布局
             qookieHud.setPlusActions(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_LEFT,
+                            QookieHudView.DEFAULT_PLUS_ACTION_LEFT),
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP,
                             QookieHudView.DEFAULT_PLUS_ACTION),
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM,
                             QookieHudView.DEFAULT_PLUS_ACTION_BOTTOM),
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT,
                             QookieHudView.DEFAULT_PLUS_ACTION_RIGHT));
-            //三个加号/锁头分别开关（默认全开）
+            //四个随心按钮/锁头分别开关（默认全开）
             qookieHud.setPlusEnable(
+                    SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_LEFT_ENABLE, true),
                     SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP_ENABLE, true),
                     SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM_ENABLE, true),
                     SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT_ENABLE, true),
@@ -2198,9 +2206,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qookieHud.setMoreConfig(
                     SharedPreferencesUtil.getString(SharedPreferencesUtil.PLAYER_QOOKIE_MORE_ORDER, ""),
                     moreHidden.toString());
-            //顶部胶囊操作 + 背景透明度
+            //顶部胶囊操作（默认=返回）+ 背景透明度
             qookieHud.setCapAction(SharedPreferencesUtil.getInt(
-                    SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION, QookieHudView.CAP_NONE));
+                    SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION, QookieHudView.CAP_EXIT));
             qookieHud.setBgAlpha(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA, 100));
             //直播态：右上详情/左下发弹幕/右下弹幕开关
@@ -2239,6 +2247,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qookieHud.setPlaying(isPlaying);
             qookieHud.setClockShown(SharedPreferencesUtil.getBoolean("player_show_clock", true));
             qookieHud.setProgressText(progress_str != null ? progress_str : "");
+            //人数显隐跟随「显示实时人数」开关：关掉时 qookie HUD 不再显示人数（此前无视开关一直显示）
+            qookieHud.setOnlineShown(SharedPreferencesUtil.getBoolean("player_show_online", false));
             qookieHud.setOnline(online_number != null ? online_number : "");
             syncQookieToggleStates();
         } catch (Throwable t) {
@@ -2361,26 +2371,55 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (!qookieLocked) autohideReset();
     }
 
-    /** 视频详细信息弹窗（文本汇总）。 */
+    /** 视频详细信息弹窗（每行可单独复制，UP 主显示 ID/MID）。 */
     private Dialog showQookieVideoInfo() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("标题：").append(videoTitle != null ? videoTitle : "-").append("\n");
-        sb.append("UP主 MID：").append(mid).append("\n");
-        sb.append("BV号：").append(bvid != null && !bvid.isEmpty() ? bvid : "-").append("\n");
-        sb.append("AV号：").append(aid).append("\n");
-        sb.append("CID：").append(cid).append("\n");
-        if (epid != 0) sb.append("EP号：").append(epid).append("\n");
-        sb.append("时长：").append(progress_str != null ? progress_str : "-").append("\n");
-        String qualityName = PlaybackQualityPolicy.qualityLabel(actualQuality);
-        sb.append("清晰度：").append(qualityName == null ? "-" : qualityName).append("\n");
-        sb.append("画质值(qn)：").append(actualQuality > 0 ? Integer.toString(actualQuality) : "-");
+        String[] rows = {
+                "标题：" + (videoTitle != null ? videoTitle : "-"),
+                //按反馈：UP 主要显示 ID（MID）而不是名称。用 upMid 快照值，
+                //避免 mid 被进度上报覆盖成登录用户自己（播放中点开弹窗时）。
+                "UP主 ID：" + upMid,
+                "BV号：" + (bvid != null && !bvid.isEmpty() ? bvid : "-"),
+                "AV号：" + aid,
+                "CID：" + cid,
+                (epid != 0 ? "EP号：" + epid : null),
+                "时长：" + (progress_str != null ? progress_str : "-"),
+                "清晰度：" + qualityLabelOrDash(),
+                "画质值(qn)：" + (actualQuality > 0 ? Integer.toString(actualQuality) : "-")
+        };
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = com.RobinNotBad.BiliClient.util.ToolsUtil.dp2px(2);
+        for (String row : rows) {
+            if (row == null) continue;
+            android.widget.TextView tv = new android.widget.TextView(this);
+            tv.setText(row);
+            tv.setTextSize(14f);
+            tv.setPadding(pad, pad, pad, pad);
+            //每行单独复制：长按走项目统一的复制页（含 value 纯值，方便只取 BV/CID 等）
+            final String value = row.contains("：") ? row.substring(row.indexOf("：") + 1) : row;
+            tv.setOnLongClickListener(v -> {
+                com.RobinNotBad.BiliClient.util.StringUtil.copyText(this, value);
+                com.RobinNotBad.BiliClient.util.MsgUtil.showMsg("已复制：" + value);
+                return true;
+            });
+            box.addView(tv);
+        }
+        //可竖向滚动，行多时不溢出
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(box);
         Dialog d = new AdaptiveDialog.Builder(this)
-                .setTitle("视频详细信息")
-                .setMessage(sb.toString())
+                .setTitle("视频详细信息（长按复制每项）")
+                .setView(scroll)
                 .setPositiveButton("关闭", null)
                 .show();
         autohideReset();
         return d;
+    }
+
+    private String qualityLabelOrDash() {
+        String qualityName = PlaybackQualityPolicy.qualityLabel(actualQuality);
+        return qualityName == null ? "-" : qualityName;
     }
 
     //控制栏显隐统一走 150ms 透明度过渡（ViewPropertyAnimator 硬件合成）：
@@ -6295,6 +6334,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
         stoppedInBackground = false;
+        //返回播放页即复核「显示实时人数」开关：在设置里关掉后返回，HUD 人数立即隐藏。
+        //setOnlineShown 会同步校正可见性，setOnline 的每次刷新也会再次按该状态校正。
+        if (qookieHud != null) {
+            qookieHud.setOnlineShown(SharedPreferencesUtil.getBoolean("player_show_online", false));
+        }
         scheduleSurfaceRecovery();
         //回前台补算一次画面尺寸：切后台期间 Surface/窗口可能已重建，而布局还停在
         //onPrepared 当时算出的结果上（表现是「载入中切后台再回来画面比例奇怪」）。

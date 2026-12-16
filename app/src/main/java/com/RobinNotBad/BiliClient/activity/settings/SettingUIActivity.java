@@ -337,6 +337,23 @@ public class SettingUIActivity extends BaseActivity {
                 MsgUtil.showMsg(isChecked ? "顶栏渐隐黑已开启\n返回页面即生效" : "顶栏渐隐黑已关闭\n返回页面即生效");
             });
 
+            //渐隐黑豁免界面边距（原在 qookie 页面设置，按反馈移到「界面设置」渐隐黑下方，
+            //且不再要求 qookie 前置条件）：BaseActivity.applyFadeExemptMargins 在每次 onStart/setRound
+            //按 key 重设页头负 margin，返回页面即生效，无需重启。
+            SwitchMaterial titlebarFadeExempt = findViewById(R.id.switch_titlebar_fade_exempt);
+            if (titlebarFadeExempt != null) {
+                //测37：渐隐黑豁免边距改为默认开启，与 BaseActivity.TITLEBAR_FADE_EXEMPT_DEFAULT 同源
+                titlebarFadeExempt.setChecked(SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT,
+                        com.RobinNotBad.BiliClient.activity.base.BaseActivity.TITLEBAR_FADE_EXEMPT_DEFAULT));
+                titlebarFadeExempt.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    SharedPreferencesUtil.putBoolean(
+                            SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT, isChecked);
+                    MsgUtil.showMsg(isChecked ? "渐隐黑豁免边距已开启\n返回页面即生效"
+                            : "渐隐黑豁免边距已关闭\n返回页面即生效");
+                });
+            }
+
             //时间居中（界面设置）：把标题栏时间调到正中央，默认关（时间贴右）。
             //BaseActivity.setRound 每次 onStart 都会复核，返回页面即生效。
             SwitchMaterial timeCenter = findViewById(R.id.switch_time_center);
@@ -443,13 +460,6 @@ public class SettingUIActivity extends BaseActivity {
                     MsgUtil.showMsg("圆形按钮" + (isChecked ? "显示" : "隐藏") + "名字\n重进我的页生效");
                 });
             }
-
-            SwitchMaterial quickSwipe = findViewById(R.id.switch_quick_swipe);
-            //默认关闭（与 BaseActivity 的读取口径保持一致）
-            quickSwipe.setChecked(SharedPreferencesUtil.getBoolean(
-                    SharedPreferencesUtil.QUICK_SWIPE_ENABLE, false));
-            quickSwipe.setOnCheckedChangeListener((buttonView, isChecked) ->
-                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QUICK_SWIPE_ENABLE, isChecked));
 
             bindFontControls();
             bgSwitch = findViewById(R.id.switch_bg_image);

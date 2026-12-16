@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
+import android.text.style.ClickableSpan;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -34,6 +35,7 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.bumptech.glide.Glide;
@@ -116,6 +118,81 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
 
     public void addEmotes(JSONArray items) {
         emotes.merge(items);
+    }
+
+    // ---- 私信链接高亮 + 点击「复制/跳转」（测29）----
+    private static final java.util.regex.Pattern URL_PATTERN = java.util.regex.Pattern.compile(
+            "(https?://[\\w.-]+(?:\\.\\w[\\w.-]*)+[^\\s]*|www\\.[\\w.-]+\\.[a-zA-Z]{2,}[^\\s]*)");
+
+    /** 纯文本路径：先转成 Spannable 加链接，再设置并允许 span 点击。 */
+    private void applyTextWithLinks(TextView tv, String text) {
+        SpannableStringBuilder sb = new SpannableStringBuilder(text);
+        linkifySpannable(sb, context);
+        tv.setText(sb);
+        ensureLinkMovement(tv);
+    }
+
+    /** 在已有 Spannable（可能含表情 ImageSpan）上叠加链接 span；与表情重叠的区间跳过。 */
+    private void linkifySpannable(SpannableStringBuilder sb, Context ctx) {
+        if (ctx == null) return;
+        java.util.regex.Matcher m = URL_PATTERN.matcher(sb);
+        int linkColor = ThemeManager.getPrimary();
+        while (m.find()) {
+            final int start = m.start(), end = m.end();
+            //与表情图片重叠则跳过（避免链接点击吃掉表情长按复制）
+            android.text.style.ImageSpan[] images = sb.getSpans(start, end, android.text.style.ImageSpan.class);
+            if (images != null && images.length > 0) continue;
+            //已有链接 span 则跳过（幂等，避免重复叠加）
+            ClickableSpan[] existing = sb.getSpans(start, end, ClickableSpan.class);
+            if (existing != null && existing.length > 0) continue;
+            final String url = sb.subSequence(start, end).toString();
+            sb.setSpan(new LinkClickSpan(url, ctx), start, end,
+                    SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new android.text.style.ForegroundColorSpan(linkColor), start, end,
+                    SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new android.text.style.UnderlineSpan(), start, end,
+                    SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+    }
+
+    /** TextView 默认不响应 ClickableSpan，需挂 LinkMovementMethod。 */
+    private static void ensureLinkMovement(TextView tv) {
+        if (tv.getMovementMethod() == null) {
+            tv.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        }
+    }
+
+    /** 链接点击：弹窗选择「复制」或「跳转」（补全 scheme 后用浏览器打开）。 */
+    private static final class LinkClickSpan extends ClickableSpan {
+        private final String raw;
+        private final Context ctx;
+
+        LinkClickSpan(String raw, Context ctx) { this.raw = raw; this.ctx = ctx; }
+
+        @Override
+        public void onClick(View widget) {
+            try {
+                final String full = raw.startsWith("http") ? raw : "https://" + raw;
+                new AdaptiveDialog.Builder(ctx)
+                        .setTitle("链接")
+                        .setMessage(raw)
+                        .setPositiveButton("跳转", (d, w) -> {
+                            try {
+                                Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(full));
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                ctx.startActivity(intent);
+                            } catch (Throwable t) {
+                                MsgUtil.showMsg("无法打开链接");
+                            }
+                        })
+                        .setNegativeButton("复制", (d, w) -> {
+                            StringUtil.copyText(ctx, raw);
+                            MsgUtil.showMsg("已复制链接");
+                        })
+                        .show();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     @Override
@@ -207,7 +284,8 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
 
                     try {
                         String textContent = msg.content.getString("content");
-                        holder.textContentTv.setText(textContent);
+                        //先渲染带链接的文本（点击链接弹「复制/跳转」）
+                        applyTextWithLinks(holder.textContentTv, textContent);
                         List<PrivateMsgEmotes.Entry> matches = emotes.match(textContent);
                         if (!matches.isEmpty()) {
                             emoteWorker.execute(() -> {
@@ -217,6 +295,8 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                                     // 插入/删除会改变 position，而 ViewHolder 复用不一定改变 position。
                                     // 在最终 UI 回调内验证这一轮绑定，而不是在线程池读取旧下标。
                                     if (holder.bindVersion == bind && ToolsUtil.isHostAlive(context)) {
+                                        //表情渲染后仍要给其中的链接加可点击 span
+                                        linkifySpannable(content, context);
                                         holder.textContentTv.setText(content);
                                     }
                                 });
@@ -317,6 +397,12 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
 
             //长按气泡弹操作菜单：文本可复制；自己发的消息多一项「撤回」（2026-11-28 新增）。
             //图片/视频气泡也挂长按（仅自己的消息会出菜单）；已撤回消息在上方早退，不会走到这里
+            //本轮修复：文本气泡的 TextView 挂了 LinkMovementMethod 会吞掉触摸，
+            //父 CardView 收不到长按；把长按也直接挂到真正接收触摸的 TextView 上。
+            holder.textContentTv.setOnLongClickListener(view -> {
+                showMsgMenu(holder, msg);
+                return true;
+            });
             holder.textContentCard.setOnLongClickListener(view -> {
                 showMsgMenu(holder, msg);
                 return true;
@@ -413,9 +499,14 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         });
     }
 
-    public void addItem(ArrayList<PrivateMessage> list) {
+    /**
+     * 头部插入（加载更多历史消息），返回实际插入条数。
+     * 返回条数供调用方恢复滚动位置：stackFromEnd 列表在头部插入后视口会跳走，
+     * 需用 scrollToPositionWithOffset 把视口停回原处，才能继续向上翻历史。
+     */
+    public int addItem(ArrayList<PrivateMessage> list) {
         if (list == null || list.isEmpty())
-            return;
+            return 0;
         //头部插入去重（用户反馈 2026-11-07：发消息偶发连弹多条重复）：
         //翻页游标与服务端返回窗口在边界可能重叠，按 msgSeqno 过滤已存在的消息
         java.util.Set<Long> seen = new java.util.HashSet<>();
@@ -424,9 +515,10 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         for (PrivateMessage m : list) {
             if (m != null && seen.add(keyOf(m))) fresh.add(m);
         }
-        if (fresh.isEmpty()) return;
+        if (fresh.isEmpty()) return 0;
         mPrivateMsgList.addAll(0, fresh);
         this.notifyItemRangeInserted(0, fresh.size());
+        return fresh.size();
     }
 
     /**

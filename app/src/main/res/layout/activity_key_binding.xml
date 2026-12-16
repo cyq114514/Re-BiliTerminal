@@ -73,13 +73,28 @@
                 android:background="@android:color/transparent"
                 android:text="启用联动按键" />
 
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/key_binding_volume_system"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@android:color/transparent"
+                android:text="音量动作使用系统原生行为" />
+
+            <TextView
+                android:id="@+id/key_binding_volume_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:alpha="0.5"
+                android:text="关闭(默认)=无极：音量键绑到音量动作后由软件逐格平滑调节；开启=系统：还原音量键原本的系统音量行为。"
+                android:textSize="11sp" />
+
             <TextView
                 android:id="@+id/key_binding_bind_label"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingTop="12dp"
                 android:paddingBottom="4dp"
-                android:text="按键映射（点此绑定）"
+                android:text="按键映射（点此绑定，一个动作可绑多个键）"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -99,7 +114,7 @@
                 android:layout_height="wrap_content"
                 android:alpha="0.5"
                 android:paddingTop="8dp"
-                android:text="可选动作：返回上一级、打开主菜单、退出软件、进入伪装模式、搜索、我的、收藏夹、历史记录、稍后再看、返回顶部、刷新。"
+                android:text="可选动作：返回上一级、打开主菜单、退出软件、进入伪装模式、搜索、我的、收藏夹、历史记录、稍后再看、返回顶部、刷新、播放/暂停、下一集/下一曲、上一集/上一曲、音量+、音量-。一个动作可连续绑定多个按键，全部绑好后点「完成」。绑定为播放控制后：在视频播放页按作用于视频，其余页面按作用于音乐播放器。"
                 android:textSize="11sp" />
 
         </LinearLayout>

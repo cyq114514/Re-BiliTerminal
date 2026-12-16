@@ -392,11 +392,29 @@ public class MenuActivity extends BaseActivity {
         wheelMenu = new WheelMenuView(this);
         RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        params.addRule(RelativeLayout.BELOW, R.id.top);
+        //qookie 菜单启用时替换掉原来的菜单：轮盘铺满整屏并隐藏标题栏（top），
+        //不再是「标题栏 + 下方轮盘」的两段式布局。取消时再还原标题栏。
         parent.addView(wheelMenu, params);
+        //测33：菜单打开加淡入+轻微缩放动画：0.9倍放大到 1，避免生硬铺上来。
+        //本轮低配优化：动画期间提升到硬件层，只合成不重绘；结束即释放，避免低配机每帧重画整屏轮盘。
+        wheelMenu.setAlpha(0f);
+        wheelMenu.setScaleX(0.9f);
+        wheelMenu.setScaleY(0.9f);
+        wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(180).setInterpolator(
+                        new android.view.animation.DecelerateInterpolator())
+                .withEndAction(() -> wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null))
+                .start();
+        title.setVisibility(View.GONE);
         standardMenu.setVisibility(View.GONE);
         int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
         wheelMenu.setStyle(style == 1 ? WheelMenuView.STYLE_FAN : WheelMenuView.STYLE_WHEEL);
+        //本轮：qookie 主菜单按钮下方常驻显示名称（默认关）
+        wheelMenu.setShowLabels(SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.QOOKIE_MENU_SHOW_LABELS, false));
+        //当前页面（from）对应按钮高亮：若该页不在第一页，自动翻到它所在页
+        applyHighlightPage();
         wheelMenu.setListener(new WheelMenuView.Listener() {
             @Override public void onItemClick(String key) {
                 int pages = QookieWheelPaging.pageCount(wheelKeys.size());
@@ -420,18 +438,38 @@ public class MenuActivity extends BaseActivity {
             }
 
             @Override public void onCancel() {
-                parent.removeView(wheelMenu);
-                wheelMenu = null;
-                standardMenu.setVisibility(View.VISIBLE);
+                //测34：中间 X 是「关闭菜单」而非退出应用——只结束菜单页回到来源页，不走 onBackPressed 的双击退出流程。
+                if (!activity.isFinishing()) activity.finish();
             }
         });
         bindWheelPage();
     }
 
     /**
+     * 把当前页面（打开菜单时携带的 from）对应按钮高亮，并在必要时翻到它所在的分页。
+     * 无 from / from 不在菜单列表里时不高亮，停在第一页。
+     */
+    private void applyHighlightPage() {
+        if (wheelMenu == null || wheelKeys == null) return;
+        if (from == null || !wheelKeys.contains(from)) {
+            wheelMenu.setHighlightedKey(null);
+            wheelPage = 0;
+            return;
+        }
+        wheelMenu.setHighlightedKey(from);
+        int pages = QookieWheelPaging.pageCount(wheelKeys.size());
+        if (pages <= 1) {
+            wheelPage = 0;
+        } else {
+            int idx = wheelKeys.indexOf(from);
+            wheelPage = QookieWheelPaging.clampPage(idx / QookieWheelPaging.PER_PAGE, pages);
+        }
+    }
+
+    /**
      * 把当前页的菜单键喂给环形菜单（含分页翻页键）。
      *
-     * <p>槽位布局见 {@link QookieWheelPaging}：0 号正上是「上一页」、4 号正下是「下一页」，
+     * <p>槽位布局见 {@link QookieWheelPaging}：0 号正上是「上翻」、4 号正下是「下翻」，
      * 其余 6 格放内容。两个翻页键常驻（单页时整块翻页键都不放），页码由纯函数夹住，
      * 循环翻页保证每页双向可达。空槽位不画按钮，见 WheelMenuView 的空项跳过逻辑。
      */
@@ -450,11 +488,11 @@ public class MenuActivity extends BaseActivity {
         int[] indices = QookieWheelPaging.contentIndices(wheelPage, total);
         for (int slot = 0; slot < QookieWheelPaging.SLOTS; slot++) {
             if (slot == QookieWheelPaging.PREV_SLOT) {
-                items.add(new WheelMenuView.WheelItem("__prev", "上一页", menuIconRes("__prev")));
+                items.add(new WheelMenuView.WheelItem("__prev", "上翻", menuIconRes("__prev")));
                 continue;
             }
             if (slot == QookieWheelPaging.NEXT_SLOT) {
-                items.add(new WheelMenuView.WheelItem("__next", "下一页", menuIconRes("__next")));
+                items.add(new WheelMenuView.WheelItem("__next", "下翻", menuIconRes("__next")));
                 continue;
             }
             String key = null;
@@ -481,7 +519,20 @@ public class MenuActivity extends BaseActivity {
         if ("exit".equals(key)) return "退出";
         if ("login".equals(key)) return "登录";
         if (MORE_MENU_KEY.equals(key)) return getString(R.string.menu_sections_more);
-        return Objects.requireNonNull(btnNames.get(key)).first;
+        String full = Objects.requireNonNull(btnNames.get(key)).first;
+        return qookieShortLabel(key, full);
+    }
+
+    /**
+     * qookie 菜单专用简称：仅改 qookie 轮盘/网格菜单显示文字，不动 btnNames 全局 map
+     * （排序设置页/Splash/传统按钮菜单仍用全名）。名称缩短后在按钮外缘显示不溢出/重叠。
+     */
+    public static String qookieShortLabel(String key, String full) {
+        if ("ranking".equals(key)) return "总排";
+        if ("short_video".equals(key)) return "短片";
+        if ("precious".equals(key)) return "必刷";
+        if ("follow_videos".equals(key)) return "追更";
+        return full;
     }
 
     private void updateLegacyMessageBadge(int count) {
@@ -521,7 +572,8 @@ public class MenuActivity extends BaseActivity {
     }
 
     //新版菜单图标映射：优先复用项目现有矢量图标，缺失的（火焰/趋势/直播）为本次新增
-    private int menuIconRes(String key) {
+    /** 供 qookie 快捷面板复用：菜单键 → 图标（只引用 R 常量，static 安全）。 */
+    public static int menuIconRes(String key) {
         switch (key) {
             case "recommend":
                 return R.drawable.icon_home;

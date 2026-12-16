@@ -30,6 +30,7 @@ import com.RobinNotBad.BiliClient.util.CrashReportUtil;
 import com.RobinNotBad.BiliClient.util.CrashUploader;
 import com.RobinNotBad.BiliClient.util.ExitReasonCollector;
 import com.RobinNotBad.BiliClient.util.FrameMonitor;
+import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
 import com.RobinNotBad.BiliClient.util.LaunchPing;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
@@ -78,6 +79,7 @@ public class BiliTerminal extends Application {
     public static boolean DPI_FORCE_CHANGE = false;
 
     private static WeakReference<InstanceActivity> instance = new WeakReference<>(null);
+    /** 当前栈顶 Activity（含菜单/设置页，用于全局新消息气泡找宿主）。 */
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -169,6 +171,7 @@ public class BiliTerminal extends Application {
             //冷启动恢复记录的生命周期：所有 Activity 都销毁 = 用户正常退出任务，清除记录；
             //后台被系统杀进程不会走任何回调，记录保留，下次冷启动由 Splash 恢复页面。
             //配置变更重建时新页 onCreate 先于旧页 onDestroy，计数不会跌到 0，不会误清
+            GlobalUnreadBubble.install();
             registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
                 private int liveActivityCount = 0;
 
@@ -194,6 +197,11 @@ public class BiliTerminal extends Application {
                     CrashUploader.setCurrentPage(activity.getClass().getSimpleName());
                     //掉帧日志同样要标注页面：用户导出 app-log.txt 后能直接对上"在哪一页卡的"
                     FrameMonitor.notePage(activity);
+
+                    //全局新消息气泡：记住栈顶页并在切回前台时检查未读（内部 20s 节流）
+                    if (!(activity instanceof SplashActivity)) {
+                        GlobalUnreadBubble.onHostResumed(activity);
+                    }
 
                     //首屏之后的启动弹窗：此刻首屏已在栈顶，弹窗才会盖在它上面。
                     //延迟 250ms 是为"恢复链"场景留出余量——连续 startActivity 时第一条 resumed
@@ -222,6 +230,7 @@ public class BiliTerminal extends Application {
 
                 @Override
                 public void onActivityPaused(@NonNull Activity activity) {
+                    GlobalUnreadBubble.onHostPaused(activity);
                 }
 
                 @Override

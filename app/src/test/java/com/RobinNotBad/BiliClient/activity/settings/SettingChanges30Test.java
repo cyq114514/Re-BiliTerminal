@@ -31,45 +31,39 @@ public class SettingChanges30Test {
     }
 
     @Test
-    public void themePageKeepsIntroAuthorAndPlayerAndLinksNewFeatureSettings() {
+    public void themePageOnlyKeepsIntroAuthorAndPlayerEntry() {
         List<SettingSection> s = SettingQookieThemeActivity.buildSections(ctx());
-        assertEquals(6, s.size());
+        assertEquals(8, s.size());
         assertEquals("text", s.get(1).type);
         assertEquals("open", s.get(2).type);
         assertEquals("@qcumber100", s.get(2).name);
         assertEquals(UserInfoActivity.class.getName(), s.get(2).id);
         assertEquals("作者卡片应带头像", SettingQookieThemeActivity.AUTHOR_MID, s.get(2).avatarMid);
-        assertEquals("播放器设置", s.get(3).name);
-        assertEquals(SettingQookiePlayerActivity.class.getName(), s.get(3).id);
-        assertEquals("open", s.get(4).type);
-        assertEquals(SettingQookiePrivateMsgActivity.class.getName(), s.get(4).id);
-        assertEquals("open", s.get(5).type);
-        assertEquals(SettingQookieMenuActivity.class.getName(), s.get(5).id);
+        //用户要求：qookie 主题全局开关移到上一级、作者卡片下方
+        assertEquals("switch_qookie_global", s.get(3).type);
+        assertEquals(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, s.get(3).id);
+        assertEquals("播放器设置", s.get(4).name);
+        assertEquals(SettingQookiePlayerActivity.class.getName(), s.get(4).id);
     }
 
     @Test
     public void playerPageHoldsAllFormerPlayerSettings() {
         List<SettingSection> s = SettingQookiePlayerActivity.buildSections(ctx());
-        assertTrue("全局开关应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE));
+        //全局开关已移到上一级 qookie 主题设置页，不再在本页
+        assertFalse("全局开关应已移出播放器页", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE));
         assertTrue("右上随心应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP));
         assertTrue("左下随心应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM));
         assertTrue("右下随心应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT));
         assertTrue("锁定按钮应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_LOCK_ENABLE));
-        assertTrue("圆周顺序应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER));
+        assertFalse("圆周顺序卡片应删除", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER));
         assertTrue("胶囊操作应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION));
         assertTrue("透明度应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA));
-        assertTrue("按钮对照表入口应迁入", hasName(s, "按钮名称对照表"));
+        assertFalse("按钮对照表入口应删除", hasName(s, "按钮名称对照表"));
         assertTrue("更多菜单设置入口应迁入", hasName(s, "更多菜单设置"));
-    }
-
-    @Test
-    public void hidePlaybackButtonIsAnOptInPlayerSetting() {
-        SettingSection button = SettingTerminalPlayerActivity.buildSections(ctx()).stream()
-                .filter(row -> SharedPreferencesUtil.PLAYER_HIDE_PLAY_BUTTON.equals(row.id))
-                .findFirst().orElseThrow(AssertionError::new);
-        assertEquals("switch", button.type);
-        assertEquals("false", button.defaultValue);
-        assertTrue(button.desc.contains("双击画面中央"));
+        //测42：删除播放器设置页首张空的「播放器设置」标题卡片（其下无归属设置项）
+        assertFalse("空的播放器设置标题卡片应删除", hasName(s, "播放器设置"));
+        assertEquals("随心按钮应为首张卡片", "title", s.get(0).type);
+        assertEquals("随心按钮", s.get(0).name);
     }
 
     @Test

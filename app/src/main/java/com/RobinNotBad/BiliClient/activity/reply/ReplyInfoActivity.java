@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.event.ReplyEvent;
 import com.RobinNotBad.BiliClient.model.ContentType;
 import com.RobinNotBad.BiliClient.model.Reply;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -104,41 +105,47 @@ public class ReplyInfoActivity extends BaseActivity {
             rootReplyResult.onSuccess((rootReply) -> {
                 Future<Integer> future = CenterThreadPool.supplyAsyncWithFuture(() -> ReplyApi.getReplies(oid, rpid, page, type, sort, replyList));
                 CenterThreadPool.observe(future, (result) -> {
-                    if (result != -1) {
-                        loadedRpids.clear();
-                        loadedRpids.add(rootReply.rpid);   //排除根评论本身，避免其重复出现在子评论列表
-                        ReplyApi.filterDuplicateReplies(replyList, loadedRpids);
-                        replyList.add(0, rootReply);
-                        replyAdapter = new ReplyAdapter(this, replyList, oid, rpid, type.getTypeCode(), sort, up_mid);
-                        replyAdapter.isManager = isManager;
-                        replyAdapter.isDetail = true;
-                        setOnSortSwitch();
-                        recyclerView.setLayoutManager(new CustomLinearManager(this));
-                        recyclerView.setAdapter(replyAdapter);
-                        recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
-                            @Override
-                            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
-                                super.onScrollStateChanged(recyclerView, newState);
-                            }
-
-                            @Override
-                            public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                                super.onScrolled(recyclerView, dx, dy);
-                                LinearLayoutManager manager = (LinearLayoutManager) recyclerView.getLayoutManager();
-                                assert manager != null;
-                                int lastItemPosition = manager.findLastVisibleItemPosition();  //获取最后一个显示的itemPosition
-                                int itemCount = manager.getItemCount();
-                                if (lastItemPosition >= (itemCount - 3) && dy > 0 && !refreshing && !bottom) {// 滑动到倒数第三个就可以刷新了
-                                    refreshing = true;
-                                    CenterThreadPool.run(() -> continueLoading()); //加载第二页
-                                }
-                            }
-                        });
-                        refreshLayout.setRefreshing(false);
-                        if (result == 1) {
-                            Log.e("debug", "到底了");
-                            bottom = true;
+                    //无回复的评论：楼中楼接口对空回复返回 -1（resp/data 缺失）或 1（到底）。
+                    //旧代码把整套 adapter 初始化包在 if(result != -1) 里，result==-1 时什么都没做，
+                    //刷新圈一直转、列表空着——用户看到的就是"卡在加载状态"。
+                    //无论 result 为何都要先把根评论装进 adapter 并停掉刷新，至少把这条评论显示出来。
+                    loadedRpids.clear();
+                    loadedRpids.add(rootReply.rpid);   //排除根评论本身，避免其重复出现在子评论列表
+                    ReplyApi.filterDuplicateReplies(replyList, loadedRpids);
+                    if (replyList.isEmpty() || replyList.get(0) != rootReply) replyList.add(0, rootReply);
+                    replyAdapter = new ReplyAdapter(this, replyList, oid, rpid, type.getTypeCode(), sort, up_mid);
+                    replyAdapter.isManager = isManager;
+                    replyAdapter.isDetail = true;
+                    setOnSortSwitch();
+                    recyclerView.setLayoutManager(new CustomLinearManager(this));
+                    //评论详情是异步加载页面：数据/布局就绪后必须显式接入屏幕正中滚动，
+                    //否则 BaseActivity 在 setContentView 早期 apply 时列表尚未就绪，首屏不居中
+                    ScreenCenterScroll.apply(recyclerView);
+                    recyclerView.setAdapter(replyAdapter);
+                    recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                        @Override
+                        public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                            super.onScrollStateChanged(recyclerView, newState);
                         }
+
+                        @Override
+                        public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                            super.onScrolled(recyclerView, dx, dy);
+                            LinearLayoutManager manager = (LinearLayoutManager) recyclerView.getLayoutManager();
+                            assert manager != null;
+                            int lastItemPosition = manager.findLastVisibleItemPosition();  //获取最后一个显示的itemPosition
+                            int itemCount = manager.getItemCount();
+                            if (lastItemPosition >= (itemCount - 3) && dy > 0 && !refreshing && !bottom) {// 滑动到倒数第三个就可以刷新了
+                                refreshing = true;
+                                CenterThreadPool.run(() -> continueLoading()); //加载第二页
+                            }
+                        }
+                    });
+                    refreshLayout.setRefreshing(false);
+                    if (result == 1 || result == -1) {
+                        //-1 与 1 都视作到底：无回复时不再反复触发翻页请求
+                        Log.e("debug", "到底了");
+                        bottom = true;
                     }
                 }, (error) -> onPullDataFailed(new Exception(error)));
             }).onFailure((error) -> onPullDataFailed(new Exception(error)));

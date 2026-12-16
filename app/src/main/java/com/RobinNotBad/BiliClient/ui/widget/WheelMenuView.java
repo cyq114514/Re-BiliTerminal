@@ -55,6 +55,24 @@ public class WheelMenuView extends View {
     public static final int STYLE_WHEEL = 0; // gen_wheel 轮盘式
     public static final int STYLE_FAN = 1;   // gen_fan 扇叶式
 
+    /**
+     * 本轮（名称不压按钮修复）：名称中心半径 = ring + BUTTON_R + LABEL_GAP_OUT，
+     * 即落在按钮外缘「之外」。上一版名称中心半径=143，落在按钮外缘(149)内侧，
+     * 文字压在图标下沿。现外移到 161：名称矩形与按钮圆心最短距 39.6>按钮半径38 不压图标，
+     * 斜向角点仍在圆屏半径 175 内不溢出，相邻间距足够不重叠。
+     * 即贴在按钮外缘略内侧、图标正下方。初版把名称放到按钮外缘之外（ring+BUTTON_R+GAP+半高≈159），
+     * 3~4 字水平绘制时斜向角点会超出圆屏半径 175（放大 1.25 后几乎贴屏幕边）而溢出、相邻重叠。
+     * 内嵌到 143 后既仍是「按钮下方」，又远离屏幕边缘且相邻间距足够。
+     */
+    static final float LABEL_GAP_OUT = 12f;
+    /** 名称最大宽度/高度（设计域）。简化后多为 2 字（10sp 约 20），取 20；相邻中心距 >120 远不重叠。 */
+    static final float LABEL_MAX_W = 20f;
+    static final float LABEL_H = 10f;
+    /** 名称最多显示字符数：2 字（总排/短片/必刷/追更等），足够辨识且横向不越界。 */
+    static final int LABEL_MAX_CHARS = 2;
+    /** 常驻名称字号(sp)：10sp 比初版 12sp 小，避免小屏溢出。 */
+    private static final float LABEL_TEXT_SP = 10f;
+
     /** 长按判定阈值：按下超过该时长仍未抬起即进入"悬停浏览"态，不触发跳转。 */
     private static final long LONG_PRESS_MS = 350;
     /** 右滑关闭：横向位移需明显大于纵向（1.2 倍）才算右滑，避免纵向/斜向手势误关菜单。 */
@@ -123,12 +141,21 @@ public class WheelMenuView extends View {
     private float swipeStartX = -1f, swipeStartY = -1f;
     private boolean swipeDismissing = false;
 
+    /** 当前页面对应的按钮 key：绘制时给该按钮加强调色高亮环（用户反馈「当前页面按钮高亮」）。 */
+    private String highlightedKey = null;
+    /** 本轮：是否在按钮下方常驻显示名称（默认关；开后中心不再显示长按悬停名）。 */
+    private boolean showLabels = false;
+
     private final Paint main = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pressFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** 本轮：常驻按钮名称文字（与长按悬停名分开，字号更小、不投影过重）。 */
+    private final Paint namePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** 测33：图标高亮当前主题色；每次绘制据此构造 filter（选中/当前页 tint 用）。 */
+    private int highlightColor = 0xFFF25C7C;
 
     /** 原版按钮底 background_menu_button（复用系统主题颜色）。 */
     private Drawable buttonBg;
@@ -161,6 +188,12 @@ public class WheelMenuView extends View {
         labelPaint.setTextSize(13f * getResources().getDisplayMetrics().density);
         labelPaint.setShadowLayer(3f, 0f, 0f, 0xFF000000);
 
+        //本轮：常驻名称文字——居中、较小字号、轻微阴影保证在任意底色上可读
+        namePaint.setColor(0xFFFFFFFF);
+        namePaint.setTextAlign(Paint.Align.CENTER);
+        namePaint.setTextSize(LABEL_TEXT_SP * getResources().getDisplayMetrics().density);
+        namePaint.setShadowLayer(2f, 0f, 0f, 0xFF000000);
+
         //按压反馈：半透明白填充，按下时叠在按钮底上
         pressFill.setStyle(Paint.Style.FILL);
         pressFill.setColor(0x45FFFFFF);
@@ -172,6 +205,25 @@ public class WheelMenuView extends View {
         badgeText.setFakeBoldText(true);
     }
 
+    /**
+     * 测33：图标是否高亮（改为「图标本身变主题色」而非描边环）。
+     * 选中（按下/悬停）与当前页面两种情形都算高亮。纯函数供单测钉死。
+     */
+    static boolean isIconHighlighted(int index, int hoverIndex, int pressedIndex,
+                                     String highlightedKey, String itemKey) {
+        if (index < 0) return false;
+        if (index == hoverIndex || index == pressedIndex) return true;
+        return highlightedKey != null && !highlightedKey.isEmpty() && highlightedKey.equals(itemKey);
+    }
+
+    /** 设置当前页面对应的菜单按钮 key；该按钮在轮盘上以强调色高亮。null/空=不高亮。 */
+    public void setHighlightedKey(String key) {
+        this.highlightedKey = (key == null || key.isEmpty()) ? null : key;
+        invalidate();
+    }
+
+    public String getHighlightedKey() { return highlightedKey; }
+
     public void setItems(List<WheelItem> list) {
         items.clear();
         if (list != null) items.addAll(list);
@@ -181,6 +233,49 @@ public class WheelMenuView extends View {
 
     public void setListener(Listener l) { this.listener = l; }
     public void setStyle(int s) { this.style = (s == STYLE_FAN) ? STYLE_FAN : STYLE_WHEEL; invalidate(); }
+
+    /** 本轮：设置是否在按钮下方常驻显示名称；开启后中心取消键不再显示长按悬停名。 */
+    public void setShowLabels(boolean show) {
+        if (this.showLabels == show) return;
+        this.showLabels = show;
+        invalidate();
+    }
+
+    public boolean isShowLabels() { return showLabels; }
+
+    /**
+     * 本轮：常驻名称的绘制中心（设计域相对圆心的偏移 [dx,dy]）——沿按钮径向朝外，
+     * 落在按钮外缘再往外 LABEL_GAP_OUT 处（不压图标）。纯函数供单测钉死「不压按钮/不重叠/不溢出/不压中心」几何。
+     */
+    static float[] labelOffset(int index, int style) {
+        float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
+        double a = Math.toRadians(START_ANGLE + index * STEP_ANGLE);
+        float r = ring + BUTTON_R + LABEL_GAP_OUT;
+        return new float[]{(float) (r * Math.cos(a)), (float) (r * Math.sin(a))};
+    }
+
+    /**
+     * 本轮：相邻两个名称中心的最小间距（设计域）。按钮环半径越大、夹角越大，间距越大；
+     * 需大于 {@link #LABEL_MAX_W} 才不会横向重叠。纯函数供单测。
+     */
+    static float labelMinSpacing(int style) {
+        float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
+        float r = ring + BUTTON_R + LABEL_GAP_OUT;
+        // 相邻槽位夹角 STEP_ANGLE，弦长 = 2*r*sin(theta/2)
+        return (float) (2.0 * r * Math.sin(Math.toRadians(STEP_ANGLE / 2f)));
+    }
+
+    /** 本轮：名称离圆心最近距离（设计域），须大于取消键半径才不会压到中心。 */
+    static float labelInnerRadius(int style) {
+        float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
+        return ring + BUTTON_R + LABEL_GAP_OUT - LABEL_H / 2f;
+    }
+
+    /** 本轮：名称文字截断到 LABEL_MAX_CHARS 个字符，控制宽度避免重叠/越界。 */
+    static String clippedLabel(String label) {
+        if (label == null) return "";
+        return label.length() <= LABEL_MAX_CHARS ? label : label.substring(0, LABEL_MAX_CHARS);
+    }
 
     /** 更新某个菜单项的未读角标（动态/消息），无变化则不重绘。 */
     public void setBadge(String key, int count) {
@@ -215,6 +310,8 @@ public class WheelMenuView extends View {
         float density = getResources().getDisplayMetrics().density;
         try {
             badgeFill.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getUnreadIndicator());
+            //测33：图标高亮色同步主题色
+            highlightColor = com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
         } catch (Throwable ignored) { }
         int n = Math.min(items.size(), BUTTON_COUNT);
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
@@ -245,18 +342,24 @@ public class WheelMenuView extends View {
                 buttonBg.setBounds((int) bx - brPx, (int) by - brPx, (int) bx + brPx, (int) by + brPx);
                 buttonBg.draw(canvas);
             }
-            // 悬停/按下时加一圈高亮描边
-            if (i == hoverIndex) {
-                canvas.drawCircle(bx, by, BUTTON_R * s, main);
-            }
+            // 测33：高亮从「描边环」改为「图标本身变主题色」。选中（按下/悬停）
+            // 与当前页面两种情形都让图标 tint 成主题色，不再画任何描边环。
+            boolean iconHighlighted = isIconHighlighted(i, hoverIndex, pressedIndex,
+                    highlightedKey, item.key);
             // 图标：沿用原版 drawable（与原主菜单一致），居中放置；按压时放大 1.12x
             if (item.iconRes != 0) {
                 Drawable ico = ContextCompat.getDrawable(getContext(), item.iconRes);
                 if (ico != null) {
+                    Drawable tinted = ico.mutate();
+                    if (iconHighlighted) {
+                        tinted.setColorFilter(new android.graphics.PorterDuffColorFilter(
+                                highlightColor, android.graphics.PorterDuff.Mode.SRC_IN));
+                    }
                     float iconBoost = pressed ? 1.12f : 1f;
                     int half = Math.round(BUTTON_R * s * 0.62f * iconBoost);
-                    ico.setBounds((int) bx - half, (int) by - half, (int) bx + half, (int) by + half);
-                    ico.draw(canvas);
+                    tinted.setBounds((int) bx - half, (int) by - half,
+                            (int) bx + half, (int) by + half);
+                    tinted.draw(canvas);
                 }
             }
             // 未读红点：按钮右上角，≥100 显示 99+
@@ -269,6 +372,17 @@ public class WheelMenuView extends View {
                 Paint.FontMetrics bfm = badgeText.getFontMetrics();
                 canvas.drawText(txt, rx, ry - (bfm.ascent + bfm.descent) / 2f, badgeText);
             }
+            // 本轮：常驻名称——按钮径向外侧、居中显示；几何由 labelOffset 保证不重叠、不压中心。
+            // 仅当有实际名称时绘制（空占位/无标签不画），选中态用主题色强调。
+            if (showLabels && !item.label.isEmpty()) {
+                float[] off = labelOffset(i, style);
+                float nx = ox + off[0] * s;
+                float ny = cy0 + off[1] * s;
+                namePaint.setColor(iconHighlighted ? highlightColor : 0xFFFFFFFF);
+                Paint.FontMetrics nfm = namePaint.getFontMetrics();
+                float nbase = ny - (nfm.ascent + nfm.descent) / 2f;
+                canvas.drawText(clippedLabel(item.label), nx, nbase, namePaint);
+            }
         }
 
         // 中心取消键：半径 56（内圈 48 + X），沿用图纸几何
@@ -276,10 +390,13 @@ public class WheelMenuView extends View {
         canvas.drawCircle(ox, cy0, CANCEL_R * s, main);
         canvas.drawCircle(ox, cy0, CANCEL_INNER_R * s, light);
         float x = CANCEL_X * s;
-        if (hoverIndex < 0 && !cancelHover) {
+        //本轮：开启常驻名称后名称已在各按钮下方显示，中心始终画 X，不再显示长按悬停名
+        //（用户明确「打开显示名称不会在中间显示名称」）；仅在关闭常驻名称时保留原长按中心名反馈。
+        boolean centerShowName = !showLabels && hoverIndex >= 0 && !selectedLabel.isEmpty();
+        if (!centerShowName) {
             canvas.drawLine(ox - x, cy0 - x, ox + x, cy0 + x, main);
             canvas.drawLine(ox - x, cy0 + x, ox + x, cy0 - x, main);
-        } else if (hoverIndex >= 0 && !selectedLabel.isEmpty()) {
+        } else {
             // 悬停反馈：长按时把当前按钮名称显示在中心（关闭按钮处），不跳转
             Paint.FontMetrics fm = labelPaint.getFontMetrics();
             float base = cy0 - (fm.ascent + fm.descent) / 2f;
