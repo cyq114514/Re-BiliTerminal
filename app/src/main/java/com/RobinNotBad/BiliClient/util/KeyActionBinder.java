@@ -372,7 +372,7 @@ public final class KeyActionBinder {
     }
 
     /** 刷新统一入口：优先走列表基类的公开 triggerRefresh()，退而查找 SwipeRefreshLayout 给出可见反馈。
-     *  供联动按键、快捷面板、表冠边缘刷新共用，避免各页面各写一套导致「只有部分页面有效」。 */
+     *  供联动按键、快捷面板共用，避免各页面各写一套导致「只有部分页面有效」。 */
     public static void triggerCurrentRefresh(Activity activity) {
         //优先级 1：当前页是列表基类，直接调公开方法（不依赖私有方法反射，R8 后不会失效）
         if (activity instanceof com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity) {
@@ -395,7 +395,7 @@ public final class KeyActionBinder {
             androidx.swiperefreshlayout.widget.SwipeRefreshLayout srl =
                     (androidx.swiperefreshlayout.widget.SwipeRefreshLayout) srlView;
             //真正调用页面注册的 OnRefreshListener.onRefresh()——这才是"加载数据"的回调，
-            //单纯 setRefreshing(true) 只转圈不加载（表冠刷新"没生效"的根因）。
+            //单纯 setRefreshing(true) 只转圈不加载。
             //字段名 mListener 由 proguard-rules.pro 的 keep 规则保护，R8 后仍可用；失败则退回仅动画。
             if (!invokeSwipeRefreshListener(srl)) {
                 srl.setRefreshing(true);

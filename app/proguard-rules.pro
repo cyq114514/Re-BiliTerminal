@@ -54,8 +54,8 @@
 # 抛出异常时保留代码行号 
 -keepattributes SourceFile,LineNumberTable
 
-# 表冠/联动按键刷新：反射调用 SwipeRefreshLayout 的 OnRefreshListener.onRefresh()
-# 以真正触发各页面数据加载（表冠滚到边缘像手动下拉一样刷新）。保护字段名与接口方法不被 R8 改写/剥离。
+# 联动按键/快捷面板刷新：反射调用 SwipeRefreshLayout 的 OnRefreshListener.onRefresh()
+# 以真正触发页面数据加载。保护字段名与接口方法不被 R8 改写/剥离。
 -keep class androidx.swiperefreshlayout.widget.SwipeRefreshLayout {
     androidx.swiperefreshlayout.widget.SwipeRefreshLayout$OnRefreshListener mListener;
 }
