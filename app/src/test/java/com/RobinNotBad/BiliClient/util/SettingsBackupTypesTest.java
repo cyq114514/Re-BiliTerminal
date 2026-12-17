@@ -43,6 +43,35 @@ public class SettingsBackupTypesTest {
     }
 
     @Test
+    public void quickPanelKeepsLegacyChoiceUntilNewChoiceIsExplicitlySaved() {
+        String legacy = SharedPreferencesUtil.QUICK_SWIPE_ENABLE;
+        String panel = SharedPreferencesUtil.QOOKIE_QUICK_ENABLE;
+        assertFalse("fresh installs must not turn on the gesture",
+                SharedPreferencesUtil.isQookieQuickPanelEnabled());
+        sp.edit().putBoolean(legacy, true).commit();
+        assertTrue(SharedPreferencesUtil.isQookieQuickPanelEnabled());
+        assertFalse("reading should not eagerly write a new preference", sp.contains(panel));
+        sp.edit().putBoolean(panel, false).commit();
+        assertFalse("explicit opt-out takes precedence",
+                SharedPreferencesUtil.isQookieQuickPanelEnabled());
+        sp.edit().putBoolean(legacy, false).putBoolean(panel, true).commit();
+        assertTrue("explicit opt-in takes precedence",
+                SharedPreferencesUtil.isQookieQuickPanelEnabled());
+    }
+
+    @Test
+    public void unreadBubbleOptInSurvivesSettingsBackup() throws Exception {
+        String key = SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE;
+        sp.edit().putBoolean(key, true).commit();
+        File out = SettingsBackupUtil.exportToFile(ctx, false);
+        assertNotNull(out);
+        String json = new String(Files.readAllBytes(out.toPath()), StandardCharsets.UTF_8);
+        sp.edit().remove(key).commit();
+        assertTrue(SettingsBackupUtil.importFromJson(json) > 0);
+        assertTrue(sp.getBoolean(key, false));
+    }
+
+    @Test
     public void exportRecordsTypesAndImportRestoresThem() throws Exception {
         sp.edit()
                 .putFloat("dpi", 1.0f)
@@ -184,5 +213,34 @@ public class SettingsBackupTypesTest {
         SettingsBackupUtil.importFromJson(root.toString(), skipped);
         //只有最后一个伪造键被跳过，其余 11 个真实键全部导入
         assertEquals("仅伪造键应被跳过，实际 " + skipped[0], 1, skipped[0]);
+    }
+
+    @Test
+    public void upstreamShortVideoFeedKeyIsAcceptedByBackup() {
+        //上游 ea8ab4cc 新增的 SP 键：PR 合并到上游后，其 SharedPreferencesUtil 会有这个常量，
+        //护栏 everySpKeyConstantIsAcceptedByBackup 要求它在白名单内，否则换机备份丢失该设置、CI 变红。
+        assertTrue("上游短视频首页推荐开关应在备份白名单",
+                SettingsBackupUtil.isValidKey("short_video_home_feed"));
+    }
+
+    @Test
+    public void everySpKeyConstantIsAcceptedByBackup() throws Exception {
+        //测52 护栏：SharedPreferencesUtil 里每个 public static final String 常量的「值」都必须是
+        //备份导入认可的有效键。新增设置项若忘记登记白名单/前缀/敏感表，这条测试立即变红。
+        //排除：SPLASH_TEXT_DEFAULT 是默认值文案而非 SP key。
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        for (java.lang.reflect.Field f : SharedPreferencesUtil.class.getFields()) {
+            if (f.getType() != String.class) continue;
+            if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                    || !java.lang.reflect.Modifier.isFinal(f.getModifiers())) continue;
+            if ("SPLASH_TEXT_DEFAULT".equals(f.getName())) continue;
+            String key = (String) f.get(null);
+            if (key == null) continue;
+            //设备同意类键（崩溃上报/使用统计）出于隐私不随备份迁移，isValidKey 会主动排除它们，
+            //与生产逻辑同源跳过，否则上游新增同意键会让这条护栏误报。
+            if (CrashReportUtil.isDeviceConsentKey(key)) continue;
+            if (!SettingsBackupUtil.isValidKey(key)) missing.add(f.getName() + "=" + key);
+        }
+        assertTrue("以下 SP 常量未进备份白名单，恢复备份会丢失：" + missing, missing.isEmpty());
     }
 }

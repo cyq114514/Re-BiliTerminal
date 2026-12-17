@@ -40,6 +40,27 @@ public final class RotaryScrollHelper {
     }
 
     /**
+     * 表冠事件是否应由 Activity 层「独占消费」：只滚竖直、不再走 super 默认分发。
+     *
+     * <p>修复反馈「有水平和竖直滚动时，表冠会同时滚动二者」：Activity 若先把 ACTION_SCROLL
+     * 交给 super，系统会把它分发给整棵 view 树，HorizontalScrollView / 横向 RecyclerView 等
+     * 会按 AXIS_SCROLL 一起滚动，随后基类又滚竖直，于是水平+竖直同时动。普通页面应独占消费，
+     * 直接吃掉事件只滚竖直目标，不让水平容器收到。
+     *
+     * <p>播放器 / 看图页例外：它们自己用表冠缩放画面或滚「更多」列表，必须走 super 让自身
+     * onGenericMotionEvent 收到，故 pageHandlesItself=true 时不独占。
+     *
+     * @param isRotary 是否表冠滚动事件
+     * @param sdkOk 系统版本是否支持（O 及以上）
+     * @param enabled 用户是否开启表冠滚动
+     * @param pageHandlesItself 当前页面是否自己消费表冠（播放器/看图页）
+     */
+    public static boolean shouldConsumeRotaryAlone(boolean isRotary, boolean sdkOk,
+                                                   boolean enabled, boolean pageHandlesItself) {
+        return isRotary && sdkOk && enabled && !pageHandlesItself;
+    }
+
+    /**
      * 在整棵视图树里找"当前最该被表冠滚动"的容器。
      *
      * <p>策略：
