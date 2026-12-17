@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 测33：qookie 左侧「快进 n 秒」按钮图标 = ⏭（左侧竖线 + 双右三角）。
+     fillColor 用白色，由 applyButtonVisual 的 colorFilter 统一染成主题色/前景色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp"
+    android:height="18dp"
+    android:viewportWidth="24.0"
+    android:viewportHeight="24.0">
+    <!-- 左侧竖线（终止/跳转标记） -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,6h2v12H4z" />
+    <!-- 两个指向右的三角 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.5,12l-5,-4.5v9z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M17.5,12l-5,-4.5v9z" />
+</vector>

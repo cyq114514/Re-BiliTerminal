@@ -68,23 +68,26 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     // 本批新增「自动续播(17)」「视频分段跳转(18)」只追加在末尾。
     public static final String[] PLUS_ACTIONS = {
             "展开更多菜单", "播放/暂停", "音量+", "音量-", "快进10秒", "快退10秒",
-            "弹幕开关", "字幕", "循环", "定时关闭", "跳转时间", "视频详情", "锁定屏幕", "返回",
-            "倍速", "发弹幕", "分P/选集", "自动续播", "视频分段跳转"
+            "弹幕开关", "字幕", "循环", "定时关闭", "跳转时间", "视频详情", "锁定屏幕", "退出播放",
+            "倍速", "发弹幕", "分P/选集", "自动续播", "视频分段跳转", "进度快进/快退"
     };
     public static final int ACT_MORE = 0, ACT_PLAY = 1, ACT_VOL_UP = 2, ACT_VOL_DOWN = 3,
             ACT_SEEK_FWD = 4, ACT_SEEK_BACK = 5, ACT_DANMAKU = 6, ACT_SUBTITLE = 7,
             ACT_LOOP = 8, ACT_SLEEP = 9, ACT_JUMP = 10, ACT_INFO = 11, ACT_LOCK = 12, ACT_BACK = 13,
-            ACT_SPEED = 14, ACT_SEND = 15, ACT_PAGE = 16, ACT_AUTONEXT = 17, ACT_VIEWPOINT = 18;
+            ACT_SPEED = 14, ACT_SEND = 15, ACT_PAGE = 16, ACT_AUTONEXT = 17, ACT_VIEWPOINT = 18,
+            ACT_SEEK_PANEL = 19;
 
     /**
      * 「随心按钮」可选择绑定的功能值：从 {@link #PLUS_ACTIONS} 中剔除
-     * 播放/暂停(1)、音量+(2)、音量-(3)、快进10秒(4)、快退10秒(5)、锁定屏幕(12)、返回(13)。
+     * 播放/暂停(1)、音量+(2)、音量-(3)、快进10秒(4)、快退10秒(5)、锁定屏幕(12)。
+     * 本轮：退出播放(13, ACT_BACK)重新加入可选（用户要求左上随心按钮功能里能选、默认退出播放）。
      * 注意：这里只过滤「可供用户选择」的项，绝不改动 PLUS_ACTIONS 的下标——
      * 下标即 SP 存储值，老用户已保存的下标必须保持有效。
      */
     public static final int[] SELECTABLE_PLUS_VALUES = {
             ACT_MORE, ACT_DANMAKU, ACT_SUBTITLE, ACT_LOOP, ACT_SLEEP, ACT_JUMP,
-            ACT_INFO, ACT_SPEED, ACT_SEND, ACT_PAGE, ACT_AUTONEXT, ACT_VIEWPOINT
+            ACT_INFO, ACT_SPEED, ACT_SEND, ACT_PAGE, ACT_AUTONEXT, ACT_VIEWPOINT,
+            ACT_SEEK_PANEL, ACT_BACK
     };
     public static String[] selectablePlusLabels() {
         String[] out = new String[SELECTABLE_PLUS_VALUES.length];
@@ -96,6 +99,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public static final int DEFAULT_PLUS_ACTION = ACT_DANMAKU;       // 右上默认弹幕开关
     public static final int DEFAULT_PLUS_ACTION_BOTTOM = ACT_SPEED;   // 左下默认倍速
     public static final int DEFAULT_PLUS_ACTION_RIGHT = ACT_MORE;     // 右下默认菜单
+    /** 左上按钮(-142°)为第4个随心按钮，默认退出播放（用户更正）。退出也可点顶部标题触发。 */
+    public static final int DEFAULT_PLUS_ACTION_LEFT = ACT_BACK;
 
     /** 圆周按钮 id（顺序串使用），与角度槽位一一对应。 */
     public static final String[] BUTTON_IDS = {
@@ -103,7 +108,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     };
     /** 每个按钮的中文名（对照表用）。 */
     public static final String[] BUTTON_NAMES = {
-            "返回", "右上随心按钮", "右下随心按钮(菜单)", "音量+", "播放/暂停", "音量-", "左下随心按钮", "锁定"
+            "左上随心按钮", "右上随心按钮", "右下随心按钮(菜单)", "音量+", "播放/暂停", "音量-", "左下随心按钮", "锁定"
     };
     /** 图纸角度槽位（顺序串第 i 个按钮落到第 i 个角度）。 */
     private static final float[] BUTTON_SLOT_ANGLES = {-142f, -38f, 38f, 64f, 90f, 116f, 142f, 180f};
@@ -158,6 +163,10 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     private QookieActions actions;
     private boolean moreOpened = false;
+    /** 左侧「进度快进/快退」面板是否展开（与右侧 more 对称，仅 2 个按钮、不滚动）。 */
+    private boolean seekPanelOpened = false;
+    /** 展开左侧进度面板时是否盖住锁定按钮（锁头在 180°，两按钮在其两侧 ±17°）。 */
+    private boolean seekPanelHidesLock = false;
     private boolean isLocked = false;
     private boolean liveMode = false;
     private boolean playbackButtonHidden;
@@ -174,17 +183,78 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private final ImageButton[] orbitButtons = new ImageButton[BUTTON_IDS.length];
 
     // 「更多」展开弧槽：5 槽（2 缓冲 + 3 可见），对称布置在 ±38° 的固定按钮之间
-    private static final int[] MORE_SLOT_ANGLES = {-34, -17, 0, 17, 34};
+    // 测33：间隔 17°→19°、渐隐 17~21°→19~24°；
+    // 测35：19° 的弧长(约 45px)仍小于按钮直径(48px)，按钮依旧贴在一起——间隔再加到 23°
+    //（弧长约 54px，留出 ~6px 空隙）。
+    // 测35b（用户反馈「还隔着一个按钮就没消失」）：渐隐窗口 23~28°→26~33°。
+    // 原先按钮滚到 28° 就没了，距 38° 弧边还差 10°（约半个按钮）；后移到 33° 后，
+    // 按钮要滚到更贴弧边才消失，滚动中「旧按钮已没、新按钮未出」的空档从 28° 缩到 33°。
+    // 33° 距固定键 38° 仍留 5°，不会盖住固定按钮；判定区见 SLOT_EDGE_TO_FIXED_GAP。
+    // 测36（用户反馈「第一个按钮和上方按钮重叠、让它从中间开始」）：整组槽位偏移半槽 +11.5°，
+    // 默认展开时按钮落在 ±11.5°（两槽中间）而非 ±23°——最上按钮距固定键 -38° 从 15° 拉到
+    // 26.5°（弧距 62px > 按钮直径 48px），静止不再重叠；间距仍 23°、滚动/末项可达不变。
+    // 代价：默认可见居中两颗（±11.5°），第三颗在 34.5° 超出渐隐终点自动隐藏，滚动时再出现。
+    private static final float[] MORE_SLOT_ANGLES = {-34.5f, -11.5f, 11.5f, 34.5f, 57.5f};
     private static final int MORE_VISIBLE = 3;
     private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
-    private static final float SLOT_STEP_DEG = 17f;
-    private static final float SLOT_FADE_START = 17f;
-    private static final float SLOT_FADE_END = 21f;
+    private static final float SLOT_STEP_DEG = 23f;
+    private static final float SLOT_FADE_START = 26f;
+    private static final float SLOT_FADE_END = 33f;
+    /** 滚动判定环带的最小径向厚度：渐隐角加大后 fixedLimit 可能为负，保底避免判定区退化到 1px 无法滚动。 */
+    private static final int SLOT_RADIUS_MIN = 8;
     private static final double SLOT_EDGE_TO_FIXED_GAP = Math.sin(Math.toRadians(38))
             - Math.sin(Math.toRadians(SLOT_FADE_END));
     private static final double SLOT_MIN_VERTICAL_STEP = Math.sin(Math.toRadians(SLOT_FADE_END))
             - Math.sin(Math.toRadians(SLOT_FADE_END - SLOT_STEP_DEG));
+
+    /**
+     * 相邻弧槽在轨道上的弧长（纯算术，供单测钉死「按钮之间确有空隙」）。
+     * 按钮直径 = 2 * btnR；弧长需明显大于直径，展开时按钮才不会挤在一起。
+     */
+    static double slotArcLength(int orbitRadius) {
+        return orbitRadius * Math.toRadians(SLOT_STEP_DEG);
+    }
+
+    /**
+     * 槽内按钮在某绝对角度处的渐隐透明度（纯算术，供单测钉死「滚到更靠边才消失」）。
+     * 角度 |a| <= FADE_START 完全显示，>= FADE_END 完全消失，之间线性渐隐。
+     */
+    static float slotFadeAlpha(float absAngleDeg) {
+        return Math.max(0f, Math.min(1f,
+                (SLOT_FADE_END - Math.abs(absAngleDeg)) / (SLOT_FADE_END - SLOT_FADE_START)));
+    }
+
+    //测29：收缩「更多」展开区滚动判定矩形。此前用 -52°~60° + orbitR±2btnR 的外接矩形，
+    //几乎覆盖右侧半个屏幕（误触严重）。收紧到弧槽实际占据的 ±36°、半径 orbitR±1.3*slotRadius，
+    //让判定区贴近按钮本身；按钮之间仍无缝可滚，但右半屏空白不再误判。
+    static final float SCROLL_OVERLAY_ANGLE_DEG = 36f;
+    static final float SCROLL_OVERLAY_RADIUS_FACTOR = 1.3f;
+
+    /**
+     * 滚动判定矩形（纯算术，供单测钉住判定区收缩）：返回 [left, top, width, height]。
+     * cx/cy 圆心，orbitR 轨道半径，slotRadius 单个弧槽按钮半径。
+     */
+    static int[] scrollOverlayRect(int cx, int cy, int orbitR, int slotRadius) {
+        double lo = Math.toRadians(-SCROLL_OVERLAY_ANGLE_DEG);
+        double hi = Math.toRadians(SCROLL_OVERLAY_ANGLE_DEG);
+        int rIn = (int) (orbitR - slotRadius * SCROLL_OVERLAY_RADIUS_FACTOR);
+        int rOut = (int) (orbitR + slotRadius * SCROLL_OVERLAY_RADIUS_FACTOR);
+        int left = (int) (cx + rIn * Math.cos(hi));
+        int right = (int) (cx + rOut);
+        int top = (int) (cy + rOut * Math.sin(lo));
+        int bottom = (int) (cy + rOut * Math.sin(hi));
+        return new int[]{left, top, Math.max(1, right - left), Math.max(1, bottom - top)};
+    }
     private ImageButton[] moreSlots;
+    //左侧进度面板：与右侧弧槽镜像的 2 个按钮（快进/快退 n 秒），只有两项、不滚动。
+    //测32：移到锁定按钮（180°）两侧 ±17°，展开时盖住锁头——即 163°/-163°（等价于 197°）。
+    //槽位顺序：SEEK_BACK 在下方 163°（逆时针向 -180°），SEEK_FWD 在上方 -163°（顺时针向 -180°）。
+    private static final float[] SEEK_SLOT_ANGLES = {163f, -163f};
+    private static final int SEEK_BACK = 0, SEEK_FWD = 1;
+    private ImageButton[] seekSlots;
+    private final float[] seekSlotAngles = new float[SEEK_SLOT_ANGLES.length];
+    /** 供单测/外部读取的只读副本：左侧进度面板槽位角度（锁头两侧 ±17°）。 */
+    public static float[] seekSlotAngles() { return SEEK_SLOT_ANGLES.clone(); }
     private final float[] slotAngles = new float[MORE_SLOT_COUNT];
     /** 槽位当前绑定的功能缓存：滚动逐帧只在「功能真的变了」时才重设图标/背景，
      * 避免每帧 setImageResource + setBackgroundResource 造成图标抖动、抽搐。 */
@@ -207,8 +277,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     /** 覆盖整个展开弧区的透明滚动层：空白处也能滚，不打断。 */
     private View scrollOverlay;
 
-    private TextView textClock, textBattery;
+    private TextClock textClock;
+    private TextView textBattery;
     private boolean clockShown = true;
+    /** 观看人数是否允许显示：跟随播放页「显示实时人数」开关（默认关），关时 HUD 不显示人数。 */
+    private boolean onlineShown = false;
     private HighEnergyProgressBar seekBar;
     private TextView textProgress, textOnline;
     /** 覆盖整条顶部胶囊弧的透明点击层：让点胶囊空白处（不只是时间/电量文字）也算点击。 */
@@ -221,13 +294,15 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private int plusTopAction = DEFAULT_PLUS_ACTION;
     private int plusBottomAction = DEFAULT_PLUS_ACTION_BOTTOM;
     private int plusRightAction = DEFAULT_PLUS_ACTION_RIGHT;
+    private int plusLeftAction = DEFAULT_PLUS_ACTION_LEFT;
     private boolean plusTopEnable = true, plusBottomEnable = true, plusRightEnable = true;
+    private boolean plusLeftEnable = true;
     private boolean lockBtnEnable = true;
     /** 当前视频是否有分P：非分P视频在「更多」里隐藏分P项。由宿主按选集按钮可见性传入。 */
     private boolean pageAvailable = true;
     /** 当前视频是否有分段：无分段视频隐藏分段跳转项。由宿主按分段数据是否加载成功传入。 */
     private boolean viewpointAvailable = true;
-    private int capAction = CAP_NONE;
+    private int capAction = CAP_EXIT;   //本轮：点顶部标题默认=返回
     private int bgAlpha = 100; // 0~100
     private String buttonOrder = ""; // 空=全部按钮默认顺序
     /** 「更多」菜单顺序串（逗号分隔 id）与隐藏集合，来自设置页配置。 */
@@ -271,7 +346,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         arcStrokePaint.setStrokeWidth(DesignTokens.STROKE_HAIRLINE_DP * getResources().getDisplayMetrics().density);
         arcStrokePaint.setStrokeJoin(Paint.Join.ROUND);
 
-        btnBack = makeButton(R.drawable.arrow_back);
+        btnBack = makeButton(iconForAction(DEFAULT_PLUS_ACTION_LEFT));
         btnPlusTop = makeButton(R.drawable.icon_plus_qookie);
         btnVolCut = makeButton(R.drawable.icon_sound_cut);
         //播放键沿用新版播放器的圆形实底和播放/暂停图标。
@@ -280,7 +355,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         btnMenu = makeButton(R.drawable.icon_menu); // 右下按钮（默认菜单）：三横线图标
         btnPlusBottom = makeButton(R.drawable.icon_plus_qookie);
 
-        btnBack.setOnClickListener(v -> call(QookieActions::qookieBack));
+        //左上按钮(-142°)本轮改为第4个随心按钮；返回改由点顶部标题承担（默认胶囊动作=退出）。
+        btnBack.setOnClickListener(v -> performPlus(effectiveLeftAction()));
         //长按音量键呼出无极调音（与旧版播放键长按定时一致），返回 true 消费，避免松手再触发音量±
         btnVolCut.setOnLongClickListener(v -> { call(QookieActions::qookieVolumeLongPress); return true; });
         btnVolAdd.setOnLongClickListener(v -> { call(QookieActions::qookieVolumeLongPress); return true; });
@@ -338,8 +414,30 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         attachScrollGesture(scrollOverlay);
         scrollOverlay.setVisibility(View.GONE);
 
+        // 左侧「进度快进/快退」面板：与右侧 more 弧槽对称的 2 个按钮，只有两项、不滚动。
+        // 秒数由宿主 seekBySeconds 读取「快进快退秒数」设置（player_doubletap_seek_seconds）。
+        seekSlots = new ImageButton[SEEK_SLOT_ANGLES.length];
+        for (int i = 0; i < seekSlots.length; i++) {
+            //关键（测32）：此前 seekSlotAngles 声明后从未赋值，数组全为 0，
+            //两个按钮实际都堆在 0°（正右），而非左侧锁头两侧。这里补上初始化。
+            seekSlotAngles[i] = SEEK_SLOT_ANGLES[i];
+            //测33：快退/快进改用双三角加竖线图标（⏮/⏭），不再是单三角箭头
+            ImageButton b = makeButton(i == SEEK_BACK
+                    ? R.drawable.icon_fast_rewind_qookie : R.drawable.icon_fast_forward_qookie);
+            b.setVisibility(View.GONE);
+            final int which = i;
+            b.setOnClickListener(v -> {
+                if (which == SEEK_BACK) call(QookieActions::qookieSeekBack);
+                else call(QookieActions::qookieSeekForward);
+            });
+            seekSlots[i] = b;
+        }
+
         textClock = new TextClock(getContext());
         styleText(textClock, 16, true);
+        //顶栏胶囊宽度固定，12 小时制在部分 locale 下带上午/下午前缀会变宽、溢出胶囊被两侧按钮遮挡；
+        //HUD 统一用紧凑 24 小时制（HH:mm），宽度稳定，不再被挡。仅作用于本 HUD，不影响其它页面的时钟。
+        textClock.setFormatPattern("HH:mm");
         textBattery = makeText(16, true); // 时间/电量字号统一
         textProgress = makeText(12, true);
         textOnline = makeText(13, true);
@@ -395,6 +493,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         // 层级：滚动层与展开槽底层，圆周按钮上层，文本/进度最上层
         addView(scrollOverlay);
         for (ImageButton b : moreSlots) addView(b);
+        for (ImageButton b : seekSlots) addView(b);
         addView(btnBack); addView(btnPlusTop); addView(btnVolCut); addView(btnPlay);
         addView(btnVolAdd); addView(btnMenu); addView(btnPlusBottom); addView(btnLock);
         addView(textClock); addView(textBattery); addView(textProgress); addView(textOnline);
@@ -445,6 +544,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         }
         Arrays.fill(slotBoundIdx, Integer.MIN_VALUE);
         refreshMoreSlots();
+        //左侧进度面板展开时也要跟随主题重新着色
+        if (seekPanelOpened && seekSlots != null) {
+            for (int i = 0; i < seekSlots.length; i++)
+                applyButtonVisual(seekSlots[i], i == SEEK_BACK ? ACT_SEEK_BACK : ACT_SEEK_FWD);
+        }
     }
 
     private enum MoreAction { INFO, SEND, SUBTITLE, LOOP, SLEEP, JUMP, PAGE, AUTONEXT, VIEWPOINT,
@@ -551,10 +655,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     public void setActions(QookieActions actions) { this.actions = actions; }
 
-    /** 随心按钮功能绑定（右下=菜单）。 */
-    public void setPlusActions(int top, int bottom, int right) {
+    /** 随心按钮功能绑定（左上/右上/左下/右下）。 */
+    public void setPlusActions(int left, int top, int bottom, int right) {
         //旧值校正：被删掉的可选功能（音量+/-、返回、播放/快进/快退/锁定）不再允许绑到随心按钮。
         //老用户 SP 若存了这些下标，统一回退到该位置的默认值，避免"删了还能用"的残留。
+        this.plusLeftAction = sanitizePlusAction(left, DEFAULT_PLUS_ACTION_LEFT);
         this.plusTopAction = sanitizePlusAction(top, DEFAULT_PLUS_ACTION);
         this.plusBottomAction = sanitizePlusAction(bottom, DEFAULT_PLUS_ACTION_BOTTOM);
         this.plusRightAction = sanitizePlusAction(right, DEFAULT_PLUS_ACTION_RIGHT);
@@ -566,11 +671,16 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         for (int v : SELECTABLE_PLUS_VALUES) if (v == value) return value;
         return fallback;
     }
+    /** 兼容旧调用（只有 top/bottom/right，左上沿用默认）。 */
+    public void setPlusActions(int top, int bottom, int right) {
+        setPlusActions(DEFAULT_PLUS_ACTION_LEFT, top, bottom, right);
+    }
     /** 兼容旧调用（只有 top/bottom）。 */
     public void setPlusActions(int top, int bottom) { setPlusActions(top, bottom, DEFAULT_PLUS_ACTION_RIGHT); }
 
-    /** 三个随心按钮分别开关 + 锁定按钮开关。 */
-    public void setPlusEnable(boolean top, boolean bottom, boolean right, boolean lock) {
+    /** 四个随心按钮分别开关 + 锁定按钮开关。 */
+    public void setPlusEnable(boolean left, boolean top, boolean bottom, boolean right, boolean lock) {
+        this.plusLeftEnable = left;
         this.plusTopEnable = top;
         this.plusBottomEnable = bottom;
         this.plusRightEnable = right;
@@ -578,6 +688,10 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         applyButtonOrder();
         rebuildMoreActions();
         refreshMoreSlots();
+    }
+    /** 兼容旧调用（无左上开关，默认开）。 */
+    public void setPlusEnable(boolean top, boolean bottom, boolean right, boolean lock) {
+        setPlusEnable(true, top, bottom, right, lock);
     }
 
     /** The play slot does not shift; retry and live playback can still reveal the action. */
@@ -626,10 +740,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         applyButtonOrder();
     }
 
-    /** 三个随心按钮当前真正生效的功能：直播态用 LIVE_* 覆盖，普通态用用户配置。 */
+    /** 四个随心按钮当前真正生效的功能：直播态用 LIVE_* 覆盖，普通态用用户配置。 */
     private int effectiveTopAction() { return liveMode ? LIVE_TOP : plusTopAction; }
     private int effectiveBottomAction() { return liveMode ? LIVE_BOTTOM : plusBottomAction; }
     private int effectiveRightAction() { return liveMode ? LIVE_RIGHT : plusRightAction; }
+    private int effectiveLeftAction() { return plusLeftAction; }
 
     /** 圆周按钮索引 → 当前绑定功能（加号取生效功能，其余为固定动作）。 */
     private int actionOfOrbitIndex(int i) {
@@ -637,7 +752,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case 1: return effectiveTopAction();
             case 2: return effectiveRightAction();
             case 6: return effectiveBottomAction();
-            case 0: return ACT_BACK;
+            case 0: return effectiveLeftAction();
             case 3: return ACT_VOL_UP;
             case 4: return ACT_PLAY;
             case 5: return ACT_VOL_DOWN;
@@ -646,14 +761,17 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         }
     }
 
-    /** 按当前功能/直播态刷新三个随心按钮图标。 */
+    /** 按当前功能/直播态刷新四个随心按钮图标。 */
     private void syncPlusIcons() {
+        int left = effectiveLeftAction();
         int top = effectiveTopAction();
         int bottom = effectiveBottomAction();
         int right = effectiveRightAction();
+        if (btnBack != null) btnBack.setImageResource(iconForAction(left));
         btnPlusTop.setImageResource(iconForAction(top));
         btnPlusBottom.setImageResource(iconForAction(bottom));
         btnMenu.setImageResource(iconForAction(right));
+        if (btnBack != null) applyButtonVisual(btnBack, left);
         applyButtonVisual(btnPlusTop, top);
         applyButtonVisual(btnPlusBottom, bottom);
         applyButtonVisual(btnMenu, right);
@@ -695,6 +813,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                 orbitButtons[i].setVisibility(View.GONE);
             }
         }
+        //测32：左侧进度面板展开时盖住锁头（即使顺序串重排也不让锁头冒出来）
+        if (seekPanelHidesLock && btnLock != null) btnLock.setVisibility(View.GONE);
         refreshAllButtonVisuals();
         requestLayout();
         invalidate();
@@ -706,12 +826,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     }
     private boolean isButtonEnabled(int idx) {
         switch (idx) {
+            case 0: return plusLeftEnable;   // 左上随心按钮
             case 1: return plusTopEnable;
             case 2: return plusRightEnable;
             case 4: return !playbackButtonHidden;
             case 6: return plusBottomEnable;
             case 7: return lockBtnEnable;
-            default: return true; // back/volAdd/volCut 始终显示
+            default: return true; // volAdd/volCut 始终显示
         }
     }
 
@@ -846,8 +967,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case ACT_PLAY: return R.drawable.qookie_icon_play;
             case ACT_VOL_UP: return R.drawable.icon_sound_add;
             case ACT_VOL_DOWN: return R.drawable.icon_sound_cut;
-            case ACT_SEEK_FWD: return R.drawable.arrow_forward;
-            case ACT_SEEK_BACK: return R.drawable.arrow_back;
+            case ACT_SEEK_FWD: return R.drawable.icon_fast_forward_qookie;
+            case ACT_SEEK_BACK: return R.drawable.icon_fast_rewind_qookie;
             case ACT_DANMAKU: return R.drawable.icon_danmaku_toggle;
             case ACT_SEND: return R.drawable.send;
             case ACT_SUBTITLE: return R.drawable.icon_subtitle;
@@ -863,6 +984,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //新增两项用旧版图标：自动续播=icon_auto_next_off，分段跳转=icon_folder
             case ACT_AUTONEXT: return R.drawable.icon_auto_next_off;
             case ACT_VIEWPOINT: return R.drawable.icon_folder;
+            case ACT_SEEK_PANEL: return R.drawable.icon_seek_panel_qookie;
             default: return R.drawable.icon_plus_qookie;
         }
     }
@@ -891,8 +1013,17 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case ACT_PAGE: call(QookieActions::qookiePageSelector); break;
             case ACT_AUTONEXT: call(QookieActions::qookieAutoNext); break;
             case ACT_VIEWPOINT: call(QookieActions::qookieViewPoint); break;
+            case ACT_SEEK_PANEL:
+                //左侧进度面板与右侧「更多」对称，二者互斥，避免两侧同时展开显拥挤
+                setSeekPanelOpened(!seekPanelOpened);
+                if (seekPanelOpened && moreOpened) setMoreOpened(false);
+                break;
             case ACT_MORE:
-            default: call(QookieActions::qookieToggleMore); break;
+            default:
+                //展开「更多」时收起左侧进度面板
+                if (!moreOpened) setSeekPanelOpened(false);
+                call(QookieActions::qookieToggleMore);
+                break;
         }
     }
     private void triggerMore(MoreAction ma) {
@@ -1002,8 +1133,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                     slotBoundAction[i] = ma;
                 }
                 // 先渐隐，再退出命中区域。布局以渐隐终点计算最坏情况下的间隙。
-                float alpha = Math.max(0f, Math.min(1f,
-                        (SLOT_FADE_END - Math.abs(angle)) / (SLOT_FADE_END - SLOT_FADE_START)));
+                float alpha = slotFadeAlpha(angle);
                 b.setAlpha(alpha);
                 b.setVisibility(alpha <= 0.01f ? View.INVISIBLE : View.VISIBLE);
             } else {
@@ -1045,31 +1175,39 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         // 固定键在 ±38°，相邻槽等距，因此只要保证竖向分离就不会截走对方的触摸。
         int fixedLimit = (int) (orbitR * SLOT_EDGE_TO_FIXED_GAP) - btnR - 1;
         int adjacentLimit = ((int) (orbitR * SLOT_MIN_VERTICAL_STEP) - 1) / 2;
-        int slotRadius = Math.max(0, Math.min(fixedLimit, adjacentLimit));
+        //测35：渐隐角加大后 fixedLimit 可能为负；保底 SLOT_RADIUS_MIN 防止判定环带退化到
+        //只剩 1px 宽导致滚动手势几乎无法触发。仍受 adjacentLimit 约束，不会误吞固定键点击。
+        int slotRadius = Math.max(SLOT_RADIUS_MIN, Math.max(0, Math.min(fixedLimit, adjacentLimit)));
         for (int i = 0; i < MORE_SLOT_COUNT; i++) {
             ImageButton slot = moreSlots[i];
-            int pad = slotRadius / 3;
-            slot.setPadding(pad, pad, pad, pad);
-            placeOnOrbit(slot, slotAngles[i], slotRadius * 2, slotRadius * 2);
+            //按反馈恢复：「更多」列表按钮与主圆周按钮完全同尺寸（d=btnR*2），内边距也一致 dp(6)。
+            //此前测29 用 slotRadius*2 把展开按钮缩到约主按钮一半，用户明确要求改回同尺寸。
+            slot.setPadding(dp(6), dp(6), dp(6), dp(6));
+            placeOnOrbit(slot, slotAngles[i], d, d);
         }
-        // 展开区滚动覆盖层：覆盖整段展开弧(-38°~38° 及轨道内外缘)的外接矩形。
-        // 覆盖到轨道内缘(圆心方向)与外缘(半径外扩一个按钮)，让「按钮之间」「按钮与轨道
-        // 边缘之间」的空白都能滚。它是最底层子 View，圆周/弧槽按钮在其上层，不挡点击；
-        // 且 setClickable(true) 使其成为 touch target，手指划出区域后 MOVE/UP 仍送达。
-        double lo = Math.toRadians(-52), hi = Math.toRadians(60);
-        int rIn = orbitR - btnR * 2, rOut = orbitR + btnR * 2;
-        int ovL = (int) (cx + rIn * Math.cos(hi)) - btnR;
-        int ovR = (int) (cx + rOut) + btnR;
-        int ovT = (int) (cy + rOut * Math.sin(lo)) - btnR;
-        int ovB = (int) (cy + rOut * Math.sin(hi)) + btnR;
-        placeRect(scrollOverlay, ovL, ovT, Math.max(btnR, ovR - ovL), Math.max(btnR, ovB - ovT));
+        // 左侧进度面板：两个按钮与主按钮同尺寸，镜像布置在左侧 ±146°（与右侧弧槽对称）
+        for (int i = 0; i < seekSlots.length; i++) {
+            ImageButton slot = seekSlots[i];
+            slot.setPadding(dp(6), dp(6), dp(6), dp(6));
+            placeOnOrbit(slot, seekSlotAngles[i], d, d);
+        }
+        // 展开区滚动覆盖层（测29 收缩）：只覆盖弧槽按钮实际占据的窄带，不再外扩到右半屏。
+        // 判定矩形见 scrollOverlayRect()（纯函数、单测钉住）；按钮之间仍无缝可滚，
+        // 但右侧大块空白不再被判定为「更多」滚动区。它是最底层子 View，不挡按钮点击。
+        int[] ov = scrollOverlayRect(cx, cy, orbitR, slotRadius);
+        placeRect(scrollOverlay, ov[0], ov[1], ov[2], ov[3]);
         // 顶部胶囊时间/电量：水平对齐（同一 topY + 相同基线偏移），字号统一
         int topY = cy - orbitR;
         measureText(textClock); measureText(textBattery);
         int capBaseline = topY + (int) (6 * scale);
-        placeAt(textClock, cx - (int) (30 * scale) - textClock.getMeasuredWidth() / 2,
-                capBaseline - textClock.getMeasuredHeight() / 2);
-        placeAt(textBattery, cx + (int) (46 * scale) - textBattery.getMeasuredWidth() / 2,
+        //时钟用固定紧凑格式后宽度稳定；两块文本整体以胶囊中心对称排布，
+        //间距取两者实测宽度 + 固定留白，避免长时间文本（如带前缀）越界被两侧按钮遮挡。
+        int capGap = (int) (10 * scale);
+        int clockW = textClock.getMeasuredWidth(), battW = textBattery.getMeasuredWidth();
+        int groupW = clockW + capGap + battW;
+        int groupLeft = cx - groupW / 2;
+        placeAt(textClock, groupLeft, capBaseline - textClock.getMeasuredHeight() / 2);
+        placeAt(textBattery, groupLeft + clockW + capGap,
                 capBaseline - textBattery.getMeasuredHeight() / 2);
         // 顶部胶囊透明点击层：覆盖弧段（-116°~-64°）外接矩形，厚度 DCAP*scale，
         // 让整条胶囊（含文字间空白）都可点击，而不只是时间/电量文字。
@@ -1175,6 +1313,31 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     }
     public boolean isMoreOpened() { return moreOpened; }
 
+    /**
+     * 展开/收起左侧「进度快进/快退」面板（2 按钮、不滚动，与右侧 more 对称）。
+     * 快进/快退图标分别用 ⏭/⏮（双三角加竖线，测33）；实际跳转秒数由宿主从「快进快退秒数」设置读取。
+     */
+    public void setSeekPanelOpened(boolean opened) {
+        if (opened && isLocked) return;
+        this.seekPanelOpened = opened;
+        boolean show = opened && !isLocked;
+        for (int i = 0; i < seekSlots.length; i++) {
+            seekSlots[i].setImageResource(i == SEEK_BACK
+                    ? R.drawable.icon_fast_rewind_qookie : R.drawable.icon_fast_forward_qookie);
+            applyButtonVisual(seekSlots[i], i == SEEK_BACK ? ACT_SEEK_BACK : ACT_SEEK_FWD);
+            seekSlots[i].setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+        //测32：展开进度面板时盖住锁定按钮（两按钮落在锁头 180° 两侧），收起时恢复。
+        //恢复走 applyButtonOrder 以尊重用户的按钮顺序串/锁定开关配置，不擅自常亮锁头。
+        this.seekPanelHidesLock = show;
+        if (btnLock != null) {
+            if (show) btnLock.setVisibility(View.GONE);
+            else if (!isLocked) applyButtonOrder();
+        }
+        invalidate();
+    }
+    public boolean isSeekPanelOpened() { return seekPanelOpened; }
+
     /** 表冠（旋转编码器）滚动更多展开区：一格对应一个槽位；返回 true 表示已消费。 */
     public boolean onCrownScroll(float axisValue) {
         if (!moreOpened || isLocked || getVisibility() != VISIBLE) return false;
@@ -1203,6 +1366,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public void setLocked(boolean locked) {
         this.isLocked = locked;
         if (locked) setMoreOpened(false);
+        if (locked) setSeekPanelOpened(false);
         removeCallbacks(hideLockHint);
         int hidden = locked ? View.GONE : View.VISIBLE;
         if (locked) {
@@ -1219,7 +1383,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         textBattery.setVisibility(hidden);
         if (capHitArea != null) capHitArea.setVisibility(hidden);
         textProgress.setVisibility(hidden);
-        textOnline.setVisibility(hidden);
+        //人数显隐除了锁屏，还要遵从「显示实时人数」开关：关掉时即使解锁也不显示
+        textOnline.setVisibility((!locked && onlineShown) ? View.VISIBLE : View.GONE);
         scrollOverlay.setVisibility((!locked && moreOpened) ? View.VISIBLE : View.GONE);
         refreshMoreSlots();
         if (locked) for (ImageButton b : moreSlots) b.setVisibility(View.GONE);
@@ -1237,6 +1402,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         clockShown = shown;
         textClock.setVisibility(!isLocked && shown ? View.VISIBLE : View.GONE);
     }
+    /** 跟随播放页「显示实时人数」开关：关掉时隐藏人数（含初始与运行中切换）。 */
+    public void setOnlineShown(boolean shown) {
+        onlineShown = shown;
+        textOnline.setVisibility(!isLocked && shown ? View.VISIBLE : View.GONE);
+    }
     public void setBattery(String s) { textBattery.setText(s); requestLayout(); }
     public void setProgressText(String s) {
         if (s == null) return;
@@ -1249,7 +1419,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         textProgress.setText(s);
         requestLayout();
     }
-    public void setOnline(String s) { textOnline.setText(s); requestLayout(); }
+    public void setOnline(String s) {
+        textOnline.setText(s);
+        //人数是所有更新路径（初始化/播放tick/定时拉取）的汇聚点：每次刷新都按
+        //「显示实时人数」开关与锁定态校正可见性，确保关闭开关后任何路径都无法把人数显示出来。
+        textOnline.setVisibility(!isLocked && onlineShown ? View.VISIBLE : View.GONE);
+        requestLayout();
+    }
 
     public void setProgress(int progressMs, int maxMs) {
         if (seekBar.getMax() != maxMs) seekBar.setMax(Math.max(maxMs, 1));

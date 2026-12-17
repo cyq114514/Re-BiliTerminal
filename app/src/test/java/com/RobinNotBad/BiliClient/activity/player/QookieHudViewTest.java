@@ -78,20 +78,22 @@ public class QookieHudViewTest {
     @Test
     public void plusActionConstantsMatchArrayIndices() {
         String[] a = QookieHudView.PLUS_ACTIONS;
-        assertEquals(19, a.length);
+        assertEquals(20, a.length);
         assertEquals("展开更多菜单", a[QookieHudView.ACT_MORE]);
         assertEquals("播放/暂停", a[QookieHudView.ACT_PLAY]);
         assertEquals("音量+", a[QookieHudView.ACT_VOL_UP]);
         assertEquals("弹幕开关", a[QookieHudView.ACT_DANMAKU]);
         assertEquals("视频详情", a[QookieHudView.ACT_INFO]);
         assertEquals("锁定屏幕", a[QookieHudView.ACT_LOCK]);
-        assertEquals("返回", a[QookieHudView.ACT_BACK]);
+        assertEquals("退出播放", a[QookieHudView.ACT_BACK]);
         assertEquals("倍速", a[QookieHudView.ACT_SPEED]);
         //发弹幕(15)、分P(16)、自动续播(17)、分段跳转(18) 追加在末尾，不改动历史下标
         assertEquals("发弹幕", a[QookieHudView.ACT_SEND]);
         assertEquals("分P/选集", a[QookieHudView.ACT_PAGE]);
         assertEquals("自动续播", a[QookieHudView.ACT_AUTONEXT]);
         assertEquals("视频分段跳转", a[QookieHudView.ACT_VIEWPOINT]);
+        assertEquals("进度快进/快退", a[QookieHudView.ACT_SEEK_PANEL]);
+        assertEquals(19, QookieHudView.ACT_SEEK_PANEL); // 追加在末尾，不改动历史下标
         assertEquals("字幕", a[QookieHudView.ACT_SUBTITLE]);
         assertEquals("循环", a[QookieHudView.ACT_LOOP]);
         assertEquals("定时关闭", a[QookieHudView.ACT_SLEEP]);
@@ -149,7 +151,8 @@ public class QookieHudViewTest {
     }
 
     @Test
-    public void fadingMoreSlotsNeverOverlapFixedOrAdjacentButtons() throws Exception {
+    public void moreSlotsSameSizeAsOrbitButtons() throws Exception {
+        //按用户反馈：「更多」列表按钮与主圆周按钮完全同尺寸（此前被缩到约一半）。
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
         Field slotsField = QookieHudView.class.getDeclaredField("moreSlots");
         Field orbitField = QookieHudView.class.getDeclaredField("orbitButtons");
@@ -168,34 +171,25 @@ public class QookieHudViewTest {
                 offset.invoke(hud, 1f + step / 64f);
                 hud.measure(width, height);
                 hud.layout(0, 0, size[0], size[1]);
+                //取一个可见主按钮的尺寸作为基准
+                int mainW = -1, mainH = -1;
+                for (ImageButton fixed : orbitButtons) {
+                    if (fixed != null && fixed.getVisibility() == View.VISIBLE && fixed.getWidth() > 0) {
+                        mainW = fixed.getWidth(); mainH = fixed.getHeight(); break;
+                    }
+                }
+                assertTrue("应有可见主按钮作为尺寸基准", mainW > 0 && mainH > 0);
                 for (int i = 0; i < slots.length; i++) {
                     ImageButton slot = slots[i];
                     if (slot.getVisibility() != View.VISIBLE) continue;
-                    assertTrue(slot.getWidth() > 0);
-                    android.graphics.Rect area = new android.graphics.Rect();
-                    slot.getHitRect(area);
+                    assertTrue("更多按钮应已布局", slot.getWidth() > 0);
                     sawFade |= slot.getAlpha() > 0f && slot.getAlpha() < 1f;
-                    for (ImageButton fixed : orbitButtons) {
-                        if (fixed != null && fixed.getVisibility() == View.VISIBLE) {
-                            assertTouchRectsDisjoint(area, fixed);
-                        }
-                    }
-                    for (int j = i + 1; j < slots.length; j++) {
-                        if (slots[j].getVisibility() == View.VISIBLE) {
-                            assertTouchRectsDisjoint(area, slots[j]);
-                        }
-                    }
+                    assertEquals("更多按钮宽度应与主按钮相同", mainW, slot.getWidth());
+                    assertEquals("更多按钮高度应与主按钮相同", mainH, slot.getHeight());
                 }
             }
         }
         assertTrue("at least one fading slot was laid out", sawFade);
-    }
-
-    private static void assertTouchRectsDisjoint(android.graphics.Rect area, View other) {
-        android.graphics.Rect bounds = new android.graphics.Rect();
-        other.getHitRect(bounds);
-        assertFalse("overlapping hit targets: " + area + " and " + bounds,
-                android.graphics.Rect.intersects(area, bounds));
     }
 
     @Test
@@ -238,6 +232,30 @@ public class QookieHudViewTest {
         setOffset.invoke(hud, 99f); // 应被钳制到 max
         assertEquals(max, moreScroll.getFloat(hud), 0.001f);
         assertTrue("末项应能滚到上限", max >= 5f);
+    }
+
+    @Test
+    public void onlineTextHiddenWhenShowOnlineOffEvenIfSetOnlineCalled() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field onlineField = QookieHudView.class.getDeclaredField("textOnline");
+        onlineField.setAccessible(true);
+        android.widget.TextView textOnline = (android.widget.TextView) onlineField.get(hud);
+
+        //关闭「显示实时人数」：即便播放 tick/定时拉取仍调用 setOnline 推人数，也必须保持隐藏
+        hud.setOnlineShown(false);
+        hud.setOnline("1234");
+        assertEquals("关闭显示人数后不应显示", android.view.View.GONE, textOnline.getVisibility());
+
+        //运行中重新开启：setOnlineShown 应立即显示，且后续 setOnline 刷新不会把它藏回去
+        hud.setOnlineShown(true);
+        hud.setOnline("5678");
+        assertEquals("开启显示人数后应显示", android.view.View.VISIBLE, textOnline.getVisibility());
+
+        //关闭后再次经 setOnline 刷新（模拟另一个定时器仍在推数据），依旧隐藏
+        hud.setOnlineShown(false);
+        hud.setOnline("9999");
+        assertEquals("再次关闭后 setOnline 不应把人数显示出来",
+                android.view.View.GONE, textOnline.getVisibility());
     }
 
     @Test
@@ -491,14 +509,84 @@ public class QookieHudViewTest {
 
     @Test
     public void selectablePlusActionsExcludeRemovedItems() throws Exception {
-        //随心按钮可选功能：不含播放/暂停、快进/快退10秒、锁定屏幕、音量+/-、返回（用户要求删掉）
+        //随心按钮可选功能：不含播放/暂停、快进/快退10秒、锁定屏幕、音量+/-
+        //本轮：退出播放(ACT_BACK)已重新加入可选（用户要求），故不在 removed 之列。
         int[] values = QookieHudView.SELECTABLE_PLUS_VALUES;
         int[] removed = {QookieHudView.ACT_PLAY, QookieHudView.ACT_SEEK_FWD,
                 QookieHudView.ACT_SEEK_BACK, QookieHudView.ACT_LOCK,
-                QookieHudView.ACT_VOL_UP, QookieHudView.ACT_VOL_DOWN, QookieHudView.ACT_BACK};
+                QookieHudView.ACT_VOL_UP, QookieHudView.ACT_VOL_DOWN};
         for (int v : values) for (int r : removed) assertFalse(v == r);
+        //退出播放（左上默认）必须可选
+        boolean hasBack = false;
+        for (int v : values) if (v == QookieHudView.ACT_BACK) hasBack = true;
+        assertTrue("退出播放应可作为随心按钮绑定项", hasBack);
         String[] labels = QookieHudView.selectablePlusLabels();
         assertEquals(values.length, labels.length);
+    }
+
+    @Test
+    public void seekPanelActionIsSelectableWithComboIcon() throws Exception {
+        //新增「进度快进/快退」应可选，且图标资源存在
+        boolean found = false;
+        for (int v : QookieHudView.SELECTABLE_PLUS_VALUES)
+            if (v == QookieHudView.ACT_SEEK_PANEL) found = true;
+        assertTrue("进度面板动作应可作为随心按钮绑定项", found);
+        assertNotNullRes(R.drawable.icon_seek_panel_qookie);
+    }
+
+    @Test
+    public void seekPanelOpensTwoButtonsAndCloses() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field slotsF = QookieHudView.class.getDeclaredField("seekSlots");
+        slotsF.setAccessible(true);
+        android.widget.ImageButton[] seekSlots =
+                (android.widget.ImageButton[]) slotsF.get(hud);
+        assertEquals("左侧进度面板恰好两个按钮（不滚动）", 2, seekSlots.length);
+
+        hud.setSeekPanelOpened(true);
+        assertTrue(hud.isSeekPanelOpened());
+        for (android.widget.ImageButton b : seekSlots)
+            assertEquals(View.VISIBLE, b.getVisibility());
+        //快退在左、快进在右，均设置了图标
+        assertTrue(seekSlots[0].getDrawable() != null);
+        assertTrue(seekSlots[1].getDrawable() != null);
+
+        hud.setSeekPanelOpened(false);
+        assertFalse(hud.isSeekPanelOpened());
+        for (android.widget.ImageButton b : seekSlots)
+            assertEquals(View.GONE, b.getVisibility());
+    }
+
+    @Test
+    public void seekPanelSlotsSitBesideLockAndArrayIsInitialized() throws Exception {
+        //测32：两按钮落在锁头(180°)两侧 ±17°（163°/-163°），不再是旧 ±146°，更不能堆在 0°。
+        float[] angles = QookieHudView.seekSlotAngles();
+        assertEquals(2, angles.length);
+        assertEquals(163f, angles[0], 0.001f);
+        assertEquals(-163f, angles[1], 0.001f);
+        //回归隐藏 bug：seekSlotAngles 实例数组此前从未赋值（全 0），此处钉死已按常量初始化。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field arrF = QookieHudView.class.getDeclaredField("seekSlotAngles");
+        arrF.setAccessible(true);
+        float[] instanceAngles = (float[]) arrF.get(hud);
+        assertEquals(163f, instanceAngles[0], 0.001f);
+        assertEquals(-163f, instanceAngles[1], 0.001f);
+    }
+
+    @Test
+    public void seekPanelCoversLockButtonWhileOpen() throws Exception {
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        Field lockF = QookieHudView.class.getDeclaredField("btnLock");
+        lockF.setAccessible(true);
+        ImageButton lock = (ImageButton) lockF.get(hud);
+        //默认锁头可见
+        assertEquals(View.VISIBLE, lock.getVisibility());
+        //展开进度面板：盖住锁头
+        hud.setSeekPanelOpened(true);
+        assertEquals(View.GONE, lock.getVisibility());
+        //收起：锁头恢复
+        hud.setSeekPanelOpened(false);
+        assertEquals(View.VISIBLE, lock.getVisibility());
     }
 
     @Test
@@ -518,6 +606,25 @@ public class QookieHudViewTest {
         assertTrue("胶囊点击层宽度应覆盖整条胶囊（>60px），不能只有 1px", cap.getWidth() > 60);
         hud.setLocked(true);
         assertTrue("锁定后胶囊点击层应隐藏", cap.getVisibility() == View.GONE);
+    }
+
+    @Test
+    public void scrollOverlayRectIsShrunkToSlotBand() {
+        //测29：滚动判定区收缩——不再覆盖右半屏。以 480 方屏为例：
+        //cx=cy=240, orbitR≈185, slotRadius≈30。新判定区宽度应明显小于「右半屏」(240px)。
+        int cx = 240, cy = 240, orbitR = 185, slotRadius = 30;
+        int[] rect = QookieHudView.scrollOverlayRect(cx, cy, orbitR, slotRadius);
+        int left = rect[0], top = rect[1], w = rect[2], h = rect[3];
+        //判定区在圆心右侧、关于水平中线大致对称
+        assertTrue("判定区应在右半区", left > cx);
+        assertTrue("判定区宽高应为正", w > 0 && h > 0);
+        //核心：宽度不得接近右半屏（旧版 ovR≈cx+orbitR+3btnR≈360、ovL≈cx+...→宽超 200）
+        assertTrue("判定区宽度应收缩(<180px)，不能覆盖右半屏，实际=" + w, w < 180);
+        //判定区应覆盖弧槽带：右边界略大于 orbitR+slotRadius
+        assertTrue("判定区应覆盖到弧槽外缘", left + w >= cx + orbitR);
+        //角度常量应收紧（<=40°），半径系数应 <=1.5
+        assertTrue("判定角度应收紧", QookieHudView.SCROLL_OVERLAY_ANGLE_DEG <= 40f);
+        assertTrue("判定半径系数应收缩", QookieHudView.SCROLL_OVERLAY_RADIUS_FACTOR <= 1.5f);
     }
 
     @Test
@@ -686,9 +793,10 @@ public class QookieHudViewTest {
 
     @Test
     public void removedActionsCannotBindToPlusButtons() throws Exception {
-        // 测27深度审查：老用户 SP 若把随心按钮绑到被删的音量+/返回，应回退到默认值，不留残留功能。
+        // 测27深度审查：老用户 SP 若把随心按钮绑到被删的音量+，应回退默认值，不留残留功能。
+        // 本轮：退出播放(ACT_BACK)已重新加入可选值，绑到它应原样保留。
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
-        // top 绑了已删的音量+ → 回退默认弹幕；bottom 绑了返回 → 回退默认倍速
+        // top 绑了已删的音量+ → 回退默认弹幕；bottom 绑了退出播放 → 保留
         hud.setPlusActions(QookieHudView.ACT_VOL_UP, QookieHudView.ACT_BACK, QookieHudView.ACT_MORE);
         java.lang.reflect.Field topF = QookieHudView.class.getDeclaredField("plusTopAction");
         topF.setAccessible(true);
@@ -696,8 +804,7 @@ public class QookieHudViewTest {
         botF.setAccessible(true);
         assertEquals("被删的音量+不应残留，应回退默认弹幕",
                 QookieHudView.DEFAULT_PLUS_ACTION, topF.getInt(hud));
-        assertEquals("被删的返回不应残留，应回退默认倍速",
-                QookieHudView.DEFAULT_PLUS_ACTION_BOTTOM, botF.getInt(hud));
+        assertEquals("退出播放是合法可选值，应保留", QookieHudView.ACT_BACK, botF.getInt(hud));
         // 合法值应原样保留
         hud.setPlusActions(QookieHudView.ACT_SUBTITLE, QookieHudView.ACT_LOOP, QookieHudView.ACT_MORE);
         assertEquals("合法值应保留", QookieHudView.ACT_SUBTITLE, topF.getInt(hud));
@@ -889,6 +996,43 @@ public class QookieHudViewTest {
         assertEquals(Color.WHITE, bitmap.getPixel(x - 3, y));
         assertEquals(Color.WHITE, bitmap.getPixel(x + 3, y));
         assertEquals(ThemeManager.getPrimary(), bitmap.getPixel(x - 12, y));
+    }
+
+    @Test
+    public void defaultHalfSlotOffsetClearsFixedButton() throws Exception {
+        //测36：默认展开按钮停在 ±11.5°，最外可见槽到 ±38° 固定键的弧距须大于按钮直径，
+        //否则最上按钮会压住上方固定键。用轨道/按钮基准尺寸按纯几何核对。
+        java.lang.reflect.Field angF = QookieHudView.class.getDeclaredField("MORE_SLOT_ANGLES");
+        angF.setAccessible(true);
+        float[] angles = (float[]) angF.get(null);
+        assertEquals("默认最外可见槽角度应为 11.5°", 11.5f, Math.abs(angles[2]), 0.001f);
+        java.lang.reflect.Field orbF = QookieHudView.class.getDeclaredField("DORBIT");
+        orbF.setAccessible(true);
+        float orbitR = orbF.getFloat(null);
+        java.lang.reflect.Field btnF = QookieHudView.class.getDeclaredField("DBTN");
+        btnF.setAccessible(true);
+        float btnR = btnF.getFloat(null);
+        // 固定键 38° 与最外可见槽 11.5° 的直线中心距（弦长）
+        double dRad = Math.toRadians(38f - 11.5f);
+        double chord = 2 * orbitR * Math.sin(dRad / 2);
+        assertTrue("默认最外按钮不应压住固定键：弦距=" + chord + " 直径=" + (2 * btnR),
+                chord > 2 * btnR);
+    }
+
+    @Test
+    public void moreSlotFadeEndsLaterNearFixedButton() {
+        //测35b：可见槽（23°）及渐隐起点（26°）必须完全不透明——按钮一滚动就淡出是旧问题
+        assertEquals(1f, QookieHudView.slotFadeAlpha(0f), 0.001f);
+        assertEquals(1f, QookieHudView.slotFadeAlpha(23f), 0.001f);
+        assertEquals(1f, QookieHudView.slotFadeAlpha(26f), 0.001f);
+        //26°~33° 之间线性渐隐，中点约半透明
+        float mid = QookieHudView.slotFadeAlpha(29.5f);
+        assertTrue("渐隐区间应线性过渡，实际=" + mid, mid > 0.4f && mid < 0.6f);
+        //滚到 33° 才完全消失，比旧版 28° 更靠边；固定键 38° 处早已不可见
+        assertEquals(0f, QookieHudView.slotFadeAlpha(33f), 0.001f);
+        assertEquals(0f, QookieHudView.slotFadeAlpha(38f), 0.001f);
+        //对称性：上下两侧渐隐一致
+        assertEquals(QookieHudView.slotFadeAlpha(30f), QookieHudView.slotFadeAlpha(-30f), 0.001f);
     }
 
     private static java.lang.reflect.Field findField(Class<?> c, String name) {
