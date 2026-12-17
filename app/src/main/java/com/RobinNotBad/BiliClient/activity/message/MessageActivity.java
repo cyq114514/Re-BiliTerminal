@@ -31,6 +31,7 @@ import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
 import com.RobinNotBad.BiliClient.util.Logu;
@@ -46,6 +47,11 @@ import java.util.Collections;
 import java.util.HashMap;
 
 public class MessageActivity extends InstanceActivity implements ThemeManager.OnThemeChangedListener {
+    // 会话列表自行控制顶部 tips 的留白，不让外层 ScrollView 再加一次。
+    @Override
+    protected void applyScreenCenterFromRoot() {
+    }
+
     private RecyclerView sessionsView;
     private SwipeRefreshLayout swipeRefreshLayout;
     private PrivateMsgSessionsAdapter sessionsAdapter;
@@ -140,6 +146,14 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
 
             sessionsView = findViewById(R.id.sessions_list);
             sessionsView.setNestedScrollingEnabled(false);
+            //本轮：tips 移到顶部内缩区域——仅顶部留白绘制 tips，底部不留白、不画底部 tips。
+            //clipToPadding=false 让会话内容可滚入留白区、不被裁切。
+            if (ScreenCenterScroll.enabled(this)) {
+                int tipsGap = ScreenCenterScroll.gapPixels(getResources());
+                sessionsView.setPadding(0, tipsGap, 0, 0);
+                sessionsView.setClipToPadding(false);
+                ScreenCenterScroll.attachTipsOnly(sessionsView);
+            }
             emptyTip = findViewById(R.id.emptyTip);
 
             viewReady = true;

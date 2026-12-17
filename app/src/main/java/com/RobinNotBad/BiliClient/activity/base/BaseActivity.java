@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -59,6 +60,7 @@ import com.RobinNotBad.BiliClient.ui.widget.AmbientBackground;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.AsyncLayoutInflaterX;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
@@ -96,6 +98,17 @@ public class BaseActivity extends AppCompatActivity {
     private boolean roundUi;
     private int appliedPaddingH = -1;
     private int appliedPaddingV = -1;
+
+    /**
+     * 测37：时间与标题置于所在容器的最顶层。
+     * 顶栏渐隐黑铺满全屏（负 margin）后会盖在滚动内容之上；但 qookie 私信等页把
+     * R.id.top 放在列表之后、音频/投屏胶囊挂在 DecorView 上层，某些层级顺序下
+     * 时间/标题仍可能被内容或胶囊压住。这里把时钟与标题 bringToFront 并抬升
+     * elevation/translationZ，确保它们始终是顶栏内最靠上的图层。
+     */
+    private static final float TOP_TEXT_Z_DP = 4f;
+    static float topTextElevationDp() { return TOP_TEXT_Z_DP; }
+    private View topTextsRaisedOn;
 
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
     private View audioCapsule;
@@ -165,9 +178,8 @@ public class BaseActivity extends AppCompatActivity {
 
         refreshContentPadding();
 
-        // 随便加的
-        int density;
-        if ((density = SharedPreferencesUtil.getInt("density", -1)) >= 72) {
+        int density = SharedPreferencesUtil.getInt("density", -1);
+        if (density >= 72) {
             setDensity(density);
         }
 
@@ -243,6 +255,7 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterFromRoot();
     }
 
     @Override
@@ -251,6 +264,7 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterFromRoot();
     }
 
     @Override
@@ -259,6 +273,21 @@ public class BaseActivity extends AppCompatActivity {
         applyThemeColors();
         installAudioCapsule();
         installCastCapsule();
+        applyScreenCenterFromRoot();
+    }
+
+    /**
+     * 屏幕正中滚动的「全页面统一接入」（测29）：此前类注释声称 BaseActivity 统一 apply，
+     * 但实际没有任何调用点，导致只有三个 Refresh 基类与少数手动页面生效，其余页面无效。
+     * 这里在 setContentView 后从内容根找主列表/滚动容器统一应用，覆盖所有 BaseActivity 页面；
+     * {@link ScreenCenterScroll#apply} 幂等（tag 判重），与各页面已有的手动 apply 不冲突。
+     */
+    protected void applyScreenCenterFromRoot() {
+        try {
+            ScreenCenterScroll.applyFromRoot(findViewById(android.R.id.content));
+        } catch (Throwable ignored) {
+            //非 AppCompat 主题页 findViewById 可能抛，正中滚动是增强项，失败不影响页面可用
+        }
     }
 
     /**
@@ -885,6 +914,54 @@ public class BaseActivity extends AppCompatActivity {
         return true;
     }
 
+    /** 测37：渐隐黑豁免边距改为默认开启（用户首次进入即铺满全屏，可在界面设置关闭）。 */
+    public static final boolean TITLEBAR_FADE_EXEMPT_DEFAULT = true;
+
+    private boolean fadeExemptEnabled() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT,
+                TITLEBAR_FADE_EXEMPT_DEFAULT);
+    }
+
+    /**
+     * 测37：把时间与标题提到顶栏最上层并抬升 Z。
+     * bringToFront 只改同父 View 的绘制/触摸顺序，抬 Z 进一步保证即便有平级装饰层
+     * （如胶囊、渐隐遮罩）也不会盖住时钟与标题。幂等：判重由调用方 setRound 的
+     * roundAppliedOn / applyTimeCenter 的双判重承担；这里只做无副作用的属性设置。
+     */
+    private void raiseTopTextsToFront() {
+        TextView title = findViewById(R.id.pageName);
+        //同一标题视图只做一次：bringToFront 会重排父容器子 View 顺序，
+        //每次 onStart 都调会反复 requestLayout。asyncInflate 换新视图时判重自动失效。
+        if (title == null || title == topTextsRaisedOn) return;
+        topTextsRaisedOn = title;
+        TextView clock = findViewById(R.id.timeText);
+        float z = ToolsUtil.dp2px(TOP_TEXT_Z_DP);
+        if (title != null) {
+            title.bringToFront();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                title.setElevation(z);
+                title.setTranslationZ(z);
+            }
+        }
+        if (clock != null) {
+            clock.bringToFront();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                clock.setElevation(z);
+                clock.setTranslationZ(z);
+            }
+        }
+    }
+
+    /** 页头渐隐黑铺满全屏：负 margin 抵消内容容器的上下左右 padding。 */
+    private void applyFadeExemptMargins(View topBar) {
+        int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
+        int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
+        boolean exempt = fadeExemptEnabled();
+        int x = exempt ? screenProfile.widthPx * horizontal / 100 : 0;
+        int y = exempt ? screenProfile.heightPx * vertical / 100 : 0;
+        TopbarFadeMargins.apply(topBar, x, y);
+    }
+
     public void setRound() {
         //顶栏渐隐黑全局化（2026-11-14 反馈）：私信页/下载页同款页头遮罩挂到所有普通页面。
         //放判重之前每次 onStart 都设：设置页切换开关后返回页面立即生效，setBackground 同值
@@ -893,8 +970,12 @@ public class BaseActivity extends AppCompatActivity {
         if (topBar != null) {
             if (titlebarFadeEnabled() && SharedPreferencesUtil.getBoolean("titlebar_fade", true)) {
                 topBar.setBackgroundResource(R.drawable.background_titlebar_fade);
+                //渐隐黑豁免边距（测29）：开启后页头遮罩用负 margin 抵消内容容器的左右边距，
+                //让黑色渐变铺满整屏宽度，而不是随内容内缩留出两侧空白。
+                applyFadeExemptMargins(topBar);
             } else {
                 topBar.setBackground(null);
+                TopbarFadeMargins.apply(topBar, 0, 0);
             }
         }
 
@@ -922,27 +1003,40 @@ public class BaseActivity extends AppCompatActivity {
                 } else {
                     try {
                         ViewGroup.LayoutParams params = pagename.getLayoutParams();
-                        //顶栏标题左右留白沿用原版 18% 内容宽
-                        int paddingH = (int) (window_width * 0.18);
-                        int paddingV = (int) (window_width * 0.03);
-                        pagename.setPadding(paddingH, paddingV, paddingH, 0);
                         if (params instanceof RelativeLayout.LayoutParams) {
-                            //时钟原先贴着 y=0，圆屏顶部会切掉 1dp；整体下移 2dp，标题跟着下移同样距离，
-                            //两者相对间距不变
-                            int topShift = ToolsUtil.dp2px(2);
+                            //测36：原先把时钟整体下移 2dp，标题跟着下移、更贴圆下沿，看着像"溢出标题栏"。
+                            //改回 0，把时钟+标题整体上移 2dp：顶栏更矮、标题离圆边更远，且不挤压列表布局。
+                            int topShift = 0;
                             RelativeLayout.LayoutParams clockParams = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                             clockParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
                             clockParams.topMargin = topShift;
                             clock.setLayoutParams(clockParams);
                             clock.setAlpha(0.85f);
-                            clock.setTextSize(12);
+                            //setTextSize(float) 本就是 sp，这里显式写单位仅表意，字号不变。
+                            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
 
-                            RelativeLayout.LayoutParams pnParams = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                            RelativeLayout.LayoutParams pnParams = new RelativeLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                             pnParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-                            pnParams.topMargin = (int) (window_height * 0.01) + ToolsUtil.sp2px(12) + topShift;
-                            pnParams.bottomMargin = (int) (window_height * 0.01);
+                            //测35：标题此前用硬编码 topMargin（sp2px(12)+2dp）摆位，而时钟实际高约
+                            //12sp+行距（xhdpi 上 ~41px），结果标题顶部落在时钟底部之上、两者重叠，
+                            //长标题再被挤到顶栏下沿之外。改为用 BELOW 规则锚在时钟正下方，
+                            //顶栏 wrap_content 会自动把两者都包住，不再重叠/溢出。
+                            pnParams.addRule(RelativeLayout.BELOW, R.id.timeText);
+                            pnParams.topMargin = ToolsUtil.dp2px(2);
                             pagename.setLayoutParams(pnParams);
                             pagename.setPadding(0, 0, ToolsUtil.dp2px(5), 0);
+                            //测35：标题按内容自动撑宽（WRAP_CONTENT），长标题会顶到圆边缘被表圈裁切。
+                            //按标题顶边所在的 y 用圆几何算最大宽度，超长交给 END 截断，不越出圆安全区。
+                            int radiusPx = RoundGeometry.radius(screenProfile.widthPx, screenProfile.heightPx);
+                            int clockViewPx = ToolsUtil.sp2px(12) + ToolsUtil.dp2px(8); //时钟行高的近似上界
+                            int titleTopPx = topShift + clockViewPx + ToolsUtil.dp2px(2);
+                            int dyFromCenter = Math.max(0, radiusPx - titleTopPx);
+                            int safeHalf = (int) Math.sqrt(Math.max(0,
+                                    (float) radiusPx * radiusPx - (float) dyFromCenter * dyFromCenter));
+                            int titleMaxWidth = Math.max(ToolsUtil.dp2px(80),
+                                    2 * safeHalf - ToolsUtil.dp2px(8));
+                            pagename.setMaxWidth(titleMaxWidth);
 
                             //「回首页」小房子原本锚在 timeText 左侧；圆屏把 timeText 和标题
                             //都改成居中后，它会压住标题左端的返回箭头。返回箭头已覆盖导航，
@@ -965,6 +1059,9 @@ public class BaseActivity extends AppCompatActivity {
         //时间居中（界面设置）：与圆屏无关，普通页面也能把时间调到标题栏正中央。
         //放判重门外、每次 onStart 都复核，设置页切换返回即生效；内部自带幂等判重。
         applyTimeCenter();
+
+        //测37：时间/标题提到顶栏最顶层 + 抬 Z，避免滚动内容/胶囊压住时钟标题。
+        raiseTopTextsToFront();
 
         //卡片/胶囊透明度：onStart 每次返回都复核一次，设置页改完返回立即生效；
         //默认 0 且从未用过该设置时 apply/installOnLists 都在入口直接返回。
@@ -1067,6 +1164,7 @@ public class BaseActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         refreshContentPadding();
+        applyScreenCenterFromRoot();
         pageStarted = true;
         if (castCapsuleHandler != null) castCapsuleHandler.post(castCapsuleRefresh);
         if (audioCapsuleTicker != null) audioCapsuleTicker.start(true);

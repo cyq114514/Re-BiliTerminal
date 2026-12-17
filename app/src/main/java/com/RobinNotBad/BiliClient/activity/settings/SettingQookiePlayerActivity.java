@@ -20,12 +20,6 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
 
     public static List<SettingSection> buildSections(Context context) {
         List<SettingSection> list = new ArrayList<>();
-        //qookie 主题全局开关：开启需圆屏/圆屏适配，联动播放器样式
-        list.add(new SettingSection("switch_qookie_global", "启用 qookie 主题（测试）",
-                SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE,
-                "开启后自动把播放器样式切换为 qookie；仅圆屏设备或已打开圆屏适配时可用", "false"));
-        list.add(new SettingSection("divider", context.getString(R.string.desc_qookie_global_intro), "", "", ""));
-
         //随心按钮：只展示「可选择」的功能，choiceValues 把展示下标映射回历史存储下标
         String[] plusActions = QookieHudView.selectablePlusLabels();
         int[] plusValues = QookieHudView.SELECTABLE_PLUS_VALUES;

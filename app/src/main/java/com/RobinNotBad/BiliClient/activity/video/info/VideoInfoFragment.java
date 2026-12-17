@@ -63,6 +63,7 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.ui.widget.RadiusBackgroundSpan;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
@@ -188,6 +189,10 @@ public class VideoInfoFragment extends BaseFragment {
     @Override
     public void onViewCreated(@NonNull View rootview, Bundle savedInstanceState) {
         super.onViewCreated(rootview, savedInstanceState);
+        //简介页是 RotaryNestedScrollView（非 RecyclerView），BaseActivity 的列表逻辑覆盖不到，
+        //这里单独让内容能滚到屏幕正中（开关关闭自动还原，内部有布局完成重试）。
+        android.view.ViewGroup introScroll = rootview.findViewById(R.id.scrollView);
+        if (introScroll != null) ScreenCenterScroll.applyScrollView(introScroll);
 
         // Only the full detail screen owns this safe area; the embedded short-video panel is unchanged.
         if (getActivity() instanceof VideoInfoActivity) {

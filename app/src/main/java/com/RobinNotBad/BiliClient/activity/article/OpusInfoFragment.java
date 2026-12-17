@@ -19,6 +19,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.adapter.article.OpusContentAdapter;
 import com.RobinNotBad.BiliClient.model.Opus;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
@@ -81,6 +82,8 @@ public class OpusInfoFragment extends Fragment {
                     OpusContentAdapter adapter = new OpusContentAdapter(requireActivity(), opus);
                     requireActivity().runOnUiThread(() -> {
                         recyclerView.setLayoutManager(new CustomLinearManager(requireContext()));
+                        //图文详情内容异步加载：布局就绪后接入屏幕正中滚动（数据到达后监听自愈重算）
+                        ScreenCenterScroll.apply(recyclerView);
                         recyclerView.setAdapter(adapter);
 
                         recyclerView.setFocusable(true);
