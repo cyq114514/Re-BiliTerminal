@@ -31,7 +31,14 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         try {
             waitForIdleSync(); // Application.attachBaseContext installs the target's secondary DEX files.
             if ("1".equals(arguments.getString("indexedFixture"))) {
-                // Resolve only after the target Application has installed its secondary DEX files.
+                // The target's MultiDexApplication mounts only the target APK. Dalvik also
+                // needs the instrumentation APK's secondary DEX where the pixel probe lives.
+                if (Build.VERSION.SDK_INT < 21) {
+                    Class<?> multiDex = getTargetContext().getClassLoader().loadClass("androidx.multidex.MultiDex");
+                    multiDex.getMethod("installInstrumentation", android.content.Context.class,
+                            android.content.Context.class).invoke(null, getContext(), getTargetContext());
+                }
+                // Resolve only after the test and target DEX files are visible.
                 Class<?> audit = getClass().getClassLoader().loadClass(
                         "com.RobinNotBad.BiliClient.service.dashqa.FixtureDecoder");
                 String evidence = (String) audit.getMethod("run", Instrumentation.class, Bundle.class)
