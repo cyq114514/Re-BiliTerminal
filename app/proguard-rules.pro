@@ -76,3 +76,20 @@
 # The same-signer release instrumentation uses the target APK's shared AndroidX
 # tracing dependency. Keep its entry points in the minified target APK.
 -keep class androidx.tracing.** { *; }
+
+# The instrumented APK does not package dependencies already present on the
+# target runtime classpath. Preserve its actual executable shared references
+# after R8: AndroidX test storage/callbacks and its MockWebServer fixture.
+-keep class kotlin.Lazy* { *; }
+-keep class kotlin.Unit { *; }
+-keep class kotlin.io.CloseableKt { *; }
+-keep class kotlin.jvm.internal.StringCompanionObject { *; }
+-keep class androidx.concurrent.futures.** { *; }
+-keep interface com.google.common.util.concurrent.ListenableFuture { *; }
+-keep class okhttp3.Headers$Builder { *; }
+-keep class okhttp3.internal.Internal { *; }
+-keep class okhttp3.internal.http.HttpMethod { *; }
+-keep class okhttp3.internal.http2.ErrorCode { *; }
+-keep class okhttp3.internal.http2.Settings { *; }
+-keep class okhttp3.internal.ws.RealWebSocket$Streams { *; }
+-keep class okhttp3.internal.ws.WebSocketProtocol { *; }
