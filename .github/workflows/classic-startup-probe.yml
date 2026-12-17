@@ -1,4 +1,4 @@
-name: BiliClassic signed startup diagnosis
+name: BiliClassic old-device retest
 on:
   push:
     branches: [experiment/biliclassic-runtime-probe]
@@ -6,9 +6,16 @@ permissions:
   contents: read
   actions: read
 jobs:
-  signed-startup-probe:
+  signed-device-retest:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 21, label: api21-no-sdcard, sdcard: ''}
+          - {api: 21, label: api21-with-sdcard, sdcard: 256M}
+          - {api: 28, label: api28-seek-recheck, sdcard: ''}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,32 +23,32 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: experiment-apks-intermediate
-          run-id: 50061989944
+          run-id: 50067714678
           github-token: ${{ github.token }}
           path: experiment-input
       - uses: actions/download-artifact@v4
         with:
           name: experiment-release-harness
-          run-id: 50061989944
+          run-id: 50067714678
           github-token: ${{ github.token }}
           path: experiment-harness
-      - name: Enable KVM access
-        run: |
+      - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 28
+          api-level: ${{ matrix.api }}
           target: default
           arch: x86
           profile: pixel_2
+          sdcard-path-or-size: ${{ matrix.sdcard }}
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: bash scripts/classic-startup-probe.sh
+          script: bash scripts/classic-old-device-probe.sh "${{ matrix.label }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: classic-startup-anonymous-sanitized
-          path: probe-evidence/
+          name: classic-signed-retest-${{ matrix.label }}
+          path: experiment-evidence/
           retention-days: 7
