@@ -413,9 +413,12 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
             assertRootVisible("favorite-video", scenario, 8000);
             scenario.onActivity(activity -> {
-                // 模拟接口成功但没有匹配项。RecyclerView 不能随空态一起隐藏。
-                ((FavoriteVideoListActivity) activity)
-                        .showEmptyView(context.getString(R.string.favorite_search_no_results));
+                // 隔离启动时的异步 API 响应，避免它覆盖离线空态或弹出错误提示。
+                FavoriteVideoListActivity favorite = (FavoriteVideoListActivity) activity;
+                invalidateFavoriteRequest(favorite);
+                favorite.setBottom(true);
+                favorite.setRefreshing(false);
+                favorite.showEmptyView(context.getString(R.string.favorite_search_no_results));
                 assertTrue(activity.findViewById(R.id.favoriteSearchEmptyTip).isShown());
                 assertTrue(activity.findViewById(R.id.favoriteSearchButton).isShown());
                 assertTrue(activity.findViewById(R.id.filterBar).getVisibility() == View.GONE);
@@ -425,9 +428,14 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     By.clazz("android.widget.EditText")), 6000));
             device.pressBack();
             if (device.hasObject(By.clazz("android.widget.EditText"))) device.pressBack();
+            assertTrue("搜索弹窗关闭", device.wait(Until.gone(By.clazz("android.widget.EditText")), 6000));
 
-            scenario.onActivity(this::injectFakeFavorites);
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> {
+                injectFakeFavorites(activity);
+                // 圆屏上键盘关闭前后可用高度变化，先把起点固定到列表顶部再检查可见性。
+                favoriteLayout(activity).scrollToPositionWithOffset(0, 0);
+            });
+            awaitFavoriteSearchVisibility(scenario, true);
             scenario.onActivity(activity -> {
                 assertRoundSafe("favorite-video-header", activity);
                 RecyclerView list = activity.findViewById(R.id.recyclerView);
@@ -444,17 +452,16 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 RecyclerView list = activity.findViewById(R.id.recyclerView);
                 list.scrollToPosition(list.getAdapter().getItemCount() - 1);
             });
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            awaitFavoriteSearchVisibility(scenario, false);
             scenario.onActivity(activity -> {
-                RecyclerView list = activity.findViewById(R.id.recyclerView);
-                assertTrue(((LinearLayoutManager) list.getLayoutManager()).findFirstVisibleItemPosition() > 0);
+                assertTrue(favoriteLayout(activity).findFirstVisibleItemPosition() > 0);
                 View search = activity.findViewById(R.id.favoriteSearchButton);
                 assertTrue("滚下去以后搜索不能悬在顶部",
                         search == null || !search.getGlobalVisibleRect(new Rect()));
                 assertTrue(activity.findViewById(R.id.pageName).isShown());
-                list.scrollToPosition(0);
+                favoriteLayout(activity).scrollToPositionWithOffset(0, 0);
             });
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            awaitFavoriteSearchVisibility(scenario, true);
             scenario.onActivity(activity -> {
                 View search = activity.findViewById(R.id.favoriteSearchButton);
                 assertNotNull("回到顶部后搜索按钮应恢复", search);
@@ -463,6 +470,37 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         } catch (Throwable t) {
             capture("favorite-video-header-FAILED");
             throw t;
+        }
+    }
+
+    private LinearLayoutManager favoriteLayout(Activity activity) {
+        RecyclerView list = activity.findViewById(R.id.recyclerView);
+        return (LinearLayoutManager) list.getLayoutManager();
+    }
+
+    private void awaitFavoriteSearchVisibility(ActivityScenario<Activity> scenario, boolean visible) {
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        AtomicBoolean ready = new AtomicBoolean();
+        do {
+            scenario.onActivity(activity -> {
+                View search = activity.findViewById(R.id.favoriteSearchButton);
+                boolean shown = search != null && search.getGlobalVisibleRect(new Rect());
+                int first = favoriteLayout(activity).findFirstVisibleItemPosition();
+                ready.set(visible ? shown && first == 0 : !shown && first > 0);
+            });
+            if (ready.get()) return;
+            SystemClock.sleep(50);
+        } while (SystemClock.uptimeMillis() < deadline);
+        assertTrue(visible ? "列表回顶后搜索必须可见" : "列表滚下去后搜索必须滚出视口", ready.get());
+    }
+
+    private void invalidateFavoriteRequest(Activity activity) {
+        try {
+            Field generation = FavoriteVideoListActivity.class.getDeclaredField("requestGeneration");
+            generation.setAccessible(true);
+            generation.setInt(activity, generation.getInt(activity) + 1);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("无法隔离网络响应", e);
         }
     }
 
@@ -480,9 +518,6 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     (androidx.recyclerview.widget.RecyclerView.Adapter<?>) adapterField.get(activity);
             assertNotNull(list);
             assertNotNull(adapter);
-            Field generation = FavoriteVideoListActivity.class.getDeclaredField("requestGeneration");
-            generation.setAccessible(true);
-            generation.setInt(activity, generation.getInt(activity) + 1);
             list.clear();
             for (int i = 1; i <= 14; i++) {
                 list.add(new VideoCard("收藏夹滚动测试 " + i,
