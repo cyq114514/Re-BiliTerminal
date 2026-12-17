@@ -1,0 +1,47 @@
+name: BiliClassic signed startup diagnosis
+on:
+  push:
+    branches: [experiment/biliclassic-runtime-probe]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signed-startup-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: experiment-apks-intermediate
+          run-id: 50057670100
+          github-token: ${{ github.token }}
+          path: experiment-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: experiment-release-harness
+          run-id: 50057670100
+          github-token: ${{ github.token }}
+          path: experiment-harness
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 28
+          target: default
+          arch: x86
+          profile: pixel_2
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash scripts/classic-startup-probe.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: classic-startup-anonymous-sanitized
+          path: probe-evidence/
+          retention-days: 7
