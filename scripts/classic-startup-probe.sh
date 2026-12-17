@@ -9,6 +9,9 @@ mkdir -p probe-evidence
 )
 app=com.RobinNotBad.BiliClient.re.classiclab
 testpkg="$app.test/androidx.test.runner.AndroidJUnitRunner"
+candidate_cert="$(bash scripts/verify-classic-lab-release.sh --v1-cert experiment-input/Re-BiliClassic-Lab-Release.apk)"
+harness_cert="$(bash scripts/verify-classic-lab-release.sh --v1-cert experiment-harness/ClassicLab-Release-AndroidTest.apk)"
+test "$candidate_cert" = "$harness_cert"
 adb install -r experiment-input/Re-BiliClassic-Lab-Release.apk
 adb install -r experiment-harness/ClassicLab-Release-AndroidTest.apk
 capture() {
