@@ -95,14 +95,13 @@ public class QookieMenuPMSettingsTest {
     }
 
     @Test
-    public void pageStylePageHasQuickPanelSettings() {
+    public void pageStylePageDoesNotExposeFutureQuickPanelSettings() {
         List<SettingSection> s = SettingQookiePageActivity.buildSections(ctx());
-        //测37：右缘左滑快捷面板——单独开关 + 灵敏度 + 大小 + 功能自定义入口
-        assertTrue("应有快捷面板开关", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_ENABLE));
-        assertTrue("应有灵敏度设置", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_SENSITIVITY));
-        assertTrue("应有面板大小设置", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_SIZE));
-        assertTrue("应有功能自定义入口",
-                hasId(s, com.RobinNotBad.BiliClient.activity.settings.QookieQuickActionsActivity.class.getName()));
+        assertFalse("布局层不接入快捷面板", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_ENABLE));
+        assertFalse("布局层不接入面板灵敏度", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_SENSITIVITY));
+        assertFalse("布局层不接入面板大小", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_SIZE));
+        assertFalse("布局层不注册面板动作页",
+                hasId(s, "com.RobinNotBad.BiliClient.activity.settings.QookieQuickActionsActivity"));
     }
 
     @Test
