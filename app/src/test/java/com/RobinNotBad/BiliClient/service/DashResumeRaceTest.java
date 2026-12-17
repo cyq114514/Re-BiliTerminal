@@ -4,6 +4,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,8 +24,28 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
 
+
 @RunWith(RobolectricTestRunner.class)
 public class DashResumeRaceTest {
+    @Test public void heldAudioCannotConsumeTheVideosHttp2Window() {
+        okhttp3.OkHttpClient origin = new okhttp3.OkHttpClient.Builder()
+                .followRedirects(false).followSslRedirects(false).build();
+        okhttp3.OkHttpClient warm = DashResumeTransport.warmClient(origin);
+        assertNotNull(warm);
+        assertEquals(Collections.singletonList(okhttp3.Protocol.HTTP_1_1), warm.protocols());
+        assertTrue(origin.protocols().contains(okhttp3.Protocol.HTTP_2));
+        assertSame(origin.sslSocketFactory(), warm.sslSocketFactory());
+        assertSame(origin.hostnameVerifier(), warm.hostnameVerifier());
+        assertEquals(origin.certificatePinner(), warm.certificatePinner());
+        assertSame(origin.dns(), warm.dns());
+        assertFalse(warm.followRedirects());
+        assertFalse(warm.followSslRedirects());
+        assertSame(warm, DashResumeTransport.warmClient(warm));
+        okhttp3.OkHttpClient h2Only = origin.newBuilder()
+                .protocols(Collections.singletonList(okhttp3.Protocol.H2_PRIOR_KNOWLEDGE)).build();
+        assertNull(DashResumeTransport.warmClient(h2Only));
+    }
+
     @Test public void slowResumeUsesBackupAndDoesNotCutOffItsResponseBody() throws Exception {
         CountDownLatch releasePrimary = new CountDownLatch(1);
         try (Fixture cdn = new Fixture()) {

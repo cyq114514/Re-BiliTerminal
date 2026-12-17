@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
 
@@ -56,11 +57,13 @@ final class DashResumeTransport implements Closeable {
     private static final class Opening {
         final long total;
         final String etag;
+        final boolean h2;
         final DashAudioSeekHint hint;
         boolean footerProbe;
-        Opening(long total, String etag, boolean sound) {
+        Opening(long total, Response response, boolean sound) {
             this.total = total;
-            this.etag = etag;
+            etag = strongTag(response);
+            h2 = response.protocol() == Protocol.HTTP_2;
             hint = sound ? new DashAudioSeekHint() : null;
         }
 
@@ -129,6 +132,16 @@ final class DashResumeTransport implements Closeable {
         tentative.cancel();
     }
 
+    // An unread HTTP/2 body can consume OkHttp 3.12's entire shared 16 MiB
+    // connection window and starve the video that must complete before adoption.
+    // Negotiate HTTP/1.1 for this single speculative GET, preserving TLS checks;
+    // skip speculation on explicitly H2-only clients. Normal GETs are unchanged.
+    static OkHttpClient warmClient(OkHttpClient source) {
+        if (!source.protocols().contains(Protocol.HTTP_1_1)) return null;
+        if (source.protocols().size() == 1) return source;
+        return source.newBuilder().protocols(Collections.singletonList(Protocol.HTTP_1_1)).build();
+    }
+
     private void preopenAudio() {
         if (usedAudio || audioOpening == null || pending != null) return;
         long offset = audioOpening.hint.offset(targetMs, duration, audioOpening.total);
@@ -136,8 +149,10 @@ final class DashResumeTransport implements Closeable {
             event("miss", "audio", offset, audioOpening.total, -1, -1, 0);
             return;
         }
+        OkHttpClient warmClient = warmClient(client);
+        if (warmClient == null) return;
         Transfer warm = new Transfer(audio, "bytes=" + offset + "-", audioOpening, 0,
-                new ArrayBlockingQueue<>(2));
+                new ArrayBlockingQueue<>(2), warmClient);
         pending = warm;
         warm.log("warm", -1);
         try {
@@ -173,9 +188,9 @@ final class DashResumeTransport implements Closeable {
             event("range", sound ? "audio" : "video", offset, seek.total, -1, -1, since(armedAt));
             if (warm != null) {
                 if (warm.opening == seek && warm.range.equals(range)) {
-                    // A failure before actual demand must not exhaust the only
-                    // available route. Give it one normal validated fallback.
-                    if (warm.done.peek() != null && warm.response == null) warm.retrySerial = true;
+                    // A speculative failure must not exhaust a route on a host
+                    // where only the ordinary TLS/ALPN negotiation works.
+                    warm.retrySerial = true;
                     warm.log("adopt", -1);
                 } else {
                     warm.log("miss", -1);
@@ -209,7 +224,7 @@ final class DashResumeTransport implements Closeable {
                 : response.code() == 200 && response.header("Content-Range") == null ? length : -1;
         if (total <= 0) return;
         boolean sound = delivery.routes == audio;
-        Opening opening = new Opening(total, strongTag(response), sound);
+        Opening opening = new Opening(total, response, sound);
         if (sound) audioOpening = opening;
         else videoOpening = opening;
         delivery.hint = opening.hint;
@@ -232,6 +247,9 @@ final class DashResumeTransport implements Closeable {
     /** One primary, at most one staggered backup per track. No 0-byte probes. */
     private Transfer race(List<HttpUrl> routes, String range, Opening opening, Transfer warm) throws IOException {
         int alternate = backupIndex(routes);
+        // A sole H2 origin may not support HTTP/1.1. Do not wait the entire
+        // first-byte budget before giving its normal protocol a chance.
+        if (alternate < 0 && warm != null && opening.h2) alternate = 0;
         BlockingQueue<Transfer> done = warm == null ? new ArrayBlockingQueue<>(2) : warm.done;
         Transfer primary = warm != null ? warm : new Transfer(routes, range, opening, 0, done);
         Transfer backup = null, winner = null;
@@ -269,7 +287,7 @@ final class DashResumeTransport implements Closeable {
         // A correct CDN may cap open-ended ranges, omit Content-Length or have a
         // slower route. Retry a valid partial as a sole source, never as a race winner.
         for (int i = 0; i < routes.size() && !closed; i++) {
-            Transfer attempted = i == 0 ? primary : i == alternate ? backup : null;
+            Transfer attempted = i == alternate && backup != null ? backup : i == 0 ? primary : null;
             if (attempted != null && !attempted.retrySerial) continue;
             Transfer fallback = new Transfer(routes, range, opening, i, null);
             fallback.log("fallback", -1);
@@ -313,6 +331,7 @@ final class DashResumeTransport implements Closeable {
         final long offset, start = System.nanoTime();
         final Opening opening;
         final BlockingQueue<Transfer> done;
+        private final OkHttpClient origin;
         private Call call;
         private boolean stopped, claimed;
         volatile boolean retrySerial;
@@ -320,6 +339,12 @@ final class DashResumeTransport implements Closeable {
         DashAudioSeekHint hint;
 
         Transfer(List<HttpUrl> routes, String range, Opening opening, int index, BlockingQueue<Transfer> done) {
+            this(routes, range, opening, index, done, client);
+        }
+
+        Transfer(List<HttpUrl> routes, String range, Opening opening, int index, BlockingQueue<Transfer> done,
+                 OkHttpClient origin) {
+            this.origin = origin;
             this.routes = routes;
             this.index = index;
             this.range = range;
@@ -357,7 +382,7 @@ final class DashResumeTransport implements Closeable {
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
                 synchronized (this) {
                     if (stopped || closed) return;
-                    call = client.newCall(request.build());
+                    call = origin.newCall(request.build());
                 }
                 log("start", -1);
                 Response received = call.execute();
