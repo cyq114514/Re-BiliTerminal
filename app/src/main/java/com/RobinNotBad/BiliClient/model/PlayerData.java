@@ -52,6 +52,8 @@ public class PlayerData implements Parcelable {
     public ArrayList<Long> cids;
     public int currentPageIndex = 0;
     public DashData dashData; // DASH格式数据
+    // Derived and per-source, like dashData; passed to the built-in player explicitly.
+    public DashPlaybackSelection indexedDash;
     public String audioUrl = ""; // 单独的音频URL（用于仅音频下载）
 
     /**

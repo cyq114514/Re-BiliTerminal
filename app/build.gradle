@@ -34,7 +34,9 @@ android {
 
     defaultConfig {
         //作为独立分支使用的新包名，与上游哔哩终端互不覆盖、可共存
-        applicationId "com.RobinNotBad.BiliClient.re"
+        def dashCoreLab = project.hasProperty('dashCoreLab')
+        applicationId(dashCoreLab ? "com.RobinNotBad.BiliClient.re.dashcorelab" : "com.RobinNotBad.BiliClient.re")
+        buildConfigField "boolean", "DASH_CORE_LAB", String.valueOf(dashCoreLab)
         minSdk 19
         //noinspection ExpiredTargetSdkVersion
         targetSdk 26
@@ -72,8 +74,11 @@ android {
         //缺失时功能自动关闭（第 3 方播放照常，只是没有弹幕）。
         def danmakuProps = new Properties()
         def danmakuPropsFile = project.rootProject.file("local.properties")
-        if (danmakuPropsFile.exists()) {
-            danmakuProps.load(danmakuPropsFile.newDataInputStream())
+        if (dashCoreLab && danmakuPropsFile.exists()) {
+            throw new GradleException("DASH lab refuses local.properties; provide only a temporary test keystore.")
+        }
+        if (!dashCoreLab && danmakuPropsFile.exists()) {
+            danmakuPropsFile.withInputStream { danmakuProps.load(it) }
         }
         def dandanAppId = danmakuProps.getProperty("DANDAN_APP_ID", "")
         def dandanSecret = danmakuProps.getProperty("DANDAN_APP_SECRET", "")
@@ -98,7 +103,15 @@ android {
     signingConfigs {
         release {
             def localPropsFile = project.rootProject.file("local.properties")
-            if (localPropsFile.exists()) {
+            if (project.hasProperty('dashCoreLab')) {
+                def temporaryKey = project.findProperty('dashCoreLabKeyPath')
+                if (temporaryKey != null) {
+                    storeFile file(temporaryKey)
+                    storePassword "temporary-dash-core-lab"
+                    keyAlias "dash-core-lab"
+                    keyPassword "temporary-dash-core-lab"
+                }
+            } else if (localPropsFile.exists()) {
                 def props = new Properties()
                 props.load(localPropsFile.newDataInputStream())
                 //必须用 containsKey：hasProperty 查的是 Groovy 对象属性而非 Properties 的键，会误返回 false 导致 storeFile 不设置
@@ -119,7 +132,9 @@ android {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             def localPropsFile = project.rootProject.file("local.properties")
-            if (localPropsFile.exists()) {
+            if (project.hasProperty('dashCoreLab')) {
+                if (project.hasProperty('dashCoreLabKeyPath')) signingConfig signingConfigs.release
+            } else if (localPropsFile.exists()) {
                 def props = new Properties()
                 props.load(localPropsFile.newDataInputStream())
                 //必须用 containsKey：hasProperty 查的是 Groovy 对象属性而非 Properties 的键，会误返回 false 导致 release 不签名

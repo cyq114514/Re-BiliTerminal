@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.model.ApiResponse;
 import com.RobinNotBad.BiliClient.model.ClipInfo;
 import com.RobinNotBad.BiliClient.model.DashAudioStream;
 import com.RobinNotBad.BiliClient.model.DashData;
+import com.RobinNotBad.BiliClient.model.DashPlaybackSelection;
 import com.RobinNotBad.BiliClient.model.DashVideoStream;
 
 import com.RobinNotBad.BiliClient.model.PlayerData;
@@ -430,6 +431,7 @@ public class PlayerApi {
 
     private static void clearDash(PlayerData data) {
         data.dashData = null;
+        data.indexedDash = null;
         data.audioUrl = "";
         data.audioUrls.clear();
         data.timeStamp = 0;
@@ -457,10 +459,12 @@ public class PlayerApi {
     }
 
     private static boolean selectPlaybackTracks(PlayerData data, int uncheckedTarget) {
+        data.indexedDash = null;
         DashAudioStream audio = AudioTrackPicker.pick(data.dashData);
         if (audio == null || audio.codecs == null || !audio.codecs.startsWith("mp4a")) return false;
         ArrayList<String> sounds = buildMediaCandidates(audio.baseUrl, audio.backupUrl);
         if (sounds.isEmpty()) return false;
+        Map<Integer, DashVideoStream> selectedVideo = new HashMap<>();
         Map<Integer, ArrayList<String>> streams = new java.util.TreeMap<>(java.util.Collections.reverseOrder());
         // 同档优先 AVC。仅在有合适的硬解码器时使用 HEVC。
         for (int codec : new int[]{7, 12}) {
@@ -468,7 +472,10 @@ public class PlayerApi {
                 if (track.codecid != codec || streams.containsKey(track.id)) continue;
                 if (!DashDecoderSupport.supports(track)) continue;
                 ArrayList<String> pictures = buildMediaCandidates(track.baseUrl, track.backupUrl);
-                if (!pictures.isEmpty()) streams.put(track.id, pictures);
+                if (!pictures.isEmpty()) {
+                    streams.put(track.id, pictures);
+                    selectedVideo.put(track.id, track);
+                }
             }
         }
         // Try an unchecked stream only for the exact quality explicitly confirmed by the user.
@@ -508,6 +515,10 @@ public class PlayerApi {
         data.videoUrl = data.videoUrls.get(0);
         data.audioUrls = sounds;
         data.audioUrl = sounds.get(0);
+        if (BuildConfig.DASH_CORE_LAB) {
+            data.indexedDash = DashPlaybackSelection.of(selectedVideo.get(selected), audio,
+                    data.videoUrls, data.audioUrls);
+        }
         return true;
     }
 
@@ -1242,6 +1253,9 @@ public class PlayerApi {
                     if (playerData.dashData != null) {
                         intent.putExtra("dashAudio", playerData.audioUrl);
                         intent.putStringArrayListExtra("audioCandidates", playerData.audioUrls);
+                        if (BuildConfig.DASH_CORE_LAB && playerData.indexedDash != null) {
+                            intent.putExtra(DashPlaybackSelection.EXTRA, playerData.indexedDash.toBundle());
+                        }
                     }
                 }
                 intent.putExtra("url", playerData.videoUrl).putExtra("danmaku", playerData.danmakuUrl).putExtra("title", playerData.title).putExtra("aid", playerData.aid).putExtra("cid", playerData.cid).putExtra("mid", playerData.mid).putExtra("progress", playerData.progress).putExtra("live_mode", playerData.isLive()).putExtra("durationMs", playerData.durationMs);
