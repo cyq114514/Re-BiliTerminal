@@ -29,6 +29,7 @@ import com.RobinNotBad.BiliClient.api.PublicVideoNotesApi;
 import com.RobinNotBad.BiliClient.model.Note;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.SearchHistoryStore;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -63,6 +64,50 @@ public class P2LifecycleDeviceTest {
                 .putBoolean("crash_report_enable", false).putBoolean("usage_stats_enable", false)
                 .putBoolean("search_hot_enable", false).putBoolean("search_suggestions_enable", false)
                 .putBoolean("search_default_content_enable", false).putInt("tutorial_ver_search", 999).commit();
+    }
+
+    @Test
+    public void pageEchoTipsRestoresMessageLayoutWhenTurnedOff() {
+        Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        String tips = SharedPreferencesUtil.PAGE_ECHO_TIPS;
+        String inset = SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE;
+        boolean hadTips = prefs.contains(tips);
+        boolean oldTips = SharedPreferencesUtil.pageEchoTipsEnabled();
+        boolean hadInset = prefs.contains(inset);
+        boolean oldInset = SharedPreferencesUtil.getBoolean(inset, false);
+        try {
+            instrumentation.runOnMainSync(() -> {
+                RecyclerView list = new RecyclerView(instrumentation.getTargetContext());
+                list.setPadding(2, 3, 4, 5);
+                list.setClipToPadding(true);
+                assertTrue(prefs.edit().remove(tips).putBoolean(inset, true).commit());
+                ScreenCenterScroll.applyMessageTips(list);
+                assertEquals(3, list.getPaddingTop());
+                assertEquals(0, list.getItemDecorationCount());
+
+                assertTrue(prefs.edit().putBoolean(tips, true).commit());
+                ScreenCenterScroll.applyMessageTips(list);
+                ScreenCenterScroll.applyMessageTips(list);
+                assertEquals(3 + ScreenCenterScroll.gapPixels(list.getResources()), list.getPaddingTop());
+                assertEquals(5, list.getPaddingBottom());
+                assertEquals(1, list.getItemDecorationCount());
+
+                assertTrue(prefs.edit().putBoolean(tips, false).commit());
+                ScreenCenterScroll.applyMessageTips(list);
+                assertEquals(2, list.getPaddingLeft());
+                assertEquals(3, list.getPaddingTop());
+                assertEquals(4, list.getPaddingRight());
+                assertEquals(5, list.getPaddingBottom());
+                assertEquals(0, list.getItemDecorationCount());
+                assertTrue(list.getClipToPadding());
+            });
+        } finally {
+            SharedPreferences.Editor restore = prefs.edit();
+            if (hadTips) restore.putBoolean(tips, oldTips); else restore.remove(tips);
+            if (hadInset) restore.putBoolean(inset, oldInset); else restore.remove(inset);
+            restore.commit();
+        }
     }
 
     @Test(timeout = 35000)

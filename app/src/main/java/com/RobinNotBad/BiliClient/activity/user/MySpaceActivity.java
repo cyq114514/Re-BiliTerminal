@@ -54,6 +54,7 @@ public class MySpaceActivity extends InstanceActivity {
 
     private boolean confirmLogout = false;
     private UserInfo currentUserInfo;
+    private TextView pageEchoTip;
 
     @SuppressLint({"SetTextI18n", "InflateParams"})
     @Override
@@ -85,7 +86,7 @@ public class MySpaceActivity extends InstanceActivity {
             editSign = findViewById(R.id.edit_sign);
             logout = findViewById(R.id.logout);
             //本轮：我的页顶部内缩区加 tips（取自回声洞，点击弹全文）
-            addTipsHeader();
+            updateTipsHeader();
 
             //导航入口只依赖页面本身，与用户信息加载成败无关：全部移出成功分支绑定。
             //此前监听器都在成功分支里，加载失败时整页是"死按钮"且无重试（D-02）。
@@ -154,6 +155,7 @@ public class MySpaceActivity extends InstanceActivity {
     protected void onResume() {
         super.onResume();
         applyEntrySections();
+        updateTipsHeader();
     }
 
     private void initEntrySections() {
@@ -304,7 +306,17 @@ public class MySpaceActivity extends InstanceActivity {
     }
 
     /** 本轮：我的页顶部内缩区 tips——取回声洞文案，单行摘要可点，点击弹窗看全文。 */
-    private void addTipsHeader() {
+    private void updateTipsHeader() {
+        if (!SharedPreferencesUtil.pageEchoTipsEnabled()) {
+            if (pageEchoTip != null) {
+                if (pageEchoTip.getParent() instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) pageEchoTip.getParent()).removeView(pageEchoTip);
+                }
+                pageEchoTip = null;
+            }
+            return;
+        }
+        if (pageEchoTip != null) return;
         try {
             View scroll = findViewById(R.id.scrollView);
             if (!(scroll instanceof android.view.ViewGroup)) return;
@@ -335,6 +347,7 @@ public class MySpaceActivity extends InstanceActivity {
                     .setPositiveButton("知道了", null)
                     .show());
             content.addView(tip, 0);
+            pageEchoTip = tip;
         } catch (Throwable ignored) {
         }
     }

@@ -57,19 +57,19 @@ public final class ScreenCenterScroll {
     /**
      * 是否真的给当前页面加上下内缩（上游复核意见）。
      *
-     * <p>旧实现的默认值 true 会让普通手机/方屏也吃到 40dp 内缩；现在只有圆屏默认开，
-     * 普通/方屏默认关。用户显式设置过开关（哪怕是在手机上打开）则完全尊重用户选择。
+     * <p>自动增加的文案留白仅在开启文案时生效；手动选择的列表内缩与文案无关。
      */
     public static boolean shouldInset(Context context) {
         android.content.SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
         boolean explicit = prefs != null && prefs.contains(SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE);
         boolean stored = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE, false);
-        return shouldInset(explicit, stored, ScreenProfile.isRoundUi(context));
+        return shouldInset(explicit, stored, ScreenProfile.isRoundUi(context),
+                SharedPreferencesUtil.pageEchoTipsEnabled());
     }
 
-    /** 纯逻辑：显式设置优先，未设置时只有圆屏默认内缩。 */
-    public static boolean shouldInset(boolean explicit, boolean stored, boolean roundUi) {
-        return explicit ? stored : roundUi;
+    /** 显式内缩优先；没有显式设置时，仅圆屏上的文案需要留白。 */
+    public static boolean shouldInset(boolean explicit, boolean stored, boolean roundUi, boolean pageTips) {
+        return explicit ? stored : roundUi && pageTips;
     }
 
     /**
@@ -361,33 +361,36 @@ public final class ScreenCenterScroll {
             detachTips(list);
             return;
         }
-        if (alreadyApplied) {
-            return;
+        if (!alreadyApplied) {
+            list.setClipToPadding(false);
+            list.setPadding(targetLeft, targetTop, targetRight, targetBottom);
+            list.setTag(R.id.screen_center_applied,
+                    new int[]{targetLeft, targetTop, targetRight, targetBottom});
         }
-
-        list.setClipToPadding(false);
-        list.setPadding(targetLeft, targetTop, targetRight, targetBottom);
-        list.setTag(R.id.screen_center_applied,
-                new int[]{targetLeft, targetTop, targetRight, targetBottom});
-        attachTipsIfNeeded(list);
+        if (centerTips) attachTipsIfNeeded(list);
+        else detachTips(list);
     }
 
-    /**
-     * 测33：只给列表挂 tips 装饰、不改 padding 也不应用正中滚动。
-     * 供私信页这类「取消居中滚动但仍要显示 tips」的页面显式调用。
-     */
-    public static void attachTipsOnly(RecyclerView list) {
-        attachTipsIfNeeded(list);
+    /** 消息会话列表只加文案专用顶部留白，不使用常规的上下内缩。 */
+    public static void applyMessageTips(RecyclerView list) {
+        if (list == null) return;
+        boolean enabled = SharedPreferencesUtil.pageEchoTipsEnabled() && shouldInset(list.getContext());
+        int top = enabled ? gapPixels(list.getResources()) : 0;
+        applyPadding(list, originalPadding(list), top, 0);
     }
 
     /**
      * 测32：tips 从「画在背景」改为 {@link CenterGapTipsDecoration} 挂在 RecyclerView 上，
      * 文字随内容滚动、不遮卡片。搜索/设置页不挂；ScrollView 无 ItemDecoration 能力，不挂。
-     * 私信页（测33 起要显示 tips）不走正中滚动，由页面显式调 {@link #attachTipsOnly}。
+     * 消息页的文案留白由 {@link #applyMessageTips} 单独管理。
      */
     private static void attachTipsIfNeeded(ViewGroup list) {
         if (!(list instanceof RecyclerView)) return;
         RecyclerView rv = (RecyclerView) list;
+        if (!SharedPreferencesUtil.pageEchoTipsEnabled()) {
+            detachTips(rv);
+            return;
+        }
         if (rv.getTag(R.id.screen_center_tips_decoration) != null) return; //幂等
         android.content.Context ctx = rv.getContext();
         String page = ctx == null || ctx.getClass() == null
