@@ -269,19 +269,6 @@ TEST_CSV=$(IFS=,; echo "${QUALIFIED_CLASSES[*]}")
 # 若重复使用 host 报告目录，不允许上一轮 XML 使本轮未产出报告的运行通过。
 rm -f -- "$REPORT/TEST-ui-smoke.xml" "$REPORT/ui-report/TEST-ui-smoke.xml"
 stage "run instrumentation: $TEST_CSV"
-# Wear 模拟器上 ActivityScenario 存在随机竞态：相邻测试的生命周期事件偶发交错，
-# 使 startActivitySync/waitForIdleSync 卡死（命中用例每次不同，成功基线证明功能正常）。
-# 最多跑 2 轮，任一轮全绿即通过；真实回归每轮都会失败，不会被掩盖。
-MAX_UI_ROUNDS=2
-UI_ROUND=1
-while :; do
-stage "instrumentation round $UI_ROUND/$MAX_UI_ROUNDS"
-if (( UI_ROUND > 1 )); then
-    # 重跑前恢复隔离 prefs 并清理残留进程，避免上一轮测试改写的状态影响本轮。
-    adb shell am force-stop "$TEST_PKG" >/dev/null 2>&1 || true
-    adb shell "run-as $PKG sh -c 'cp /data/local/tmp/rebili-ui-prefs.xml shared_prefs/default.xml && chmod 600 shared_prefs/default.xml'" >/dev/null 2>&1 || true
-    rm -f -- "$REPORT/TEST-ui-smoke.xml" "$REPORT/ui-report/TEST-ui-smoke.xml"
-fi
 adb logcat -c || true
 set +e
 timeout 1200 adb shell am instrument -w -r \
@@ -347,14 +334,6 @@ python3 scripts/ui/make-report.py \
     --commit "${GITHUB_SHA:-}" \
     --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
 cat "$REPORT/report-build.txt"
-
-# 全绿(0)或基础设施失败(2)不重试；仅有失败用例(1)且还有轮次时重跑一次。
-if (( REPORT_EXIT == 0 )) || (( REPORT_EXIT != 1 )) || (( UI_ROUND >= MAX_UI_ROUNDS )); then
-    break
-fi
-stage "UI 本轮存在失败用例，准备第 $((UI_ROUND+1)) 轮重试"
-UI_ROUND=$((UI_ROUND+1))
-done
 
 # Reuse the already running hosted round-watch emulator; no other matrix entry/event changes.
 # The existing UI suite must pass first, and the fixture itself is a real additional gate.

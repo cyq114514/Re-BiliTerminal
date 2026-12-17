@@ -647,6 +647,7 @@ public class PrivateMsgActivity extends BaseActivity {
         refreshTicker.stop();
         composeHandler.removeCallbacks(restoreComposeButton);
         programmaticScrollHandler.removeCallbacks(clearProgrammaticScroll);
+        programmaticScroll = false;
         if (bowSendButton != null) {
             bowSendButton.setVisibility(View.VISIBLE);
             qookieScrollDistance = 0;
@@ -766,9 +767,9 @@ public class PrivateMsgActivity extends BaseActivity {
         int added = 0;
         //测37：插入新消息与随后的自动置底都是程序性滚动，期间 onScrolled 的 dy
         //不应当成「用户在翻消息」收起输入区；先置标记，滚动稳定后再清。
-        if (!newList.isEmpty()) beginProgrammaticScroll();
         for (PrivateMessage msg : newList) {
             if (msg == null || !seen.add(PrivateMsgAdapter.keyOf(msg))) continue;
+            if (added == 0) beginProgrammaticScroll();
             list.add(msg);
             adapter.notifyItemInserted(list.size() - 1);
             added++;

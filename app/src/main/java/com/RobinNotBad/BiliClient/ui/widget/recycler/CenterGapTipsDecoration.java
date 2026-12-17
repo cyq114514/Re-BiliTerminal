@@ -48,7 +48,8 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
     private ValueAnimator marqueeAnimator;
     private java.lang.ref.WeakReference<RecyclerView> marqueeRef;
     //上游复核：提示滚出留白区后不再空转刷新；轻触弹窗、拖动不算点击。
-    private boolean tipVisible;
+    private float visibleTextWidth;
+    private long animatorDurationMs;
     private float downX = Float.MIN_VALUE, downY = Float.MIN_VALUE;
     //保存 attach 时注册的监听器引用，供 detach 时成对移除，避免开关切换反复叠加监听器（闭环）。
     private RecyclerView.OnItemTouchListener touchListener;
@@ -156,7 +157,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         if (count <= 0 || childCount == 0) {
             topRect.setEmpty();
             bottomRect.setEmpty();
-            tipVisible = false;
+            visibleTextWidth = 0f;
             stopAnim();
             return;
         }
@@ -172,7 +173,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
             int bottom = first.getTop();
             if (bottom > top) {
                 drawTipLine(c, topLine, top, bottom, baselineOffset, parent.getWidth());
-                topRect.set(0, top, parent.getWidth(), bottom);
+                setVisibleTipRect(topRect, topLine, top, bottom, parent.getWidth(), parent.getHeight());
             } else {
                 topRect.setEmpty();
             }
@@ -187,7 +188,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
             int bottom = top + padBottom;
             if (bottom > top) {
                 drawTipLine(c, bottomLine, top, bottom, baselineOffset, parent.getWidth());
-                bottomRect.set(0, top, parent.getWidth(), bottom);
+                setVisibleTipRect(bottomRect, bottomLine, top, bottom, parent.getWidth(), parent.getHeight());
             } else {
                 bottomRect.setEmpty();
             }
@@ -195,9 +196,17 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
             bottomRect.setEmpty();
         }
         //上游复核：提示不在屏幕上就停掉动画，避免持续 invalidate 整张列表耗电/掉帧。
-        tipVisible = topRect.height() > 0 || bottomRect.height() > 0;
-        if (tipVisible) ensureMarquee();
-        else stopAnim();
+        visibleTextWidth = Math.max(topRect.isEmpty() ? 0f : textPaint.measureText(topLine),
+                bottomRect.isEmpty() ? 0f : textPaint.measureText(bottomLine));
+        ensureMarquee();
+    }
+
+    static void setVisibleTipRect(Rect rect, String line, int top, int bottom, int width, int height) {
+        rect.setEmpty();
+        if (line != null && !line.isEmpty() && width > 0 && height > 0
+                && Math.max(top, 0) < Math.min(bottom, height)) {
+            rect.set(0, Math.max(top, 0), width, Math.min(bottom, height));
+        }
     }
 
     /** 绘制单行 tips：短文案静态居中，超长文案按 marquee_enable 跑马灯滚动（关闭则截断）。 */
@@ -286,7 +295,7 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
      */
     public void detach(RecyclerView list) {
         stopAnim();
-        tipVisible = false;
+        visibleTextWidth = 0f;
         downX = downY = Float.MIN_VALUE;
         if (touchListener != null) {
             try { list.removeOnItemTouchListener(touchListener); } catch (Throwable ignored) { }
@@ -336,38 +345,32 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
 
     /** 确认有超长文案且提示可见、页面在前台时才启动动画（短文案/离屏/后台不空转）。 */
     private void ensureMarquee() {
-        if (!marqueeEnabled || marqueeAnimator != null || marqueeRef == null) return;
-        if (!marqueeAllowed(tipVisible, hostForeground())) {
+        if (!marqueeEnabled || marqueeRef == null) return;
+        RecyclerView rv = marqueeRef.get();
+        if (rv == null || !marqueeAllowed(visibleTextWidth > 0f, hostForeground())
+                || !needsMarquee(visibleTextWidth, rv.getWidth(), dp(16))) {
             stopAnim();
             return;
         }
-        RecyclerView rv = marqueeRef.get();
-        if (rv == null || rv.getWidth() <= 0) return;
-        float widest = Math.max(textPaint.measureText(topLine), textPaint.measureText(bottomLine));
-        if (!needsMarquee(widest, rv.getWidth(), dp(16))) return; //放得下，保持静态
-        startAnim(marqueeRef);
-    }
-
-    private void startAnim(final java.lang.ref.WeakReference<RecyclerView> ref) {
+        long duration = marqueeDurationMs(visibleTextWidth, rv.getWidth() - dp(16), density);
+        if (marqueeAnimator != null && animatorDurationMs == duration) return;
         stopAnim();
+        animatorDurationMs = duration;
         marqueeAnimator = ValueAnimator.ofFloat(0f, 1f);
-        //恒线速度：时长正比于实际滚动位移(textWidth+viewWidth)，长短文案速度一致。
-        float widest = Math.max(textPaint.measureText(topLine), textPaint.measureText(bottomLine));
-        RecyclerView rv = ref.get();
-        int viewWidthPx = rv == null ? 0 : rv.getWidth();
-        long durationMs = marqueeDurationMs(widest, viewWidthPx, density);
-        marqueeAnimator.setDuration(durationMs);
+        marqueeAnimator.setDuration(duration);
+        final java.lang.ref.WeakReference<RecyclerView> ref = marqueeRef;
         marqueeAnimator.setInterpolator(new LinearInterpolator());
         marqueeAnimator.setRepeatCount(ValueAnimator.INFINITE);
         marqueeAnimator.addUpdateListener(a -> {
-            if (!marqueeAllowed(tipVisible, hostForeground())) {
+            RecyclerView view = ref.get();
+            if (view == null || !marqueeAllowed(visibleTextWidth > 0f, hostForeground())) {
                 stopAnim();
                 return;
             }
             marqueePhase = (float) a.getAnimatedValue();
             //直接 invalidate 整张列表：invalidateItemDecorations 在部分页面/
             //某些机型上不会触发重绘，表现成「不滚页面跑马灯就停住」。
-            if (rv != null) rv.invalidate();
+            view.invalidate();
         });
         marqueeAnimator.start();
     }

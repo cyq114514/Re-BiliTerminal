@@ -55,6 +55,19 @@ public class CenterGapTipsDecorationTest {
     }
 
     @Test
+    public void emptyAndOffscreenTipsDoNotContributeVisibleBounds() {
+        Rect rect = new Rect(0, 0, 100, 20);
+        CenterGapTipsDecoration.setVisibleTipRect(rect, "", 0, 20, 100, 100);
+        assertTrue(rect.isEmpty());
+        CenterGapTipsDecoration.setVisibleTipRect(rect, "提示", -40, 0, 100, 100);
+        assertTrue(rect.isEmpty());
+        CenterGapTipsDecoration.setVisibleTipRect(rect, "提示", 100, 140, 100, 100);
+        assertTrue(rect.isEmpty());
+        CenterGapTipsDecoration.setVisibleTipRect(rect, "提示", 92, 110, 100, 100);
+        assertEquals(new Rect(0, 92, 100, 100), rect);
+    }
+
+    @Test
     public void hiddenPagesDoNotShowTips() {
         //搜索页 / 设置页 / 发私信页不显示 tips（测36）
         assertFalse(CenterGapTipsDecoration.showTipsOn("SearchActivity"));

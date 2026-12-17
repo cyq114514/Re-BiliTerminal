@@ -34,6 +34,7 @@ import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.cast.CastSession;
 import com.RobinNotBad.BiliClient.cast.DlnaDevice;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
 import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioQueueActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
@@ -51,6 +52,7 @@ import com.RobinNotBad.BiliClient.model.ContentType;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.Stats;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
+import com.RobinNotBad.BiliClient.util.RoundQookie;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
@@ -68,6 +70,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertNotNull;
@@ -163,6 +166,159 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     @Test(timeout = 180000)
     public void menuPage() {
         smokePage("menu", MenuActivity.class, new Intent(context, MenuActivity.class));
+    }
+
+    /** The standard-menu fixture leaves the wheel disabled. Exercise a new theme selection separately. */
+    @Test(timeout = 180000)
+    public void qookieMenuPagesAndOpensSettingsOnRoundOnly() throws Exception {
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        Map<String, ?> before = prefs.getAll();
+        boolean round = context.getResources().getConfiguration().isScreenRound();
+        String name = round ? "qookie-wheel" : "qookie-square-menu";
+        String[] fixtureKeys = {
+                SharedPreferencesUtil.QOOKIE_MENU_ENABLE, SharedPreferencesUtil.QOOKIE_MENU_STYLE,
+                SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, SharedPreferencesUtil.PLAYER_UI_STYLE,
+                SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, SharedPreferencesUtil.NEW_UI_DESIGN,
+                ScreenProfile.KEY_ROUND_ENABLED, ScreenProfile.KEY_MODE, SharedPreferencesUtil.MENU_SORT,
+                SharedPreferencesUtil.mid, "menu_popular", "menu_hotsearch", "menu_short_video", "menu_bangumi"
+        };
+        try {
+            // Guest login occupies index 0; Settings is first on page 2, after five public pages.
+            assertTrue(prefs.edit().remove(SharedPreferencesUtil.QOOKIE_MENU_ENABLE)
+                    .putInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0)
+                    .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
+                    .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true)
+                    .putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO)
+                    .putLong(SharedPreferencesUtil.mid, 0)
+                    .putString(SharedPreferencesUtil.MENU_SORT,
+                            "recommend;popular;hotsearch;short_video;bangumi;settings;search;local")
+                    .putBoolean("menu_popular", true).putBoolean("menu_hotsearch", true)
+                    .putBoolean("menu_short_video", true).putBoolean("menu_bangumi", true)
+                    .commit());
+            RoundQookie.setStyle(prefs, 2);
+            assertTrue("全新启用 Qookie 必须打开轮盘偏好",
+                    prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
+            Intent intent = new Intent(context, MenuActivity.class);
+            try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
+                if (!round) {
+                    assertRootVisible(name, scenario, 8000);
+                    scenario.onActivity(activity -> {
+                        assertTrue("方屏保留标准菜单", activity.findViewById(R.id.menu_grid).isShown());
+                        assertTrue("方屏保留原标题栏", activity.findViewById(R.id.top).isShown());
+                    });
+                    capture(name);
+                } else {
+                    Field page = MenuActivity.class.getDeclaredField("wheelPage");
+                    page.setAccessible(true);
+                    int[] target = new int[2];
+                    int[] next = new int[2];
+                    int[] prev = new int[2];
+                    long deadline = SystemClock.uptimeMillis() + 8000;
+                    AtomicBoolean ready = new AtomicBoolean();
+                    while (!ready.get() && SystemClock.uptimeMillis() < deadline) {
+                        wake();
+                        scenario.onActivity(activity -> {
+                            WheelMenuView wheel = findWheel(activity.getWindow().getDecorView());
+                            if (wheel == null || !wheel.isShown() || wheel.getWidth() <= 0
+                                    || wheel.getHeight() <= 0 || wheel.getScaleX() < .995f) return;
+                            assertTrue("轮盘启用后不显示普通菜单", !activity.findViewById(R.id.menu_grid).isShown());
+                            assertTrue("全屏轮盘不显示原顶栏", !activity.findViewById(R.id.top).isShown());
+                            wheelSlotCenter(wheel, 4, next);
+                            wheelSlotCenter(wheel, 0, prev);
+                            wheelSlotCenter(wheel, 1, target);
+                            ready.set(true);
+                        });
+                        if (!ready.get()) SystemClock.sleep(100);
+                    }
+                    assertTrue("圆屏 Qookie 轮盘未就绪", ready.get());
+                    assertWheelPage(scenario, page, 0);
+                    capture(name + "-first");
+                    assertTrue("无法点击下翻", device.click(next[0], next[1]));
+                    assertWheelPage(scenario, page, 1);
+                    capture(name + "-second");
+                    assertTrue("无法点击上翻", device.click(prev[0], prev[1]));
+                    assertWheelPage(scenario, page, 0);
+                    assertTrue("无法再次下翻", device.click(next[0], next[1]));
+                    assertWheelPage(scenario, page, 1);
+                    assertTrue("无法点击第二页设置", device.click(target[0], target[1]));
+                    ActivityLifecycleMonitor monitor = ActivityLifecycleMonitorRegistry.getInstance();
+                    AtomicBoolean routed = new AtomicBoolean();
+                    long routeDeadline = SystemClock.uptimeMillis() + 5000;
+                    while (!routed.get() && SystemClock.uptimeMillis() < routeDeadline) {
+                        wake();
+                        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                            for (Activity activity : monitor.getActivitiesInStage(Stage.RESUMED)) {
+                                if (activity instanceof SettingMainActivity) {
+                                    routed.set(true);
+                                    activity.finish();
+                                    break;
+                                }
+                            }
+                        });
+                        if (!routed.get()) SystemClock.sleep(100);
+                    }
+                    assertTrue("轮盘第二页点选未进入设置", routed.get());
+                }
+            }
+
+            prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false).commit();
+            RoundQookie.setStyle(prefs, 2);
+            assertTrue("切主题不能覆盖显式关闭",
+                    !prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true));
+            try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
+                assertRootVisible(name + "-disabled", scenario, 8000);
+                scenario.onActivity(activity -> {
+                    assertTrue("关闭轮盘后恢复普通菜单", activity.findViewById(R.id.menu_grid).isShown());
+                    assertTrue("关闭轮盘后恢复顶栏", activity.findViewById(R.id.top).isShown());
+                });
+            }
+        } catch (Throwable failure) {
+            dumpFailure(name);
+            capture(name + "-FAILED");
+            throw failure;
+        } finally {
+            SharedPreferences.Editor edit = prefs.edit();
+            for (String key : fixtureKeys) {
+                Object value = before.get(key);
+                if (value instanceof Boolean) edit.putBoolean(key, (Boolean) value);
+                else if (value instanceof Integer) edit.putInt(key, (Integer) value);
+                else if (value instanceof Long) edit.putLong(key, (Long) value);
+                else if (value instanceof String) edit.putString(key, (String) value);
+                else edit.remove(key);
+            }
+            edit.commit();
+        }
+    }
+
+    private static WheelMenuView findWheel(View view) {
+        if (view instanceof WheelMenuView) return (WheelMenuView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup children = (ViewGroup) view;
+            for (int i = 0; i < children.getChildCount(); i++) {
+                WheelMenuView found = findWheel(children.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static void wheelSlotCenter(WheelMenuView wheel, int slot, int[] point) {
+        wheel.getLocationOnScreen(point);
+        double angle = Math.toRadians(WheelMenuView.START_ANGLE + slot * WheelMenuView.STEP_ANGLE);
+        float radius = Math.min(wheel.getWidth(), wheel.getHeight()) * WheelMenuView.MENU_SCALE_BOOST
+                * WheelMenuView.BUTTON_RING / WheelMenuView.DESIGN;
+        point[0] += Math.round(wheel.getWidth() / 2f + radius * (float) Math.cos(angle));
+        point[1] += Math.round(wheel.getHeight() / 2f + radius * (float) Math.sin(angle));
+    }
+
+    private static void assertWheelPage(ActivityScenario<MenuActivity> scenario, Field page, int expected) {
+        scenario.onActivity(activity -> {
+            try {
+                assertTrue("轮盘页码应为 " + expected, page.getInt(activity) == expected);
+            } catch (IllegalAccessException e) {
+                throw new AssertionError(e);
+            }
+        });
     }
 
     @Test(timeout = 180000)
@@ -510,7 +666,10 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     // 用 decor content 作为根：部分页面（Wear 菜单/搜索）会隐藏/替换 topbar，
                     // 页面是否真的渲染出来应由 content 判断；页面内的 pageName 另行校验。
                     View root = activity.findViewById(android.R.id.content);
-                    visible.set(root != null && root.isShown());
+                    TextView pageName = activity.findViewById(R.id.pageName);
+                    Rect bounds = new Rect();
+                    visible.set(root != null && root.isShown() && root.getGlobalVisibleRect(bounds)
+                            && (pageName == null || pageName.isShown()));
                 });
             } catch (Throwable t) {
                 destroyed.set(true);
@@ -530,15 +689,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     assertTrue(name + "：根视图超出屏幕上边界", rect.top >= 0);
                     assertTrue(name + "：根视图超出屏幕下边界", rect.bottom <= root.getRootView().getHeight());
                     TextView pageName = activity.findViewById(R.id.pageName);
-                    //Wear 圆屏从 ambient/锁屏恢复时，顶栏 isShown() 可能比 content 晚一两帧；
-                    //短暂重试再判定，验证目标（标题必须可见）不变，避免设备瞬时状态误报。
-                    if (pageName != null && !pageName.isShown()) {
-                        for (int retry = 0; retry < 20 && !pageName.isShown(); retry++) {
-                            wake();
-                            SystemClock.sleep(100);
-                        }
-                        assertTrue(name + "：pageName 不可见", pageName.isShown());
-                    }
+                    if (pageName != null) assertTrue(name + "：pageName 不可见", pageName.isShown());
                     assertRoundSafe(name, activity);
                     if (activity instanceof RecommendActivity) {
                         assertRecommendRefreshControls(activity);
@@ -549,7 +700,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             SystemClock.sleep(250);
         }
         if (destroyed.get()) throw new AssertionError(name + "：Activity 在根视图可见前被销毁（检查页面启动参数/服务状态）");
-        throw new AssertionError(name + "：根视图在 " + timeoutMs + "ms 内仍不可见");
+        throw new AssertionError(name + "：根视图或标题在 " + timeoutMs + "ms 内仍不可见");
     }
 
     /**

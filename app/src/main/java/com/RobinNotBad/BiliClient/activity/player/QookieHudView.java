@@ -1139,10 +1139,6 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                     slotBoundIdx[i] = idx;
                     slotBoundAction[i] = ma;
                 }
-                // 先渐隐，再退出命中区域。布局以渐隐终点计算最坏情况下的间隙。
-                float alpha = slotFadeAlpha(angle);
-                b.setAlpha(alpha);
-                b.setVisibility(alpha <= 0.01f ? View.INVISIBLE : View.VISIBLE);
             } else {
                 b.setVisibility(View.GONE);
                 slotBoundIdx[i] = Integer.MIN_VALUE;
@@ -1191,6 +1187,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //此前测29 用 slotRadius*2 把展开按钮缩到约主按钮一半，用户明确要求改回同尺寸。
             slot.setPadding(dp(6), dp(6), dp(6), dp(6));
             placeOnOrbit(slot, slotAngles[i], d, d);
+            if (slotBoundIdx[i] != Integer.MIN_VALUE) {
+                // 固定键绘制在槽位之上。中心被遮住的槽位不能保留为可见、却点到固定键。
+                // 只按中心判断：边缘相交但中心仍可达的槽位保持可点，靠近遮挡时渐隐。
+                float alpha = slotFadeAlpha(slotAngles[i]) * moreSlotCenterClearance(slot);
+                slot.setAlpha(alpha);
+                slot.setVisibility(alpha <= 0.01f ? View.INVISIBLE : View.VISIBLE);
+            }
         }
         // 左侧进度面板：两个按钮与主按钮同尺寸，镜像布置在左侧 ±146°（与右侧弧槽对称）
         for (int i = 0; i < seekSlots.length; i++) {
@@ -1238,6 +1241,20 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                 cy + (int) (94 * scale) - textOnline.getMeasuredHeight() / 2);
     }
     private void measureText(TextView t) { t.measure(0, 0); }
+    private float moreSlotCenterClearance(View slot) {
+        int x = slot.getLeft() + slot.getWidth() / 2;
+        int y = slot.getTop() + slot.getHeight() / 2;
+        int margin = Math.max(1, btnR / 3);
+        for (ImageButton fixed : orbitButtons) {
+            if (fixed == null || fixed.getVisibility() != View.VISIBLE || fixed.getWidth() <= 0) continue;
+            int dx = Math.max(fixed.getLeft() - x, x - fixed.getRight() + 1);
+            int dy = Math.max(fixed.getTop() - y, y - fixed.getBottom() + 1);
+            // Android 触控矩形右侧与下侧为开区间。
+            margin = Math.min(margin, Math.max(dx, dy));
+        }
+        return Math.max(0, margin) / (float) Math.max(1, btnR / 3);
+    }
+
     private void placeOnOrbit(View v, int deg, int w, int h) { placeOnOrbit(v, (float) deg, w, h); }
     private void placeOnOrbit(View v, float deg, int w, int h) {
         double rad = Math.toRadians(deg);

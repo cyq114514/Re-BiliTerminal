@@ -235,6 +235,7 @@ public class BiliTerminal extends Application {
 
                 @Override
                 public void onActivityPaused(@NonNull Activity activity) {
+                    GlobalUnreadBubble.onHostPaused(activity);
                 }
 
                 @Override

@@ -162,8 +162,12 @@ public class QookieHudViewTest {
         ImageButton[] orbitButtons = (ImageButton[]) orbitField.get(hud);
         java.lang.reflect.Method offset = QookieHudView.class.getDeclaredMethod("setScrollOffset", float.class);
         offset.setAccessible(true);
+        Field anglesField = QookieHudView.class.getDeclaredField("slotAngles");
+        anglesField.setAccessible(true);
+        float[] angles = (float[]) anglesField.get(hud);
         hud.setMoreOpened(true);
         boolean sawFade = false;
+        boolean sawCovered = false, sawClickableCenter = false, sawReachableOverlap = false;
         for (int[] size : new int[][]{{160, 160}, {240, 280}, {384, 384}, {800, 480}}) {
             int width = View.MeasureSpec.makeMeasureSpec(size[0], View.MeasureSpec.EXACTLY);
             int height = View.MeasureSpec.makeMeasureSpec(size[1], View.MeasureSpec.EXACTLY);
@@ -181,7 +185,26 @@ public class QookieHudViewTest {
                 assertTrue("应有可见主按钮作为尺寸基准", mainW > 0 && mainH > 0);
                 for (int i = 0; i < slots.length; i++) {
                     ImageButton slot = slots[i];
+                    int x = slot.getLeft() + slot.getWidth() / 2;
+                    int y = slot.getTop() + slot.getHeight() / 2;
+                    boolean covered = false, intersects = false;
+                    for (ImageButton fixed : orbitButtons) {
+                        if (fixed == null || fixed.getVisibility() != View.VISIBLE) continue;
+                        covered |= x >= fixed.getLeft() && x < fixed.getRight()
+                                && y >= fixed.getTop() && y < fixed.getBottom();
+                        intersects |= slot.getLeft() < fixed.getRight() && fixed.getLeft() < slot.getRight()
+                                && slot.getTop() < fixed.getBottom() && fixed.getTop() < slot.getBottom();
+                    }
+                    if (covered && QookieHudView.slotFadeAlpha(angles[i]) > 0f
+                            && slot.getVisibility() != View.GONE) {
+                        sawCovered = true;
+                        assertEquals("固定键挡住中心时不能显示一个无法点中的槽", View.INVISIBLE, slot.getVisibility());
+                    }
                     if (slot.getVisibility() != View.VISIBLE) continue;
+                    assertFalse("可见按钮中心必须能收到点击", covered);
+                    assertTrue(slot.isClickable());
+                    sawClickableCenter |= Math.abs(angles[i]) <= 12f;
+                    sawReachableOverlap |= intersects;
                     assertTrue("更多按钮应已布局", slot.getWidth() > 0);
                     sawFade |= slot.getAlpha() > 0f && slot.getAlpha() < 1f;
                     assertEquals("更多按钮宽度应与主按钮相同", mainW, slot.getWidth());
@@ -190,6 +213,9 @@ public class QookieHudViewTest {
             }
         }
         assertTrue("at least one fading slot was laid out", sawFade);
+        assertTrue("覆盖到固定键挡住槽位中心的场景", sawCovered);
+        assertTrue("常规中心区域仍有可点击槽位", sawClickableCenter);
+        assertTrue("边缘相交但中心可点的槽位仍可见", sawReachableOverlap);
     }
 
     @Test
