@@ -8,6 +8,8 @@ import android.content.SharedPreferences;
 
 import androidx.test.core.app.ApplicationProvider;
 
+import com.RobinNotBad.BiliClient.BuildConfig;
+
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -84,6 +86,15 @@ public class CrashUploadConsentTest {
     @Test public void statisticsAndCrashUploadsRequireSeparateConsent() throws Exception {
         JSONObject report = new JSONObject();
         prefs.edit().putBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, true).commit();
+        if (BuildConfig.DASH_CORE_LAB) {
+            prefs.edit().putBoolean(KEY, true).commit();
+            assertFalse(CrashReportUtil.isEnabled());
+            assertFalse(CrashReportUtil.isUsageStatsEnabled());
+            assertFalse(CrashUploader.postUsageStats(context, report));
+            assertFalse(CrashUploader.submit(context, report));
+            assertEquals(0, posts.get());
+            return;
+        }
         assertTrue(CrashUploader.postUsageStats(context, report));
         assertFalse(CrashUploader.submit(context, report));
         assertEquals(1, posts.get());
@@ -121,6 +132,13 @@ public class CrashUploadConsentTest {
         assertNotNull(queued);
         CrashUploader.flushPending(context);
 
+        if (BuildConfig.DASH_CORE_LAB) {
+            assertFalse(CrashReportUtil.isEnabled());
+            assertEquals(0, posts.get());
+            assertTrue(queued.isFile());
+            assertFalse(new File(queued.getPath() + ".fail").exists());
+            return;
+        }
         assertEquals(1, posts.get());
         assertTrue(canceled.get());
         assertTrue(queued.isFile());

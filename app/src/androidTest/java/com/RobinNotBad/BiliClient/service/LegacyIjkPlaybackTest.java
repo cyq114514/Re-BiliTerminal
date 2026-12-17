@@ -30,6 +30,16 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         int code = Activity.RESULT_CANCELED;
         try {
             waitForIdleSync(); // Application.attachBaseContext installs the target's secondary DEX files.
+            if ("1".equals(arguments.getString("indexedFixture"))) {
+                // Resolve only after the target Application has installed its secondary DEX files.
+                Class<?> audit = getClass().getClassLoader().loadClass(
+                        "com.RobinNotBad.BiliClient.service.dashqa.FixtureDecoder");
+                String evidence = (String) audit.getMethod("run", Instrumentation.class, Bundle.class)
+                        .invoke(null, this, arguments);
+                result.putString("stream", "\n" + evidence + "\n");
+                code = Activity.RESULT_OK;
+                return; // finally still finishes the instrumentation exactly once.
+            }
             ClassLoader loader = getTargetContext().getClassLoader();
             Class<?> backend = loader.loadClass("com.RobinNotBad.BiliClient.util.IjkBackend");
             String fixture = arguments.getString("kitkatFixture");
@@ -123,3 +133,4 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         if (!unified) throw new AssertionError("Unified IJK is missing from process mappings");
     }
 }
+

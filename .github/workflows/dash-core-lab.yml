@@ -1,0 +1,95 @@
+name: DASH core lab (isolated APK and device evidence)
+
+on:
+  push:
+    branches: [feature/dash-classic-core]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dash-core-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: bash scripts/ci-prepare-sdk.sh
+      - name: Build and test lab with disposable signing key
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          keytool -genkeypair -storetype JKS -keystore "$RUNNER_TEMP/core.jks" -alias dash-core-lab \
+            -storepass temporary-dash-core-lab -keypass temporary-dash-core-lab -keyalg RSA -keysize 2048 \
+            -validity 60 -dname 'CN=Re DASH core test' -noprompt
+          ./gradlew -PdashCoreLab -PkitkatIjkTest -PdashCoreLabKeyPath="$RUNNER_TEMP/core.jks" \
+            :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Verify separate app ID, native ABIs and Android 4.4 signature
+        run: |
+          set -euo pipefail
+          mkdir -p dash-core-artifact
+          cp app/build/outputs/apk/release/app-release.apk dash-core-artifact/Re-DASH-core-lab-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dash-core-artifact/DASH-core-harness-debug.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk dash-core-artifact/DASH-core-harness-tests.apk
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          bt="$(find "$sdk/build-tools" -name apksigner -print | sort -V | tail -1)"
+          apk=dash-core-artifact/Re-DASH-core-lab-release.apk
+          "$bt" verify --min-sdk-version 19 --verbose "$apk" | tee dash-core-artifact/signing.txt
+          grep -F 'Verified using v1 scheme (JAR signing): true' dash-core-artifact/signing.txt
+          "${bt%/*}/aapt" dump badging "$apk" | grep -F "package: name='com.RobinNotBad.BiliClient.re.dashcorelab'"
+          python3 scripts/ijk-api19/verify-ijk-package.py "$apk" armeabi-v7a x86
+          printf '%s\n' "$GITHUB_SHA" > dash-core-artifact/SOURCE-COMMIT.txt
+          (cd dash-core-artifact; sha256sum ./*.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dash-core-artifact
+          path: dash-core-artifact/
+          if-no-files-found: error
+          retention-days: 7
+  device:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [19, 21, 28]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dash-core-artifact
+          path: dash-core-artifact
+      - name: Enable KVM and install media fixture tools
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-core-artifact/Re-DASH-core-lab-release.apk dash-core-artifact/DASH-core-harness-debug.apk dash-core-artifact/DASH-core-harness-tests.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dash-core-api-${{ matrix.api }}
+          path: dash-core-qa-device/
+          if-no-files-found: warn
+          retention-days: 7

@@ -5,6 +5,8 @@ import android.content.Context;
 import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.DashCoreLabTrace;
 import com.RobinNotBad.BiliClient.activity.player.PlayerSubtitlePreference;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
@@ -151,6 +153,13 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
         sectionList.add(new SettingSection("switch", "启用 DASH 播放", IjkBackend.DASH_KEY,
                 "默认关闭。手动开启后，普通视频和番剧可使用分轨播放；遇到播放异常可关闭，改用 MP4。",
                 String.valueOf(IjkBackend.dashDefault())));
+        if (BuildConfig.DASH_CORE_LAB) {
+            sectionList.add(new SettingSection("choose_dialog", "DASH 实现", DashCoreLabTrace.KEY_MODE,
+                    "只对开启 DASH 的普通视频和番剧生效；重新打开视频后应用。", "0",
+                    new String[]{"原版 DASH", "新版 DASH（哔哩经典架构）"}));
+            sectionList.add(new SettingSection("open", "导出 DASH 诊断", DashCoreExportActivity.class.getName(),
+                    "日志只保存在本地，由你主动分享。", ""));
+        }
         sectionList.add(new SettingSection("choose", "显示方式", "player_display",
                 context.getString(R.string.desc_display),
                 String.valueOf(Build.VERSION.SDK_INT < 26),

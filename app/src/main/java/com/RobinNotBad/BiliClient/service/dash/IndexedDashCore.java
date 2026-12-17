@@ -1,0 +1,288 @@
+package com.RobinNotBad.BiliClient.service.dash;
+
+import java.io.BufferedInputStream;
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import okhttp3.OkHttpClient;
+
+/**
+ * IJK loopback source for two *fixed* representations, inspired by BiliClassic LocalStreamProxy.
+ * A session token restricts the listener to its tracks; never accepts an upstream address from a peer.
+ * Indexed MPD resources are virtual files with strictly bounded extents in the original media.
+ */
+public final class IndexedDashCore implements Closeable {
+    /** Event names are fixed below or in IndexedTransport. No user data/URLs are accepted. */
+    public interface Listener { void onEvent(String name,boolean video,long requestId,long x,long y,long z); }
+
+    public static final class Track {
+        final List<String> urls;
+        final int bandwidth;
+        final String codecs, initialization, indexRange;
+        public Track(List<String> urls,int bandwidth,String codecs,String initialization,String indexRange) {
+            this.urls=urls==null?Collections.<String>emptyList():new ArrayList<>(urls);
+            this.bandwidth=bandwidth; this.codecs=codecs; this.initialization=initialization; this.indexRange=indexRange;
+        }
+    }
+    private static final int MAX_PREFIX=256*1024, PROBE=64*1024;
+    private static final long PREPARE_MS=1800;
+    private static final class Resource {
+        final boolean video; final Track spec;
+        final IndexedTransport.Track source;
+        Resource(boolean v, Track s, IndexedTransport.Policy policy) throws IOException {
+            if(s==null) throw new IOException("two tracks required");
+            spec=s;video=v;source=new IndexedTransport.Track(v,s.urls,policy);
+        }
+        String name() {return video?"v.mp4":"a.m4a";}
+    }
+    private static final class Ready {
+        final DashManifest.Track track;
+        final DashIndex.Hints hints;
+        final DashIndex.Sidx sidx;
+        final long offset;
+        final byte[] seed;
+        Ready(DashManifest.Track t,DashIndex.Hints h,DashIndex.Sidx s,long o,byte[] b) {
+            track=t; hints=h; sidx=s; offset=o; seed=b;
+        }
+    }
+    private static final class State {
+        final byte[] mpd;
+        final Ready video,audio;
+        State(String xml,Ready v,Ready a) {mpd=xml.getBytes(StandardCharsets.UTF_8);video=v;audio=a;}
+    }
+    final IndexedTransport media,index;
+    final Resource video,audio;
+    final ServerSocket server;
+    final String path="/"+UUID.randomUUID().toString()+"/";
+    final long durationMs;
+    final AtomicBoolean closing=new AtomicBoolean();
+    final Set<Socket> peers=Collections.synchronizedSet(new HashSet<Socket>());
+    final ExecutorService prep=Executors.newFixedThreadPool(2);
+    final ThreadPoolExecutor workers=new ThreadPoolExecutor(4,4,0,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(4));
+    final Future<Ready> vf,af;
+    final long prepareStarted;
+    volatile State published;
+
+    public static IndexedDashCore start(Track v,Track a,long durationMs,Listener diag) throws IOException {
+        return new IndexedDashCore(v,a,durationMs,diag,IndexedTransport.Client.BASE,IndexedTransport.POLICY);
+    }
+    IndexedDashCore(Track vs,Track as,long duration,Listener log,OkHttpClient base,IndexedTransport.Policy policy) throws IOException {
+        durationMs=duration;
+        video=new Resource(true,vs,policy);audio=new Resource(false,as,policy);
+        media=new IndexedTransport(base,policy,log); index=new IndexedTransport(base,policy,log);
+        server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
+        prepareStarted=System.nanoTime();
+        vf=prep.submit(() -> prepare(video)); af=prep.submit(() -> prepare(audio));
+        prep.shutdown();
+        new Thread(this::accept,"indexed-dash-listen").start();
+    }
+    public String url() {return "http://127.0.0.1:"+server.getLocalPort()+path+"manifest.mpd";}
+
+    private Ready prepare(Resource r) throws IOException {
+        DashIndex.Hints hints=DashIndex.Hints.parse(r.spec.initialization,r.spec.indexRange);
+        long start=0,end=PROBE-1;
+        if(hints!=null) {
+            // Coalesce only an adjacent small init: the first init GET then hits the in-memory seed.
+            start=(hints.init.first==0 && hints.init.last+1==hints.index.first && hints.index.last<MAX_PREFIX)?0:hints.index.first;
+            end=hints.index.last;
+            if(end<start || end-start>=MAX_PREFIX) throw new IOException("index exceeds limit");
+        }
+        try(IndexedTransport.Reply body=index.open(r.source,start,end)) {
+            long size=body.last-body.first+1;
+            if(size<=0 || size>MAX_PREFIX || (hints!=null && body.last!=end)) throw new IOException("index extent");
+            byte[] bytes=new byte[(int)size];
+            InputStream in=body.response.body().byteStream();int i=0;
+            while(i<bytes.length) {
+                int n=in.read(bytes,i,bytes.length-i); if(n<=0)throw new IOException("short index");i+=n;
+            }
+            DashIndex.Sidx parsed=DashIndex.parse(bytes,start,body.total);
+            if(hints==null) hints=parsed.inferred;
+            if(hints==null || parsed.box.first<hints.index.first || parsed.box.last>hints.index.last)
+                throw new IOException("inconsistent index");
+            DashManifest.Track track=new DashManifest.Track(r.video,r.name(),r.spec.bandwidth,r.spec.codecs,hints,parsed);
+            index.event("index_ready",r.video,body.id,parsed.segments.size(),size,IndexedTransport.ms(prepareStarted));
+            return new Ready(track,hints,parsed,start,bytes);
+        }
+    }
+    private Ready await(Future<Ready> f) throws Exception {
+        long left=TimeUnit.MILLISECONDS.toNanos(PREPARE_MS)-(System.nanoTime()-prepareStarted);
+        return f.get(Math.max(0,left),TimeUnit.NANOSECONDS);
+    }
+    private synchronized State manifest() {
+        if(published!=null)return published;
+        Ready v=null,a=null;
+        try {
+            v=await(vf);a=await(af);
+            String xml=DashManifest.build(durationMs,v.track,a.track,true);
+            published=new State(xml,v,a);
+            index.event("manifest_indexed",false,0,v.sidx.segments.size(),a.sidx.segments.size(),IndexedTransport.ms(prepareStarted));
+        } catch(Exception unavailable) {
+            // In particular, a missing/malformed index is not a reason to deny normal playback.
+            published=new State(fallback(),null,null);
+            index.event("manifest_baseurl_fallback",false,0,v==null?0:1,a==null?0:1,IndexedTransport.ms(prepareStarted));
+        } finally {
+            vf.cancel(true);af.cancel(true);index.close();
+        }
+        return published;
+    }
+    private String fallback() {
+        return "<MPD xmlns='urn:mpeg:dash:schema:mpd:2011' type='static' minBufferTime='PT1S' "+
+            "profiles='urn:mpeg:dash:profile:isoff-on-demand:2011'"+
+            (durationMs>0?" mediaPresentationDuration='PT"+(durationMs/1000.0)+"S'":"")+
+            "><Period>"+bare(video)+bare(audio)+"</Period></MPD>";
+    }
+    private static String bare(Resource r) {
+        String type=r.video?"video":"audio";
+        return "<AdaptationSet mimeType='"+type+"/mp4' contentType='"+type+"'><Representation id='"+type+
+           "' bandwidth='"+Math.max(1,r.spec.bandwidth)+"'><BaseURL>"+r.name()+"</BaseURL></Representation></AdaptationSet>";
+    }
+    private void accept() {
+        try {
+            while(!closing.get()) {
+                Socket socket=server.accept();
+                synchronized(peers) { if(closing.get()){socket.close();break;} peers.add(socket); }
+                try {workers.execute(() -> serve(socket));}
+                catch(RejectedExecutionException busy){peers.remove(socket);socket.close();media.event("worker_busy",false,0,0,0,0);}
+            }
+        } catch(IOException ignored) {} finally {close();}
+    }
+    private static String line(InputStream in) throws IOException {
+        StringBuilder s=new StringBuilder();
+        for(int i=0;i<2048;i++) {
+            int c=in.read(); if(c<0)throw new IOException("unexpected eof");
+            if(c=='\n')return s.toString(); if(c!='\r')s.append((char)c);
+        }
+        throw new IOException("line too long");
+    }
+    private static void write(OutputStream o,String s) throws IOException {o.write(s.getBytes(StandardCharsets.US_ASCII));}
+    private static void error(OutputStream o,int status,String label) throws IOException {
+        write(o,"HTTP/1.1 "+status+" "+label+"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    }
+    private void serve(Socket socket) {
+        try(Socket s=socket) {
+            s.setSoTimeout(5000);
+            InputStream in=new BufferedInputStream(s.getInputStream()); OutputStream out=s.getOutputStream();
+            String req=line(in);String[] p=req.split(" ",-1);
+            if(p.length!=3 || !p[0].equals("GET") || !p[1].startsWith(path)) {error(out,404,"Not Found");return;}
+            String file=p[1].substring(path.length()),range=null;
+            for(int n=0;;n++) {
+                String h=line(in);if(h.isEmpty())break;
+                if(n==31) {error(out,431,"Headers Too Large");return;}
+                if(h.regionMatches(true,0,"Range:",0,6)) {
+                    if(range!=null){error(out,416,"Bad Range");return;} range=h.substring(6).trim();
+                }
+            }
+            if("manifest.mpd".equals(file)) {
+                byte[] bytes=manifest().mpd;
+                long[] limits=bounds(range,bytes.length);
+                if(limits==null){error(out,416,"Bad Range");return;}
+                headers(out,range!=null,limits[0],limits[1],bytes.length,"application/dash+xml");
+                out.write(bytes,(int)limits[0],(int)(limits[1]-limits[0]+1));return;
+            }
+            Resource r=(file.equals("v.mp4") || file.startsWith("v.mp4/"))?video:
+                       (file.equals("a.m4a") || file.startsWith("a.m4a/"))?audio:null;
+            if(r==null){error(out,404,"Not Found");return;}
+            String suffix=file.substring(r.name().length());
+            Ready ready=null;
+            DashIndex.Range bound=null;
+            if(!suffix.isEmpty()) {
+                State m=manifest();ready=r.video?m.video:m.audio;
+                if(ready==null){error(out,404,"Not Found");return;}
+                if(suffix.equals("/init.mp4")) bound=ready.hints.init;
+                else {
+                    int i=partIndex(suffix);
+                    if(i<0 || i>=ready.sidx.segments.size()){error(out,404,"Not Found");return;}
+                    bound=ready.sidx.segments.get(i).range;
+                }
+            }
+            serveMedia(out,r,ready,bound,range);
+        } catch(IOException ignored) {
+            // Closing a peer on a normal seek aborts only that HTTP response. Never append another response to it.
+        } finally {peers.remove(socket);}
+    }
+    private static int partIndex(String suffix) {
+        if(!suffix.startsWith("/s") || !suffix.endsWith(".m4s") || suffix.length()>12)return -1;
+        String n=suffix.substring(2,suffix.length()-4);
+        if(n.isEmpty())return -1;
+        int v=0;for(int i=0;i<n.length();i++){char c=n.charAt(i);if(c<'0'||c>'9')return -1;v=10*v+c-'0';}
+        return v;
+    }
+    // Strict single-range requests only. Unknown length retains an open-ended physical read.
+    static long[] bounds(String range,long total) {
+        long first=0,last=-1;
+        if(range!=null) {
+            if(!range.matches("bytes=[0-9]{1,19}-[0-9]{0,19}"))return null;
+            int dash=range.indexOf('-');
+            try {
+                first=Long.parseLong(range.substring(6,dash));
+                if(dash+1<range.length())last=Long.parseLong(range.substring(dash+1));
+            } catch(NumberFormatException bad){return null;}
+            if(last>=0 && last<first)return null;
+        }
+        if(total>=0){if(first>=total)return null;last=last<0?total-1:Math.min(last,total-1);}
+        return new long[]{first,last};
+    }
+    private static void headers(OutputStream out,boolean partial,long f,long l,long total,String type) throws IOException {
+        write(out,"HTTP/1.1 "+(partial?"206 Partial Content":"200 OK")+"\r\nContent-Type: "+type+
+            "\r\nAccept-Ranges: bytes\r\nConnection: close\r\nContent-Length: "+(l-f+1)+
+            (partial?"\r\nContent-Range: bytes "+f+"-"+l+"/"+total:"")+"\r\n\r\n");
+    }
+    private void serveMedia(OutputStream out, Resource r, Ready ready, DashIndex.Range bound,String range) throws IOException {
+        long size=bound!=null?bound.last-bound.first+1:-1;
+        long[] limits=bounds(range,size);
+        if(limits==null){error(out,416,"Bad Range");return;}
+        long offset=bound==null?0:bound.first,first=offset+limits[0],last=limits[1]<0?-1:offset+limits[1];
+        String type=r.video?"video/mp4":"audio/mp4";
+        if(ready!=null && first>=ready.offset && last>=first && last-ready.offset<ready.seed.length) {
+            headers(out,range!=null,limits[0],limits[1],size,type);
+            out.write(ready.seed,(int)(first-ready.offset),(int)(last-first+1));
+            media.event("index_seed_hit",r.video,0,first,last,0);return;
+        }
+        IndexedTransport.Reply reply;
+        try {reply=media.open(r.source,first,last);}
+        catch(IOException unreachable){error(out,502,"Media unavailable");return;}
+        try(IndexedTransport.Reply body=reply) {
+            long actual=body.last-body.first+1;
+            if(bound!=null && body.last!=last){error(out,502,"Media extent changed");return;}
+            headers(out,range!=null,limits[0],limits[0]+actual-1,size<0?body.total:size,type);
+            InputStream in=body.response.body().byteStream();byte[] buf=new byte[32768];long written=0,started=System.nanoTime();
+            try{
+                while(written<actual) {
+                    int n=in.read(buf,0,(int)Math.min(buf.length,actual-written));
+                    if(n<=0)throw new IOException("incomplete media");
+                    out.write(buf,0,n);written+=n;
+                }
+            } finally {media.event("media_written",r.video,body.id,written,actual,IndexedTransport.ms(started));}
+        }
+    }
+    /** Response.close can drain TLS; cancel in a worker and never close an upstream body on a UI callback. */
+    @Override public void close() {
+        if(!closing.compareAndSet(false,true))return;
+        new Thread(() -> {
+            try{server.close();}catch(IOException ignored){}
+            Socket[] snapshot; synchronized(peers){snapshot=peers.toArray(new Socket[0]);}
+            for(Socket sock:snapshot)try{sock.close();}catch(IOException ignored){}
+            vf.cancel(true);af.cancel(true);index.close();media.close();
+            workers.shutdownNow();prep.shutdownNow();
+        },"indexed-dash-release").start();
+    }
+}

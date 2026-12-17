@@ -177,6 +177,7 @@
             android:exported="false"
             android:label="选择"
             android:screenOrientation="locked" />
+        <activity android:name=".activity.settings.DashCoreExportActivity" android:exported="false" />
         <activity
             android:name=".activity.player.PlayerActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
