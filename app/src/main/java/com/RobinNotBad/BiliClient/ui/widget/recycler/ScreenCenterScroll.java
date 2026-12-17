@@ -2,10 +2,12 @@ package com.RobinNotBad.BiliClient.ui.widget.recycler;
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ScrollView;
 
+import androidx.annotation.RequiresApi;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -351,7 +353,7 @@ public final class ScreenCenterScroll {
                 && applied[2] == targetRight && applied[3] == targetBottom
                 && list.getPaddingLeft() == targetLeft && list.getPaddingRight() == targetRight
                 && list.getPaddingTop() == targetTop && list.getPaddingBottom() == targetBottom
-                && !list.getClipToPadding();
+                && !clipToPadding(list);
 
         if (padTop == 0 && padBottom == 0) {
             // 内缩关闭：还原到原始值（开关关闭即时生效），并撤掉 tips 装饰
@@ -475,7 +477,7 @@ public final class ScreenCenterScroll {
     private static void restorePaddingOnly(ViewGroup list, int[] original) {
         Object clip = list.getTag(R.id.screen_center_original_clip);
         boolean wantClip = !(clip instanceof Boolean) || (Boolean) clip;
-        if (list.getClipToPadding() != wantClip) list.setClipToPadding(wantClip);
+        if (clipToPadding(list) != wantClip) list.setClipToPadding(wantClip);
         if (list.getPaddingLeft() != original[0] || list.getPaddingTop() != original[1]
                 || list.getPaddingRight() != original[2] || list.getPaddingBottom() != original[3]) {
             list.setPadding(original[0], original[1], original[2], original[3]);
@@ -490,9 +492,22 @@ public final class ScreenCenterScroll {
             original = new int[]{list.getPaddingLeft(), list.getPaddingTop(),
                     list.getPaddingRight(), list.getPaddingBottom()};
             list.setTag(R.id.screen_center_original_padding, original);
-            list.setTag(R.id.screen_center_original_clip, list.getClipToPadding());
+            list.setTag(R.id.screen_center_original_clip, clipToPadding(list));
         }
         return original;
+    }
+
+    /** RecyclerView 提供自己的 getter；框架 ViewGroup 的 getter 从 Android 5 才有。 */
+    private static boolean clipToPadding(ViewGroup view) {
+        if (view instanceof RecyclerView) return ((RecyclerView) view).getClipToPadding();
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || Api21.clipToPadding(view);
+    }
+
+    @RequiresApi(Build.VERSION_CODES.LOLLIPOP)
+    private static final class Api21 {
+        static boolean clipToPadding(ViewGroup view) {
+            return view.getClipToPadding();
+        }
     }
 
     // ==================== ScrollView / NestedScrollView ====================
@@ -522,6 +537,8 @@ public final class ScreenCenterScroll {
 
     private static void applyScrollViewImpl(final ViewGroup scroll, final boolean bottomOnly) {
         if (!(scroll instanceof ScrollView) && !(scroll instanceof NestedScrollView)) return;
+        // KitKat 无法读回普通滚动容器的裁切标志，保留原始布局而不应用可选内缩。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
         //模式可能切换（普通↔只底部）：摘掉旧监听再按新模式挂，最后调用者生效，避免残留旧的顶部内缩。
         Object old = scroll.getTag(R.id.screen_center_retry_count);
         if (old instanceof View.OnLayoutChangeListener) {
