@@ -1,6 +1,5 @@
 package com.RobinNotBad.BiliClient.service;
 
-import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import java.io.BufferedInputStream;
@@ -16,16 +15,13 @@ import java.util.Collections;
 import java.util.ArrayList;
 import java.util.List;
 import okhttp3.HttpUrl;
-import com.RobinNotBad.BiliClient.util.Logu;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.OkHttpClient;
-import okhttp3.Request;
 import okhttp3.Response;
 
 /**
@@ -35,8 +31,7 @@ import okhttp3.Response;
  */
 public final class DashPlaybackProxy implements Closeable {
     private final ServerSocket server;
-    private final AtomicBoolean videoConnected = new AtomicBoolean();
-    private final AtomicBoolean audioConnected = new AtomicBoolean();
+    private final DashResumeTransport transport;
     private final String path = "/" + UUID.randomUUID() + "/";
     private final String base;
     private final List<HttpUrl> video, audio;
@@ -56,6 +51,7 @@ public final class DashPlaybackProxy implements Closeable {
         this.video = candidates(video, videos);
         this.audio = audio == null ? null : candidates(audio, audios);
         this.duration = duration;
+        transport = new DashResumeTransport(client, this.video, this.audio, duration);
         server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
         base = "http://127.0.0.1:" + server.getLocalPort() + path;
         new Thread(this::accept, "ijk-dash").start();
@@ -142,66 +138,28 @@ public final class DashPlaybackProxy implements Closeable {
         throw new IOException("HTTP header too long");
     }
 
-    // Retry only before emitting headers. A partially written range must never
-    // be concatenated with a new response from another CDN.
-    // 先确认首字节已进入 Okio 缓冲区，再向 IJK 提交响应头。空响应或首字节前断流仍可换 CDN。
-    private static boolean hasMediaBytes(Response response) {
-        if (response.body() == null) return false;
-        try {
-            return response.body().source().request(1);
-        } catch (IOException unavailable) {
-            return false;
-        }
+    public interface ResumeTrace { void event(String line); }
+
+    public void setResumeTrace(ResumeTrace trace) {
+        transport.trace = trace;
     }
 
-    private Response open(List<HttpUrl> urls, String range) {
-        long start = System.nanoTime();
-        AtomicBoolean connected = urls == video ? videoConnected : audioConnected;
-        String track = urls == video ? "video" : "audio";
-        for (int i = 0; i < urls.size(); i++) {
-            HttpUrl url = urls.get(i);
-            for (int hop = 0; hop <= 3; hop++) {
-                if (server.isClosed()) return null;
-                Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
-                for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url.toString()).entrySet())
-                    request.header(h.getKey(), h.getValue());
-                if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
-                Response response;
-                try {
-                    response = client.newCall(request.build()).execute();
-                } catch (IOException e) {
-                    if (!server.isClosed()) Logu.w("ijk-proxy", track + " #" + i + " " + e.getClass().getSimpleName());
-                    break;
-                }
-                if ((response.code() == 200 || response.code() == 206) && hasMediaBytes(response)) {
-                    // 首次连接和备用地址命中，不记录签名 URL、请求头或每次 seek。
-                    if (connected.compareAndSet(false, true) || i > 0) {
-                        Logu.i("ijk-proxy", track + " #" + i + " HTTP " + response.code()
-                                + " ms=" + (System.nanoTime() - start) / 1_000_000);
-                    }
-                    return response;
-                }
-                try {
-                    Logu.w("ijk-proxy", track + " #" + i + " HTTP " + response.code());
-                    String location = response.header("Location");
-                    if (!response.isRedirect() || location == null) break;
-                    HttpUrl next = url.resolve(location);
-                    if (next == null || !next.isHttps() || !NetWorkUtil.isBilibiliHost(next.host())) break;
-                    url = next;
-                } finally {
-                    response.close();
-                }
-            }
-        }
-        return null;
+    public void armStartupResume(long targetMs) {
+        transport.arm(targetMs);
     }
 
+    public void disarmStartupResume() {
+        transport.disarm();
+    }
+
+    // All fallback and validation happen before these headers. Never splice CDN responses.
     private void forward(List<HttpUrl> urls, String range, OutputStream out) throws IOException {
-        try (Response response = open(urls, range)) {
-            if (response == null) {
+        try (DashResumeTransport.Transfer transfer = transport.open(urls, range)) {
+            if (transfer == null) {
                 write(out, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
                 return;
             }
+            Response response = transfer.response;
             write(out, "HTTP/1.1 " + response.code() + " OK\r\nConnection: close\r\n");
             for (String name : new String[]{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"}) {
                 if (response.header(name) != null) write(out, name + ": " + response.header(name) + "\r\n");
@@ -210,7 +168,10 @@ public final class DashPlaybackProxy implements Closeable {
             InputStream body = response.body().byteStream();
             byte[] buffer = new byte[32768];
             int n;
-            while ((n = body.read(buffer)) != -1) out.write(buffer, 0, n);
+            while ((n = body.read(buffer)) != -1) {
+                if (transfer.hint != null) transfer.hint.feed(buffer, n);
+                out.write(buffer, 0, n);
+            }
         }
     }
 
@@ -238,7 +199,7 @@ public final class DashPlaybackProxy implements Closeable {
         for (Socket socket : sockets) {
             try { socket.close(); } catch (IOException ignored) {}
         }
-        client.dispatcher().cancelAll();
+        transport.close();
         workers.shutdownNow();
     }
 }

@@ -82,6 +82,8 @@ import com.RobinNotBad.BiliClient.api.VideoPollApi;
 import com.RobinNotBad.BiliClient.model.VideoPoll;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
+import com.RobinNotBad.BiliClient.activity.player.PlaybackStartupDiagnostics.Stage;
+import com.RobinNotBad.BiliClient.util.PlaybackDiagnosticsLog;
 import com.RobinNotBad.BiliClient.util.PlaybackQualityPolicy;
 import com.RobinNotBad.BiliClient.util.FixedPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.PlayerSeekPolicies;
@@ -238,6 +240,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean refreshingSource;
     private long prepareStarted;
     private boolean waitingForFrame;
+    private PlaybackStartupDiagnostics startupDiagnostic;
+    private final Runnable checkpointStartupDiagnostic = this::saveStartupDiagnostic;
+    private boolean diagnosticSaveErrorShown;
     /** 定时关闭到期时刻（elapsedRealtime，0 = 未启用）；视频播放归本页所有，到点直接 finish() */
     private long sleepTimerDeadline = 0;
     private final Runnable sleepTimerRunnable = () -> {
@@ -2760,6 +2765,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 @Override public void remove(Runnable callback) { handler.removeCallbacks(callback); }
             });
 
+    /** 仅撤销尚未交给 IJK 的续播预取，不打断已认领的音视频流。 */
+    private void disarmStartupResume() {
+        if (dashProxy != null) dashProxy.disarmStartupResume();
+    }
+
     /**回收当前播放器：立即置空字段（后续主线程代码与各定时器读到的都是 null），
      * native release 在 player-ops 线程执行。release 内部含 stop 的清理动作，
      * 不必再单独调 stop（少一次 native join，阻塞面减半）。*/
@@ -2785,6 +2795,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (dashProxy != null) {
             dashProxy.close();
             dashProxy = null;
+        }
+        if (startupDiagnostic != null) {
+            if (mainHandler != null) mainHandler.removeCallbacks(checkpointStartupDiagnostic);
+            startupDiagnostic.stage(Stage.RETIRED, 0);
+            saveStartupDiagnostic();
+            startupDiagnostic = null;
         }
         final IjkMediaPlayer old = ijkPlayer;
         if (old == null) return;
@@ -3183,6 +3199,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         PlayerSentinel.stage("配置显示");
         Logu.v("创建播放器");
         prepareStarted = SystemClock.elapsedRealtime();
+        beginStartupDiagnostic();
         waitingForFrame = !isAudioOnlyMode;
         if (canRefreshSource()) startup.watch(this::onStartupTimeout);
 
@@ -3325,6 +3342,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             danmuSocketConnect();
         }
         PlayerSentinel.stage("设置数据源");
+        diagnosticStage(Stage.SOURCE, 0);
         try {
             if (isImportedVideo) {
                 configureImportedVideo(ijkPlayer, nowurl);
@@ -3345,6 +3363,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         if (dashAudio == null) throw proxyError;
                         throw new IOException("DASH 代理初始化失败", proxyError);
                     }
+                    // 绑定本次尝试的独立记录器，旧代理的迟到回调不能记进新播放器。
+                    if (startupDiagnostic != null) dashProxy.setResumeTrace(startupDiagnostic::route);
                     ijkPlayer.setDataSource(dashProxy.url());
                 } else {
                     ijkPlayer.setDataSource(playUrl, thirdPartyHeaders.isEmpty()
@@ -3366,6 +3386,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         ijkPlayer.setOnCompletionListener(iMediaPlayer -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return;
+            disarmStartupResume();
             // 回到暂停画面时补帧可能碰到片尾；迟到的 native 完成事件也不能触发循环/连播。
             if (PausedSurfaceRenderTail.isRepaintCompletion(iMediaPlayer == pausedRepaintPlayer,
                     iMediaPlayer == mutedAfterSurfaceRenderTail, isPlaying)) {
@@ -3439,6 +3460,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         ijkPlayer.setOnErrorListener((iMediaPlayer, what, extra) -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return true;
+            diagnosticStage(Stage.ERROR, what);
+            disarmStartupResume();
+            saveStartupDiagnostic();
             startup.cancel();
             if (rewindOrigin != null) {
                 runOnUiThread(() -> {
@@ -3543,6 +3567,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (mp != ijkPlayer || destroyed) return false;
             if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START
                     || what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START) {
+                // 普通首帧可能来自跳转前的 0 秒；只在当前播放器呈现跳转帧后提前结束预取。
+                // 未上报此事件的内核由代理的有限窗口兜底，不能用 seek 完成通知替代。
+                if (what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START) {
+                    diagnosticStage(Stage.VIDEO_SEEK_FRAME, video_now);
+                    disarmStartupResume();
+                    saveStartupDiagnostic();
+                }
                 hasRenderedVideo = true;
                 if (mp == pausedRepaintPlayer) {
                     if (pausedRepaintWaitForTexture) {
@@ -3559,18 +3590,27 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     if (waitingForFrame) {
                         waitingForFrame = false;
+                        diagnosticStage(Stage.VIDEO_FRAME, video_now);
+                        saveStartupDiagnostic();
                         Logu.i("ijk-load", "首帧 ms=" + (SystemClock.elapsedRealtime() - prepareStarted));
                         PlayerSentinel.stage("首帧就绪");
                     }
                     changeVideoSize();
                 }
+            } else if (what == IMediaPlayer.MEDIA_INFO_AUDIO_RENDERING_START) {
+                diagnosticStage(Stage.AUDIO_FRAME, video_now);
+            } else if (what == IMediaPlayer.MEDIA_INFO_AUDIO_SEEK_RENDERING_START) {
+                diagnosticStage(Stage.AUDIO_SEEK_FRAME, video_now);
             } else if (what == IMediaPlayer.MEDIA_INFO_MEDIA_ACCURATE_SEEK_COMPLETE) {
+                diagnosticStage(Stage.ACCURATE_SEEK, video_now);
                 // Demux acknowledgement alone can arrive before either stream has decoded
                 // a new sample. Wait for this event or actual seek rendering before stopping.
                 onPausedRepaintDecodedSeek(mp);
             } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                diagnosticStage(Stage.BUFFER_START, video_now);
                 showBuffering();
             } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                diagnosticStage(Stage.BUFFER_END, video_now);
                 clearBuffering();
             }
             return false;
@@ -3579,6 +3619,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         ijkPlayer.setScreenOnWhilePlaying(true);
         IjkMediaPlayer preparing = ijkPlayer;
         try {
+            diagnosticStage(Stage.PREPARE_ASYNC, 0);
             preparing.prepareAsync();
         } catch (IllegalStateException e) {
             if (liveRouteAttempt == null) throw e;
@@ -3611,6 +3652,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //新实例不继承上一段播放的缓冲暂停标记，否则首帧后会被误 resume/pause
         danmakuPausedByBuffering = false;
         startup.reset();
+        diagnosticStage(Stage.PREPARED, 0);
         PlayerSentinel.stage("播放器已准备");
         Logu.i("ijk-load", (dashAudio == null ? "单流" : "DASH") + " 准备 ms="
                 + (SystemClock.elapsedRealtime() - prepareStarted));
@@ -3796,6 +3838,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (audioTarget > 0) ijkPlayer.seekTo(audioTarget);
         } else if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
+                diagnosticStage(jumpFromComment ? Stage.EXPLICIT_SEEK : Stage.HISTORY_SEEK, progress_history);
+                // 此处才已确定本次实际落点（含显式跳转、换画质）；不在 prepare 前猜测历史进度。
+                if (dashProxy != null && dashAudio != null && !isAudioOnlyMode && !inBackground
+                        && !isFinishing() && !castStarted && canRefreshSource()) {
+                    dashProxy.armStartupResume(progress_history);
+                }
                 ijkPlayer.seekTo(progress_history);
                 seekDanmakuTo(progress_history, "START");
                 Logu.d("进度跳转", String.valueOf(progress_history));
@@ -3889,6 +3937,40 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         traceRefresh.run();
     }
 
+    // 本地诊断仅随现有实验开关启用，不导出 LoadStageTracker 的自由文本，也不请求存储权限。
+    private void beginStartupDiagnostic() {
+        if (!canRefreshSource() || isAudioOnlyMode
+                || !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_LOAD_TRACE, false)) return;
+        startupDiagnostic = new PlaybackStartupDiagnostics(SystemClock::elapsedRealtime, prepareStarted,
+                dashAudio != null, requestedQuality, actualQuality);
+        if (mainHandler != null) {
+            mainHandler.postDelayed(checkpointStartupDiagnostic, 15_000L);
+            mainHandler.postDelayed(checkpointStartupDiagnostic, PlaybackStartupDiagnostics.WINDOW_MS);
+        }
+    }
+
+    private void diagnosticStage(Stage stage, long value) {
+        if (startupDiagnostic != null) startupDiagnostic.stage(stage, value);
+    }
+
+    private void saveStartupDiagnostic() {
+        PlaybackStartupDiagnostics diag = startupDiagnostic;
+        if (diag == null || !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_LOAD_TRACE, false)) return;
+        String snapshot = diag.nextSnapshot();
+        if (snapshot == null) return;
+        File directory = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_DOWNLOADS), "ReBiliDiag");
+        PlaybackDiagnosticsLog.save(directory, diag.id, snapshot, () -> {
+            diag.allowRetry();
+            runOnUiThread(() -> {
+                if (!destroyed && !diagnosticSaveErrorShown) {
+                    diagnosticSaveErrorShown = true;
+                    MsgUtil.showMsg("无法自动写入起播诊断，请检查存储权限");
+                }
+            });
+        });
+    }
+
     /** 加载可视化刷新任务：每 500ms 读一次进度，播放+弹幕都正常后打终态标记并停刷（保留卡片供查看）。 */
     private final Runnable traceRefresh = new Runnable() {
         @Override
@@ -3902,8 +3984,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 sb.append("\n进度 ").append(StringUtil.toTime(video_now))
                         .append(" / ").append(StringUtil.toTime(video_all));
                 if (isOnlineVideo && ijkPlayer != null) {
+                    long speed = ijkPlayer.getTcpSpeed();
+                    diagnosticStage(Stage.IJK_BPS, speed);
                     sb.append("  网速 ").append(String.format(Locale.CHINA, "%.0f",
-                            ijkPlayer.getTcpSpeed() / 1024f)).append(" KB/s");
+                            speed / 1024f)).append(" KB/s");
                 }
                 sb.append("\n播放器 ").append(playerError ? "出错" : (isPrepared ? "已就绪" : "准备中"))
                         .append(" · 播放 ").append(isPlaying ? "中" : "未开始")
@@ -6253,6 +6337,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
+        disarmStartupResume();
         midstreamWatchdog.resetObservation();
         hideBatteryAudioOffer();
         pausedLocalForegroundPlayer = null;
@@ -6315,6 +6400,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onStop();
         Logu.v("onStop");
         stoppedInBackground = true;
+        saveStartupDiagnostic();
         //离开页面立即注销，避免广播持有 Activity
         if (batteryReceiverRegistered) {
             try {
@@ -8001,6 +8087,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private void seekToPosition(long position) {
         midstreamWatchdog.resetObservation();
         if (!isLiveMode && ijkPlayer != null && isPrepared) {
+            disarmStartupResume();
             finishPausedRepaint();
             foregroundRepaintResumePosition = -1;
             pausedLocalForegroundPlayer = null;
@@ -8008,6 +8095,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             int duration = video_all > 0 ? video_all : (int) Math.max(0, currentDurationMs());
             if (duration > 0 && position > duration) position = duration;
 
+            diagnosticStage(Stage.MANUAL_SEEK, position);
             // 暂停进度采样和纠偏；只允许本次跳转自己的回调结束宽限期。
             beginSeekGrace(ijkPlayer);
 
@@ -9384,6 +9472,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             startup.watch(this::onStartupTimeout);
             return;
         }
+        diagnosticStage(Stage.TIMEOUT, 0);
         onSourceFailure(awaitingPlaybackSurface ? "等待画面超时" : "载入视频超时");
     }
 
