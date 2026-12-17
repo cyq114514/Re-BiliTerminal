@@ -187,6 +187,12 @@ public final class DownloadCacheAcceptance {
         check(!active(),"service already active");
         launch("start",id);
     }
+    private void restart(long id, boolean baseline) throws Exception {
+        check(!active(), "previous download worker still active");
+        // The old start(id) could select an error row. Production now requires
+        // the same retry(id) action as the download list to requeue it first.
+        launch(baseline ? "start" : "retry", id);
+    }
     private void launch(String method,long id) throws Exception {
         Method start=service.getMethod(method,long.class);
         AtomicReference<Throwable> error=new AtomicReference<>();
@@ -262,7 +268,7 @@ public final class DownloadCacheAcceptance {
             if(oversized){
                 line(name+" resume="+choice+" total="+total+" initial="+before+" "+saved+" bodyBytes="+origin.sent.get());
                 // Force a second interrupted attempt, so it is unnecessary to stream 270 MiB.
-                start(id);
+                restart(id, baseline);
                 stopped(origin,phase1+1,35_000);
                 boolean retained=containsRange(new ArrayList<>(origin.gets).subList(phase1,origin.gets.size()));
                 line(name+" after-worker-restart range="+retained+" requests="+origin.gets);
@@ -273,8 +279,8 @@ public final class DownloadCacheAcceptance {
             if(!baseline && name.equals("long-default")) {
                 // The process/service can exit before it rewrites a persisted downloading row.
                 database.execSQL("update download set state=? where id=?",new Object[]{"downloading",id});
-                launch("retry",id);
-            } else start(id);
+            }
+            restart(id, baseline);
             stopped(origin,phase1+1,35_000);
             List<Hit> retry=new ArrayList<>(origin.gets).subList(phase1,origin.gets.size());
             boolean ranged=containsRange(retry);
@@ -317,7 +323,7 @@ public final class DownloadCacheAcceptance {
             long downloaded=origin.sentVideo.get();
             int first=origin.gets.size();
             origin.phase.set(1);
-            start(id);
+            restart(id, baseline);
             stopped(origin,first+1,65_000);
             List<Hit> afterRestart=new ArrayList<>(origin.gets).subList(first,origin.gets.size());
             check(local.isFile()&&local.length()>0&&"published".equals(state(id))

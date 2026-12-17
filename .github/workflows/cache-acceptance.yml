@@ -70,11 +70,13 @@ jobs:
           profile: pixel
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash -o pipefail -c 'set -e; adb install "$(find ui-apk -name app-debug.apk -print -quit)"; adb install "$(find ui-apk -name app-debug-androidTest.apk -print -quit)"; bash scripts/ui/run-long-cache-acceptance.sh cache-fixtures candidate | tee cache-android.txt; grep -F "OK (1 test)" cache-android.txt'
+          script: bash -o pipefail -c 'set -e; trap "adb logcat -d -v threadtime > cache-logcat.txt" EXIT; adb install "$(find ui-apk -name app-debug.apk -print -quit)"; adb install "$(find ui-apk -name app-debug-androidTest.apk -print -quit)"; bash scripts/ui/run-long-cache-acceptance.sh cache-fixtures candidate | tee cache-android.txt; grep -F "OK (1 test)" cache-android.txt'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Long-cache-Android
-          path: cache-android.txt
+          path: |
+            cache-android.txt
+            cache-logcat.txt
           if-no-files-found: warn
           retention-days: 3
