@@ -530,7 +530,15 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     assertTrue(name + "：根视图超出屏幕上边界", rect.top >= 0);
                     assertTrue(name + "：根视图超出屏幕下边界", rect.bottom <= root.getRootView().getHeight());
                     TextView pageName = activity.findViewById(R.id.pageName);
-                    if (pageName != null) assertTrue(name + "：pageName 不可见", pageName.isShown());
+                    //Wear 圆屏从 ambient/锁屏恢复时，顶栏 isShown() 可能比 content 晚一两帧；
+                    //短暂重试再判定，验证目标（标题必须可见）不变，避免设备瞬时状态误报。
+                    if (pageName != null && !pageName.isShown()) {
+                        for (int retry = 0; retry < 20 && !pageName.isShown(); retry++) {
+                            wake();
+                            SystemClock.sleep(100);
+                        }
+                        assertTrue(name + "：pageName 不可见", pageName.isShown());
+                    }
                     assertRoundSafe(name, activity);
                     if (activity instanceof RecommendActivity) {
                         assertRecommendRefreshControls(activity);

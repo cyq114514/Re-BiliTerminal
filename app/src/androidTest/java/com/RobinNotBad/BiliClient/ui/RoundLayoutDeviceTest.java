@@ -160,7 +160,19 @@ public class RoundLayoutDeviceTest {
         Assume.assumeTrue("仅按圆屏排版时执行", ScreenProfile.current(context).roundUi);
         try (ActivityScenario<MenuActivity> scenario =
                      ActivityScenario.launch(new Intent(context, MenuActivity.class))) {
-            SystemClock.sleep(2500);
+            //Wear 圆屏从 ambient/锁屏恢复时菜单可见性可能晚几帧；在 instrumentation 线程轮询
+            //直到 menu_grid 或旧版 menu_scroll 之一可见，再量几何。验证目标（菜单必须可见）不变。
+            final boolean[] menuVisible = {false};
+            long deadline = System.currentTimeMillis() + 8000;
+            while (System.currentTimeMillis() < deadline && !menuVisible[0]) {
+                scenario.onActivity(activity -> {
+                    View grid = activity.findViewById(R.id.menu_grid);
+                    View scroll = activity.findViewById(R.id.menu_scroll);
+                    menuVisible[0] = (grid != null && grid.isShown()) || (scroll != null && scroll.isShown());
+                });
+                if (!menuVisible[0]) SystemClock.sleep(200);
+            }
+            assertTrue("旧版菜单不可见", menuVisible[0]);
             //第一步只发滚动：scrollToPosition 仅登记 pendingScrollPosition，真正落位在下一帧 layout
             scenario.onActivity(activity -> {
                 RecyclerView list = activity.findViewById(R.id.menu_grid);
