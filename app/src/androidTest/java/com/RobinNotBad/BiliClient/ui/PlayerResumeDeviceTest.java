@@ -33,6 +33,7 @@ import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
 import androidx.test.uiautomator.Until;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.WatchLaterQueue;
@@ -146,10 +147,10 @@ public class PlayerResumeDeviceTest {
         final long testAid = 91003L, testCid = 309L;
         final String chipText = "1080P60 测试档";
         final String wbi = "01234567890123456789012345678901";
-        final String[] keys = {"player_dash", "play_qn", "play_qn_mobile", "play_qn_wifi",
+        final String[] keys = {IjkBackend.DASH_KEY, "play_qn", "play_qn_mobile", "play_qn_wifi",
                 "wbi_mixin_key", "last_wbi_time", "privacy_mode"};
         java.util.Map<String, ?> saved = prefs.getAll();
-        assertTrue(prefs.edit().putBoolean("player_dash", true).putInt("play_qn", 32)
+        assertTrue(prefs.edit().putBoolean(IjkBackend.DASH_KEY, true).putInt("play_qn", 32)
                 .putInt("play_qn_mobile", -1).putInt("play_qn_wifi", -1)
                 .putString("wbi_mixin_key", wbi).putLong("last_wbi_time", System.currentTimeMillis())
                 .putBoolean("privacy_mode", true).putBoolean("player_loop", true).commit());
@@ -638,11 +639,11 @@ public class PlayerResumeDeviceTest {
         String savedPlayer = prefs.getString("player", null);
         String savedWbiKey = prefs.getString("wbi_mixin_key", null);
         java.util.Map<String, ?> saved = prefs.getAll();
-        String[] temporaryBooleans = {"player_dash", "privacy_mode", "player_from_last", "player_loop"};
+        String[] temporaryBooleans = {IjkBackend.DASH_KEY, "privacy_mode", "player_from_last", "player_loop"};
         assertTrue(prefs.edit().putString("player", "terminalPlayer")
                 .putString("wbi_mixin_key", "01234567890123456789012345678901")
                 .putLong("last_wbi_time", System.currentTimeMillis())
-                .putBoolean("player_dash", false).putBoolean("privacy_mode", true)
+                .putBoolean(IjkBackend.DASH_KEY, false).putBoolean("privacy_mode", true)
                 .putBoolean("player_from_last", true).putBoolean("player_loop", false).commit());
 
         AtomicInteger lookups = new AtomicInteger(), streams = new AtomicInteger(), writes = new AtomicInteger();
