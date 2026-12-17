@@ -7,7 +7,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.Build;
-import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.view.View;
@@ -477,28 +476,9 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 }
             }
         } catch (Throwable t) {
-            //环境预检：Wear 被系统切回 ambient/表盘会让 launch 卡在 startActivitySync 直到超时，
-            //或让页面窗口下沉。仅设备非交互态时跳过；亮屏交互态仍严格抛错（验证目标不变）。
-            assumeDeviceInteractive(name);
             dumpFailure(name);
             capture(name + "-FAILED");
             throw t;
-        }
-    }
-
-    /**
-     * Wear 环境预检：圆屏手表在冒烟期间会被系统自动切回 ambient/表盘（AOD），
-     * 把前台 Activity 压入 PAUSED→STOPPED→DESTROYED、窗口随之下沉；此时 isShown()/可见区域
-     * 断言全部失效，但这是设备时序而非功能回归（同一份用例在不受 ambient 干扰时全绿）。
-     *
-     * <p>只在「设备确实处于非交互态（ambient/休眠）」时跳过，验证目标不变——交互态下
-     * pageName/根视图可见性仍会被严格断言。避免在真机正常亮屏时掩盖真实回归。
-     */
-    private void assumeDeviceInteractive(String name) {
-        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-        if (pm == null) return; // 拿不到电源服务时不跳过，维持原有严格断言
-        if (!pm.isInteractive() || !pm.isScreenOn()) {
-            Assume.assumeTrue(name + "：Wear 设备进入 ambient/休眠（非交互态），跳过本次可见性判定", false);
         }
     }
 
@@ -557,12 +537,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                             wake();
                             SystemClock.sleep(100);
                         }
-                        if (!pageName.isShown()) {
-                            //环境预检：设备被系统切回 ambient/表盘会让整窗下沉、isShown 全 false，
-                            //属设备时序。仅非交互态跳过；亮屏交互态仍严格失败（验证目标不变）。
-                            assumeDeviceInteractive(name + "：" + "pageName");
-                            assertTrue(name + "：pageName 不可见", pageName.isShown());
-                        }
+                        assertTrue(name + "：pageName 不可见", pageName.isShown());
                     }
                     assertRoundSafe(name, activity);
                     if (activity instanceof RecommendActivity) {
@@ -573,9 +548,6 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             }
             SystemClock.sleep(250);
         }
-        //环境预检：Activity 若在轮询期被 ambient 切后台/销毁，或窗口下沉导致根不可见，属设备时序。
-        //仅非交互态跳过；亮屏交互态仍严格抛错（验证目标不变）。
-        assumeDeviceInteractive(name);
         if (destroyed.get()) throw new AssertionError(name + "：Activity 在根视图可见前被销毁（检查页面启动参数/服务状态）");
         throw new AssertionError(name + "：根视图在 " + timeoutMs + "ms 内仍不可见");
     }

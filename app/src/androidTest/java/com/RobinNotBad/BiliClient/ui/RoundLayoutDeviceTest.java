@@ -10,7 +10,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
-import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
@@ -62,19 +61,6 @@ public class RoundLayoutDeviceTest {
 
     private boolean deviceIsRound() {
         return ScreenProfile.isRoundScreen(context);
-    }
-
-    /**
-     * Wear 环境预检：圆屏手表冒烟期间会被系统切回 ambient/表盘（AOD），把前台 Activity
-     * 压入 PAUSED→STOPPED 并让窗口下沉，isShown() 全 false——设备时序而非几何回归。
-     * 只在设备确实非交互态时跳过；亮屏交互态仍严格断言（验证目标不变）。
-     */
-    private void assumeDeviceInteractive(String name) {
-        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-        if (pm == null) return;
-        if (!pm.isInteractive() || !pm.isScreenOn()) {
-            Assume.assumeTrue(name + "：Wear 设备进入 ambient/休眠（非交互态），跳过本次几何判定", false);
-        }
     }
 
     /**
@@ -185,11 +171,6 @@ public class RoundLayoutDeviceTest {
                     menuVisible[0] = (grid != null && grid.isShown()) || (scroll != null && scroll.isShown());
                 });
                 if (!menuVisible[0]) SystemClock.sleep(200);
-            }
-            if (!menuVisible[0]) {
-                //环境预检：窗口被 ambient 下沉时菜单 isShown 全 false，属设备时序。
-                //仅非交互态跳过；亮屏交互态仍严格失败（验证目标不变）。
-                assumeDeviceInteractive("listEdgesStayInsideCircle：旧版菜单");
             }
             assertTrue("旧版菜单不可见", menuVisible[0]);
             //第一步只发滚动：scrollToPosition 仅登记 pendingScrollPosition，真正落位在下一帧 layout

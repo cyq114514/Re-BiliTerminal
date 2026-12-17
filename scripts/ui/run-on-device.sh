@@ -103,6 +103,11 @@ cat > "$REPORT/prefs.xml" <<XML
     <!-- 隔离启动弹窗：免责声明/深夜提醒弹窗会压住目标页（圆屏在深夜时段必现），预置已展示标记与关闭开关。 -->
     <boolean name="disclaimer_shown" value="true" />
     <boolean name="night_reminder_enable" value="false" />
+    <!-- 圆屏冷启动会让 RoundQookie.setStyle 自动写 qookie_menu_enable=true，把主菜单切成
+         全屏轮盘并隐藏 top(pageName)/menu_grid，导致 menuPage、listEdgesStayInsideCircle
+         的稳定误判。预置为 false 让菜单维持标准形态；此处键已存在，setStyle 不会覆盖。
+         播放器 qookie 主题仍按冷启动流程正常写入，不改变任何产品行为。 -->
+    <boolean name="qookie_menu_enable" value="false" />
     <boolean name="crash_report_enable" value="false" />
     <boolean name="crash_report_asked" value="true" />
     <boolean name="crash_report_notice_121" value="true" />
@@ -136,17 +141,8 @@ adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
 adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
 adb shell input keyevent 82 >/dev/null 2>&1 || true
 adb shell svc power stayon true >/dev/null 2>&1 || true
-# Wear 圆屏在冒烟期间会被 WearDisplayService 自动切回 ambient/表盘（AOD=true），
-# 把前台 Activity 压入 PAUSED→STOPPED→DESTROYED，导致 isShown/startActivitySync 误失败。
-# 只设 system.ambient_enabled 不够（Wear 走 global/secure 的 AOD 开关），三个命名空间都关掉，
-# 并把 doze/低电耗闲置阈值拉长，避免测试中途被系统强制 ambient。
-adb shell settings put system ambient_enabled 0 >/dev/null 2>&1 || true
-adb shell settings put global ambient_enabled 0 >/dev/null 2>&1 || true
 adb shell settings put secure doze_always_on 0 >/dev/null 2>&1 || true
-adb shell settings put secure ambient_display_enabled 0 >/dev/null 2>&1 || true
-adb shell settings put global always_on_display_mode 0 >/dev/null 2>&1 || true
-adb shell settings put global device_idle_constants \
-    inactive_timeout=7200000:screen_off_timeout=7200000:idle_after_timeout=7200000 >/dev/null 2>&1 || true
+adb shell settings put system ambient_enabled 0 >/dev/null 2>&1 || true
 
 stage "cold start app (real launcher alias)"
 adb logcat -c || true
