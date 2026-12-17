@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 # Verify exact APKs selected for the BiliClassic experiment. No account or signing keys needed.
 set -euo pipefail
+v1_cert_fingerprint() {
+    local cert
+    cert="$(keytool -J-Duser.language=en -J-Duser.country=US -printcert -jarfile "$1"         | awk '$1 == "SHA256:" {gsub(/:/, "", $2); print tolower($2)}')"
+    [[ $cert =~ ^[0-9a-f]{64}$ ]] || { echo "Expected one v1 signer certificate fingerprint" >&2; return 1; }
+    printf '%s\n' "$cert"
+}
+if [[ ${1:-} == --v1-cert && $# -eq 2 ]]; then
+    v1_cert_fingerprint "$2"
+    exit
+fi
 if (( $# != 4 )); then
     echo "Usage: $0 <build-tools-dir> <experimental-package> <release.apk> <debug.apk>" >&2
     exit 2
@@ -39,9 +49,9 @@ else:
 ' <<<"$manifest" || fail "invalid Android launcher"
     grep -Eq "^native-code: .*'armeabi-v7a'" <<<"$data" || fail "ARMv7 JNI missing"
     if [[ $kind == release ]]; then if grep -q "^application-debuggable$" <<<"$data"; then echo "Release is debuggable" >&2; exit 1; fi; else grep -q "^application-debuggable$" <<<"$data" || fail "expected debuggable APK"; fi
-    data=$("$tools/apksigner" verify --verbose --print-certs --min-sdk-version 19 "$file")
+    data=$("$tools/apksigner" verify --verbose --min-sdk-version 19 "$file")
     grep -Fq "Verified using v1 scheme (JAR signing): true" <<<"$data" || fail "APK lacks verified v1 signing for KitKat"
-    sha=$(awk '/Signer #1 certificate SHA-256 digest:/ { print $NF }' <<<"$data")
+    sha="$(v1_cert_fingerprint "$file")" || fail "could not read one verified v1 signer"
     [[ $sha =~ ^[0-9a-f]{64}$ && $sha != "$prod_sha" ]] || fail "missing unique lab certificate or encountered production signer"
     # Preserve reproducibility evidence without inspecting app-private data.
     echo "$kind $pkg cert-sha256=$sha"

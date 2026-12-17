@@ -292,9 +292,9 @@ jobs:
           test -f "$harness"
           "$sdk/zipalign" -f 4 "$harness" "$RUNNER_TEMP/classic-test-aligned.apk"
           "$sdk/apksigner" sign --ks "$ks" --ks-key-alias classic-lab --ks-pass env:CLASSIC_LAB_APK_PASS --key-pass env:CLASSIC_LAB_APK_PASS --min-sdk-version 19 --out "$RUNNER_TEMP/ClassicLab-Release-AndroidTest.apk" "$RUNNER_TEMP/classic-test-aligned.apk"
-          cert_pattern='Signer #1 certificate SHA-256 digest:'
-          prod_test_cert="$("$sdk/apksigner" verify --print-certs --min-sdk-version 19 experiment-verified/Re-BiliClassic-Lab-Release.apk | grep -F "$cert_pattern")"
-          runner_cert="$("$sdk/apksigner" verify --print-certs --min-sdk-version 19 "$RUNNER_TEMP/ClassicLab-Release-AndroidTest.apk" | grep -F "$cert_pattern")"
+          "$sdk/apksigner" verify --min-sdk-version 19 "$RUNNER_TEMP/ClassicLab-Release-AndroidTest.apk"
+          prod_test_cert="$(bash scripts/verify-classic-lab-release.sh --v1-cert experiment-verified/Re-BiliClassic-Lab-Release.apk)"
+          runner_cert="$(bash scripts/verify-classic-lab-release.sh --v1-cert "$RUNNER_TEMP/ClassicLab-Release-AndroidTest.apk")"
           test "$prod_test_cert" = "$runner_cert"
           cd experiment-verified
           sha256sum ./*.apk > SHA256SUMS.txt
