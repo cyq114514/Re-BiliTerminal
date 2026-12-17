@@ -66,11 +66,6 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
         list.add(new SettingSection("title", "布局与外观", "", "", ""));
         list.add(new SettingSection("open", "圆盘布局编辑器", QookieLayoutEditorActivity.class.getName(),
                 "在圆盘上拖动换位，保留随心按钮的功能绑定", ""));
-        list.add(new SettingSection("input_string", "圆周按钮显示顺序", SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER,
-                "英文 id 逗号分隔，决定圆周按钮的显示与顺序；留空=全部按钮按默认顺序显示。点下方「按钮名称对照表」查看全部 id",
-                ""));
-        list.add(new SettingSection("open", "按钮名称对照表", QookieButtonReferenceActivity.class.getName(),
-                "列出全部圆周按钮 id / 名称 / 默认功能，填顺序串前先看这里", ""));
         list.add(new SettingSection("open", "更多菜单设置", SettingQookieMoreActivity.class.getName(),
                 "控制展开「更多」时显示哪些按钮（旋转/弹幕/清晰度/分P 等）及其排列顺序", ""));
         list.add(new SettingSection("choose", "点击顶部标题操作", SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,
