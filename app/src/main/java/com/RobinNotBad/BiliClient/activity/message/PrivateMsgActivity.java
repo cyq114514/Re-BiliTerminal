@@ -140,7 +140,8 @@ public class PrivateMsgActivity extends BaseActivity {
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 Intent data = result.getData();
                 if (result.getResultCode() == RESULT_OK && data != null && data.hasExtra("text")) {
-                    contentEt.append(data.getStringExtra("text"));
+                    //表情插入到光标位置，而不是固定追加到文本末尾
+                    StringUtil.insertAtCursor(contentEt, data.getStringExtra("text"));
                 }
             });
 

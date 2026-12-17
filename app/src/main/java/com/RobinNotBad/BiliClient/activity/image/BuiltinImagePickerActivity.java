@@ -11,7 +11,9 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.CancellationSignal;
+import android.media.MediaScannerConnection;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.Gravity;
@@ -59,6 +61,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
     private boolean more = true;
     private boolean asked;
     private boolean hadReadAccess;
+    private boolean mediaScanned; // 是否已主动扫描过公共图片目录（让新图片进 MediaStore 索引）
     private CancellationSignal load;
     private RecyclerView grid;
     private PhotoAdapter adapter;
@@ -107,7 +110,11 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         retry.setOnClickListener(v -> {
             if (!canRead()) retryReadPermission();
             else if (photos.isEmpty()) resetAndLoad();
-            else loadNext();
+            else {
+                // 手动重试：重新扫描媒体库以发现新增图片，再从头加载。
+                mediaScanned = false;
+                scanMediaThenLoad();
+            }
         });
         done.setOnClickListener(v -> finishSelection(new ArrayList<>(selected)));
         updateDone();
@@ -116,7 +123,11 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
     @Override protected void onResume() {
         super.onResume();
         if (canRead()) {
-            if (!hadReadAccess && load == null) resetAndLoad();
+            if (!hadReadAccess && load == null) {
+                // 部分设备新增图片不会即时进 MediaStore 索引，需重启系统才看得到；
+                // 进入选择器时主动扫描一次公共图片目录，扫描完成（或失败）后再加载。
+                if (!mediaScanned) scanMediaThenLoad(); else resetAndLoad();
+            }
         } else {
             if (hadReadAccess) {
                 cancelLoad();
@@ -161,7 +172,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         super.onRequestPermissionsResult(code, permissions, grants);
         if (code != REQUEST_READ || isFinishing() || isDestroyed()) return;
         if (canRead()) {
-            if (!hadReadAccess) resetAndLoad();
+            if (!hadReadAccess) scanMediaThenLoad();
         } else showState(R.string.builtin_picker_permission, true);
     }
 
@@ -217,6 +228,35 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
                 if (photos.isEmpty()) showState(R.string.builtin_picker_empty, true);
             });
         });
+    }
+
+    /**
+     * 主动扫描公共图片目录，让通过 MTP/文件管理器/其他应用新增的图片即时进入 MediaStore 索引，
+     * 避免「部分设备必须重启才能看到新增图片」。扫描是异步的，回调后统一回到主线程加载；
+     * 即便扫描失败或无目录可扫，也保证继续加载已有索引，绝不卡住选择器。
+     */
+    private void scanMediaThenLoad() {
+        mediaScanned = true;
+        String dcim = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).getAbsolutePath();
+        String pics = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).getAbsolutePath();
+        LinkedHashSet<String> paths = new LinkedHashSet<>();
+        paths.add(dcim);
+        paths.add(pics);
+        final String[] scanPaths = paths.toArray(new String[0]);
+        final boolean[] loaded = {false};
+        final Runnable load = () -> {
+            if (loaded[0]) return;               // 扫描回调与兜底只让首个触发生效，避免重复加载闪烁
+            loaded[0] = true;
+            if (!isFinishing() && !isDestroyed()) resetAndLoad();
+        };
+        try {
+            MediaScannerConnection.scanFile(getApplicationContext(), scanPaths, null,
+                    (path, uri) -> runOnUiThread(load));
+            // 每个目录各回调一次；若系统一个都不回调，兜底延时后直接加载。
+            grid.postDelayed(load, 1200);
+        } catch (RuntimeException ignored) {
+            load.run();
+        }
     }
 
     private static Page readPage(Context context, long before, CancellationSignal cancel) {

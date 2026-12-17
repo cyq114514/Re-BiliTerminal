@@ -27,7 +27,6 @@ import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.RoundQookie;
-import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.google.android.material.radiobutton.MaterialRadioButton;
@@ -54,7 +53,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             //必须登记进 typeMap —— getItemViewType 直接对 get() 的结果拆箱，
             //未登记的类型会返回 null 并在这里 NPE
             put("switch_warn", 0);
-            //qookie 主题全局开关：开启需圆屏/圆屏适配，并联动 PLAYER_UI_STYLE
+            //qookie 主题全局开关：任何设备均可开启，并联动 PLAYER_UI_STYLE
             put("switch_qookie_global", 0);
             put("choose", 1);
             //弹窗式选择：外观同 open 卡片，点击弹单选对话框（选项多时不占页面空间）
@@ -192,19 +191,10 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             switchMaterial.setChecked(SharedPreferencesUtil.getBoolean(settingSection.id,
                     Boolean.parseBoolean(settingSection.defaultValue)));
             switchMaterial.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                //qookie 主题全局开关：开启需满足「圆屏设备 或 已开圆屏适配」，
+                //qookie 主题全局开关：不再限制圆屏，任何设备均可开启；
                 //并联动播放器样式（开=2 qookie，关=0 新版）。逻辑从界面设置页迁来。
                 if ("switch_qookie_global".equals(settingSection.type)) {
                     if (isChecked) {
-                        boolean roundDevice = ScreenProfile.isRoundScreen(switchMaterial.getContext());
-                        boolean roundAdapt = SharedPreferencesUtil.getBoolean(
-                                ScreenProfile.KEY_ROUND_ENABLED, false);
-                        if (!roundDevice && !roundAdapt) {
-                            //数据未落库，按存储值重新 bind 把开关拨回去
-                            bind(settingSection);
-                            MsgUtil.showMsg("qookie 主题仅支持圆屏设备\n请打开「圆屏适配」后再试");
-                            return;
-                        }
                         RoundQookie.setStyle(SharedPreferencesUtil.getSharedPreferences(), 2);
                         MsgUtil.showMsg("已启用 qookie 主题\n重进播放页生效");
                     } else {

@@ -68,7 +68,8 @@ public class WriteReplyActivity extends BaseActivity {
         int code = result.getResultCode();
         Intent data = result.getData();
         if (code == RESULT_OK && data != null && data.hasExtra("text")) {
-            editText.append(data.getStringExtra("text"));
+            //表情插入到光标位置，而不是固定追加到文本末尾
+            StringUtil.insertAtCursor(editText, data.getStringExtra("text"));
         }
     });
 

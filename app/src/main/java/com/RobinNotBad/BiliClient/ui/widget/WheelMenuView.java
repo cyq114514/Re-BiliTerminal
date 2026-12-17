@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.ui.widget;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -51,6 +52,8 @@ public class WheelMenuView extends View {
     public static final float CANCEL_INNER_R = 48f;  // 取消键内圈次线
     public static final float CANCEL_X = 27f;        // 取消键 X 半长
     public static final float ICON_SCALE = 1.4375f;  // 1.25 * ICON_SCALE(1.15)（保留兼容断言）
+    /** qookie 主菜单按压：按下时图标与整个按钮一起缩小到该比例，替换原放大式反馈。 */
+    private static final float PRESS_SHRINK = 0.86f;
 
     public static final int STYLE_WHEEL = 0; // gen_wheel 轮盘式
     public static final int STYLE_FAN = 1;   // gen_fan 扇叶式
@@ -134,6 +137,11 @@ public class WheelMenuView extends View {
     // qookie 按压反馈：当前实际按住的按钮/取消键（抬起或取消时清除）
     private int pressedIndex = -1;
     private boolean pressedCancel = false;
+
+    // —— qookie 主菜单按压缩放动画（按下缩小、抬起回弹）——
+    private float pressScale = 1f;
+    private ValueAnimator pressAnimator;
+    private boolean pressedBefore;
 
     // —— 右滑关闭菜单 ——
     // 本 View 处理所在菜单区域的触摸，
@@ -305,6 +313,7 @@ public class WheelMenuView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        syncPressAnimation();
         if (getWidth() <= 0 || getHeight() <= 0) return;
         float s = scale(), ox = cx(), cy0 = cy();
         float density = getResources().getDisplayMetrics().density;
@@ -334,9 +343,10 @@ public class WheelMenuView extends View {
             double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
             float bx = ox + (float) (ring * Math.cos(a)) * s;
             float by = cy0 + (float) (ring * Math.sin(a)) * s;
-            int brPx = Math.round(BUTTON_R * s);
-            // 按压反馈：半透明填充 + 图标放大；先铺填充，再画原版按钮底描边
+            // 按压反馈（用户要求「缩小」而非放大）：被按下的按钮连同图标整体缩小。
             boolean pressed = (i == pressedIndex);
+            float localScale = pressed ? pressScale : 1f;
+            int brPx = Math.round(BUTTON_R * s * localScale);
             if (pressed) canvas.drawCircle(bx, by, brPx, pressFill);
             if (buttonBg != null) {
                 buttonBg.setBounds((int) bx - brPx, (int) by - brPx, (int) bx + brPx, (int) by + brPx);
@@ -346,7 +356,7 @@ public class WheelMenuView extends View {
             // 与当前页面两种情形都让图标 tint 成主题色，不再画任何描边环。
             boolean iconHighlighted = isIconHighlighted(i, hoverIndex, pressedIndex,
                     highlightedKey, item.key);
-            // 图标：沿用原版 drawable（与原主菜单一致），居中放置；按压时放大 1.12x
+            // 图标：沿用原版 drawable（与原主菜单一致），居中放置；按压时随按钮一起缩小
             if (item.iconRes != 0) {
                 Drawable ico = ContextCompat.getDrawable(getContext(), item.iconRes);
                 if (ico != null) {
@@ -355,8 +365,7 @@ public class WheelMenuView extends View {
                         tinted.setColorFilter(new android.graphics.PorterDuffColorFilter(
                                 highlightColor, android.graphics.PorterDuff.Mode.SRC_IN));
                     }
-                    float iconBoost = pressed ? 1.12f : 1f;
-                    int half = Math.round(BUTTON_R * s * 0.62f * iconBoost);
+                    int half = Math.round(BUTTON_R * s * 0.62f * localScale);
                     tinted.setBounds((int) bx - half, (int) by - half,
                             (int) bx + half, (int) by + half);
                     tinted.draw(canvas);
@@ -386,10 +395,11 @@ public class WheelMenuView extends View {
         }
 
         // 中心取消键：半径 56（内圈 48 + X），沿用图纸几何
-        if (pressedCancel) canvas.drawCircle(ox, cy0, CANCEL_R * s, pressFill);
-        canvas.drawCircle(ox, cy0, CANCEL_R * s, main);
-        canvas.drawCircle(ox, cy0, CANCEL_INNER_R * s, light);
-        float x = CANCEL_X * s;
+        float cancelScale = pressedCancel ? pressScale : 1f;
+        if (pressedCancel) canvas.drawCircle(ox, cy0, CANCEL_R * s * cancelScale, pressFill);
+        canvas.drawCircle(ox, cy0, CANCEL_R * s * cancelScale, main);
+        canvas.drawCircle(ox, cy0, CANCEL_INNER_R * s * cancelScale, light);
+        float x = CANCEL_X * s * cancelScale;
         //本轮：开启常驻名称后名称已在各按钮下方显示，中心始终画 X，不再显示长按悬停名
         //（用户明确「打开显示名称不会在中间显示名称」）；仅在关闭常驻名称时保留原长按中心名反馈。
         boolean centerShowName = !showLabels && hoverIndex >= 0 && !selectedLabel.isEmpty();
@@ -434,6 +444,44 @@ public class WheelMenuView extends View {
         pressedIndex = -1;
         pressedCancel = false;
         swipeDismissing = false;
+    }
+
+    /**
+     * 按压反馈动画：按下时按钮与图标一起缩小、抬起回弹到原尺寸。
+     * 仅在「是否按压」状态切换时启动一次，手指在同一按钮间移动不重复启动；
+     * 由动画逐帧 invalidate 驱动重绘，onTouchEvent 的状态逻辑完全不变。
+     */
+    private void syncPressAnimation() {
+        boolean pressing = pressedIndex >= 0 || pressedCancel;
+        if (pressing == pressedBefore) return;
+        pressedBefore = pressing;
+        if (pressAnimator != null) {
+            pressAnimator.cancel();
+            pressAnimator = null;
+        }
+        float target = pressing ? PRESS_SHRINK : 1f;
+        try {
+            pressAnimator = ValueAnimator.ofFloat(pressScale, target);
+            pressAnimator.setDuration(pressing ? 90 : 140);
+            pressAnimator.addUpdateListener(a -> {
+                pressScale = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            pressAnimator.start();
+        } catch (RuntimeException ignored) {
+            pressScale = target;
+            invalidate();
+        }
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (pressAnimator != null) {
+            pressAnimator.cancel();
+            pressAnimator = null;
+        }
+        pressScale = 1f;
+        pressedBefore = false;
+        super.onDetachedFromWindow();
     }
 
     @Override

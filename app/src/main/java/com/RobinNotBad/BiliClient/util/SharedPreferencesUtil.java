@@ -222,6 +222,8 @@ public class SharedPreferencesUtil {
     public static final String BGM_BASE_MODE = "bgm_base_mode";
     //Bangumi 封面是否走 wsrv.nl 图片代理：国内直连 lain.bgm.tv 常失败，默认开启
     public static final String BGM_IMAGE_PROXY = "bgm_image_proxy";
+    /** 是否使用内置图片选择器（默认开；关闭后发送图片改用系统自带选择器）。 */
+    public static final String USE_BUILTIN_IMAGE_PICKER = "use_builtin_image_picker";
 
     // ================= 1.4.5 新增（各设置项放在日志指定的对应设置页面） =================
     /** 联动按键：软件在前台时把实体按键映射成自定义动作（偏好设置） */
