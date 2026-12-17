@@ -14,10 +14,10 @@ public class IjkBackendTest {
         }
     }
 
-    @Test public void dashDefaultsOnFromMarshmallow() {
+    @Test public void dashRemainsOptInOnNewerAndroid() {
         assertTrue(IjkBackend.supportsDash(23));
         assertTrue(IjkBackend.supportsDash(30));
-        assertTrue(IjkBackend.dashDefault(23));
-        assertTrue(IjkBackend.dashDefault(30));
+        assertFalse(IjkBackend.dashDefault(23));
+        assertFalse(IjkBackend.dashDefault(30));
     }
 }
