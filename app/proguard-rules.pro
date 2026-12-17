@@ -72,3 +72,7 @@
 -keep class com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity { *; }
 -keep class com.RobinNotBad.BiliClient.model.PlayerData { *; }
 -keep class com.RobinNotBad.BiliClient.api.PlayerApi { public static void startGettingUrl(com.RobinNotBad.BiliClient.model.PlayerData); }
+
+# The same-signer release instrumentation uses the target APK's shared AndroidX
+# tracing dependency. Keep its entry points in the minified target APK.
+-keep class androidx.tracing.** { *; }
