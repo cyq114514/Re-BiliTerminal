@@ -6,12 +6,14 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -40,6 +42,15 @@ final class DashResumeTransport implements Closeable {
     static final long FIRST_BYTE_BUDGET_MS = 10_000 + HEDGE_MS;
     private static final ScheduledExecutorService EXPIRY = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "dash-warm-expiry");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    // SSL InputStream.close() can discard unread HTTP/1.1 bytes. Never run it or
+    // transport cancellation on Android's caller/expiry thread. This pool outlives
+    // playback probes; at most one pending-warm job and one active batch per proxy.
+    private static final ExecutorService CLEANUP = Executors.newFixedThreadPool(2, r -> {
+        Thread thread = new Thread(r, "dash-response-cleanup");
         thread.setDaemon(true);
         return thread;
     });
@@ -111,7 +122,7 @@ final class DashResumeTransport implements Closeable {
             targetMs = 0;
             unused = detachWarm();
         }
-        if (unused != null) unused.cancel();
+        if (unused != null) unused.cancelLater();
         event("disarm", "both", -1, -1, -1, -1, since(armedAt));
     }
 
@@ -129,7 +140,7 @@ final class DashResumeTransport implements Closeable {
             detachWarm();
         }
         tentative.log("expire", -1);
-        tentative.cancel();
+        tentative.cancelLater();
     }
 
     // An unread HTTP/2 body can consume OkHttp 3.12's entire shared 16 MiB
@@ -160,7 +171,7 @@ final class DashResumeTransport implements Closeable {
             expiry = EXPIRY.schedule(() -> expire(warm), WARM_TTL_MS, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException stopped) {
             detachWarm();
-            warm.cancel();
+            warm.cancelLater();
         }
     }
 
@@ -282,7 +293,7 @@ final class DashResumeTransport implements Closeable {
         } finally {
             if (winner != primary) primary.cancel();
             if (backup != null && winner != backup) backup.cancel();
-            if (winner != null) winner.log("win", winner.response.code());
+            if (winner != null) winner.log("win", winner.responseCode);
         }
         // A correct CDN may cap open-ended ranges, omit Content-Length or have a
         // slower route. Retry a valid partial as a sole source, never as a race winner.
@@ -336,6 +347,7 @@ final class DashResumeTransport implements Closeable {
         private boolean stopped, claimed;
         volatile boolean retrySerial;
         volatile Response response;
+        private int responseCode;
         DashAudioSeekHint hint;
 
         Transfer(List<HttpUrl> routes, String range, Opening opening, int index, BlockingQueue<Transfer> done) {
@@ -386,6 +398,7 @@ final class DashResumeTransport implements Closeable {
                 }
                 log("start", -1);
                 Response received = call.execute();
+                boolean transferred = false;
                 try {
                     log("headers", received.code());
                     if (received.isRedirect()) {
@@ -401,12 +414,14 @@ final class DashResumeTransport implements Closeable {
                     }
                     synchronized (this) {
                         if (stopped || closed) return;
+                        responseCode = received.code();
                         response = received;
+                        transferred = true;
                     }
-                    log("ready", response.code());
+                    log("ready", received.code());
                     return;
                 } finally {
-                    if (received != response) received.close();
+                    if (!transferred) received.close();
                 }
             }
         }
@@ -439,34 +454,81 @@ final class DashResumeTransport implements Closeable {
             return true;
         }
 
-        void cancel() {
+        // Taking ownership is atomic. A running fetch that has not yet published
+        // its response will close its local body; a claimed reader closes its own.
+        Runnable takeCancellation() {
             Call owner;
             Response discard;
             synchronized (this) {
-                if (stopped) return;
+                if (stopped) return null;
                 stopped = true;
                 owner = call;
                 discard = claimed ? null : response;
+                if (!claimed) response = null;
             }
-            // Only Call.cancel() is safe against an in-progress body read. Closing the
-            // same Okio source from this thread can throw "Unbalanced enter/exit".
-            if (owner != null) owner.cancel();
-            if (discard != null) discard.close();
             active.remove(this);
+            if (owner == null && discard == null) return null;
+            return () -> {
+                try {
+                    // Only Call.cancel() may interrupt a claimed body's reader.
+                    if (owner != null) owner.cancel();
+                } catch (RuntimeException failed) {
+                    Logu.w("ijk-proxy", "cancel " + failed.getClass().getSimpleName());
+                }
+                releaseBody(discard);
+            };
+        }
+
+        void cancel() { // already on an HTTP worker (race loser or mispredicted offset)
+            Runnable cleanup = takeCancellation();
+            if (cleanup != null) cleanup.run();
+        }
+
+        void cancelLater() {
+            Runnable cleanup = takeCancellation();
+            if (cleanup != null) CLEANUP.execute(cleanup);
         }
 
         @Override public void close() {
-            synchronized (this) { stopped = true; }
-            try { response.close(); }
+            Response body;
+            synchronized (this) {
+                stopped = true;
+                body = response;
+                response = null;
+            }
+            try { releaseBody(body); }
             finally { active.remove(this); }
         }
     }
 
+    // Called by an HTTP worker or CLEANUP, never by disarm/close caller.
+    private static void releaseBody(Response response) {
+        if (response == null) return;
+        try {
+            response.close();
+        } catch (RuntimeException failed) {
+            // A custom response body or provider can throw during cleanup. The
+            // remaining transfers in the same batch still have to be released.
+            Logu.w("ijk-proxy", "close " + failed.getClass().getSimpleName());
+        }
+    }
+
     @Override public void close() {
-        closed = true;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+        }
         disarm();
         probes.shutdownNow();
-        for (Transfer t : active) t.cancel();
-        client.dispatcher().cancelAll();
+        // Four serving workers plus four probes bound this batch. Calls added
+        // after closed=true cannot start. No dispatcher-wide or caller-thread I/O.
+        List<Runnable> batch = new ArrayList<>(8);
+        for (Transfer t : active) {
+            Runnable cleanup = t.takeCancellation();
+            if (cleanup != null) batch.add(cleanup);
+        }
+        if (!batch.isEmpty()) CLEANUP.execute(() -> {
+            for (Runnable cleanup : batch) cleanup.run();
+        });
     }
 }
