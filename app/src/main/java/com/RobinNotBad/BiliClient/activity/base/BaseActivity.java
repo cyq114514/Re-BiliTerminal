@@ -2,14 +2,12 @@ package com.RobinNotBad.BiliClient.activity.base;
 
 import static com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity.getRelayDynamicLauncher;
 
-import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.content.res.Resources;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -26,7 +24,6 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
@@ -41,16 +38,10 @@ import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
-import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
-import com.RobinNotBad.BiliClient.activity.user.HistoryActivity;
-import com.RobinNotBad.BiliClient.activity.user.WatchLaterActivity;
-import com.RobinNotBad.BiliClient.api.HistoryApi;
 import com.RobinNotBad.BiliClient.cast.CastSession;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
 import com.RobinNotBad.BiliClient.event.NetworkRestoredEvent;
-import com.RobinNotBad.BiliClient.model.ApiResult;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
-import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.ui.theme.CardRippleGuard;
 import com.RobinNotBad.BiliClient.ui.theme.AccentSurface;
@@ -58,25 +49,24 @@ import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.ui.widget.AmbientBackground;
 import com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView;
+import com.RobinNotBad.BiliClient.ui.widget.QookieQuickPanelView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.AsyncLayoutInflaterX;
-import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
-import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CrashReportUtil;
 import com.RobinNotBad.BiliClient.util.CrashTrace;
 import com.RobinNotBad.BiliClient.util.KeyActionBinder;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.QookieQuickActions;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TitleNavigationPolicy;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
-import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
 import org.greenrobot.eventbus.EventBus;
@@ -124,9 +114,12 @@ public class BaseActivity extends AppCompatActivity {
     /** 胶囊默认垂直位置（顶栏底边下方），与音频胶囊叠加时在此基础上再下移 */
     private int castCapsuleBaseTop = -1;
 
-    //右边缘左滑快捷面板：GestureDetector 只“旁听”事件，不消费，页面原有滑动不受影响
+    //测37：右缘左滑 qookie 快捷面板（替换旧 2×2 面板）。GestureDetector 只“旁听”，
+    //不消费事件；面板本体展开时才 addView 到 DecorView 并接收触摸。
     private GestureDetector quickSwipeDetector;
-    private boolean quickSwipePanelShowing;
+    private QookieQuickPanelView quickPanel;
+    private static final int QUICK_SENSITIVITY_DEFAULT = 70;
+    static int quickSensitivityDefault() { return QUICK_SENSITIVITY_DEFAULT; }
 
 
 
@@ -648,6 +641,8 @@ public class BaseActivity extends AppCompatActivity {
     protected void onPause() {
         //离开页面/切后台时停掉呼吸动画，不留空转的 ValueAnimator
         setAmbientBreathing(false);
+        //测37：离开本页时收起快捷面板，返回时不会残留浮层
+        dismissQuickPanel();
         super.onPause();
     }
 
@@ -670,12 +665,22 @@ public class BaseActivity extends AppCompatActivity {
      */
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
-                || !com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)
-                || !SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) {
-            return super.dispatchGenericMotionEvent(ev);
+        boolean isRotary = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev);
+        boolean sdkOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O;
+        boolean enabled = SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false);
+        boolean pageHandles = rotaryHandledByPage();
+
+        //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
+        //约束——用户已主动呼出面板）。面板滚到头返回 false，事件继续走下面的页面滚动。
+        if (isRotary && sdkOk && isQuickPanelShowing()) {
+            float axisPanel = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+            if (axisPanel != 0f && quickPanel.onCrownScroll(axisPanel)) return true;
         }
 
+        if (!com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                .shouldConsumeRotaryAlone(isRotary, sdkOk, enabled, pageHandles)) {
+            return super.dispatchGenericMotionEvent(ev);
+        }
         // 分页容器可能保留可见状态的离屏子页。先锁定当前页，避免焦点控件
         // 或整棵视图树搜索先把事件交给别的页；正在编辑时仍按系统方式分发。
         View root = rotaryScrollScope();
@@ -684,8 +689,10 @@ public class BaseActivity extends AppCompatActivity {
                 return super.dispatchGenericMotionEvent(ev);
             }
         } else {
-            if (super.dispatchGenericMotionEvent(ev) || rotaryHandledByPage()) return true;
             root = getWindow() != null ? getWindow().getDecorView() : null;
+            if (root != null && root.findFocus() instanceof android.widget.EditText) {
+                return super.dispatchGenericMotionEvent(ev);
+            }
         }
 
         float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
@@ -721,15 +728,20 @@ public class BaseActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        //本轮（开发者复核意见）：快捷面板展开时，系统返回应先收起面板而不是退出页面。
+        if (isQuickPanelShowing()) {
+            dismissQuickPanel();
+            return;
+        }
         if (!SharedPreferencesUtil.getBoolean("back_disable", false)) super.onBackPressed();
     }
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        //只在非沉浸页旁听；播放器/看图/短视频自己管手势，不抢。
-        //默认关闭（2026-11-22 用户要求）：右边缘左滑快捷面板容易被列表横滑/返回手势误触
+        //测37：右缘左滑快捷面板（qookie 弧形，替换旧 2×2 面板）。只在非沉浸页旁听，
+        //GestureDetector 不消费事件，页面原有横滑/返回手势不受影响。
         if (!isNoSwipeThemedPage()
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QUICK_SWIPE_ENABLE, false)) {
+                && SharedPreferencesUtil.isQookieQuickPanelEnabled()) {
             if (quickSwipeDetector == null) {
                 quickSwipeDetector = new GestureDetector(this, new QuickSwipeListener());
             }
@@ -738,6 +750,7 @@ public class BaseActivity extends AppCompatActivity {
         return super.dispatchTouchEvent(ev);
     }
 
+    /** 右缘左滑打开面板；面板已展开时右滑由面板自身处理收起，这里只管打开。 */
     private final class QuickSwipeListener extends GestureDetector.SimpleOnGestureListener {
         @Override
         public boolean onDown(MotionEvent e) {
@@ -746,121 +759,151 @@ public class BaseActivity extends AppCompatActivity {
 
         @Override
         public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
-            if (quickSwipePanelShowing || e1 == null || e2 == null) return false;
+            if (isQuickPanelShowing() || e1 == null || e2 == null) return false;
             int screenWidth = getResources().getDisplayMetrics().widthPixels;
-            //必须从右边缘起手，且是明确的向左横滑；避免和视频详情/收藏夹的左右翻页混淆
+            //必须从右边缘起手，且是明确的向左横滑；灵敏度决定所需最小横向距离。
             if (e1.getX() < screenWidth * 0.80f) return false;
             float dx = e1.getX() - e2.getX();
             float dy = Math.abs(e1.getY() - e2.getY());
-            if (dx < ToolsUtil.dp2px(70f) || dx < dy * 1.5f) return false;
-            if (Math.abs(velocityX) < 250f) return false;
+            int thresholdDp = SharedPreferencesUtil.getInt(
+                    SharedPreferencesUtil.QOOKIE_QUICK_SENSITIVITY, quickSensitivityDefault());
+            thresholdDp = Math.max(20, Math.min(200, thresholdDp));
+            if (dx < ToolsUtil.dp2px(thresholdDp) || dx < dy * 1.2f) return false;
+            if (Math.abs(velocityX) < 200f) return false;
             showQuickPanel();
             return true;
         }
     }
 
+    private boolean isQuickPanelShowing() {
+        return quickPanel != null && quickPanel.isShowing();
+    }
+
+    /** 展示 qookie 弧形快捷面板：懒加载挂到 DecorView 顶层，按配置重建动作。 */
     private void showQuickPanel() {
-        if (quickSwipePanelShowing || isFinishing()) return;
-        quickSwipePanelShowing = true;
-
+        if (isQuickPanelShowing() || isFinishing()) return;
         try {
-        //4 个动作用 2×2 网格：AdaptiveDialog 的竖向列表在 384 圆屏上只分到一行高，
-        //后三个要滚动才能看到；2×2 两行就能全部露出，且每格仍有 48dp 触摸区。
-        final String[] labels = {"最近观看", "播放历史", "稍后再看", "搜索"};
-        int gap = ToolsUtil.dp2px(3);
-        LinearLayout grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        for (int row = 0; row < 2; row++) {
-            LinearLayout rowView = new LinearLayout(this);
-            rowView.setOrientation(LinearLayout.HORIZONTAL);
-            for (int col = 0; col < 2; col++) {
-                TextView cell = new TextView(this);
-                cell.setText(labels[row * 2 + col]);
-                cell.setTextColor(0xFFFFFFFF);
-                cell.setTextSize(12);
-                cell.setGravity(Gravity.CENTER);
-                cell.setClickable(true);
-                cell.setFocusable(true);
-                GradientDrawable bg = new GradientDrawable();
-                //面板是临时浮层，不跟随全局卡片透明度：深色底保证任何页面/视频上都读得清
-                bg.setColor(0xCC262626);
-                bg.setCornerRadius(ToolsUtil.dp2px(8));
-                bg.setStroke(ToolsUtil.dp2px(1), 0x33FFFFFF);
-                cell.setBackground(bg);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        0, ToolsUtil.dp2px(44), 1f);
-                lp.setMargins(gap, gap, gap, gap);
-                cell.setLayoutParams(lp);
-                rowView.addView(cell);
-            }
-            grid.addView(rowView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-        //面板由明确的右边缘左滑触发，不存在“手指抖动误触”的问题；允许点外/返回关闭，
-        //省掉底部「取消」占的一整行，2×2 四格才能完整落在圆内。
-        grid.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        AdaptiveDialog.Builder builder = new AdaptiveDialog.Builder(this)
-                .setCancelable(true)
-                .setView(grid)
-                .setOnDismissListener(d -> quickSwipePanelShowing = false);
-        Dialog dialog = builder.create();
-        for (int row = 0; row < 2; row++) {
-            LinearLayout rowView = (LinearLayout) grid.getChildAt(row);
-            for (int col = 0; col < 2; col++) {
-                final int which = row * 2 + col;
-                rowView.getChildAt(col).setOnClickListener(v -> {
-                    dialog.dismiss();
-                    if (which == 0) openRecentWatched();
-                    else if (which == 1) startActivity(new Intent(this, HistoryActivity.class));
-                    else if (which == 2) startActivity(new Intent(this, WatchLaterActivity.class));
-                    else if (which == 3) startActivity(new Intent(this, SearchActivity.class));
+            ViewGroup decor = (ViewGroup) getWindow().getDecorView();
+            if (quickPanel == null) {
+                quickPanel = new QookieQuickPanelView(this);
+                quickPanel.setOnActionClickListener(new QookieQuickPanelView.OnActionClickListener() {
+                    @Override
+                    public void onAction(String actionId) {
+                        performQuickAction(actionId);
+                    }
+                    @Override
+                    public void onDismiss() {
+                        //面板收起动画结束后自行 GONE，这里无需再改 DecorView
+                    }
                 });
+                decor.addView(quickPanel, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             }
-        }
-        dialog.show();
+            int size = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_SIZE, 100);
+            quickPanel.setSizePercent(size);
+            //测39：名称右侧显示开关，默认开
+            boolean labels = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_LABELS, true);
+            quickPanel.setLabelsEnabled(labels);
+            //本轮：整体水平偏移（可左/右移）与名称字号
+            quickPanel.setHorizontalOffsetDp(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_OFFSET_X, 0));
+            quickPanel.setLabelTextSizeSp(
+                    SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_QUICK_LABEL_SP, 11));
+            quickPanel.setActions(buildQuickPanelActions());
+            quickPanel.show();
         } catch (Throwable t) {
-            quickSwipePanelShowing = false;
             Logu.e("quick", "快捷面板打开失败：" + t);
             MsgUtil.showMsg("快捷面板打开失败：" + t.getClass().getSimpleName());
         }
     }
 
-    private void openRecentWatched() {
-        CenterThreadPool.run(() -> {
-            ArrayList<VideoCard> list = new ArrayList<>();
-            ApiResult result = new ApiResult();
-            Exception error = null;
-            try {
-                result = HistoryApi.getHistory(result, list);
-            } catch (Exception e) {
-                error = e;
+    /** 供联动按键（KeyActionBinder）调用：呼出 qookie 快捷入口。 */
+    public void showQuickPanelFromKeyBinding() {
+        showQuickPanel();
+    }
+
+    /** 按配置串构造面板动作；给每个动作配上文案与图标。 */
+    private java.util.List<QookieQuickPanelView.Action> buildQuickPanelActions() {
+        java.util.List<String> ids = QookieQuickActions.parseConfig(
+                SharedPreferencesUtil.getString(SharedPreferencesUtil.QOOKIE_QUICK_ACTIONS, null));
+        java.util.List<QookieQuickPanelView.Action> out = new java.util.ArrayList<>();
+        for (String id : ids) {
+            if (QookieQuickActions.ACT_BACK.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "返回", R.drawable.arrow_back));
+            else if (QookieQuickActions.ACT_MENU.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "打开菜单", R.drawable.icon_menu));
+            else if (QookieQuickActions.ACT_REFRESH.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "刷新", R.drawable.icon_refresh));
+            else if (QookieQuickActions.ACT_TOP.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "返回顶部", R.drawable.arrow_up));
+            else if (QookieQuickActions.ACT_CLOSE.equals(id))
+                out.add(new QookieQuickPanelView.Action(id, "关闭软件", R.drawable.icon_logout));
+            else if (QookieQuickActions.isPageAction(id)) {
+                String key = QookieQuickActions.pageKeyOf(id);
+                android.util.Pair<String, Class<? extends com.RobinNotBad.BiliClient.activity.base.InstanceActivity>> entry =
+                        com.RobinNotBad.BiliClient.activity.MenuActivity.btnNames.get(key);
+                String label = entry != null ? entry.first : key;
+                out.add(new QookieQuickPanelView.Action(id, label,
+                        com.RobinNotBad.BiliClient.activity.MenuActivity.menuIconRes(key)));
             }
-            final ApiResult finalResult = result;
-            final Exception finalError = error;
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (finalError != null || finalResult.code != 0) {
-                    String msg = finalResult.message == null ? "" : finalResult.message;
-                    MsgUtil.showMsg("获取最近观看失败" + (msg.isEmpty() ? "" : "：" + msg));
-                    return;
-                }
-                VideoCard target = null;
-                for (VideoCard card : list) {
-                    if (card != null && card.aid > 0 && !"media_bangumi".equals(card.type)) {
-                        target = card;
-                        break;
-                    }
-                }
-                if (target == null) {
-                    MsgUtil.showMsg("没有最近观看记录");
-                    return;
-                }
-                TerminalContext.getInstance().enterVideoDetailPage(
-                        this, target.aid, target.bvid, "video");
-            });
-        });
+        }
+        return out;
+    }
+
+    /** 执行快捷动作。菜单由面板回调前收起、返回由这里收起；其余动作保持展开以便连续操作。 */
+    private void performQuickAction(String id) {
+        //测38：菜单动作由面板在点击时收起（QookieQuickPanelView.onSlotClick），返回动作在下面
+        //显式收起；刷新/回顶等页内动作保持面板展开以便连续操作，离开本页由 onPause 统一收起。
+        if (QookieQuickActions.ACT_BACK.equals(id)) {
+            //测38：返回按钮也要收起面板（此前只有菜单按钮收起，返回时面板残留）。
+            dismissQuickPanel();
+            onBackPressed();
+        } else if (QookieQuickActions.ACT_MENU.equals(id)) {
+            startActivity(new Intent(this, com.RobinNotBad.BiliClient.activity.MenuActivity.class));
+        } else if (QookieQuickActions.ACT_REFRESH.equals(id)) {
+            //本轮（开发者复核意见）：刷新统一走 KeyActionBinder 入口，覆盖纯 Activity 承载的列表页。
+            com.RobinNotBad.BiliClient.util.KeyActionBinder.triggerCurrentRefresh(this);
+        } else if (QookieQuickActions.ACT_TOP.equals(id)) {
+            scrollCurrentPageToTop();
+        } else if (QookieQuickActions.ACT_CLOSE.equals(id)) {
+            exitApp();
+        } else if (QookieQuickActions.isPageAction(id)) {
+            String key = QookieQuickActions.pageKeyOf(id);
+            android.util.Pair<String, Class<? extends com.RobinNotBad.BiliClient.activity.base.InstanceActivity>> entry =
+                    com.RobinNotBad.BiliClient.activity.MenuActivity.btnNames.get(key);
+            if (entry != null) {
+                Intent intent = new Intent(this, entry.second);
+                intent.putExtra("from", key);
+                intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(intent);
+            }
+        }
+    }
+
+    private void dismissQuickPanel() {
+        if (quickPanel != null && quickPanel.isShowing()) quickPanel.dismiss();
+    }
+
+    /** 返回顶部：复用表冠的滚动目标查找，向前滚一大段到底部或顶部。 */
+    private void scrollCurrentPageToTop() {
+        View root = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
+        if (root == null) return;
+        View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, -1);
+        com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, -100000);
+    }
+
+    /** 关闭软件：清恢复栈 + 结束整个任务栈 + 杀进程，与菜单退出一致。 */
+    private void exitApp() {
+        try {
+            com.RobinNotBad.BiliClient.util.MediaVolumeRestorer.restoreIfPending(this);
+        } catch (Throwable ignored) {
+        }
+        com.RobinNotBad.BiliClient.util.ResumePageUtil.clear();
+        try {
+            finishAffinity();
+        } catch (Throwable ignored) {
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     public void setPageName(String name) {
@@ -1230,6 +1273,11 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         if (isRestorablePage()) ResumePageUtil.pop(this, resumeToken);
+        //快捷面板挂在 DecorView 上，Activity 销毁时摘掉，避免泄漏
+        if (quickPanel != null && quickPanel.getParent() != null) {
+            ((ViewGroup) quickPanel.getParent()).removeView(quickPanel);
+        }
+        quickPanel = null;
         if (audioCapsuleTicker != null) audioCapsuleTicker.stop();
         audioCapsuleTicker = null;
         super.onDestroy();

@@ -371,6 +371,11 @@
             android:label="更多按钮排序"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.QookieQuickActionsActivity"
+            android:exported="false"
+            android:label="快捷面板功能"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.SettingBackupActivity"
             android:exported="false"
             android:label="设置导入导出"
