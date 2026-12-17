@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingLeft="@dimen/activity_padding_horizontal"
+    android:paddingRight="@dimen/activity_padding_horizontal"
+    android:paddingTop="2dp"
+    android:paddingBottom="2dp">
+
+    <com.RobinNotBad.BiliClient.ui.widget.ReChip
+        android:id="@+id/favoriteSearchButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minHeight="36dp"
+        android:text="@string/favorite_search_entry" />
+
+    <com.RobinNotBad.BiliClient.ui.widget.ReChip
+        android:id="@+id/favoriteSearchMore"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:minHeight="36dp"
+        android:text="@string/favorite_search_more"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/favoriteSearchEmptyTip"
+        style="@style/Widget.BiliClient.EmptyTip"
+        android:layout_marginTop="4dp"
+        android:visibility="gone" />
+
+</LinearLayout>

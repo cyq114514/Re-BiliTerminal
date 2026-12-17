@@ -16,6 +16,7 @@ import android.widget.TextView;
 
 import androidx.collection.LruCache;
 import androidx.core.widget.NestedScrollView;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -71,6 +72,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertNotNull;
@@ -206,6 +209,9 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                         assertTrue("方屏保留标准菜单", activity.findViewById(R.id.menu_grid).isShown());
                         assertTrue("方屏保留原标题栏", activity.findViewById(R.id.top).isShown());
                     });
+                    assertTrue("方屏前台菜单尚未绘制", device.wait(
+                            Until.hasObject(By.res(context.getPackageName(), "menu_grid")), 5000));
+                    awaitMenuFrame(scenario);
                     capture(name);
                 } else {
                     Field page = MenuActivity.class.getDeclaredField("wheelPage");
@@ -232,9 +238,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     }
                     assertTrue("圆屏 Qookie 轮盘未就绪", ready.get());
                     assertWheelPage(scenario, page, 0);
+                    awaitMenuFrame(scenario);
                     capture(name + "-first");
                     assertTrue("无法点击下翻", device.click(next[0], next[1]));
                     assertWheelPage(scenario, page, 1);
+                    awaitMenuFrame(scenario);
                     capture(name + "-second");
                     assertTrue("无法点击上翻", device.click(prev[0], prev[1]));
                     assertWheelPage(scenario, page, 0);
@@ -288,6 +296,24 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             }
             edit.commit();
         }
+    }
+
+    private void awaitMenuFrame(ActivityScenario<MenuActivity> scenario) throws InterruptedException {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            wake();
+            CountDownLatch frames = new CountDownLatch(1);
+            scenario.onActivity(activity -> {
+                View decor = activity.getWindow().getDecorView();
+                if (decor.hasWindowFocus()) {
+                    decor.postOnAnimation(() -> decor.postOnAnimation(() -> {
+                        if (decor.hasWindowFocus()) frames.countDown();
+                    }));
+                }
+            });
+            if (frames.await(200, TimeUnit.MILLISECONDS)) return;
+        }
+        throw new AssertionError("菜单窗口未获得焦点或未完成绘制");
     }
 
     private static WheelMenuView findWheel(View view) {
@@ -561,9 +587,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     }
 
     /**
-     * 收藏夹内容页：未登录时接口通常返回空，先把空态截图；再用反射塞三条假卡片，
-     * 把「听全部/下载全部 + 排序胶囊」头部拉出来，卡住 2026-11-21 反馈的
-     * "头部浮层压住标题栏/列表卡片"。
+     * 收藏夹内容页：搜索在空态仍可用，装入离线数据后要随列表头滚出屏幕，不能压住标题。
      */
     @Test(timeout = 180000)
     public void favoriteVideoPage() {
@@ -573,18 +597,99 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         intent.putExtra("name", "默认收藏夹");
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
             assertRootVisible("favorite-video", scenario, 8000);
-            SystemClock.sleep(2500);
-            scenario.onActivity(this::injectFakeFavorites);
-            SystemClock.sleep(800);
-            scenario.onActivity(activity -> assertRoundSafe("favorite-video-header", activity));
+            scenario.onActivity(activity -> {
+                // 隔离启动时的异步 API 响应，避免它覆盖离线空态或弹出错误提示。
+                FavoriteVideoListActivity favorite = (FavoriteVideoListActivity) activity;
+                invalidateFavoriteRequest(favorite);
+                favorite.setBottom(true);
+                favorite.setRefreshing(false);
+                favorite.showEmptyView(context.getString(R.string.favorite_search_no_results));
+                assertTrue(activity.findViewById(R.id.favoriteSearchEmptyTip).isShown());
+                assertTrue(activity.findViewById(R.id.favoriteSearchButton).isShown());
+                assertTrue(activity.findViewById(R.id.filterBar).getVisibility() == View.GONE);
+                activity.findViewById(R.id.favoriteSearchButton).performClick();
+            });
+            assertTrue("空态也能打开搜索输入", device.wait(Until.hasObject(
+                    By.clazz("android.widget.EditText")), 6000));
+            device.pressBack();
+            if (device.hasObject(By.clazz("android.widget.EditText"))) device.pressBack();
+            assertTrue("搜索弹窗关闭", device.wait(Until.gone(By.clazz("android.widget.EditText")), 6000));
+
+            scenario.onActivity(activity -> {
+                injectFakeFavorites(activity);
+                // 圆屏上键盘关闭前后可用高度变化，先把起点固定到列表顶部再检查可见性。
+                favoriteLayout(activity).scrollToPositionWithOffset(0, 0);
+            });
+            awaitFavoriteSearchVisibility(scenario, true);
+            scenario.onActivity(activity -> {
+                assertRoundSafe("favorite-video-header", activity);
+                RecyclerView list = activity.findViewById(R.id.recyclerView);
+                View search = activity.findViewById(R.id.favoriteSearchButton);
+                assertNotNull(search);
+                RecyclerView.ViewHolder holder = list.findContainingViewHolder(search);
+                assertNotNull("搜索应属于 RecyclerView 头部", holder);
+                assertTrue(holder.getAdapterPosition() == 0);
+                assertTrue(search.getGlobalVisibleRect(new Rect()));
+            });
             capture("favorite-video-header");
+
+            scenario.onActivity(activity -> {
+                RecyclerView list = activity.findViewById(R.id.recyclerView);
+                list.scrollToPosition(list.getAdapter().getItemCount() - 1);
+            });
+            awaitFavoriteSearchVisibility(scenario, false);
+            scenario.onActivity(activity -> {
+                assertTrue(favoriteLayout(activity).findFirstVisibleItemPosition() > 0);
+                View search = activity.findViewById(R.id.favoriteSearchButton);
+                assertTrue("滚下去以后搜索不能悬在顶部",
+                        search == null || !search.getGlobalVisibleRect(new Rect()));
+                assertTrue(activity.findViewById(R.id.pageName).isShown());
+                favoriteLayout(activity).scrollToPositionWithOffset(0, 0);
+            });
+            awaitFavoriteSearchVisibility(scenario, true);
+            scenario.onActivity(activity -> {
+                View search = activity.findViewById(R.id.favoriteSearchButton);
+                assertNotNull("回到顶部后搜索按钮应恢复", search);
+                assertTrue(search.getGlobalVisibleRect(new Rect()));
+            });
         } catch (Throwable t) {
             capture("favorite-video-header-FAILED");
             throw t;
         }
     }
 
-    /** 测试专用：给收藏夹塞三条假卡片，让头部（入口卡 + 排序胶囊）与列表一起显示 */
+    private LinearLayoutManager favoriteLayout(Activity activity) {
+        RecyclerView list = activity.findViewById(R.id.recyclerView);
+        return (LinearLayoutManager) list.getLayoutManager();
+    }
+
+    private void awaitFavoriteSearchVisibility(ActivityScenario<Activity> scenario, boolean visible) {
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        AtomicBoolean ready = new AtomicBoolean();
+        do {
+            scenario.onActivity(activity -> {
+                View search = activity.findViewById(R.id.favoriteSearchButton);
+                boolean shown = search != null && search.getGlobalVisibleRect(new Rect());
+                int first = favoriteLayout(activity).findFirstVisibleItemPosition();
+                ready.set(visible ? shown && first == 0 : !shown && first > 0);
+            });
+            if (ready.get()) return;
+            SystemClock.sleep(50);
+        } while (SystemClock.uptimeMillis() < deadline);
+        assertTrue(visible ? "列表回顶后搜索必须可见" : "列表滚下去后搜索必须滚出视口", ready.get());
+    }
+
+    private void invalidateFavoriteRequest(Activity activity) {
+        try {
+            Field generation = FavoriteVideoListActivity.class.getDeclaredField("requestGeneration");
+            generation.setAccessible(true);
+            generation.setInt(activity, generation.getInt(activity) + 1);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("无法隔离网络响应", e);
+        }
+    }
+
+    /** 测试专用：注入足够多的离线卡片，各种屏幕都能滚出列表头。 */
     private void injectFakeFavorites(Activity activity) {
         if (!(activity instanceof FavoriteVideoListActivity)) return;
         try {
@@ -596,17 +701,20 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             adapterField.setAccessible(true);
             androidx.recyclerview.widget.RecyclerView.Adapter<?> adapter =
                     (androidx.recyclerview.widget.RecyclerView.Adapter<?>) adapterField.get(activity);
-            if (list == null || adapter == null) return;
+            assertNotNull(list);
+            assertNotNull(adapter);
             list.clear();
-            list.add(new VideoCard("圆屏收藏夹测试一：先看标题有没有被头部压住",
-                    "测试UP主", "12.3万", "", 1001, "BV1test001", 1L));
-            list.add(new VideoCard("圆屏收藏夹测试二：再看排序胶囊有没有盖住卡片",
-                    "测试UP主", "8.6万", "", 1002, "BV1test002", 1L));
-            list.add(new VideoCard("圆屏收藏夹测试三：滚到底部不应掉进下巴",
-                    "测试UP主", "3.1万", "", 1003, "BV1test003", 1L));
-            ((FavoriteVideoListActivity) activity).hideEmptyView();
+            for (int i = 1; i <= 14; i++) {
+                list.add(new VideoCard("收藏夹滚动测试 " + i,
+                        "测试 UP 主", "12.3万", "", 1000 + i, "BV1test00" + i, 1L));
+            }
+            FavoriteVideoListActivity favorite = (FavoriteVideoListActivity) activity;
+            favorite.setBottom(true);
+            favorite.setRefreshing(false);
+            favorite.hideEmptyView();
             adapter.notifyDataSetChanged();
-        } catch (Throwable ignored) {
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("无法注入离线收藏测试数据", e);
         }
     }
 
