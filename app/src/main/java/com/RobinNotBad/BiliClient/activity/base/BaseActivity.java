@@ -74,7 +74,6 @@ import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.ArrayList;
-import java.util.WeakHashMap;
 
 
 public class BaseActivity extends AppCompatActivity {
@@ -93,16 +92,13 @@ public class BaseActivity extends AppCompatActivity {
 
     /**
      * 测37：时间与标题置于所在容器的最顶层。
-     * 顶栏渐隐黑铺满全屏（负 margin）后会盖在滚动内容之上；但 qookie 私信等页把
-     * R.id.top 放在列表之后、音频/投屏胶囊挂在 DecorView 上层，某些层级顺序下
-     * 时间/标题仍可能被内容或胶囊压住。这里把时钟与标题 bringToFront 并抬升
-     * elevation/translationZ，确保它们始终是顶栏内最靠上的图层。
+     * qookie 私信等页把 R.id.top 放在列表之后、音频/投屏胶囊挂在 DecorView 上层，
+     * 某些层级顺序下时间/标题仍可能被内容或胶囊压住。这里把时钟与标题 bringToFront
+     * 并抬升 elevation/translationZ，确保它们始终是顶栏内最靠上的图层。
      */
     private static final float TOP_TEXT_Z_DP = 4f;
     static float topTextElevationDp() { return TOP_TEXT_Z_DP; }
     private View topTextsRaisedOn;
-    /** 渐隐黑负 margin 前的原值：关闭渐隐/豁免时原样恢复，不清零用户原有顶栏边距。 */
-    private final WeakHashMap<View, int[]> fadeOriginalMargins = new WeakHashMap<>();
 
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
     private View audioCapsule;
@@ -284,7 +280,6 @@ public class BaseActivity extends AppCompatActivity {
      */
     private void applyScreenCenterFromRoot() {
         if (!ScreenCenterScroll.enabled()) return;
-        //顶栏渐隐黑开启时该页豁免边距：此时列表几何仍在，正常应用正中滚动。
         try {
             ScreenCenterScroll.applyFromRoot(findViewById(android.R.id.content));
         } catch (Throwable ignored) {
@@ -1000,16 +995,6 @@ public class BaseActivity extends AppCompatActivity {
         return true;
     }
 
-    /** 渐隐黑是否豁免界面边距：开关键 + 本页非边距豁免豁免页（豁免页本身无边距，无需负 margin）。 */
-    /** 测37：渐隐黑豁免边距改为默认开启（用户首次进入即铺满全屏，可在界面设置关闭）。 */
-    public static final boolean TITLEBAR_FADE_EXEMPT_DEFAULT = true;
-
-    private boolean fadeExemptEnabled() {
-        return !contentPaddingExempt()
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT,
-                TITLEBAR_FADE_EXEMPT_DEFAULT);
-    }
-
     /**
      * 测37：把时间与标题提到顶栏最上层并抬升 Z。
      * bringToFront 只改同父 View 的绘制/触摸顺序，抬 Z 进一步保证即便有平级装饰层
@@ -1040,51 +1025,6 @@ public class BaseActivity extends AppCompatActivity {
         }
     }
 
-    /** 页头渐隐黑铺满全屏：负 margin 抵消内容容器的上下左右 padding。 */
-    private void applyFadeExemptMargins(View topBar) {
-        ViewGroup.LayoutParams lp = topBar.getLayoutParams();
-        if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
-        ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
-        if (!fadeExemptEnabled()) { clearFadeExemptMargins(topBar); return; }
-        //记录负 margin 之前的原值；关闭时按原值恢复，不能一刀切清成 0。
-        if (!fadeOriginalMargins.containsKey(topBar)) {
-            fadeOriginalMargins.put(topBar, new int[]{mlp.leftMargin, mlp.topMargin,
-                    mlp.rightMargin, mlp.bottomMargin});
-        }
-        int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
-        int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
-        int x = screenProfile.widthPx * horizontal / 100;
-        int y = screenProfile.heightPx * vertical / 100;
-        //测33：此前只抵消左右，顶部 paddingTop 没抵消——屏幕最上面那条露出底色，
-        //表现为「顶部还是会缺一块」。这里把顶/底 padding 也一并负 margin 抵消，
-        //让黑色渐变从屏幕物理顶边开始铺满。
-        if (mlp.leftMargin != -x || mlp.rightMargin != -x
-                || mlp.topMargin != -y || mlp.bottomMargin != -y) {
-            mlp.leftMargin = -x;
-            mlp.rightMargin = -x;
-            mlp.topMargin = -y;
-            mlp.bottomMargin = -y;
-            topBar.setLayoutParams(mlp);
-        }
-    }
-
-    /** 撤销渐隐黑的全屏负 margin，回到负 margin 之前的原始边距（没有施加过则不动）。 */
-    private void clearFadeExemptMargins(View topBar) {
-        int[] original = fadeOriginalMargins.remove(topBar);
-        if (original == null) return;
-        ViewGroup.LayoutParams lp = topBar.getLayoutParams();
-        if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
-        ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
-        if (mlp.leftMargin != original[0] || mlp.topMargin != original[1]
-                || mlp.rightMargin != original[2] || mlp.bottomMargin != original[3]) {
-            mlp.leftMargin = original[0];
-            mlp.topMargin = original[1];
-            mlp.rightMargin = original[2];
-            mlp.bottomMargin = original[3];
-            topBar.setLayoutParams(mlp);
-        }
-    }
-
     public void setRound() {
         //顶栏渐隐黑全局化（2026-11-14 反馈）：私信页/下载页同款页头遮罩挂到所有普通页面。
         //放判重之前每次 onStart 都设：设置页切换开关后返回页面立即生效，setBackground 同值
@@ -1093,12 +1033,8 @@ public class BaseActivity extends AppCompatActivity {
         if (topBar != null) {
             if (titlebarFadeEnabled() && SharedPreferencesUtil.getBoolean("titlebar_fade", true)) {
                 topBar.setBackgroundResource(R.drawable.background_titlebar_fade);
-                //渐隐黑豁免边距（测29）：开启后页头遮罩用负 margin 抵消内容容器的左右边距，
-                //让黑色渐变铺满整屏宽度，而不是随内容内缩留出两侧空白。
-                applyFadeExemptMargins(topBar);
             } else {
                 topBar.setBackground(null);
-                clearFadeExemptMargins(topBar);
             }
         }
 

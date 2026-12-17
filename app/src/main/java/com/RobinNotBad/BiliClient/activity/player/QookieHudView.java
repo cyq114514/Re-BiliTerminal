@@ -153,6 +153,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         void qookieRotate();
         /** 清晰度选择（复用播放器清晰度按钮）。 */
         void qookieQuality();
+        /** 投屏（复用播放器投屏入口；直播/本地/第三方源由宿主提示不支持）。 */
+        default void qookieCast() {}
         /** 顶部胶囊点击操作（由配置决定具体动作）。 */
         void qookieCapAction();
         /** 展开区滚动开始/结束：用于暂停/恢复控制栏自动隐藏。 */
@@ -268,7 +270,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             R.drawable.icon_auto_next_off, R.drawable.icon_folder,
             //测28新增：弹幕开关/旋转沿用旧矢量；测31清晰度改用专用 HD 图标
             //（原来是 icon_menu 三横线，和右下角「更多」按钮图标完全撞车）
-            R.drawable.icon_danmaku_toggle, R.drawable.icon_rotate, R.drawable.icon_quality_hd};
+            R.drawable.icon_danmaku_toggle, R.drawable.icon_rotate, R.drawable.icon_quality_hd,
+            R.drawable.icon_cast};
     private float moreScroll = 0f;
     private boolean interactionBacktrackAvailable;
     private float moreScrollMax() { return (float) Math.max(0, moreActions.size() - 1); }
@@ -552,16 +555,16 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     }
 
     private enum MoreAction { INFO, SEND, SUBTITLE, LOOP, SLEEP, JUMP, PAGE, AUTONEXT, VIEWPOINT,
-        DANMAKU, ROTATE, QUALITY, VIDEO_POLL, INTERACTION_BACKTRACK }
+        DANMAKU, ROTATE, QUALITY, CAST, VIDEO_POLL, INTERACTION_BACKTRACK }
 
     /** 「更多」菜单功能：id（顺序串/隐藏串用）、中文名、默认是否启用。顺序即默认显示顺序。 */
     public static final String[] MORE_IDS = {"info", "send", "danmaku", "subtitle", "loop",
-            "sleep", "jump", "rotate", "quality", "page", "autonext", "viewpoint"};
+            "sleep", "jump", "rotate", "quality", "page", "autonext", "viewpoint", "cast"};
     public static final String[] MORE_NAMES = {"视频详情", "发弹幕", "弹幕开关", "字幕", "循环播放",
-            "定时关闭", "跳转时间", "旋转屏幕", "清晰度", "分P/选集", "自动续播", "分段时间跳转"};
+            "定时关闭", "跳转时间", "旋转屏幕", "清晰度", "分P/选集", "自动续播", "分段时间跳转", "投屏"};
     /** 每个功能是"开关态"还是"一次性动作"（设置页分组展示用）。 */
     public static final boolean[] MORE_IS_TOGGLE = {false, false, true, true, true,
-            false, false, false, false, false, true, false};
+            false, false, false, false, false, true, false, false};
 
     /** MoreAction → 配置 id 下标。 */
     private static int moreIdIndex(MoreAction ma) {
@@ -578,6 +581,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case PAGE: return 9;
             case AUTONEXT: return 10;
             case VIEWPOINT: return 11;
+            case CAST: return 12;
             default: return -1;
         }
     }
@@ -601,6 +605,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case 9: return MoreAction.PAGE;
             case 10: return MoreAction.AUTONEXT;
             case 11: return MoreAction.VIEWPOINT;
+            case 12: return MoreAction.CAST;
             default: return null;
         }
     }
@@ -842,11 +847,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
      * 直播态下这三类都不显示。
      */
     private void rebuildMoreActions() {
-        //默认顺序（MoreAction 枚举声明的 12 项顺序）；再按用户配置的顺序串重排。
+        //默认顺序（MoreAction 枚举声明的顺序）；再按用户配置的顺序串重排。
         List<MoreAction> all = new ArrayList<>(Arrays.asList(MoreAction.INFO, MoreAction.SEND,
                 MoreAction.SUBTITLE, MoreAction.LOOP, MoreAction.SLEEP, MoreAction.JUMP,
                 MoreAction.PAGE, MoreAction.AUTONEXT, MoreAction.VIEWPOINT,
-                MoreAction.DANMAKU, MoreAction.ROTATE, MoreAction.QUALITY));
+                MoreAction.DANMAKU, MoreAction.ROTATE, MoreAction.QUALITY, MoreAction.CAST));
         if (!moreOrder.isEmpty()) {
             List<MoreAction> ordered = new ArrayList<>();
             for (String part : moreOrder.split(",")) {
@@ -917,6 +922,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case DANMAKU: return MORE_ICONS[9];
             case ROTATE: return MORE_ICONS[10];
             case QUALITY: return MORE_ICONS[11];
+            case CAST: return MORE_ICONS[12];
             case VIDEO_POLL: return R.drawable.icon_poll;
             case INTERACTION_BACKTRACK: return R.drawable.icon_history;
             default: return R.drawable.icon_plus_qookie;
@@ -1040,6 +1046,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case DANMAKU: call(QookieActions::qookieToggleDanmaku); break;
             case ROTATE: call(QookieActions::qookieRotate); break;
             case QUALITY: call(QookieActions::qookieQuality); break;
+            case CAST: call(QookieActions::qookieCast); break;
             case VIDEO_POLL: call(QookieActions::qookieVideoPoll); break;
             case INTERACTION_BACKTRACK: call(QookieActions::qookieInteractionBacktrack); break;
         }

@@ -123,8 +123,6 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_MENU_PADDING_EXEMPT = "qookie_menu_padding_exempt";
     /** qookie 私信页豁免「界面边距控制」：开启后私信页不套界面边距。默认关。 */
     public static final String QOOKIE_PM_PADDING_EXEMPT = "qookie_pm_padding_exempt";
-    /** 渐隐黑页头遮罩豁免「界面边距控制」：开启后页头渐隐黑铺满屏幕宽度。默认关。 */
-    public static final String TITLEBAR_FADE_PADDING_EXEMPT = "titlebar_fade_padding_exempt";
     public static final String QOOKIE_MENU_STYLE = "qookie_menu_style";
     // 本地保留：菜单呼出隐藏内容 / 呼出灵敏度（上游主线尚未纳入设置项）
     public static final String QOOKIE_MENU_HIDE_CONTENT = "qookie_menu_hide_content";

@@ -5,8 +5,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
-
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -16,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 /**
- * 测37 回归契约：时间/标题置顶抬 Z、渐隐黑豁免边距默认开、新私信不打断输入、
+ * 测37 回归契约：时间/标题置顶抬 Z、新私信不打断输入、
  * qookie 右缘快捷面板替换旧快捷操作。源码契约防止回退（嵌在生命周期方法里，抽不出纯函数）。
  */
 @RunWith(RobolectricTestRunner.class)
@@ -75,12 +73,12 @@ public class Measure37RegressionTest {
     }
 
     @Test
-    public void fadeExemptDefaultsTrue() {
-        assertTrue("渐隐黑豁免边距默认应为 true",
-                BaseActivity.TITLEBAR_FADE_EXEMPT_DEFAULT);
+    public void fadeExemptFeatureRemoved() {
+        String base = readSource("activity/base/BaseActivity.java");
+        assertFalse("渐隐黑豁免常量应已删除", base.contains("TITLEBAR_FADE_EXEMPT_DEFAULT"));
+        assertFalse("渐隐黑豁免方法应已删除", base.contains("fadeExemptEnabled"));
         String ui = readSource("activity/settings/SettingUIActivity.java");
-        assertTrue("设置页开关默认值应引用同源常量",
-                ui.contains("BaseActivity.TITLEBAR_FADE_EXEMPT_DEFAULT"));
+        assertFalse("设置页不应再引用渐隐黑豁免", ui.contains("FADE_EXEMPT"));
     }
 
     @Test

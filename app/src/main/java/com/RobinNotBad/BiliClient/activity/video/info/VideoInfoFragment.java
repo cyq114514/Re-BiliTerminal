@@ -63,6 +63,7 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.ui.widget.RadiusBackgroundSpan;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
@@ -188,10 +189,11 @@ public class VideoInfoFragment extends BaseFragment {
     @Override
     public void onViewCreated(@NonNull View rootview, Bundle savedInstanceState) {
         super.onViewCreated(rootview, savedInstanceState);
-        //审查反馈/圆屏冒烟 videoDetailPage：简介 ScrollView 曾套用 ScreenCenterScroll 的固定内缩，
-        //把封面+时长+标题整体下推 40dp，圆屏上标题/时长被挤出内接圆（断言 img_cover/durationText/
-        //text_title 完整可见失败）。详情页是固定详情内容而非列表首尾滚正中场景，且下方已有
-        //fitDetailHero() 专门做圆屏几何适配；这里不再套用内缩，回到上游几何基线。
+        //屏幕正中上下内缩（用户反馈「视频详情页上下内缩未生效」）：宿主 activity_simple_viewpager
+        //的 setContentView 阶段还没有本 Fragment 的简介滚动容器，BaseActivity.applyFromRoot 覆盖不到，
+        //必须由本页显式申请，内缩开关/留白调节才会在这里真正生效（开关关闭时内部自动还原）。
+        android.view.ViewGroup introScroll = rootview.findViewById(R.id.scrollView);
+        if (introScroll != null) ScreenCenterScroll.applyScrollView(introScroll);
 
         // Only the full detail screen owns this safe area; the embedded short-video panel is unchanged.
         if (getActivity() instanceof VideoInfoActivity) {
@@ -234,6 +236,20 @@ public class VideoInfoFragment extends BaseFragment {
         int safeWidth = RoundGeometry.contentWidthForBand(profile.widthPx, profile.heightPx, 0.70f);
         if (profile.roundUi && safeWidth > 0) {
             int width = Math.min(available, safeWidth);
+            //上下内缩开启时内容整体下推；按封面实际顶部位置反解出「封面/时长/标题四角仍在圆内」
+            //的最大列宽并收口，保证 videoDetailPage 圆屏可见性断言仍成立（内缩与可见性兼得）。
+            if (ScreenCenterScroll.shouldInset(requireContext())) {
+                float density = getResources().getDisplayMetrics().density;
+                int tol = Math.round(2 * density);
+                int titleH = title.getHeight() > 0 ? title.getHeight() : Math.round(20 * density);
+                //封面顶部相对屏幕顶端：内缩 padding + 顶栏高度 + 8dp 封面边距，直接量全局坐标最准。
+                int[] loc = new int[2];
+                coverFrame.getLocationOnScreen(loc);
+                int coverTop = loc[1];
+                int capped = RoundGeometry.heroWidthForInset(profile.widthPx, profile.heightPx,
+                        coverTop, 1.6f, titleH + Math.round(6 * density), tol);
+                if (capped > 0) width = Math.min(width, capped);
+            }
             setDetailHeroWidth(coverFrame, width, Gravity.CENTER_HORIZONTAL);
             setDetailHeroWidth(title, width, Gravity.CENTER_HORIZONTAL);
         } else {

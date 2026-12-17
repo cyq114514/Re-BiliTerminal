@@ -107,11 +107,18 @@ public class DeveloperFeedbackRegressionTest {
     }
 
     @Test
-    public void fadeExemptRestoresOriginalTopBarMargins() {
-        String src = readSource("activity/base/BaseActivity.java");
-        assertTrue("应保存渐隐黑负 margin 前的原值", src.contains("fadeOriginalMargins.put(topBar"));
-        assertTrue("关闭渐隐应按原值恢复", src.contains("fadeOriginalMargins.remove(topBar)"));
-        assertFalse("不应把顶栏边距一刀切清零", src.contains("mlp.leftMargin = 0;\n            mlp.rightMargin = 0"));
+    public void fadeExemptFeatureFullyRemoved() {
+        String base = readSource("activity/base/BaseActivity.java");
+        assertFalse("渐隐黑豁免负 margin 字段应已删除", base.contains("fadeOriginalMargins"));
+        assertFalse("渐隐黑豁免方法应已删除", base.contains("applyFadeExemptMargins"));
+        assertFalse("渐隐黑豁免方法应已删除", base.contains("clearFadeExemptMargins"));
+        assertFalse("渐隐黑豁免开关默认值应已删除", base.contains("TITLEBAR_FADE_EXEMPT_DEFAULT"));
+        String prefs = readSource("util/SharedPreferencesUtil.java");
+        assertFalse("渐隐黑豁免偏好键应已删除", prefs.contains("titlebar_fade_padding_exempt"));
+        String backup = readSource("util/SettingsBackupUtil.java");
+        assertFalse("渐隐黑豁免不应留在备份白名单", backup.contains("titlebar_fade_padding_exempt"));
+        String ui = readSource("activity/settings/SettingUIActivity.java");
+        assertFalse("界面设置不应再有渐隐黑豁免开关", ui.contains("switch_titlebar_fade_exempt"));
     }
 
     @Test

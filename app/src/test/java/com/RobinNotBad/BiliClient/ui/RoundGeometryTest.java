@@ -162,4 +162,25 @@ public class RoundGeometryTest {
         assertEquals(0, RoundGeometry.inscribedInsetPx(0));
         assertEquals(0, RoundGeometry.inscribedInsetPx(-10));
     }
+
+    @Test
+    public void heroWidthForInsetKeepsHeroInsideCircle() {
+        // 40dp 内缩 @density2 = 80px，叠加顶栏约 40px 与 8dp 封面边距 => 封面顶约 136px；
+        // 标题块 = 6dp 上边距 + 约 40px 标题高；容差 4px。
+        int coverTop = 136, titleBlock = 52, tol = 4;
+        int capped = RoundGeometry.heroWidthForInset(W, H, coverTop, 1.6f, titleBlock, tol);
+        assertTrue("内缩下仍应给出正的列宽", capped > 0);
+        assertTrue("内缩下英雄区应比带宽列窄", capped < RoundGeometry.contentWidthForBand(W, H, 0.70f));
+        // 反代回测试口径：英雄区四角到圆心距离 <= 半径 + 容差
+        double cy = H / 2d, r = Math.min(W, H) / 2d;
+        double bottom = coverTop + capped / 1.6d + titleBlock;
+        double dy = Math.max(Math.abs(coverTop - cy), Math.abs(bottom - cy));
+        assertTrue("封面上边应在圆内",
+                Math.sqrt((capped / 2d) * (capped / 2d) + (coverTop - cy) * (coverTop - cy)) <= r + tol);
+        assertTrue("标题下边应在圆内",
+                Math.sqrt((capped / 2d) * (capped / 2d) + dy * dy) <= r + tol);
+        // 参数非法返回 0，由调用方退回默认列宽
+        assertEquals(0, RoundGeometry.heroWidthForInset(0, H, coverTop, 1.6f, titleBlock, tol));
+        assertEquals(0, RoundGeometry.heroWidthForInset(W, H, coverTop, 0f, titleBlock, tol));
+    }
 }

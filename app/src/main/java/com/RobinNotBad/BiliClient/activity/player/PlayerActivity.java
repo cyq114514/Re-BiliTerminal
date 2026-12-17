@@ -2154,6 +2154,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     else if (!isOnlineVideo || isThirdPartyPlayback) MsgUtil.showMsg("当前视频不支持切换清晰度");
                     else showQualitySelectorCard();
                 }
+                @Override public void qookieCast() { showCastDevices(); }
                 @Override public void qookieCapAction() {
                     //本轮：点顶部标题默认=返回（左上按钮已让位给随心按钮）
                     int cap = SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION,

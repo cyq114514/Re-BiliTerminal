@@ -403,24 +403,24 @@ public class QookieHudViewTest {
         f.setAccessible(true);
         @SuppressWarnings("unchecked")
         java.util.List<?> list = (java.util.List<?>) f.get(hud);
-        // 默认：分P/分段都可用 → 12 项全在（原 9 项 + 旋转/清晰度/弹幕开关 3 项）
-        assertEquals(12, list.size());
+        // 默认：分P/分段都可用 → 13 项全在（原 9 项 + 旋转/清晰度/弹幕开关 3 项 + 投屏 1 项）
+        assertEquals(13, list.size());
         // 即使绑定到随心按钮，更多里仍全部保留（不再去重）
         hud.setPlusActions(QookieHudView.ACT_INFO, QookieHudView.ACT_SPEED, QookieHudView.ACT_MORE);
-        assertEquals("绑定加号后更多项数量不应减少", 12, list.size());
+        assertEquals("绑定加号后更多项数量不应减少", 13, list.size());
         hud.setPlusActions(QookieHudView.ACT_INFO, QookieHudView.ACT_SUBTITLE, QookieHudView.ACT_LOOP);
-        assertEquals(12, list.size());
-        // 非分P视频：分P + 自动续播两项消失 → 10 项
+        assertEquals(13, list.size());
+        // 非分P视频：分P + 自动续播两项消失 → 11 项
         hud.setPageAvailable(false);
-        assertEquals("非分P应隐藏分P与自动续播", 10, list.size());
-        // 无分段：分段跳转也消失 → 9 项
+        assertEquals("非分P应隐藏分P与自动续播", 11, list.size());
+        // 无分段：分段跳转也消失 → 10 项
         hud.setViewpointAvailable(false);
-        assertEquals("无分段应隐藏分段跳转", 9, list.size());
+        assertEquals("无分段应隐藏分段跳转", 10, list.size());
         // 直播态：三类特殊按钮都隐藏（分P/续播/分段已被上面隐藏）
         hud.setPageAvailable(true);
         hud.setViewpointAvailable(true);
         hud.setLiveMode(true);
-        assertEquals("直播态隐藏全部分P/续播/分段", 9, list.size());
+        assertEquals("直播态隐藏全部分P/续播/分段", 10, list.size());
     }
 
     @Test
@@ -784,11 +784,11 @@ public class QookieHudViewTest {
         f.setAccessible(true);
         @SuppressWarnings("unchecked")
         java.util.List<?> list = (java.util.List<?>) f.get(hud);
-        assertEquals(12, list.size());
-        // 绑到右下随心按钮后，更多里仍保留全部 12 项
+        assertEquals(13, list.size());
+        // 绑到右下随心按钮后，更多里仍保留全部 13 项
         hud.setPlusActions(QookieHudView.ACT_DANMAKU, QookieHudView.ACT_SPEED,
                 QookieHudView.ACT_AUTONEXT);
-        assertEquals("绑定加号不应从更多剔除", 12, list.size());
+        assertEquals("绑定加号不应从更多剔除", 13, list.size());
     }
 
     @Test
@@ -878,26 +878,26 @@ public class QookieHudViewTest {
 
     @Test
     public void moreMenuHasRotateDanmakuQualityAndHonorsConfig() throws Exception {
-        // 测28：旋转/弹幕开关/清晰度三项已在「更多」里（默认全开），共 12 项
+        // 测28：旋转/弹幕开关/清晰度三项已在「更多」里（默认全开），另加投屏，共 13 项
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
         java.lang.reflect.Field f = QookieHudView.class.getDeclaredField("moreActions");
         f.setAccessible(true);
         @SuppressWarnings("unchecked")
         java.util.List<?> list = (java.util.List<?>) f.get(hud);
-        assertEquals(12, list.size());
+        assertEquals(13, list.size());
         // MORE_IDS/NAMES 映射自洽
         assertEquals(QookieHudView.MORE_IDS.length, QookieHudView.MORE_NAMES.length);
-        assertEquals(12, QookieHudView.MORE_IDS.length);
+        assertEquals(13, QookieHudView.MORE_IDS.length);
         // 隐藏配置：隐藏 rotate + quality 后应减 2 项
         hud.setMoreConfig("", "rotate,quality");
-        assertEquals("隐藏两项后应剩 10 项", 10, list.size());
+        assertEquals("隐藏两项后应剩 11 项", 11, list.size());
         // 顺序配置：把 jump 提到最前，验证第一项确为 jump 对应的功能
         hud.setMoreConfig("jump,info", "");
         java.lang.Object first = list.get(0);
         assertEquals("顺序串应把 jump 提到第一位", "JUMP", first.toString());
         // 恢复默认
         hud.setMoreConfig("", "");
-        assertEquals(12, list.size());
+        assertEquals(13, list.size());
     }
 
     @Test
@@ -911,9 +911,11 @@ public class QookieHudViewTest {
         Object rotate = ma.getField("ROTATE").get(null);
         Object quality = ma.getField("QUALITY").get(null);
         Object danmaku = ma.getField("DANMAKU").get(null);
+        Object cast = ma.getField("CAST").get(null);
         assertEquals(R.drawable.icon_rotate, iconOf.invoke(hud, rotate));
         assertEquals(R.drawable.icon_quality_hd, iconOf.invoke(hud, quality));
         assertEquals(R.drawable.icon_danmaku_toggle, iconOf.invoke(hud, danmaku));
+        assertEquals("投屏项应使用投屏图标", R.drawable.icon_cast, iconOf.invoke(hud, cast));
     }
 
     @Test

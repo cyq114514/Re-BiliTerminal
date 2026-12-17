@@ -59,7 +59,6 @@ public class SettingQookiePageActivity extends RefreshListActivity {
         list.add(new SettingSection("open", "自定义功能",
                 QookieQuickActionsActivity.class.getName(),
                 "选择面板里显示哪些功能（返回/菜单/刷新/回顶/关软件/各页面入口）", ""));
-        //渐隐黑豁免界面边距开关已移到「设置 → 界面设置」顶栏渐隐黑下方，且不再要求 qookie 前置条件。
         return list;
     }
 

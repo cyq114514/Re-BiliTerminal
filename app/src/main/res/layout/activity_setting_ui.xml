@@ -310,24 +310,6 @@
                         android:text="页面顶栏挂一层向下渐隐的黑遮罩，背景氛围从页头透出（私信页同款）。播放、看图、直播、听歌等沉浸页不受影响"
                         android:textSize="11sp" />
 
-                    <!-- 渐隐黑豁免界面边距（无需 qookie 前置条件，跟随「顶栏渐隐黑」显示） -->
-                    <com.google.android.material.switchmaterial.SwitchMaterial
-                        android:id="@+id/switch_titlebar_fade_exempt"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:background="@android:color/transparent"
-                        android:text="渐隐黑豁免界面边距" />
-
-                    <TextView
-                        android:id="@+id/switch_titlebar_fade_exempt_desc"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="6dp"
-                        android:layout_marginTop="1dp"
-                        android:alpha="0.9"
-                        android:text="开启后渐隐黑遮罩铺满屏幕宽度，不受「界面边距控制」内缩影响（无需开启 qookie；关闭时仅顶栏内缩）。默认关"
-                        android:textSize="11sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

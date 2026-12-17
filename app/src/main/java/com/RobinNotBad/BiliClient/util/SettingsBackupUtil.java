@@ -327,7 +327,7 @@ public final class SettingsBackupUtil {
             "search_default_content_enable", "search_hot_enable", "search_suggestions_enable",
             "setup", "share_exp_aids", "share_exp_day", "short_video_prebuffer", "snackbar_enable",
             "splash_new_ui", "splash_wait_requests", "tags_enable", "terminal_update_pkg",
-            "time_center_title", "titlebar_fade", "titlebar_fade_padding_exempt", "topbar_refresh_enable", "ui_anim_scale",
+            "time_center_title", "titlebar_fade", "topbar_refresh_enable", "ui_anim_scale",
             "ui_card_color", "ui_card_radius", "ui_card_stroke", "ui_disable_animation",
             "ui_landscape", "ui_liquid_glass", "ui_panel_alpha", "ui_rotatory_enable",
             "ui_rotatory_image_zoom", "ui_rotatory_image_zoom_step", "ui_rotatory_recycler",

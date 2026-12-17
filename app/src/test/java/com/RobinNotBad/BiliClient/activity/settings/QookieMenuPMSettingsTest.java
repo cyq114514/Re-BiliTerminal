@@ -83,10 +83,9 @@ public class QookieMenuPMSettingsTest {
         assertFalse("随滚动刷新按钮已删除，不应再有该开关", hasId(s, SharedPreferencesUtil.REFRESH_SCROLL_BUTTON_ENABLE));
         assertTrue("应有屏幕正中滚动开关", hasId(s, SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE));
         assertTrue("应有正中滚动上下留白调节", hasId(s, SharedPreferencesUtil.SCREEN_CENTER_GAP_DP));
-        //渐隐黑豁免边距开关已按反馈移到「界面设置」顶栏渐隐黑下方，且不再要求 qookie 前置条件，
-        //本页（qookie 页面样式）不再保留该开关。
+        //渐隐黑豁免边距功能已整体删除，本页与「界面设置」都不应再有该开关。
         assertFalse("渐隐黑豁免开关不应再留在 qookie 页面样式页",
-                hasId(s, SharedPreferencesUtil.TITLEBAR_FADE_PADDING_EXEMPT));
+                hasId(s, "titlebar_fade_padding_exempt"));
         //半圆边缘已按用户要求移除
         for (SettingSection x : s) {
             assertTrue("不应残留半圆边缘开关",
