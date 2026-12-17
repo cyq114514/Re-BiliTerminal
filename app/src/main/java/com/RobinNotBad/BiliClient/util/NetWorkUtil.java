@@ -327,6 +327,16 @@ public class NetWorkUtil {
         return executeWithDoctypeRetry(getOkHttpInstance(), buildGetRequest(url, headers, redirectHandler));
     }
 
+    /** Media has its own bounded retry policy; do not repeat a large GET as an API request. */
+    public static Response getMediaOnce(String url, ArrayList<String> headers) throws IOException {
+        // Preserve the same scoped client, cookie generation and redirect policy;
+        // do not log signed media URLs or peek into long response bodies.
+        Request.Builder request = new Request.Builder().url(url).get().tag(Long.class, accountGeneration);
+        for (int i = 0; i < headers.size(); i += 2)
+            request.addHeader(headers.get(i), headers.get(i + 1));
+        return NetworkCallScope.scopedCall(getOkHttpInstance(), request.build()).execute();
+    }
+
     private static Request buildGetRequest(String url, ArrayList<String> headers, RedirectHandler redirectHandler) {
         //URL 里可能带 csrf/wbi 等敏感 query，与 body 一样脱敏后再进日志
         Logu.d("get-url", maskSensitiveData(url));

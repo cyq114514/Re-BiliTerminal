@@ -623,7 +623,7 @@ public class PlayerApi {
                 throw new JSONException("DASH 解析结果为空：音视频流都未取到");
         } else {
             if (exactDownloadQuality) getExactSingleFileForDownload(playerData, request);
-            else getVideo(playerData, true, request);
+            else loadVideo(playerData, true, request);
             return;
         }
 
@@ -651,6 +651,8 @@ public class PlayerApi {
         try {
             getVideo(data, true, request);
             if (isExactDownloadVideo(data)) return;
+        } catch (SegmentedDownload segmented) {
+            throw segmented;
         } catch (JSONException unavailable) {
             // Missing durl cannot provide playable audio+video either.
         }
@@ -690,11 +692,7 @@ public class PlayerApi {
         // 强制重新取流，不能用预取候选数量推断原始 durl 分段数。
         data.timeStamp = 0;
         PlayUrlData raw = loadVideo(data, true, request);
-        if (raw == null || raw.durl.size() != 1) {
-            clearDownloadCandidate(data);
-            data.timeStamp = 0;
-            throw new SegmentedDownload();
-        }
+        verifySingleDownloadDurl(raw, data);
         if (data.actualQn <= 0 || data.actualQn != data.qn || raw.format == null
                 || !raw.format.matches("mp4[0-9]*")) return 0;
         return Math.max(0, raw.durl.get(0).size);
@@ -702,7 +700,18 @@ public class PlayerApi {
 
     static void getVideo(PlayerData playerData, boolean download, VideoRequest request)
             throws IOException, JSONException {
-        loadVideo(playerData, download, request);
+        if (download) playerData.timeStamp = 0;
+        PlayUrlData raw = loadVideo(playerData, download, request);
+        if (download) verifySingleDownloadDurl(raw, playerData);
+    }
+
+    private static void verifySingleDownloadDurl(PlayUrlData raw, PlayerData data) throws SegmentedDownload {
+        if (raw != null && raw.durl != null && raw.durl.size() == 1) return;
+        // durl items are ordered media segments, NOT alternate CDN addresses.
+        // No downloader may publish just the first segment as a finished video.
+        clearDownloadCandidate(data);
+        data.timeStamp = 0;
+        throw new SegmentedDownload();
     }
 
     private static PlayUrlData loadVideo(PlayerData playerData, boolean download, VideoRequest request)
@@ -772,9 +781,20 @@ public class PlayerApi {
         return pages;
     }
 
-    /** 下载和外部播放器只接受单文件。 */
+    /** 外部播放器沿用既有取流方式；离线缓存使用严格的 getBangumiForDownload。 */
     public static void getBangumi(PlayerData data) throws IOException, JSONException {
         getBangumi(data, false, true, NetWorkUtil::getJson);
+    }
+
+    /** 缓存不能把分段列表的第一段当成完整剧集，也不需要查询观看历史。 */
+    public static void getBangumiForDownload(PlayerData data) throws IOException, JSONException {
+        getBangumiForDownload(data, NetWorkUtil::getJson);
+    }
+
+    static void getBangumiForDownload(PlayerData data, PgcRequest request)
+            throws IOException, JSONException {
+        clearDownloadCandidate(data);
+        getBangumi(data, false, false, request, 0, false, true);
     }
 
     /** 换清晰度沿用播放器当前位置，不再查询历史，播放失败时强制单文件。 */
@@ -862,6 +882,12 @@ public class PlayerApi {
     static void getBangumi(PlayerData playerData, boolean dash, boolean resume, PgcRequest request,
                            int manualQuality, boolean allowUncheckedDecoder)
             throws IOException, JSONException {
+        getBangumi(playerData, dash, resume, request, manualQuality, allowUncheckedDecoder, false);
+    }
+
+    private static void getBangumi(PlayerData playerData, boolean dash, boolean resume, PgcRequest request,
+                                   int manualQuality, boolean allowUncheckedDecoder, boolean exactDownload)
+            throws IOException, JSONException {
         clearDash(playerData);
         playerData.actualQn = 0;
         String session = ToolsUtil.md5(String.valueOf(System.currentTimeMillis() - SystemClock.currentThreadTimeMillis()));
@@ -881,6 +907,7 @@ public class PlayerApi {
         WatchProgress watchProgress = null;
         //服务端自己认定的集身份：epid 缺失（从历史/搜索进来只有 cid）时也拿得到，用于给进度做身份校验
         long confirmedEpid = 0;
+        boolean otherEpisode = false;
         try {
             PgcPlayUrlData v2 = null;
             if (dash) {
@@ -903,6 +930,8 @@ public class PlayerApi {
                 if (business != null) {
                     if (business.episode_info != null) {
                         confirmedEpid = business.episode_info.ep_id;
+                        otherEpisode = (playerData.epid > 0 && confirmedEpid > 0 && confirmedEpid != playerData.epid)
+                                || (business.episode_info.cid > 0 && business.episode_info.cid != playerData.cid);
                         //响应的流与请求的流必须是同一条，否则说明服务端按别的 cid 回的，
                         //这时它的进度字段不属于本集，直接丢弃（身份与位置必须来自同一条数据）
                         if (business.episode_info.cid != 0 && business.episode_info.cid != playerData.cid) {
@@ -937,6 +966,12 @@ public class PlayerApi {
             stream = v1.result;
             watchProgress = null;
             confirmedEpid = 0;
+            otherEpisode = false;
+        }
+        if (exactDownload) {
+            if (stream.durl.size() != 1) throw new SegmentedDownload();
+            if (otherEpisode || (playerData.qn > 0 && stream.quality != playerData.qn))
+                throw new DownloadQualityUnavailable();
         }
         //续播解析用的集身份：优先调用方给的 epid，缺失时用服务端回显的 ep_id。
         //顺便补齐 playerData.epid——历史/搜索入口只有 cid，缺了它播放器的心跳上报会整条跳过
@@ -946,6 +981,7 @@ public class PlayerApi {
         if (playerData.dashData == null) {
             DurlItem file = stream.durl.get(0);
             playerData.videoUrls = buildMediaCandidates(file.url, file.backup_url);
+            if (exactDownload && playerData.videoUrls.isEmpty()) throw new DownloadQualityUnavailable();
             playerData.videoUrl = playerData.videoUrls.isEmpty() ? file.url : playerData.videoUrls.get(0);
             applyBangumiFileQuality(playerData, stream);
         }

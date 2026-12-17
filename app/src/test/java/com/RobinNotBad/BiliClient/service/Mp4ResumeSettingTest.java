@@ -27,7 +27,7 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33, application = android.app.Application.class)
 public class Mp4ResumeSettingTest {
-    @Test public void realSwitchDefaultsOffAndOnlyIncludesSingleUgc() {
+    @Test public void realSwitchDefaultsOnForOrdinaryUgcIncludingMultipage() {
         Context app = ApplicationProvider.getApplicationContext();
         Context previousContext = BiliTerminal.context;
         SharedPreferences previous = SharedPreferencesUtil.sharedPreferences;
@@ -48,9 +48,7 @@ public class Mp4ResumeSettingTest {
             DownloadSection task = new DownloadSection();
             task.type = "video_single";
             task.downloadType = "video";
-            assertFalse(toggle.isChecked());
-            assertFalse(DownloadService.resumeEnabled(task));
-            toggle.performClick();
+            assertTrue(toggle.isChecked());
             assertTrue(DownloadService.resumeEnabled(task));
             for (String other : new String[]{"audio_only", "third_mp4", "third_hls", "video_pgc", "video_dash"}) {
                 task.downloadType = other;
@@ -58,8 +56,9 @@ public class Mp4ResumeSettingTest {
             }
             task.downloadType = "video";
             task.type = "video_multi";
-            assertFalse(DownloadService.resumeEnabled(task));
+            assertTrue(DownloadService.resumeEnabled(task));
             toggle.performClick();
+            assertFalse(DownloadService.resumeEnabled(task));
             task.type = "video_single";
             assertFalse(DownloadService.resumeEnabled(task));
         } finally {

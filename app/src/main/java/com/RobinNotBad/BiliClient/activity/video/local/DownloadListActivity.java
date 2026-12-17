@@ -130,7 +130,7 @@ public class DownloadListActivity extends RefreshListActivity {
     //确认框点「删除」后的实际删除动作：原长按直删逻辑原样迁移（后台线程执行）
     private void deleteSection(final DownloadSection delete) {
         try {
-            if (delete.state.equals("downloading") && DownloadService.needsServiceStop(delete.id)) {
+            if (DownloadService.needsServiceStop(delete.id)) {
                 stopService(new Intent(DownloadListActivity.this, DownloadService.class));
                 try {
                     Thread.sleep(500);
@@ -155,7 +155,7 @@ public class DownloadListActivity extends RefreshListActivity {
     private void confirmDelete(DownloadSection item) {
         new AdaptiveDialog.Builder(this)
                 .setTitle("删除下载")
-                .setMessage("将删除「" + item.title + "」的已下载文件，确定吗？")
+                .setMessage("将移除「" + item.title + "」的下载任务及未完成的暂存，已完成缓存不受影响。")
                 .setPositiveButton("删除", (dialog, which) -> {
                     if (!pendingDeletes.add(item.id)) return;
                     // 文件操作期间先隐藏该行，刷新也不会在后台删除完成前把它加回来。
@@ -197,7 +197,7 @@ public class DownloadListActivity extends RefreshListActivity {
         }
         new AdaptiveDialog.Builder(this)
                 .setTitle("批量删除")
-                .setMessage("将删除选中的 " + count + " 个下载及其本地文件，此操作不可恢复。")
+                .setMessage("将移除选中的 " + count + " 个下载任务及未完成的暂存，已完成缓存不受影响。")
                 .setPositiveButton("删除", (dialog, which) -> {
                     //先取选中快照再退出管理模式（退出会清空选中集合）
                     Set<Long> ids = new HashSet<>(adapter.getSelectedIds());
@@ -230,7 +230,7 @@ public class DownloadListActivity extends RefreshListActivity {
     }
 
     /**
-     * 批量删除：把单条删除的既有动作（停服务 → 按类型删文件夹 → 删记录）循环一遍，
+     * 批量删除：取消选中的任务，移除队列记录及任务自己的未完成暂存，
      * 只把「每删一条就刷一次列表」提到最后统一做一次。单条的 {@link #deleteSection} 不变，
      * 长按删除仍走原链路。
      */
@@ -239,7 +239,7 @@ public class DownloadListActivity extends RefreshListActivity {
             //有正在下载的项：先停服务再删，避免删到一半后台还在往里写文件
             boolean hasDownloading = false;
             for (DownloadSection s : targets) {
-                if ("downloading".equals(s.state) && DownloadService.needsServiceStop(s.id)) {
+                if (DownloadService.needsServiceStop(s.id)) {
                     hasDownloading = true;
                     break;
                 }
@@ -300,12 +300,8 @@ public class DownloadListActivity extends RefreshListActivity {
             adapter.setOnClickListener(position -> {
                 DownloadSection item = sections.get(position);
                 CenterThreadPool.run(() -> {
-                    if ("downloading".equals(item.state)) {
-                        MsgUtil.showMsg("下载中，无法操作");
-                        return;
-                    }
-                    if ("error".equals(item.state)) DownloadService.setState(item.id, "none");
-                    DownloadService.start(item.id);
+                    DownloadService.retry(item.id);
+                    refreshList();
                 });
             });
             adapter.setOnLongClickListener(position -> confirmDelete(sections.get(position)));

@@ -30,7 +30,7 @@ public class DownloadStorageSettingsActivity extends RefreshListActivity {
                         "仅用于普通视频列表的长按菜单。清晰度列表未提供该档时仍手动选择",
                         "0", QuickCacheQuality.labels()));
                 add(new SettingSection("switch", "普通 MP4 断点续传", SharedPreferencesUtil.DOWNLOAD_MP4_RESUME,
-                        "仅普通单文件视频。断网后重试可继续下载，无法核验时从头下载。暂存会额外占用应用缓存空间，删除任务可清除", "false"));
+                        "普通单文件视频（含分 P）。中断后点击任务重试；不能核验文件时会重下。删除任务会清理暂存，默认开启。", "true"));
                 add(new SettingSection("switch", "禁止视频在相册中显示", "save_ban_gallery",
                         context.getString(R.string.desc_ban_gallery), "true"));
                 add(new SettingSection("switch", "兼容模式取流（下载失败时尝试）", "dev_download_old",

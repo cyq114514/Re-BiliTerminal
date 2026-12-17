@@ -95,6 +95,41 @@ public class DownloadSqlHelperTest {
         }
     }
 
+    @Test
+    public void stoppedQueueRetryPrefersExactTaskAndPreservesStoredRoute() {
+        try (DownloadSqlHelper helper = new DownloadSqlHelper(context)) {
+            SQLiteDatabase db = helper.getWritableDatabase();
+            db.execSQL("insert into download(id,state,download_type,aid,cid,qn) values(1,'error','video_dash',10,21,80)");
+            db.execSQL("insert into download(id,state,download_type,aid,cid,qn) values(2,'downloading','video',10,22,32)");
+            db.execSQL("insert into download(id,state,download_type,aid,cid,qn) values(3,'none','video',10,23,32)");
+            try (Cursor row = DownloadSqlHelper.nextTask(db, 1)) {
+                assertTrue(row.moveToFirst());
+                assertEquals(2L, row.getLong(row.getColumnIndexOrThrow("id")));
+                assertEquals("downloading", row.getString(row.getColumnIndexOrThrow("state")));
+            }
+            assertEquals(0, DownloadSqlHelper.requeue(db, 999));
+            assertEquals(1, DownloadSqlHelper.requeue(db, 1));
+            try (Cursor row = DownloadSqlHelper.nextTask(db, 1)) {
+                assertTrue(row.moveToFirst());
+                assertEquals(1L, row.getLong(row.getColumnIndexOrThrow("id")));
+                assertEquals("video_dash", row.getString(row.getColumnIndexOrThrow("download_type")));
+                assertEquals(80, row.getInt(row.getColumnIndexOrThrow("qn")));
+                assertEquals(21L, row.getLong(row.getColumnIndexOrThrow("cid")));
+                assertEquals("none", row.getString(row.getColumnIndexOrThrow("state")));
+            }
+            assertEquals(1, DownloadSqlHelper.requeue(db, 2));
+            try (Cursor row = DownloadSqlHelper.nextTask(db, 2)) {
+                assertTrue(row.moveToFirst());
+                assertEquals(2L, row.getLong(row.getColumnIndexOrThrow("id")));
+                assertEquals("none", row.getString(row.getColumnIndexOrThrow("state")));
+            }
+            try (Cursor row = DownloadSqlHelper.nextTask(db, 999)) {
+                assertTrue(row.moveToFirst());
+                assertEquals(1L, row.getLong(row.getColumnIndexOrThrow("id")));
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- onCreate
 
     @Test
