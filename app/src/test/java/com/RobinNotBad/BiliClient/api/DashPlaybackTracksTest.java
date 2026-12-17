@@ -4,6 +4,12 @@ import com.RobinNotBad.BiliClient.model.DashAudioStream;
 import com.RobinNotBad.BiliClient.model.DashData;
 import com.RobinNotBad.BiliClient.model.DashVideoStream;
 import com.RobinNotBad.BiliClient.model.PlayerData;
+import com.RobinNotBad.BiliClient.util.GsonUtil;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.Arrays;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -41,6 +47,35 @@ public class DashPlaybackTracksTest {
             dash.videoStreams.add(video);
         }
         return dash;
+    }
+
+    @Test public void mixedAliasesPreserveOnlyEligibleUrlsOfTheSelectedRepresentation() throws Exception {
+        String primary = "https://upos-sz-mirror-a.bilivideo.com/media/avc.m4s?sig=a%2Bb";
+        String backup = "https://upos-hz-mirror-b.bilivideo.com/media/avc.m4s?sig=c%2Fd";
+        String hevc = "https://upos-sz-mirror-hevc.bilivideo.com/media/hevc.m4s";
+        String audio = "https://upos-sz-mirror-a.bilivideo.com/media/audio.m4s";
+        String audioBackup = "https://upos-hz-mirror-b.bilivideo.com/media/audio.m4s";
+        String file = "file:///not-a-cdn";
+        String plain = "http://untrusted.example.org/not-a-cdn";
+        JSONObject avc = new JSONObject().put("id", 80).put("codecid", 7).put("baseUrl", primary)
+                .put("backupUrl", new JSONArray().put(123).put(file))
+                .put("backup_url", new JSONArray().put(backup).put(plain));
+        JSONObject alternateCodec = new JSONObject().put("id", 80).put("codecid", 12)
+                .put("base_url", hevc);
+        JSONObject aac = new JSONObject().put("id", 30280).put("codecs", "mp4a.40.2")
+                .put("baseUrl", audio).put("backupUrl", new JSONArray())
+                .put("backup_url", new JSONArray().put(audioBackup));
+        JSONObject payload = new JSONObject().put("video", new JSONArray().put(alternateCodec).put(avc))
+                .put("audio", new JSONArray().put(aac));
+        PlayerData data = new PlayerData();
+        data.qn = 80;
+        data.dashData = GsonUtil.fromJson(payload.toString(), DashData.class);
+        // The parser leaves eligibility to PlayerApi, including malformed and plain third-party URLs.
+        assertEquals(Arrays.asList("123", file, backup, plain), data.dashData.videoStreams.get(1).backupUrl);
+        assertTrue(PlayerApi.selectPlaybackTracks(data));
+        assertEquals(80, data.actualQn);
+        assertEquals(Arrays.asList(primary, backup), data.videoUrls);
+        assertEquals(Arrays.asList(audio, audioBackup), data.audioUrls);
     }
 
     @Test public void mp4HistoryDoesNotCapFirstDashRequestOrSelection() {

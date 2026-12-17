@@ -32,7 +32,7 @@ public class DashVideoStream {
     public static DashVideoStream fromJson(JSONObject json) throws JSONException {
         DashVideoStream stream = new DashVideoStream();
         stream.id = json.optInt("id", 0);
-        stream.baseUrl = json.optString("baseUrl", json.optString("base_url", ""));
+        stream.baseUrl = DashStreamUrls.base(json);
         stream.bandwidth = json.optLong("bandwidth", 0);
         stream.mimeType = json.optString("mimeType", json.optString("mime_type", ""));
         stream.codecs = json.optString("codecs", "");
@@ -41,16 +41,7 @@ public class DashVideoStream {
         stream.frameRate = json.optString("frameRate", json.optString("frame_rate", ""));
         stream.codecid = json.optInt("codecid", 0);
 
-        // 解析备用URL
-        JSONArray backupUrlArray = json.optJSONArray("backupUrl");
-        if (backupUrlArray == null) {
-            backupUrlArray = json.optJSONArray("backup_url");
-        }
-        if (backupUrlArray != null) {
-            for (int i = 0; i < backupUrlArray.length(); i++) {
-                stream.backupUrl.add(backupUrlArray.optString(i));
-            }
-        }
+        stream.backupUrl = DashStreamUrls.backups(json);
 
         return stream;
     }
