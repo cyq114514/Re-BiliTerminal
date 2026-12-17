@@ -317,6 +317,11 @@ public class UpdateManager {
 
     public static UpdateInfo fetchLatest(SourceListener listener) throws IOException {
         if (com.RobinNotBad.BiliClient.BuildConfig.APPLICATION_ID.contains(".classiclab")) throw new IOException("实验版不检查正式版更新");
+        return fetchLatestFromConfiguredSources(listener);
+    }
+
+    // Keep metadata parsing covered by isolated tests without exposing stable updates in the lab.
+    static UpdateInfo fetchLatestFromConfiguredSources(SourceListener listener) throws IOException {
         UpdateInfo info = null;
         //首要通道：官网反代。无代理的国内网络下它比 GitHub 直连快一个数量级甚至唯一可用，
         //拿到可用元数据就直接返回——绝大多数用户本来就"没有新版"，不该为此等镜像探测。

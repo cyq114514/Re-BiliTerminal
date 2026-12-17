@@ -28,30 +28,31 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33, application = android.app.Application.class)
 public class DashSettingTest {
-    @Test public void toggleUpdatesChoicesWithoutOverwritingQuality() {
+    @Test public void classicDashDefaultsOffAndDoesNotOverwriteQuality() {
         Context context = ApplicationProvider.getApplicationContext();
         SharedPreferences previous = SharedPreferencesUtil.sharedPreferences;
         try {
             SharedPreferencesUtil.sharedPreferences = context.getSharedPreferences("dash-test", 0);
             SettingSection setting = null;
             for (SettingSection item : SettingTerminalPlayerActivity.buildSections(context)) {
-                if (IjkBackend.DASH_KEY.equals(item.id)) setting = item;
+                if ("classic_dash".equals(item.id)) setting = item;
             }
             assertNotNull(setting);
             assertEquals("switch", setting.type);
-            assertEquals("true", setting.defaultValue);
+            assertEquals("false", setting.defaultValue);
             assertTrue(setting.name.contains("DASH"));
-            assertTrue(setting.desc.contains("番剧"));
-            SharedPreferencesUtil.putInt(NetworkPlaybackQuality.DEFAULT, 116);
-            assertTrue(IjkBackend.dashEnabled());
-            assertTrue(SettingQualityActivity.getQnMap().containsValue(116));
+            assertTrue(setting.desc.contains("MP4"));
+            SharedPreferencesUtil.putBoolean(IjkBackend.DASH_KEY, true);
+            SharedPreferencesUtil.putInt(NetworkPlaybackQuality.DEFAULT, 112);
+            SharedPreferencesUtil.putInt("classic_dash_qn", 116);
+            assertFalse(SharedPreferencesUtil.getBoolean("classic_dash", false));
             View row = LayoutInflater.from(new ContextThemeWrapper(context, R.style.Theme_BiliClient))
                     .inflate(R.layout.cell_setting_switch, null, false);
             SettingsAdapter.SwitchHolder holder = new SettingsAdapter.SwitchHolder(row);
             holder.bind(setting);
             CompoundButton toggle = row.findViewById(R.id.setting_switch);
             TextView description = row.findViewById(R.id.setting_switch_desc);
-            assertTrue(toggle.isChecked());
+            assertFalse(toggle.isChecked());
             assertEquals(setting.desc, description.getText().toString());
             for (int dp : new int[]{144, 192, 240, 360, 640}) {
                 int width = Math.round(dp * context.getResources().getDisplayMetrics().density);
@@ -65,12 +66,16 @@ public class DashSettingTest {
             }
             toggle.performClick();
             holder.bind(setting);
-            assertFalse(toggle.isChecked());
-            assertFalse(IjkBackend.dashEnabled());
-            assertFalse(SettingQualityActivity.getQnMap().containsValue(116));
-            assertEquals(80, NetworkPlaybackQuality.defaultQuality(null));
+            assertTrue(toggle.isChecked());
+            assertTrue(SharedPreferencesUtil.getBoolean("classic_dash", false));
+            assertEquals(116, SharedPreferencesUtil.getInt("classic_dash_qn", -1));
+            assertEquals(112, SharedPreferencesUtil.getInt(NetworkPlaybackQuality.DEFAULT, -1));
             toggle.performClick();
-            assertEquals(116, NetworkPlaybackQuality.defaultQuality(null));
+            holder.bind(setting);
+            assertFalse(toggle.isChecked());
+            assertFalse(SharedPreferencesUtil.getBoolean("classic_dash", false));
+            assertTrue(SharedPreferencesUtil.getBoolean(IjkBackend.DASH_KEY, false));
+            assertEquals(116, SharedPreferencesUtil.getInt("classic_dash_qn", -1));
         } finally {
             SharedPreferencesUtil.sharedPreferences = previous;
         }

@@ -68,7 +68,7 @@ public class UpdatePagesFallbackTest {
         responses.put(UpdateManager.UPDATE_JSON_URL, metadata("1.5.2", 20261214, "release.apk"));
         responses.put(UpdateManager.PAGES_UPDATE_JSON_URL, metadata("1.5.0", 20261212, "release.apk"));
 
-        UpdateInfo info = UpdateManager.fetchLatest();
+        UpdateInfo info = UpdateManager.fetchLatestFromConfiguredSources(null);
         assertEquals("1.5.2", info.versionName);
         assertFalse(requests.contains(UpdateManager.PAGES_UPDATE_JSON_URL));
         assertTrue(info.apkUrl.endsWith("/releases/download/v1.5.2/release.apk"));
@@ -76,7 +76,7 @@ public class UpdatePagesFallbackTest {
 
     @Test public void unavailableLiveSourcesFallBackToTagPinnedPagesAsset() throws Exception {
         responses.put(UpdateManager.PAGES_UPDATE_JSON_URL, metadata("1.5.1", 20261213, "release.apk"));
-        UpdateInfo info = UpdateManager.fetchLatest();
+        UpdateInfo info = UpdateManager.fetchLatestFromConfiguredSources(null);
 
         assertEquals("1.5.1", info.versionName);
         assertEquals(20261213, info.versionCode);
@@ -89,7 +89,7 @@ public class UpdatePagesFallbackTest {
     @Test public void partialLiveApiMetadataDoesNotHidePages() throws Exception {
         responses.put(API, "{\"tag_name\":\"v1.5.2\",\"assets\":[]}");
         responses.put(UpdateManager.PAGES_UPDATE_JSON_URL, metadata("1.5.1", 20261213, "release.apk"));
-        assertEquals("1.5.1", UpdateManager.fetchLatest().versionName);
+        assertEquals("1.5.1", UpdateManager.fetchLatestFromConfiguredSources(null).versionName);
     }
 
     @Test public void liveApiAssetDigestIsRetainedWithoutReleaseComment() throws Exception {
@@ -100,7 +100,7 @@ public class UpdatePagesFallbackTest {
                 .put("digest", "sha256:" + digest);
         responses.put(API, new JSONObject().put("tag_name", "v1.5.2")
                 .put("assets", new JSONArray().put(asset)).toString());
-        assertEquals(digest, UpdateManager.fetchLatest().sha256);
+        assertEquals(digest, UpdateManager.fetchLatestFromConfiguredSources(null).sha256);
         assertFalse(requests.contains(UpdateManager.PAGES_UPDATE_JSON_URL));
     }
 
@@ -110,7 +110,7 @@ public class UpdatePagesFallbackTest {
         UpdateManager.setMirrorPrefix(mirror);
         responses.put(mirror + UpdateManager.UPDATE_JSON_URL, metadata("1.5.2", 20261214, "release.apk"));
 
-        assertTrue(UpdateManager.fetchLatest().apkUrl.startsWith(mirror));
+        assertTrue(UpdateManager.fetchLatestFromConfiguredSources(null).apkUrl.startsWith(mirror));
         assertEquals(2, requests.size());
         assertFalse(requests.contains(UpdateManager.OFFICIAL_UPDATE_JSON_URL));
         assertFalse(requests.contains(UpdateManager.PAGES_UPDATE_JSON_URL));
@@ -123,8 +123,14 @@ public class UpdatePagesFallbackTest {
                 new JSONObject(metadata("1.5.1", 20261213, "release.apk")).put("size", -1).toString()
         }) {
             responses.put(UpdateManager.PAGES_UPDATE_JSON_URL, bad);
-            assertThrows(IOException.class, () -> UpdateManager.fetchLatest());
+            assertThrows(IOException.class, () -> UpdateManager.fetchLatestFromConfiguredSources(null));
         }
+    }
+
+    @Test public void labBlocksUpdateChecksAndDownloadsWithoutNetwork() {
+        assertThrows(IOException.class, () -> UpdateManager.fetchLatest());
+        assertThrows(IOException.class, () -> UpdateManager.downloadApk(null, null, null));
+        assertTrue(requests.isEmpty());
     }
 
     private void replaceField(String name, Object value) throws Exception {
