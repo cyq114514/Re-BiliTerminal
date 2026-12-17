@@ -5,6 +5,8 @@ import android.content.Context;
 import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.DashRedirectTrace;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.CrashReportUtil;
@@ -64,6 +66,12 @@ public class SettingLaboratoryActivity extends GroupedSettingsActivity {
                 "每一格表冠放大/缩小的倍数。默认 1.08；越接近 1 越细腻，越大越快。填 0 表示用默认值", "0"));
 
         sectionList.add(new SettingSection("title", "播放器", "", "", ""));
+        if (BuildConfig.DASH_REDIRECT_LAB) {
+            sectionList.add(new SettingSection("switch", "复用已验证的 DASH 跳转", DashRedirectTrace.KEY_REUSE,
+                    "仅实验包；默认关闭作对照。下一次播放生效，不改变首次请求或备选线路。", "false"));
+            sectionList.add(new SettingSection("open", "导出 DASH 诊断", DashRedirectExportActivity.class.getName(),
+                    "导出最近 8 次播放，不含网址、账号或请求头，不会自动上传。", ""));
+        }
         sectionList.add(new SettingSection("switch", "强制横屏（软件旋屏）", "dev_player_rotate_software",
                 "系统旋屏在部分设备（如小米手表）上会显示不全、或某些分辨率下根本横不过来时打开："
                         + "播放器改为把画面自己旋转 90°，并自动切到 TextureView。"

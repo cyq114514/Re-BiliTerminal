@@ -38,11 +38,13 @@ public final class CrashReportUtil {
 
     /** 未明确开启、偏好未初始化，或值损坏时均不发送。 */
     public static boolean isEnabled() {
-        return hasExplicitOptIn(SharedPreferencesUtil.CRASH_REPORT_ENABLE);
+        return !com.RobinNotBad.BiliClient.BuildConfig.DASH_REDIRECT_LAB
+                && hasExplicitOptIn(SharedPreferencesUtil.CRASH_REPORT_ENABLE);
     }
 
     static boolean isUsageStatsEnabled() {
-        return hasExplicitOptIn(SharedPreferencesUtil.USAGE_STATS_ENABLE);
+        return !com.RobinNotBad.BiliClient.BuildConfig.DASH_REDIRECT_LAB
+                && hasExplicitOptIn(SharedPreferencesUtil.USAGE_STATS_ENABLE);
     }
 
     private static boolean hasExplicitOptIn(String key) {

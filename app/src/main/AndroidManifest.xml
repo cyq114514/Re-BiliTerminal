@@ -47,6 +47,8 @@
             android:foregroundServiceType="mediaPlayback"
             android:enabled="true"/>
 
+        <activity android:name=".activity.settings.DashRedirectExportActivity" android:exported="false" />
+
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.FileProvider"
             android:exported="false"

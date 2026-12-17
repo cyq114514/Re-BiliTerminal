@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
+def dashRedirectLab = providers.gradleProperty("dashRedirectLab").isPresent()
+
 int betaVer = 0 //如果为0则是正式版
 
 android {
@@ -34,7 +36,8 @@ android {
 
     defaultConfig {
         //作为独立分支使用的新包名，与上游哔哩终端互不覆盖、可共存
-        applicationId "com.RobinNotBad.BiliClient.re"
+        applicationId(dashRedirectLab ? "com.RobinNotBad.BiliClient.re.redirectlab" : "com.RobinNotBad.BiliClient.re")
+        buildConfigField "boolean", "DASH_REDIRECT_LAB", dashRedirectLab.toString()
         minSdk 19
         //noinspection ExpiredTargetSdkVersion
         targetSdk 26
@@ -115,6 +118,9 @@ android {
     buildTypes {
         release {
             buildConfigField "boolean", "BETA", String.valueOf(betaVer > 0)
+            if (dashRedirectLab && project.hasProperty("dashRedirectLabX86")) {
+                ndk { abiFilters "x86" }
+            }
             shrinkResources true
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

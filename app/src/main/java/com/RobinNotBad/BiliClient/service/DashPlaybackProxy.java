@@ -2,6 +2,12 @@ package com.RobinNotBad.BiliClient.service;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.DashRedirectTrace;
+import com.RobinNotBad.BiliClient.BuildConfig;
+
+import android.os.SystemClock;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
 
 import java.io.BufferedInputStream;
 import java.io.Closeable;
@@ -25,6 +31,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.OkHttpClient;
+import okhttp3.Call;
+import okhttp3.Connection;
+import okhttp3.EventListener;
+import okhttp3.Handshake;
+import okhttp3.Protocol;
+import java.util.concurrent.atomic.AtomicLong;
 import okhttp3.Request;
 import okhttp3.Response;
 
@@ -41,11 +53,67 @@ public final class DashPlaybackProxy implements Closeable {
     private final String base;
     private final List<HttpUrl> video, audio;
     private final long duration;
+    private final VerifiedMediaRedirects redirects;
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
-            .followRedirects(false).followSslRedirects(false)
-            .dns(new NetWorkUtil.Inet4Selector()).build();
+    private final OkHttpClient client;
+    private final AtomicLong traceRequests = new AtomicLong();
+    private volatile DashRedirectTrace trace;
+
+    public void setRedirectLabTrace(DashRedirectTrace trace) {
+        this.trace = trace;
+    }
+
+    private static final class Attempt {
+        final DashRedirectTrace trace;
+        final int track, route, hop;
+        final long logicalId;
+        Attempt(DashRedirectTrace trace, int track, long logicalId, int route, int hop) {
+            this.trace = trace;
+            this.track = track;
+            this.logicalId = logicalId;
+            this.route = route;
+            this.hop = hop;
+        }
+        void note(int type, long x, long y, long z) {
+            trace.event(type, track, logicalId, route, hop, x, y, z);
+        }
+    }
+
+    private static EventListener eventListener(Call call) {
+        Object tag = call.request().tag();
+        if (!(tag instanceof Attempt)) return EventListener.NONE;
+        Attempt attempt = (Attempt) tag;
+        return new EventListener() {
+            private long dnsAt, connectAt, tlsAt;
+            private boolean connected;
+
+            @Override public void dnsStart(Call c, String name) {
+                dnsAt = SystemClock.elapsedRealtime();
+            }
+            @Override public void dnsEnd(Call c, String name, List<InetAddress> ignored) {
+                attempt.note(DashRedirectTrace.DNS, SystemClock.elapsedRealtime() - dnsAt, 0, 0);
+            }
+            @Override public void connectStart(Call c, InetSocketAddress address, Proxy proxy) {
+                connected = true;
+                connectAt = SystemClock.elapsedRealtime();
+            }
+            @Override public void secureConnectStart(Call c) {
+                tlsAt = SystemClock.elapsedRealtime();
+                attempt.note(DashRedirectTrace.TCP, tlsAt - connectAt, 0, 0);
+            }
+            @Override public void secureConnectEnd(Call c, Handshake handshake) {
+                attempt.note(DashRedirectTrace.TLS, SystemClock.elapsedRealtime() - tlsAt, 0, 0);
+            }
+            @Override public void connectEnd(Call c, InetSocketAddress address, Proxy proxy, Protocol protocol) {
+                if (tlsAt == 0) attempt.note(DashRedirectTrace.TCP, SystemClock.elapsedRealtime() - connectAt, 0, 0);
+            }
+            @Override public void connectionAcquired(Call c, Connection conn) {
+                attempt.note(DashRedirectTrace.CONNECTION,
+                        System.identityHashCode(conn), connected ? 0 : 1, 0);
+            }
+        };
+    }
 
     public DashPlaybackProxy(String video, String audio, long duration) throws IOException {
         this(video, audio, duration, null, null);
@@ -53,6 +121,19 @@ public final class DashPlaybackProxy implements Closeable {
 
     public DashPlaybackProxy(String video, String audio, long duration,
                              List<String> videos, List<String> audios) throws IOException {
+        this(video, audio, duration, videos, audios, false);
+    }
+
+    /** Opt-in lab experiment only. Keep existing callers on the baseline. */
+    public DashPlaybackProxy(String video, String audio, long duration,
+                             List<String> videos, List<String> audios,
+                             boolean reuseVerifiedRedirects) throws IOException {
+        OkHttpClient.Builder builder = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                .followRedirects(false).followSslRedirects(false)
+                .dns(new NetWorkUtil.Inet4Selector());
+        if (BuildConfig.DASH_REDIRECT_LAB) builder.eventListenerFactory(DashPlaybackProxy::eventListener);
+        this.client = builder.build();
+        this.redirects = reuseVerifiedRedirects ? new VerifiedMediaRedirects() : null;
         this.video = candidates(video, videos);
         this.audio = audio == null ? null : candidates(audio, audios);
         this.duration = duration;
@@ -154,30 +235,98 @@ public final class DashPlaybackProxy implements Closeable {
         }
     }
 
+    private static long rangeStart(String range) {
+        if (range == null || !range.startsWith("bytes=")) return -1;
+        try { return Long.parseLong(range.substring(6, range.indexOf('-', 6))); }
+        catch (RuntimeException invalid) { return -1; }
+    }
+    private static void noteResponse(Response response, int event, long x, long y, long z) {
+        Object tag = response.request().tag();
+        if (tag instanceof Attempt) ((Attempt) tag).note(event, x, y, z);
+    }
+
+    private Response requestMedia(HttpUrl url, String range, int track, long logicalId, int route, int hop)
+            throws IOException {
+        Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
+        for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url.toString()).entrySet())
+            request.header(h.getKey(), h.getValue());
+        if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
+        DashRedirectTrace currentTrace = trace;
+        Attempt attempt = currentTrace == null ? null : new Attempt(currentTrace, track, logicalId, route, hop);
+        if (attempt != null) {
+            request.tag(attempt);
+            // Classify the host only. No host names, signed URLs, headers, IPs or exception strings.
+            attempt.note(DashRedirectTrace.GET, rangeStart(range), url.port(),
+                    NetWorkUtil.isBilibiliHost(url.host()) ? 1 : 0);
+        }
+        try {
+            Response response = client.newCall(request.build()).execute();
+            if (attempt != null) attempt.note(DashRedirectTrace.HEADERS, response.code(), 0, 0);
+            return response;
+        } catch (IOException failed) {
+            if (attempt != null) attempt.note(DashRedirectTrace.FAILURE, 1, 0, 0);
+            throw failed;
+        }
+    }
+
+    private Response cachedRange(boolean video, HttpUrl original, String range, long logicalId, int route) {
+        VerifiedMediaRedirects.Entry entry = redirects.lookup(video, original, range,
+                System.nanoTime(), System.currentTimeMillis());
+        if (entry == null) return null;
+        Response response = null;
+        boolean keep = false;
+        try {
+            response = requestMedia(entry.target, range, video ? 0 : 1, logicalId, route, -1);
+            // Do not follow changed redirects on the shortcut. Let the original URL
+            // reauthorize and choose the next hop; never append a partial response.
+            if (!entry.matches(range, response) || !hasMediaBytes(response)) {
+                noteResponse(response, DashRedirectTrace.CACHE_DECISION, 0, 0, 0);
+                return null;
+            }
+            noteResponse(response, DashRedirectTrace.CACHE_DECISION, 1, 0, 0);
+            noteResponse(response, DashRedirectTrace.FIRST_BODY, 0, 0, 0);
+            keep = true;
+            return response;
+        } catch (IOException unavailable) {
+            return null;
+        } finally {
+            if (!keep) {
+                redirects.drop(video, original, entry);
+                if (response != null) response.close();
+            }
+        }
+    }
+
     private Response open(List<HttpUrl> urls, String range) {
         long start = System.nanoTime();
         AtomicBoolean connected = urls == video ? videoConnected : audioConnected;
         String track = urls == video ? "video" : "audio";
+        long logicalId = trace != null ? traceRequests.incrementAndGet() : 0;
         for (int i = 0; i < urls.size(); i++) {
-            HttpUrl url = urls.get(i);
+            HttpUrl original = urls.get(i), url = original;
+            if (redirects != null && !server.isClosed()) {
+                Response hit = cachedRange(urls == video, original, range, logicalId, i);
+                if (hit != null) return hit;
+            }
             for (int hop = 0; hop <= 3; hop++) {
                 if (server.isClosed()) return null;
-                Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
-                for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url.toString()).entrySet())
-                    request.header(h.getKey(), h.getValue());
-                if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
                 Response response;
                 try {
-                    response = client.newCall(request.build()).execute();
+                    response = requestMedia(url, range, urls == video ? 0 : 1, logicalId, i, hop);
                 } catch (IOException e) {
                     if (!server.isClosed()) Logu.w("ijk-proxy", track + " #" + i + " " + e.getClass().getSimpleName());
                     break;
                 }
                 if ((response.code() == 200 || response.code() == 206) && hasMediaBytes(response)) {
+                    noteResponse(response, DashRedirectTrace.FIRST_BODY, 0, 0, 0);
                     // 首次连接和备用地址命中，不记录签名 URL、请求头或每次 seek。
                     if (connected.compareAndSet(false, true) || i > 0) {
                         Logu.i("ijk-proxy", track + " #" + i + " HTTP " + response.code()
                                 + " ms=" + (System.nanoTime() - start) / 1_000_000);
+                    }
+                    if (redirects != null && hop > 0 && !server.isClosed()) {
+                        redirects.learn(urls == video, original, url, range, response,
+                                System.nanoTime(), System.currentTimeMillis());
                     }
                     return response;
                 }
@@ -186,7 +335,10 @@ public final class DashPlaybackProxy implements Closeable {
                     String location = response.header("Location");
                     if (!response.isRedirect() || location == null) break;
                     HttpUrl next = url.resolve(location);
-                    if (next == null || !next.isHttps() || !NetWorkUtil.isBilibiliHost(next.host())) break;
+                    boolean accepted = next != null && next.isHttps() && NetWorkUtil.isBilibiliHost(next.host());
+                    noteResponse(response, DashRedirectTrace.REDIRECT_DECISION, accepted ? 1 : 0,
+                            accepted && next.host().equals(url.host()) ? 1 : 0, 0);
+                    if (!accepted) break;
                     url = next;
                 } finally {
                     response.close();
@@ -210,7 +362,20 @@ public final class DashPlaybackProxy implements Closeable {
             InputStream body = response.body().byteStream();
             byte[] buffer = new byte[32768];
             int n;
-            while ((n = body.read(buffer)) != -1) out.write(buffer, 0, n);
+            long read = 0, written = 0;
+            boolean complete = false;
+            try {
+                while ((n = body.read(buffer)) != -1) {
+                    read += n;
+                    out.write(buffer, 0, n);
+                    written += n;
+                }
+                complete = true;
+            } finally {
+                noteResponse(response, DashRedirectTrace.TRANSFER, read, written, complete ? 1 : 0);
+                DashRedirectTrace current = trace;
+                if (current != null) current.checkpoint(false);
+            }
         }
     }
 
@@ -233,11 +398,111 @@ public final class DashPlaybackProxy implements Closeable {
                 + url + "</BaseURL></Representation></AdaptationSet>";
     }
 
+    /**
+     * At most eight media URLs per track per player. Never serialized/logged. A
+     * lease is learned only during a real request, not by a probe. Monotonic
+     * expiry is not extended by lookups. Known CDN wall-clock deadlines may
+     * shorten the lease. Re-evaluate request headers on every actual call.
+     */
+    static final class VerifiedMediaRedirects {
+        static final long TTL_NANOS = 30_000_000_000L;
+        private boolean closed;
+        private final java.util.LinkedHashMap<HttpUrl, Entry> v = new java.util.LinkedHashMap<>();
+        private final java.util.LinkedHashMap<HttpUrl, Entry> a = new java.util.LinkedHashMap<>();
+        private static final java.util.regex.Pattern RANGE =
+                java.util.regex.Pattern.compile("bytes=([0-9]+)-([0-9]*)");
+        private static final java.util.regex.Pattern EXTENT =
+                java.util.regex.Pattern.compile("bytes ([0-9]+)-([0-9]+)/([0-9]+)");
+        private static boolean permitted(HttpUrl u) {
+            return u != null && u.isHttps() && u.username().isEmpty() && u.password().isEmpty()
+                    && NetWorkUtil.isBilibiliHost(u.host());
+        }
+        private static long deadline(HttpUrl u) {
+            long limit = Long.MAX_VALUE;
+            for (String k : new String[]{"deadline", "expires"}) {
+                for (String s : u.queryParameterValues(k)) {
+                    // These fields, when present, must be unambiguous Unix seconds.
+                    if (s == null || !s.matches("[0-9]{9,11}")) return 0L;
+                    limit = Math.min(limit, Long.parseLong(s) * 1000L);
+                }
+            }
+            return limit;
+        }
+        private static boolean strong(String etag) {
+            if (etag == null || etag.length() <= 2 || etag.charAt(0) != '"'
+                    || etag.charAt(etag.length() - 1) != '"') return false;
+            for (int i = 1; i < etag.length() - 1; i++) {
+                char c = etag.charAt(i);
+                if (c < 0x21 || c == '"' || c > 0x7e) return false;
+            }
+            return true;
+        }
+        private static long extent(String range, Response r) {
+            if (range == null || r == null || r.code() != 206 || r.body() == null
+                    || r.headers("Content-Range").size() != 1 || r.headers("Content-Length").size() != 1
+                    || r.headers("ETag").size() != 1 || !strong(r.header("ETag"))
+                    || r.headers("Content-Encoding").size() > 1
+                    || !"identity".equalsIgnoreCase(r.header("Content-Encoding", "identity"))
+                    || r.header("Content-Type", "").toLowerCase(java.util.Locale.US).startsWith("multipart/")) return -1;
+            java.util.regex.Matcher req = RANGE.matcher(range), got = EXTENT.matcher(r.header("Content-Range"));
+            if (!req.matches() || !got.matches()) return -1;
+            try {
+                long first = Long.parseLong(req.group(1)), start = Long.parseLong(got.group(1));
+                long end = Long.parseLong(got.group(2)), total = Long.parseLong(got.group(3));
+                if (first != start || end < start || end >= total) return -1;
+                long last = req.group(2).isEmpty() ? total - 1 : Math.min(Long.parseLong(req.group(2)), total - 1);
+                return end == last && r.body().contentLength() == end - start + 1
+                        && Long.parseLong(r.header("Content-Length")) == end - start + 1 ? total : -1;
+            } catch (NumberFormatException malformed) {
+                return -1;
+            }
+        }
+        static final class Entry {
+            final HttpUrl target;
+            final String etag;
+            final long total, bornNs, expiresMs;
+            Entry(HttpUrl target, String etag, long total, long bornNs, long expiresMs) {
+                this.target = target; this.etag = etag; this.total = total;
+                this.bornNs = bornNs; this.expiresMs = expiresMs;
+            }
+            boolean matches(String range, Response r) {
+                return total == extent(range, r) && etag.equals(r.header("ETag"));
+            }
+        }
+        synchronized void learn(boolean video, HttpUrl original, HttpUrl target, String range,
+                                Response r, long nowNs, long wallMs) {
+            if (closed || !permitted(original) || !permitted(target) || original.equals(target)) return;
+            long size = extent(range, r);
+            if (size <= 0) return;
+            long expires = Math.min(deadline(original), deadline(target));
+            if (expires - 2000L <= wallMs) return;
+            java.util.LinkedHashMap<HttpUrl, Entry> map = video ? v : a;
+            if (!map.containsKey(original) && map.size() >= 8) map.remove(map.keySet().iterator().next());
+            map.put(original, new Entry(target, r.header("ETag"), size, nowNs, expires));
+        }
+        synchronized Entry lookup(boolean video, HttpUrl original, String range, long nowNs, long wallMs) {
+            if (closed || range == null || !RANGE.matcher(range).matches()) return null;
+            java.util.LinkedHashMap<HttpUrl, Entry> map = video ? v : a;
+            Entry e = map.get(original);
+            if (e != null && (nowNs - e.bornNs >= TTL_NANOS || e.expiresMs - 2000L <= wallMs)) {
+                map.remove(original);
+                return null;
+            }
+            return e;
+        }
+        synchronized void drop(boolean video, HttpUrl original, Entry expected) {
+            java.util.LinkedHashMap<HttpUrl, Entry> map = video ? v : a;
+            if (map.get(original) == expected) map.remove(original);
+        }
+        synchronized void clear() { closed = true; v.clear(); a.clear(); }
+    }
+
     @Override public void close() {
         try { server.close(); } catch (IOException ignored) {}
         for (Socket socket : sockets) {
             try { socket.close(); } catch (IOException ignored) {}
         }
+        if (redirects != null) redirects.clear();
         client.dispatcher().cancelAll();
         workers.shutdownNow();
     }

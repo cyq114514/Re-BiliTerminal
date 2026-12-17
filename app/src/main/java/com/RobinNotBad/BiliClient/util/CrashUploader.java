@@ -371,6 +371,7 @@ public final class CrashUploader {
 
     /** 把上次启动的早期崩溃文件转成正式上报（冷启动后台线程调用）。 */
     public static void flushEarly(Context context, boolean authorizedAtStartup) {
+        if (com.RobinNotBad.BiliClient.BuildConfig.DASH_REDIRECT_LAB) return;
         File dir = new File(context.getFilesDir(), "crash_early");
         File[] files = dir.listFiles((d, name) -> name.endsWith(".txt"));
         if (files == null || files.length == 0) return;

@@ -42,8 +42,15 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             String audio = arguments.getString("legacyDashAudio");
             if (audio != null) {
                 Class<?> proxyType = loader.loadClass("com.RobinNotBad.BiliClient.service.DashPlaybackProxy");
-                proxy = (java.io.Closeable) proxyType.getConstructor(String.class, String.class, long.class)
-                        .newInstance(fixture, audio, 15000L);
+                boolean reuse = "1".equals(arguments.getString("legacyRedirectReuse"));
+                if (reuse) {
+                    proxy = (java.io.Closeable) proxyType.getConstructor(String.class, String.class, long.class,
+                                    java.util.List.class, java.util.List.class, boolean.class)
+                            .newInstance(fixture, audio, 15000L, null, null, true);
+                } else {
+                    proxy = (java.io.Closeable) proxyType.getConstructor(String.class, String.class, long.class)
+                            .newInstance(fixture, audio, 15000L);
+                }
                 fixture = (String) proxyType.getMethod("url").invoke(proxy);
             }
             // Dalvik can pre-resolve direct references against only the primary DEX.
