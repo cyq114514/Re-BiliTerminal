@@ -21,7 +21,7 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, test/qookie-131-validation ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
@@ -189,7 +189,7 @@ jobs:
       - name: 生成矩阵
         id: matrix
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          EVENT_NAME: ${{ github.event_name == 'push' && github.ref_name == 'test/qookie-131-validation' && 'workflow_dispatch' || github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           UI_DEVICES: ${{ inputs.ui_devices }}
         run: python3 scripts/ui/prepare-matrix.py
@@ -284,7 +284,7 @@ jobs:
   # 用法：Actions → CI → Run workflow（可选分支）→ 下载 artifact test-apk-<run_number>。
   test-apk:
     name: 测试包（手动 / 含凭据 / 不发版）
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.ref_name != 'test/qookie-131-validation'
     needs: [checks]
     runs-on: ubuntu-latest
     timeout-minutes: 40
