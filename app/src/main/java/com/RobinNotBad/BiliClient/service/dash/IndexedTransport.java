@@ -110,12 +110,15 @@ final class IndexedTransport implements Closeable {
     final OkHttpClient client;
     final Policy policy;
     final IndexedDashCore.Listener listener;
-    final AtomicLong ids = new AtomicLong();
+    final AtomicLong ids;
     final Set<Call> active = new HashSet<>();
     volatile boolean closed;
 
     IndexedTransport(OkHttpClient base, Policy policy, IndexedDashCore.Listener listener) {
-        this.policy=policy; this.listener=listener;
+        this(base,policy,listener,new AtomicLong());
+    }
+    IndexedTransport(OkHttpClient base, Policy policy, IndexedDashCore.Listener listener,AtomicLong sessionIds) {
+        this.policy=policy; this.listener=listener;this.ids=sessionIds;
         client=base.newBuilder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(0,TimeUnit.MILLISECONDS)
                 .connectTimeout(5,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
@@ -129,6 +132,8 @@ final class IndexedTransport implements Closeable {
                         public void secureConnectStart(Call c) { tls=System.nanoTime(); emit("tcp_ms",s,ms(tcp)); }
                         public void secureConnectEnd(Call c,Handshake h) { emit("tls_ms",s,ms(tls)); }
                         public void connectionAcquired(Call c,Connection cn) { emit("connection_no_dial",s,dial?0:1); }
+                        public void responseBodyEnd(Call c,long byteCount) {emit("origin_body_bytes",s,byteCount);}
+                        public void callFailed(Call c,IOException failure) {emit("call_failed",s,c.isCanceled()?1:0);}
                     };
                 }).build();
     }
@@ -218,14 +223,22 @@ final class IndexedTransport implements Closeable {
                     if(!ok) throw new IOException("redirect not accepted");
                     url=next;continue;
                 }
-                if(r.code()!=206 || r.body()==null) throw new IOException("range unavailable");
+                boolean whole=(r.code()==200 && first==0 && last==-1 && leased==null);
+                if((r.code()!=206 && !whole) || r.body()==null) throw new IOException("range unavailable");
                 String enc=r.header("Content-Encoding"),type=r.header("Content-Type","");
                 if((enc!=null && !enc.equalsIgnoreCase("identity")) || type.toLowerCase(java.util.Locale.US).startsWith("multipart/"))
                     throw new IOException("invalid media response");
-                Matcher m=CR.matcher(r.header("Content-Range",""));
-                if(!m.matches()) throw new IOException("no extent");
-                long f,l,n; try{f=Long.parseLong(m.group(1));l=Long.parseLong(m.group(2));n=Long.parseLong(m.group(3));}
-                catch(NumberFormatException invalid){throw new IOException("invalid extent");}
+                long f,l,n;
+                if(whole) {
+                    // Range-ignoring origin: only honor an entire object from byte zero with known length.
+                    n=r.body().contentLength();if(n<=0 || r.header("Content-Range")!=null)throw new IOException("unbounded whole object");
+                    f=0;l=n-1;
+                } else {
+                    Matcher m=CR.matcher(r.header("Content-Range",""));
+                    if(!m.matches()) throw new IOException("no extent");
+                    try{f=Long.parseLong(m.group(1));l=Long.parseLong(m.group(2));n=Long.parseLong(m.group(3));}
+                    catch(NumberFormatException invalid){throw new IOException("invalid extent");}
+                }
                 if(f!=first || n<=f || l!=(last<0?n-1:Math.min(n-1,last)) || l<f)
                     throw new IOException("incorrect extent");
                 long size=r.body().contentLength(); if(size>=0 && size!=l-f+1) throw new IOException("incorrect length");
@@ -234,7 +247,7 @@ final class IndexedTransport implements Closeable {
                 if(!r.body().source().request(1)) throw new IOException("empty response");
                 emit("first_body_ms",st,ms(at));
                 if(!t.accept(start,n,tag)) throw new IOException("representation changed");
-                if(leased==null && hop>0 && tag!=null) {
+                if(!whole && leased==null && hop>0 && tag!=null) {
                     long now=System.currentTimeMillis(), limit=Math.min(expiry(start,now),expiry(url,now));
                     if(limit>now) synchronized(t) { t.lease=new Lease(start,url,tag,limit); }
                 }

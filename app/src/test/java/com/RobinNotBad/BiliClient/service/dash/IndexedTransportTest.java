@@ -52,6 +52,16 @@ public final class IndexedTransportTest {
         assertTrue(tagged.accept(tagged.urls.get(1),64,"\"A\""));
         assertEquals(tagged.urls.get(1),tagged.order().get(0));
     }
+    @Test public void rangeIgnoringHostOnlyServesWholeObjectFromZero()throws Exception {
+        try(IndexedTransport c=client(ch->reply(ch,200))) {
+            IndexedTransport.Track t=track("https://origin.example/f");
+            failed(c,t);
+            try(IndexedTransport.Reply r=c.open(t,0,-1)){assertEquals(2,r.total);}
+            try(IndexedTransport.Reply ignored=c.open(t,1,-1)){fail("must not label a full body as a tail");}
+            catch(IOException expected){}
+            assertTrue(c.active.isEmpty());
+        }
+    }
     @Test public void malformedAndWrongPartialResponsesAreNotConsumed()throws Exception {
         try(IndexedTransport c=client(ch->reply(ch,206,"Content-Range","bytes 1-2/20"))) {
             failed(c,track("https://origin.example/f"));
