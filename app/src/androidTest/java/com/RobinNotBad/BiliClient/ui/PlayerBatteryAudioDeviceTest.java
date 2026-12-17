@@ -14,6 +14,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.player.PlayerBatteryAudioPolicy;
 import com.RobinNotBad.BiliClient.util.BatteryLowAlert;
@@ -51,7 +52,7 @@ public class PlayerBatteryAudioDeviceTest {
     private static final long CID = 790102L;
     private static final String[] PREF_KEYS = {
             "player_display", "player_codec", "player_from_last", "player_show_viewpoints",
-            "player_subtitle_autoshow", "privacy_mode", "battery_low_alert_enable", "player_dash",
+            "player_subtitle_autoshow", "privacy_mode", "battery_low_alert_enable", IjkBackend.DASH_KEY,
             "battery_low_threshold", "wbi_mixin_key", "last_wbi_time",
             PlayerBatteryAudioPolicy.KEY_OPT_IN
     };
@@ -174,7 +175,7 @@ public class PlayerBatteryAudioDeviceTest {
             network.set(fixtures);
             try {
                 assertTrue(prefs.edit().putBoolean("player_display", true)
-                        .putBoolean("player_codec", false).putBoolean("player_dash", false)
+                        .putBoolean("player_codec", false).putBoolean(IjkBackend.DASH_KEY, false)
                         .putBoolean("player_from_last", false).putBoolean("privacy_mode", true)
                         .putBoolean("player_subtitle_autoshow", false)
                         .putBoolean("player_show_viewpoints", false)
@@ -230,7 +231,7 @@ public class PlayerBatteryAudioDeviceTest {
             network.set(fixtures);
             try {
                 assertTrue(prefs.edit().putBoolean("player_display", true)
-                        .putBoolean("player_codec", false).putBoolean("player_dash", false)
+                        .putBoolean("player_codec", false).putBoolean(IjkBackend.DASH_KEY, false)
                         .putBoolean("player_from_last", false).putBoolean("privacy_mode", true)
                         .putBoolean("player_subtitle_autoshow", false)
                         .putBoolean("player_show_viewpoints", false)
