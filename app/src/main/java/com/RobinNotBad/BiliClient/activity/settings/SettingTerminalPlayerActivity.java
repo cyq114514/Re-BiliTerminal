@@ -44,7 +44,8 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
      */
     public static List<SettingSection> buildSections(Context context) {
         final List<SettingSection> sectionList = new ArrayList<>();
-        sectionList.add(new SettingSection("title", "播放行为", "", "", ""));
+        com.RobinNotBad.BiliClient.classic.ClassicBridge.settings(sectionList);
+        sectionList.add(new SettingSection("title", "Re 原播放器 · 非实验入口", "", "", ""));
         sectionList.add(new SettingSection("choose", "强制画质", FixedPlaybackQuality.KEY,
                 "仅限内置播放器的普通在线视频，优先于按网络设置的默认档。片源或账号没有该档、"
                         + "设备不兼容时不会自动降档，可选择仅本次用兼容画质。高画质可能更卡、"
@@ -148,9 +149,6 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 SegmentSkipMode.labels()));
 
         sectionList.add(new SettingSection("title", "解码与渲染", "", "", ""));
-        sectionList.add(new SettingSection("switch", "启用 DASH 播放", IjkBackend.DASH_KEY,
-                "普通视频和番剧分开加载音频和画面。片源、账号和设备支持时，可选更高清晰度或高帧率。播放异常可关闭，改用 MP4。",
-                String.valueOf(IjkBackend.dashDefault())));
         sectionList.add(new SettingSection("choose", "显示方式", "player_display",
                 context.getString(R.string.desc_display),
                 String.valueOf(Build.VERSION.SDK_INT < 26),

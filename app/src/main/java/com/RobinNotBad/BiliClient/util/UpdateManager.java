@@ -316,6 +316,7 @@ public class UpdateManager {
     }
 
     public static UpdateInfo fetchLatest(SourceListener listener) throws IOException {
+        if (com.RobinNotBad.BiliClient.BuildConfig.APPLICATION_ID.contains(".classiclab")) throw new IOException("实验版不检查正式版更新");
         UpdateInfo info = null;
         //首要通道：官网反代。无代理的国内网络下它比 GitHub 直连快一个数量级甚至唯一可用，
         //拿到可用元数据就直接返回——绝大多数用户本来就"没有新版"，不该为此等镜像探测。
@@ -583,6 +584,7 @@ public class UpdateManager {
      * - 失败只写 Logu，不弹提示；发现新版但宿主页面已结束时，缓存提示等下次前台补弹。
      */
     public static void autoCheck(final Activity activity) {
+        if (com.RobinNotBad.BiliClient.BuildConfig.APPLICATION_ID.contains(".classiclab")) return;
         if (activity == null) return;
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, true)) return;
 
@@ -774,6 +776,7 @@ public class UpdateManager {
      * 校验失败/取消时抛 IOException 并清理半成品，调用方在后台线程调用。
      */
     public static File downloadApk(Context context, UpdateInfo info, ProgressListener listener) throws IOException {
+        if (com.RobinNotBad.BiliClient.BuildConfig.APPLICATION_ID.contains(".classiclab")) throw new IOException("实验版禁用正式版更新");
         downloadCanceled = false;
         File file = getApkFile(context, info);
         File dir = updateDir(context);

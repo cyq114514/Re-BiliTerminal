@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.library'
+}
+
+// Only data from the exact, reviewed upstream revision is imported. Never run
+// an upstream build script. See materialize.py and PORT.md for the scope.
+def sourceRoot = rootProject.file('.gradle/classic-player')
+def nativeOverride = providers.gradleProperty('classicLabNativeDir')
+if (nativeOverride.isPresent() && !nativeOverride.get().trim()) {
+    throw new GradleException("classicLabNativeDir cannot be empty")
+}
+def materialize = providers.exec {
+    commandLine 'python3', file('materialize.py').absolutePath
+    if (nativeOverride.isPresent()) args '--native-dir', rootProject.file(nativeOverride.get()).absolutePath
+}
+logger.lifecycle(materialize.standardOutput.asText.get().trim())
+android {
+    namespace 'tv.biliclassic'
+    compileSdk 33
+    defaultConfig {
+        minSdk 19
+        buildConfigField 'boolean', 'PLAYBACK_BENCHMARK', 'false'
+    }
+    buildFeatures { buildConfig true }
+    sourceSets {
+        main.java.srcDir new File(sourceRoot, 'java')
+        main.res.srcDir new File(sourceRoot, 'res')
+        main.jniLibs.srcDir new File(sourceRoot, 'jni')
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+dependencies {
+    implementation project(':DanmakuFlameMaster')
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

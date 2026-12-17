@@ -1,0 +1,241 @@
+diff --git a/ijkmedia/ijkplayer/ff_classic_trace.h b/ijkmedia/ijkplayer/ff_classic_trace.h
+new file mode 100644
+index 0000000..9e04063
+--- /dev/null
++++ b/ijkmedia/ijkplayer/ff_classic_trace.h
+@@ -0,0 +1,107 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Re-BiliTerminal lab, 2026. Per-player numeric telemetry only; no log sink,
++ * heap allocations, I/O, JNI callbacks or packet payloads on producer threads.
++ * Producer writes may be skipped during contention. PTS/DTS are the latest
++ * sampled demux packets, NOT the current output. Clocks are sampled at display.
++ */
++#ifndef IJK_FF_CLASSIC_TRACE_H
++#define IJK_FF_CLASSIC_TRACE_H
++#include <stdint.h>
++#include <pthread.h>
++#include <string.h>
++
++enum {
++    BC_MAGIC = 83100, BC_LATCH = 83101, BC_EPOCH = 83102, BC_APTS, BC_ADTS,
++    BC_VPTS, BC_VDTS, BC_RENDERED, BC_ACLOCK, BC_VCLOCK, BC_PACKETS, BC_ERROR,
++    BC_COUNT
++};
++typedef struct BcTrace {
++    pthread_mutex_t lock;
++    int ready, enabled, serial;
++    int64_t live[BC_COUNT - BC_EPOCH], latched[BC_COUNT - BC_EPOCH];
++} BcTrace;
++
++static inline void bc_clear(BcTrace *t, int64_t epoch, int serial) {
++    int i;
++    for (i = 0; i < BC_COUNT - BC_EPOCH; ++i)
++        t->live[i] = INT64_MIN;
++    t->live[BC_EPOCH - BC_EPOCH] = epoch;
++    t->live[BC_PACKETS - BC_EPOCH] = 0;
++    t->serial = serial;
++}
++static inline void bc_init(BcTrace *t) {
++    t->enabled = 0;
++    t->ready = pthread_mutex_init(&t->lock, NULL) == 0;
++    bc_clear(t, 0, -1);
++}
++static inline void bc_destroy(BcTrace *t) {
++    if (t->ready) pthread_mutex_destroy(&t->lock);
++    t->ready = 0;
++}
++static inline int bc_active(BcTrace *t) {
++    return __atomic_load_n(&t->enabled, __ATOMIC_ACQUIRE);
++}
++static inline void bc_enable(BcTrace *t, int on) {
++    int i;
++    if (!t->ready) return;
++    pthread_mutex_lock(&t->lock);
++    __atomic_store_n(&t->enabled, 0, __ATOMIC_RELEASE);
++    bc_clear(t, 0, -1);
++    for (i = 0; i < BC_COUNT - BC_EPOCH; ++i) t->latched[i] = INT64_MIN;
++    __atomic_store_n(&t->enabled, on != 0, __ATOMIC_RELEASE);
++    pthread_mutex_unlock(&t->lock);
++}
++static inline void bc_seek(BcTrace *t, int serial) {
++    if (!bc_active(t)) return;
++    pthread_mutex_lock(&t->lock);
++    bc_clear(t, t->live[BC_EPOCH - BC_EPOCH] + 1, serial);
++    pthread_mutex_unlock(&t->lock);
++}
++static inline void bc_packet(BcTrace *t, int video, int64_t pts, int64_t dts) {
++    int base = (video ? BC_VPTS : BC_APTS) - BC_EPOCH;
++    if (!bc_active(t) || pthread_mutex_trylock(&t->lock) != 0) return;
++    t->live[base] = pts;
++    t->live[base + 1] = dts;
++    ++t->live[BC_PACKETS - BC_EPOCH];
++    pthread_mutex_unlock(&t->lock);
++}
++static inline void bc_error(BcTrace *t, int err) {
++    if (!bc_active(t) || pthread_mutex_trylock(&t->lock) != 0) return;
++    t->live[BC_ERROR - BC_EPOCH] = err;
++    pthread_mutex_unlock(&t->lock);
++}
++static inline int64_t bc_us(double seconds) {
++    /* Test IEEE-754 exponent bits before any FP conversion, even under -ffast-math. */
++    uint64_t bits;
++    memcpy(&bits, &seconds, sizeof(bits));
++    if (((bits >> 52) & 2047u) == 2047u) return INT64_MIN;
++    return seconds > -9e12 && seconds < 9e12 ? (int64_t)(seconds * 1000000.) : INT64_MIN;
++}
++static inline void bc_display(BcTrace *t, int serial, double pts, int64_t audio_us, int64_t video_us) {
++    if (!bc_active(t) || pthread_mutex_trylock(&t->lock) != 0) return;
++    if (t->serial == -1 || t->serial == serial) {
++        t->live[BC_RENDERED - BC_EPOCH] = bc_us(pts);
++        t->live[BC_ACLOCK - BC_EPOCH] = audio_us;
++        t->live[BC_VCLOCK - BC_EPOCH] = video_us;
++    }
++    pthread_mutex_unlock(&t->lock);
++}
++/* One consumer latches the whole snapshot, then reads it via the existing
++ * int64 property ABI. Absence is INT64_MIN, preserving zero as a real PTS. */
++static inline int64_t bc_property(BcTrace *t, int id, int64_t fallback) {
++    int i;
++    int64_t value;
++    if (!t->ready || id < BC_MAGIC || id >= BC_COUNT) return fallback;
++    if (id == BC_MAGIC) return 0x42434331;
++    if (!bc_active(t)) return fallback;
++    pthread_mutex_lock(&t->lock);
++    if (id == BC_LATCH) {
++        for (i = 0; i < BC_COUNT - BC_EPOCH; ++i) t->latched[i] = t->live[i];
++        value = 1;
++    } else {
++        value = t->latched[id - BC_EPOCH];
++    }
++    pthread_mutex_unlock(&t->lock);
++    return value;
++}
++#endif
+diff --git a/ijkmedia/ijkplayer/ff_ffplay_def.h b/ijkmedia/ijkplayer/ff_ffplay_def.h
+old mode 100755
+new mode 100644
+index bd44a6d..1a75a9c
+--- a/ijkmedia/ijkplayer/ff_ffplay_def.h
++++ b/ijkmedia/ijkplayer/ff_ffplay_def.h
+@@ -34,6 +34,7 @@
+ #include <limits.h>
+ #include <signal.h>
+ #include <stdint.h>
++#include "ff_classic_trace.h"
+ 
+ #include "libavutil/avstring.h"
+ #include "libavutil/eval.h"
+@@ -739,6 +740,7 @@ typedef struct FFPlayer {
+     void               *inject_opaque;
+     void               *ijkio_inject_opaque;
+     FFStatistic         stat;
++    BcTrace             classic_trace;
+     FFDemuxCacheControl dcc;
+ 
+     AVApplicationContext *app_ctx;
+diff --git a/ijkmedia/ijkplayer/ff_ffplay.c b/ijkmedia/ijkplayer/ff_ffplay.c
+old mode 100755
+new mode 100644
+index 4caddc8..bb896fb
+--- a/ijkmedia/ijkplayer/ff_ffplay.c
++++ b/ijkmedia/ijkplayer/ff_ffplay.c
+@@ -904,9 +904,10 @@ static size_t parse_ass_subtitle(const char *ass, char *output)
+     return 0;
+ }
+ 
+-#if IJK_BENCHMARK_PLAYBACK
+ static double get_clock(Clock *c);
+ 
++#if IJK_BENCHMARK_PLAYBACK
++
+ static void report_bench_video(const VideoState *is, int final)
+ {
+     ALOGI("BiliBench final=%d frames=%d elapsedUs=%lld ptsSpan=%.6f av=%.6f peakSteadyAv=%.6f avSamples=%d steadyAvSamples=%d",
+@@ -1069,6 +1070,12 @@ static void video_image_display2(FFPlayer *ffp)
+         if (ffp->video_preroll_frames && !ffp->first_video_frame_rendered &&
+             SDL_FCC_IsGLES2(ffp->overlay_format) && displayed != 1)
+             return;
++        if (bc_active(&ffp->classic_trace) && displayed >= 0)
++            bc_display(&ffp->classic_trace, vp->serial, vp->pts,
++                       is->audio_stream >= 0 && is->audclk.queue_serial && *is->audclk.queue_serial == is->audclk.serial
++                           ? bc_us(get_clock(&is->audclk)) : INT64_MIN,
++                       is->video_stream >= 0 && is->vidclk.queue_serial && *is->vidclk.queue_serial == is->vidclk.serial
++                           ? bc_us(get_clock(&is->vidclk)) : INT64_MIN);
+         ffp->stat.vfps = SDL_SpeedSamplerAdd(&ffp->vfps_sampler, FFP_SHOW_VFPS_FFPLAY, "vfps[ffplay]");
+         if (!ffp->first_video_frame_rendered) {
+             ffp->first_video_frame_rendered = 1;
+@@ -3594,6 +3601,7 @@ static int read_thread(void *arg)
+         if (ic->start_time != AV_NOPTS_VALUE)
+             timestamp += ic->start_time;
+         ret = avformat_seek_file(ic, -1, INT64_MIN, timestamp, INT64_MAX, 0);
++        if (ret >= 0) bc_seek(&ffp->classic_trace, -1);
+         if (ret < 0) {
+             av_log(NULL, AV_LOG_WARNING, "%s: could not seek to position %0.3f\n",
+                     is->filename, (double)timestamp / AV_TIME_BASE);
+@@ -3808,6 +3816,7 @@ static int read_thread(void *arg)
+                    set_clock(&is->extclk, seek_target / (double)AV_TIME_BASE, 0);
+                 }
+ 
++                bc_seek(&ffp->classic_trace, is->videoq.serial);
+                 is->latest_video_seek_load_serial = is->videoq.serial;
+                 is->latest_audio_seek_load_serial = is->audioq.serial;
+                 is->latest_seek_load_start_at = av_gettime();
+@@ -3921,6 +3930,8 @@ static int read_thread(void *arg)
+         }
+         pkt->flags = 0;
+         ret = av_read_frame(ic, pkt);
++        if (ret < 0 && ret != AVERROR_EOF && ret != AVERROR(EAGAIN) && ret != AVERROR_EXIT)
++            bc_error(&ffp->classic_trace, ret);
+         if (ret < 0) {
+             int pb_eof = 0;
+             int pb_error = 0;
+@@ -3994,6 +4005,13 @@ static int read_thread(void *arg)
+                 av_q2d(ic->streams[pkt->stream_index]->time_base) -
+                 (double)(ffp->start_time != AV_NOPTS_VALUE ? ffp->start_time : 0) / 1000000
+                 <= ((double)ffp->duration / 1000000);
++        if (bc_active(&ffp->classic_trace) && pkt_in_play_range &&
++            (pkt->stream_index == is->audio_stream || pkt->stream_index == is->video_stream)) {
++            AVRational tb = ic->streams[pkt->stream_index]->time_base;
++            bc_packet(&ffp->classic_trace, pkt->stream_index == is->video_stream,
++                      pkt->pts == AV_NOPTS_VALUE ? INT64_MIN : av_rescale_q(pkt->pts, tb, AV_TIME_BASE_Q),
++                      pkt->dts == AV_NOPTS_VALUE ? INT64_MIN : av_rescale_q(pkt->dts, tb, AV_TIME_BASE_Q));
++        }
+         if (pkt->stream_index == is->audio_stream && pkt_in_play_range) {
+             packet_queue_put(&is->audioq, pkt);
+         } else if (pkt->stream_index == is->video_stream && pkt_in_play_range
+@@ -4429,6 +4447,7 @@ FFPlayer *ffp_create()
+     if (!ffp)
+         return NULL;
+ 
++    bc_init(&ffp->classic_trace);
+     msg_queue_init(&ffp->msg_queue);
+     ffp->af_mutex = SDL_CreateMutex();
+     ffp->vf_mutex = SDL_CreateMutex();
+@@ -4463,6 +4482,7 @@ void ffp_destroy(FFPlayer *ffp)
+     SDL_DestroyMutexP(&ffp->vf_mutex);
+ 
+     msg_queue_destroy(&ffp->msg_queue);
++    bc_destroy(&ffp->classic_trace);
+ 
+ 
+     av_free(ffp);
+@@ -5373,6 +5393,8 @@ void ffp_set_property_float(FFPlayer *ffp, int id, float value)
+ 
+ int64_t ffp_get_property_int64(FFPlayer *ffp, int id, int64_t default_value)
+ {
++    if (ffp && id >= BC_MAGIC && id < BC_COUNT)
++        return bc_property(&ffp->classic_trace, id, default_value);
+     switch (id) {
+         case FFP_PROP_INT64_SELECTED_VIDEO_STREAM:
+             if (!ffp || !ffp->is)
+@@ -5464,6 +5486,10 @@ int64_t ffp_get_property_int64(FFPlayer *ffp, int id, int64_t default_value)
+ 
+ void ffp_set_property_int64(FFPlayer *ffp, int id, int64_t value)
+ {
++    if (ffp && id == BC_MAGIC) {
++        bc_enable(&ffp->classic_trace, value != 0);
++        return;
++    }
+     switch (id) {
+         // case FFP_PROP_INT64_SELECTED_VIDEO_STREAM:
+         // case FFP_PROP_INT64_SELECTED_AUDIO_STREAM:

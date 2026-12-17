@@ -210,6 +210,9 @@ public class SettingSearchActivity extends BaseActivity {
             add(list, SettingUIActivity.class, "界面设置",
                     getString(R.string.list_edge_motion_title) + "（卡片缩放、边缘淡化）");
         }
+        addPage(list, ClassicDiagnosticsActivity.class, "播放器诊断");
+        add(list, ClassicDiagnosticsActivity.class, "播放器诊断",
+                "全链路诊断", "详细程度", "容量上限", "导出最近一次 ZIP", "导出全部 ZIP", "清理历史记录");
         addPage(list, SettingPlayerChooseActivity.class, "播放器选择");
         add(list, SettingPlayerChooseActivity.class, "播放器选择",
                 "内置播放器", "凉腕播放器", "小电视播放器", "默认清晰度",

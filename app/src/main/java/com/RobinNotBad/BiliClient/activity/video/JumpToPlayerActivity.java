@@ -146,6 +146,11 @@ public class JumpToPlayerActivity extends BaseActivity {
         title = playerData.title;
 
         download = intent.getIntExtra("download", 0);
+
+        if (download == 0 && (playerData.isVideo() || playerData.isBangumi())) {
+            com.RobinNotBad.BiliClient.classic.ClassicBridge.launch(this, textView, playerData);
+            return;
+        }
         if (download == 0) watchLaterQueue = intent.getLongArrayExtra(WatchLaterQueue.EXTRA_ITEMS);
 
         if (playerData.qn == -1) {

@@ -171,61 +171,6 @@ public class NetWorkUtil {
     }
 
     /**
-     * 崩溃上报通道专用的老设备 TLS 回移（API≤22）：内嵌 Conscrypt（BoringSSL），
-     * 让拿不出 TLS1.2+AEAD 套件的裁剪 ROM 也能与反代/直连两端点完成握手。
-     *
-     * <p>为什么只在 CrashUploader 用、不放进 {@link #setOkHttpSsl}：
-     * B 站 API 在这些设备上当前是通的，不动全局栈、不扩大回归面（docs/decisions-tls-backport.md）。
-     *
-     * <p>三个关键点：
-     * <ul>
-     * <li>provider 用显式实例传给 SSLContext.getInstance，不做全局 insertProviderAt——
-     *     进程级 JCA 默认序不变，Glide、全局 client 等其它路径零影响；</li>
-     * <li>证书校验走「系统根 + 内置补根」合并 KeyStore（见 {@link #mergedTrustManager}）：
-     *     Conscrypt 只换 socket 不换信任库，4.4 系统库缺 DigiCert Global Root G2
-     *     （\*.netlify.app 证书链的根，Android 5.0 才入库），不补会改死在 Trust anchor；</li>
-     * <li>不再套 {@link SSLSocketFactoryCompat}：它按系统 socket 的协议表 setEnabledProtocols，
-     *     会把 Conscrypt 的 TLS1.3 限回去。</li>
-     * </ul>
-     *
-     * <p>任何初始化失败都回落 {@link #setOkHttpSsl}（TLS1.1/1.2 开关 + 系统信任）：
-     * 上报失败是常态，但通道初始化必须是可诊断的降级，不能抛异常。
-     */
-    public static void applyCrashUploadTls(Context context, OkHttpClient.Builder builder) {
-        applyCrashUploadTls(context, builder, false);
-    }
-
-    /**
-     * {@code bypassSdkGate=true} 仅供仪器化测试在 API24+ 模拟器上强制验证同一份接线
-     * （Apple Silicon 模拟器只有 arm64 镜像、装不了 ≤22 的复现环境，见 androidTest）。
-     *
-     * @return true = Conscrypt 工厂已装上；false = 走了回落或未生效
-     */
-    static boolean applyCrashUploadTls(Context context, OkHttpClient.Builder builder,
-                                       boolean bypassSdkGate) {
-        if (Build.VERSION.SDK_INT > 22 && !bypassSdkGate) return false;   //5.0+ 系统栈够用
-        try {
-            Provider provider = Conscrypt.newProvider();
-            SSLContext sslContext = SSLContext.getInstance("TLS", provider);
-            final X509TrustManager trustManager = mergedTrustManager(context);
-            sslContext.init(null, new TrustManager[]{trustManager}, null);
-            builder.sslSocketFactory(sslContext.getSocketFactory(), trustManager);
-            //socket 工厂类名进追踪日志：验收时凭它证明 Conscrypt 真的生效了
-            CrashTrace.log("上报: TLS 栈已切换 Conscrypt（"
-                    + sslContext.getSocketFactory().getClass().getName() + "）");
-            return true;
-        } catch (Throwable t) {
-            CrashTrace.log("上报: Conscrypt 初始化失败，回落兼容工厂 " + t);
-            Logu.e("crash", "Conscrypt 初始化失败，回落兼容工厂 " + t);
-            try {
-                setOkHttpSsl(builder);
-            } catch (Throwable ignored) {
-            }
-            return false;
-        }
-    }
-
-    /**
      * 系统 AndroidCAStore 全量根 + 内置 PEM 合并成一颗 TrustManager，
      * 校验逻辑完全交给平台 PKIX（TrustManagerFactory），不手写任何验证路径。
      *

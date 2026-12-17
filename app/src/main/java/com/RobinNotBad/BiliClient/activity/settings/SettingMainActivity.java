@@ -96,6 +96,9 @@ public class SettingMainActivity extends InstanceActivity {
                 startActivity(intent);
             });
 
+            findViewById(R.id.classicDiagnosticSetting).setOnClickListener(v ->
+                    startActivity(new Intent(this, ClassicDiagnosticsActivity.class)));
+
             //界面设置
             MaterialCardView uiSetting = findViewById(R.id.uiSetting);
             uiSetting.setOnClickListener(view -> {

@@ -18,7 +18,6 @@ import com.RobinNotBad.BiliClient.api.AppInfoApi;
 import com.RobinNotBad.BiliClient.model.ApiResult;
 import com.RobinNotBad.BiliClient.service.DownloadService;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
-import com.RobinNotBad.BiliClient.util.CrashTrace;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
@@ -86,26 +85,7 @@ public class CatchActivity extends BaseActivity {
         //把上报链路的结论直接印在页面上。
         //不能指望用户去取追踪文件：清单里没有 WRITE_EXTERNAL_STORAGE，公开 Download 目录写不进去，
         //追踪会回落到 Android/media 或 Android/data 下，很多文件管理器根本看不到
-        //追踪内容优先取 Intent 里带的（主进程在崩溃现场实时写入的），
-        //:crash 进程的 SP 缓存可能停留在上一次崩溃，直接读会拿到旧数据
-        //上报状态 + 本地文件路径：即使网络不通、后台收不到，现场也已经留在本机了
-        boolean reportEnabled = intent.getBooleanExtra("reportEnabled", false);
-        String crashFile = intent.getStringExtra("crashFile");
-        String filterReason = intent.getStringExtra("filterReason");
-        reason_view.append("\n\n崩溃上报：" + (reportEnabled ? "已开启" : "未开启"));
-        if (filterReason != null && !filterReason.isEmpty()) {
-            //让用户知道"这次为什么没自动上传"：系统压力类/无本仓库帧/24h 重复等
-            reason_view.append("（本次未自动上传，原因：" + filterReason + "，仅本地留档）");
-        }
-        if (crashFile != null && !crashFile.isEmpty()) {
-            reason_view.append("\n本地记录：" + crashFile);
-        }
-
-        String trace = intent.getStringExtra("trace");
-        if (trace == null || trace.isEmpty()) trace = CrashTrace.readTail(20);
-        if (trace != null && !trace.isEmpty()) {
-            stack_view.append("\n\n==== 崩溃链路追踪 ====\n" + trace);
-        }
+        reason_view.append("\n\n实验版崩溃记录仅保存在本机。");
 
         stack_view.setOnClickListener(view -> {
             openStack = !openStack;

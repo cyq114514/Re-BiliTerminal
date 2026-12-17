@@ -57,6 +57,11 @@
         </provider>
 
         <activity
+            android:name=".activity.settings.ClassicDiagnosticsActivity"
+            android:exported="false"
+            android:label="播放器诊断" />
+
+        <activity
             android:name=".activity.settings.TestActivity"
             android:exported="false"
             android:label="测试页面"

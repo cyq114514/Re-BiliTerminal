@@ -52,7 +52,6 @@ import com.RobinNotBad.BiliClient.adapter.user.UpListAdapter;
 import com.RobinNotBad.BiliClient.api.BangumiApi;
 import com.RobinNotBad.BiliClient.api.DynamicApi;
 import com.RobinNotBad.BiliClient.api.EmoteApi;
-import com.RobinNotBad.BiliClient.api.HistoryApi;
 import com.RobinNotBad.BiliClient.api.LikeCoinFavApi;
 import com.RobinNotBad.BiliClient.event.VideoFavoriteEvent;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
@@ -394,25 +393,9 @@ public class VideoInfoFragment extends BaseFragment {
             onVideoFavorite(event);
         }
 
-        //历史上报
-        CenterThreadPool.run(() -> {
-            try {
-                playerData = videoInfo.toPlayerData(0);
-                PlayerApi.getVideo(playerData, false);
-                //progress=0 意味着上次看的是别的分P（进度只跟 last_play_cid 配对），
-                //此时不能再按 cidHistory 上报 0，会把服务端那P的续播进度覆盖掉
-                //playerData 可能为 null（取流失败）：只跳过上报，绝不能 return——
-                //提前 return 会连 onFinishLoad 一起跳过，详情页永久停留在 GONE 占位（A-01）
-                if (playerData != null && playerData.progress > 0)
-                    HistoryApi.reportHistory(videoInfo.aid, playerData.cidHistory, playerData.progress / 1000);
-            } catch (Exception e) {
-                MsgUtil.err(e);
-            }
-            //crossFade 操作 View，必须回主线程（onFinishLoad 内部只查 getActivity，不做线程切换）
-            Activity activity = getActivity();
-            if (activity == null || activity.isDestroyed()) return;
-            activity.runOnUiThread(this::onFinishLoad);
-        });
+        // Do not prime Re playurl or send account history before a Classic launch.
+        playerData = videoInfo.toPlayerData(0);
+        onFinishLoad();
 
         //封面
         cover.requestFocus();

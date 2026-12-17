@@ -62,3 +62,13 @@
 -keep interface androidx.swiperefreshlayout.widget.SwipeRefreshLayout$OnRefreshListener {
     void onRefresh();
 }
+
+# Reproducibility and release instrumentation: preserve IJK JNI, telemetry
+# boundaries and the exact methods exercised by the same-cert test package.
+-keep class tv.biliclassic.** { *; }
+-keep class tv.danmaku.ijk.** { *; }
+-keep class com.RobinNotBad.BiliClient.classic.** { *; }
+-keep class com.RobinNotBad.BiliClient.activity.settings.ClassicDiagnosticsActivity { *; }
+-keep class com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity { *; }
+-keep class com.RobinNotBad.BiliClient.model.PlayerData { *; }
+-keep class com.RobinNotBad.BiliClient.api.PlayerApi { public static void startGettingUrl(com.RobinNotBad.BiliClient.model.PlayerData); }

@@ -1,0 +1,387 @@
+# Isolated experiment only. Never invokes the production release workflow.
+name: BiliClassic player experiment
+on:
+  push:
+    branches: [experiment/biliclassic-player]
+permissions:
+  contents: read
+concurrency:
+  group: biliclassic-player-experiment
+  cancel-in-progress: true
+jobs:
+  native-source-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # ELF class and e_machine distinguish 32/64-bit targets and CPU families.
+        include:
+          - {target: armv7a,  abi: armeabi-v7a, class: 1, machine: 40}
+          - {target: arm64,   abi: arm64-v8a,   class: 2, machine: 183}
+          - {target: x86,     abi: x86,         class: 1, machine: 3}
+    name: Build ${{ matrix.abi }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: ijk-source
+    env:
+      TARGET: ${{ matrix.target }}
+      ABI: ${{ matrix.abi }}
+      IJK_FFMPEG_TOOLCHAIN: ${{ matrix.target == 'x86' && 'legacy' || 'clang' }}
+      IJK_NDK_R30_TRIM_FILTER_BSF: '1'
+      WITH_WOLFSSL: '0' # Keep HTTPS in the independently verified app transport until profile is matched
+      IJK_FFMPEG_BILICLASSIC: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        # This fork stores full files (including Android.mk) as symlink blobs.
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.symlinks
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: AktuelleKamera/ijkplayer
+          ref: 8e83923cb51bc70e2ba51f6db98e6a3d6a7d9ecd
+          path: ijk-source
+          persist-credentials: false
+      - name: Validate native source and apply diagnostic-only patch
+        run: |
+          test "$(git rev-parse HEAD)" = "8e83923cb51bc70e2ba51f6db98e6a3d6a7d9ecd"
+          patch=../classic-port/ijk-diagnostics.patch
+          test -s "$patch"
+          git apply --check "$patch"
+          git apply "$patch"
+          git diff --check
+
+      - name: Check out wolfSSL 5.9.4
+        if: env.WITH_WOLFSSL == '1'
+        uses: actions/checkout@v6
+        with:
+          repository: wolfSSL/wolfssl
+          ref: 3c5eead44904df64e6a5a1f4ebdce377d35a849a # v5.9.4-stable
+          path: ijk-source/deps/wolfssl
+          persist-credentials: false
+
+      - name: Install NDK r30 Clang
+        if: env.IJK_FFMPEG_TOOLCHAIN == 'clang'
+        run: |
+          version=30.0.16248370
+          ndk="$ANDROID_HOME/ndk/$version"
+          if [[ ! -x "$ndk/ndk-build" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "ndk;$version"
+          fi
+          grep -F "Pkg.Revision = $version" "$ndk/source.properties"
+          echo "ANDROID_NDK_R30=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
+
+      - name: Install NDK r10e for old ARM platforms and MIPS
+        if: matrix.target == 'armv5' || matrix.target == 'armv7a' || matrix.target == 'x86' || startsWith(matrix.target, 'mips')
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 -o ndk.zip https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip
+          echo 'ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c  ndk.zip' | sha256sum -c -
+          unzip -q ndk.zip
+          echo "ANDROID_NDK_LEGACY_SYSROOT=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
+          if [[ "$TARGET" == mips* || "$TARGET" == x86 ]]; then
+            echo "ANDROID_NDK=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
+          fi
+
+      - name: Prepare build scripts
+        run: |
+          chmod +x android/tools/prepare-msys2-ndk.sh android/contrib/tools/*pkg-config \
+            android/contrib/ffmpeg-4.4.8/ffbuild/*.sh
+
+      - name: Build FFmpeg and JNI
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK"
+          export ANDROID_NDK_HOME="$ANDROID_NDK"
+          if [[ "$WITH_WOLFSSL" == 1 ]]; then
+            export IJK_WOLFSSL_ROOT="$GITHUB_WORKSPACE/deps/wolfssl"
+          else
+            unset IJK_WOLFSSL_ROOT
+          fi
+          module="$TARGET"
+          case "$TARGET" in mips|mips64) module=armv7a ;; esac
+          main="android/ijkplayer/ijkplayer-$module/src/main"
+          jni="$main/jni"
+          ln -s "$PWD/ijkmedia" "$jni/ijkmedia"
+          if [[ ! -d "$jni/ffmpeg" ]]; then
+            ln -s "$PWD/android/ijkplayer/ijkplayer-armv7a/src/main/jni/ffmpeg" "$jni/ffmpeg"
+          fi
+          bash ijkmedia/ijkplayer/version.sh ijkmedia/ijkplayer ijkversion.h
+          case "$TARGET" in
+            armv5|armv7a|arm64)
+              stage="$RUNNER_TEMP/ijk-compact"
+              output="$stage/ff-$TARGET/output"
+              lib_dir="$stage/out-$ABI/$ABI"
+              bash android/compile-ijk-r30-compact.sh "$TARGET" "$stage" --rebuild-ffmpeg || {
+                tail -n 50 "$output/../ff448/ffbuild/config.log" || true
+                exit 1
+              }
+              ;;
+            *)
+              output="$(bash android/contrib/compile-ffmpeg.sh --print-output "$TARGET")"
+              lib_dir="$main/libs/$ABI"
+              bash android/contrib/compile-ffmpeg.sh "$TARGET" || {
+                tail -n 50 "$output/../ff448/ffbuild/config.log" || true
+                exit 1
+              }
+              if [[ "$IJK_FFMPEG_TOOLCHAIN" == legacy ]]; then
+                # Stage the private headers used by the IJK demuxers.
+                src=android/contrib/ffmpeg-4.4.8
+                inc="$output/include"
+                cp "$src"/libavformat/{avc,avio_internal,flv,id3v2,internal,metadata,os_support,url}.h "$inc/libavformat/"
+                cp "$src/libavutil/thread.h" "$inc/libavutil/"
+              fi
+              case "$TARGET" in
+                x86) export IJK_ANDROID_PLATFORM=android-19; unset IJK_NDK_R30 ;;
+                x86_64) export IJK_NDK_R30=1 ;;
+              esac
+              bash android/compile-ijk.sh "$TARGET"
+              ;;
+          esac
+          config="$output/../ff448/config.h"
+          grep -x '#define CONFIG_OPENSSL 0' "$config"
+          for decoder in MPEG4 H263; do
+            grep -x "#define CONFIG_${decoder}_DECODER $IJK_FFMPEG_BILICLASSIC" "$config"
+          done
+          grep -x "#define CONFIG_AMRNB_DECODER $IJK_FFMPEG_BILICLASSIC" "$config"
+          if [[ "$WITH_WOLFSSL" == 1 ]]; then
+            for feature in WOLFSSL TLS_PROTOCOL HTTPS_PROTOCOL; do
+              grep -x "#define CONFIG_$feature 1" "$config"
+            done
+          elif grep -x '#define CONFIG_WOLFSSL 1' "$config"; then
+            echo 'Unexpected native WolfSSL in the external TLS profile' >&2
+            exit 1
+          fi
+          if [[ "$IJK_FFMPEG_TOOLCHAIN" == clang ]]; then
+            grep -x '#define CONFIG_AVFILTER 0' "$config"
+          fi
+          if grep -Eq '^#define CONFIG_NONFREE 1' "$config"; then
+            echo 'Nonredistributable FFmpeg configuration' >&2
+            exit 1
+          fi
+          echo "LIB_DIR=$lib_dir" >> "$GITHUB_ENV"
+          realpath "$config" | xargs -I{} cp '{}' "$RUNNER_TEMP/ffmpeg-config.h"
+
+      - name: Verify ELF headers and package libraries
+        env:
+          ELF_CLASS: ${{ matrix.class }}
+          ELF_MACHINE: ${{ matrix.machine }}
+        run: |
+          lib="$LIB_DIR/libijkffmpeg.so"
+          for component in ijkffmpeg ijksdl ijkplayer; do
+            test -s "$LIB_DIR/lib$component.so"
+          done
+          readelf -d "$lib" > "$RUNNER_TEMP/dynamic.txt"
+          if grep -E 'NEEDED.*lib(wolfssl|ssl|crypto)\.so' "$RUNNER_TEMP/dynamic.txt"; then
+            echo "Unexpected shared TLS dependency" >&2
+            exit 1
+          fi
+          if [[ "$WITH_WOLFSSL" == 1 ]]; then
+            grep -aFq 'WolfSSL operation failed' "$lib"
+          elif grep -aFq 'WolfSSL operation failed' "$lib"; then
+            echo 'Unexpected built-in WolfSSL backend' >&2
+            exit 1
+          fi
+          python3 - "$lib" <<'PY'
+          import os
+          from pathlib import Path
+          import sys
+          roots = Path("android/contrib/certs/bilibili-api-roots.pem").read_bytes().rstrip()
+          embedded = bool(roots) and roots in Path(sys.argv[1]).read_bytes()
+          if embedded != (os.environ["WITH_WOLFSSL"] == "1"):
+              raise SystemExit("Unexpected bundled CA root state in libijkffmpeg.so")
+          PY
+          mkdir -p "dist/$ABI"
+          cp "$LIB_DIR"/lib{ijkffmpeg,ijksdl,ijkplayer}.so "dist/$ABI/"
+          cd dist
+          python3 - <<'PY'
+          import os, pathlib, struct
+          expected = (int(os.environ["ELF_CLASS"]), 1, 3, int(os.environ["ELF_MACHINE"]))
+          for lib in pathlib.Path(os.environ["ABI"]).glob("*.so"):
+              with lib.open("rb") as f:
+                  magic, bits, endian, kind, machine = struct.unpack("<4sBB10xHH", f.read(20))
+              if magic != b"\x7fELF" or (bits, endian, kind, machine) != expected:
+                  raise SystemExit(f"Unexpected ELF header in {lib}")
+              print(f"Verified {lib}")
+          PY
+          sha256sum "$ABI"/*.so > SHA256SUMS
+
+          cp "$RUNNER_TEMP/dynamic.txt" DYNAMIC-LINKS.txt
+          cp "$GITHUB_WORKSPACE/classic-port/ijk-diagnostics.patch" IJK-DIAGNOSTICS.patch
+          cp "$RUNNER_TEMP/ffmpeg-config.h" FFMPEG-CONFIG.h
+          mkdir provenance
+          export IJK_VERIFIED_COMMIT="$(git rev-parse HEAD)"
+          python3 - <<'PYPROVENANCE'
+          import hashlib, json, os
+          from pathlib import Path
+          abi = os.environ["ABI"]
+          def sha(path):
+              return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+          info = {
+              "abi": abi, "source_commit": os.environ["IJK_VERIFIED_COMMIT"],
+              "patch_sha256": sha("IJK-DIAGNOSTICS.patch"),
+              "with_wolfssl": os.environ["WITH_WOLFSSL"] == "1",
+              "biliclassic_profile": True, "ffmpeg_config_sha256": sha("FFMPEG-CONFIG.h"),
+              "ndk": "r10e" if abi == "x86" else "30.0.16248370",
+          }
+          Path("provenance", abi + ".json").write_text(json.dumps(info, indent=2) + "\n")
+          PYPROVENANCE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassicLab-Ijk-SourceBuild-${{ matrix.abi }}
+          path: ijk-source/dist/
+          if-no-files-found: error
+          retention-days: 14
+  build:
+    needs: native-source-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ClassicLab-Ijk-SourceBuild-*
+          path: native-downloads
+      - name: Verify and stage the exact source-built IJK libraries
+        run: bash scripts/stage-classic-lab-native.sh native-downloads "$RUNNER_TEMP/classic-native" classic-port/ijk-diagnostics.patch
+      - name: Verify experiment diagnostics are local only
+        run: python3 classic-port/check-local-only.py
+      - run: ./scripts/ci-prepare-sdk.sh
+      - name: Build playback fixtures
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          bash classic-port/make-fixtures.sh
+      - run: ./gradlew "-PclassicLabNativeDir=$RUNNER_TEMP/classic-native" :classic-port:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --stacktrace
+      - run: |
+          python3 scripts/summarize-tests.py app/build/test-results/testDebugUnitTest
+          python3 scripts/summarize-tests.py classic-port/build/test-results/testDebugUnitTest
+      - run: ./gradlew "-PclassicLabNativeDir=$RUNNER_TEMP/classic-native" -PclassicLabReleaseTest :app:assembleReleaseAndroidTest --stacktrace
+      - name: Sign and verify only the experimental APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ks="$RUNNER_TEMP/classic-lab.p12"
+          pw="$(python3 -c 'import secrets; print(secrets.token_hex(18))')"
+          export CLASSIC_LAB_APK_PASS="$pw"
+          sdk="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d -name '*.*.*' -print | sort -V | tail -1)"
+          test -x "$sdk/apksigner"
+          trap 'rm -f "$ks"' EXIT
+          mkdir -p experiment-verified
+          keytool -genkeypair -keystore "$ks" -storetype PKCS12 -storepass:env CLASSIC_LAB_APK_PASS -keypass:env CLASSIC_LAB_APK_PASS -alias classic-lab -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=BiliClassic Player Port Test' >/dev/null
+          "$sdk/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/classic-lab-aligned.apk"
+          "$sdk/apksigner" sign --ks "$ks" --ks-key-alias classic-lab --ks-pass env:CLASSIC_LAB_APK_PASS --key-pass env:CLASSIC_LAB_APK_PASS --min-sdk-version 19 --out experiment-verified/Re-BiliClassic-Lab-Release.apk "$RUNNER_TEMP/classic-lab-aligned.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk experiment-verified/Re-BiliClassic-Lab-Debug.apk
+          bash scripts/verify-classic-lab-release.sh "$sdk" com.RobinNotBad.BiliClient.re.classiclab experiment-verified/Re-BiliClassic-Lab-Release.apk experiment-verified/Re-BiliClassic-Lab-Debug.apk
+          harness="$(find app/build/outputs/apk/androidTest/release -maxdepth 1 -name '*.apk' -type f -print)"
+          test -f "$harness"
+          "$sdk/zipalign" -f 4 "$harness" "$RUNNER_TEMP/classic-test-aligned.apk"
+          "$sdk/apksigner" sign --ks "$ks" --ks-key-alias classic-lab --ks-pass env:CLASSIC_LAB_APK_PASS --key-pass env:CLASSIC_LAB_APK_PASS --min-sdk-version 19 --out "$RUNNER_TEMP/ClassicLab-Release-AndroidTest.apk" "$RUNNER_TEMP/classic-test-aligned.apk"
+          cert_pattern='Signer #1 certificate SHA-256 digest:'
+          prod_test_cert="$("$sdk/apksigner" verify --print-certs --min-sdk-version 19 experiment-verified/Re-BiliClassic-Lab-Release.apk | grep -F "$cert_pattern")"
+          runner_cert="$("$sdk/apksigner" verify --print-certs --min-sdk-version 19 "$RUNNER_TEMP/ClassicLab-Release-AndroidTest.apk" | grep -F "$cert_pattern")"
+          test "$prod_test_cert" = "$runner_cert"
+          cd experiment-verified
+          sha256sum ./*.apk > SHA256SUMS.txt
+          printf '%s\n' "$GITHUB_SHA" > SOURCE-COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experiment-apks-intermediate
+          path: experiment-verified/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experiment-release-harness
+          path: ${{ runner.temp }}/ClassicLab-Release-AndroidTest.apk
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-jvm-results
+          path: |
+            app/build/test-results/testDebugUnitTest
+            classic-port/build/test-results/testDebugUnitTest
+          retention-days: 14
+  playback:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: KitKat-phone, api: 19, target: default, profile: pixel_2}
+          - {label: Lollipop-phone, api: 21, target: default, profile: pixel_2}
+          - {label: Pie-phone, api: 28, target: default, profile: pixel_2}
+          - {label: round-watch, api: 30, target: android-wear, profile: wearos_small_round}
+          - {label: square-watch, api: 30, target: android-wear, profile: wearos_square}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: experiment-apks-intermediate
+          path: experiment-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: experiment-release-harness
+          path: experiment-harness
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86
+          profile: ${{ matrix.profile }}
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash scripts/run-classic-lab-device.sh "${{ matrix.label }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-playback-${{ matrix.label }}
+          path: experiment-evidence/
+          retention-days: 14
+  package:
+    name: Promote exact APK bytes tested above
+    needs: [build, playback]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: experiment-apks-intermediate
+          path: experiment-verified
+      - shell: bash
+        run: |
+          cd experiment-verified
+          sha256sum -c SHA256SUMS.txt
+          test "$(cat SOURCE-COMMIT.txt)" = "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BiliClassic-Player-Port-Verified
+          path: experiment-verified/
+          if-no-files-found: error
+          retention-days: 14

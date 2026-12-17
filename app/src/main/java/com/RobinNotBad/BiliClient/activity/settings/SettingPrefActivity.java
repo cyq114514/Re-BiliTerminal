@@ -48,11 +48,6 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
     public static List<SettingSection> buildSections(Context context) {
         final List<SettingSection> sectionList = new ArrayList<>();
         {
-            sectionList.add(new SettingSection("title", "隐私与统计", "", "", ""));
-            sectionList.add(new SettingSection("switch", "崩溃上报", SharedPreferencesUtil.CRASH_REPORT_ENABLE,
-                    context.getString(R.string.desc_crash_report), "false"));
-            sectionList.add(new SettingSection("switch", "活跃设备统计", SharedPreferencesUtil.USAGE_STATS_ENABLE,
-                    context.getString(R.string.desc_usage_stats), "false"));
             sectionList.add(new SettingSection("title", "日常操作", "", "", ""));
             sectionList.add(new SettingSection("switch", "长按复制", "copy_enable", context.getString(R.string.desc_copy_enable), "true"));
             //「显示主页刷新按钮」开关已删除：随滚动刷新 chip 功能整体移除，下拉刷新保留。

@@ -27,11 +27,9 @@ import com.RobinNotBad.BiliClient.source.SourceDefaults;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CookieRefresher;
 import com.RobinNotBad.BiliClient.util.CrashReportUtil;
-import com.RobinNotBad.BiliClient.util.CrashUploader;
 import com.RobinNotBad.BiliClient.util.ExitReasonCollector;
 import com.RobinNotBad.BiliClient.util.FrameMonitor;
 import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
-import com.RobinNotBad.BiliClient.util.LaunchPing;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
@@ -122,8 +120,9 @@ public class BiliTerminal extends Application {
                 return;
             }
 
-            //崩溃捕获始终由 ErrorCatch 承担；上报开关只决定"传不传"，不影响崩溃页
+            // 实验包只有私有本地诊断。
             ErrorCatch.getInstance().init(context);
+            com.RobinNotBad.BiliClient.classic.ClassicBridge.install(this);
             com.RobinNotBad.BiliClient.util.WallpaperLibrary.start(this);
             CrashReportUtil.registerPreferenceListener(this);
             com.RobinNotBad.BiliClient.ui.theme.UiFontStore.preload(this);
@@ -135,27 +134,9 @@ public class BiliTerminal extends Application {
             com.RobinNotBad.BiliClient.util.BatteryLowAlert.install(context);
             //断网恢复提示是全应用级的一次性监听，挂在 Application 上
             com.RobinNotBad.BiliClient.util.NetworkWatcher.install(context);
-            //上次没传出去的崩溃（弱网/WiFi 被拦）在这次启动补发；
-            //同时补发"启动最早期的崩溃"，并把系统记录的 native 崩溃 / ANR / 被低内存杀掉也补报上来。
-            //三个任务必须各自独立提交：原来串在同一个 lambda 里，ExitReasonCollector 排在两次网络补发之后，
-            //而单次上传超时 8 秒、队列最多 5 条，弱网下最坏要等 40 秒才轮到它——"上次原生崩溃"的记录因此经常丢
-            //启动瞬间的网络任务全部延后：崩溃补发、早期崩溃补发都属于"可以迟到"的活，
-            //冷启动时它们会和开屏/首屏抢 DNS/TLS/带宽（弱网上首屏能慢几百毫秒）
             Handler startupHandler = new Handler(Looper.getMainLooper());
-            startupHandler.postDelayed(() -> CenterThreadPool.run(() -> CrashUploader.flushPending(this)),
-                    STARTUP_NET_DEFER_MS);
-            final boolean crashUploadAuthorizedAtStartup = CrashReportUtil.isEnabled();
-            startupHandler.postDelayed(() -> CenterThreadPool.run(
-                    () -> CrashUploader.flushEarly(this, crashUploadAuthorizedAtStartup)),
-                    STARTUP_NET_DEFER_MS + 500);
-            //系统记录的 native 崩溃/ANR/被回收原因只读本地数据、不占网络，保持立即执行
-            CenterThreadPool.run(() -> ExitReasonCollector.collect(this, crashUploadAuthorizedAtStartup));
-
-            //活跃设备统计：每天一条，随机延迟 3~8 秒再发，避免所有设备在冷启动瞬间同时打点。
-            //用 Handler 延迟而不是让线程 sleep：sleep 会白占一个后台线程最长 8 秒
-            new Handler(Looper.getMainLooper()).postDelayed(
-                    () -> CenterThreadPool.run(() -> LaunchPing.reportIfNeeded(this)),
-                    3000 + (long) (Math.random() * 5000));
+            // Android 11+ local exit reason counts only; never transfer traces.
+            CenterThreadPool.run(() -> ExitReasonCollector.collect(this));
 
             // 播放哨兵先排入后台检查，确保旧标记在新会话写入之前读取。
             PlayerSentinel.checkAndReport(this);
@@ -197,8 +178,6 @@ public class BiliTerminal extends Application {
 
                 @Override
                 public void onActivityResumed(@NonNull Activity activity) {
-                    //崩溃上报里的 page 字段：记录崩溃时用户在哪一页，便于复现
-                    CrashUploader.setCurrentPage(activity.getClass().getSimpleName());
                     //掉帧日志同样要标注页面：用户导出 app-log.txt 后能直接对上"在哪一页卡的"
                     FrameMonitor.notePage(activity);
 

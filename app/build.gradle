@@ -5,6 +5,9 @@ plugins {
 int betaVer = 0 //如果为0则是正式版
 
 android {
+    if (project.hasProperty('classicLabReleaseTest')) {
+        testBuildType 'release'
+    }
 
     namespace 'com.RobinNotBad.BiliClient'
     //noinspection GradleDependency
@@ -25,7 +28,8 @@ android {
 
     sourceSets {
         main{
-            jniLibs.srcDirs = ['libs']
+            // Retain Re non-player JNI only; do not mix two IJK versions.
+            jniLibs.srcDirs = [rootProject.file('.gradle/classic-player/re-jni')]
             java {
                 exclude '**/GeetestUtil.java'
             }
@@ -34,7 +38,7 @@ android {
 
     defaultConfig {
         //作为独立分支使用的新包名，与上游哔哩终端互不覆盖、可共存
-        applicationId "com.RobinNotBad.BiliClient.re"
+        applicationId "com.RobinNotBad.BiliClient.re.classiclab"
         minSdk 19
         //noinspection ExpiredTargetSdkVersion
         targetSdk 26
@@ -61,54 +65,14 @@ android {
 
         ndk {
             //noinspection ChromeOsAbiSupport
-            //release 只留 armeabi-v7a：真实老设备全是 v7a。x86 仅为模拟器保留，挪到 debug 变体——
-            //砍掉 release 的 x86（原始 7.7MB .so）抵消 Conscrypt v7a 的增量，净体积下降
-            abiFilters 'armeabi-v7a'
+            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86'
         }
 
         resConfigs 'zh'
 
-        //第三方弹幕（弹弹play）凭据：只从 local.properties 读，不入库。
-        //缺失时功能自动关闭（第 3 方播放照常，只是没有弹幕）。
-        def danmakuProps = new Properties()
-        def danmakuPropsFile = project.rootProject.file("local.properties")
-        if (danmakuPropsFile.exists()) {
-            danmakuProps.load(danmakuPropsFile.newDataInputStream())
-        }
-        def dandanAppId = danmakuProps.getProperty("DANDAN_APP_ID", "")
-        def dandanSecret = danmakuProps.getProperty("DANDAN_APP_SECRET", "")
-        buildConfigField "String", "DANDAN_APP_ID", "\"${dandanAppId}\""
-        buildConfigField "String", "DANDAN_APP_SECRET", "\"${dandanSecret}\""
-
-        //Bangumi 反代（Basic 鉴权）凭据：同样只从 local.properties 读，不入库；
-        //CI 在 tag 发版时由仓库 secret BGM_PROXY_AUTH 注入。
-        //值为完整请求头（含 "Basic " 前缀）、纯 ASCII，Properties.load 按 ISO-8859-1 解析不会坏。
-        //缺失时反代不进候选，客户端自动退回 api.bgm.tv 直连（境外可用，境内大概率连不上）。
-        def bgmProxyAuth = danmakuProps.getProperty("BGM_PROXY_AUTH", "").trim()
-        buildConfigField "String", "BGM_PROXY_AUTH", "\"${bgmProxyAuth}\""
-
-        //Bangumi 反代新通道（/rbp）的共享 enroll 密钥（app_secret，44 字符 Base64）：同样只从
-        //local.properties 读，不入库；CI 在 tag 发版时由仓库 secret BGM_RB_SECRET 注入。
-        //纯 ASCII（A-Za-z0-9+/=），Properties.load 按 ISO-8859-1 解析不会坏。
-        //缺失时新通道不进候选，退回旧 /basic 通道；两者都缺则只剩 api.bgm.tv 直连。
-        def bgmRbSecret = danmakuProps.getProperty("BGM_RB_SECRET", "").trim()
-        buildConfigField "String", "BGM_RB_SECRET", "\"${bgmRbSecret}\""
-    }
-
-    signingConfigs {
-        release {
-            def localPropsFile = project.rootProject.file("local.properties")
-            if (localPropsFile.exists()) {
-                def props = new Properties()
-                props.load(localPropsFile.newDataInputStream())
-                //必须用 containsKey：hasProperty 查的是 Groovy 对象属性而非 Properties 的键，会误返回 false 导致 storeFile 不设置
-                if (props.containsKey("KEY_PATH")) {
-                    storeFile file(props.getProperty("KEY_PATH"))
-                    storePassword props.getProperty("KEY_PASSWORD")
-                    keyAlias props.getProperty("ALIAS_NAME")
-                    keyPassword props.getProperty("ALIAS_PASSWORD")
-                }
-            }
+        // A lab build must not import private release credentials.
+        ['DANDAN_APP_ID', 'DANDAN_APP_SECRET', 'BGM_PROXY_AUTH', 'BGM_RB_SECRET'].each {
+            buildConfigField 'String', it, '""'
         }
     }
 
@@ -118,15 +82,6 @@ android {
             shrinkResources true
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            def localPropsFile = project.rootProject.file("local.properties")
-            if (localPropsFile.exists()) {
-                def props = new Properties()
-                props.load(localPropsFile.newDataInputStream())
-                //必须用 containsKey：hasProperty 查的是 Groovy 对象属性而非 Properties 的键，会误返回 false 导致 release 不签名
-                if (props.containsKey("KEY_PATH")) {
-                    signingConfig signingConfigs.release
-                }
-            }
         }
         debug {
             buildConfigField "boolean", "BETA", String.valueOf(betaVer > 0)
@@ -135,12 +90,6 @@ android {
             //没有硬编码包名（全项目唯一出现处是 PrivacyLockSettingsActivity 的注释），改后缀不影响运行。
             applicationIdSuffix ".test"
             signingConfig signingConfigs.debug
-            ndk {
-                //模拟器（x86 镜像）装调试包用；release 不带 x86（见 defaultConfig 注释）。
-                //-PemuArm64 追加 arm64-v8a：Apple Silicon 模拟器（只有 arm64 镜像）跑仪器化测试用——
-                //ijkplayer 等无 arm64 预编译库，此模式下播放相关功能会崩，仅用于 TLS 验证
-                abiFilters(*(['armeabi-v7a', 'x86'] + (project.hasProperty('emuArm64') ? ['arm64-v8a'] : [])))
-            }
         }
     }
 
@@ -151,6 +100,7 @@ android {
 
     packagingOptions {
         exclude 'META-INF/androidx.cardview_cardview.version'
+        jniLibs.keepDebugSymbols += ['**/libijk*.so']
     }
     buildFeatures {
         viewBinding false
@@ -211,7 +161,7 @@ dependencies {
     //implementation 'com.github.ctiao:ndkbitmap-armv7a:0.9.21'
     //implementation 'com.github.ctiao:ndkbitmap-x86:0.9.21'
     //ijk
-    implementation project(path: ':ijkplayer-java')
+    implementation project(path: ':classic-port')
     implementation project(path: ':DanmakuFlameMaster')
     implementation project(path: ':brotlij')
     implementation 'androidx.asynclayoutinflater:asynclayoutinflater:1.0.0'
