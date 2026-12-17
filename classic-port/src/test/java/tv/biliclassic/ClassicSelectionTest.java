@@ -9,7 +9,7 @@ import static org.junit.Assert.*;
 
 /** Deliberately use imported selectors, not a parallel implementation of those selectors. */
 public final class ClassicSelectionTest {
-    private static JSONObject stream(int qn, String codec) {
+    private static JSONObject stream(int qn, String codec) throws org.json.JSONException {
         return new JSONObject().put("id", qn).put("codecs", codec);
     }
     private static JSONObject pick(int qn, JSONObject... choices) throws Exception {
