@@ -229,6 +229,23 @@ case "$UI_DEVICE_ID" in
         ;;
 esac
 
+# Exercise the native player with one synthetic, same-codec 1080p resume sample.
+if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch ]]; then
+    stage "prepare 1080p DASH and single-file resume fixtures"
+    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+        sudo apt-get -o Acquire::Retries=3 update -qq
+        sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg
+    fi
+    DASH_DIR=$(mktemp -d "$REPORT/.dash-resume.XXXXXX")
+    bash scripts/ui/make-dash-startup-fixture.sh "$DASH_DIR"
+    adb shell -T run-as "$PKG" mkdir -p files
+    for clip in resume-mux.mp4 resume-v.mp4 resume-a.mp4; do
+        adb shell -T "run-as $PKG sh -c 'cat > files/$clip'" < "$DASH_DIR/$clip"
+    done
+    rm -rf -- "$DASH_DIR"
+    TEST_CLASSES+=(DashStartupDeviceTest)
+fi
+
 QUALIFIED_CLASSES=()
 EXPECTED_ARGS=()
 for test_class in "${TEST_CLASSES[@]}"; do

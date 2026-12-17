@@ -29,22 +29,13 @@ public class DashAudioStream {
     public static DashAudioStream fromJson(JSONObject json) throws JSONException {
         DashAudioStream stream = new DashAudioStream();
         stream.id = json.optInt("id", 0);
-        stream.baseUrl = json.optString("baseUrl", json.optString("base_url", ""));
+        stream.baseUrl = DashStreamUrls.base(json);
         stream.bandwidth = json.optLong("bandwidth", 0);
         stream.mimeType = json.optString("mimeType", json.optString("mime_type", ""));
         stream.codecs = json.optString("codecs", "");
         stream.codecid = json.optInt("codecid", 0);
 
-        // 解析备用URL
-        JSONArray backupUrlArray = json.optJSONArray("backupUrl");
-        if (backupUrlArray == null) {
-            backupUrlArray = json.optJSONArray("backup_url");
-        }
-        if (backupUrlArray != null) {
-            for (int i = 0; i < backupUrlArray.length(); i++) {
-                stream.backupUrl.add(backupUrlArray.optString(i));
-            }
-        }
+        stream.backupUrl = DashStreamUrls.backups(json);
 
         return stream;
     }

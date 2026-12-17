@@ -102,7 +102,7 @@ public class SettingLaboratoryActivity extends GroupedSettingsActivity {
         sectionList.add(new SettingSection("switch", "加载阶段可视化", SharedPreferencesUtil.PLAYER_LOAD_TRACE,
                 "打开后，播放视频时会在屏幕底部显示一条加载轨迹，实时标出当前卡在哪个环节、"
                         + "以及从进入播放页到首帧每一步各花了多久。排查「一直卡在载入视频中」时打开；"
-                        + "只在本机显示，不上传。默认关闭。", "false"));
+                        + "本测试版会自动保存最近 8 次起播报告到下载目录 ReBiliDiag/dash-startup-report.txt，不上传。默认关闭。", "false"));
         //Logu 级别开关：原「允许Logu.v/d/i」是日志黑话，改名（2026-11-07 设置页重构）
         sectionList.add(new SettingSection("switch", "调试日志：详细级", "dev_logv", context.getString(R.string.setting_lab_logv),
                 "false"));
