@@ -31,6 +31,7 @@ import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -139,6 +140,14 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
 
             sessionsView = findViewById(R.id.sessions_list);
             sessionsView.setNestedScrollingEnabled(false);
+            //上游复核：内缩与 tips 分开——圆屏/显式开启才加顶部留白并挂 tips；
+            //普通手机或用户关掉内缩时保持原始 padding，不再额外留白、不再空转提示。
+            if (ScreenCenterScroll.shouldInset(this)) {
+                int tipsGap = ScreenCenterScroll.gapPixels(getResources());
+                sessionsView.setPadding(0, tipsGap, 0, 0);
+                sessionsView.setClipToPadding(false);
+                ScreenCenterScroll.attachTipsOnly(sessionsView);
+            }
             emptyTip = findViewById(R.id.emptyTip);
 
             viewReady = true;

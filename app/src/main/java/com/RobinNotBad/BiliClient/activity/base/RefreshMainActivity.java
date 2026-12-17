@@ -44,6 +44,8 @@ public class RefreshMainActivity extends InstanceActivity {
         swipeRefreshLayout.setRefreshing(true);
         recyclerView = findViewById(R.id.recyclerView);
         recyclerView.setLayoutManager(getLayoutManager());
+        //页面样式：让首项/末项都能滚到屏幕正中间（基于屏幕物理中心，非列表可视区中心）
+        com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll.apply(recyclerView);
         //与 RefreshListActivity 同口径：低配设备滚动减负（默认 ItemAnimator 在动态页每行增删都在跑）
         recyclerView.setItemAnimator(null);
         recyclerView.setHasFixedSize(true);

@@ -57,6 +57,9 @@ import java.util.List;
 import java.util.Objects;
 
 public class SearchActivity extends InstanceActivity {
+    /** 搜索头部独立控制列表偏移，不能再叠加全局上下内缩。 */
+    @Override protected boolean applyScreenCenterInsets() { return false; }
+
     private String lastKeyword = "≠~`";
     private RecyclerView historyRecyclerview;
     private RecyclerView suggestionsRecyclerview;

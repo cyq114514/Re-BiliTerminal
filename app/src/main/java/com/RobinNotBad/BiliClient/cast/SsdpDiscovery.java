@@ -22,7 +22,7 @@ import java.util.Set;
  * <p>Android 默认会丢组播包，所以搜索期间要持有 {@link WifiManager.MulticastLock}；
  * 权限 {@code CHANGE_WIFI_MULTICAST_STATE} 在清单里声明（普通权限，无运行时弹窗）。
  *
- * <p>搜索是阻塞的，跑在独立线程；{@link #cancel()} 可在页面关闭时提前结束。
+ * <p>搜索是阻塞的，跑在独立线程；{@link #cancel(int)} 可在页面关闭时提前结束。
  */
 public final class SsdpDiscovery {
 
@@ -46,18 +46,63 @@ public final class SsdpDiscovery {
         void onFinished();
     }
 
-    private static volatile boolean running = false;
-    private static volatile MulticastSocket socket;
+    private static final SearchRounds<MulticastSocket> ROUNDS = new SearchRounds<>();
+
+    /** 同一把锁内认领、注册、取消和结束，旧线程不会更改新轮状态。 */
+    static final class SearchRounds<T> {
+        private int active;
+        private int sequence;
+        private T socket;
+
+        synchronized int begin() {
+            if (active != 0) return 0;
+            sequence = sequence == Integer.MAX_VALUE ? 1 : sequence + 1;
+            return active = sequence;
+        }
+
+        synchronized boolean isRunning() {
+            return active != 0;
+        }
+
+        synchronized boolean owns(int round) {
+            return shouldContinueRound(round, active);
+        }
+
+        synchronized boolean publish(int round, T value) {
+            if (!owns(round)) return false;
+            socket = value;
+            return true;
+        }
+
+        synchronized T cancel(int round) {
+            if (!owns(round)) return null;
+            T closing = socket;
+            finish(round);
+            return closing;
+        }
+
+        synchronized boolean finish(int round) {
+            if (!owns(round)) return false;
+            active = 0;
+            socket = null;
+            return true;
+        }
+    }
 
     private SsdpDiscovery() {
     }
 
     public static boolean isRunning() {
-        return running;
+        return ROUNDS.isRunning();
     }
 
-    public static void search(Context context, Callback callback) {
-        search(context, 8000, callback);
+    /** 轮次隔离纯判断：取消后旧轮的 activeGeneration 已变，它的收尾不能再动新轮。 */
+    public static boolean shouldContinueRound(int generation, int currentGeneration) {
+        return generation > 0 && generation == currentGeneration;
+    }
+
+    public static int search(Context context, Callback callback) {
+        return search(context, 8000, callback);
     }
 
     /**
@@ -65,29 +110,29 @@ public final class SsdpDiscovery {
      *
      * @param timeoutMs 等待电视响应的时长，建议 8-12 秒（电视的 SSDP 响应经常延迟 2-3 秒）
      */
-    public static void search(Context context, int timeoutMs, Callback callback) {
-        if (running) return;
-        running = true;
+    public static int search(Context context, int timeoutMs, Callback callback) {
+        final int generation = ROUNDS.begin();
+        if (generation == 0) return 0;
         final Context appContext = context.getApplicationContext();
-        Thread thread = new Thread(() -> runSearch(appContext, timeoutMs, callback), "cast-ssdp");
+        Thread thread = new Thread(() -> runSearch(appContext, timeoutMs, callback, generation), "cast-ssdp");
         thread.setDaemon(true);
         thread.start();
+        return generation;
     }
 
-    /** 提前结束当前搜索（页面退出时调用）。 */
-    public static void cancel() {
-        running = false;
-        MulticastSocket current = socket;
-        if (current != null) {
-            try {
-                current.close();
-            } catch (Throwable ignored) {
-            }
-        }
+    /** 只取消调用方持有的搜索轮次。关闭 socket 不占状态锁。 */
+    public static void cancel(int generation) {
+        close(ROUNDS.cancel(generation));
     }
 
-    private static void runSearch(Context context, int timeoutMs, Callback callback) {
+    private static void close(MulticastSocket socket) {
+        if (socket == null) return;
+        socket.close();
+    }
+
+    private static void runSearch(Context context, int timeoutMs, Callback callback, final int generation) {
         WifiManager.MulticastLock lock = null;
+        MulticastSocket local = null;
         try {
             try {
                 WifiManager wifi = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
@@ -100,14 +145,14 @@ public final class SsdpDiscovery {
                 Logu.w(TAG, "多播锁不可用：" + t);
             }
 
-            MulticastSocket local = new MulticastSocket(0);
-            socket = local;
+            local = new MulticastSocket(0);
+            if (!ROUNDS.publish(generation, local)) return;
             local.setSoTimeout(600);
             local.setTimeToLive(4);
             InetAddress group = InetAddress.getByName(SSDP_ADDRESS);
 
             // 连发两轮：不少电视会丢掉第一个 M-SEARCH
-            for (int round = 0; round < 2 && running; round++) {
+            for (int round = 0; round < 2 && ROUNDS.owns(generation); round++) {
                 for (String target : SEARCH_TARGETS) {
                     byte[] data = buildSearch(target).getBytes("UTF-8");
                     local.send(new DatagramPacket(data, data.length, group, SSDP_PORT));
@@ -115,12 +160,12 @@ public final class SsdpDiscovery {
                 sleep(320);
             }
 
-            callback.onProgress("正在搜索局域网设备…");
+            if (ROUNDS.owns(generation)) callback.onProgress("正在搜索局域网设备…");
 
             Set<String> seen = new HashSet<>();
             byte[] buffer = new byte[4096];
             long deadline = System.currentTimeMillis() + Math.max(2000, timeoutMs);
-            while (running && System.currentTimeMillis() < deadline) {
+            while (ROUNDS.owns(generation) && System.currentTimeMillis() < deadline) {
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                 try {
                     local.receive(packet);
@@ -134,7 +179,7 @@ public final class SsdpDiscovery {
                 if (location.isEmpty() || !seen.add(location)) continue;
                 try {
                     DlnaDevice device = DlnaDevice.fetch(location);
-                    if (device.isUsable() && running) callback.onDevice(device);
+                    if (device.isUsable() && ROUNDS.owns(generation)) callback.onDevice(device);
                 } catch (Throwable t) {
                     // 单个设备描述拉取失败不影响其它设备
                     Logu.w(TAG, "设备描述失败 " + location + "：" + t);
@@ -142,15 +187,17 @@ public final class SsdpDiscovery {
             }
         } catch (Throwable t) {
             Logu.e(TAG, "SSDP 搜索失败：" + t);
-            callback.onProgress("搜索失败，请确认手机与电视在同一 Wi-Fi");
+            if (ROUNDS.owns(generation)) {
+                callback.onProgress("搜索失败，请确认手机与电视在同一 Wi-Fi");
+            }
         } finally {
-            running = false;
-            socket = null;
+            close(local);
+            final boolean stillCurrent = ROUNDS.finish(generation);
             try {
                 if (lock != null && lock.isHeld()) lock.release();
             } catch (Throwable ignored) {
             }
-            callback.onFinished();
+            if (stillCurrent) callback.onFinished();
         }
     }
 

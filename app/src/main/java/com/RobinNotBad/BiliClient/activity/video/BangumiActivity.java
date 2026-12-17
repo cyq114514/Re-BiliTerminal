@@ -30,6 +30,7 @@ import com.RobinNotBad.BiliClient.model.bgm.BgmSubject;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.ui.widget.ReChip;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -267,6 +268,9 @@ public class BangumiActivity extends InstanceActivity {
         });
 
         loadCondition();
+        //番剧详情页此前未接入「滚动到最中间」：4 个列表 id 是 recycler0~3（非标准 recyclerView），
+        //BaseActivity.applyFromRoot 找不到，需在这里显式接入。含 GridLayoutManager 的时间线页也适用。
+        for (RecyclerView rv : recyclers) ScreenCenterScroll.apply(rv);
         switchTab(recommendEnabled ? TAB_RECOMMEND : TAB_FOLLOWING);
     }
 

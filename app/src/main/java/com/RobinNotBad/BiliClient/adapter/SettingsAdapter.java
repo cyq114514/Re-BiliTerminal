@@ -57,6 +57,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             //qookie 主题全局开关：开启需圆屏/圆屏适配，并联动 PLAYER_UI_STYLE
             put("switch_qookie_global", 0);
             put("choose", 1);
+            //弹窗式选择：外观同 open 卡片，点击弹单选对话框（选项多时不占页面空间）
+            put("choose_dialog", 7);
             put("input_int", 2);
             put("input_float", 3);
             put("input_string", 4);
@@ -92,6 +94,9 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             case 6:
                 return new TextHolder(
                         LayoutInflater.from(this.context).inflate(R.layout.cell_setting_text, parent, false));
+            case 7:
+                return new ChooseDialogHolder(
+                        LayoutInflater.from(this.context).inflate(R.layout.cell_setting_open, parent, false));
             case 2:
             case 3:
             case 4:
@@ -136,6 +141,10 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             case 6:
                 TextHolder textHolder = (TextHolder) holder;
                 textHolder.bind(settingSection);
+                break;
+            case 7:
+                ChooseDialogHolder chooseDialogHolder = (ChooseDialogHolder) holder;
+                chooseDialogHolder.bind(settingSection);
                 break;
             case 2:
             case 3:
@@ -578,6 +587,76 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                     MsgUtil.showMsg("无法打开「" + settingSection.name + "」");
                 }
             });
+        }
+    }
+
+    /**
+     * 弹窗式选择（type = {@code choose_dialog}）：卡片只显示名称与当前值，点击弹单选对话框。
+     * 相比内联展开的 {@code choose}（多选项占满整页），适合「随心按钮功能」这类选项多的项。
+     * 存储语义与 choose 完全一致：{@code choiceValues} 映射展示下标↔存储值，int 存值。
+     */
+    public static class ChooseDialogHolder extends RecyclerView.ViewHolder {
+        final TextView name;
+        final TextView desc;
+        final ImageView avatar;
+
+        public ChooseDialogHolder(@NonNull View itemView) {
+            super(itemView);
+            name = itemView.findViewById(R.id.setting_open_name);
+            desc = itemView.findViewById(R.id.setting_open_desc);
+            avatar = itemView.findViewById(R.id.setting_open_avatar);
+        }
+
+        public void bind(final SettingSection settingSection) {
+            name.setText(settingSection.name);
+            if (avatar != null) avatar.setVisibility(View.GONE);
+            final String[] strings = (String[]) settingSection.extra;
+            final int[] values = settingSection.choiceValues;
+            final boolean mapped = values != null && values.length == (strings == null ? 0 : strings.length);
+
+            int defaultValue;
+            try { defaultValue = Integer.parseInt(settingSection.defaultValue); }
+            catch (NumberFormatException e) { defaultValue = 0; }
+            int stored = SharedPreferencesUtil.getInt(settingSection.id, defaultValue);
+            int current = currentIndex(stored, values, mapped, strings == null ? 0 : strings.length);
+
+            String descText = settingSection.desc == null ? "" : settingSection.desc;
+            if (strings != null && strings.length > 0 && current >= 0 && current < strings.length) {
+                descText = (descText.isEmpty() ? "" : descText + "\n") + "当前：" + strings[current];
+            }
+            desc.setText(descText);
+            desc.setVisibility(View.VISIBLE);
+
+            itemView.setOnClickListener(v -> {
+                if (strings == null || strings.length == 0) return;
+                final int checked = current;
+                new AdaptiveDialog.Builder(v.getContext())
+                        .setTitle(settingSection.name)
+                        .setSingleChoiceItems(strings, checked, (dialog, which) -> {
+                            int value = mapped ? values[which] : which;
+                            if (SharedPreferencesUtil.PLAYER_UI_STYLE.equals(settingSection.id)) {
+                                com.RobinNotBad.BiliClient.util.RoundQookie.setStyle(
+                                        SharedPreferencesUtil.getSharedPreferences(), value);
+                            } else {
+                                SharedPreferencesUtil.putInt(settingSection.id, value);
+                            }
+                            dialog.dismiss();
+                            //刷新当前值显示
+                            String d = settingSection.desc == null ? "" : settingSection.desc;
+                            desc.setText((d.isEmpty() ? "" : d + "\n") + "当前：" + strings[which]);
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            });
+        }
+
+        private static int currentIndex(int stored, int[] values, boolean mapped, int size) {
+            if (size <= 0) return 0;
+            if (mapped) {
+                for (int i = 0; i < values.length; i++) if (values[i] == stored) return i;
+                return 0;
+            }
+            return (stored >= 0 && stored < size) ? stored : 0;
         }
     }
 

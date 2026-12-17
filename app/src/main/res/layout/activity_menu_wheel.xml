@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- qookie 环形主菜单覆盖层：呼出后铺满并遮盖页面内容（README ①）。
+     由 MenuActivity 在 qookie 主题启用环形菜单时 inflated 到菜单根容器。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/wheel_overlay"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <com.RobinNotBad.BiliClient.ui.widget.WheelMenuView
+        android:id="@+id/wheel_menu"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:contentDescription="环形菜单" />
+</FrameLayout>

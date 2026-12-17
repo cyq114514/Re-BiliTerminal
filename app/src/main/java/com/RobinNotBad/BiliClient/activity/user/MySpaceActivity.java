@@ -19,6 +19,7 @@ import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
 import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
+import com.RobinNotBad.BiliClient.util.EchoTipsPicker;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -83,6 +84,8 @@ public class MySpaceActivity extends InstanceActivity {
             expLog = findViewById(R.id.exp_log);
             editSign = findViewById(R.id.edit_sign);
             logout = findViewById(R.id.logout);
+            //本轮：我的页顶部内缩区加 tips（取自回声洞，点击弹全文）
+            addTipsHeader();
 
             //导航入口只依赖页面本身，与用户信息加载成败无关：全部移出成功分支绑定。
             //此前监听器都在成功分支里，加载失败时整页是"死按钮"且无重试（D-02）。
@@ -300,4 +303,39 @@ public class MySpaceActivity extends InstanceActivity {
         }
     }
 
+    /** 本轮：我的页顶部内缩区 tips——取回声洞文案，单行摘要可点，点击弹窗看全文。 */
+    private void addTipsHeader() {
+        try {
+            View scroll = findViewById(R.id.scrollView);
+            if (!(scroll instanceof android.view.ViewGroup)) return;
+            android.view.ViewGroup content = (android.view.ViewGroup) ((android.view.ViewGroup) scroll).getChildAt(0);
+            if (content == null) return;
+            String[] eggs = getResources().getStringArray(R.array.eggs);
+            if (eggs == null || eggs.length == 0) return;
+            int seen = SharedPreferencesUtil.getInt("egg_seen_count", 0);
+            int[] picked = EchoTipsPicker.pickIndices(eggs.length, seen, new java.util.Random(), 1);
+            if (picked.length < 1) return;
+            final String full = eggs[picked[0]];
+            String line = EchoTipsPicker.tipLine(full);
+            if (line == null || line.isEmpty()) return;
+            TextView tip = new TextView(this);
+            tip.setText(line);
+            tip.setTextSize(12f);
+            tip.setGravity(Gravity.CENTER);
+            tip.setSingleLine(true);
+            tip.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+            tip.setMarqueeRepeatLimit(-1);
+            tip.setSelected(true);
+            tip.setAlpha(0.7f);
+            int pad = Math.round(12 * getResources().getDisplayMetrics().density);
+            tip.setPadding(pad, pad, pad, pad);
+            tip.setOnClickListener(v -> new AdaptiveDialog.Builder(MySpaceActivity.this)
+                    .setTitle("回声洞")
+                    .setMessage(full)
+                    .setPositiveButton("知道了", null)
+                    .show());
+            content.addView(tip, 0);
+        } catch (Throwable ignored) {
+        }
+    }
 }

@@ -129,4 +129,47 @@ public final class RoundGeometry {
         double inset = diameterPx * (1d - 1d / Math.sqrt(2d)) / 2d;
         return (int) Math.ceil(inset);
     }
+
+    /**
+     * 圆屏 + 上下内缩时，详情英雄区（封面 1.6:1 + 其下标题）仍能完整落在内接圆内的最大列宽。
+     *
+     * <p>视频详情简介页套用 {@code ScreenCenterScroll} 固定内缩后，内容整体下推，英雄区随之下移；
+     * 若不收窄列宽，封面/时长/标题的下边两角会顶出圆弧，违背圆屏冒烟 {@code videoDetailPage} 的
+     * 可见性断言。这里在给定英雄区实际顶部位置下反解出「四角都在圆内」的最大宽度，供页面把
+     * 英雄区宽度收口到该值——既让内缩真正生效，又保证控件可见，两者兼得。
+     *
+     * <p>模型：英雄区水平居中，宽 {@code w}；封面高 {@code w / coverRatio}，标题块高
+     * {@code titleBlockPx}；顶边 y=heroTopPx（相对屏幕/Decor 顶部，已含内缩、顶栏与各项边距），
+     * 底边 y=heroTopPx + w/coverRatio + titleBlockPx。约束是四角到圆心的距离 ≤ 半径 + 容差。
+     * w 同时出现在宽与高里，用二分求满足约束的最大整数宽。
+     *
+     * @param heroTopPx 英雄区封面顶部相对屏幕顶端的 y（px）
+     * @param coverRatio 封面宽高比（1.6:1 传 1.6f）
+     * @param titleBlockPx 标题块高度（上边距 + 标题行高，px）
+     * @param tolerancePx 允许的出圆容差（px，测试口径通常 2dp）
+     * @return 满足约束的最大列宽（px）；无解返回 0，由调用方退回默认列宽
+     */
+    public static int heroWidthForInset(int screenW, int screenH, int heroTopPx,
+                                        float coverRatio, int titleBlockPx, int tolerancePx) {
+        if (screenW <= 0 || screenH <= 0) return 0;
+        if (coverRatio <= 0f || Float.isNaN(coverRatio)) return 0;
+        int r = radius(screenW, screenH);
+        double cx = screenW / 2d, cy = screenH / 2d;
+        int lo = 1, hi = screenW, best = 0;
+        double limit = r + Math.max(0, tolerancePx);
+        while (lo <= hi) {
+            int w = (lo + hi) >>> 1;
+            double top = heroTopPx;
+            double bottom = heroTopPx + w / coverRatio + titleBlockPx;
+            double dy = Math.max(Math.abs(top - cy), Math.abs(bottom - cy));
+            double dist = Math.sqrt((w / 2d) * (w / 2d) + dy * dy);
+            if (dist <= limit) {
+                best = w;
+                lo = w + 1;
+            } else {
+                hi = w - 1;
+            }
+        }
+        return best;
+    }
 }

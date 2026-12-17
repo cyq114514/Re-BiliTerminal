@@ -10,11 +10,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ScrollView;
 
+import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -23,6 +27,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
 import com.RobinNotBad.BiliClient.activity.settings.UIPreviewActivity;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 
@@ -57,6 +62,61 @@ public class RoundLayoutDeviceTest {
                 .putBoolean("crash_report_asked", true)
                 .apply();
         SystemClock.sleep(500);
+    }
+
+    @Test
+    public void centerInsetAppliesAndRestoresWithoutCallingUnavailableFrameworkGetter() {
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        String pref = SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE;
+        boolean hadSetting = prefs.contains(pref);
+        boolean previous = prefs.getBoolean(pref, false);
+        prefs.edit().putBoolean(pref, true).apply();
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                int gap = ScreenCenterScroll.gapPixels(context.getResources());
+                for (boolean originalClip : new boolean[]{true, false}) {
+                    RecyclerView list = new RecyclerView(context);
+                    list.setLayoutManager(new LinearLayoutManager(context));
+                    list.setPadding(3, 7, 5, 11);
+                    list.setClipToPadding(originalClip);
+                    layoutCenterInsetTestView(list);
+                    ScreenCenterScroll.apply(list);
+                    assertEquals(7 + gap, list.getPaddingTop());
+                    assertEquals(11 + gap, list.getPaddingBottom());
+                    assertEquals(gap == 0 && originalClip, list.getClipToPadding());
+                    ScreenCenterScroll.restore(list);
+                    assertEquals(7, list.getPaddingTop());
+                    assertEquals(11, list.getPaddingBottom());
+                    assertEquals(originalClip, list.getClipToPadding());
+                }
+                for (ViewGroup scroll : new ViewGroup[]{new ScrollView(context), new NestedScrollView(context)}) {
+                    scroll.setPadding(3, 7, 5, 11);
+                    layoutCenterInsetTestView(scroll);
+                    ScreenCenterScroll.applyScrollView(scroll);
+                    boolean supportsClip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP;
+                    assertEquals(7 + (supportsClip ? gap : 0), scroll.getPaddingTop());
+                    assertEquals(11 + (supportsClip ? gap : 0), scroll.getPaddingBottom());
+                    if (!supportsClip) {
+                        assertTrue(scroll.getTag(R.id.screen_center_original_padding) == null);
+                        assertTrue(scroll.getTag(R.id.screen_center_retry_count) == null);
+                    }
+                    ScreenCenterScroll.restore(scroll);
+                    assertEquals(7, scroll.getPaddingTop());
+                    assertEquals(11, scroll.getPaddingBottom());
+                }
+            });
+        } finally {
+            SharedPreferences.Editor editor = prefs.edit();
+            if (hadSetting) editor.putBoolean(pref, previous);
+            else editor.remove(pref);
+            editor.apply();
+        }
+    }
+
+    private static void layoutCenterInsetTestView(View view) {
+        int spec = View.MeasureSpec.makeMeasureSpec(280, View.MeasureSpec.EXACTLY);
+        view.measure(spec, spec);
+        view.layout(0, 0, 280, 280);
     }
 
     private boolean deviceIsRound() {
@@ -160,7 +220,19 @@ public class RoundLayoutDeviceTest {
         Assume.assumeTrue("仅按圆屏排版时执行", ScreenProfile.current(context).roundUi);
         try (ActivityScenario<MenuActivity> scenario =
                      ActivityScenario.launch(new Intent(context, MenuActivity.class))) {
-            SystemClock.sleep(2500);
+            //Wear 圆屏从 ambient/锁屏恢复时菜单可见性可能晚几帧；在 instrumentation 线程轮询
+            //直到 menu_grid 或旧版 menu_scroll 之一可见，再量几何。验证目标（菜单必须可见）不变。
+            final boolean[] menuVisible = {false};
+            long deadline = System.currentTimeMillis() + 8000;
+            while (System.currentTimeMillis() < deadline && !menuVisible[0]) {
+                scenario.onActivity(activity -> {
+                    View grid = activity.findViewById(R.id.menu_grid);
+                    View scroll = activity.findViewById(R.id.menu_scroll);
+                    menuVisible[0] = (grid != null && grid.isShown()) || (scroll != null && scroll.isShown());
+                });
+                if (!menuVisible[0]) SystemClock.sleep(200);
+            }
+            assertTrue("旧版菜单不可见", menuVisible[0]);
             //第一步只发滚动：scrollToPosition 仅登记 pendingScrollPosition，真正落位在下一帧 layout
             scenario.onActivity(activity -> {
                 RecyclerView list = activity.findViewById(R.id.menu_grid);

@@ -25,11 +25,17 @@ public class SettingQookiePrivateMsgActivity extends RefreshListActivity {
     public static List<SettingSection> buildSections(Context context) {
         List<SettingSection> list = new ArrayList<>();
         list.add(new SettingSection("title", "私信设置", "", "", ""));
-        list.add(new SettingSection("divider",
-                "仅在圆屏布局且启用 Qookie 主题时可使用弓形输入。", "", "", ""));
-        list.add(new SettingSection("switch", "启用弓形私信输入",
-                SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, "关闭时保持经典私信界面", "false"));
 
+        //启用总开关：与 PrivateMsgActivity 消费的 QOOKIE_PM_COMPOSE_ENABLE 一致，默认关
+        list.add(new SettingSection("switch", "启用 qookie 私信样式",
+                SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE,
+                "开启后私信页在圆屏 + qookie 主题下显示图纸弓形输入样式；需同时满足圆屏与 qookie 主题，默认关",
+                "false"));
+
+        list.add(new SettingSection("divider",
+                "仅在开启 qookie 主题、私信页显示图纸弓形样式时生效。", "", "", ""));
+
+        //测33：原「私信页豁免界面边距」开关已移除——qookie 主题启用时私信页自动豁免边距与 density。
         list.add(new SettingSection("switch", "长按发私信回到底部",
                 SharedPreferencesUtil.QOOKIE_PM_LONG_PRESS_BOTTOM,
                 "收起态长按「发私信」弓形键回到最新消息；默认开", "true"));
@@ -37,7 +43,7 @@ public class SettingQookiePrivateMsgActivity extends RefreshListActivity {
         list.add(new SettingSection("input_int", "按钮隐藏滚动阈值",
                 SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP,
                 "累计滚动多少 dp 才隐藏发私信键，避免轻微滚动误触发；默认 "
-                        + HIDE_THRESHOLD_DEFAULT + "，有效范围 1～240",
+                        + HIDE_THRESHOLD_DEFAULT + "，越大越迟钝",
                 String.valueOf(HIDE_THRESHOLD_DEFAULT)));
         return list;
     }

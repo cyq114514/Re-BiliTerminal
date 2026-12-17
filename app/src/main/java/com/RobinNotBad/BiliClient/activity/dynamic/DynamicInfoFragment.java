@@ -22,6 +22,7 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.base.BaseFragment;
 import com.RobinNotBad.BiliClient.adapter.dynamic.DynamicHolder;
 import com.RobinNotBad.BiliClient.model.Dynamic;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 
@@ -117,6 +118,8 @@ public class DynamicInfoFragment extends BaseFragment {
         scrollView.setFocusable(true);
         scrollView.setFocusableInTouchMode(true);
         scrollView.requestFocus();
+        //动态详情正文异步注入，内容就绪后接入屏幕正中滚动（监听自愈重算）
+        ScreenCenterScroll.applyScrollView(scrollView);
     }
 
     /**

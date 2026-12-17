@@ -8,6 +8,7 @@ import android.util.Log;
 import android.view.View;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.activity.EchoCaveActivity;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.settings.login.AccountSwitchActivity;
@@ -194,6 +195,8 @@ public class SettingMainActivity extends InstanceActivity {
                 startActivity(intent);
             });
 
+            //设置主页是 RotaryScrollView：让内容能滚到屏幕正中（非 RecyclerView，基类覆盖不到）
+            ScreenCenterScroll.applyScrollView(findViewById(R.id.scrollView));
             findViewById(R.id.scrollView).requestFocus();
         }));
     }

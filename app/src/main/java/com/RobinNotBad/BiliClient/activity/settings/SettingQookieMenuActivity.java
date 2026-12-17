@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
+import android.content.Context;
 import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
@@ -10,18 +11,58 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * qookie 环形菜单设置（图纸 gen_wheel 轮盘式 / gen_fan 扇叶式，README ①）。
+ *
+ * <p>仅在 qookie 主题开启时，主菜单才会用环形布局。本页提供样式切换、按钮顺序、
+ * 呼出是否遮盖内容、呼出灵敏度（数值项，题目旁显示默认值与当前值）。
+ * 交互固定为「仅点击跳转，长按不跳转、长按拖动只显示悬停按钮名」。
+ */
 public class SettingQookieMenuActivity extends RefreshListActivity {
-    static List<SettingSection> buildSections() {
+
+    /** 呼出灵敏度默认值（dp）。 */
+    public static final int SENSITIVITY_DEFAULT = 24;
+
+    public static List<SettingSection> buildSections(Context context) {
         List<SettingSection> list = new ArrayList<>();
         list.add(new SettingSection("title", "菜单样式", "", "", ""));
-        list.add(new SettingSection("switch", "启用环形菜单",
+
+        //启用总开关：与 MenuActivity 消费的 QOOKIE_MENU_ENABLE 一致，默认关
+        list.add(new SettingSection("switch", "启用 qookie 菜单样式",
                 SharedPreferencesUtil.QOOKIE_MENU_ENABLE,
-                "默认关闭。仅在圆屏布局和 qookie 主题同时开启时生效。点圆心可回到原菜单。", "false"));
-        list.add(new SettingSection("input_int", "环形菜单样式",
+                "开启后主菜单在圆屏 + qookie 主题下改用环形轮盘菜单；需同时满足圆屏与 qookie 主题，默认关",
+                "false"));
+
+        list.add(new SettingSection("divider",
+                "环形菜单仅在开启 qookie 主题后用于主菜单。单页最多 8 个按钮，超出自动翻页。",
+                "", "", ""));
+
+        //本轮：按钮下方常驻显示名称（几何保证不重叠、不压中心；开后中心不再显示长按名）
+        list.add(new SettingSection("switch", "按钮下方显示名称",
+                SharedPreferencesUtil.QOOKIE_MENU_SHOW_LABELS,
+                "开启后在每个按钮下方显示功能名称，名称自动错开不重叠；默认关", "false"));
+
+        //测33：原「菜单页豁免界面边距」开关已移除——qookie 主题启用时菜单页自动豁免边距与 density。
+        //样式：0=轮盘式(gen_wheel)、1=扇叶式(gen_fan)，用数值项直接输入 0/1（简洁稳定）
+        list.add(new SettingSection("input_int", "菜单样式",
                 SharedPreferencesUtil.QOOKIE_MENU_STYLE,
-                "0＝轮盘式，1＝扇叶式。默认 0。", "0"));
+                "0 = 轮盘式（图纸 gen_wheel）；1 = 扇叶式（图纸 gen_fan）。默认 0", "0"));
+
+        //按钮顺序：复用已有主菜单排序设置页（MENU_SORT 同时驱动轮盘按钮排列顺序）
         list.add(new SettingSection("open", "按钮顺序",
-                SortSettingActivity.class.getName(), "轮盘和原菜单共用排序。", ""));
+                com.RobinNotBad.BiliClient.activity.settings.SortSettingActivity.class.getName(),
+                "调整轮盘/主菜单按钮的排列顺序，前 8 个按钮会按此顺序显示在环形菜单上", ""));
+
+        //呼出隐藏页面内容（背景默认透明：默认关，不遮盖底层）
+        list.add(new SettingSection("switch", "呼出时隐藏页面内容",
+                SharedPreferencesUtil.QOOKIE_MENU_HIDE_CONTENT,
+                "开启后呼出菜单遮盖底层内容；默认关=背景透明，底层内容仍可见", "false"));
+
+        //呼出灵敏度（数值类：desc 同时给出默认值与当前值说明）
+        list.add(new SettingSection("input_int", "呼出灵敏度",
+                SharedPreferencesUtil.QOOKIE_MENU_SENSITIVITY,
+                "滑动呼出的判定阈值，单位 dp；默认 " + SENSITIVITY_DEFAULT + "，越小越灵敏",
+                String.valueOf(SENSITIVITY_DEFAULT)));
         return list;
     }
 
@@ -29,7 +70,7 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setPageName("菜单样式");
-        List<SettingSection> sections = buildSections();
+        List<SettingSection> sections = buildSections(this);
         setAdapter(new SettingsAdapter(this, sections));
         scrollToSettingTitle(sections);
         setRefreshing(false);

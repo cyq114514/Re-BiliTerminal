@@ -65,17 +65,19 @@ public class VideoPollWatchLayoutTest {
         hud.setMoreOpened(true);
         assertNull(findByDescription(hud, pollLabel));
         hud.setVideoPollAvailable(true);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, sizePx, sizePx);
         View action = findByDescription(hud, pollLabel);
         assertNotNull(action);
         assertTrue(action.isClickable());
         assertEquals(View.VISIBLE, action.getVisibility());
-        hud.measure(spec, spec);
-        hud.layout(0, 0, sizePx, sizePx);
         assertTrue(action.getWidth() > 0);
         assertTrue(action.getHeight() > 0);
         assertTrue(action.getLeft() >= 0 && action.getRight() <= sizePx);
         assertTrue(action.getTop() >= 0 && action.getBottom() <= sizePx);
         hud.setVideoPollAvailable(false);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, sizePx, sizePx);
         assertNull(findByDescription(hud, pollLabel));
     }
 
