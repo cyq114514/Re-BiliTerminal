@@ -295,8 +295,14 @@ public final class SettingsBackupUtil {
             "player_qookie_more_hidden", "player_qookie_more_order", "player_qookie_plus_bottom",
             "player_qookie_plus_bottom_enable", "player_qookie_plus_right",
             "player_qookie_plus_right_enable", "player_qookie_plus_top",
-            "player_qookie_plus_top_enable", "player_scale", "player_seek_buttons", "player_zoom_boundary_haptic",
-            "qookie_menu_enable", "qookie_menu_style",
+            "player_qookie_plus_top_enable", "player_qookie_plus_left", "player_qookie_plus_left_enable",
+            "player_scale", "player_seek_buttons", "player_zoom_boundary_haptic",
+            "qookie_menu_enable", "qookie_menu_style", "qookie_menu_padding_exempt", "qookie_menu_show_labels",
+            "qookie_quick_enable", "qookie_quick_sensitivity", "qookie_quick_size", "qookie_quick_actions", "qookie_quick_labels",
+            "qookie_quick_offset_x", "qookie_quick_label_sp", "quick_panel_migration_applied",
+            //上游 ea8ab4cc 新增「短视频使用首页推荐」开关：护栏测试 everySpKeyConstantIsAcceptedByBackup
+            //会遍历所有 SP 常量，合并上游后缺此项会变红，换机恢复备份也会丢这个设置。
+            "short_video_home_feed",
             "player_show_clock", "player_show_online", "player_show_viewpoints",
             "player_speed_remember", "player_speed_value", "player_subtitle_ai_allowed",
             "player_subtitle_autoshow", "player_subtitle_delta", "player_subtitle_offset_y", "player_subtitle_start_mode",
@@ -308,14 +314,16 @@ public final class SettingsBackupUtil {
             "private_msg_auto_read_enable", "private_msg_legacy_layout",
             "private_msg_unread_badge_enable", "private_msg_warn_enable", "quick_swipe_enable",
             "qookie_pm_compose_enable", "qookie_pm_hide_threshold_dp", "qookie_pm_long_press_bottom",
+            "qookie_pm_padding_exempt",
             "recent_up_display_enable", "refix_default_mute", "refix_image_disable_swipe",
-            "refix_key_binding_enable", "refix_key_binding_map", "refix_msg_bubble",
+            "refix_key_binding_enable", "refix_key_binding_map", "refix_key_binding_volume_system",
+            "refix_msg_bubble", "global_unread_bubble_enable",
             "refix_msg_layout_mode", "refix_mute_entry_style", "refix_network_restore_toast",
             "refix_reply_timestamp_link", "refix_volume_key_adjust", "refix_volume_pause_video",
             "qookie_cover_card_style", "qookie_cover_only_recommend", "qookie_cover_title_size",
             "related_enable", "reply_long_click_menu", "reply_marquee_name", "resume_page_enable",
             "round_15_migration_applied", "round_legacy_padding_applied", "save_ban_gallery",
-            "save_path_pictures", "save_path_video", "search_bgm_source", "search_category_sort",
+            "save_path_pictures", "save_path_video", "screen_center_gap_dp", "search_bgm_source", "search_category_sort",
             "search_default_content_enable", "search_hot_enable", "search_suggestions_enable",
             "setup", "share_exp_aids", "share_exp_day", "short_video_prebuffer", "snackbar_enable",
             "splash_new_ui", "splash_wait_requests", "tags_enable", "terminal_update_pkg",
@@ -346,7 +354,17 @@ public final class SettingsBackupUtil {
             "original", "play_sentinel_start", "play_sentinel_streak", "play_sentinel_trail",
             "position", "share_aid", "share_author", "share_author_mid", "share_bvid",
             "share_cover", "share_title", "sleep_minutes", "state_search_keyword",
-            "state_search_page", "title", "url"
+            "state_search_page", "title", "url",
+            //第四遍补漏（测52）：qookie 系列 + 滚动类设置键，导出会写出但导入此前被误判非法跳过，
+            //导致恢复备份后这些项全部回默认。含一次性状态 qookie_round_prompt_shown（换机迁移也应一并恢复）。
+            "player_qookie_icon_follow_theme", "qookie_round_prompt_shown",
+            "qookie_menu_style", "qookie_menu_double_tap", "qookie_menu_hide_content",
+            "qookie_menu_sensitivity", "qookie_pm_long_press_bottom", "qookie_pm_hide_threshold_dp",
+            "qookie_cover_card_style", "qookie_cover_only_recommend",
+            "refresh_scroll_button_enable", "screen_center_scroll_enable",
+            //上游主线新增、此前白名单漏收的设置键（导出写出但导入被误判非法跳过）
+            "download_mp4_resume", "menu_private_dnd", "player_hide_play_button",
+            "title_navigation_mode", "update_log_seen_code"
     ));
 
     /** 动态拼接键：以这些前缀开头的键也有效（如 bangumi_follow_<aid>、l0~lN 崩溃栈）。 */
@@ -354,8 +372,8 @@ public final class SettingsBackupUtil {
             "bangumi_follow_", "first_", "tutorial_pager_", "tutorial_ver_", "l"
     };
 
-    /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。 */
-    private static boolean isValidKey(String key) {
+    /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。包可见供护栏测试调用。 */
+    static boolean isValidKey(String key) {
         if (key == null || CrashReportUtil.isDeviceConsentKey(key)) return false;
         if (VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
         for (String p : VALID_KEY_PREFIXES) if (key.startsWith(p)) return true;

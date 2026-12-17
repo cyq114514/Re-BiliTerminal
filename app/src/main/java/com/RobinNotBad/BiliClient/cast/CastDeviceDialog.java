@@ -38,6 +38,9 @@ public final class CastDeviceDialog {
     private final Set<String> seenLocations = new LinkedHashSet<>();
     private final List<DlnaDevice> devices = new ArrayList<>();
 
+    private int searchRound;
+    private int uiGeneration;
+
     public CastDeviceDialog(Activity activity, OnDeviceSelected callback) {
         this.activity = activity;
         this.callback = callback;
@@ -53,7 +56,7 @@ public final class CastDeviceDialog {
                 .setTitle("投屏到电视")
                 .setView(content)
                 .setNegativeButton("关闭", null)
-                .setOnDismissListener(d -> SsdpDiscovery.cancel())
+                .setOnDismissListener(d -> stopSearch())
                 .show();
 
         startSearch();
@@ -62,31 +65,33 @@ public final class CastDeviceDialog {
     private void startSearch() {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         if (!dialog.isShowing()) return;
+        final int callbackGeneration = ++uiGeneration;
         seenLocations.clear();
         devices.clear();
         deviceList.removeAllViews();
         status.setText("正在搜索局域网设备…");
         progress.setVisibility(View.VISIBLE);
-        SsdpDiscovery.search(activity, new SsdpDiscovery.Callback() {
+        searchRound = SsdpDiscovery.search(activity, new SsdpDiscovery.Callback() {
             @Override
             public void onProgress(String message) {
                 activity.runOnUiThread(() -> {
-                    if (dialog.isShowing()) status.setText(message);
+                    if (isCurrent(callbackGeneration)) status.setText(message);
                 });
             }
 
             @Override
             public void onDevice(DlnaDevice device) {
-                if (seenLocations.contains(device.location)) return;
-                seenLocations.add(device.location);
-                devices.add(device);
-                activity.runOnUiThread(() -> addDeviceRow(device));
+                activity.runOnUiThread(() -> {
+                    if (!isCurrent(callbackGeneration) || !seenLocations.add(device.location)) return;
+                    devices.add(device);
+                    addDeviceRow(device);
+                });
             }
 
             @Override
             public void onFinished() {
                 activity.runOnUiThread(() -> {
-                    if (!dialog.isShowing()) return;
+                    if (!isCurrent(callbackGeneration)) return;
                     progress.setVisibility(View.GONE);
                     if (devices.isEmpty()) {
                         status.setText("没有找到电视。请确认电视已开机、与手机连同一个 Wi-Fi，"
@@ -97,12 +102,26 @@ public final class CastDeviceDialog {
                 });
             }
         });
+        if (searchRound == 0) {
+            progress.setVisibility(View.GONE);
+            status.setText("已有投屏搜索正在进行，请稍后重试");
+        }
+    }
+
+    private boolean isCurrent(int callbackGeneration) {
+        return callbackGeneration == uiGeneration && dialog.isShowing()
+                && !activity.isFinishing() && !activity.isDestroyed();
+    }
+
+    private void stopSearch() {
+        uiGeneration++;
+        SsdpDiscovery.cancel(searchRound);
+        searchRound = 0;
     }
 
     private void restartSearch() {
-        SsdpDiscovery.cancel();
-        // cancel 只置标志位，搜索线程要等当前 socket 超时才退出，稍等再起新一轮
-        deviceList.postDelayed(this::startSearch, 500);
+        stopSearch();
+        startSearch();
     }
 
     private void addDeviceRow(DlnaDevice device) {
