@@ -25,7 +25,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       ABI: ${{ matrix.abi }}
-      IJK_FFMPEG_TOOLCHAIN: clang
+      IJK_FFMPEG_TOOLCHAIN: ${{ matrix.target == 'x86' && 'legacy' || 'clang' }}
       IJK_NDK_R30_TRIM_FILTER_BSF: '1'
       WITH_WOLFSSL: '0' # Keep HTTPS in the independently verified app transport until profile is matched
       IJK_FFMPEG_BILICLASSIC: '1'
@@ -75,14 +75,14 @@ jobs:
           echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
 
       - name: Install NDK r10e for old ARM platforms and MIPS
-        if: matrix.target == 'armv5' || matrix.target == 'armv7a' || startsWith(matrix.target, 'mips')
+        if: matrix.target == 'armv5' || matrix.target == 'armv7a' || matrix.target == 'x86' || startsWith(matrix.target, 'mips')
         run: |
           cd "$RUNNER_TEMP"
           curl -fL --retry 3 -o ndk.zip https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip
           echo 'ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c  ndk.zip' | sha256sum -c -
           unzip -q ndk.zip
           echo "ANDROID_NDK_LEGACY_SYSROOT=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
-          if [[ "$TARGET" == mips* ]]; then
+          if [[ "$TARGET" == mips* || "$TARGET" == x86 ]]; then
             echo "ANDROID_NDK=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
           fi
 
@@ -133,7 +133,10 @@ jobs:
                 cp "$src"/libavformat/{avc,avio_internal,flv,id3v2,internal,metadata,os_support,url}.h "$inc/libavformat/"
                 cp "$src/libavutil/thread.h" "$inc/libavutil/"
               fi
-              case "$TARGET" in x86|x86_64) export IJK_NDK_R30=1 ;; esac
+              case "$TARGET" in
+                x86) export IJK_ANDROID_PLATFORM=android-19; unset IJK_NDK_R30 ;;
+                x86_64) export IJK_NDK_R30=1 ;;
+              esac
               bash android/compile-ijk.sh "$TARGET"
               ;;
           esac
@@ -221,7 +224,7 @@ jobs:
               "patch_sha256": sha("IJK-DIAGNOSTICS.patch"),
               "with_wolfssl": os.environ["WITH_WOLFSSL"] == "1",
               "biliclassic_profile": True, "ffmpeg_config_sha256": sha("FFMPEG-CONFIG.h"),
-              "ndk": "30.0.16248370",
+              "ndk": "r10e" if abi == "x86" else "30.0.16248370",
           }
           Path("provenance", abi + ".json").write_text(json.dumps(info, indent=2) + "\n")
           PYPROVENANCE
