@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.ui.widget.recycler;
 
 import android.app.Activity;
+import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ScrollView;
@@ -11,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.util.EchoTipsPicker;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 /**
@@ -43,10 +45,28 @@ public final class ScreenCenterScroll {
     private ScreenCenterScroll() {
     }
 
-    /** 屏幕正中滚动开关是否打开：默认开。 */
+    /** 屏幕正中滚动开关是否打开：默认开（保留供历史调用/测试使用）。 */
     public static boolean enabled() {
         return SharedPreferencesUtil.getBoolean(
                 SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE, true);
+    }
+
+    /**
+     * 是否真的给当前页面加上下内缩（上游复核意见）。
+     *
+     * <p>旧实现的默认值 true 会让普通手机/方屏也吃到 40dp 内缩；现在只有圆屏默认开，
+     * 普通/方屏默认关。用户显式设置过开关（哪怕是在手机上打开）则完全尊重用户选择。
+     */
+    public static boolean shouldInset(Context context) {
+        android.content.SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        boolean explicit = prefs != null && prefs.contains(SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE);
+        boolean stored = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE, false);
+        return shouldInset(explicit, stored, ScreenProfile.isRoundUi(context));
+    }
+
+    /** 纯逻辑：显式设置优先，未设置时只有圆屏默认内缩。 */
+    public static boolean shouldInset(boolean explicit, boolean stored, boolean roundUi) {
+        return explicit ? stored : roundUi;
     }
 
     /**
@@ -253,7 +273,7 @@ public final class ScreenCenterScroll {
 
         int centerTop = 0;
         int centerBottom = 0;
-        if (enabled()) {
+        if (shouldInset(list.getContext())) {
             //测32：固定内缩，不再按屏幕中心动态算半屏留白（「空白太大」根因）。
             int gapPx = gapPixels(list.getResources());
             centerTop = fixedInsetPadding(gapPx);
@@ -451,7 +471,7 @@ public final class ScreenCenterScroll {
         int[] original = originalPadding(scroll);
         int centerTop = 0;
         int centerBottom = 0;
-        if (enabled()) {
+        if (shouldInset(scroll.getContext())) {
             //测32：与 RecyclerView 一致，ScrollView 也改用固定内缩，去掉半屏空白。
             int gapPx = gapPixels(scroll.getResources());
             centerTop = fixedInsetPadding(gapPx);

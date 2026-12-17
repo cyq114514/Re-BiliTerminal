@@ -7,6 +7,7 @@ import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.Timer;
@@ -16,6 +17,8 @@ public class DialogActivity extends BaseActivity {
 
     int wait_time = 0;
     private Timer waitTimer;
+    /** 一次性提示的已展示标记：只在 Activity 真正可见后写入，避免"没弹却已读"。 */
+    private String markShownKey;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -26,6 +29,7 @@ public class DialogActivity extends BaseActivity {
         MaterialButton close_btn = findViewById(R.id.close_btn);
 
         Intent intent = getIntent();
+        markShownKey = intent.getStringExtra("mark_shown_key");
 
         ((TextView) findViewById(R.id.tip_title)).setText(intent.getStringExtra("title"));
         ((TextView) findViewById(R.id.content)).setText(intent.getStringExtra("content"));
@@ -53,6 +57,16 @@ public class DialogActivity extends BaseActivity {
             }, 0, 1000);
         } else close_btn.setEnabled(true);
         close_btn.setOnClickListener(view -> finish());
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        //Activity 已进入可见状态才算真正弹出；启动回调里宿主提前销毁时不会走到这里。
+        if (markShownKey != null && !markShownKey.isEmpty()) {
+            SharedPreferencesUtil.putBoolean(markShownKey, true);
+            markShownKey = null;
+        }
     }
 
     @Override

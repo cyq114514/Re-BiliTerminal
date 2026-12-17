@@ -299,7 +299,7 @@ public final class SettingsBackupUtil {
             "player_scale", "player_seek_buttons", "player_zoom_boundary_haptic",
             "qookie_menu_enable", "qookie_menu_style", "qookie_menu_padding_exempt", "qookie_menu_show_labels",
             "qookie_quick_enable", "qookie_quick_sensitivity", "qookie_quick_size", "qookie_quick_actions", "qookie_quick_labels",
-            "qookie_quick_offset_x", "qookie_quick_label_sp",
+            "qookie_quick_offset_x", "qookie_quick_label_sp", "quick_panel_migration_applied",
             //上游 ea8ab4cc 新增「短视频使用首页推荐」开关：护栏测试 everySpKeyConstantIsAcceptedByBackup
             //会遍历所有 SP 常量，合并上游后缺此项会变红，换机恢复备份也会丢这个设置。
             "short_video_home_feed",
@@ -317,7 +317,7 @@ public final class SettingsBackupUtil {
             "qookie_pm_padding_exempt",
             "recent_up_display_enable", "refix_default_mute", "refix_image_disable_swipe",
             "refix_key_binding_enable", "refix_key_binding_map", "refix_key_binding_volume_system",
-            "refix_msg_bubble",
+            "refix_msg_bubble", "global_unread_bubble_enable",
             "refix_msg_layout_mode", "refix_mute_entry_style", "refix_network_restore_toast",
             "refix_reply_timestamp_link", "refix_volume_key_adjust", "refix_volume_pause_video",
             "qookie_cover_card_style", "qookie_cover_only_recommend", "qookie_cover_title_size",

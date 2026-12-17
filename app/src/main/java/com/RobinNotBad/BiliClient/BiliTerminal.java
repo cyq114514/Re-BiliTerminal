@@ -106,6 +106,8 @@ public class BiliTerminal extends Application {
             //getFloat("dpi")，类型错配直接 ClassCastException 崩在 Application。
             //必须在任何 getFloat/getLong 之前做类型自愈（含修复已损坏的旧安装）。
             SettingsBackupUtil.repairTypes(SharedPreferencesUtil.sharedPreferences);
+            //上游复核：旧 2× 2 快捷面板开启过的用户升级后仍保留入口；新用户/已显式设置的用户不受影响。
+            SharedPreferencesUtil.migrateLegacyQuickPanel();
 
             if (ScreenProfile.isRoundLayoutEnabled(this)) initializeRoundPadding();
 
@@ -174,6 +176,7 @@ public class BiliTerminal extends Application {
             //配置变更重建时新页 onCreate 先于旧页 onDestroy，计数不会跌到 0，不会误清
             registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
                 private int liveActivityCount = 0;
+                private int liveStartedCount = 0;
 
                 @Override
                 public void onActivityCreated(@NonNull Activity activity, @Nullable Bundle savedInstanceState) {
@@ -189,6 +192,7 @@ public class BiliTerminal extends Application {
 
                 @Override
                 public void onActivityStarted(@NonNull Activity activity) {
+                    liveStartedCount++;
                 }
 
                 @Override
@@ -201,7 +205,7 @@ public class BiliTerminal extends Application {
                     //全局新消息气泡：记住栈顶页并在切回前台时检查未读（内部 20s 节流）
                     if (!(activity instanceof SplashActivity)) {
                         topActivity = new WeakReference<>(activity);
-                        GlobalUnreadBubble.check(activity);
+                        GlobalUnreadBubble.onAppForeground(activity);
                     }
 
                     //首屏之后的启动弹窗：此刻首屏已在栈顶，弹窗才会盖在它上面。
@@ -235,6 +239,9 @@ public class BiliTerminal extends Application {
 
                 @Override
                 public void onActivityStopped(@NonNull Activity activity) {
+                    liveStartedCount--;
+                    //所有页面都 stop（按 Home / 切到别的 App）即视为后台：全局气泡轮询停止。
+                    if (liveStartedCount <= 0) GlobalUnreadBubble.onAppBackground();
                 }
 
                 @Override

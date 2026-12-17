@@ -121,6 +121,17 @@ public class QookieQuickPanelViewTest {
     }
 
     @Test
+    public void unreadBadgeTextFoldsLargeCounts() {
+        assertEquals(null, QookieQuickPanelView.unreadBadgeText(0));
+        assertEquals(null, QookieQuickPanelView.unreadBadgeText(-3));
+        assertEquals("1", QookieQuickPanelView.unreadBadgeText(1));
+        assertEquals("9", QookieQuickPanelView.unreadBadgeText(9));
+        assertEquals("99", QookieQuickPanelView.unreadBadgeText(99));
+        assertEquals("99+", QookieQuickPanelView.unreadBadgeText(100));
+        assertEquals("99+", QookieQuickPanelView.unreadBadgeText(9999));
+    }
+
+    @Test
     public void trackColorKeepsHueButLowersAlpha() {
         //测38：轨道背景保留主题色 RGB，仅把 alpha 压到约 22%。
         int primary = 0xFF336699;

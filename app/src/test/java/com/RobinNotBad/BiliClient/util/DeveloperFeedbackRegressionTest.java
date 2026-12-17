@@ -1,0 +1,126 @@
+package com.RobinNotBad.BiliClient.util;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import androidx.test.core.app.ApplicationProvider;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+
+/** 上游复核意见的本地回归：旧开关迁移、全局气泡账号/前台隔离、投屏搜索轮次隔离。 */
+@RunWith(RobolectricTestRunner.class)
+public class DeveloperFeedbackRegressionTest {
+
+    private SharedPreferences previousPrefs;
+    private SharedPreferences prefs;
+
+    @Before
+    public void setUp() {
+        previousPrefs = SharedPreferencesUtil.sharedPreferences;
+        prefs = ApplicationProvider.getApplicationContext().getSharedPreferences(
+                "developer_feedback_" + System.nanoTime(), Context.MODE_PRIVATE);
+        SharedPreferencesUtil.sharedPreferences = prefs;
+    }
+
+    @After
+    public void tearDown() {
+        SharedPreferencesUtil.sharedPreferences = previousPrefs;
+        prefs.edit().clear().commit();
+    }
+
+    @Test
+    public void legacyQuickPanelMigrationOnlyInheritsExplicitlyEnabledOldSwitch() {
+        prefs.edit().putBoolean(SharedPreferencesUtil.QUICK_SWIPE_ENABLE, true).commit();
+        SharedPreferencesUtil.migrateLegacyQuickPanel();
+        assertTrue("旧开关显式打开的用户应继承新入口",
+                prefs.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false));
+        assertTrue(prefs.getBoolean(SharedPreferencesUtil.QUICK_PANEL_MIGRATION_APPLIED, false));
+
+        //迁移完成后用户主动关掉，重复启动不得再自动打开
+        prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false).commit();
+        SharedPreferencesUtil.migrateLegacyQuickPanel();
+        assertFalse(prefs.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, true));
+
+        //新开关已有显式值时尊重用户；旧开关没开过也不强行打开
+        SharedPreferences explicit = ApplicationProvider.getApplicationContext()
+                .getSharedPreferences("developer_feedback_explicit_" + System.nanoTime(), Context.MODE_PRIVATE);
+        explicit.edit().putBoolean(SharedPreferencesUtil.QUICK_SWIPE_ENABLE, true)
+                .putBoolean(SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false).commit();
+        assertFalse(SharedPreferencesUtil.shouldEnableQuickPanelAfterMigration(true, true));
+        assertTrue(SharedPreferencesUtil.shouldEnableQuickPanelAfterMigration(true, false));
+        assertFalse(SharedPreferencesUtil.shouldEnableQuickPanelAfterMigration(false, false));
+        explicit.edit().clear().commit();
+    }
+
+    @Test
+    public void globalBubbleDropsResponsesAcrossAccountOrForegroundChanges() {
+        assertFalse("同账号同代次且在前台的回包有效",
+                GlobalUnreadBubble.isStaleResponse(true, 3, 3, 100L, 100L));
+        assertTrue("切号后旧回包必须丢弃",
+                GlobalUnreadBubble.isStaleResponse(true, 3, 3, 100L, 200L));
+        assertTrue("会话代次变化后旧回包必须丢弃",
+                GlobalUnreadBubble.isStaleResponse(true, 3, 4, 100L, 100L));
+        assertTrue("退到后台后回包必须丢弃",
+                GlobalUnreadBubble.isStaleResponse(false, 3, 3, 100L, 100L));
+    }
+
+    private static String readSource(String relPath) {
+        File dir = new File(System.getProperty("user.dir", ".")).getAbsoluteFile();
+        for (int up = 0; up < 6 && dir != null; up++) {
+            File found = new File(dir, "app/src/main/java/com/RobinNotBad/BiliClient/" + relPath);
+            if (found.isFile()) {
+                try {
+                    return new String(Files.readAllBytes(found.toPath()), StandardCharsets.UTF_8);
+                } catch (Exception e) {
+                    fail("读取源码失败：" + found + " -> " + e);
+                }
+            }
+            dir = dir.getParentFile();
+        }
+        fail("找不到源码：" + relPath);
+        return "";
+    }
+
+    @Test
+    public void startupDisclaimerIsMarkedOnlyWhenDialogIsVisible() {
+        String api = readSource("api/AppInfoApi.java");
+        assertTrue("应通过带 mark key 的弹窗接口", api.contains("3, \"disclaimer_shown\""));
+        assertFalse("不能在启动回调里提前写已展示",
+                api.contains("putBoolean(\"disclaimer_shown\", true)"));
+        String dialog = readSource("activity/DialogActivity.java");
+        assertTrue("弹窗应在 onStart 可见后写标记", dialog.contains("protected void onStart()"));
+        assertTrue("DialogActivity 应消费 mark_shown_key",
+                dialog.contains("getStringExtra(\"mark_shown_key\")"));
+    }
+
+    @Test
+    public void fadeExemptRestoresOriginalTopBarMargins() {
+        String src = readSource("activity/base/BaseActivity.java");
+        assertTrue("应保存渐隐黑负 margin 前的原值", src.contains("fadeOriginalMargins.put(topBar"));
+        assertTrue("关闭渐隐应按原值恢复", src.contains("fadeOriginalMargins.remove(topBar)"));
+        assertFalse("不应把顶栏边距一刀切清零", src.contains("mlp.leftMargin = 0;\n            mlp.rightMargin = 0"));
+    }
+
+    @Test
+    public void castSearchRoundIsolationRejectsCancelledRound() {
+        assertTrue(com.RobinNotBad.BiliClient.cast.SsdpDiscovery.shouldContinueRound(2, 2));
+        assertFalse("取消后旧轮次不得继续",
+                com.RobinNotBad.BiliClient.cast.SsdpDiscovery.shouldContinueRound(1, 0));
+        assertFalse("旧轮次收尾不得影响新一轮",
+                com.RobinNotBad.BiliClient.cast.SsdpDiscovery.shouldContinueRound(1, 2));
+        assertFalse("无效轮次不得继续",
+                com.RobinNotBad.BiliClient.cast.SsdpDiscovery.shouldContinueRound(0, 0));
+    }
+}

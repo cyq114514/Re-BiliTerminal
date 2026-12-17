@@ -6,6 +6,7 @@ import android.os.Bundle;
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.util.ArrayList;
@@ -28,7 +29,8 @@ public class SettingQookiePageActivity extends RefreshListActivity {
                 "以下为 qookie 页面样式，改后重进对应页面生效。", "", "", ""));
         list.add(new SettingSection("switch", "列表上下内缩",
                 SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE,
-                "开启后列表上下各留一点内缩，首尾卡片可完整滚入屏幕；默认开", "true"));
+                "开启后列表上下各留一点内缩，首尾卡片可完整滚入屏幕；圆屏默认开，普通/方屏默认关，手动设置后始终尊重你的选择",
+                ScreenProfile.isRoundUi(context) ? "true" : "false"));
         list.add(new SettingSection("input_int", "上下内缩距离",
                 SharedPreferencesUtil.SCREEN_CENTER_GAP_DP,
                 "单位 dp，列表上下固定内缩距离；内容可完整滚入不被裁切、供页眉页尾提示留位，默认 40；改后重进页面生效", "40"));

@@ -3,6 +3,8 @@ package com.RobinNotBad.BiliClient.ui.widget.recycler;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 /**
  * 屏幕正中滚动的 padding 计算（纯算术）。
@@ -53,6 +55,17 @@ public class ScreenCenterScrollTest {
         assertEquals(0, ScreenCenterScroll.estimateCardHeight(0));
         assertEquals(0, ScreenCenterScroll.estimateCardHeight(-100));
         assertEquals(200, ScreenCenterScroll.estimateCardHeight(500)); // 40%
+    }
+
+    @Test
+    public void insetDefaultsToRoundOnlyAndKeepsExplicitChoice() {
+        //上游复核：普通/方屏不应默认吃到 40dp；圆屏默认开。
+        assertFalse("普通/方屏显式关闭或默认都应为关", ScreenCenterScroll.shouldInset(true, false, false));
+        assertFalse(ScreenCenterScroll.shouldInset(false, false, false));
+        assertTrue("圆屏未显式设置时默认开", ScreenCenterScroll.shouldInset(false, false, true));
+        //用户显式设置后始终尊重：可在普通屏开、也可在圆屏关。
+        assertTrue(ScreenCenterScroll.shouldInset(true, true, false));
+        assertFalse("圆屏显式关闭应尊重用户", ScreenCenterScroll.shouldInset(true, false, true));
     }
 
     @Test

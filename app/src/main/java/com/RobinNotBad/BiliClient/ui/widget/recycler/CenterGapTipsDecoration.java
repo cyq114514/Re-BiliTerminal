@@ -13,6 +13,8 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -45,6 +47,9 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
     private float marqueePhase = 0f;
     private ValueAnimator marqueeAnimator;
     private java.lang.ref.WeakReference<RecyclerView> marqueeRef;
+    //上游复核：提示滚出留白区后不再空转刷新；轻触弹窗、拖动不算点击。
+    private boolean tipVisible;
+    private float downX = Float.MIN_VALUE, downY = Float.MIN_VALUE;
     //保存 attach 时注册的监听器引用，供 detach 时成对移除，避免开关切换反复叠加监听器（闭环）。
     private RecyclerView.OnItemTouchListener touchListener;
     private View.OnAttachStateChangeListener attachStateListener;
@@ -123,6 +128,16 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         return NONE;
     }
 
+    /** 轻触判定（纯逻辑）：位移超过系统近似 slop 视为拖动，不弹提示。 */
+    static boolean isTap(float dx, float dy, float slopPx) {
+        return Math.abs(dx) <= slopPx && Math.abs(dy) <= slopPx;
+    }
+
+    /** 跑马灯是否允许运行：提示可见且宿主至少 STARTED（纯逻辑，供单测）。 */
+    static boolean marqueeAllowed(boolean tipVisible, boolean foreground) {
+        return tipVisible && foreground;
+    }
+
     /** 从 Context 里找承载它的 Activity（可能是 ContextThemeWrapper 包装多层）。 */
     private static Activity findActivity(Context ctx) {
         while (ctx instanceof ContextWrapper) {
@@ -141,13 +156,14 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         if (count <= 0 || childCount == 0) {
             topRect.setEmpty();
             bottomRect.setEmpty();
+            tipVisible = false;
+            stopAnim();
             return;
         }
         int padTop = parent.getPaddingTop();
         int padBottom = parent.getPaddingBottom();
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baselineOffset = (fm.ascent + fm.descent) / 2f;
-        ensureMarquee();
 
         //顶部：仅当第一个子项确实是数据首项（滚动到顶时才画），画在其上方的留白区中央。
         View first = parent.getChildAt(0);
@@ -178,6 +194,10 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         } else {
             bottomRect.setEmpty();
         }
+        //上游复核：提示不在屏幕上就停掉动画，避免持续 invalidate 整张列表耗电/掉帧。
+        tipVisible = topRect.height() > 0 || bottomRect.height() > 0;
+        if (tipVisible) ensureMarquee();
+        else stopAnim();
     }
 
     /** 绘制单行 tips：短文案静态居中，超长文案按 marquee_enable 跑马灯滚动（关闭则截断）。 */
@@ -205,7 +225,23 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         touchListener = new RecyclerView.OnItemTouchListener() {
             @Override
             public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
-                if (e.getActionMasked() != MotionEvent.ACTION_UP) return false;
+                int action = e.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = e.getX();
+                    downY = e.getY();
+                    return false;
+                }
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    downX = downY = Float.MIN_VALUE;
+                    return false;
+                }
+                if (action != MotionEvent.ACTION_UP) return false;
+                float sx = downX, sy = downY;
+                downX = downY = Float.MIN_VALUE;
+                if (sx == Float.MIN_VALUE) return false;
+                //上游复核：轻触才弹窗；从提示区起手拖动列表不应被误判为点击。
+                float slop = android.view.ViewConfiguration.get(rv.getContext()).getScaledTouchSlop();
+                if (!isTap(e.getX() - sx, e.getY() - sy, slop)) return false;
                 int hit = hitTest(e.getX(), e.getY(), topRect, bottomRect);
                 if (hit == NONE || host == null || host.isFinishing()) return false;
                 String msg = hit == TOP ? topTip : bottomTip;
@@ -250,6 +286,8 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
      */
     public void detach(RecyclerView list) {
         stopAnim();
+        tipVisible = false;
+        downX = downY = Float.MIN_VALUE;
         if (touchListener != null) {
             try { list.removeOnItemTouchListener(touchListener); } catch (Throwable ignored) { }
             touchListener = null;
@@ -266,9 +304,43 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
         return viewWidth > 0 && widestTextWidth > viewWidth - paddingPx;
     }
 
-    /** 确认有超长文案时启动动画（短文案页不空转耗电）；attach 后与 onDraw 都会调用。 */
+    /** 跑马灯恒定线速度(dp/秒)：所有文案无论长短都按此速度滚动，避免长文案越跑越慢。 */
+    static final float MARQUEE_DP_PER_SEC = 60f;
+    /** 动画时长下限(ms)：极短文案也保证一个完整可见的滚动周期，不瞬移。 */
+    static final long MARQUEE_MIN_DURATION_MS = 3000L;
+
+    /**
+     * 跑马灯单圈时长（纯逻辑，供单测钉死"统一速度"）。
+     *
+     * <p>一个相位周期的实际位移是 {@code textWidth + viewWidth}（marqueeX 的 span），
+     * 旧实现按 {@code textWidth × 45ms} 计时：文案越长，单位时间走的距离越小，观感越慢。
+     * 现在改为按固定线速度换算时长 —— duration = 位移dp / 速度(dp/s) × 1000，
+     * 这样任何长度的文案每帧位移都相同，速度真正统一。
+     *
+     * @param textWidth 文案像素宽（paint.measureText 结果）
+     * @param viewWidth 视图像素宽
+     * @param density   像素密度，用于把 px 折算成 dp
+     */
+    static long marqueeDurationMs(float textWidth, float viewWidth, float density) {
+        float d = density > 0f ? density : 1f;
+        float spanDp = (Math.max(0f, textWidth) + Math.max(0f, viewWidth)) / d;
+        long duration = (long) (spanDp / MARQUEE_DP_PER_SEC * 1000L);
+        return Math.max(MARQUEE_MIN_DURATION_MS, duration);
+    }
+
+    /** 宿主是否至少 STARTED：切到后台后不再刷新列表。 */
+    private boolean hostForeground() {
+        if (!(host instanceof LifecycleOwner)) return false;
+        return ((LifecycleOwner) host).getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
+    }
+
+    /** 确认有超长文案且提示可见、页面在前台时才启动动画（短文案/离屏/后台不空转）。 */
     private void ensureMarquee() {
         if (!marqueeEnabled || marqueeAnimator != null || marqueeRef == null) return;
+        if (!marqueeAllowed(tipVisible, hostForeground())) {
+            stopAnim();
+            return;
+        }
         RecyclerView rv = marqueeRef.get();
         if (rv == null || rv.getWidth() <= 0) return;
         float widest = Math.max(textPaint.measureText(topLine), textPaint.measureText(bottomLine));
@@ -279,15 +351,20 @@ public class CenterGapTipsDecoration extends RecyclerView.ItemDecoration {
     private void startAnim(final java.lang.ref.WeakReference<RecyclerView> ref) {
         stopAnim();
         marqueeAnimator = ValueAnimator.ofFloat(0f, 1f);
-        //约 28px/秒的滚动速度：文案越长一轮越慢，保证可读；线性无加减速。
+        //恒线速度：时长正比于实际滚动位移(textWidth+viewWidth)，长短文案速度一致。
         float widest = Math.max(textPaint.measureText(topLine), textPaint.measureText(bottomLine));
-        long durationMs = (long) Math.max(3000L, widest / Math.max(1f, density) * 45L);
+        RecyclerView rv = ref.get();
+        int viewWidthPx = rv == null ? 0 : rv.getWidth();
+        long durationMs = marqueeDurationMs(widest, viewWidthPx, density);
         marqueeAnimator.setDuration(durationMs);
         marqueeAnimator.setInterpolator(new LinearInterpolator());
         marqueeAnimator.setRepeatCount(ValueAnimator.INFINITE);
         marqueeAnimator.addUpdateListener(a -> {
+            if (!marqueeAllowed(tipVisible, hostForeground())) {
+                stopAnim();
+                return;
+            }
             marqueePhase = (float) a.getAnimatedValue();
-            RecyclerView rv = ref.get();
             //直接 invalidate 整张列表：invalidateItemDecorations 在部分页面/
             //某些机型上不会触发重绘，表现成「不滚页面跑马灯就停住」。
             if (rv != null) rv.invalidate();

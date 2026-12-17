@@ -132,6 +132,8 @@ public class SharedPreferencesUtil {
     // —— 测37：右缘左滑 qookie 快捷面板（替换旧 2×2 快捷操作）——
     /** 快捷面板单独开关。默认关（右缘手势易误触，沿用旧快捷面板的默认口径）。 */
     public static final String QOOKIE_QUICK_ENABLE = "qookie_quick_enable";
+    /** 旧 2×2 快捷面板开关迁移完成标记：避免用户后来关掉新面板又被迁移重新打开。 */
+    public static final String QUICK_PANEL_MIGRATION_APPLIED = "quick_panel_migration_applied";
     /** 呼出灵敏度：触发所需最小横向滑动距离(dp)，越小越灵敏。默认 70。 */
     public static final String QOOKIE_QUICK_SENSITIVITY = "qookie_quick_sensitivity";
     /** 面板大小：弧槽按钮尺寸缩放百分比(60~160)，100 = 基准。默认 100。 */
@@ -264,6 +266,8 @@ public class SharedPreferencesUtil {
     public static final String MYSPACE_SHOW_LABELS = "myspace_show_labels";
     /** 有新消息时在应用内下方弹低遮挡悬浮胶囊（默认开）（通知与后台） */
     public static final String REFIX_MSG_BUBBLE = "refix_msg_bubble";
+    /** 任意前台页面都能弹出的全局未读气泡（默认关；消息页自带气泡不受此键影响） */
+    public static final String GLOBAL_UNREAD_BUBBLE_ENABLE = "global_unread_bubble_enable";
 
     // ================= 1.4.5 追加：刷新逻辑 =================
     /** 进入页面自动刷新开关（默认开：每次切页重新加载；动态、消息页不受影响）（偏好设置） */
@@ -289,6 +293,27 @@ public class SharedPreferencesUtil {
 
     public static SharedPreferences getSharedPreferences() {
         return sharedPreferences;
+    }
+
+    /**
+     * 旧 2×2 快捷面板开关迁移：只有「旧开关显式打开 + 新开关 untouched」才继承打开，
+     * 其它情况保留用户当前选择；迁移标记只写一次，避免用户后来关掉新面板又被重新打开。
+     */
+    public static boolean shouldEnableQuickPanelAfterMigration(boolean legacyEnabled, boolean newKeyPresent) {
+        return legacyEnabled && !newKeyPresent;
+    }
+
+    /** 在 Application 初始化 SP 后调用一次。 */
+    public static void migrateLegacyQuickPanel() {
+        SharedPreferences prefs = getSharedPreferences();
+        if (prefs == null || prefs.contains(QUICK_PANEL_MIGRATION_APPLIED)) return;
+        boolean legacyEnabled = prefs.getBoolean(QUICK_SWIPE_ENABLE, false);
+        boolean newKeyPresent = prefs.contains(QOOKIE_QUICK_ENABLE);
+        SharedPreferences.Editor editor = prefs.edit().putBoolean(QUICK_PANEL_MIGRATION_APPLIED, true);
+        if (shouldEnableQuickPanelAfterMigration(legacyEnabled, newKeyPresent)) {
+            editor.putBoolean(QOOKIE_QUICK_ENABLE, true);
+        }
+        editor.apply();
     }
 
     //所有读取方法都做空保护：webHeaders 等静态初始化器会在 Application.onCreate 赋值 sharedPreferences

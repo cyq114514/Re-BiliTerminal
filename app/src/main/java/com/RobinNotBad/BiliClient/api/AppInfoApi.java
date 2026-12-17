@@ -31,8 +31,10 @@ public class AppInfoApi {
     public static void showStartupDialogs(Context context) {
         // 讲真这免责声明没啥卵用，写这个也就是半开玩笑的，难道免责声明能挡住律师函吗
         if (!SharedPreferencesUtil.getBoolean("disclaimer_shown", false)) {
-            MsgUtil.showDialog("免责声明", "使用前请先阅读：\n" + context.getString(R.string.about_to_uncle), 3);
-            SharedPreferencesUtil.putBoolean("disclaimer_shown", true);
+            //上游复核：标记交给 DialogActivity 在真正 onStart 可见时写入；
+            //首屏若在 250ms 延迟内销毁，弹窗不会启动，标记也不会被误写。
+            MsgUtil.showDialog("免责声明", "使用前请先阅读：\n" + context.getString(R.string.about_to_uncle),
+                    3, "disclaimer_shown");
         }
 
         if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NIGHT_REMINDER_ENABLE, true)) {

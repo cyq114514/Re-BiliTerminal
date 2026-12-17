@@ -82,16 +82,23 @@ public class QookieQuickPanelView extends FrameLayout {
     /** 测39补充：弹出起始缩放，配合放大手感。 */
     static final float POP_SCALE_START = 0.86f;
 
-    /** 动作描述：id + 文案 + 图标资源。 */
+    /** 动作描述：id + 文案 + 图标资源 + 可选未读角标（空串=不显示）。 */
     public static final class Action {
         public final String id;
         public final String label;
         public final int iconRes;
+        /** 本轮：未读角标文案（如 "3" 或 "•"），null/空=不显示。 */
+        public final String badge;
 
         public Action(String id, String label, int iconRes) {
+            this(id, label, iconRes, null);
+        }
+
+        public Action(String id, String label, int iconRes, String badge) {
             this.id = id;
             this.label = label;
             this.iconRes = iconRes;
+            this.badge = badge;
         }
     }
 
@@ -110,6 +117,8 @@ public class QookieQuickPanelView extends FrameLayout {
     private final List<TextView> slotLabels = new ArrayList<>();
     private View scrollOverlay;
     private Paint trackPaint;
+    private Paint badgePaint;                // 本轮：消息未读角标（红底）
+    private Paint badgeTextPaint;            // 本轮：角标数字
     private boolean labelsEnabled = true;   // 测39：按钮名称是否显示，默认开
     private float horizontalOffsetDp = 0f;  // 本轮：整体水平偏移，正右负左
     private float labelTextSizeSp = LABEL_TEXT_SP;  // 本轮：右侧名称字号
@@ -151,6 +160,14 @@ public class QookieQuickPanelView extends FrameLayout {
         trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         trackPaint.setStyle(Paint.Style.STROKE);
         trackPaint.setStrokeWidth(DesignTokens.dp(getContext(), 6f));
+
+        badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        badgePaint.setColor(0xFFF44336);      // 消息未读红点
+        badgePaint.setStyle(Paint.Style.FILL);
+        badgeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        badgeTextPaint.setColor(Color.WHITE);
+        badgeTextPaint.setTextAlign(Paint.Align.CENTER);
+        badgeTextPaint.setTextSize(DesignTokens.dp(getContext(), 11f));
 
         scrollOverlay = new View(getContext());
         scrollOverlay.setBackgroundColor(Color.TRANSPARENT);
@@ -379,7 +396,8 @@ public class QookieQuickPanelView extends FrameLayout {
             if (b.getTag() == null || !action.id.equals(b.getTag())) {
                 b.setTag(action.id);
                 b.setImageResource(action.iconRes);
-                b.setColorFilter(ThemeManager.getPrimary(), PorterDuff.Mode.SRC_IN);
+                //本轮：图标统一改为白色（原取主题色），有未读时由 badge 叠加角标提示。
+                b.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
                 b.setContentDescription(action.label);
                 label.setText(action.label);
             }
@@ -462,9 +480,53 @@ public class QookieQuickPanelView extends FrameLayout {
         canvas.drawArc(oval, startAngle, sweepAngle, false, trackPaint);
     }
 
+    /**
+     * 本轮：在子按钮绘制完成后叠加消息未读角标（必须画在 ImageButton 之上，
+     * 故用 dispatchDraw 而非 onDraw——ViewGroup 的子视图在 onDraw 之后绘制）。
+     */
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        if (badgePaint == null || actions.isEmpty() || getWidth() <= 0) return;
+        int buttonPx = DesignTokens.dp(getContext(), BASE_BUTTON_DP * sizePercent / 100f);
+        int radiusPx = DesignTokens.dp(getContext(), BASE_RADIUS_DP * sizePercent / 100f);
+        int offsetPx = DesignTokens.dp(getContext(), horizontalOffsetDp);
+        int cx = orbitCenterX(getWidth(), radiusPx, offsetPx);
+        int cy = getHeight() / 2;
+        float badgeR = DesignTokens.dp(getContext(), 10f);
+        for (int slot = 0; slot < VISIBLE_SLOTS; slot++) {
+            int index = slotActionIndex(slot);
+            if (index < 0 || index >= actions.size()) continue;
+            Action action = actions.get(index);
+            if (action.badge == null || action.badge.isEmpty()) continue;
+            ImageButton b = slotButtons.get(slot);
+            if (b.getVisibility() != View.VISIBLE || b.getAlpha() <= 0f) continue;
+            float angle = (index - scroll) * SLOT_STEP_DEG;
+            float alpha = slotFadeAlpha(Math.abs(angle), FADE_START_DEG, FADE_END_DEG);
+            if (alpha <= 0f) continue;
+            int[] pos = slotPosition(angle, cx, cy, radiusPx);
+            //角标贴在按钮右上缘
+            float bx = pos[0] + buttonPx / 2f - badgeR * 0.4f;
+            float by = pos[1] - buttonPx / 2f + badgeR * 0.4f;
+            badgePaint.setAlpha((int) (255 * alpha));
+            badgeTextPaint.setAlpha((int) (255 * alpha));
+            canvas.drawCircle(bx, by, badgeR, badgePaint);
+            String text = action.badge;
+            android.graphics.Rect bounds = new android.graphics.Rect();
+            badgeTextPaint.getTextBounds(text, 0, text.length(), bounds);
+            canvas.drawText(text, bx, by - (bounds.top + bounds.bottom) / 2f, badgeTextPaint);
+        }
+    }
+
     /** 该槽位当前对应的动作下标（居中槽 = Math.round(scroll)）。 */
     int slotActionIndex(int slot) {
         return Math.round(scroll) + (slot - VISIBLE_SLOTS / 2);
+    }
+
+    /** 未读数转角标文案（纯逻辑，供单测）：<=0 不显示，>99 折叠为 99+。 */
+    public static String unreadBadgeText(int unread) {
+        if (unread <= 0) return null;
+        return unread > 99 ? "99+" : String.valueOf(unread);
     }
 
     /** 沿弧滚动手势：手指向上滑(dy<0) → scroll 增大 → 后续动作跟手进入中央；同时识别右滑收起。 */

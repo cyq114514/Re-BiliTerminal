@@ -81,6 +81,43 @@ public class CenterGapTipsDecorationTest {
     }
 
     @Test
+    public void marqueeSpeedIsConstantForAllTextLengths() {
+        //统一速度：不同长度文案的每像素耗时一致（长文案不应越跑越慢）。
+        //duration 正比于位移(textWidth+viewWidth)，故 duration/位移 应基本恒定。
+        float view = 200f;
+        long shortDur = CenterGapTipsDecoration.marqueeDurationMs(260f, view, 1f);
+        long longDur = CenterGapTipsDecoration.marqueeDurationMs(2000f, view, 1f);
+        long ratioShort = shortDur * 1000 / (260 + (long) view);
+        long ratioLong = longDur * 1000 / (2000 + (long) view);
+        assertEquals("长文案与短文案的单位位移耗时应一致",
+                ratioShort, ratioLong, 1200L);
+        //长文案时长必须大于短文案（位移更大），但增速与位移同步而非按文字线性放大。
+        assertTrue("长文案动画时长更长", longDur > shortDur);
+        //下限：极短文案也不低于最小周期
+        assertEquals(CenterGapTipsDecoration.MARQUEE_MIN_DURATION_MS,
+                CenterGapTipsDecoration.marqueeDurationMs(1f, 1f, 1f));
+    }
+
+    @Test
+    public void tapIsNotConfusedWithDrag() {
+        assertTrue("位移在 slop 内才算轻触",
+                CenterGapTipsDecoration.isTap(4f, 3f, 8f));
+        assertFalse("横向拖动不能弹提示",
+                CenterGapTipsDecoration.isTap(30f, 1f, 8f));
+        assertFalse("纵向拖动不能弹提示",
+                CenterGapTipsDecoration.isTap(1f, 30f, 8f));
+    }
+
+    @Test
+    public void marqueeRunsOnlyWhenVisibleAndForeground() {
+        assertTrue(CenterGapTipsDecoration.marqueeAllowed(true, true));
+        assertFalse("提示滚出屏幕后不应继续刷新列表",
+                CenterGapTipsDecoration.marqueeAllowed(false, true));
+        assertFalse("页面退到后台后不应继续刷新列表",
+                CenterGapTipsDecoration.marqueeAllowed(true, false));
+    }
+
+    @Test
     public void marqueeScrollsOnlyWhenTextTooWide() {
         //短文案：不滚动，返回 0，起点由 tipStartX 居中
         assertEquals(0f, CenterGapTipsDecoration.marqueeX(0.3f, 100f, 200f), 0.001f);

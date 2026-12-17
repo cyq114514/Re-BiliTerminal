@@ -74,6 +74,7 @@ import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.ArrayList;
+import java.util.WeakHashMap;
 
 
 public class BaseActivity extends AppCompatActivity {
@@ -100,6 +101,8 @@ public class BaseActivity extends AppCompatActivity {
     private static final float TOP_TEXT_Z_DP = 4f;
     static float topTextElevationDp() { return TOP_TEXT_Z_DP; }
     private View topTextsRaisedOn;
+    /** 渐隐黑负 margin 前的原值：关闭渐隐/豁免时原样恢复，不清零用户原有顶栏边距。 */
+    private final WeakHashMap<View, int[]> fadeOriginalMargins = new WeakHashMap<>();
 
     //顶部音频悬浮胶囊（音频服务活跃时显示，点击拉起全屏播放页）
     private View audioCapsule;
@@ -860,8 +863,14 @@ public class BaseActivity extends AppCompatActivity {
                 android.util.Pair<String, Class<? extends com.RobinNotBad.BiliClient.activity.base.InstanceActivity>> entry =
                         com.RobinNotBad.BiliClient.activity.MenuActivity.btnNames.get(key);
                 String label = entry != null ? entry.first : key;
+                //本轮：消息入口显示未读角标（读本地缓存，不触发网络请求）。
+                String badge = null;
+                if ("message".equals(key)) {
+                    badge = QookieQuickPanelView.unreadBadgeText(
+                            com.RobinNotBad.BiliClient.api.MessageApi.getMenuUnreadCount());
+                }
                 out.add(new QookieQuickPanelView.Action(id, label,
-                        com.RobinNotBad.BiliClient.activity.MenuActivity.menuIconRes(key)));
+                        com.RobinNotBad.BiliClient.activity.MenuActivity.menuIconRes(key), badge));
             }
         }
         return out;
@@ -1020,6 +1029,11 @@ public class BaseActivity extends AppCompatActivity {
         if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
         ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
         if (!fadeExemptEnabled()) { clearFadeExemptMargins(topBar); return; }
+        //记录负 margin 之前的原值；关闭时按原值恢复，不能一刀切清成 0。
+        if (!fadeOriginalMargins.containsKey(topBar)) {
+            fadeOriginalMargins.put(topBar, new int[]{mlp.leftMargin, mlp.topMargin,
+                    mlp.rightMargin, mlp.bottomMargin});
+        }
         int horizontal = SharedPreferencesUtil.getInt("paddingH_percent", 0);
         int vertical = SharedPreferencesUtil.getInt("paddingV_percent", 0);
         int x = screenProfile.widthPx * horizontal / 100;
@@ -1037,17 +1051,19 @@ public class BaseActivity extends AppCompatActivity {
         }
     }
 
-    /** 撤销渐隐黑的全屏负 margin，回到内容容器内。 */
+    /** 撤销渐隐黑的全屏负 margin，回到负 margin 之前的原始边距（没有施加过则不动）。 */
     private void clearFadeExemptMargins(View topBar) {
+        int[] original = fadeOriginalMargins.remove(topBar);
+        if (original == null) return;
         ViewGroup.LayoutParams lp = topBar.getLayoutParams();
         if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
         ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
-        if (mlp.leftMargin != 0 || mlp.rightMargin != 0
-                || mlp.topMargin != 0 || mlp.bottomMargin != 0) {
-            mlp.leftMargin = 0;
-            mlp.rightMargin = 0;
-            mlp.topMargin = 0;
-            mlp.bottomMargin = 0;
+        if (mlp.leftMargin != original[0] || mlp.topMargin != original[1]
+                || mlp.rightMargin != original[2] || mlp.bottomMargin != original[3]) {
+            mlp.leftMargin = original[0];
+            mlp.topMargin = original[1];
+            mlp.rightMargin = original[2];
+            mlp.bottomMargin = original[3];
             topBar.setLayoutParams(mlp);
         }
     }

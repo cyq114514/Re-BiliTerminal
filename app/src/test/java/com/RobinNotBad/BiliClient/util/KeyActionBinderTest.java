@@ -229,14 +229,24 @@ public class KeyActionBinderTest {
     }
 
     @Test
-    public void systemVolumeModeHandsVolumeKeyBackToSystem() {
+    public void systemVolumeModeOnlyHandsRealVolumeKeysBackToSystem() {
         enableBinding(true);
         KeyActionBinder.bind(KEY, KeyActionBinder.ACTION_VOLUME_UP);
+        KeyActionBinder.bind(KeyEvent.KEYCODE_VOLUME_UP, KeyActionBinder.ACTION_VOLUME_UP);
         SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.REFIX_KEY_BINDING_VOLUME_SYSTEM, true);
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
-        //系统模式：音量动作不消费按键，透传给系统原生处理
-        assertFalse("系统音量模式应把按键还给系统",
+        //普通实体键绑成音量动作仍应生效：系统模式只放行真正的音量键
+        assertTrue("耳机键等普通实体键绑音量动作仍应生效",
                 KeyActionBinder.handle(activity, KEY, event(KeyEvent.ACTION_DOWN, 0)));
+        assertFalse("真正的音量键才透传给系统",
+                KeyActionBinder.handle(activity, KeyEvent.KEYCODE_VOLUME_UP,
+                        new KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP, 0)));
+        assertTrue(KeyActionBinder.shouldDeferVolumeKeyToSystem(
+                KeyEvent.KEYCODE_VOLUME_DOWN, KeyActionBinder.ACTION_VOLUME_DOWN, true));
+        assertFalse(KeyActionBinder.shouldDeferVolumeKeyToSystem(
+                KeyEvent.KEYCODE_HEADSETHOOK, KeyActionBinder.ACTION_VOLUME_UP, true));
+        assertFalse(KeyActionBinder.shouldDeferVolumeKeyToSystem(
+                KeyEvent.KEYCODE_VOLUME_UP, KeyActionBinder.ACTION_BACK, true));
     }
 
     /** qookie 菜单简称：仅四个菜单项缩短，其余保持全名（不影响排序设置/传统菜单）。 */

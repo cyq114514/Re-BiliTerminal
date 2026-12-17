@@ -35,6 +35,9 @@ public class NotificationBackgroundSettingsActivity extends RefreshListActivity 
                 //1.4.5 #7：新消息低遮挡悬浮胶囊，点一下直达对应页面
                 add(new SettingSection("switch", "新消息悬浮气泡", SharedPreferencesUtil.REFIX_MSG_BUBBLE,
                         "有新消息时在页面下方弹低遮挡胶囊，点一下直达对应页面", "true"));
+                //上游复核：全局气泡单独默认关，且只在前台轮询；消息页自带气泡不受影响
+                add(new SettingSection("switch", "全局新消息气泡", SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE_ENABLE,
+                        "关闭时仅消息页自身提示；开启后其它前台页面有未读增长也会提示，后台不轮询", "false"));
             }
         };
         return sectionList;

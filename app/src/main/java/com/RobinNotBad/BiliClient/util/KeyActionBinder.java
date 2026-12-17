@@ -94,9 +94,9 @@ public final class KeyActionBinder {
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_KEY_BINDING_ENABLE, false)) return false;
         String action = actionFor(keyCode);
         if (action == null) return false;
-        //「系统」音量模式：音量动作完全还原按键原生行为，交给系统处理，本类不拦截。
-        //（否则拦截后系统不会调音量，音量键绑成音量动作反而失效）
-        if (volumeAction(action) && volumeModeIsSystem()) return false;
+        //「系统」音量模式只放行真正的音量键：音量键绑成音量动作要还原系统行为，
+        //但耳机键/菜单键等其它实体键绑成音量动作仍应由本类执行，否则这些键全部失效。
+        if (shouldDeferVolumeKeyToSystem(keyCode, action, volumeModeIsSystem())) return false;
         if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
         //长按的重复事件：只消费、不执行，避免连续触发动作
         if (event.getRepeatCount() > 0) return true;
@@ -293,6 +293,16 @@ public final class KeyActionBinder {
     /** 该动作是否为音量动作（纯逻辑，供单测钉住）。 */
     public static boolean volumeAction(String action) {
         return ACTION_VOLUME_UP.equals(action) || ACTION_VOLUME_DOWN.equals(action);
+    }
+
+    /**
+     * 系统音量模式下是否把事件透传给系统（纯逻辑，供单测钉住）。
+     * 只有「音量键 + 音量动作」才透传；普通实体键绑成音量动作必须照常执行。
+     */
+    public static boolean shouldDeferVolumeKeyToSystem(int keyCode, String action, boolean systemVolumeMode) {
+        if (!systemVolumeMode || !volumeAction(action)) return false;
+        return keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN;
     }
 
     /** 该动作是否为「快捷入口」（纯逻辑，供单测钉住）。 */

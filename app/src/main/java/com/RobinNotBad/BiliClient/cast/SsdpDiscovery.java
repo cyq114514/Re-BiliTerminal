@@ -46,14 +46,21 @@ public final class SsdpDiscovery {
         void onFinished();
     }
 
-    private static volatile boolean running = false;
+    /** 当前搜索轮次；0=没有进行中的搜索。取消后新一轮使用新编号，旧轮次收尾不得改它。 */
+    private static volatile int activeGeneration = 0;
+    private static volatile int generationSeq = 0;
     private static volatile MulticastSocket socket;
 
     private SsdpDiscovery() {
     }
 
     public static boolean isRunning() {
-        return running;
+        return activeGeneration != 0;
+    }
+
+    /** 轮次隔离纯判断：取消后旧轮的 activeGeneration 已变，它的收尾不能再动新轮。 */
+    public static boolean shouldContinueRound(int generation, int currentGeneration) {
+        return generation > 0 && generation == currentGeneration;
     }
 
     public static void search(Context context, Callback callback) {
@@ -66,17 +73,18 @@ public final class SsdpDiscovery {
      * @param timeoutMs 等待电视响应的时长，建议 8-12 秒（电视的 SSDP 响应经常延迟 2-3 秒）
      */
     public static void search(Context context, int timeoutMs, Callback callback) {
-        if (running) return;
-        running = true;
+        if (isRunning()) return;
+        final int generation = ++generationSeq;
+        activeGeneration = generation;
         final Context appContext = context.getApplicationContext();
-        Thread thread = new Thread(() -> runSearch(appContext, timeoutMs, callback), "cast-ssdp");
+        Thread thread = new Thread(() -> runSearch(appContext, timeoutMs, callback, generation), "cast-ssdp");
         thread.setDaemon(true);
         thread.start();
     }
 
-    /** 提前结束当前搜索（页面退出时调用）。 */
+    /** 提前结束当前搜索（页面退出时调用）。只作废当前轮，不影响之后发起的新轮。 */
     public static void cancel() {
-        running = false;
+        activeGeneration = 0;
         MulticastSocket current = socket;
         if (current != null) {
             try {
@@ -86,7 +94,7 @@ public final class SsdpDiscovery {
         }
     }
 
-    private static void runSearch(Context context, int timeoutMs, Callback callback) {
+    private static void runSearch(Context context, int timeoutMs, Callback callback, final int generation) {
         WifiManager.MulticastLock lock = null;
         MulticastSocket local = null;
         try {
@@ -108,7 +116,7 @@ public final class SsdpDiscovery {
             InetAddress group = InetAddress.getByName(SSDP_ADDRESS);
 
             // 连发两轮：不少电视会丢掉第一个 M-SEARCH
-            for (int round = 0; round < 2 && running; round++) {
+            for (int round = 0; round < 2 && shouldContinueRound(generation, activeGeneration); round++) {
                 for (String target : SEARCH_TARGETS) {
                     byte[] data = buildSearch(target).getBytes("UTF-8");
                     local.send(new DatagramPacket(data, data.length, group, SSDP_PORT));
@@ -116,12 +124,12 @@ public final class SsdpDiscovery {
                 sleep(320);
             }
 
-            callback.onProgress("正在搜索局域网设备…");
+            if (shouldContinueRound(generation, activeGeneration)) callback.onProgress("正在搜索局域网设备…");
 
             Set<String> seen = new HashSet<>();
             byte[] buffer = new byte[4096];
             long deadline = System.currentTimeMillis() + Math.max(2000, timeoutMs);
-            while (running && System.currentTimeMillis() < deadline) {
+            while (shouldContinueRound(generation, activeGeneration) && System.currentTimeMillis() < deadline) {
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                 try {
                     local.receive(packet);
@@ -135,7 +143,7 @@ public final class SsdpDiscovery {
                 if (location.isEmpty() || !seen.add(location)) continue;
                 try {
                     DlnaDevice device = DlnaDevice.fetch(location);
-                    if (device.isUsable() && running) callback.onDevice(device);
+                    if (device.isUsable() && shouldContinueRound(generation, activeGeneration)) callback.onDevice(device);
                 } catch (Throwable t) {
                     // 单个设备描述拉取失败不影响其它设备
                     Logu.w(TAG, "设备描述失败 " + location + "：" + t);
@@ -143,14 +151,16 @@ public final class SsdpDiscovery {
             }
         } catch (Throwable t) {
             Logu.e(TAG, "SSDP 搜索失败：" + t);
-            callback.onProgress("搜索失败，请确认手机与电视在同一 Wi-Fi");
+            if (shouldContinueRound(generation, activeGeneration)) {
+                callback.onProgress("搜索失败，请确认手机与电视在同一 Wi-Fi");
+            }
         } finally {
-            running = false;
+            final boolean stillCurrent = shouldContinueRound(generation, activeGeneration);
+            if (stillCurrent) activeGeneration = 0;
             //正常超时结束也要关：此前只有 cancel() 与异常打断会 close，每轮搜索漏一个 UDP fd，
             //要等 GC 才回收；close 幂等，cancel() 已关过时无副作用。
-            //只关本轮自己持有的 local，并只在静态引用仍指向它时清空：否则上一轮收尾时
-            //若下一轮已经启动，会把新一轮的 socket 关掉/清掉（running 置 false 到 close 之间
-            //有极小窗口，search() 的 running 判重挡不住）。
+            //按轮次收口：只清/关本轮自己的 socket，只结束仍属于本轮的状态与回调；
+            //快速「取消→再搜索」时，旧轮 finally 不能再把新轮的 running/UI 收掉。
             MulticastSocket closing = local;
             if (closing != null && socket == closing) socket = null;
             if (closing != null) {
@@ -163,7 +173,7 @@ public final class SsdpDiscovery {
                 if (lock != null && lock.isHeld()) lock.release();
             } catch (Throwable ignored) {
             }
-            callback.onFinished();
+            if (stillCurrent) callback.onFinished();
         }
     }
 
