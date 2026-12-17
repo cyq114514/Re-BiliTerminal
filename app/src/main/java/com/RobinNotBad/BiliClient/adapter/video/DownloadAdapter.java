@@ -123,8 +123,7 @@ public class DownloadAdapter extends RecyclerView.Adapter<DownloadAdapter.Downlo
         DownloadSection section = downloadList.get(position);
         holder.show(section, context);
 
-        DownloadSection active = DownloadService.section;
-        if ("downloading".equals(section.state) && active != null && active.id == section.id) {
+        if (DownloadService.isTaskRunning(section.id)) {
             holder.showProgress(DownloadService.state, DownloadService.percent);
         } else {
             holder.showProgress(null, -1);
@@ -191,14 +190,14 @@ public class DownloadAdapter extends RecyclerView.Adapter<DownloadAdapter.Downlo
             title.setText(section.name_short);
             switch (section.state) {
                 case "error":
-                    extra.setText("下载出错");
+                    extra.setText("下载失败 · 点此重试");
                     break;
                 case "none":
                     extra.setText("等待下载");
                     break;
                 case "downloading":
-                    if (DownloadService.section == null)
-                        extra.setText("下载中断");
+                    extra.setText(DownloadService.isTaskRunning(section.id)
+                            ? "下载中" : "下载中断 · 点此重试");
                     break;
                 default:
                     extra.setText("未知状态？");

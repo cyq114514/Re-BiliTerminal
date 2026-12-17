@@ -35,6 +35,7 @@ import com.RobinNotBad.BiliClient.util.CompletedDownload;
 import com.RobinNotBad.BiliClient.util.Mp4Resume;
 import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.DownloadDestination;
+import com.RobinNotBad.BiliClient.util.DashTrackCheckpoint;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
 import com.RobinNotBad.BiliClient.util.Logu;
@@ -55,20 +56,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Timer;
 import java.util.TimerTask;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.HttpUrl;
 import okhttp3.Response;
 
 public class DownloadService extends Service {
     public static volatile boolean started;
-    /** 同一时刻只允许一个下载 worker：START_STICKY 重投递/失败重试/重复 start 都会再进 onStartCommand */
-    private static final AtomicBoolean WORKER_RUNNING = new AtomicBoolean(false);
+    /** 同一时刻只有一个 worker；新服务等旧 worker 结束后接管，而不是丢掉其启动请求。 */
+    private static final DownloadWorkerGate<DownloadService> WORKERS = new DownloadWorkerGate<>();
+    private int latestStartId;
     public static volatile int exitCode;
     public static volatile float percent = -1;
     public static volatile String state;
     public static volatile DownloadSection section;
-    private static long firstDown;
+    private static long firstDown = -1;
 
     /**
      * 下载库常驻单例。原来每个静态方法都新建一次 DownloadSqlHelper 并在结束时 close，
@@ -113,14 +114,21 @@ public class DownloadService extends Service {
     private static Mp4Resume currentMp4;
     // 服务销毁时不能误取消下一实例的任务。
     private volatile Mp4Resume ownedMp4;
+    private static DashQueueTransfer currentDash;
+    private volatile DashQueueTransfer ownedDash;
 
     static boolean resumeEnabled(DownloadSection task) {
-        return task != null && "video".equals(task.downloadType) && "video_single".equals(task.type)
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.DOWNLOAD_MP4_RESUME, false);
+        return task != null && "video".equals(task.downloadType)
+                && ("video_single".equals(task.type) || "video_multi".equals(task.type))
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.DOWNLOAD_MP4_RESUME, true);
     }
 
     private boolean transferActive() {
-        return started && !stopping;
+        return !stopping;
+    }
+
+    private boolean attemptActive(Mp4Resume mp4, DashQueueTransfer dash) {
+        return transferActive() && (mp4 == null || mp4.get()) && (dash == null || dash.get());
     }
 
     public DownloadService() {
@@ -169,19 +177,16 @@ public class DownloadService extends Service {
         Logu.d("onStartCommand");
         startForeground(FOREGROUND_ID, statusBuilder.build());
 
-        //START_STICKY 进程级重启时 intent 为 null：static 标记已复位，若不恢复 started，
-        //下面的 worker 会立即空转退出，队列永久卡在 downloading 且服务空占前台
-        if (serviceIntent == null) {
+        synchronized (DownloadService.class) {
+            latestStartId = startId;
             started = true;
+            if (!WORKERS.acquire(this)) return Service.START_STICKY;
         }
+        runWorker();
+        return Service.START_STICKY;
+    }
 
-        //重复进入 onStartCommand（START_STICKY 进程级重启、失败重试、重复 start）时不再起第二个 worker：
-        //两个 worker 会同时扫同一张 download 表，重复下载同一条目、互相删对方正在写的目录
-        if (!WORKER_RUNNING.compareAndSet(false, true)) {
-            Logu.w("download", "已有下载 worker 在运行，忽略重复启动");
-            return Service.START_STICKY;
-        }
-
+    private void runWorker() {
         exitCode = ERR_UNKNOWN;
         exitMessage = null;
         latestCacheIntent = null;
@@ -196,11 +201,17 @@ public class DownloadService extends Service {
             while (!failed && transferActive()) {
                 DownloadSection section_tmp;
                 final Mp4Resume resume;
+                final DashQueueTransfer dash;
                 synchronized (DownloadService.class) {
-                    section_tmp = getFirst();
+                    section_tmp = getFirst(true);
                     resume = resumeEnabled(section_tmp)
                             ? new Mp4Resume(getCacheDir(), section_tmp.id, this::transferActive) : null;
+                    dash = section_tmp != null && "video_dash".equals(section_tmp.downloadType)
+                            ? new DashQueueTransfer(section_tmp.id, this::transferActive) : null;
                     currentMp4 = ownedMp4 = resume;
+                    currentDash = ownedDash = dash;
+                    if (section_tmp != null) toastState("获取下载链接");
+                    section = section_tmp;
                 }
                 long mp4Size = 0;
                 if (section_tmp == null) {
@@ -209,9 +220,10 @@ public class DownloadService extends Service {
                 }
 
                 // 作用域覆盖取流、附件、候选重试及最后一次读响应体，所有 continue 也必须解绑。
-                try (NetworkCallScope.Binding ignored = resume == null ? null : resume.bind()) {
-                if (resume != null && !resume.get()) continue;
-                section = section_tmp;
+                try (NetworkCallScope.Binding ignored = resume != null ? resume.bind() : dash != null ? dash.bind() : null) {
+                if (!attemptActive(resume, dash)) continue;
+                setState(section_tmp.id, "downloading");
+                refreshDownloadList();
                 //本轮的任务引用：onDestroy 会把静态 section 置 null，worker 必须只认这个局部值
                 final DownloadSection task = section_tmp;
                 long mediaDurationMs = 0;   //歌词匹配用：本条的媒体时长（取流时拿到）
@@ -253,11 +265,8 @@ public class DownloadService extends Service {
                         if (urls_audio.isEmpty() && data.audioUrl != null && !data.audioUrl.isEmpty())
                             urls_audio.add(data.audioUrl);
                     } else if ("video_pgc".equals(task.downloadType)) {
-                        //番剧缓存：pgc/player/web/v2/playurl（PiliPlus 同款），返回 durl 分段 mp4，
-                        //音视频已混合，不需要 remux。落盘仍走 type=video_single 的既有分支。
-                        //注意 getBangumi 目前只暴露 durl 第 1 段的 CDN 候选列表（与在线播放同口径），
-                        //多分段番剧可能只下到第一段，见变更记录「已知限制」。
-                        PlayerApi.getBangumi(data);
+                        // 番剧缓存必须是完整混流单文件；播放用地址不能直接当完整缓存。
+                        PlayerApi.getBangumiForDownload(data);
                         urls_video = new ArrayList<>(data.videoUrls);
                         if (urls_video.isEmpty() && data.videoUrl != null && !data.videoUrl.isEmpty())
                             urls_video.add(data.videoUrl);
@@ -276,7 +285,7 @@ public class DownloadService extends Service {
                     url_danmaku = data.danmakuUrl;
                     mediaDurationMs = data.durationMs;
                 } catch (JSONException e) {
-                    if (resume != null && !resume.get()) continue;
+                    if (!attemptActive(resume, dash)) continue;
                     setState(task.id, "error");
                     skippedLinks++;
                     String reason = e instanceof PlayerApi.DownloadQualityUnavailable || e instanceof PlayerApi.SegmentedDownload
@@ -289,14 +298,14 @@ public class DownloadService extends Service {
                     refreshDownloadList();
                     continue;
                 } catch (IOException e) {
-                    if (resume != null && !resume.get()) continue;
+                    if (!attemptActive(resume, dash)) continue;
                     failed = true;
                     exitCode = ERR_NETWORK;
                     setState(task.id, "none");
                     continue;
                 }
 
-                if (resume != null && !resume.get()) continue;
+                if (!attemptActive(resume, dash)) continue;
                 // 已入队或重试的任务也要在写封面、拉双轨之前检查。
                 if (dashCache && urls_audio != null && !urls_audio.isEmpty()
                         && !MediaMerger.supportsBFrameMuxing()) {
@@ -307,10 +316,6 @@ public class DownloadService extends Service {
                 }
 
                 try {
-                    setState(task.id, "downloading");
-                    percent = 0;
-                    refreshDownloadList();
-
                     File file_sign = null;
                     File coverFile = null;
 
@@ -343,11 +348,11 @@ public class DownloadService extends Service {
                             if (!task.isAudioOnly() && !thirdCache) {
                                 toastState("下载字幕");
                                 downSubtitles(task.aid, task.cid, path_single);
-                                if (resume != null && !resume.get()) continue;
+                                if (!attemptActive(resume, dash)) continue;
 
                                 toastState("下载弹幕");
                                 downDanmaku(url_danmaku, new File(path_single, "danmaku.xml"));
-                                if (resume != null && !resume.get()) continue;
+                                if (!attemptActive(resume, dash)) continue;
                             }
 
                             // 根据下载类型选择下载内容
@@ -361,7 +366,8 @@ public class DownloadService extends Service {
                                     continue;
                                 }
                             } else if ("video_dash".equals(task.downloadType)) {
-                                result = downloadDashPair(urls_video, urls_audio, path_single);
+                                result = downloadDashPair(urls_video, urls_audio, path_single, task, dash);
+                                if (result != NORMAL && !attemptActive(resume, dash)) continue;
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
@@ -419,9 +425,11 @@ public class DownloadService extends Service {
                             if (!task.isAudioOnly()) {
                                 toastState("下载字幕");
                                 downSubtitles(task.aid, task.cid, path_page);
+                                if (!attemptActive(resume, dash)) continue;
 
                                 toastState("下载弹幕");
                                 downDanmaku(url_danmaku, new File(path_page, "danmaku.xml"));
+                                if (!attemptActive(resume, dash)) continue;
                             }
 
                             // 根据下载类型选择下载内容
@@ -435,7 +443,8 @@ public class DownloadService extends Service {
                                     continue;
                                 }
                             } else if ("video_dash".equals(task.downloadType)) {
-                                result = downloadDashPair(urls_video, urls_audio, path_page);
+                                result = downloadDashPair(urls_video, urls_audio, path_page, task, dash);
+                                if (result != NORMAL && !attemptActive(resume, dash)) continue;
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
@@ -444,7 +453,9 @@ public class DownloadService extends Service {
                                 }
                             } else {
                                 toastState("下载视频");
-                                result = downFile(urls_video, new File(path_page, "video.mp4"), true);
+                                result = downFile(urls_video, new File(path_page, "video.mp4"), true,
+                                        resume, task, mp4Size);
+                                if (result != NORMAL && !attemptActive(resume, dash)) continue;
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
@@ -462,7 +473,7 @@ public class DownloadService extends Service {
                     }
 
                     // 已经替换的成品必须移除标记，即使停止或删除恰好发生在 rename 之后。
-                    if (resume == null && !transferActive()) break;
+                    if (resume == null && dash == null && !transferActive()) break;
                     state = SAVING;
                     if (file_sign != null && file_sign.exists() && !file_sign.delete()) {
                         failed = true;
@@ -476,7 +487,7 @@ public class DownloadService extends Service {
                         final File destination = file_sign.getParentFile();
                         CenterThreadPool.run(() -> saveLyricsToCache(task, destination, duration));
                     }
-                    if (!completeSection(task.id, resume)) continue;
+                    if (!completeSection(task.id, resume, dash)) continue;
                     latestCacheIntent = cacheIntent(task.isAudioOnly());
                     notifyResult("下载完成", "下载成功：\n" + task.name_short,
                             (int) (task.id % 100) + 100, latestCacheIntent);
@@ -486,16 +497,21 @@ public class DownloadService extends Service {
                     // 可播放文件已发布，取消或下载不到封面都不能让它重新变成失败任务。
                     if (coverFile != null && saveOptionalCover(task, coverFile)) refreshLocalList();
                 } catch (IOException e) {
+                    if (!transferActive() || (resume != null && resume.isDeleted())
+                            || (dash != null && dash.isDeleted())) continue;
                     failed = true;
                     exitCode = ERR_FILE;
                     setState(task.id, "error");
                 }
                 } finally {
-                    if (resume != null) {
-                        resume.stop();
-                        synchronized (DownloadService.class) {
-                            currentMp4 = ownedMp4 = null;
-                        }
+                    if (resume != null) resume.stop();
+                    if (dash != null) dash.stop();
+                    synchronized (DownloadService.class) {
+                        // 删除可能恰好发生在写入之间，写入方退出后再清自己那份暂存。
+                        if (dash != null && dash.isDeleted()) DashTrackCheckpoint.discard(getFilesDir(), dash.id);
+                        currentMp4 = ownedMp4 = null;
+                        currentDash = ownedDash = null;
+                        section = null;
                     }
                 }
             }
@@ -527,7 +543,7 @@ public class DownloadService extends Service {
                         exitMessage = "合并音视频需要 Android 7.1 以上，请选普通清晰度缓存";
                         break;
                     case ERR_DASH_NO_SPACE:
-                        exitMessage = "合并音视频失败：空间不足，请清理空间或选择较低清晰度";
+                        exitMessage = "缓存音视频失败：空间不足，请清理空间或选择较低清晰度";
                         break;
                     case ERR_DASH_NO_TRACK:
                         exitMessage = "合并音视频失败：找不到可用的音轨或视频轨";
@@ -545,9 +561,8 @@ public class DownloadService extends Service {
                 //worker 内任何未预料的异常都必须在这里收口：交给线程池只会弹个提示，
                 //而 started 会一直为 true，之后所有下载入口都提示"队列已在进行中"，只能杀进程恢复
                 exitCode = ERR_UNKNOWN;
-                exitMessage = "下载失败：" + t;
-                Logu.e("download", "下载 worker 异常退出：" + t);
-                t.printStackTrace();
+                exitMessage = "下载中断，请在下载列表重试";
+                Logu.e("download", "下载 worker 异常退出：" + t.getClass().getSimpleName());
                 section = null;
                 refreshDownloadList();
             } finally {
@@ -556,31 +571,27 @@ public class DownloadService extends Service {
                 if (!queueDrained && !stopping && exitMessage != null) {
                     exitMessage = DownloadFailureSummary.onTerminalFailure(summarizeFailures, skippedLinks, exitMessage);
                 }
-                //无论正常/异常/被取消，都必须复位状态并让服务退出，否则前台通知常驻
-                started = false;
-                synchronized (DownloadService.class) {
-                    currentMp4 = null;
-                }
-                WORKER_RUNNING.set(false);
-                //收尾瞬间可能刚好有新任务插入（插入线程与 worker 抢跑）：直接 stopSelf 会让那条任务
-                //永远没人处理（现象是「点了缓存没反应」）。先看一眼队列，还有活就接着干。
-                DownloadSection pending = null;
-                try {
-                    pending = getFirst();
-                } catch (Throwable ignored) {
-                }
-                if (pending != null && queueDrained && !stopping) {
-                    if (exitCode == ERR_JSON) notifyResult("下载结束", exitMessage, 2, queueIntent);
-                    Logu.w("download", "收尾时发现新任务，继续处理 id=" + pending.id);
-                    started = true;
-                    start(-1);
-                } else {
-                    stopSelf();
-                }
+                finishWorker(queueDrained);
             }
         });
+    }
 
-        return Service.START_STICKY;
+    private void finishWorker(boolean queueDrained) {
+        final DownloadService successor;
+        synchronized (DownloadService.class) {
+            // 查询和释放 lease 都在 start/retry 的同一锁内。已插入但尚未来得及 start 的行，
+            // 不是本 worker 继续处理，就是随后的 start 拿到一份新 lease。
+            // Later terminal failure must not strand a retry the user already queued.
+            boolean keep = (queueDrained || firstDown >= 0) && !stopping && !WORKERS.hasSuccessor()
+                    && getFirst(false) != null;
+            successor = WORKERS.finish(this, keep);
+            started = successor != null;
+            if (successor == null) stopSelfResult(latestStartId);
+        }
+        if (successor != null) {
+            if (queueDrained && exitCode == ERR_JSON) notifyResult("下载结束", exitMessage, 2, queueIntent);
+            successor.runWorker();
+        }
     }
 
     private void toastState(String newState) {
@@ -744,40 +755,37 @@ public class DownloadService extends Service {
         }
     }
 
-    /**
-     * DASH 双流下载：视频、音频各下一份，再用 MediaMerger remux 成单个 video.mp4。
-     *
-     * <p>临时文件统一在 finally 里清理——合并失败保留分轨没有消费方（本地列表只认 video.mp4），
-     * 反而会占空间；任务已按 error 落库，重新下载即可。
-     *
-     * @return NORMAL 成功；否则返回错误码（由调用方落 error 状态）
-     */
-    private int downloadDashPair(List<String> urls_video, List<String> urls_audio, File targetDir) throws IOException {
-        File videoTmp = new File(targetDir, "video_dash_tmp.mp4");
-        File audioTmp = new File(targetDir, "audio_dash_tmp.m4a");
-        File merged = new File(targetDir, "video.mp4");
-        File mergedPart = null;
+    /** Retain each verified track until the paired output has been published successfully. */
+    private int downloadDashPair(List<String> urlsVideo, List<String> urlsAudio, File targetDir,
+                                 DownloadSection task, CompletedDownload.Active active) throws IOException {
+        final boolean paired = urlsAudio != null && !urlsAudio.isEmpty();
+        final File merged = new File(targetDir, "video.mp4");
+        final File mergedPart = new File(targetDir, ".dash-merge-" + task.id + ".mp4");
+        DashTrackCheckpoint video = dashTrack(task, paired ? DashTrackCheckpoint.Track.VIDEO
+                : DashTrackCheckpoint.Track.MUXED, active);
         try {
             toastState("下载视频");
-            int result = downFile(urls_video, videoTmp, true);
-            if (result != NORMAL) return result;
+            int videoResult = downloadDashTrack(urlsVideo, video, active);
+            if (videoResult != NORMAL) return videoResult;
+            if (!active.get()) return ERR_UNKNOWN;
 
-            if (urls_audio == null || urls_audio.isEmpty()) {
-                //无音轨（极少见）：视频临时文件直接转正
-                if (!transferActive()) return ERR_UNKNOWN;
+            if (!paired) {
+                // The exact-quality API fallback already contains both tracks.
                 state = SAVING;
-                if (!videoTmp.renameTo(merged)) return ERR_DASH_PUBLISH;
-                return NORMAL;
+                CompletedDownload.Result result = video.publishMuxed(merged, null);
+                if (result == CompletedDownload.Result.OK) return NORMAL;
+                return result == CompletedDownload.Result.CANCELED ? ERR_UNKNOWN : ERR_DASH_PUBLISH;
             }
 
+            DashTrackCheckpoint audio = dashTrack(task, DashTrackCheckpoint.Track.AUDIO, active);
             toastState("下载音频");
-            int audioResult = downFile(urls_audio, audioTmp, true);
+            int audioResult = downloadDashTrack(urlsAudio, audio, active);
             if (audioResult != NORMAL) return audioResult;
+            if (!active.get()) return ERR_UNKNOWN;
 
-            mergedPart = File.createTempFile(".dash-", ".mp4", targetDir);
             toastState("合并音视频");
-            int mergeResult = MediaMerger.mergeAv(videoTmp, audioTmp, mergedPart,
-                    ratio -> percent = dashMergePercent(ratio), () -> !transferActive(),
+            int mergeResult = MediaMerger.mergeAv(video.sourceFile(), audio.sourceFile(), mergedPart,
+                    ratio -> percent = dashMergePercent(ratio), () -> !active.get(),
                     () -> state = FINALIZING);
             if (mergeResult != MediaMerger.RESULT_OK) {
                 Logu.e("download", "DASH 合并失败（" + mergeResult + "）");
@@ -789,15 +797,63 @@ public class DownloadService extends Service {
                     default: return ERR_DASH_MERGE;
                 }
             }
-            if (!transferActive()) return ERR_UNKNOWN;
             state = SAVING;
-            if (mergedPart.length() <= 0 || !mergedPart.renameTo(merged)) return ERR_DASH_PUBLISH;
-            return NORMAL;
+            synchronized (active) {
+                if (!active.get()) return ERR_UNKNOWN;
+                if (mergedPart.length() <= 0 || !mergedPart.renameTo(merged)) return ERR_DASH_PUBLISH;
+                active.onPublished();
+                return NORMAL;
+            }
         } finally {
-            if (mergedPart != null) mergedPart.delete();
-            videoTmp.delete();
-            audioTmp.delete();
+            mergedPart.delete();
         }
+    }
+
+    private DashTrackCheckpoint dashTrack(DownloadSection task, DashTrackCheckpoint.Track track,
+                                           CompletedDownload.Active active) {
+        return new DashTrackCheckpoint(getFilesDir(), task.id, task.aid, task.cid, task.qn, track, active);
+    }
+
+    private int downloadDashTrack(List<String> urls, DashTrackCheckpoint track, CompletedDownload.Active active) {
+        if (urls == null || urls.isEmpty()) return ERR_NETWORK;
+        ArrayList<MediaSource> sources = new ArrayList<>(urls.size());
+        MediaSource resume = null;
+        for (String url : urls) {
+            MediaSource source = resolveMediaSource(url, true);
+            if (source == null) continue;
+            HttpUrl parsed = HttpUrl.parse(source.url);
+            if (parsed == null) continue;
+            if (resume == null && track.canContinue(parsed)) resume = source;
+            else sources.add(source);
+        }
+        // Candidate ordering can change on a fresh playurl. Prefer the same representation.
+        if (resume != null) sources.add(0, resume);
+        for (MediaSource source : sources) {
+            if (!active.get()) return ERR_UNKNOWN;
+            final HttpUrl url = HttpUrl.parse(source.url);
+            if (url == null) continue;
+            DashTrackCheckpoint.Fetch fetch = extra -> {
+                ArrayList<String> headers = buildDownloadHeaders(source.trusted, null);
+                headers.addAll(extra);
+                return NetWorkUtil.getMediaOnce(source.url, headers);
+            };
+            CompletedDownload.Progress progress = (done, total) ->
+                    percent = total > 0 ? dashMergePercent((float) ((double) done / total)) : 0;
+            DashTrackCheckpoint.Result result = track.download(url, fetch, progress);
+            if (result == DashTrackCheckpoint.Result.INTERRUPTED && active.get())
+                result = track.download(url, fetch, progress); // same URL, at most one immediate resume
+            switch (result) {
+                case OK: return NORMAL;
+                case CANCELED: return ERR_UNKNOWN;
+                case FILE_ERROR: return ERR_FILE;
+                case NO_SPACE: return ERR_DASH_NO_SPACE;
+                // Preserve the verifiable prefix for the next queue retry instead of
+                // discarding almost an entire track to start an unrelated candidate.
+                case INTERRUPTED: return ERR_NETWORK;
+                default: break;
+            }
+        }
+        return ERR_NETWORK;
     }
 
     // 尚未写完 MP4 文件尾或发布最终文件时，不提前显示 100%。
@@ -859,11 +915,11 @@ public class DownloadService extends Service {
                         extra -> {
                             ArrayList<String> headers = buildDownloadHeaders(source.trusted, null);
                             headers.addAll(extra);
-                            return NetWorkUtil.get(source.url, headers);
+                            return NetWorkUtil.getMediaOnce(source.url, headers);
                         }, file, (done, total) -> percent = total > 0 ? Math.min(.99f, 1f * done / total) : 0);
                 if (saved == CompletedDownload.Result.CANCELED) return ERR_UNKNOWN;
-                result = saved == CompletedDownload.Result.OK ? NORMAL
-                        : saved == CompletedDownload.Result.FILE_ERROR ? ERR_FILE : ERR_NETWORK;
+                if (saved == CompletedDownload.Result.FILE_ERROR) return ERR_FILE;
+                result = saved == CompletedDownload.Result.OK ? NORMAL : ERR_NETWORK;
             }
             if (result == NORMAL) return NORMAL;
             lastResult = result;
@@ -1145,36 +1201,32 @@ public class DownloadService extends Service {
     public void onDestroy() {
         Logu.d("结束");
 
-        // Worker normal/error shutdown clears started before stopSelf. Never delete a cache
-        // directory on cancel: it may already contain valid media from a previous download.
-        final boolean canceledByUser = started;
         stopping = true;
-        Mp4Resume pendingMp4 = ownedMp4;
-        if (pendingMp4 != null) pendingMp4.stop();
-        started = false;
-        percent = -1;
-        state = null;
-
-        if (notifyTimer != null)
-            notifyTimer.cancel();
-        notifyTimer = null;
-
-        if (exitMessage == null)
-            exitMessage = "下载服务已退出";
-
-        Logu.d("退出下载服务");
-        //无论是否还有未完成条目都要发总结通知：worker 正常收尾时会把 section 置 null，
-        //此前只有 section != null 才通知，成功/失败汇总全部丢失
-        final DownloadSection pendingSection = section;
-        section = null;
-
-        CenterThreadPool.run(() -> {
-            if (pendingSection != null && canceledByUser) {
-                // A task does not own its destination directory or previously published media.
-                // Each transfer removes only its own staged file as it stops.
-                setState(pendingSection.id, "none");
+        final Mp4Resume pendingMp4;
+        final DashQueueTransfer pendingDash;
+        synchronized (DownloadService.class) {
+            pendingMp4 = ownedMp4;
+            pendingDash = ownedDash;
+            WORKERS.stopWaiting(this);
+            if (WORKERS.owner() == this) {
+                started = WORKERS.hasSuccessor();
+                percent = -1;
+                state = null;
+                section = null;
             }
-            notifyExit(exitMessage);
+        }
+        if (pendingMp4 != null) pendingMp4.stop();
+        if (pendingDash != null) pendingDash.stop();
+
+        if (notifyTimer != null) notifyTimer.cancel();
+        notifyTimer = null;
+        if (exitMessage == null) exitMessage = "下载服务已退出";
+
+        // 崩溃或停服务留下的下载中行仍可重试；旧服务不能异步把新 worker 的进度写回 none。
+        CenterThreadPool.run(() -> {
+            synchronized (DownloadService.class) {
+                if (!started) notifyExit(exitMessage);
+            }
             refreshDownloadList();
         });
 
@@ -1205,37 +1257,14 @@ public class DownloadService extends Service {
         }
     }
 
-    public static DownloadSection getFirst() {
-        Cursor cursor = null;
-        try {
-            SQLiteDatabase database = getDownloadDbHelper().getReadableDatabase();
-
-            if (firstDown >= 0) {
-                cursor = database.rawQuery("select * from download where id=? limit 1",
-                        new String[]{String.valueOf(firstDown)});
-                if (cursor != null && cursor.getCount() == 0) {
-                    //指定的行已被删除（如刚被用户移除）：必须回退全表查询继续队列，
-                    //否则直接 return null 让整个下载静默停止
-                    cursor.close();
-                    cursor = null;
-                }
-            }
-            if (cursor == null)
-                cursor = database.rawQuery("select * from download where state!=? limit 1", new String[]{"error"});
-
-            firstDown = -1;
-
-            if (cursor == null || cursor.getCount() == 0)
-                return null;
-
-            cursor.moveToFirst();
-            return new DownloadSection(cursor);
+    private static DownloadSection getFirst(boolean consumePriority) {
+        long preferred = firstDown;
+        if (consumePriority) firstDown = -1;
+        try (Cursor cursor = DownloadSqlHelper.nextTask(getDownloadDbHelper().getReadableDatabase(), preferred)) {
+            return cursor.moveToFirst() ? new DownloadSection(cursor) : null;
         } catch (Exception e) {
             MsgUtil.err(e);
             return null;
-        } finally {
-            if (cursor != null)
-                cursor.close();
         }
     }
 
@@ -1271,47 +1300,65 @@ public class DownloadService extends Service {
         }
     }
 
-    /** 新的单文件任务按 ID 取消；旧下载类型保留停止服务的处理方式。 */
-    public static synchronized boolean needsServiceStop(long id) {
+    public static boolean isTaskRunning(long id) {
         DownloadSection active = section;
-        return started && currentMp4 == null && active != null && active.id == id;
+        return started && active != null && active.id == id;
     }
 
-    private static synchronized boolean completeSection(long id, Mp4Resume resume) {
+    /** MP4、DASH 可按 ID 取消，其余下载类型仍由旧服务停止路径处理。 */
+    public static synchronized boolean needsServiceStop(long id) {
+        return isTaskRunning(id) && currentMp4 == null && currentDash == null;
+    }
+
+    /** 下载中是持久化状态，不代表进程仍持有该任务；只禁止重启实际进行中的这一项。 */
+    public static synchronized void retry(long id) {
+        if (isTaskRunning(id)) {
+            MsgUtil.showMsg("这项正在下载");
+            return;
+        }
+        try {
+            int changed = DownloadSqlHelper.requeue(getDownloadDbHelper().getWritableDatabase(), id);
+            if (changed == 0) {
+                MsgUtil.showMsg("下载任务已移除");
+                return;
+            }
+        } catch (RuntimeException failure) {
+            MsgUtil.err(failure);
+            return;
+        }
+        if (started) {
+            firstDown = id;
+            MsgUtil.showMsg("已排入重试");
+        } else {
+            start(id);
+        }
+    }
+
+    private static synchronized boolean completeSection(long id, Mp4Resume resume, DashQueueTransfer dash) {
         // 用户删除先拿到锁时不再发成功通知。正常出队仍允许下载可选封面。
-        if (resume != null && resume.isDeleted()) return false;
-        removeRow(id);
-        return true;
+        if ((resume != null && resume.isDeleted()) || (dash != null && dash.isDeleted())) return false;
+        return removeRow(id, true);
     }
 
     public static synchronized void deleteSection(long id) {
         if (currentMp4 != null) currentMp4.cancel(id);
-        removeRow(id);
+        final boolean dashActive = currentDash != null && currentDash.id == id;
+        if (dashActive) currentDash.delete();
+        removeRow(id, !dashActive);
     }
 
-    private static void removeRow(long id) {
+    private static boolean removeRow(long id, boolean discardDash) {
+        boolean removed = getDownloadDbHelper().getWritableDatabase()
+                .delete("download", "id=?", new String[]{String.valueOf(id)}) != 0;
         Mp4Resume.discard(BiliTerminal.context.getCacheDir(), id);
-        try {
-            getDownloadDbHelper().getWritableDatabase()
-                    .execSQL("delete from download where id=?", new Object[]{id});
-        } catch (Exception e) {
-            MsgUtil.err(e);
-        }
+        if (discardDash) DashTrackCheckpoint.discard(BiliTerminal.context.getFilesDir(), id);
+        return removed;
     }
 
     public static synchronized void clear() {
         ArrayList<DownloadSection> items = getAll();
-        if (items != null) {
-            for (DownloadSection item : items) {
-                if (currentMp4 != null) currentMp4.cancel(item.id);
-                Mp4Resume.discard(BiliTerminal.context.getCacheDir(), item.id);
-            }
-        }
-        try {
-            getDownloadDbHelper().getWritableDatabase().execSQL("delete from download", new Object[]{});
-        } catch (Exception e) {
-            MsgUtil.err(e);
-        }
+        if (items == null) return;
+        for (DownloadSection item : items) deleteSection(item.id);
     }
 
     public static void setState(long id, String state) {
@@ -1669,10 +1716,17 @@ public class DownloadService extends Service {
         firstDown = first;
 
         Context context = BiliTerminal.context;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            context.startForegroundService(new Intent(context, DownloadService.class));
-        else
-            context.startService(new Intent(context, DownloadService.class));
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                context.startForegroundService(new Intent(context, DownloadService.class));
+            else
+                context.startService(new Intent(context, DownloadService.class));
+        } catch (RuntimeException startFailure) {
+            started = false;
+            firstDown = -1;
+            MsgUtil.showMsg("未能启动下载，请进入下载列表重试");
+            Logu.w("download", "无法启动下载服务：" + startFailure.getClass().getSimpleName());
+        }
     }
 
 }

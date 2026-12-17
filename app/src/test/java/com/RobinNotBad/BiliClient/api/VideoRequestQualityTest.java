@@ -78,6 +78,25 @@ public class VideoRequestQualityTest {
         }
     }
 
+    @Test public void disablingResumeCannotPublishJustOneDurlSegment() throws Exception {
+        JSONObject segmented = mp4(80);
+        segmented.getJSONObject("data").getJSONArray("durl")
+                .put(new JSONObject().put("url", "https://example.org/second.mp4"));
+        PlayerData ordinary = data(80);
+        assertThrows(PlayerApi.SegmentedDownload.class, () -> PlayerApi.getVideo(ordinary, true, url -> segmented));
+        assertTrue(ordinary.videoUrls.isEmpty());
+
+        PlayerData fallback = data(80);
+        assertThrows(PlayerApi.SegmentedDownload.class, () -> PlayerApi.getVideoDashForDownload(fallback,
+                url -> url.contains("&fnval=4048") ? dash("{id:64}") : segmented));
+        assertTrue(fallback.videoUrls.isEmpty());
+        assertTrue(fallback.audioUrls.isEmpty());
+
+        PlayerData playback = data(80);
+        PlayerApi.getVideo(playback, false, url -> segmented);
+        assertEquals("https://example.org/file.mp4", playback.videoUrl);
+    }
+
     @Test public void reusesFreshPrefetchButRefetchesAtPreferredQuality() throws Exception {
         PlayerData data = data(80);
         data.forceProgressMs = 4567;

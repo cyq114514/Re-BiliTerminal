@@ -10,6 +10,25 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 
 public class DownloadSqlHelper extends SQLiteOpenHelper {
 
+    /** Prefer the explicitly retried row, then an interrupted or waiting task in FIFO order. */
+    public static android.database.Cursor nextTask(SQLiteDatabase db, long preferred) {
+        if (preferred >= 0) {
+            android.database.Cursor cursor = db.rawQuery(
+                    "select * from download where id=? and state!=? limit 1",
+                    new String[]{String.valueOf(preferred), "error"});
+            if (cursor.getCount() > 0) return cursor;
+            cursor.close();
+        }
+        return db.rawQuery("select * from download where state!=? order by id limit 1",
+                new String[]{"error"});
+    }
+
+    public static int requeue(SQLiteDatabase db, long id) {
+        android.content.ContentValues row = new android.content.ContentValues();
+        row.put("state", "none");
+        return db.update("download", row, "id=?", new String[]{String.valueOf(id)});
+    }
+
     public static int countFailed(SQLiteDatabase database) {
         try (android.database.Cursor rows = database.rawQuery(
                 "select count(*) from download where state=?", new String[]{"error"})) {
