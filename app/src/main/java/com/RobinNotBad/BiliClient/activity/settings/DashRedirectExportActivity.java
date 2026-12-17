@@ -31,8 +31,8 @@ public final class DashRedirectExportActivity extends Activity {
                 Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".FileProvider", report);
                 Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_STREAM, uri)
-                        .setClipData(ClipData.newRawUri("DASH 诊断报告", uri))
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                share.setClipData(ClipData.newRawUri("DASH 诊断报告", uri));
                 startActivity(Intent.createChooser(share, "导出 DASH 诊断"));
             } catch (RuntimeException unavailable) {
                 Toast.makeText(this, report.getAbsolutePath(), Toast.LENGTH_LONG).show();
