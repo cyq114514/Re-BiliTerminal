@@ -278,8 +278,10 @@ public class BaseActivity extends AppCompatActivity {
      * 这里在 setContentView 后从内容根找主列表/滚动容器统一应用，覆盖所有 BaseActivity 页面；
      * {@link ScreenCenterScroll#apply} 幂等（tag 判重），与各页面已有的手动 apply 不冲突。
      */
+    protected boolean applyScreenCenterInsets() { return true; }
+
     private void applyScreenCenterFromRoot() {
-        if (!ScreenCenterScroll.enabled()) return;
+        if (!applyScreenCenterInsets() || !ScreenCenterScroll.enabled()) return;
         try {
             ScreenCenterScroll.applyFromRoot(findViewById(android.R.id.content));
         } catch (Throwable ignored) {
