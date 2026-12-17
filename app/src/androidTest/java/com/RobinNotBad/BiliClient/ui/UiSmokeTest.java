@@ -184,7 +184,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, SharedPreferencesUtil.PLAYER_UI_STYLE,
                 SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, SharedPreferencesUtil.NEW_UI_DESIGN,
                 ScreenProfile.KEY_ROUND_ENABLED, ScreenProfile.KEY_MODE, SharedPreferencesUtil.MENU_SORT,
-                SharedPreferencesUtil.mid, "menu_popular", "menu_hotsearch", "menu_short_video", "menu_bangumi"
+                SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, SharedPreferencesUtil.mid, "menu_popular", "menu_hotsearch", "menu_short_video", "menu_bangumi"
         };
         try {
             // Guest login occupies index 0; Settings is first on page 2, after five public pages.
@@ -193,6 +193,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
                     .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true)
                     .putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO)
+                    .putInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, Integer.MAX_VALUE)
                     .putLong(SharedPreferencesUtil.mid, 0)
                     .putString(SharedPreferencesUtil.MENU_SORT,
                             "recommend;popular;hotsearch;short_video;bangumi;settings;search;local")
@@ -203,78 +204,70 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             assertTrue("全新启用 Qookie 必须打开轮盘偏好",
                     prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
             Intent intent = new Intent(context, MenuActivity.class);
-            try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
-                if (!round) {
-                    assertRootVisible(name, scenario, 8000);
+            if (!round) {
+                assertSquareStandardMenu(name);
+            } else try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
+                Field page = MenuActivity.class.getDeclaredField("wheelPage");
+                page.setAccessible(true);
+                int[] target = new int[2];
+                int[] next = new int[2];
+                int[] prev = new int[2];
+                long deadline = SystemClock.uptimeMillis() + 8000;
+                AtomicBoolean ready = new AtomicBoolean();
+                while (!ready.get() && SystemClock.uptimeMillis() < deadline) {
+                    wake();
                     scenario.onActivity(activity -> {
-                        View grid = activity.findViewById(R.id.menu_grid);
-                        assertTrue("方屏保留标准菜单，且菜单有实际可见区域",
-                                grid.isShown() && grid.getGlobalVisibleRect(new Rect()));
-                        assertTrue("方屏保留原标题栏", activity.findViewById(R.id.top).isShown());
+                        WheelMenuView wheel = findWheel(activity.getWindow().getDecorView());
+                        if (wheel == null || !wheel.isShown() || wheel.getWidth() <= 0
+                                || wheel.getHeight() <= 0 || wheel.getScaleX() < .995f) return;
+                        assertTrue("轮盘启用后不显示普通菜单", !activity.findViewById(R.id.menu_grid).isShown());
+                        assertTrue("全屏轮盘不显示原顶栏", !activity.findViewById(R.id.top).isShown());
+                        wheelSlotCenter(wheel, 4, next);
+                        wheelSlotCenter(wheel, 0, prev);
+                        wheelSlotCenter(wheel, 1, target);
+                        ready.set(true);
                     });
-                    awaitMenuFrame(scenario);
-                    capture(name);
-                } else {
-                    Field page = MenuActivity.class.getDeclaredField("wheelPage");
-                    page.setAccessible(true);
-                    int[] target = new int[2];
-                    int[] next = new int[2];
-                    int[] prev = new int[2];
-                    long deadline = SystemClock.uptimeMillis() + 8000;
-                    AtomicBoolean ready = new AtomicBoolean();
-                    while (!ready.get() && SystemClock.uptimeMillis() < deadline) {
-                        wake();
-                        scenario.onActivity(activity -> {
-                            WheelMenuView wheel = findWheel(activity.getWindow().getDecorView());
-                            if (wheel == null || !wheel.isShown() || wheel.getWidth() <= 0
-                                    || wheel.getHeight() <= 0 || wheel.getScaleX() < .995f) return;
-                            assertTrue("轮盘启用后不显示普通菜单", !activity.findViewById(R.id.menu_grid).isShown());
-                            assertTrue("全屏轮盘不显示原顶栏", !activity.findViewById(R.id.top).isShown());
-                            wheelSlotCenter(wheel, 4, next);
-                            wheelSlotCenter(wheel, 0, prev);
-                            wheelSlotCenter(wheel, 1, target);
-                            ready.set(true);
-                        });
-                        if (!ready.get()) SystemClock.sleep(100);
-                    }
-                    assertTrue("圆屏 Qookie 轮盘未就绪", ready.get());
-                    assertWheelPage(scenario, page, 0);
-                    awaitMenuFrame(scenario);
-                    capture(name + "-first");
-                    assertTrue("无法点击下翻", device.click(next[0], next[1]));
-                    assertWheelPage(scenario, page, 1);
-                    awaitMenuFrame(scenario);
-                    capture(name + "-second");
-                    assertTrue("无法点击上翻", device.click(prev[0], prev[1]));
-                    assertWheelPage(scenario, page, 0);
-                    assertTrue("无法再次下翻", device.click(next[0], next[1]));
-                    assertWheelPage(scenario, page, 1);
-                    assertTrue("无法点击第二页设置", device.click(target[0], target[1]));
-                    ActivityLifecycleMonitor monitor = ActivityLifecycleMonitorRegistry.getInstance();
-                    AtomicBoolean routed = new AtomicBoolean();
-                    long routeDeadline = SystemClock.uptimeMillis() + 5000;
-                    while (!routed.get() && SystemClock.uptimeMillis() < routeDeadline) {
-                        wake();
-                        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-                            for (Activity activity : monitor.getActivitiesInStage(Stage.RESUMED)) {
-                                if (activity instanceof SettingMainActivity) {
-                                    routed.set(true);
-                                    activity.finish();
-                                    break;
-                                }
-                            }
-                        });
-                        if (!routed.get()) SystemClock.sleep(100);
-                    }
-                    assertTrue("轮盘第二页点选未进入设置", routed.get());
+                    if (!ready.get()) SystemClock.sleep(100);
                 }
+                assertTrue("圆屏 Qookie 轮盘未就绪", ready.get());
+                assertWheelPage(scenario, page, 0);
+                awaitMenuFrame(scenario);
+                capture(name + "-first");
+                assertTrue("无法点击下翻", device.click(next[0], next[1]));
+                assertWheelPage(scenario, page, 1);
+                awaitMenuFrame(scenario);
+                capture(name + "-second");
+                assertTrue("无法点击上翻", device.click(prev[0], prev[1]));
+                assertWheelPage(scenario, page, 0);
+                assertTrue("无法再次下翻", device.click(next[0], next[1]));
+                assertWheelPage(scenario, page, 1);
+                assertTrue("无法点击第二页设置", device.click(target[0], target[1]));
+                ActivityLifecycleMonitor monitor = ActivityLifecycleMonitorRegistry.getInstance();
+                AtomicBoolean routed = new AtomicBoolean();
+                long routeDeadline = SystemClock.uptimeMillis() + 5000;
+                while (!routed.get() && SystemClock.uptimeMillis() < routeDeadline) {
+                    wake();
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                        for (Activity activity : monitor.getActivitiesInStage(Stage.RESUMED)) {
+                            if (activity instanceof SettingMainActivity) {
+                                routed.set(true);
+                                activity.finish();
+                                break;
+                            }
+                        }
+                    });
+                    if (!routed.get()) SystemClock.sleep(100);
+                }
+                assertTrue("轮盘第二页点选未进入设置", routed.get());
             }
 
             prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false).commit();
             RoundQookie.setStyle(prefs, 2);
             assertTrue("切主题不能覆盖显式关闭",
                     !prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true));
-            try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
+            if (!round) {
+                assertSquareStandardMenu(name + "-disabled");
+            } else try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
                 assertRootVisible(name + "-disabled", scenario, 8000);
                 scenario.onActivity(activity -> {
                     assertTrue("关闭轮盘后恢复普通菜单", activity.findViewById(R.id.menu_grid).isShown());
@@ -296,6 +289,52 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 else edit.remove(key);
             }
             edit.commit();
+        }
+    }
+
+    /**
+     * Launch the actual square menu without ActivityScenario's intermediate EmptyActivity,
+     * which can leave the Wear emulator's Starting window on top of an already resumed menu.
+     */
+    private void assertSquareStandardMenu(String name) throws InterruptedException {
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        ActivityLifecycleMonitor lifecycle = ActivityLifecycleMonitorRegistry.getInstance();
+        AtomicReference<Activity> resumed = new AtomicReference<>();
+        ActivityLifecycleCallback watch = (activity, stage) -> {
+            if (!(activity instanceof MenuActivity)) return;
+            if (stage == Stage.RESUMED) resumed.set(activity);
+            else if (stage == Stage.PAUSED || stage == Stage.DESTROYED) resumed.compareAndSet(activity, null);
+        };
+        inst.runOnMainSync(() -> lifecycle.addLifecycleCallback(watch));
+        try {
+            wake();
+            context.startActivity(new Intent(context, MenuActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Activity menu = awaitRenderedFrame(name, resumed, null);
+            PageActionRunner actions = renderedPageMainThread(resumed, menu);
+            assertRootVisible(name, actions, 8000);
+            CountDownLatch rendered = new CountDownLatch(1);
+            actions.run(activity -> {
+                View decor = activity.getWindow().getDecorView();
+                View grid = activity.findViewById(R.id.menu_grid);
+                assertTrue("方屏菜单没有使用轮盘", findWheel(decor) == null);
+                assertTrue("方屏标准菜单必须真实可见", grid.isShown() && grid.getGlobalVisibleRect(new Rect()));
+                assertTrue("方屏标准标题栏必须可见", activity.findViewById(R.id.top).isShown());
+                decor.postOnAnimation(() -> decor.postOnAnimation(() -> {
+                    if (decor.hasWindowFocus() && grid.isShown()) rendered.countDown();
+                }));
+            });
+            assertTrue("方屏菜单未保持焦点直至绘制", rendered.await(3, TimeUnit.SECONDS));
+            capture(name);
+        } catch (Throwable t) {
+            dumpFailure(name);
+            capture(name + "-FAILED");
+            throw t;
+        } finally {
+            inst.runOnMainSync(() -> {
+                lifecycle.removeLifecycleCallback(watch);
+                Activity current = resumed.get();
+                if (current != null) current.finish();
+            });
         }
     }
 
@@ -706,10 +745,8 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             });
             capture("favorite-video-header");
 
-            scenario.onActivity(activity -> {
-                RecyclerView list = activity.findViewById(R.id.recyclerView);
-                list.scrollToPosition(list.getAdapter().getItemCount() - 1);
-            });
+            // 用真实触摸验证，避免 LinearLayoutManager 的程序滚动与焦点回填掩盖用户行为。
+            swipeFavoriteListUntil(scenario, false);
             awaitFavoriteSearchVisibility(scenario, false);
             scenario.onActivity(activity -> {
                 assertTrue(favoriteLayout(activity).findFirstVisibleItemPosition() > 0);
@@ -717,19 +754,49 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 assertTrue("滚下去以后搜索不能悬在顶部",
                         search == null || !search.getGlobalVisibleRect(new Rect()));
                 assertTrue(activity.findViewById(R.id.pageName).isShown());
-                favoriteLayout(activity).scrollToPositionWithOffset(0, 0);
             });
+            swipeFavoriteListUntil(scenario, true);
             awaitFavoriteSearchVisibility(scenario, true);
             scenario.onActivity(activity -> {
                 View search = activity.findViewById(R.id.favoriteSearchButton);
                 assertNotNull("回到顶部后搜索按钮应恢复", search);
                 assertTrue(search.getGlobalVisibleRect(new Rect()));
+                RecyclerView list = activity.findViewById(R.id.recyclerView);
+                assertTrue("必须回到列表上边界，而不是仅滑回半个表头", !list.canScrollVertically(-1));
             });
+            capture("favorite-video-header-return");
         } catch (Throwable t) {
             if (!new File(shotDir, "favorite-video-header-FAILED.png").exists()) {
                 capture("favorite-video-header-FAILED");
             }
             throw t;
+        }
+    }
+
+    /** 在列表可见范围内沿屏幕中线拖动（圆屏不碰圆角），不改焦点、布局或滚动位置。 */
+    private void swipeFavoriteListUntil(ActivityScenario<Activity> scenario, boolean toTop) {
+        // 离线样本只需要滚出首项；哪怕低 DPI，小幅拖动的 12 次也足够覆盖来回。
+        for (int attempt = 0; attempt < 12; attempt++) {
+            AtomicBoolean reached = new AtomicBoolean();
+            Rect bounds = new Rect();
+            scenario.onActivity(activity -> {
+                RecyclerView list = activity.findViewById(R.id.recyclerView);
+                View search = activity.findViewById(R.id.favoriteSearchButton);
+                boolean shown = search != null && search.getGlobalVisibleRect(new Rect());
+                int first = favoriteLayout(activity).findFirstVisibleItemPosition();
+                boolean searchingForTop = first == 0 && shown && !list.canScrollVertically(-1);
+                boolean pastHeader = first > 0 && !shown;
+                reached.set(toTop ? searchingForTop : pastHeader);
+                assertTrue("列表应在屏幕内可触摸", list.getGlobalVisibleRect(bounds));
+            });
+            if (reached.get()) return;
+            int x = bounds.centerX();
+            int upper = bounds.top + bounds.height() / 4;
+            int maxDrag = Math.round(context.getResources().getDisplayMetrics().density * 80);
+            int lower = Math.min(bounds.bottom - bounds.height() / 5, upper + maxDrag);
+            assertTrue("触摸滑动应被系统注入", device.swipe(x, toTop ? upper : lower,
+                    x, toTop ? lower : upper, 55));
+            device.waitForIdle(750);
         }
     }
 
