@@ -27,13 +27,16 @@ public class SettingQookiePageActivity extends RefreshListActivity {
         list.add(new SettingSection("title", "页面样式", "", "", ""));
         list.add(new SettingSection("divider",
                 "以下为 qookie 页面样式，改后重进对应页面生效。", "", "", ""));
+        list.add(new SettingSection("switch", "显示页面文案",
+                SharedPreferencesUtil.PAGE_ECHO_TIPS,
+                "显示部分页面的回声洞文案。默认关闭，关闭后收起文案留白；重新进入页面后生效。", "false"));
         list.add(new SettingSection("switch", "列表上下内缩",
                 SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE,
-                "开启后列表上下各留一点内缩，首尾卡片可完整滚入屏幕；圆屏默认开，普通/方屏默认关，手动设置后始终尊重你的选择",
-                ScreenProfile.isRoundUi(context) ? "true" : "false"));
+                "开启后列表上下各留一点内缩，首尾卡片可完整滚入屏幕；未手动设置时仅圆屏开启页面文案后自动内缩",
+                Boolean.toString(SharedPreferencesUtil.pageEchoTipsEnabled() && ScreenProfile.isRoundUi(context))));
         list.add(new SettingSection("input_int", "上下内缩距离",
                 SharedPreferencesUtil.SCREEN_CENTER_GAP_DP,
-                "单位 dp，列表上下固定内缩距离；内容可完整滚入不被裁切、供页眉页尾提示留位，默认 40；改后重进页面生效", "40"));
+                "单位 dp，列表上下固定内缩距离；默认 40，与圆屏安全区独立；改后重进页面生效", "40"));
 
         //测37：右缘左滑 qookie 弧形快捷面板（替换旧 2×2 快捷操作）
         list.add(new SettingSection("divider", "", "", "", ""));

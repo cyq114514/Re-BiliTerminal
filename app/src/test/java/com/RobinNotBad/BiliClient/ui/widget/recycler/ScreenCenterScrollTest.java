@@ -66,14 +66,17 @@ public class ScreenCenterScrollTest {
     }
 
     @Test
-    public void insetDefaultsToRoundOnlyAndKeepsExplicitChoice() {
-        //上游复核：普通/方屏不应默认吃到 40dp；圆屏默认开。
-        assertFalse("普通/方屏显式关闭或默认都应为关", ScreenCenterScroll.shouldInset(true, false, false));
-        assertFalse(ScreenCenterScroll.shouldInset(false, false, false));
-        assertTrue("圆屏未显式设置时默认开", ScreenCenterScroll.shouldInset(false, false, true));
-        //用户显式设置后始终尊重：可在普通屏开、也可在圆屏关。
-        assertTrue(ScreenCenterScroll.shouldInset(true, true, false));
-        assertFalse("圆屏显式关闭应尊重用户", ScreenCenterScroll.shouldInset(true, false, true));
+    public void pageTipsDefaultOffRestoresAutomaticSpacing() {
+        assertFalse(ScreenCenterScroll.shouldInset(false, false, true, false));
+        assertFalse(ScreenCenterScroll.shouldInset(false, false, false, false));
+        assertTrue(ScreenCenterScroll.shouldInset(false, false, true, true));
+        assertFalse(ScreenCenterScroll.shouldInset(false, false, false, true));
+    }
+
+    @Test
+    public void explicitInsetIsIndependentOfPageTips() {
+        assertTrue(ScreenCenterScroll.shouldInset(true, true, false, false));
+        assertFalse(ScreenCenterScroll.shouldInset(true, false, true, true));
     }
 
     @Test

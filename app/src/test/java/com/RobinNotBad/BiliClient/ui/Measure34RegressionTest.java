@@ -147,13 +147,13 @@ public class Measure34RegressionTest {
     @Test
     public void tipsAttachedOnMessagePageNotPrivateMsg() {
         String msg = readSource("activity/message/MessageActivity.java");
-        assertTrue("消息页应挂 tips", msg.contains("ScreenCenterScroll.attachTipsOnly(sessionsView)"));
-        //本轮：tips 移到顶部内缩区域——仅顶部留白，底部 padding 为 0、不画底部 tips
+        assertTrue("消息页应挂 tips", msg.contains("ScreenCenterScroll.applyMessageTips(sessionsView)"));
+        String scroll = readSource("ui/widget/recycler/ScreenCenterScroll.java");
         assertTrue("消息页应仅为顶部 tips 留 padding",
-                msg.contains("setPadding(0, tipsGap, 0, 0)"));
+                scroll.contains("applyPadding(list, originalPadding(list), top, 0)"));
         String priv = readSource("activity/message/PrivateMsgActivity.java");
         assertFalse("发私信页不应再挂 tips",
-                priv.contains("ScreenCenterScroll.attachTipsOnly("));
+                priv.contains("ScreenCenterScroll.applyMessageTips("));
     }
 
     @Test
