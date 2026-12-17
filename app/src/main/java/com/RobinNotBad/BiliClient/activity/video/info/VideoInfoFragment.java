@@ -63,7 +63,6 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.ui.widget.RadiusBackgroundSpan;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
-import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
@@ -189,10 +188,10 @@ public class VideoInfoFragment extends BaseFragment {
     @Override
     public void onViewCreated(@NonNull View rootview, Bundle savedInstanceState) {
         super.onViewCreated(rootview, savedInstanceState);
-        //简介页是 RotaryNestedScrollView（非 RecyclerView），BaseActivity 的列表逻辑覆盖不到，
-        //这里单独让内容能滚到屏幕正中（开关关闭自动还原，内部有布局完成重试）。
-        android.view.ViewGroup introScroll = rootview.findViewById(R.id.scrollView);
-        if (introScroll != null) ScreenCenterScroll.applyScrollView(introScroll);
+        //审查反馈/圆屏冒烟 videoDetailPage：简介 ScrollView 曾套用 ScreenCenterScroll 的固定内缩，
+        //把封面+时长+标题整体下推 40dp，圆屏上标题/时长被挤出内接圆（断言 img_cover/durationText/
+        //text_title 完整可见失败）。详情页是固定详情内容而非列表首尾滚正中场景，且下方已有
+        //fitDetailHero() 专门做圆屏几何适配；这里不再套用内缩，回到上游几何基线。
 
         // Only the full detail screen owns this safe area; the embedded short-video panel is unchanged.
         if (getActivity() instanceof VideoInfoActivity) {

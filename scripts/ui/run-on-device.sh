@@ -100,6 +100,9 @@ cat > "$REPORT/prefs.xml" <<XML
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <boolean name="setup" value="true" />
+    <!-- 隔离启动弹窗：免责声明/深夜提醒弹窗会压住目标页（圆屏在深夜时段必现），预置已展示标记与关闭开关。 -->
+    <boolean name="disclaimer_shown" value="true" />
+    <boolean name="night_reminder_enable" value="false" />
     <boolean name="crash_report_enable" value="false" />
     <boolean name="crash_report_asked" value="true" />
     <boolean name="crash_report_notice_121" value="true" />

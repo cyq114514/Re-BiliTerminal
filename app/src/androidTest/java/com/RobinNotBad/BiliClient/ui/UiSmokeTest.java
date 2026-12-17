@@ -113,6 +113,10 @@ public class UiSmokeTest {
                 .putBoolean("tutorial_pager_VideoInfoActivity", false)
                 .putBoolean("tutorial_pager_BangumiActivity", false)
                 .putBoolean("usage_stats_enable", false)
+                //隔离启动弹窗：免责声明/深夜提醒在圆屏深夜时段会压住目标页导致误判不可见，
+                //标记已展示 + 关闭深夜提醒，保留各页面自身的可见性验证目标。
+                .putBoolean("disclaimer_shown", true)
+                .putBoolean("night_reminder_enable", false)
                 .putString("usage_stats_last_day", today)
                 .putBoolean("player_ui_round", round)
                 .putBoolean(SharedPreferencesUtil.TOPBAR_REFRESH_ENABLE, true)
