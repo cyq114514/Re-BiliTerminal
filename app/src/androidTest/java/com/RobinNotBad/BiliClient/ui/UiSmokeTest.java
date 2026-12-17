@@ -207,11 +207,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 if (!round) {
                     assertRootVisible(name, scenario, 8000);
                     scenario.onActivity(activity -> {
-                        assertTrue("方屏保留标准菜单", activity.findViewById(R.id.menu_grid).isShown());
+                        View grid = activity.findViewById(R.id.menu_grid);
+                        assertTrue("方屏保留标准菜单，且菜单有实际可见区域",
+                                grid.isShown() && grid.getGlobalVisibleRect(new Rect()));
                         assertTrue("方屏保留原标题栏", activity.findViewById(R.id.top).isShown());
                     });
-                    assertTrue("方屏前台菜单尚未绘制", device.wait(
-                            Until.hasObject(By.res(context.getPackageName(), "menu_grid")), 5000));
                     awaitMenuFrame(scenario);
                     capture(name);
                 } else {
@@ -355,12 +355,16 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
 
     @Test(timeout = 180000)
     public void bangumiPage() {
+        smokeRenderedPage("bangumi", BangumiActivity.class);
+    }
+
+    private void smokeRenderedPage(String name, Class<? extends Activity> page) {
         wake();
         Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         ActivityLifecycleMonitor lifecycle = ActivityLifecycleMonitorRegistry.getInstance();
         AtomicReference<Activity> resumed = new AtomicReference<>();
         ActivityLifecycleCallback watch = (activity, stage) -> {
-            if (!(activity instanceof BangumiActivity)) return;
+            if (activity.getClass() != page) return;
             if (stage == Stage.RESUMED) resumed.set(activity);
             else if (stage == Stage.PAUSED || stage == Stage.DESTROYED) resumed.compareAndSet(activity, null);
         };
@@ -368,17 +372,17 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         try {
             // Some Wear runs never deliver startActivitySync's idle signal despite a RESUMED
             // activity. Drive the same rendering and recreation assertions from its lifecycle.
-            context.startActivity(new Intent(context, BangumiActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            Activity first = awaitBangumiFrame(resumed, null);
-            assertRootVisible("bangumi", bangumiMainThread(resumed, first), 8000);
-            capture("bangumi");
+            context.startActivity(new Intent(context, page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Activity first = awaitRenderedFrame(name, resumed, null);
+            assertRootVisible(name, renderedPageMainThread(resumed, first), 8000);
+            capture(name);
             instrumentation.runOnMainSync(first::recreate);
-            Activity second = awaitBangumiFrame(resumed, first);
-            assertRootVisible("bangumi（重建后）", bangumiMainThread(resumed, second), 8000);
-            capture("bangumi-recreated");
+            Activity second = awaitRenderedFrame(name, resumed, first);
+            assertRootVisible(name + "（重建后）", renderedPageMainThread(resumed, second), 8000);
+            capture(name + "-recreated");
         } catch (Throwable t) {
-            dumpFailure("bangumi");
-            capture("bangumi-FAILED");
+            dumpFailure(name);
+            capture(name + "-FAILED");
             throw t;
         } finally {
             instrumentation.runOnMainSync(() -> {
@@ -389,7 +393,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         }
     }
 
-    private Activity awaitBangumiFrame(AtomicReference<Activity> resumed, Activity previous) {
+    private Activity awaitRenderedFrame(String name, AtomicReference<Activity> resumed, Activity previous) {
         Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         long deadline = SystemClock.uptimeMillis() + 8000;
         AtomicReference<Activity> ready = new AtomicReference<>();
@@ -404,19 +408,19 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             if (ready.get() != null) return ready.get();
             SystemClock.sleep(100);
         } while (SystemClock.uptimeMillis() < deadline);
-        throw new AssertionError(previous == null ? "番剧没有启动并绘制" : "番剧重建后没有绘制新页面");
+        throw new AssertionError(name + (previous == null ? "没有启动并绘制" : "重建后没有绘制新页面"));
     }
 
     private interface PageAction { void run(Activity activity); }
 
     private interface PageActionRunner { void run(PageAction action); }
 
-    private PageActionRunner bangumiMainThread(AtomicReference<Activity> resumed, Activity expected) {
+    private PageActionRunner renderedPageMainThread(AtomicReference<Activity> resumed, Activity expected) {
         return action -> {
             AtomicReference<Throwable> error = new AtomicReference<>();
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
                 try {
-                    assertTrue("番剧已失去前台", resumed.get() == expected);
+                    assertTrue("测试页面已失去前台", resumed.get() == expected);
                     action.run(expected);
                 } catch (Throwable t) {
                     error.set(t);
@@ -652,7 +656,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
 
     @Test(timeout = 180000)
     public void favoriteFolderPage() {
-        smokePage("favorites", FavoriteFolderListActivity.class, new Intent(context, FavoriteFolderListActivity.class));
+        smokeRenderedPage("favorites", FavoriteFolderListActivity.class);
     }
 
     /**
@@ -722,7 +726,9 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 assertTrue(search.getGlobalVisibleRect(new Rect()));
             });
         } catch (Throwable t) {
-            capture("favorite-video-header-FAILED");
+            if (!new File(shotDir, "favorite-video-header-FAILED.png").exists()) {
+                capture("favorite-video-header-FAILED");
+            }
             throw t;
         }
     }
@@ -745,6 +751,17 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             if (ready.get()) return;
             SystemClock.sleep(50);
         } while (SystemClock.uptimeMillis() < deadline);
+        scenario.onActivity(activity -> {
+            RecyclerView list = activity.findViewById(R.id.recyclerView);
+            View header = favoriteLayout(activity).findViewByPosition(0);
+            View search = activity.findViewById(R.id.favoriteSearchButton);
+            System.out.println("FAVORITE_HEADER listHeight=" + list.getHeight()
+                    + " topPadding=" + list.getPaddingTop()
+                    + " first=" + favoriteLayout(activity).findFirstVisibleItemPosition()
+                    + " headerTop=" + (header == null ? "detached" : header.getTop())
+                    + " searchAttached=" + (search != null && search.isAttachedToWindow()));
+        });
+        capture("favorite-video-header-FAILED");
         assertTrue(visible ? "列表回顶后搜索必须可见" : "列表滚下去后搜索必须滚出视口", ready.get());
     }
 

@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.util.EchoTipsPicker;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 /**
@@ -184,6 +185,17 @@ public final class ScreenCenterScroll {
         scheduleFirstPreDraw(list, () -> recompute(list));
     }
 
+    /** A page can require round-edge reachability even when center scrolling is switched off. */
+    public static void applyWithRoundEdge(RecyclerView list, int sideMarginPx) {
+        installListeners(list);
+        ((Listeners) list.getTag(R.id.screen_center_retry_count)).roundEdgeSideMargin = Math.max(0, sideMarginPx);
+        apply(list);
+    }
+
+    static int insetWithEdgeMinimum(int original, int centerInset, int edgeMinimum) {
+        return Math.max(centerInset, Math.max(0, edgeMinimum - original));
+    }
+
     /**
      * 首帧绘制前重算一次并自行摘除监听（一次性，不常驻，无性能/震荡开销）。
      * preDraw 一定发生在 measure/layout 之后，能拿到真实的子项高度与屏幕位置。
@@ -235,6 +247,7 @@ public final class ScreenCenterScroll {
     private static final class Listeners {
         final RecyclerView list;
         RecyclerView.Adapter<?> observedAdapter;
+        int roundEdgeSideMargin = -1;
         final Runnable recomputeRunnable;
 
         final View.OnLayoutChangeListener layoutListener = (v, l, t, r, b, ol, ot, or, ob) ->
@@ -297,7 +310,24 @@ public final class ScreenCenterScroll {
             centerBottom = fixedInsetPadding(gapPx);
         }
 
-        applyPadding(list, original, centerTop, centerBottom);
+        boolean centerTips = centerTop > 0 || centerBottom > 0;
+        if (tag instanceof Listeners && ((Listeners) tag).roundEdgeSideMargin >= 0
+                && ScreenProfile.isRoundUi(list.getContext())) {
+            ScreenProfile.Profile profile = ScreenProfile.current(list.getContext());
+            int[] location = new int[2];
+            list.getLocationInWindow(location);
+            int width = Math.max(0, list.getWidth() - original[0] - original[2]
+                    - 2 * ((Listeners) tag).roundEdgeSideMargin);
+            int inset = RoundGeometry.verticalInsetForWidth(profile.widthPx, profile.heightPx, width);
+            int addTop = insetWithEdgeMinimum(original[1], centerTop, inset - location[1]);
+            int addBottom = insetWithEdgeMinimum(original[3], centerBottom,
+                    location[1] + list.getHeight() + inset - profile.heightPx);
+            if (original[1] + original[3] + addTop + addBottom < list.getHeight()) {
+                centerTop = addTop;
+                centerBottom = addBottom;
+            }
+        }
+        applyPadding(list, original, centerTop, centerBottom, centerTips);
     }
 
     /**
@@ -305,6 +335,11 @@ public final class ScreenCenterScroll {
      * 再次进入本方法形成「布局→重算→setPadding→布局」死循环。
      */
     private static void applyPadding(ViewGroup list, int[] original, int padTop, int padBottom) {
+        applyPadding(list, original, padTop, padBottom, padTop > 0 || padBottom > 0);
+    }
+
+    private static void applyPadding(ViewGroup list, int[] original, int padTop, int padBottom,
+                                     boolean centerTips) {
         int targetLeft = original[0];
         int targetTop = original[1] + padTop;
         int targetRight = original[2];
@@ -314,6 +349,8 @@ public final class ScreenCenterScroll {
         boolean alreadyApplied = applied != null
                 && applied[0] == targetLeft && applied[1] == targetTop
                 && applied[2] == targetRight && applied[3] == targetBottom
+                && list.getPaddingLeft() == targetLeft && list.getPaddingRight() == targetRight
+                && list.getPaddingTop() == targetTop && list.getPaddingBottom() == targetBottom
                 && !list.getClipToPadding();
 
         if (padTop == 0 && padBottom == 0) {

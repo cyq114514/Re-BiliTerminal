@@ -90,7 +90,12 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
             order = savedInstanceState.getString(STATE_ORDER, FavoriteApi.ORDER_FAV_TIME);
         }
 
-        allowRoundEdgeScroll(recyclerView);
+        if (screenProfile.roundUi) {
+            // Compose round geometry and the optional center inset in one owner. Two
+            // OnLayoutChange listeners writing different padding can shift the header's anchor.
+            com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll.applyWithRoundEdge(
+                    recyclerView, getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal));
+        }
         setPageName(folderName);
         fitRoundListTitle();
 

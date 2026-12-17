@@ -15,6 +15,14 @@ import static org.junit.Assert.assertTrue;
 public class ScreenCenterScrollTest {
 
     @Test
+    public void roundEdgeMinimumComposesWithoutDoublePadding() {
+        assertEquals(40, ScreenCenterScroll.insetWithEdgeMinimum(6, 40, 20));
+        assertEquals(34, ScreenCenterScroll.insetWithEdgeMinimum(6, 10, 40));
+        assertEquals(34, ScreenCenterScroll.insetWithEdgeMinimum(6, 0, 40));
+        assertEquals(0, ScreenCenterScroll.insetWithEdgeMinimum(6, 0, 4));
+    }
+
+    @Test
     public void firstItemTopEdgeCentersOnScreen() {
         //测29 边缘对齐：首卡「上边缘」落到屏幕中心。屏幕中心 240、列表顶边 60 → 顶 padding=180。
         //与卡片高度无关（不再减 card/2），因此不会出现「下方空白过大而上方无空白」。
