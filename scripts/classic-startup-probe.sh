@@ -5,7 +5,7 @@ mkdir -p probe-evidence
 (
   cd experiment-input
   sha256sum -c SHA256SUMS.txt
-  test "$(cat SOURCE-COMMIT.txt)" = 12b79a664f8366b512df2f07b98c313f6b5f2404
+  test "$(cat SOURCE-COMMIT.txt)" = ccc30bc5bee289854e390cfdef45c152057fe7b8
 )
 app=com.RobinNotBad.BiliClient.re.classiclab
 testpkg="$app.test/androidx.test.runner.AndroidJUnitRunner"
