@@ -704,6 +704,17 @@ public class BaseActivity extends AppCompatActivity {
         boolean enabled = SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false);
         boolean pageHandles = rotaryHandledByPage();
 
+        //上游 #129（profile 表冠滚动）：分页容器可能保留可见状态的离屏子页。先锁定当前页
+        //scope，避免焦点控件或整棵视图树搜索先把事件交给别的页；正在编辑时仍按系统方式分发。
+        //无 scope 时回退到整棵视图树，作为下面 findScrollTarget 的搜索根。
+        View root = rotaryScrollScope();
+        if (root != null && root.findFocus() instanceof android.widget.EditText) {
+            return super.dispatchGenericMotionEvent(ev);
+        }
+        if (root == null) {
+            root = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
+        }
+
         //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
         //约束——用户已主动呼出面板）。面板滚到头返回 false，事件继续走下面的页面滚动。
         if (isRotary && sdkOk && isQuickPanelShowing()) {
@@ -714,26 +725,32 @@ public class BaseActivity extends AppCompatActivity {
         //普通页面独占消费表冠：只滚竖直目标，不再交给 super。
         //否则 super 默认分发会把 ACTION_SCROLL 同时分发给水平容器（如番剧页 tab 的
         //HorizontalScrollView、横向 RecyclerView），造成水平+竖直一起滚（用户反馈）。
-        //播放器/看图页必须走 super，让自身 onGenericMotionEvent 做画面缩放。
+        //播放器/看图页（pageHandles）必须走 super，让自身 onGenericMotionEvent 做画面缩放。
+        //搜索根用上面锁定的 scope（有则只滚当前页，避免误滚离屏子页）。
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper
                 .shouldConsumeRotaryAlone(isRotary, sdkOk, enabled, pageHandles)) {
-            float multipleAlone = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
-            if (multipleAlone <= 0f) multipleAlone = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
-            if (multipleAlone <= 0f) multipleAlone = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
-            float axisAlone = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
-            int dyAlone = Math.round(-axisAlone
+            float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
+            if (multiple <= 0f) multiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
+            if (multiple <= 0f) multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
+            float axis = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+            int dy = Math.round(-axis
                     * androidx.core.view.ViewConfigurationCompat.getScaledVerticalScrollFactor(
-                    android.view.ViewConfiguration.get(this), this) * 2 * multipleAlone);
-            if (dyAlone == 0) return true;
-            android.view.View rootAlone = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
-            android.view.View targetAlone = com.RobinNotBad.BiliClient.util.RotaryScrollHelper
-                    .findScrollTarget(rootAlone, dyAlone);
-            com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(targetAlone, dyAlone);
+                            android.view.ViewConfiguration.get(this), this) * 2 * multiple);
+            if (dy == 0) return true;
+            View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
+            if (target == null) return true;
+            com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
             return true;
         }
 
-        // 非表冠事件、系统版本不支持或未开启表冠滚动：走系统默认分发
+        // 非表冠事件、系统版本不支持、未开启表冠滚动或页面自行处理：走系统默认分发
         return super.dispatchGenericMotionEvent(ev);
+    }
+
+    /** 若页面主动限定表冠范围，只搜索此子树，到列表边界时也不滚动其他子页。 */
+    @Nullable
+    protected View rotaryScrollScope() {
+        return null;
     }
 
     /**
