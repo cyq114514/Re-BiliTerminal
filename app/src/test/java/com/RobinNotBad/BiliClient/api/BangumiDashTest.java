@@ -39,6 +39,64 @@ public class BangumiDashTest {
         return data;
     }
 
+    private static final String SEGMENTED_FILE =
+            "{quality:80,timelength:2000000,durl:[{url:'https://example.org/first.mp4'},"
+                    + "{url:'https://example.org/second.mp4'}]}";
+
+    @Test public void pgcCacheAcceptsOnlyCompleteRequestedSingleFileWithoutHistoryLookup() throws Exception {
+        PlayerData data = episode();
+        data.progress = 3456;
+        PlayerApi.getBangumiForDownload(data, url -> {
+            assertTrue(url.contains("/v2/playurl?"));
+            assertTrue(url.contains("fnval=1"));
+            assertTrue(url.contains("qn=80"));
+            assertTrue(url.contains("ep_id=11"));
+            return v2(FILE.replace("quality:64", "quality:80"));
+        });
+        assertEquals(80, data.actualQn);
+        assertEquals(80, data.qn);
+        assertFalse(data.videoUrls.isEmpty());
+        assertEquals(3456, data.progress);
+    }
+
+    @Test public void pgcCacheRejectsSegmentedV2AndV1BeforePublishingAnyCandidate() throws Exception {
+        PlayerData data = episode();
+        data.videoUrls.add("https://example.org/stale.mp4");
+        data.videoUrl = data.videoUrls.get(0);
+        assertThrows(PlayerApi.SegmentedDownload.class,
+                () -> PlayerApi.getBangumiForDownload(data, url -> {
+                    assertTrue(url.contains("/v2/playurl?"));
+                    return v2(SEGMENTED_FILE);
+                }));
+        assertEquals("", data.videoUrl);
+        assertTrue(data.videoUrls.isEmpty());
+        assertEquals(80, data.qn);
+        assertThrows(PlayerApi.SegmentedDownload.class,
+                () -> PlayerApi.getBangumiForDownload(data, url -> url.contains("/v2/")
+                        ? v2("{}") : new JSONObject("{result:" + SEGMENTED_FILE + "}")));
+        assertTrue(data.videoUrls.isEmpty());
+
+        // Non-cache callers keep their existing playback path.
+        PlayerApi.getBangumi(data, false, false, url -> v2(SEGMENTED_FILE));
+        assertEquals("https://example.org/first.mp4", data.videoUrl);
+    }
+
+    @Test public void pgcCacheRejectsDowngradeAndDifferentEpisodeButAcceptsValidV1() throws Exception {
+        PlayerData data = episode();
+        String exact = FILE.replace("quality:64", "quality:80");
+        assertThrows(PlayerApi.DownloadQualityUnavailable.class,
+                () -> PlayerApi.getBangumiForDownload(data, url -> v2(FILE)));
+        assertThrows(PlayerApi.DownloadQualityUnavailable.class,
+                () -> PlayerApi.getBangumiForDownload(data, url ->
+                        new JSONObject(v2(exact).toString().replace("\"ep_id\":11", "\"ep_id\":99"))));
+        assertTrue(data.videoUrls.isEmpty());
+        assertEquals(80, data.qn);
+        PlayerApi.getBangumiForDownload(data, url -> url.contains("/v2/")
+                ? v2("{}") : new JSONObject("{result:" + exact + "}"));
+        assertEquals(80, data.actualQn);
+        assertFalse(data.videoUrls.isEmpty());
+    }
+
     @Test public void selectsOnlyPlayableQualitiesAndKeepsEpisodeMetadata() throws Exception {
         PlayerData data = episode();
         PlayerApi.getBangumi(data, true, true, url -> {

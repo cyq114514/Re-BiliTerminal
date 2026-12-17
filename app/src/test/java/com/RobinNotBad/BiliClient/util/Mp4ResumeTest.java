@@ -97,12 +97,17 @@ public class Mp4ResumeTest {
     }
 
     private CompletedDownload.Result run(Mp4Resume task, int qn, CompletedDownload.Progress progress) {
+        return run(task, qn, 6, true, false, target, progress);
+    }
+
+    private CompletedDownload.Result run(Mp4Resume task, int qn, long total, boolean primary, boolean reconnect,
+                                         File output, CompletedDownload.Progress progress) {
         try (NetworkCallScope.Binding ignored = task.bind()) {
-            return task.download(url, 1, 2, qn, 6, true, headers -> {
+            return task.download(url, 1, 2, qn, total, primary, headers -> {
                 Request.Builder request = new Request.Builder().url(url);
                 for (int i = 0; i < headers.size(); i += 2) request.header(headers.get(i), headers.get(i + 1));
                 return NetworkCallScope.scopedCall(client, request.build()).execute();
-            }, target, progress);
+            }, output, progress, reconnect);
         }
     }
 
@@ -207,11 +212,12 @@ public class Mp4ResumeTest {
         send(200, TAG, null, 0, "short");
         assertEquals(RESPONSE_ERROR, run(restart(), 80, null));
         assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
-        assertEquals(0, cache.list().length);
+        assertEquals(1, cache.list().length); // failed whole replacement must preserve old prefix
+        send(416, TAG, "bytes */6", 1, "x");
         send(200, TAG, null, 0, "whole!");
         assertEquals(OK, run(restart(), 80, null));
         assertEquals("whole!", new String(Files.readAllBytes(target.toPath()), UTF_8));
-        assertEquals("null/null", requests.get(3));
+        assertEquals("null/null", requests.get(4));
     }
 
     @Test public void weakOrAbsentTagCannotSeedResume() throws Exception {
@@ -301,27 +307,122 @@ public class Mp4ResumeTest {
         assertTrue(requests.isEmpty());
     }
 
-    @Test public void budgetEvictsOldestOnlyAndNeverTouchesPublishedOrUnrelatedFiles() throws Exception {
+    @Test public void alreadyStartedTasksDoNotEvictAnyoneAndLargeFilesDependOnSpace() throws Exception {
         interrupt();
-        File first = new File(cache, "ugc-mp4-1.part");
-        File second = new File(cache, "ugc-mp4-2.part");
+        long mib = 1024 * 1024L;
+        assertTrue(Mp4Resume.fitsCheckpointSpace(320 * mib, 192 * mib, 175 * mib, 400 * mib));
+        assertFalse(Mp4Resume.fitsCheckpointSpace(320 * mib, 192 * mib, 130 * mib, 400 * mib));
+        assertFalse(Mp4Resume.fitsCheckpointSpace(320 * mib, 192 * mib, 175 * mib, 320 * mib));
+        assertFalse(Mp4Resume.fitsCheckpointSpace(Long.MAX_VALUE, 0, Long.MAX_VALUE, Long.MAX_VALUE));
+        for (int i = 10; i < 26; i++) Files.write(new File(cache, "ugc-mp4-" + i + ".part").toPath(), new byte[20]);
         File unrelated = new File(cache, "other.part");
-        for (File f : new File[]{first, second, unrelated}) Files.write(f.toPath(), new byte[20]);
-        assertTrue(first.setLastModified(100000));
-        assertTrue(second.setLastModified(200000));
-        assertTrue(restart().reserve(6, Mp4Resume.HEADER_LIMIT + 6 + 20));
-        assertFalse(first.exists());
-        assertTrue(second.exists());
-        assertTrue(unrelated.exists());
-        assertFalse(restart().reserve(Long.MAX_VALUE, Mp4Resume.CACHE_BUDGET));
+        Files.write(unrelated.toPath(), new byte[20]);
         send(206, TAG, "bytes 3-5/6", 3, "def");
         Mp4Resume task = restart();
         assertEquals(OK, run(task, 80, null));
         task.cancel(3);
         assertEquals(CANCELED, run(task, 80, null));
         assertEquals("abcdef", new String(Files.readAllBytes(target.toPath()), UTF_8));
-        assertTrue(second.exists());
+        assertEquals(17, cache.list().length);
         assertTrue(unrelated.exists());
+        send(200, TAG, null, 6, "abc");
+        assertEquals(RESPONSE_ERROR, run(new Mp4Resume(cache, 4, () -> true), 80, null));
+        assertEquals(17, cache.list().length);
+    }
+
+    @Test public void interruptedLongDownloadContinuesThroughCappedExtents() throws Exception {
+        // Simulate the start of a real-size (> 256 MiB) video without allocating its media.
+        long total = 320L * 1024 * 1024;
+        if (!Mp4Resume.fitsCheckpointSpace(total, 0, cache.getUsableSpace(), target.getParentFile().getUsableSpace()))
+            total = 320; // small workers still exercise body and range transitions
+        server.reply("HTTP/1.1 200 Test\r\nContent-Type: video/mp4\r\nETag: " + TAG
+                + "\r\nContent-Length: " + total + "\r\nConnection: close\r\n\r\nabc");
+        send(206, TAG, "bytes 3-4/" + total, 2, "de");
+        send(206, TAG, "bytes 5-5/" + total, 1, "f");
+        send(503, null, null, 3, "err");
+        assertEquals(RESPONSE_ERROR, run(restart(), 80, total, true, true, target, null));
+        assertEquals(java.util.Arrays.asList("null/null", "bytes=3-/\"v1\"", "bytes=5-/\"v1\"", "bytes=6-/\"v1\""), requests);
+        String raw = new String(Files.readAllBytes(cache.listFiles()[0].toPath()), UTF_8);
+        assertTrue(raw.endsWith("abcdef"));
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
+    }
+
+    @Test public void progressiveResumeRecoversOneInterruptedBodyAtItsNewOffset() throws Exception {
+        interrupt();
+        send(206, TAG, "bytes 3-5/6", 3, "d");
+        send(206, TAG, "bytes 4-5/6", 2, "ef");
+        assertEquals(OK, run(restart(), 80, 6, true, true, target, null));
+        assertEquals(java.util.Arrays.asList("null/null", "bytes=3-/\"v1\"", "bytes=4-/\"v1\""), requests);
+        assertEquals("abcdef", new String(Files.readAllBytes(target.toPath()), UTF_8));
+    }
+
+    @Test public void fallbackNeverErasesValidPrefixEvenWhenAnotherCandidateFails() throws Exception {
+        interrupt();
+        send(206, TAG, "bytes 2-4/6", 3, "bad");
+        send(200, "\"v2\"", null, 6, "xy");
+        assertEquals(RESPONSE_ERROR, run(restart(), 80, null));
+        send(200, TAG, null, 6, "a");
+        assertEquals(RESPONSE_ERROR, run(restart(), 80, 6, false, false, target, null));
+        assertTrue(new String(Files.readAllBytes(cache.listFiles()[0].toPath()), UTF_8).endsWith("abc"));
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
+        send(206, TAG, "bytes 3-5/6", 3, "def");
+        assertEquals(OK, run(restart(), 80, null));
+        assertEquals(java.util.Arrays.asList("null/null", "bytes=3-/\"v1\"", "null/null",
+                "null/null", "bytes=3-/\"v1\""), requests);
+    }
+
+    @Test public void lostRangeConnectionKeepsTheCheckpointInsteadOfRestartingAtZero() throws Exception {
+        interrupt();
+        server.reply(""); // disconnect before headers
+        assertEquals(RESPONSE_ERROR, run(restart(), 80, null));
+        assertTrue(new String(Files.readAllBytes(cache.listFiles()[0].toPath()), UTF_8).endsWith("abc"));
+        assertEquals(java.util.Arrays.asList("null/null", "bytes=3-/\"v1\""), requests);
+        send(206, TAG, "bytes 3-5/6", 3, "def");
+        assertEquals(OK, run(restart(), 80, null));
+    }
+
+    @Test public void finalCopyPeaksAtTwoMediaCopiesAndRemovesBothStagingNames() throws Exception {
+        int size = 2 * 1024 * 1024;
+        char[] payload = new char[size];
+        java.util.Arrays.fill(payload, 'x');
+        send(200, TAG, null, size, new String(payload));
+        java.util.concurrent.atomic.AtomicLong peak = new java.util.concurrent.atomic.AtomicLong();
+        Mp4Resume task = new Mp4Resume(cache, 3, () -> {
+            long bytes = 0;
+            File[] privateFiles = cache.listFiles();
+            File[] outputFiles = target.getParentFile().listFiles((dir, name) -> name.startsWith(".download-"));
+            if (privateFiles != null) for (File file : privateFiles) bytes += file.length();
+            if (outputFiles != null) for (File file : outputFiles) bytes += file.length();
+            if (bytes > peak.get()) peak.set(bytes);
+            return true;
+        });
+        assertEquals(OK, run(task, 80, size, true, true, target, null));
+        assertEquals(2L * size + 32 + 2 + TAG.length(), peak.get());
+        assertEquals(size, target.length());
+        assertEquals(0, cache.list().length);
+        assertEquals(0, target.getParentFile().list((dir, name) -> name.startsWith(".download-")).length);
+    }
+
+    @Test public void completeZeroBased206CanPublishWithoutAnythingMissing() throws Exception {
+        send(206, null, "bytes 0-4/6", 5, "wrong");
+        assertEquals(RESPONSE_ERROR, run(restart(), 80, null));
+        assertEquals("old", new String(Files.readAllBytes(target.toPath()), UTF_8));
+        send(206, null, "bytes 0-5/6", 6, "abcdef");
+        assertEquals(OK, run(restart(), 80, null));
+        assertEquals("abcdef", new String(Files.readAllBytes(target.toPath()), UTF_8));
+    }
+
+    @Test public void completedVerifiedCheckpointCanRetryOnlyPublishing() throws Exception {
+        File blockedOutput = tmp.newFolder("not-file");
+        File keep = new File(blockedOutput, "other");
+        Files.write(keep.toPath(), "keep".getBytes(UTF_8));
+        send(200, TAG, null, 6, "abcdef");
+        assertEquals(FILE_ERROR, run(restart(), 80, 6, true, true, blockedOutput, null));
+        assertTrue(keep.exists());
+        assertTrue(new String(Files.readAllBytes(cache.listFiles()[0].toPath()), UTF_8).endsWith("abcdef"));
+        assertEquals(OK, run(restart(), 80, 6, true, true, target, null));
+        assertEquals(java.util.Collections.singletonList("null/null"), requests);
+        assertEquals("abcdef", new String(Files.readAllBytes(target.toPath()), UTF_8));
     }
 
     @Test public void stopDuringRangeHeadersDoesNotDiscardOrReplay() throws Exception {
