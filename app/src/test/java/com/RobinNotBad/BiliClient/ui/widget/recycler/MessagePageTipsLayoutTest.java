@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, application = Application.class)
+@Config(sdk = 33, application = Application.class)
 public class MessagePageTipsLayoutTest {
     @Test
     public void optInAddsTopSpaceAndTurningOffRestoresOriginalLayout() {
