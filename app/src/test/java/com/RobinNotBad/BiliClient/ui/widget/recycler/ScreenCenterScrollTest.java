@@ -78,4 +78,19 @@ public class ScreenCenterScrollTest {
         //默认内缩需容纳一行 tips 文字（14sp≈20dp + 上下留白），且远小于旧半屏留白
         assertEquals(40, ScreenCenterScroll.DEFAULT_INSET_DP);
     }
+
+    @Test
+    public void bottomOnlyInsetKeepsTopAtZero() {
+        //视频详情页分区内缩：顶部恒为 0（英雄区交给几何收口，避免标题被顶出圆），
+        //底部仍拿到完整内缩（末行滚到底不被圆角切）。钉住「两个都选」的纯算术口径。
+        assertEquals(0, ScreenCenterScroll.bottomOnlyTopPadding());
+        assertEquals(40, ScreenCenterScroll.bottomOnlyPadding(40));
+        assertEquals(0, ScreenCenterScroll.bottomOnlyPadding(0));
+        assertEquals(0, ScreenCenterScroll.bottomOnlyPadding(-20));
+        //底部内缩与常规固定内缩同值：只砍顶部、不砍底部
+        for (int gap : new int[]{0, 8, 40, 100}) {
+            assertEquals(ScreenCenterScroll.fixedInsetPadding(gap),
+                    ScreenCenterScroll.bottomOnlyPadding(gap));
+        }
+    }
 }

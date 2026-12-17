@@ -122,6 +122,23 @@ public final class ScreenCenterScroll {
         return Math.max(0, gapPx);
     }
 
+    /**
+     * 只加底部内缩时的顶部 padding（恒为 0）。
+     *
+     * <p>视频详情页采用「分区内缩」：英雄区（封面/时长/标题）由页面自己的圆屏几何收口负责，
+     * 不能再用 ScrollView 的顶部 padding 把整列下推——否则圆屏上标题被顶出内接圆
+     * （审查反馈 videoDetailPage）。这类页面只对滚动区加底部内缩，让末行滚到底时不被
+     * 圆角切掉，顶部留白交给几何收口。纯函数便于单测钉住「顶部为 0」这一约束。
+     */
+    public static int bottomOnlyTopPadding() {
+        return 0;
+    }
+
+    /** 只加底部内缩时的底部 padding：与常规固定内缩同值。 */
+    public static int bottomOnlyPadding(int gapPx) {
+        return fixedInsetPadding(gapPx);
+    }
+
     /** 卡片高度未知时的估算值：视高 40%。 */
     public static int estimateCardHeight(int viewHeight) {
         if (viewHeight <= 0) return 0;
@@ -451,21 +468,42 @@ public final class ScreenCenterScroll {
      * <p>内容高度远大于屏幕、首项高度不固定，卡片高用 {@link #estimateCardHeight} 估算。
      */
     public static void applyScrollView(final ViewGroup scroll) {
+        applyScrollViewImpl(scroll, false);
+    }
+
+    /**
+     * 只加底部内缩的 ScrollView 变体（视频详情页）。
+     *
+     * <p>与 {@link #applyScrollView} 的唯一区别：不加顶部 padding。视频详情页的英雄区
+     * （封面/时长/标题）由页面自身圆屏几何收口负责，顶部 padding 会把整列下推、在圆屏上
+     * 把标题顶出内接圆（审查反馈 videoDetailPage）。这里只对滚动区加底部内缩，末行滚到底
+     * 不被圆角切掉——「内缩生效」与「英雄区圆内可见」两者兼得。开关关闭时内部同样自动还原。
+     */
+    public static void applyScrollViewBottomOnly(final ViewGroup scroll) {
+        applyScrollViewImpl(scroll, true);
+    }
+
+    private static void applyScrollViewImpl(final ViewGroup scroll, final boolean bottomOnly) {
         if (!(scroll instanceof ScrollView) && !(scroll instanceof NestedScrollView)) return;
-        if (scroll.getTag(R.id.screen_center_retry_count) instanceof View.OnLayoutChangeListener) {
-            recomputeScrollView(scroll);
-            return;
+        //模式可能切换（普通↔只底部）：摘掉旧监听再按新模式挂，最后调用者生效，避免残留旧的顶部内缩。
+        Object old = scroll.getTag(R.id.screen_center_retry_count);
+        if (old instanceof View.OnLayoutChangeListener) {
+            scroll.removeOnLayoutChangeListener((View.OnLayoutChangeListener) old);
         }
         View.OnLayoutChangeListener listener = (v, l, t, r, b, ol, ot, or, ob) ->
-                recomputeScrollView((ViewGroup) v);
+                recomputeScrollView((ViewGroup) v, bottomOnly);
         scroll.setTag(R.id.screen_center_retry_count, listener);
         scroll.addOnLayoutChangeListener(listener);
-        recomputeScrollView(scroll);
+        recomputeScrollView(scroll, bottomOnly);
         //同 RecyclerView：首帧内容填充完成后用真实高度重算，兜住异步填充导致的估算残留
-        scheduleFirstPreDraw(scroll, () -> recomputeScrollView(scroll));
+        scheduleFirstPreDraw(scroll, () -> recomputeScrollView(scroll, bottomOnly));
     }
 
     private static void recomputeScrollView(ViewGroup scroll) {
+        recomputeScrollView(scroll, false);
+    }
+
+    private static void recomputeScrollView(ViewGroup scroll, boolean bottomOnly) {
         if (scroll.getWidth() <= 0 || scroll.getHeight() <= 0) return;
 
         int[] original = originalPadding(scroll);
@@ -474,8 +512,8 @@ public final class ScreenCenterScroll {
         if (shouldInset(scroll.getContext())) {
             //测32：与 RecyclerView 一致，ScrollView 也改用固定内缩，去掉半屏空白。
             int gapPx = gapPixels(scroll.getResources());
-            centerTop = fixedInsetPadding(gapPx);
-            centerBottom = fixedInsetPadding(gapPx);
+            centerTop = bottomOnly ? bottomOnlyTopPadding() : fixedInsetPadding(gapPx);
+            centerBottom = bottomOnly ? bottomOnlyPadding(gapPx) : fixedInsetPadding(gapPx);
         }
         applyPadding(scroll, original, centerTop, centerBottom);
     }

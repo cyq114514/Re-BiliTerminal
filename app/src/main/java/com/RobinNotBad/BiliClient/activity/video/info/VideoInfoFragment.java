@@ -189,11 +189,14 @@ public class VideoInfoFragment extends BaseFragment {
     @Override
     public void onViewCreated(@NonNull View rootview, Bundle savedInstanceState) {
         super.onViewCreated(rootview, savedInstanceState);
-        //屏幕正中上下内缩（用户反馈「视频详情页上下内缩未生效」）：宿主 activity_simple_viewpager
-        //的 setContentView 阶段还没有本 Fragment 的简介滚动容器，BaseActivity.applyFromRoot 覆盖不到，
-        //必须由本页显式申请，内缩开关/留白调节才会在这里真正生效（开关关闭时内部自动还原）。
+        //屏幕正中内缩（分区兜底，用户反馈「视频详情页上下内缩未生效」+ 审查反馈 videoDetailPage）：
+        //宿主 activity_simple_viewpager 的 setContentView 阶段还没有本 Fragment 的简介滚动容器，
+        //BaseActivity.applyFromRoot 覆盖不到，必须由本页显式申请。
+        //「两个都选」：滚动区只加底部内缩（末行滚到底不被圆角切掉 = 内缩生效）；英雄区
+        //（封面/时长/标题）不加顶部 padding，改由下方 fitDetailHero 的圆屏几何收口负责——
+        //顶部 padding 会把整列下推、在圆屏上把标题顶出内接圆（审查失败根因）。开关关闭时内部自动还原。
         android.view.ViewGroup introScroll = rootview.findViewById(R.id.scrollView);
-        if (introScroll != null) ScreenCenterScroll.applyScrollView(introScroll);
+        if (introScroll != null) ScreenCenterScroll.applyScrollViewBottomOnly(introScroll);
 
         // Only the full detail screen owns this safe area; the embedded short-video panel is unchanged.
         if (getActivity() instanceof VideoInfoActivity) {
@@ -236,8 +239,9 @@ public class VideoInfoFragment extends BaseFragment {
         int safeWidth = RoundGeometry.contentWidthForBand(profile.widthPx, profile.heightPx, 0.70f);
         if (profile.roundUi && safeWidth > 0) {
             int width = Math.min(available, safeWidth);
-            //上下内缩开启时内容整体下推；按封面实际顶部位置反解出「封面/时长/标题四角仍在圆内」
-            //的最大列宽并收口，保证 videoDetailPage 圆屏可见性断言仍成立（内缩与可见性兼得）。
+            //兜底：按封面实际顶部位置反解出「封面/时长/标题四角仍在圆内」的最大列宽并收口，
+            //保证 videoDetailPage 圆屏可见性断言成立。分区内缩后顶部不再有 padding 下推，
+            //该收口通常不限制宽度；但若顶栏/边距占用导致封面下移，仍能自动兜住标题不出圆。
             if (ScreenCenterScroll.shouldInset(requireContext())) {
                 float density = getResources().getDisplayMetrics().density;
                 int tol = Math.round(2 * density);

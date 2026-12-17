@@ -153,4 +153,21 @@ public class Measure34RegressionTest {
         assertFalse("发私信页不应再挂 tips",
                 priv.contains("ScreenCenterScroll.attachTipsOnly("));
     }
+
+    @Test
+    public void videoDetailUsesPartitionedInset() {
+        //审查反馈 videoDetailPage + 用户「内缩未生效」：详情页走分区内缩——
+        //滚动区只加底部内缩（内缩生效、末行不被圆角切），英雄区不加顶部 padding
+        //（避免标题被顶出内接圆），由 fitDetailHero 几何收口兜底。
+        String frag = readSource("activity/video/info/VideoInfoFragment.java");
+        assertTrue("详情页应用只加底部的内缩变体",
+                frag.contains("ScreenCenterScroll.applyScrollViewBottomOnly(introScroll)"));
+        assertFalse("详情页不应再用带顶部 padding 的普通内缩",
+                frag.contains("ScreenCenterScroll.applyScrollView(introScroll)"));
+        assertTrue("英雄区仍保留圆屏几何收口",
+                frag.contains("fitDetailHero(column, coverFrame, title)"));
+        String scroll = readSource("ui/widget/recycler/ScreenCenterScroll.java");
+        assertTrue("应提供只加底部的变体", scroll.contains("applyScrollViewBottomOnly"));
+        assertTrue("该变体顶部 padding 恒为 0", scroll.contains("bottomOnlyTopPadding()"));
+    }
 }

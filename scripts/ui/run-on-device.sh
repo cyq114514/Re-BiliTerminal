@@ -136,8 +136,17 @@ adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
 adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
 adb shell input keyevent 82 >/dev/null 2>&1 || true
 adb shell svc power stayon true >/dev/null 2>&1 || true
-adb shell settings put secure doze_always_on 0 >/dev/null 2>&1 || true
+# Wear 圆屏在冒烟期间会被 WearDisplayService 自动切回 ambient/表盘（AOD=true），
+# 把前台 Activity 压入 PAUSED→STOPPED→DESTROYED，导致 isShown/startActivitySync 误失败。
+# 只设 system.ambient_enabled 不够（Wear 走 global/secure 的 AOD 开关），三个命名空间都关掉，
+# 并把 doze/低电耗闲置阈值拉长，避免测试中途被系统强制 ambient。
 adb shell settings put system ambient_enabled 0 >/dev/null 2>&1 || true
+adb shell settings put global ambient_enabled 0 >/dev/null 2>&1 || true
+adb shell settings put secure doze_always_on 0 >/dev/null 2>&1 || true
+adb shell settings put secure ambient_display_enabled 0 >/dev/null 2>&1 || true
+adb shell settings put global always_on_display_mode 0 >/dev/null 2>&1 || true
+adb shell settings put global device_idle_constants \
+    inactive_timeout=7200000:screen_off_timeout=7200000:idle_after_timeout=7200000 >/dev/null 2>&1 || true
 
 stage "cold start app (real launcher alias)"
 adb logcat -c || true
