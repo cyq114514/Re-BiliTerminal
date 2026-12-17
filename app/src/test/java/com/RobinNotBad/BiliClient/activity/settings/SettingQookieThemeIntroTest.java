@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import androidx.test.core.app.ApplicationProvider;
@@ -31,10 +32,10 @@ public class SettingQookieThemeIntroTest {
         assertTrue("简介应邀请圆屏用户测试", intro.contains("诚恳邀请所有圆屏用户参加测试"));
         assertTrue("简介应指名反馈入口", intro.contains("@qcumber100任意动态评论区提出"));
         assertTrue("简介应提示私信易被顶掉", intro.contains("私信容易被顶掉"));
-        //本轮：简介补上已落地的 qookie 功能说明
-        assertTrue("简介应提到快捷入口", intro.contains("快捷入口"));
-        assertTrue("简介应提到联动按键", intro.contains("联动按键"));
-        assertTrue("简介应提到弹出动画", intro.contains("弹出动画"));
+        // The edge-panel layer adds these features and verifies their introduction separately.
+        assertFalse("布局层不能宣传尚未上线的快捷入口", intro.contains("快捷入口"));
+        assertFalse("布局层不能宣传尚未上线的联动按键", intro.contains("联动按键"));
+        assertFalse("布局层不能宣传尚未上线的弹出动画", intro.contains("弹出动画"));
     }
 
     @Test
