@@ -110,7 +110,7 @@ public class Measure34RegressionTest {
         //测35b：渐隐应从 23~28° 后移到 26~33°，按钮滚到更贴弧边才消失
         assertTrue("渐隐起点应后移到 26°", src.contains("SLOT_FADE_START = 26f"));
         assertTrue("渐隐终点应后移到 33°", src.contains("SLOT_FADE_END = 33f"));
-        assertTrue("渐隐应走可测的纯函数", src.contains("slotFadeAlpha(angle)"));
+        assertTrue("渐隐应走可测的纯函数", src.contains("slotFadeAlpha(slotAngles[i]) * moreSlotCenterClearance(slot)"));
     }
 
     @Test
@@ -130,9 +130,11 @@ public class Measure34RegressionTest {
         assertTrue("发私信页应被排除", deco.contains("contains(\"PrivateMsg\")"));
         assertTrue("跑马灯纯函数应存在", deco.contains("float marqueeX("));
         assertTrue("跑马灯开关应复用 marquee_enable", deco.contains("\"marquee_enable\""));
-        //本轮：不等页面滚动就启动，并直接 invalidate 保证每帧重绘
+        //不等页面滚动就检查；仅在可见跑马灯存活时逐帧 invalidate
         assertTrue("attach 后应主动启动跑马灯", deco.contains("list.post(this::ensureMarquee)"));
-        assertTrue("动画每帧应直接 invalidate", deco.contains("rv.invalidate()"));
+        assertTrue("动画只在提示可见且在前台时重绘",
+                deco.contains("marqueeAllowed(visibleTextWidth > 0f, hostForeground())"));
+        assertTrue("动画每帧应直接 invalidate 当前列表", deco.contains("view.invalidate()"));
         //终审闭环：撤下装饰时停动画、成对移除监听器，避免空转与重复弹窗
         assertTrue("应有 detach 清理方法", deco.contains("public void detach(RecyclerView list)"));
         assertTrue("detach 应停跑马灯", deco.contains("stopAnim();"));

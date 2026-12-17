@@ -75,6 +75,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -354,7 +355,75 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
 
     @Test(timeout = 180000)
     public void bangumiPage() {
-        smokePage("bangumi", BangumiActivity.class, new Intent(context, BangumiActivity.class));
+        wake();
+        Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        ActivityLifecycleMonitor lifecycle = ActivityLifecycleMonitorRegistry.getInstance();
+        AtomicReference<Activity> resumed = new AtomicReference<>();
+        ActivityLifecycleCallback watch = (activity, stage) -> {
+            if (!(activity instanceof BangumiActivity)) return;
+            if (stage == Stage.RESUMED) resumed.set(activity);
+            else if (stage == Stage.PAUSED || stage == Stage.DESTROYED) resumed.compareAndSet(activity, null);
+        };
+        instrumentation.runOnMainSync(() -> lifecycle.addLifecycleCallback(watch));
+        try {
+            // Some Wear runs never deliver startActivitySync's idle signal despite a RESUMED
+            // activity. Drive the same rendering and recreation assertions from its lifecycle.
+            context.startActivity(new Intent(context, BangumiActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Activity first = awaitBangumiFrame(resumed, null);
+            assertRootVisible("bangumi", bangumiMainThread(resumed, first), 8000);
+            capture("bangumi");
+            instrumentation.runOnMainSync(first::recreate);
+            Activity second = awaitBangumiFrame(resumed, first);
+            assertRootVisible("bangumi（重建后）", bangumiMainThread(resumed, second), 8000);
+            capture("bangumi-recreated");
+        } catch (Throwable t) {
+            dumpFailure("bangumi");
+            capture("bangumi-FAILED");
+            throw t;
+        } finally {
+            instrumentation.runOnMainSync(() -> {
+                lifecycle.removeLifecycleCallback(watch);
+                Activity current = resumed.get();
+                if (current != null) current.finish();
+            });
+        }
+    }
+
+    private Activity awaitBangumiFrame(AtomicReference<Activity> resumed, Activity previous) {
+        Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        long deadline = SystemClock.uptimeMillis() + 8000;
+        AtomicReference<Activity> ready = new AtomicReference<>();
+        do {
+            wake();
+            instrumentation.runOnMainSync(() -> {
+                Activity activity = resumed.get();
+                if (activity == null || activity == previous) return;
+                View decor = activity.getWindow().getDecorView();
+                if (decor.hasWindowFocus() && decor.getWidth() > 0 && decor.getHeight() > 0) ready.set(activity);
+            });
+            if (ready.get() != null) return ready.get();
+            SystemClock.sleep(100);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError(previous == null ? "番剧没有启动并绘制" : "番剧重建后没有绘制新页面");
+    }
+
+    private interface PageAction { void run(Activity activity); }
+
+    private interface PageActionRunner { void run(PageAction action); }
+
+    private PageActionRunner bangumiMainThread(AtomicReference<Activity> resumed, Activity expected) {
+        return action -> {
+            AtomicReference<Throwable> error = new AtomicReference<>();
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                try {
+                    assertTrue("番剧已失去前台", resumed.get() == expected);
+                    action.run(expected);
+                } catch (Throwable t) {
+                    error.set(t);
+                }
+            });
+            if (error.get() != null) throw new AssertionError(error.get());
+        };
     }
 
     @Test(timeout = 180000)
@@ -763,6 +832,10 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     }
 
     private void assertRootVisible(String name, ActivityScenario<? extends Activity> scenario, long timeoutMs) {
+        assertRootVisible(name, action -> scenario.onActivity(action::run), timeoutMs);
+    }
+
+    private void assertRootVisible(String name, PageActionRunner onActivity, long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
         AtomicBoolean visible = new AtomicBoolean(false);
         AtomicBoolean destroyed = new AtomicBoolean(false);
@@ -770,7 +843,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             // Wear 镜像可能进入 ambient/关屏，isShown 会瞬间变 false；轮询期间持续唤醒。
             wake();
             try {
-                scenario.onActivity(activity -> {
+                onActivity.run(activity -> {
                     // 用 decor content 作为根：部分页面（Wear 菜单/搜索）会隐藏/替换 topbar，
                     // 页面是否真的渲染出来应由 content 判断；页面内的 pageName 另行校验。
                     View root = activity.findViewById(android.R.id.content);
@@ -784,7 +857,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 break;
             }
             if (visible.get()) {
-                scenario.onActivity(activity -> {
+                onActivity.run(activity -> {
                     assertNotNull(name + "：页面未启动（Activity 为空）", activity);
                     View root = activity.findViewById(android.R.id.content);
                     assertNotNull(name + "：根视图缺失（android.R.id.content）", root);
