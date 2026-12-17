@@ -10,7 +10,6 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -27,6 +26,7 @@ import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.service.DownloadService;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.ReChip;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.AudioProgressStore;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
@@ -47,7 +47,8 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     private static final String STATE_KEYWORD = "favorite_search_keyword";
     private static final String STATE_ORDER = "favorite_search_order";
     private String keyword = "";
-    private TextView searchAction, moreAction;
+    private ReChip searchAction, moreAction;
+    private TextView searchEmptyTip;
     private int requestGeneration;
     private long lastDeleteAid = -1;
     private long mid;
@@ -90,7 +91,6 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         }
 
         allowRoundEdgeScroll(recyclerView);
-        fitRoundEmptyTip();
         setPageName(folderName);
         fitRoundListTitle();
 
@@ -101,9 +101,8 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         setOnLoadMoreListener(this::continueLoading);
 
         setupSortBar();
-        setupSearch();
         setOnRefreshListener(this::reloadFromFirst);
-        setupAudioQueueEntry();
+        setupListHeader();
         reloadFromFirst();
     }
 
@@ -114,43 +113,58 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         super.onSaveInstanceState(outState);
     }
 
-    private void setupSearch() {
-        View filterBar = findViewById(R.id.filterBar);
-        if (screenProfile.roundUi) {
-            final int originalLeft = filterBar.getPaddingLeft();
-            final int originalRight = filterBar.getPaddingRight();
-            filterBar.addOnLayoutChangeListener((bar, l, t, r, b, ol, ot, or, ob) -> {
-                int[] position = new int[2];
-                bar.getLocationInWindow(position);
-                int centerY = screenProfile.heightPx / 2;
-                int distance = Math.max(Math.abs(centerY - position[1]),
-                        Math.abs(centerY - (position[1] + bar.getHeight())));
-                int chord = RoundGeometry.maxHeightForWidth(screenProfile.heightPx,
-                        screenProfile.widthPx, 2 * distance);
-                if (chord <= 0) return;
-                int inset = Math.max(0, (bar.getWidth() - chord + 1) / 2 + 1);
-                int left = Math.max(originalLeft, inset);
-                int right = Math.max(originalRight, inset);
-                if (left != bar.getPaddingLeft() || right != bar.getPaddingRight()) {
-                    bar.setPadding(left, bar.getPaddingTop(), right, bar.getPaddingBottom());
-                }
-            });
-        }
-        filterBar.setVisibility(View.VISIBLE);
-        moreAction = findViewById(R.id.filterUnfinished);
-        moreAction.setVisibility(View.GONE);
-        moreAction.setText(R.string.favorite_search_more);
+    private void addSearchActions(LinearLayout header) {
+        View actions = getLayoutInflater().inflate(R.layout.view_favorite_search_actions, header, false);
+        header.addView(actions);
+        searchAction = actions.findViewById(R.id.favoriteSearchButton);
+        moreAction = actions.findViewById(R.id.favoriteSearchMore);
+        searchEmptyTip = actions.findViewById(R.id.favoriteSearchEmptyTip);
+        searchAction.setToggleOnClick(false);
+        searchAction.setMinHeight(dp(36));
+        searchAction.setOnClickListener(view -> showSearch());
+        moreAction.setToggleOnClick(false);
+        moreAction.setMinHeight(dp(36));
         moreAction.setOnClickListener(view -> {
             if (!loading && !bottom) requestPage(++page);
         });
-        searchAction = findViewById(R.id.filterAll);
+        if (screenProfile.roundUi) {
+            searchAction.addOnLayoutChangeListener((button, l, t, r, b, ol, ot, or, ob) -> {
+                int[] position = new int[2];
+                button.getLocationInWindow(position);
+                int centerY = screenProfile.heightPx / 2;
+                int distance = Math.max(Math.abs(centerY - position[1]),
+                        Math.abs(centerY - (position[1] + button.getHeight())));
+                int chord = RoundGeometry.maxHeightForWidth(screenProfile.heightPx,
+                        screenProfile.widthPx, 2 * distance);
+                if (chord <= dp(48)) return;
+                int width = chord - dp(4);
+                if (searchAction.getMaxWidth() != width) searchAction.setMaxWidth(width);
+            });
+        }
         updateSearchLabel();
-        searchAction.setOnClickListener(view -> showSearch());
+    }
+
+    @Override
+    public void showEmptyView(String message) {
+        // 基类空态会隐藏 RecyclerView，收藏夹仍需能打开搜索、清除关键词或翻空页。
+        runOnUiThread(() -> {
+            searchEmptyTip.setText(message);
+            searchEmptyTip.setVisibility(View.VISIBLE);
+        });
+    }
+
+    @Override
+    public void hideEmptyView() {
+        super.hideEmptyView();
+        runOnUiThread(() -> {
+            if (searchEmptyTip != null) searchEmptyTip.setVisibility(View.GONE);
+        });
     }
 
     private void updateSearchLabel() {
         searchAction.setText(keyword.isEmpty() ? getString(R.string.favorite_search_entry)
                 : getString(R.string.favorite_search_active, keyword));
+        searchAction.setChecked(!keyword.isEmpty());
     }
 
     private void showSearch() {
@@ -229,12 +243,9 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         if (width > 0 && title.getMaxWidth() != width) title.setMaxWidth(width);
     }
 
-    /** 音频播放入口：独立一行放在排序条上方（不改通用布局，仅本页面态可见） */
-    private void setupAudioQueueEntry() {
-        LinearLayout container = findViewById(R.id.listContainer);
-        if (container == null || sortBar == null) return;
-
-        //把「听全部 / 下载全部」与排序栏做成 RecyclerView 的第一个 item。
+    /** 收藏夹搜索、整夹操作和排序同属 RecyclerView 的第一个 item。 */
+    private void setupListHeader() {
+        //搜索不使用通用的固定筛选栏，和「听全部 / 下载全部」、排序一起滚动。
         //
         //历史：先插在 listContainer 里（不跟手）→ 改成浮层 + translationY（能跟手，但 2026-11-21
         //反馈滚动后入口卡和 sortBar 被顶到标题栏位置，压住标题；clipChildren 实测裁不住）。
@@ -242,6 +253,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         //结构上不可能再画到固定的标题栏上。
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
+        addSearchActions(header);
         ViewGroup sortParent = (ViewGroup) sortBar.getParent();
         if (sortParent != null) sortParent.removeView(sortBar);
 
