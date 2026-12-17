@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import org.junit.Test;
@@ -49,7 +50,7 @@ import tv.danmaku.ijk.media.player.misc.ITrackInfo;
 @RunWith(AndroidJUnit4.class)
 public class DashStartupDeviceTest {
     private static final int TARGET_MS = 64_800;
-    private static final String[] KEYS = {"player_display", "player_codec", "player_dash",
+    private static final String[] KEYS = {"player_display", "player_codec", IjkBackend.DASH_KEY,
             "player_from_last", "player_subtitle_autoshow", "player_show_viewpoints",
             "player_speed_remember", "privacy_mode"};
 
@@ -123,7 +124,7 @@ public class DashStartupDeviceTest {
                         AtomicReference<String> replacement) throws Exception {
         boolean fallback = replacement != null;
         AtomicInteger failures = new AtomicInteger();
-        assertTrue(prefs.edit().putBoolean("player_dash", dash || fallback).commit());
+        assertTrue(prefs.edit().putBoolean(IjkBackend.DASH_KEY, dash || fallback).commit());
         byte[] video = read(context, dash ? "v" : "mux");
         byte[] audio = dash ? read(context, "a") : null;
         AtomicInteger deepVideo = new AtomicInteger(), deepAudio = new AtomicInteger(), backups = new AtomicInteger();

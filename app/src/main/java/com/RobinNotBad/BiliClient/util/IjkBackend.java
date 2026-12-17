@@ -16,7 +16,8 @@ public final class IjkBackend {
         return sdk >= Build.VERSION_CODES.KITKAT;
     }
 
-    public static final String DASH_KEY = "player_dash";
+    // 新版本只认用户在新开关上的选择；历史 player_dash 不迁移。
+    public static final String DASH_KEY = "player_dash_manual_v2";
 
     public static boolean dashEnabled() {
         return supportsDash() && SharedPreferencesUtil.getBoolean(DASH_KEY, dashDefault());
@@ -27,7 +28,7 @@ public final class IjkBackend {
     }
 
     static boolean dashDefault(int sdk) {
-        return sdk >= Build.VERSION_CODES.M;
+        return false;
     }
 
     // 旧系统的单文件播放继续由 IJK 直连，DASH 失败后也能避开代理。
