@@ -34,7 +34,9 @@ public class NotificationBackgroundSettingsActivity extends RefreshListActivity 
                         "退到后台或熄屏时继续播放，并挂出通知栏遥控", "false"));
                 //1.4.5 #7：新消息低遮挡悬浮胶囊，点一下直达对应页面
                 add(new SettingSection("switch", "新消息悬浮气泡", SharedPreferencesUtil.REFIX_MSG_BUBBLE,
-                        "有新消息时在页面下方弹低遮挡胶囊，点一下直达对应页面", "true"));
+                        "在消息页显示新消息气泡，点一下直达对应页面", "true"));
+                add(new SettingSection("switch", "全局新消息气泡", SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE,
+                        "应用在前台时也在其他页面提醒。需要同时开启消息数量检查和新消息悬浮气泡。", "false"));
             }
         };
         return sectionList;

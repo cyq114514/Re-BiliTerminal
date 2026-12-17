@@ -32,6 +32,7 @@ import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -471,63 +472,13 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
      * 宽度 wrap_content 且不超过屏宽 80%，小屏/圆屏上不会被撑到贴边。
      */
     private void showUnreadBubble(int total, int reply, int like, int at) {
-        //每次未读刷新都先摘掉旧的，避免叠出多个胶囊（也让 total 归零时立刻消失）
-        removeUnreadBubble();
-        if (total <= 0) return;
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_MSG_BUBBLE, true)) return;
-        if (isFinishing() || isDestroyed()) return;
-        try {
-            TextView bubble = new TextView(this);
-            bubble.setText(total + " 条新消息 · 点这里查看");
-            bubble.setTextColor(Color.WHITE);
-            bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            bubble.setGravity(Gravity.CENTER);
-            bubble.setSingleLine(true);
-            bubble.setEllipsize(TextUtils.TruncateAt.END);
-            bubble.setPadding(ToolsUtil.dp2px(14), 0, ToolsUtil.dp2px(14), 0);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0xCC262626);
-            bg.setCornerRadius(ToolsUtil.dp2px(14));
-            bubble.setBackground(bg);
-            int maxWidth = (int) (getResources().getDisplayMetrics().widthPixels * 0.8f);
-            if (maxWidth > 0) bubble.setMaxWidth(maxWidth);
-            bubble.setOnClickListener(v -> {
-                removeUnreadBubble();
-                //按未读最多的那一类跳转（之前写死 reply，点胶囊看到的未必是新消息来源）
-                String targetType = (like >= reply && like >= at) ? "like"
-                        : (at >= reply && at >= like) ? "at" : "reply";
-                Intent intent = new Intent();
-                intent.setClass(this, NoticeActivity.class);
-                intent.putExtra("type", targetType);
-                startActivity(intent);
-            });
-
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ToolsUtil.dp2px(36),
-                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            params.bottomMargin = ToolsUtil.dp2px(24);
-            //addContentView 挂在 android.R.id.content 上：跟着「界面边距/圆屏内缩」走，不会掉进圆屏下巴
-            addContentView(bubble, params);
-            unreadBubble = bubble;
-
-            bubbleHandler = new Handler(Looper.getMainLooper());
-            bubbleHandler.postDelayed(this::removeUnreadBubble, 6000);
-        } catch (Throwable t) {
-            Logu.e("message", "新消息悬浮胶囊显示失败：" + t);
-        }
+        //委托给全局气泡管理器：消息页也走同一套显示逻辑，避免两处样式/跳转各写一份。
+        //增长判断（首包建基线）仍在 applyUnreadCounts 里做，这里只负责显示。
+        GlobalUnreadBubble.show(this, total, reply, like, at);
     }
 
     private void removeUnreadBubble() {
-        if (bubbleHandler != null) {
-            bubbleHandler.removeCallbacksAndMessages(null);
-            bubbleHandler = null;
-        }
-        if (unreadBubble != null) {
-            ViewGroup parent = unreadBubble.getParent() instanceof ViewGroup
-                    ? (ViewGroup) unreadBubble.getParent() : null;
-            if (parent != null) parent.removeView(unreadBubble);
-            unreadBubble = null;
-        }
+        GlobalUnreadBubble.dismiss(this);
     }
 
     @Override

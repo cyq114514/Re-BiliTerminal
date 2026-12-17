@@ -266,7 +266,9 @@ public class MessageApi {
                 case "reply": mc.content = "等总共 " + obj.counts + " 人点赞了你的评论"; mc.replyInfo = buildReply(item, false); break;
                 case "dynamic": case "album": mc.content = "等总共 " + obj.counts + " 人点赞了你的动态"; mc.dynamicInfo = buildReply(item, true); break;
                 case "article": mc.content = "等总共 " + obj.counts + " 人点赞了你的专栏"; Reply r = new Reply(); r.rpid = item.target_id; r.message = new SpannableString(item.title); r.childCount = 0; mc.replyInfo = r; break;
-                default: mc.content = "无法识别这个类别：" + item.type;
+                //没有对应稿件（如稿件被删、新业务类型）时不要把技术字段抛给用户；有标题就带标题，否则给通用文案
+                default: mc.content = "等总共 " + obj.counts + " 人点赞了你的内容"
+                        + (item.title != null && !item.title.isEmpty() ? "「" + item.title + "」" : "");
             }
             mc.getType = MessageCard.GET_TYPE_LIKE; list.add(mc);
         }
@@ -302,7 +304,8 @@ public class MessageApi {
                     mc.replyInfo = r; break;
                 case "dynamic": case "album": Reply rd = buildReply(item, true); rd.message = new SpannableString("[动态] " + item.title); mc.dynamicInfo = rd; break;
                 case "article": Reply ra = new Reply(); ra.rpid = item.target_id; ra.message = new SpannableString("[专栏] " + item.title); ra.childCount = 0; mc.replyInfo = ra; break;
-                default: mc.content = "无法识别这个类别：" + item.type;
+                //未知业务类型：上方已把 source_content/title 填进 content，保留它即可，别覆盖成技术字段
+                default: if (mc.content == null || mc.content.isEmpty()) mc.content = "回复了你"; break;
             }
             list.add(mc);
         }
