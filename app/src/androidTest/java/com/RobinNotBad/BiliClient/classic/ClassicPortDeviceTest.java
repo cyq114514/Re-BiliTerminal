@@ -114,14 +114,15 @@ public final class ClassicPortDeviceTest {
             assertEquals(64800, player.getIntent().getIntExtra("resume_position", -1));
             assertEquals(dash, player.getIntent().hasExtra("audio_url"));
             if (!episode) assertEquals("selected P2", 1, player.getIntent().getIntExtra("part_index", -1));
-            awaitFrame(player, true, 61000, 83999);
+            String route = episode ? "pgc" : (dash ? "dash" : "mp4");
+            awaitFrame(player, true, 61000, 83999, route + ":start");
             if (!episode) {
                 seek(player, 12500L);
-                awaitFrame(player, false, 8500, 30000);
+                awaitFrame(player, false, 8500, 30000, route + ":seek-back");
                 // Leave time for two post-seek clock snapshots; no synthetic clock injections.
                 SystemClock.sleep(1300);
                 seek(player, 66000L);
-                awaitFrame(player, true, 61000, 83999);
+                awaitFrame(player, true, 61000, 83999, route + ":seek-forward");
             }
             SystemClock.sleep(1300);
             return id;
@@ -149,11 +150,13 @@ public final class ClassicPortDeviceTest {
         assertTrue("player rejected a normal seek", accepted.get());
     }
 
-    private void awaitFrame(BiliPlayerActivity player, boolean green, long low, long high) throws Exception {
+    private void awaitFrame(BiliPlayerActivity player, boolean green, long low, long high, String phase) throws Exception {
         Field current = BiliPlayerActivity.class.getDeclaredField("mediaPlayer");
         current.setAccessible(true);
         long deadline = SystemClock.elapsedRealtime() + 45000, previous = -1;
         final AtomicReference<long[]> state = new AtomicReference<>();
+        int inRange = 0, screenshots = 0, wrongColor = 0;
+        String uiState = "not sampled";
         while (SystemClock.elapsedRealtime() < deadline) {
             assertFalse("player exited before frame", player.isFinishing());
             instrumentation.runOnMainSync(() -> {
@@ -162,19 +165,27 @@ public final class ClassicPortDeviceTest {
                     if (!(mp instanceof IjkMediaPlayer)) { state.set(null); return; }
                     IjkMediaPlayer ijk = (IjkMediaPlayer)mp;
                     state.set(new long[]{ijk.getCurrentPosition(), ijk.getVideoWidth(), ijk.getVideoHeight(),
-                            ijk.getVideoDecoder(), ijk.isPlaying() ? 1 : 0});
+                            ijk.getVideoDecoder(), ijk.isPlaying() ? 1 : 0,
+                            player.hasWindowFocus() ? 1 : 0});
                 } catch (IllegalAccessException | RuntimeException ignored) { state.set(null); }
             });
             long[] now = state.get();
             if (now != null && now[0] >= low && now[0] <= high && now[1] == 1920 && now[2] == 1080
                     && now[4] == 1 && previous > 0 && now[0] > previous) {
+                ++inRange;
                 Bitmap screen = instrumentation.getUiAutomation().takeScreenshot();
                 if (screen != null) {
+                    ++screenshots;
                     boolean hit = colorVisible(screen, green);
+                    if (!hit && wrongColor++ == 0) {
+                        uiState = "screen=" + screen.getWidth() + "x" + screen.getHeight()
+                                + ", focus=" + now[5] + ", sawOpposite=" + colorVisible(screen, !green)
+                                + ", positionMs=" + now[0];
+                    }
                     screen.recycle();
                     if (hit) {
                         android.os.Bundle measurement = new android.os.Bundle();
-                        measurement.putString("classic", "sdk=" + Build.VERSION.SDK_INT + " frame=" + (green ? "green" : "red")
+                        measurement.putString("classic", "sdk=" + Build.VERSION.SDK_INT + " phase=" + phase + " frame=" + (green ? "green" : "red")
                                 + " actual=" + now[1] + "x" + now[2] + " position_ms=" + now[0] + " decoder=" + now[3]);
                         instrumentation.sendStatus(2, measurement);
                         return;
@@ -184,7 +195,9 @@ public final class ClassicPortDeviceTest {
             previous = now != null ? now[0] : -1;
             SystemClock.sleep(225);
         }
-        fail("Expected visible 1080p " + (green ? "green" : "red") + " frame and advancing clock, last state="
+        fail("phase=" + phase + ", expected visible 1080p " + (green ? "green" : "red")
+                + " frame and advancing clock, inRange=" + inRange + ", screenshots=" + screenshots
+                + ", wrongColor=" + wrongColor + ", firstMismatch=[" + uiState + "], last state="
                 + java.util.Arrays.toString(state.get()));
     }
     private static boolean colorVisible(Bitmap screen, boolean green) {

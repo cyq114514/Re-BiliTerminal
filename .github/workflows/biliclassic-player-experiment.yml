@@ -325,8 +325,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: KitKat-phone, api: 19, target: default, profile: pixel_2}
-          - {label: Lollipop-phone, api: 21, target: default, profile: pixel_2}
+          - {label: KitKat-phone, api: 19, target: default, profile: pixel_2, sdcard: 256M}
+          - {label: Lollipop-phone, api: 21, target: default, profile: pixel_2, sdcard: 256M}
           - {label: Pie-phone, api: 28, target: default, profile: pixel_2}
           - {label: round-watch, api: 30, target: android-wear, profile: wearos_small_round}
           - {label: square-watch, api: 30, target: android-wear, profile: wearos_square}
@@ -355,6 +355,7 @@ jobs:
           target: ${{ matrix.target }}
           arch: x86
           profile: ${{ matrix.profile }}
+          sdcard-path-or-size: ${{ matrix.sdcard }}
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: bash scripts/run-classic-lab-device.sh "${{ matrix.label }}"
