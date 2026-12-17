@@ -44,6 +44,9 @@ public class MessagePageTipsLayoutTest {
             assertEquals(5, list.getPaddingBottom());
             assertEquals(1, list.getItemDecorationCount());
             assertNotNull(list.getTag(R.id.screen_center_tips_decoration));
+            assertFalse(list.getClipToPadding());
+            assertEquals(2, list.getPaddingLeft());
+            assertEquals(4, list.getPaddingRight());
 
             prefs.edit().putBoolean(SharedPreferencesUtil.PAGE_ECHO_TIPS, false).commit();
             ScreenCenterScroll.applyMessageTips(list);
