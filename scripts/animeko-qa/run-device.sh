@@ -18,7 +18,21 @@ for lane in "${lanes[@]}"; do
     grep -F "PASS EPISODE-DENIAL api=$api" "third-qa-results/$lane.txt"
   else
     grep -F "PASS EPISODE-PIXELS lane=$lane api=$api " "third-qa-results/$lane.txt"
-    adb exec-out run-as "$dp" cat "files/episode-$lane.png" > "third-qa-results/$lane.png"
-    python3 -c 'import struct,sys; b=open(sys.argv[1],"rb").read(24); assert b[:8] == b"\x89PNG\r\n\x1a\n"; print("capture",*struct.unpack(">II",b[16:24]))' "third-qa-results/$lane.png"
+    adb shell run-as "$dp" cat "files/episode-$lane.png.b64" | tr -d '[:space:]' | base64 --decode > "third-qa-results/$lane.png"
+    python3 - "third-qa-results/$lane.png" <<'PY'
+import struct, sys, zlib
+with open(sys.argv[1], 'rb') as f:
+    assert f.read(8) == b"\x89PNG\r\n\x1a\n"
+    size = None
+    while True:
+        n, tag = struct.unpack(">I4s", f.read(8))
+        data = f.read(n)
+        assert len(data) == n and (zlib.crc32(tag + data) & 0xffffffff) == struct.unpack(">I", f.read(4))[0]
+        if tag == b"IHDR": size = struct.unpack(">II", data[:8])
+        if tag == b"IEND":
+            assert size and n == 0 and not f.read(1)
+            print("capture", *size)
+            break
+PY
   fi
 done
