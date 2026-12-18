@@ -81,7 +81,8 @@ jobs:
           build_tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
           build_tools=${build_tools%/*}
           cert=$("$build_tools/apksigner" verify --min-sdk-version 19 --print-certs "$apk")
-          mapfile -t signers < <(printf '%s\n' "$cert" | awk '/Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}')
+          printf '%s\n' "$cert"
+          mapfile -t signers < <(printf '%s\n' "$cert" | awk 'tolower($0) ~ /^signer .*certificate sha-256 digest:/ && $NF ~ /^[[:xdigit:]]+$/ { if (length($NF) == 64) print tolower($NF) }' | sort -u)
           printf 'Observed %s certificate fingerprints: %s\n' "${#signers[@]}" "${signers[*]}"
           test "${#signers[@]}" = 1
           test "${signers[0]}" = 8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75
