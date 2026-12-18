@@ -22,7 +22,14 @@ runner=$testpkg/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest
 settings_failed=0
 adb shell am instrument -w -e indexedFixture 1 -e experimentCase settings -e shape "$shape" "$runner" > "$out/settings.txt" || settings_failed=1
 if [[ $settings_failed == 0 ]] && grep -F 'PASS DASH-PARALLEL-SETTINGS' "$out/settings.txt";then
-  adb pull "/sdcard/Android/data/$pkg/files/dash-qa/settings.png" "$out/settings.png" >/dev/null || settings_failed=1
+  python3 - "$out/settings.txt" "$out/settings.png" <<'PYSCREEN' || settings_failed=1
+import sys,pathlib,base64
+f,p=map(pathlib.Path,sys.argv[1:]);lines=f.read_text().splitlines();prefix="DASH_QA_SCREENSHOT "
+shot=[line[len(prefix):] for line in lines if line.startswith(prefix)]
+f.write_text("\n".join(line for line in lines if not line.startswith(prefix))+"\n")
+assert len(shot)==1 and len(shot[0])<=550000
+b=base64.b64decode(shot[0],validate=True);assert b.startswith(b"\x89PNG\r\n\x1a\n");p.write_bytes(b)
+PYSCREEN
 else
   sed -n '/^FAIL: /p' "$out/settings.txt";settings_failed=1
 fi
@@ -65,7 +72,7 @@ if [[ $mode == smoke ]];then
   for lane in indexed p12;do sample "$lane" burst cold 150 1 1;sample "$lane" resume warm 250 0 1;done
   # One rapid-seek trial failed on API28 square. Keep repetitions rather
   # than dropping the entire failed shape or masking a stale seek callback.
-  if [[ $api == 28 && $shape == square ]];then
+  if [[ $shape == square || $shape == legacy ]];then
     for i in {2..10};do
       if ((i%2));then pair=(indexed p12);else pair=(p12 indexed);fi
       for lane in "${pair[@]}";do sample "$lane" burst cold 150 1 "$i";done

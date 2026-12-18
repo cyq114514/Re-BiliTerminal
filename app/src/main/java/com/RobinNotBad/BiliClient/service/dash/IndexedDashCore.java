@@ -60,7 +60,7 @@ public final class IndexedDashCore implements Closeable {
             if(tail!=null && !tail.contains(first,last)){tail.dropUnlessReading();tail=null;}
         }
         synchronized void discardForSeek(ParallelPrefetch scheduler){
-            if(tail!=null){scheduler.cancelAsync(tail.invalidate());tail=null;}
+            if(tail!=null){scheduler.cancelAsync(tail.invalidateIfUnread());tail=null;}
         }
         Resource(boolean v, Track s, IndexedTransport.Policy policy) throws IOException {
             if(s==null) throw new IOException("two tracks required");
@@ -105,6 +105,7 @@ public final class IndexedDashCore implements Closeable {
         }
         synchronized boolean begin(okhttp3.Call c) {if(dropped)return false;speculative=c;return true;}
         synchronized void finish(byte[] b) {if(!dropped)bytes=b;done=true;speculative=null;notifyAll();}
+        synchronized okhttp3.Call invalidateIfUnread(){return readers==0?invalidate():null;}
         synchronized okhttp3.Call invalidate(){dropped=true;bytes=null;available=0;notifyAll();return speculative;}
         synchronized void drop(){okhttp3.Call c=invalidate();if(c!=null)c.cancel();}
     }
@@ -139,18 +140,26 @@ public final class IndexedDashCore implements Closeable {
     // Main-thread seek never takes the manifest lock (it may be waiting on the network).
     final Object targetLock=new Object();
     long targetMs;
+    final ParallelPrefetch.SeekCadence seekCadence;
+    boolean rapidSeeks;
+
     public void seekTarget(long ms) {
         if(parallel==null)return;
         synchronized(targetLock) {
-            if(targetMs!=Math.max(0,ms)){video.discardForSeek(parallel);audio.discardForSeek(parallel);}
-            targetMs=Math.max(0,ms);
+            long requested=Math.max(0,ms);
+            if(targetMs!=requested){
+                video.discardForSeek(parallel);audio.discardForSeek(parallel);
+                rapidSeeks=seekCadence.suppress(System.nanoTime());targetMs=requested;
+            }
             scheduleTarget();
         }
     }
     private void scheduleTarget() {
         State s=published;
-        if(s!=null && s.video!=null && s.audio!=null)
-            parallel.plan(s.video.sidx,s.audio.sidx,targetMs);
+        if(s!=null && s.video!=null && s.audio!=null){
+            if(rapidSeeks)parallel.suspendForRapidSeek(targetMs);
+            else parallel.plan(s.video.sidx,s.audio.sidx,targetMs);
+        }
     }
 
 
@@ -171,6 +180,7 @@ public final class IndexedDashCore implements Closeable {
         media=new IndexedTransport(base,policy,log,sessionIds,enableParallel); index=new IndexedTransport(base,policy,log,sessionIds);
         server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
         targetMs=Math.max(0,initialTargetMs);
+        seekCadence=enableParallel?new ParallelPrefetch.SeekCadence():null;
         parallel=enableParallel?new ParallelPrefetch(media,video.source,audio.source,Runtime.getRuntime().maxMemory()):null;
         prepareStarted=System.nanoTime();
         vf=prep.submit(() -> prepare(video)); af=prep.submit(() -> prepare(audio));

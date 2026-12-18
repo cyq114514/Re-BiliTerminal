@@ -33,7 +33,7 @@ def summarize(rows):
         byte_ranges[t,r['entity']].append((lo,lo+n))
     unique=sum(sum(b-a for a,b in merged(xs)) for xs in byte_ranges.values());peak=active=0
     for x,delta in sorted(conc):active+=delta;peak=max(peak,active)
-    return dict(requests=len(rows),http=status,peak_origin=peak,body_bytes=actual,
+    return dict(requests=sum(status.values()),http=status,peak_origin=peak,body_bytes=actual,
         unique_body_bytes=unique,repeated_origin_bytes=actual-unique,
         request_overlap_ms=round(intersection(requests['audio'],requests['video'])/1e6,3),
         body_span_overlap_ms=round(intersection(bodies['audio'],bodies['video'])/1e6,3))

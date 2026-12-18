@@ -22,11 +22,23 @@ final class ParallelPrefetch implements Closeable {
     private final ExecutorService cancels=Executors.newSingleThreadExecutor();
     private boolean closed;
     private long generation;
+    // Two closely spaced transitions after an initial seek form a drag/burst, not independent input.
+    static final class SeekCadence {
+        private static final long QUIET=TimeUnit.MILLISECONDS.toNanos(200);
+        long last;
+        int consecutive;
+        boolean suppress(long now) {
+            if(consecutive==0 || now-last>=QUIET)consecutive=1;
+            else if(consecutive<3)consecutive++;
+            last=now;
+            return consecutive>=3;
+        }
+    }
 
     static final class Flight {
         final long generation,first,last;
         final IndexedTransport.Scope scope=new IndexedTransport.Scope();
-        boolean running,finished,obsolete;
+        boolean running,finished,obsolete,retiring;
         int valid,readers;
         String strong;
         long total;
@@ -42,7 +54,7 @@ final class ParallelPrefetch implements Closeable {
         final ThreadPoolExecutor worker=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<Runnable>(1),new ThreadPoolExecutor.DiscardOldestPolicy());
         byte[] slab;
-        Flight current;
+        Flight current,replacement;
         int demands;
         Lane(IndexedTransport.Track t,int budget){track=t;video=t.video;this.budget=budget;}
         synchronized void invalidate() {
@@ -56,9 +68,14 @@ final class ParallelPrefetch implements Closeable {
             }
             notifyAll();
         }
+        synchronized void suppress() {
+            replacement=null;
+            if(current==null || current.finished)return;
+            if(current.readers!=0)current.retiring=true;else invalidate();
+        }
         void plan(DashIndex.Sidx s,long targetMs,long gen) {
             int n=partAt(s,targetMs);
-            if(n<0){invalidate();return;}
+            if(n<0){suppress();return;}
             DashIndex.Part part=s.segments.get(n);
             long first=part.range.first,last=part.range.last;
             // Read the first ~2 s of a long reference; never assume a byte offset is a keyframe.
@@ -77,14 +94,24 @@ final class ParallelPrefetch implements Closeable {
             }
             synchronized(this) {
                 Flight old=current;
-                if(old!=null && !old.obsolete && old.first==first && old.last==end
+                if(old!=null && !old.obsolete && !old.retiring && old.first==first && old.last==end
                         && (!old.finished || old.valid==end-first+1)) return;
-                invalidate();
-                // Retain only the newest plan during a foreground read; leaveDemand starts it.
-                Flight f=new Flight(gen,first,end);current=f;
+                Flight f=new Flight(gen,first,end);
                 event("prefetch_plan",f,first,end,targetMs);
-                if(demands==0)worker.execute(() -> fill(f));
+                if(old!=null && old.readers!=0){
+                    // IJK can still be inside av_read_frame when seekTo is queued. A real
+                    // client already consuming a virtual file must never be truncated by a
+                    // newer seek hint. Keep one latest replacement; it has no byte allocation.
+                    old.retiring=true;replacement=f;return;
+                }
+                replacement=null;
+                invalidate();current=f;scheduleIfIdle(f);
             }
+        }
+        // Called while holding lane lock. Foreground demand always gets first use of the permit.
+        private void scheduleIfIdle(Flight f){
+            if(f!=null && demands==0 && !f.running && !f.finished && !f.obsolete)
+                worker.execute(() -> fill(f));
         }
         void fill(Flight f) {
             synchronized(this){
@@ -132,7 +159,7 @@ final class ParallelPrefetch implements Closeable {
         }
         synchronized Flight match(long first,long last) {
             Flight f=current;
-            if(f==null || first<f.first || first>f.last || last<first)return null;
+            if(f==null || f.retiring || first<f.first || first>f.last || last<first)return null;
             if(!f.running && (f.valid==0 || first>=f.first+f.valid))return null;
             // A new demand for an as-yet unread successor must not queue behind an idle speculative
             // tail. No bytes of this new slice are available. The caller cancels the old GET and
@@ -145,9 +172,13 @@ final class ParallelPrefetch implements Closeable {
         }
         synchronized void releaseReader(Flight f){
             f.readers--;
-            if(current==f && f.readers==0 && demands>0 && !f.finished)invalidate();
+            if(current!=f || f.readers!=0)return;
+            if(f.retiring){
+                Flight next=replacement;replacement=null;
+                invalidate();current=next;scheduleIfIdle(next);
+            }else if(demands>0 && !f.finished)invalidate();
         }
-        // -1 means normal fallback at the exact first unread byte. Obsolete readers stop at seek.
+        // -1 means normal fallback at the exact first unread byte. Session close still interrupts.
         synchronized int copy(Flight f,long pos,byte[] dst,int max) throws IOException {
             while(true){
                 if(current!=f || f.obsolete)throw new IOException("superseded playback target");
@@ -169,9 +200,7 @@ final class ParallelPrefetch implements Closeable {
         }
         synchronized void leaveDemand(){
             permit.release();demands--;
-            Flight next=current;
-            if(demands==0 && next!=null && !next.running && !next.finished && !next.obsolete)
-                worker.execute(() -> fill(next));
+            scheduleIfIdle(current);
         }
         void event(String name,Flight f,long x,long y,long z){
             // Negative ids are scheduler generations, strictly separate from transport request ids.
@@ -196,6 +225,11 @@ final class ParallelPrefetch implements Closeable {
     }
     synchronized void plan(DashIndex.Sidx video,DashIndex.Sidx audio,long ms){
         if(closed)return;long g=++generation;v.plan(video,ms,g);a.plan(audio,ms,g);
+    }
+    synchronized void suspendForRapidSeek(long position){
+        if(closed)return;
+        long g=++generation;v.suppress();a.suppress();
+        transport.event("prefetch_seek_suppressed",false,-g,position,0,0);
     }
     Lane lane(boolean video){return video?v:a;}
     synchronized void cancelAsync(Call c){if(c!=null && !closed)cancels.execute(c::cancel);}

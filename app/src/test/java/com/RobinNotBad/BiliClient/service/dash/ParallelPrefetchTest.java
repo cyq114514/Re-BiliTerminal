@@ -105,6 +105,32 @@ public class ParallelPrefetchTest {
             assertEquals(1,h.count("v:"+(h.off(h.v)+32768)+"-"));
         }
     }
+    @Test public void rapidSeeksCannotTruncateAClaimedResponse() throws Exception {
+        try(Harness h=new Harness(true,true,false)){
+            assertTrue(h.both.await(2,TimeUnit.SECONDS));
+            java.net.URLConnection c=new URL(h.core.url().replace("manifest.mpd","a.m4a/s0.m4s")).openConnection();
+            c.setReadTimeout(1500);
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream received=new ByteArrayOutputStream()){
+                // Receiving the first byte proves an already-sent 200 header and an attached client.
+                assertEquals(h.a[h.off(h.a)]&255,in.read());
+                received.write(h.a[h.off(h.a)]);
+                h.core.seekTarget(8500);h.core.seekTarget(4500);h.core.seekTarget(10500);h.core.seekTarget(6500);
+                h.gate.countDown();
+                byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1)received.write(buffer,0,n);
+                assertArrayEquals(Arrays.copyOfRange(h.a,h.off(h.a),h.off(h.a)+65536),received.toByteArray());
+            }
+            assertArrayEquals(Arrays.copyOfRange(h.a,h.off(h.a)+3*65536,h.off(h.a)+4*65536),h.get("a.m4a/s3.m4s"));
+            assertArrayEquals(Arrays.copyOfRange(h.v,h.off(h.v)+65536,h.off(h.v)+2*65536),h.get("v.mp4/s1.m4s"));
+        }
+    }
+    @Test public void burstSuppressionIsInstantAndRearmsAfterQuiet(){
+        ParallelPrefetch.SeekCadence cadence=new ParallelPrefetch.SeekCadence();
+        assertFalse(cadence.suppress(0));
+        assertFalse(cadence.suppress(TimeUnit.MILLISECONDS.toNanos(22)));
+        assertTrue(cadence.suppress(TimeUnit.MILLISECONDS.toNanos(44)));
+        assertTrue(cadence.suppress(TimeUnit.MILLISECONDS.toNanos(66)));
+        assertFalse(cadence.suppress(TimeUnit.MILLISECONDS.toNanos(266)));
+    }
     @Test public void seekMatchesEachTrackTimelineNotOrdinalAndRepeatedTargetDeduplicates()throws Exception{
         try(Harness h=new Harness(true,false,false)){
             h.core.seekTarget(8500);

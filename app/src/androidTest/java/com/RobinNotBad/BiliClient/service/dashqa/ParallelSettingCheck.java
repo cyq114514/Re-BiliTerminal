@@ -1,7 +1,7 @@
 package com.RobinNotBad.BiliClient.service.dashqa;
 import android.app.Activity;import android.app.Instrumentation;import android.content.Context;import android.content.Intent;
 import android.graphics.Bitmap;import android.os.Build;import android.os.SystemClock;import android.view.accessibility.AccessibilityNodeInfo;
-import java.io.File;import java.io.FileOutputStream;import java.lang.reflect.Method;
+import java.io.ByteArrayOutputStream;import java.lang.reflect.Method;
 
 /** Screenshot only on the synthetic, disposable app's focused settings window; no real account. */
 final class ParallelSettingCheck {
@@ -30,8 +30,15 @@ final class ParallelSettingCheck {
                 if(turn==0 && root!=null && c.getPackageName().contentEquals(root.getPackageName()) && a.hasWindowFocus()){
                     Bitmap bmp=inst.getUiAutomation().takeScreenshot();
                     if(bmp==null)throw new AssertionError("screenshot missing");
-                    File dir=c.getExternalFilesDir("dash-qa");if(dir==null||(!dir.isDirectory()&&!dir.mkdirs()))throw new AssertionError("screenshot dir missing");
-                    try(FileOutputStream out=new FileOutputStream(new File(dir,"settings.png"))){if(!bmp.compress(Bitmap.CompressFormat.PNG,100,out))throw new AssertionError("screenshot write");}
+                    // AOSP API19/21 test images may have no shared-storage volume. Inspect an
+                    // app-owned window and transfer its small, synthetic PNG inside instrumentation;
+                    // never require /sdcard, storage permission or a content provider for this test.
+                    try(ByteArrayOutputStream png=new ByteArrayOutputStream()){
+                        if(!bmp.compress(Bitmap.CompressFormat.PNG,100,png)||png.size()>400*1024)throw new AssertionError("screenshot write");
+                        android.os.Bundle shot=new android.os.Bundle();
+                        shot.putString(Instrumentation.REPORT_KEY_STREAMRESULT,"\nDASH_QA_SCREENSHOT "+android.util.Base64.encodeToString(png.toByteArray(),android.util.Base64.NO_WRAP)+"\n");
+                        inst.sendStatus(0,shot);
+                    }
                     finally{bmp.recycle();}
                 }
                 while(node!=null && !node.isClickable())node=node.getParent();

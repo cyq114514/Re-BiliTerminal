@@ -14,6 +14,9 @@ class Report(unittest.TestCase):
   self.assertEqual(s['request_overlap_ms'],45);self.assertEqual(s['body_span_overlap_ms'],0)
  def test_entity_change(self):
   s=summarize([self.r('video',0,3,0,2,5,10),self.r('video',0,5,5,6,9,10,'v2')]);self.assertEqual(s['repeated_origin_bytes'],0)
+ def test_warmup_is_excluded_from_every_metric(self):
+  warm=self.r('audio',0,5,0,1,5,7);warm['warmup']=True;cold=self.r('video',0,4,2,3,6,9)
+  s=summarize([warm,cold]);self.assertEqual((s['requests'],s['body_bytes'],s['peak_origin'],s['request_overlap_ms']),(1,4,1,0))
  def test_quantiles(self):
   xs=[{'requests':v} for v in range(1,11)];self.assertEqual(summarize_sessions(xs)['requests'],{'n':10,'median':5.5,'p90':9})
 if __name__=='__main__':unittest.main()

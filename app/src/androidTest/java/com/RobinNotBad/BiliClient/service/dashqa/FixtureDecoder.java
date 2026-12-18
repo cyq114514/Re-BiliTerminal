@@ -195,6 +195,15 @@ public final class FixtureDecoder {
                 " rssBeforeKiB="+mem0+" rssAfterKiB="+mem1+" procCpuMs="+(android.os.Process.getElapsedCpuTime()-cpu0)+
                 " observedPeakRssKiB="+peakRss.get()+" bufferStarts="+bufferStarts.get()+" completedBufferMs="+stallMs.get()+
                 " settingsRoundTrip="+(!exp && "indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+firstPixel+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
+        } catch(Throwable error) {
+            if(exp){
+                // Only fixed event names, track lane, times, flags, byte counts and native error codes.
+                StringBuilder safe=new StringBuilder("\nDASH_QA_FAILURE_NATIVE error=").append(nativeError.get()).append(" audioOutput=").append(audioOutput.get()).append(" remainingGreen=").append(px.green.getCount());
+                if(p!=null)try{safe.append(" position=").append(p.getCurrentPosition()).append(" aBuffer=").append(p.getAudioCachedDuration()).append(" vBuffer=").append(p.getVideoCachedDuration());}catch(RuntimeException ignored){}
+                synchronized(events){for(int i=Math.max(0,events.size()-160);i<events.size();i++)safe.append('\n').append(events.get(i));}
+                Bundle status=new Bundle();status.putString(Instrumentation.REPORT_KEY_STREAMRESULT,safe.append('\n').toString());inst.sendStatus(0,status);
+            }
+            if(error instanceof Exception)throw (Exception)error;if(error instanceof Error)throw (Error)error;throw new AssertionError("unexpectedFixtureFailure");
         }finally{
             running.set(false);try{sampler.join(350);}catch(InterruptedException ex){Thread.currentThread().interrupt();}
             if(p!=null)try{p.release();}catch(RuntimeException ignored){}
