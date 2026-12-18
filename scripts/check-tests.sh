@@ -141,6 +141,32 @@ else
     bad "缺少 $WF"
 fi
 
+# 6. 旧版 Android（minSdk 19）兼容性守卫
+BUILD_GRADLE=app/build.gradle
+COMPAT_TEST=app/src/test/java/com/RobinNotBad/BiliClient/compat/LegacyApiGuardTest.java
+if [ -f "$BUILD_GRADLE" ] && grep -qE '^[[:space:]]*minSdk[[:space:]]+19([[:space:]]|$)' "$BUILD_GRADLE"; then
+    ok "minSdk 保持 19（Android 4.4），未被抬高"
+else
+    bad "minSdk 不再是 19：不得通过提高 minSdk 规避兼容问题"
+fi
+if [ -f "$BUILD_GRADLE" ]; then
+    if grep -q 'coreLibraryDesugaring' "$BUILD_GRADLE"; then
+        no "已启用 coreLibraryDesugaring：Java8 标准库 API 守卫假设需重新评估"
+    else
+        ok "未启用 coreLibraryDesugaring（Java8 标准库 API 由 LegacyApiGuardTest 守门）"
+    fi
+fi
+if [ -f "$COMPAT_TEST" ]; then
+    ok "API19 兼容性守卫测试存在（随 CI unit-test 执行）"
+else
+    bad "缺少 ${COMPAT_TEST}（API19 兼容性守卫未接入测试体系）"
+fi
+if [ -f "app/src/test/java/com/RobinNotBad/BiliClient/compat/LegacyApiGuardSelfTest.java" ]; then
+    ok "兼容性守卫自带正向/反向自测"
+else
+    bad "缺少 LegacyApiGuardSelfTest（无法证明守卫本身有效）"
+fi
+
 echo
 echo "== 汇总：FAIL $fail 项，WARN $warn 项 =="
 if [ "$fail" -gt 0 ]; then
