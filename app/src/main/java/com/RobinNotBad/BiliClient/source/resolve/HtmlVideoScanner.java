@@ -2,6 +2,12 @@ package com.RobinNotBad.BiliClient.source.resolve;
 
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
 
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+
+import okhttp3.HttpUrl;
+
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -28,8 +34,7 @@ public final class HtmlVideoScanner {
 
     private static final Pattern ATTR = Pattern.compile(
             "(?i)(?:src|data-src|data-video|data-url|data-play|data-original|href)\\s*=\\s*[\"']([^\"']{1,2048})[\"']");
-    private static final Pattern DECLARED_MEDIA = Pattern.compile(
-            "(?is)<(?:video|source)\\b[^>]{0,4096}?\\s+src\\s*=\\s*[\"']([^\"']{1,2048})[\"']");
+    private static final Pattern MEDIA_TAG = Pattern.compile("(?i)<(?:video|source)\\b");
     private static final Pattern SCRIPT = Pattern.compile(
             "(?i)(?:url|source|src|file|video|play|m3u8|mp4|hls)\\s*[:=]\\s*[\"']([^\"']{1,2048})[\"']");
     //必须有一个捕获组：collect() 统一取 group(1)，没有组时 matcher.group(1) 会抛
@@ -68,8 +73,15 @@ public final class HtmlVideoScanner {
             addNested(result, rule, normalized);
         }
 
-        Set<String> declaredMedia = new LinkedHashSet<>();
-        collect(DECLARED_MEDIA, html, declaredMedia);
+        // 明确的媒体元素优先于页面上的普通链接。未命中仍按原顺序扫描脚本和嵌套页。
+        if (MEDIA_TAG.matcher(html).find()) {
+            String declared = declaredMedia(html, pageUrl, rule);
+            if (!declared.isEmpty()) {
+                result.mediaUrl = declared;
+                result.via = "media_element";
+                return result;
+            }
+        }
         Set<String> candidates = new LinkedHashSet<>();
         collect(ATTR, html, candidates);
         collect(SCRIPT, html, candidates);
@@ -82,7 +94,7 @@ public final class HtmlVideoScanner {
         int checked = 0;
         for (String raw : candidates) {
             if (++checked > MAX_CANDIDATES) break;
-            String normalized = normalize(raw, pageUrl, declaredMedia.contains(raw));
+            String normalized = normalize(raw, pageUrl);
             if (normalized.isEmpty()) continue;
             String hit = rule.matchVideo(normalized);
             if (hit != null) {
@@ -100,6 +112,42 @@ public final class HtmlVideoScanner {
             result.via = "html";
         }
         return result;
+    }
+
+    private static String declaredMedia(String html, String pageUrl, MediaRule rule) {
+        Document doc = Jsoup.parse(html);
+        HttpUrl base = pageUrl == null ? null : HttpUrl.parse(pageUrl);
+        if (!safeHttps(base)) return "";
+        Element tag = doc.selectFirst("base[href]");
+        if (tag != null) {
+            HttpUrl candidate = base.resolve(tag.attr("href"));
+            if (safeHttps(candidate) && candidate.host().equals(base.host()) && candidate.port() == base.port()) {
+                base = candidate;
+            }
+        }
+        int checked = 0, bestRank = Integer.MAX_VALUE;
+        String best = "";
+        for (Element media : doc.select("video[src], source[src]")) {
+            if (++checked > MAX_CANDIDATES) break;
+            // Jsoup 已按属性语义解码一次。保留查询串里的百分号编码和加号。
+            String src = media.attr("src").trim();
+            if (src.isEmpty() || src.length() > 2048 || !MediaUrls.isDirectMedia(src)) continue;
+            HttpUrl url = base.resolve(src);
+            if (!safeHttps(url)) continue;
+            String hit = rule.matchVideo(url.toString());
+            if (hit == null || !safeHttps(HttpUrl.parse(hit))) continue;
+            int rank = MediaUrls.rank(hit);
+            if (rank < bestRank) {
+                best = hit;
+                bestRank = rank;
+            }
+        }
+        return best;
+    }
+
+    private static boolean safeHttps(HttpUrl parsed) {
+        return parsed != null && parsed.isHttps() && parsed.username().isEmpty()
+                && parsed.password().isEmpty() && UrlGuard.isAllowed(parsed.toString());
     }
 
     private static void collect(Pattern pattern, String html, Set<String> out) {

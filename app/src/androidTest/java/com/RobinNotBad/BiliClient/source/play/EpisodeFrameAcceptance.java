@@ -27,6 +27,7 @@ public final class EpisodeFrameAcceptance {
     private final AtomicInteger originBytes=new AtomicInteger(),details=new AtomicInteger(),playlists=new AtomicInteger();
     private final AtomicInteger boundedProbeRefusals=new AtomicInteger(),rejectedMediaRequests=new AtomicInteger();
     private final AtomicInteger probeFullRequests=new AtomicInteger();
+    private final AtomicInteger stale=new AtomicInteger(),pages=new AtomicInteger();
     private String scenario;
     private EpisodeFrameAcceptance(Instrumentation i)throws Exception{
         inst=i;try(InputStream in=i.getContext().getAssets().open("owned-episode.ts")){
@@ -48,7 +49,8 @@ public final class EpisodeFrameAcceptance {
         if(Build.VERSION.SDK_INT>=23 && ("round".equals(shape) || "square".equals(shape)) &&
                 inst.getTargetContext().getResources().getConfiguration().isScreenRound()!="round".equals(shape))
             throw new AssertionError("emulator shape is not "+shape);
-        boolean auto="auto".equals(scenario);
+        boolean auto="auto".equals(scenario) || "refresh-auto".equals(scenario);
+        boolean refresh=scenario.startsWith("refresh-");
         boolean negative="denied".equals(scenario);
         OkHttpClient fake=new OkHttpClient.Builder().addInterceptor(c->response(c.request())).build();
         Field source=SourceHttp.class.getDeclaredField("client");source.setAccessible(true);
@@ -65,6 +67,7 @@ public final class EpisodeFrameAcceptance {
                 expectPreparation("/absent.m3u8",LocalHlsProxy.Stage.root_http,"not_found",404);
                 expectPreparation("/broken-upstream.m3u8",LocalHlsProxy.Stage.root_http,"upstream_server",503);
                 expectPreparation("/offline.m3u8",LocalHlsProxy.Stage.root_http,"dns",0);
+                expectPreparation("/peer.m3u8",LocalHlsProxy.Stage.root_http,"tls_peer_unverified",0);
                 expectPreparation("/root-unsatisfied.m3u8",LocalHlsProxy.Stage.root_http,"range_unsatisfied",416);
                 expectPreparation("/markup",LocalHlsProxy.Stage.root_body,"invalid_playlist",0);
                 expectPreparation("/denied-segment.m3u8",LocalHlsProxy.Stage.segment_probe,"denied",403);
@@ -82,6 +85,12 @@ public final class EpisodeFrameAcceptance {
             SourceInfo info=new SourceInfo();info.id="animeko:e2e:"+scenario;info.name="Fixture";info.factoryId="web-selector";
             info.rawConfig="{\"factoryId\":\"web-selector\",\"version\":2,\"arguments\":{\"name\":\"Fixture\",\"searchConfig\":{\"searchUrl\":\"https://own-media.test/search?q={keyword}\",\"channelFormatId\":\"no-channel\",\"selectorChannelFormatNoChannel\":{\"selectEpisodes\":\"a.episode\"}}}}";
             SourceStore.save(Collections.singletonList(info));SourceManager.get().clearSearchCache();
+            if(refresh){
+                SourceMedia cached=new SourceMedia();
+                cached.mediaUrl=ROOT+"/expired.m3u8";
+                cached.mimeType="application/vnd.apple.mpegurl";
+                SourceManager.get().putMedia(info.id,ROOT+"/watch",cached);
+            }
             SourceSubject show=new SourceSubject();show.sourceId=info.id;show.sourceName=info.name;
             show.title="Owned Fixture";show.detailUrl=ROOT+"/detail";
             String scope=SourcePreferenceStore.scopeOf(info,show);
@@ -125,13 +134,15 @@ public final class EpisodeFrameAcceptance {
                 if(green && originBytes.get()>0 && playlists.get()>0 && details.get()>0){
                     if(boundedProbeRefusals.get()<1 || probeFullRequests.get()<1)
                         throw new AssertionError("real playback did not cover HTTP 416 probe recovery");
+                    if(refresh && (stale.get()!=1 || pages.get()!=1))
+                        throw new AssertionError("expected one expired root and one fresh page");
                     return "PASS EPISODE-PIXELS lane="+scenario+" api="+Build.VERSION.SDK_INT+" tapToObservedMs="+(SystemClock.elapsedRealtime()-start)
-                            +" manifestRequests="+playlists.get()+" segmentBytes="+originBytes.get()
+                            +" stale="+stale.get()+" pages="+pages.get()+" manifestRequests="+playlists.get()+" segmentBytes="+originBytes.get()
                             +" optionalRangeRefusals="+boundedProbeRefusals.get()+" plainSegmentRequests="+probeFullRequests.get();
                 }
                 SystemClock.sleep(120);
             }while(SystemClock.elapsedRealtime()<end);
-            throw new AssertionError("no fixture pixels; segmentBytes="+originBytes.get()+" manifestRequests="+playlists.get());
+            throw new AssertionError("no fixture pixels; segmentBytes="+originBytes.get()+" stale="+stale.get()+" pages="+pages.get()+" manifestRequests="+playlists.get());
         }finally{
             if(monitor!=null)inst.removeMonitor(monitor);
             final Activity p=player,entry=page;
@@ -155,13 +166,24 @@ public final class EpisodeFrameAcceptance {
         String path=r.url().encodedPath();String type="text/plain";byte[] body;int code=200;String contentRange=null;
         if(path.equals("/detail")){
             details.incrementAndGet();type="text/html";
-            body=("<html><body><a class='episode' href='/master.m3u8'>第1集</a></body></html>").getBytes("UTF-8");
+            String href=scenario.startsWith("refresh-")?"/watch":"/master.m3u8";
+            body=("<html><body><a class='episode' href='"+href+"'>第1集</a></body></html>").getBytes("UTF-8");
+        }else if(path.equals("/expired.m3u8")){
+            stale.incrementAndGet();code="refresh-auto".equals(scenario)?410:404;body=new byte[0];
+        }else if(path.equals("/watch")){
+            pages.incrementAndGet();type="text/html";
+            body=("<base href='/media/'><a href='/old.m3u8'>old</a>"
+                    +"<video src='main.m3u8?a=1&#x26;b=2'></video>").getBytes("UTF-8");
+        }else if(path.equals("/media/main.m3u8") && "a=1&b=2".equals(r.url().encodedQuery())){
+            playlists.incrementAndGet();type="application/vnd.apple.mpegurl";
+            body="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=120000\n/child/playlist\n".getBytes("UTF-8");
         }else if(path.equals("/refused.m3u8")){code=403;body=new byte[0];}
         else if(path.equals("/legal.m3u8")){code=451;body=new byte[0];}
         else if(path.equals("/limited.m3u8")){code=429;body=new byte[0];}
         else if(path.equals("/broken-upstream.m3u8")){code=503;body=new byte[0];}
         else if(path.equals("/root-unsatisfied.m3u8")){code=416;body=new byte[0];}
         else if(path.equals("/offline.m3u8"))throw new java.net.UnknownHostException("must not log the exception origin");
+        else if(path.equals("/peer.m3u8"))throw new javax.net.ssl.SSLPeerUnverifiedException("private fixture detail");
         else if(path.equals("/denied-segment.m3u8")||path.equals("/broken-segment.m3u8")){
             type="application/vnd.apple.mpegurl";
             body=("#EXTM3U\n#EXTINF:4,\n"+(path.startsWith("/denied")?"/child/denied":"/child/fake-media")+"\n").getBytes("UTF-8");

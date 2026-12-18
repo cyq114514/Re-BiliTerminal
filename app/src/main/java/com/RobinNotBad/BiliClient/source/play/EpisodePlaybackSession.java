@@ -142,7 +142,7 @@ final class EpisodePlaybackSession {
             }
             trace(job, "resolve", "start");
             sink.status("正在解析线路 " + (job.index + 1) + "/" + queue.count());
-            submit(job, () -> resolve(job));
+            submit(job, () -> resolve(job, true));
         }
         if (!closed && queue.done()) {
             close();
@@ -162,12 +162,12 @@ final class EpisodePlaybackSession {
         }
     }
 
-    private void resolve(Ticket<Route> t) {
+    private void resolve(Ticket<Route> t, boolean useCache) {
         Route r = t.target;
         SourceManager manager = SourceManager.get();
-        SourceMedia cached = manager.takeMedia(r.source.id, r.ep.pageUrl);
+        SourceMedia cached = useCache ? manager.takeMedia(r.source.id, r.ep.pageUrl) : null;
         if (cached != null && !cached.isExpired()) {
-            main.post(() -> resolved(t, cached)); return;
+            main.post(() -> resolved(t, cached, true)); return;
         }
         ThirdPartySource src = manager.newSource(r.source);
         if (src == null) { main.post(() -> failed(t, Failure.UNSUPPORTED)); return; }
@@ -176,7 +176,7 @@ final class EpisodePlaybackSession {
         main.post(() -> {
             if (!current() || !queue.live(t, Stage.RESOLVE, now())) return;
             workers.remove(t);
-            if (outcome.media != null) { resolved(t, outcome.media); return; }
+            if (outcome.media != null) { resolved(t, outcome.media, false); return; }
             if (outcome.needWebView && !sniffUsed && manager.sniffEnabled() && WebViewSniffer.available()) {
                 sniffUsed = true;
                 final MediaRule rule = src.mediaRule();
@@ -189,7 +189,7 @@ final class EpisodePlaybackSession {
                                 if (!current() || !queue.live(t, Stage.RESOLVE, now())) return;
                                 SourceMedia media = MediaResolver.fromUrl(r.source, r.subject, r.ep, url, rule);
                                 if (media == null) failed(t, Failure.NO_MEDIA);
-                                else resolved(t, media);
+                                else resolved(t, media, false);
                             }
                             public void onFail(String ignored) { failed(t, Failure.NO_MEDIA); }
                         });
@@ -206,12 +206,13 @@ final class EpisodePlaybackSession {
         if (out.errorKind == SourceException.Kind.CONFIG || out.errorKind == SourceException.Kind.UNSUPPORTED) return Failure.UNSUPPORTED;
         return Failure.NO_MEDIA;
     }
-    private void resolved(Ticket<Route> t, SourceMedia media) {
+    private void resolved(Ticket<Route> t, SourceMedia media, boolean cached) {
         if (!current() || media == null) return;
         Failure denied = deniedProviders.get(t.target.source.id);
         if (denied != null) { failed(t, denied); return; }
         if (!queue.prepare(t, now())) return;
         workers.remove(t);
+        if (cached) trace(t, "cache", "hit");
         trace(t, "resolve", "found");
         if (resolveOnly) { ready(t, media, media.mediaUrl); return; }
         trace(t, "prepare", "start");
@@ -227,7 +228,17 @@ final class EpisodePlaybackSession {
                         : "not_found".equals(e.reason) ? Failure.NOT_FOUND
                         : "dns".equals(e.reason) || "connect".equals(e.reason) ? Failure.NETWORK
                         : Failure.PREPARATION;
-                main.post(() -> failed(t, why));
+                main.post(() -> {
+                    if (!current()) return;
+                    Failure blocked = deniedProviders.get(t.target.source.id);
+                    if (blocked != null) { failed(t, blocked); return; }
+                    // takeMedia already removed the stale entry. Do not consume another cached
+                    // descriptor or extend the session budget when refreshing this route.
+                    if (queue.refresh(t, cached, e.stage == LocalHlsProxy.Stage.root_http, e.httpStatus, now())) {
+                        trace(t, "cache", "refresh");
+                        submit(t, () -> resolve(t, false));
+                    } else failed(t, why);
+                });
             }
         });
     }

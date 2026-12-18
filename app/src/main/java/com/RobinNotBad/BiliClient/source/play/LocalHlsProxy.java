@@ -43,7 +43,7 @@ public final class LocalHlsProxy {
         if(x instanceof PreparedHlsManifest.Rejected) reason=((PreparedHlsManifest.Rejected)x).reason;
         else if(x instanceof UnknownHostException) reason="dns";
         else if(x instanceof ConnectException || x instanceof NoRouteToHostException) reason="connect";
-        else if(x instanceof javax.net.ssl.SSLException) reason="tls";
+        else if(x instanceof javax.net.ssl.SSLException) reason=tlsReason((javax.net.ssl.SSLException)x);
         else if(x instanceof SocketTimeoutException) reason="timeout";
         else if(x instanceof InterruptedIOException) reason=Thread.currentThread().isInterrupted()?"cancelled":"timeout";
         else if(x instanceof BindException) reason="bind";
@@ -56,6 +56,19 @@ public final class LocalHlsProxy {
         else if(x instanceof IOException) reason="io";
         else reason="internal";
         return new PreparationException(stage,reason);
+    }
+    // Fixed categories only. Exception messages may contain hostnames or certificate data.
+    static String tlsReason(javax.net.ssl.SSLException error) {
+        Throwable cause = error;
+        for (int i = 0; cause != null && i < 8; i++, cause = cause.getCause()) {
+            if (cause instanceof java.security.cert.CertificateException
+                    || cause instanceof java.security.cert.CertPathValidatorException) return "tls_certificate";
+            if (cause instanceof javax.net.ssl.SSLPeerUnverifiedException) return "tls_peer_unverified";
+            if (cause instanceof javax.net.ssl.SSLProtocolException) return "tls_protocol";
+            if (cause instanceof SocketTimeoutException) return "tls_timeout";
+            if (cause instanceof EOFException || cause instanceof SocketException) return "tls_transport";
+        }
+        return error instanceof javax.net.ssl.SSLHandshakeException ? "tls_handshake" : "tls";
     }
     private static String trace(HlsSessionRegistry.Session s,Stage stage){
         return "session="+s.episodeSession+" route="+s.episodeRoute+" stage="+stage;

@@ -7,7 +7,7 @@ mkdir -p third-qa-results
 adb install -r third-qa-apks/debug.apk
 adb install -r third-qa-apks/tests.apk
 adb shell input keyevent 82 || true
-lanes=(manual auto denied)
+lanes=(manual auto denied refresh-manual refresh-auto)
 if [[ -f app/src/androidTest/java/com/RobinNotBad/BiliClient/source/SourceCatalogRestoreDeviceTest.java ]]; then lanes+=(catalog); fi
 for lane in "${lanes[@]}"; do
   adb shell am force-stop "$dp"

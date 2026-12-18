@@ -31,6 +31,7 @@ final class EpisodeAttemptQueue<T> {
         final T target;
         final int index;
         Stage stage = Stage.RESOLVE;
+        private boolean refreshed;
         Ticket(T target, int index) { this.target = target; this.index = index; }
     }
 
@@ -60,6 +61,14 @@ final class EpisodeAttemptQueue<T> {
     boolean prepare(Ticket<T> t, long now) {
         if (!live(t, Stage.RESOLVE, now)) return false;
         t.stage = Stage.PREPARE;
+        return true;
+    }
+    // A cache miss on the server is still the same attempt, with the same deadline and slot.
+    boolean refresh(Ticket<T> t, boolean cached, boolean root, int status, long now) {
+        if (!cached || !root || (status != 404 && status != 410)
+                || !live(t, Stage.PREPARE, now) || t.refreshed) return false;
+        t.refreshed = true;
+        t.stage = Stage.RESOLVE;
         return true;
     }
     boolean win(Ticket<T> t, long now) {

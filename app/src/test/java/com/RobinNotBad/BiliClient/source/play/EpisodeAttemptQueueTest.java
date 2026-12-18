@@ -7,6 +7,37 @@ import java.util.Collections;
 import static com.RobinNotBad.BiliClient.source.play.EpisodeAttemptQueue.*;
 
 public class EpisodeAttemptQueueTest {
+    @Test public void onlyCachedMissingRootsRefreshOnceInOriginalSlot() {
+        for (int status : new int[]{404, 410}) {
+            EpisodeAttemptQueue<String> q = new EpisodeAttemptQueue<>(Arrays.asList("a","b"), 0, 25);
+            Ticket<String> t = q.take(0, 1);
+            assertTrue(q.prepare(t, 1));
+            for (int other : new int[]{0, 401, 403, 407, 416, 429, 451, 468, 503})
+                assertFalse(q.refresh(t, true, true, other, 2));
+            assertFalse(q.refresh(t, false, true, status, 3));
+            assertFalse(q.refresh(t, true, false, status, 4));
+            assertTrue(q.refresh(t, true, true, status, 5));
+            assertFalse(q.win(t, 6));
+            assertNull(q.take(6, 1));
+            assertTrue(q.prepare(t, 7));
+            assertFalse(q.refresh(t, true, true, status, 8));
+            assertTrue(q.fail(t, Failure.NOT_FOUND, 9));
+            assertEquals("b", q.take(10, 1).target);
+        }
+    }
+
+    @Test public void refreshCannotReviveCancelledOrExpiredWork() {
+        EpisodeAttemptQueue<String> q = new EpisodeAttemptQueue<>(Arrays.asList("a","b"), 0, 25);
+        Ticket<String> a = q.take(0, 2), b = q.take(0, 2);
+        assertTrue(q.prepare(a, 1)); assertTrue(q.prepare(b, 1));
+        assertTrue(q.refresh(a, true, true, 404, 24));
+        assertFalse(q.prepare(a, 25));
+        assertFalse(q.refresh(b, true, true, 410, 25));
+        q.stop();
+        assertFalse(q.prepare(a, 24));
+        assertFalse(q.refresh(b, true, true, 410, 24));
+    }
+
     @Test public void prepFailureCanLoseToOtherProviderInSameSession() {
         EpisodeAttemptQueue<String> q = new EpisodeAttemptQueue<>(Arrays.asList("a", "b", "c"), 0, 25_000);
         Ticket<String> a = q.take(0, 2), b = q.take(1, 2);
