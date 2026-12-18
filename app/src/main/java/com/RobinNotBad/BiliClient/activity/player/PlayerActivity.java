@@ -3408,7 +3408,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         try {
                             indexedDashCore = IndexedDashCore.start(coreTrack(indexedDash.video),
                                     coreTrack(indexedDash.audio), videoDurationMs, trace == null ? null : trace::network,
-                                    SharedPreferencesUtil.getBoolean(DashCoreTrace.KEY_PARALLEL,false),0);
+                                    SharedPreferencesUtil.getBoolean(DashCoreTrace.KEY_PARALLEL,false),0,Build.VERSION.SDK_INT);
                         } catch (IOException | RuntimeException error) {
                             dashCoreEvent("indexed_init_fallback", 0, 0, 0);
                         }

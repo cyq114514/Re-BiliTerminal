@@ -68,12 +68,20 @@ if [[ $mode == smoke ]];then
   fi
   for lane in old indexed off p12;do sample "$lane" start cold 0 0 1;done
   for pause in 150 250;do for lane in indexed p12;do sample "$lane" start cold "$pause" 0 1;done;done
-  for lane in indexed p12;do sample "$lane" burst cold 150 1 1;sample "$lane" resume warm 250 0 1;done
+  for lane in indexed p12;do sample "$lane" burst cold 150 1 1;sample "$lane" resume warm 250 0 1;sample "$lane" resumeProd cold 150 1 1;done
+  if [[ $api == 19 ]];then
+    # Explicit off, requested-on under KitKat gate, and the unmodified indexed path:
+    # independent observations of the same burst; no synthetic event/position injected.
+    sample off burst cold 150 1 1
+  fi
   # One rapid-seek trial failed on API28 square. Keep repetitions rather
   # than dropping the entire failed shape or masking a stale seek callback.
   if [[ $shape == square || $shape == legacy ]];then
     for i in {2..10};do
       if ((i%2));then pair=(indexed p12);else pair=(p12 indexed);fi
+      if [[ $api == 19 ]];then
+        case $((i%3)) in 0) pair=(indexed off p12);;1) pair=(p12 indexed off);;2) pair=(off p12 indexed);;esac
+      fi
       for lane in "${pair[@]}";do sample "$lane" burst cold 150 1 "$i";done
     done
   fi
@@ -81,7 +89,7 @@ else
   for i in {1..10};do
     # Alternate pair order; do not pool different RTT/body pauses, scenes, images or process temperatures.
     lanes=(indexed p12);if (( i%2==0 ));then lanes=(p12 indexed);fi
-    for p in 'start cold 0' 'start warm 0' 'start cold 150' 'start cold 250' 'resume cold 150';do
+    for p in 'start cold 0' 'start warm 0' 'start cold 150' 'start cold 250' 'resume cold 150' 'resumeProd cold 150';do
       read -r scene warmth pause <<< "$p"
       for lane in "${lanes[@]}";do sample "$lane" "$scene" "$warmth" "$pause" 0 "$i";done
     done

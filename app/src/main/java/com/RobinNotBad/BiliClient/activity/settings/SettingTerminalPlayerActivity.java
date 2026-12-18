@@ -9,6 +9,7 @@ import com.RobinNotBad.BiliClient.util.DashCoreTrace;
 import com.RobinNotBad.BiliClient.activity.player.PlayerSubtitlePreference;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
+import com.RobinNotBad.BiliClient.service.dash.IndexedDashCore;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.FixedPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.SegmentSkipController;
@@ -155,8 +156,13 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
         sectionList.add(new SettingSection("choose_dialog", "DASH 实现", DashCoreTrace.KEY_MODE,
                 "仅在启用 DASH 后生效。重新打开视频后应用；遇到兼容问题可切回原版。", "0",
                 new String[]{"原版 DASH", "新版 DASH（索引分段）"}));
-        sectionList.add(new SettingSection("switch", "音视频并行请求与预读取（实验性）", DashCoreTrace.KEY_PARALLEL,
-                "仅新版 DASH 有效。起播和历史续播会同时读取一小段音视频；手动跳转沿用原有读取方式。重新打开视频生效。", "false"));
+        if (IndexedDashCore.isParallelSupported(Build.VERSION.SDK_INT)) {
+            sectionList.add(new SettingSection("switch", "音视频并行请求与预读取（实验性）", DashCoreTrace.KEY_PARALLEL,
+                    "仅新版 DASH 有效。起播和历史续播会同时读取一小段音视频；手动跳转沿用原有读取方式。重新打开视频生效。", "false"));
+        } else {
+            sectionList.add(new SettingSection("text", "音视频并行请求与预读取", "",
+                    "音视频并行请求与预读取：Android 4.4 暂不支持，仍可使用新版 DASH 播放。", ""));
+        }
         sectionList.add(new SettingSection("switch", "记录 DASH 诊断", DashCoreTrace.KEY_DIAGNOSTICS,
                 "默认关闭。开启后，下次播放起会在本机记录请求状态、缓冲和首帧耗时，不包含播放地址或账号信息。", "false"));
         sectionList.add(new SettingSection("open", "导出 DASH 诊断", DashCoreExportActivity.class.getName(),

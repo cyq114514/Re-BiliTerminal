@@ -73,7 +73,9 @@ public final class FixtureDecoder {
         final ParallelExportCheck exportCheck=export?new ParallelExportCheck(inst):null;
         final boolean exp=args.getString("experimentCase")!=null;
         final boolean active="p12".equals(lane);
-        final boolean resume=exp && "resume".equals(args.getString("experimentCase"));
+        final boolean fromOpen=exp && "resume".equals(args.getString("experimentCase"));
+        final boolean fromPrepared=exp && "resumeProd".equals(args.getString("experimentCase"));
+        final boolean resume=fromOpen||fromPrepared;
         final boolean burst=exp && "burst".equals(args.getString("experimentCase"));
         final boolean explicitOff="off".equals(lane);
         boolean indexed=active||explicitOff||"indexed".equals(lane)||"indexed302".equals(lane);
@@ -90,6 +92,7 @@ public final class FixtureDecoder {
         ClassLoader loader=inst.getTargetContext().getClassLoader();
         AtomicBoolean manifest=new AtomicBoolean(),audioOutput=new AtomicBoolean();
         AtomicInteger nativeError=new AtomicInteger(),drop=new AtomicInteger(),planned=new AtomicInteger(),scheduled=new AtomicInteger();
+        AtomicInteger platformFallback=new AtomicInteger(),interactive=new AtomicInteger(),latePlans=new AtomicInteger(),seekCallbacks=new AtomicInteger();
         List<String> events=Collections.synchronizedList(new ArrayList<String>());
         long start,cpu0,mem0,preparedAt,seek,clock0,clock1,aBuf,vBuf;
         AtomicLong bufferingSince=new AtomicLong(-1),stallMs=new AtomicLong(),peakRss=new AtomicLong(-1);
@@ -112,7 +115,9 @@ public final class FixtureDecoder {
                         if("manifest_indexed".equals(v[0]))manifest.set(true);
                         String n=String.valueOf(v[0]);
                         if(n.startsWith("prefetch_"))scheduled.incrementAndGet();
-                        if("prefetch_plan".equals(n))planned.incrementAndGet();
+                        if("parallel_platform_fallback".equals(n)){require(((Number)v[3]).intValue()==api,"fallbackSdkMismatch");platformFallback.incrementAndGet();}
+                        if("prefetch_interactive_fallback".equals(n))interactive.incrementAndGet();
+                        if("prefetch_plan".equals(n)){planned.incrementAndGet();if(interactive.get()!=0)latePlans.incrementAndGet();}
                         if(n.matches("[a-z_]{1,32}"))synchronized(events){
                             if(events.size()<(exp?2048:240)) events.add("TRACE "+SystemClock.elapsedRealtime()+" "+n+" "+(Boolean.TRUE.equals(v[1])?1:0)+" "+((Number)v[2]).longValue()+" "+((Number)v[3]).longValue()+" "+((Number)v[4]).longValue()+" "+((Number)v[5]).longValue());
                             else drop.incrementAndGet();
@@ -125,8 +130,8 @@ public final class FixtureDecoder {
                     throw new IllegalStateException("testPolicyMethod");
                 });
                 if(active || explicitOff){
-                    Constructor<?> make=core.getDeclaredConstructor(track,track,long.class,listener,OkHttpClient.class,policy,boolean.class,long.class);
-                    make.setAccessible(true);proxy=(Closeable)make.newInstance(video,audio,12000L,obs,client,permissions,active,resume?TARGET:0L);
+                    Constructor<?> make=core.getDeclaredConstructor(track,track,long.class,listener,OkHttpClient.class,policy,boolean.class,long.class,int.class);
+                    make.setAccessible(true);proxy=(Closeable)make.newInstance(video,audio,12000L,obs,client,permissions,active,fromOpen?TARGET:0L,api);
                 }else{
                     Constructor<?> make=core.getDeclaredConstructor(track,track,long.class,listener,OkHttpClient.class,policy);make.setAccessible(true);
                     proxy=(Closeable)make.newInstance(video,audio,12000L,obs,client,permissions);
@@ -146,14 +151,28 @@ public final class FixtureDecoder {
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"enable-accurate-seek",1L);
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"accurate-seek-timeout",750L);
             CountDownLatch ready=new CountDownLatch(1),landed=new CountDownLatch(1);
-            p.setOnPreparedListener(m->ready.countDown());p.setOnSeekCompleteListener(m->landed.countDown());
+            // Separate the native seek-at-start experiment from the actual PlayerActivity sequence:
+            // create the proxy at zero, then onPrepared signal history target, native seek, later start.
+            final Closeable preparedCore=proxy;
+            final AtomicReference<Throwable> startupError=new AtomicReference<>();
+            final AtomicBoolean acceptManualCallback=new AtomicBoolean(!fromPrepared);
+            p.setOnPreparedListener(m->{try{
+                if(fromPrepared){
+                    events.add("TRACE "+SystemClock.elapsedRealtime()+" fixture_history_sent 0 0 "+TARGET+" 0 0");
+                    if(active)preparedCore.getClass().getMethod("startupSeekTarget",long.class).invoke(preparedCore,TARGET);
+                    m.seekTo(TARGET);
+                }
+            }catch(Throwable e){startupError.set(e);}finally{ready.countDown();}});
+            p.setOnSeekCompleteListener(m->{int n=seekCallbacks.incrementAndGet();events.add("TRACE "+SystemClock.elapsedRealtime()+" fixture_seek_callback 0 "+n+" "+m.getCurrentPosition()+" 0 0");if(acceptManualCallback.get())landed.countDown();});
             p.setOnInfoListener((m,w,e)->{
                 if(w==IMediaPlayer.MEDIA_INFO_BUFFERING_START && bufferingSince.compareAndSet(-1,SystemClock.elapsedRealtime()))bufferStarts.incrementAndGet();
                 if(w==IMediaPlayer.MEDIA_INFO_BUFFERING_END){long b=bufferingSince.getAndSet(-1);if(b>=0)stallMs.addAndGet(SystemClock.elapsedRealtime()-b);}
                 if(w==IMediaPlayer.MEDIA_INFO_AUDIO_RENDERING_START || w==IMediaPlayer.MEDIA_INFO_AUDIO_SEEK_RENDERING_START){audioOutput.set(true);}return false;});
             p.setOnErrorListener((m,w,e)->{nativeError.compareAndSet(0,w==0?-1:w);ready.countDown();return true;});
-            if(resume){p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"seek-at-start",TARGET);px.afterSeek=true;}
+            if(fromOpen)p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"seek-at-start",TARGET);
+            if(resume)px.afterSeek=true;
             p.setDataSource(loop);p.prepareAsync();waitFor(ready,"prepareTimeout");preparedAt=SystemClock.elapsedRealtime();
+            if(startupError.get()!=null)throw new IllegalStateException("historySeekCallback",startupError.get());
             require(nativeError.get()==0 && p.getVideoDecoder()==IjkMediaPlayer.FFP_PROPV_DECODER_AVCODEC && p.getVideoWidth()==320 && p.getVideoHeight()==180,"decoderMismatch");
             boolean vt=false,at=false;
             for(ITrackInfo t:p.getTrackInfo()){vt|=t.getTrackType()==ITrackInfo.MEDIA_TRACK_TYPE_VIDEO;at|=t.getTrackType()==ITrackInfo.MEDIA_TRACK_TYPE_AUDIO;}
@@ -163,17 +182,17 @@ public final class FixtureDecoder {
             px.check();long firstPixel=resume?px.greenMs:px.redMs;require(firstPixel>=start,"noStartFrameTime");
             long old=p.getCurrentPosition();require(resume?(old>=TARGET-400 && old<TARGET+1800):(old>=0 && old<1500),"wrongFirstPixelPosition");
             aBuf=p.getAudioCachedDuration();vBuf=p.getVideoCachedDuration();
-            seek=SystemClock.elapsedRealtime();long target=resume?8000L:TARGET;
+            acceptManualCallback.set(true);seek=SystemClock.elapsedRealtime();long target=resume?8000L:TARGET;
             if(burst){
                 for(long pos : new long[]{9000L,1000L,7500L,1600L}){
                     if(active)proxy.getClass().getMethod("seekTarget",long.class).invoke(proxy,pos);
-                    p.seekTo(pos); SystemClock.sleep(22);
+                    events.add("TRACE "+SystemClock.elapsedRealtime()+" fixture_seek_sent 0 0 "+pos+" 0 0");p.seekTo(pos); SystemClock.sleep(22);
                 }
                 // Stale seek callbacks do not prove the final position.
                 seek=SystemClock.elapsedRealtime();
             }
             px.afterSeek=true;if(active)proxy.getClass().getMethod("seekTarget",long.class).invoke(proxy,target);
-            p.seekTo(target);waitFor(landed,"seekTimeout");
+            events.add("TRACE "+SystemClock.elapsedRealtime()+" fixture_seek_sent 0 0 "+target+" 0 0");p.seekTo(target);waitFor(landed,"seekTimeout");
             waitFor(px.green,"noGreenTargetFrame");px.check();
             long posDeadline=SystemClock.elapsedRealtime()+5000;
             do{clock0=p.getCurrentPosition();if(clock0>=target-400 && clock0<target+1600)break;SystemClock.sleep(30);}while(SystemClock.elapsedRealtime()<posDeadline);
@@ -185,8 +204,8 @@ public final class FixtureDecoder {
             require(nativeError.get()==0 && clock1>=clock0+300 && audioOutput.get(),"noAudioOrClockAdvance");
             if(exportCheck!=null)exportCheck.finish(firstPixel-start, targetedPixel<0?-1L:targetedPixel-seek);
             if(indexed)require(manifest.get(),"indexedPathUnexpectedFallback");
-            if(exp && indexed){if(active)require(planned.get()>=2,"noParallelTrackPlan");
-                else require(scheduled.get()==0,"offGeneratedSpeculation");}
+            if(exp && indexed){if(active&&api>=21){require(platformFallback.get()==0,"unexpectedPlatformFallback");require(planned.get()>=2,"noParallelTrackPlan");require(interactive.get()==1&&latePlans.get()==0,"interactiveFallbackNotExact");}
+                else {require(scheduled.get()==0,"baselineGeneratedSpeculation");require(platformFallback.get()==(active?1:0),"fallbackPathNotExact");}}
             long mem1=rss();
             StringBuilder trace=new StringBuilder();synchronized(events){for(String e:events)trace.append('\n').append(e);}
             return "PASS DASH-PIXELS lane="+lane+" api="+api+" observation=surface-pixel decoder=software fixture=320x180"+
@@ -194,7 +213,7 @@ public final class FixtureDecoder {
                 " clockAdvanceMs="+(clock1-clock0)+" videoBufferMs="+vBuf+" audioBufferMs="+aBuf+
                 " rssBeforeKiB="+mem0+" rssAfterKiB="+mem1+" procCpuMs="+(android.os.Process.getElapsedCpuTime()-cpu0)+
                 " observedPeakRssKiB="+peakRss.get()+" bufferStarts="+bufferStarts.get()+" completedBufferMs="+stallMs.get()+
-                " settingsRoundTrip="+(!exp && "indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+firstPixel+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
+                " platformFallback="+platformFallback.get()+" prefetchEvents="+scheduled.get()+" settingsRoundTrip="+(!exp && "indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+firstPixel+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
         } catch(Throwable error) {
             if(exp){
                 // Only fixed event names, track lane, times, flags, byte counts and native error codes.

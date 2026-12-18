@@ -41,6 +41,17 @@ final class ParallelSettingCheck {
                     }
                     finally{bmp.recycle();}
                 }
+                if(Build.VERSION.SDK_INT<21){
+                    String read=node.getText().toString();
+                    if(!read.contains("Android 4.4")||!read.contains("暂不支持")||!read.contains("新版 DASH"))throw new AssertionError("legacyCompatibilityNotice");
+                    AccessibilityNodeInfo n=node;
+                    while(n!=null && !n.isScrollable()){
+                        if(n.isCheckable())throw new AssertionError("legacyUnsupportedToggle");
+                        n=n.getParent();
+                    }
+                    if(Boolean.TRUE.equals(get.invoke(null,KEY,false)))throw new AssertionError("legacyPreferenceChanged");
+                    break;
+                }
                 while(node!=null && !node.isClickable())node=node.getParent();
                 if(node==null || !node.performAction(AccessibilityNodeInfo.ACTION_CLICK))throw new AssertionError("switch not clickable");
                 boolean expected=turn==0;long deadline=SystemClock.elapsedRealtime()+4000;

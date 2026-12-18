@@ -178,19 +178,34 @@ public final class IndexedDashCore implements Closeable {
     public static IndexedDashCore start(Track v,Track a,long durationMs,Listener diag) throws IOException {
         return new IndexedDashCore(v,a,durationMs,diag,IndexedTransport.Client.BASE,IndexedTransport.POLICY);
     }
-    public static IndexedDashCore start(Track v,Track a,long durationMs,Listener diag,boolean parallel,long initialTargetMs) throws IOException {
-        return new IndexedDashCore(v,a,durationMs,diag,IndexedTransport.Client.BASE,IndexedTransport.POLICY,parallel,initialTargetMs);
+    /** API19/20 retain the indexed DASH baseline. The exact API19 Release fixture
+     * intermittently failed to land rapid seeks even after the interactive fallback was active. */
+    public static boolean isParallelSupported(int platformSdk) { return platformSdk>=21; }
+
+    public static IndexedDashCore start(Track v,Track a,long durationMs,Listener diag,
+                                        boolean requestedParallel,long initialTargetMs,int platformSdk) throws IOException {
+        return new IndexedDashCore(v,a,durationMs,diag,IndexedTransport.Client.BASE,IndexedTransport.POLICY,
+                requestedParallel,initialTargetMs,platformSdk);
     }
     IndexedDashCore(Track vs,Track as,long duration,Listener log,OkHttpClient base,IndexedTransport.Policy policy) throws IOException {
         this(vs,as,duration,log,base,policy,false,0);
     }
+    // Pure JVM controlled experiments without a target API may deliberately exercise the enabled path.
     IndexedDashCore(Track vs,Track as,long duration,Listener log,OkHttpClient base,IndexedTransport.Policy policy,
                     boolean enableParallel,long initialTargetMs) throws IOException {
+        this(vs,as,duration,log,base,policy,enableParallel,initialTargetMs,Integer.MAX_VALUE);
+    }
+    // Device instrumentation supplies the real Platform SDK and uses the production gate.
+    IndexedDashCore(Track vs,Track as,long duration,Listener log,OkHttpClient base,IndexedTransport.Policy policy,
+                    boolean requestedParallel,long initialTargetMs,int platformSdk) throws IOException {
+        final boolean enableParallel=requestedParallel && isParallelSupported(platformSdk);
         durationMs=duration;
         video=new Resource(true,vs,policy);audio=new Resource(false,as,policy);
         java.util.concurrent.atomic.AtomicLong sessionIds=new java.util.concurrent.atomic.AtomicLong();
         media=new IndexedTransport(base,policy,log,sessionIds,enableParallel); index=new IndexedTransport(base,policy,log,sessionIds);
         server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
+        if(requestedParallel && !enableParallel)
+            media.event("parallel_platform_fallback",false,0,platformSdk,0,0);
         targetMs=Math.max(0,initialTargetMs);
         parallel=enableParallel?new ParallelPrefetch(media,video.source,audio.source,Runtime.getRuntime().maxMemory()):null;
         prepareStarted=System.nanoTime();

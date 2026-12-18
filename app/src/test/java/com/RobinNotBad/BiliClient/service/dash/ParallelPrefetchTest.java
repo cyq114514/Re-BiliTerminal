@@ -31,13 +31,14 @@ public class ParallelPrefetchTest {
         final byte[] v=media(4000,4000,4000),a=media(2000,2000,2000,2000,2000,2000);
         final List<String> counts=Collections.synchronizedList(new ArrayList<>());
         final CountDownLatch both=new CountDownLatch(2), gate=new CountDownLatch(1);
-        final AtomicInteger denies=new AtomicInteger(),plans=new AtomicInteger(),handoffs=new AtomicInteger();
+        final AtomicInteger denies=new AtomicInteger(),plans=new AtomicInteger(),handoffs=new AtomicInteger(),platformFallbacks=new AtomicInteger();
         final IndexedDashCore core;
         int off(byte[] b){return INIT+ByteBuffer.wrap(b,INIT,4).getInt();}
         IndexedDashCore.Track track(String name,byte[] b){
             return new IndexedDashCore.Track(Collections.singletonList("https://media.example/"+name),1024,"avc1","0-15","16-"+(off(b)-1));
         }
-        Harness(boolean enable,boolean slow,boolean fail)throws Exception{
+        Harness(boolean enable,boolean slow,boolean fail)throws Exception{this(enable,slow,fail,28);}
+        Harness(boolean enable,boolean slow,boolean fail,int sdk)throws Exception{
             OkHttpClient client=new OkHttpClient.Builder().addInterceptor(ch->{
                 String name=ch.request().url().encodedPath().substring(1);byte[] b=name.equals("v")?v:a;
                 String[] pair=ch.request().header("Range").substring(6).split("-");
@@ -71,7 +72,8 @@ public class ParallelPrefetchTest {
             core=new IndexedDashCore(track("v",v),track("a",a),12000,(name,video,id,x,y,z)->{
                 if("prefetch_plan".equals(name))plans.incrementAndGet();
                 if("prefetch_interactive_fallback".equals(name))handoffs.incrementAndGet();
-            },client,POLICY,enable,0);
+                if("parallel_platform_fallback".equals(name))platformFallbacks.incrementAndGet();
+            },client,POLICY,enable,0,sdk);
             assertTrue(new String(get("manifest.mpd"),"UTF-8").contains("SegmentTimeline"));
         }
         byte[] get(String suffix)throws IOException {
@@ -88,6 +90,21 @@ public class ParallelPrefetchTest {
         try(Harness h=new Harness(false,false,false)){
             assertEquals(2,h.counts.size());
             assertArrayEquals(Arrays.copyOfRange(h.a,h.off(h.a),h.off(h.a)+65536),h.get("a.m4a/s0.m4s"));
+        }
+    }
+    @Test public void kitkatSavedOptInAndBaselineShareIdenticalRequestPath()throws Exception {
+        assertFalse(IndexedDashCore.isParallelSupported(19));assertFalse(IndexedDashCore.isParallelSupported(20));
+        assertTrue(IndexedDashCore.isParallelSupported(21));assertTrue(IndexedDashCore.isParallelSupported(28));
+        try(Harness requested=new Harness(true,false,false,19);Harness off=new Harness(false,false,false,19)){
+            assertNull(requested.core.parallel);
+            assertEquals(1,requested.platformFallbacks.get());assertEquals(0,off.platformFallbacks.get());
+            assertEquals(2,requested.counts.size());assertEquals(2,off.counts.size());
+            requested.core.startupSeekTarget(4000);requested.core.seekTarget(6000);
+            assertArrayEquals(off.get("v.mp4/s0.m4s"),requested.get("v.mp4/s0.m4s"));
+            assertArrayEquals(off.get("a.m4a/s2.m4s"),requested.get("a.m4a/s2.m4s"));
+            assertEquals(0,requested.plans.get());assertEquals(0,requested.handoffs.get());
+            ArrayList<String> a=new ArrayList<>(requested.counts),b=new ArrayList<>(off.counts);
+            Collections.sort(a);Collections.sort(b);assertEquals(b,a);
         }
     }
     @Test public void startsBothBeforeDemandAndStreamsWithoutWaitingForWholeBody()throws Exception{
