@@ -16,17 +16,22 @@ public final class RoundQookie {
         int style = prefs.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE,
                 prefs.getBoolean(SharedPreferencesUtil.PLAYER_UI_LEGACY_CONTROL, false) ? 1 : 0);
         if (style != 0) return false;
-        setStyle(prefs, 2);
+        //圆屏首次识别：写播放器样式 qookie + 打开主题总许可。
+        //写入总许可这个键本身也作为「用户已决策」哨兵，避免下次启动再次弹窗。
+        prefs.edit()
+                .putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 2)
+                .putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true)
+                .apply();
         return true;
     }
 
+    /**
+     * 只设置播放器控制栏样式（0=新版 / 1=旧版 / 2=qookie），不触碰主题总许可位。
+     * 主题总许可由 qookie 主题设置页开关与圆屏首次识别各自负责；播放器样式页切换样式
+     * 只影响播放器本身，避免把已开启的 qookie 菜单/私信/边距豁免连带关掉。
+     */
     public static void setStyle(SharedPreferences prefs, int style) {
-        //只设置播放器样式并同步主题总许可位，不再顺带默认打开菜单/私信样式。
-        //所有 qookie 具体样式都由用户在各自设置页主动开启（默认关），主题开关仅作总许可。
-        prefs.edit()
-                .putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, style)
-                .putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, style == 2)
-                .apply();
+        prefs.edit().putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, style).apply();
     }
 
     public static void onRoundDetected(Activity activity) {
@@ -37,7 +42,11 @@ public final class RoundQookie {
                 .setTitle(R.string.round_qookie_title)
                 .setMessage(R.string.round_qookie_intro)
                 .setPositiveButton("知道了", null)
-                .setNegativeButton("恢复默认", (dialog, which) -> setStyle(prefs, 0))
+                //「恢复默认」需同时清掉样式与主题总许可（setStyle 只管样式，不碰许可位）。
+                .setNegativeButton("恢复默认", (dialog, which) -> prefs.edit()
+                        .putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 0)
+                        .putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false)
+                        .apply())
                 .show();
     }
 }

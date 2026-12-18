@@ -63,7 +63,8 @@ public final class PickImageUtil {
         system.setType("image/*");
         system.addCategory(Intent.CATEGORY_OPENABLE);
         system.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, maxImages > 1);
-        system.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        //读权限由系统附在返回的 result intent 上（registerMultiple 已按此解析），
+        //加在请求 intent 上的 FLAG_GRANT_READ_URI_PERMISSION 无效，故不设。
         return system;
     }
 

@@ -46,6 +46,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
     private static final String MAX_IMAGES = "max_images";
     private static final String SELECTED = "selected_images";
     private static final String ASKED = "asked_for_images";
+    private static final String MEDIA_SCANNED = "media_scanned";
     private static final int REQUEST_READ = 401;
     private static final int PAGE = 60;
     private static final int MAX_IMAGES_LIMIT = 9;
@@ -84,6 +85,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         maxImages = Math.max(1, Math.min(MAX_IMAGES_LIMIT, getIntent().getIntExtra(MAX_IMAGES, 1)));
         if (state != null) {
             asked = state.getBoolean(ASKED);
+            mediaScanned = state.getBoolean(MEDIA_SCANNED);
             long[] saved = state.getLongArray(SELECTED);
             if (maxImages > 1 && saved != null) for (long id : saved) {
                 if (id > 0 && selected.size() < maxImages) selected.add(id);
@@ -336,6 +338,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
     @Override protected void onSaveInstanceState(@NonNull Bundle out) {
         super.onSaveInstanceState(out);
         out.putBoolean(ASKED, asked);
+        out.putBoolean(MEDIA_SCANNED, mediaScanned);
         long[] ids = new long[selected.size()];
         int i = 0;
         for (long id : selected) ids[i++] = id;

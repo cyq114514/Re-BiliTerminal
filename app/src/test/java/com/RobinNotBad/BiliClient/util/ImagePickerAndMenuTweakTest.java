@@ -92,8 +92,8 @@ public class ImagePickerAndMenuTweakTest {
     }
 
     @Test public void themeSwitchIsPermissionOnlyAndNonRoundCanOptIn() {
-        //主题开关（setStyle）只设许可位与播放器样式，不默认打开菜单/私信样式。
-        RoundQookie.setStyle(prefs, 2);
+        //主题开关只写总许可位，不默认打开菜单/私信样式。
+        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true);
         assertTrue(prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false));
         assertFalse("开主题不应默认打开菜单样式",
                 prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
@@ -106,5 +106,11 @@ public class ImagePickerAndMenuTweakTest {
         //缺少任一条件都不生效
         assertFalse(QookieWheelPaging.shouldUseWheel(false, true, false));
         assertFalse(QookieWheelPaging.shouldUseWheel(true, false, false));
+
+        //播放器样式切回非 qookie 不应连带关掉主题总许可（样式与许可解耦）。
+        RoundQookie.setStyle(prefs, 0);
+        assertEquals(0, prefs.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, -1));
+        assertTrue("切播放器样式不应关掉主题总许可",
+                prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false));
     }
 }

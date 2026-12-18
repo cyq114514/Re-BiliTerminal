@@ -35,28 +35,33 @@ public class RoundQookieTest {
         assertTrue(prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false));
         assertEquals(2, prefs.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, -1));
         assertFalse(RoundQookie.enableIfNeeded(prefs, round));
+        //播放器样式切回非 qookie 只改样式本身，不动主题总许可（许可仍由主题开关独立控制）。
         RoundQookie.setStyle(prefs, 0);
         assertFalse(RoundQookie.enableIfNeeded(prefs, round));
         assertEquals(0, prefs.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, -1));
-        assertFalse(prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true));
+        assertTrue("切换播放器样式不应连带关掉主题总许可",
+                prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false));
     }
 
     @Test public void setStyleDoesNotEnableMenuOrPrivateMsgStyle() {
-        //主题开关/样式设置只做许可，不再默认打开 qookie 菜单样式与私信样式；
-        //所有具体样式由用户在各自设置页主动开启（默认关）。
+        //样式设置只改播放器样式；主题总许可由主题开关/圆屏识别单独写，
+        //既不默认打开 qookie 菜单/私信样式，也不反向修改总许可。
         RoundQookie.setStyle(prefs, 2);
-        assertTrue(prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false));
         assertEquals(2, prefs.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, -1));
-        assertFalse("qookie 菜单样式不应被主题默认打开",
+        assertFalse("setStyle 不应写主题总许可（由主题开关独立负责）",
+                prefs.contains(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE));
+        assertFalse("qookie 菜单样式不应被样式设置默认打开",
                 prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
-        assertFalse("qookie 私信样式不应被主题默认打开",
+        assertFalse("qookie 私信样式不应被样式设置默认打开",
                 prefs.getBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, false));
-        //切换样式只改播放器样式与许可位，不动用户的菜单/私信选择
+        //切换样式只改播放器样式，不动用户的总许可与菜单/私信选择
         prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true).apply();
+        prefs.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true).apply();
         RoundQookie.setStyle(prefs, 0);
         assertTrue("用户主动开启的菜单样式应保留",
                 prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
-        assertFalse(prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true));
+        assertTrue("切换播放器样式不应关掉用户已开的总许可",
+                prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false));
     }
 
     @Test public void squareAndPhoneRequireExplicitRoundLayout() {
