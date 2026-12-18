@@ -117,6 +117,24 @@ public class RoundPagesTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w180dp-h180dp-notround-xhdpi")
+    public void squareDownloadTitleAndActionsDoNotCompete() {
+        prefs.edit().putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false).commit();
+        try (var controller = Robolectric.buildActivity(DownloadListActivity.class).setup()) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+            Activity page = controller.get();
+            TextView title = page.findViewById(R.id.pageName);
+            View actions = page.findViewById(R.id.download_actions);
+            assertTrue(actions.getTop() >= title.getBottom());
+            assertTrue(title.getLayout().getEllipsisCount(0) == 0);
+            assertTrue(title.getWidth() > title.getCompoundPaddingLeft());
+            assertTrue(actions.getBottom() <= page.findViewById(R.id.top).getHeight());
+            assertTrue(page.findViewById(R.id.top).performClick());
+            assertTrue(page.isFinishing());
+        }
+    }
+
     private void assertInside(View view) {
         Rect bounds = new Rect();
         assertTrue(view.getGlobalVisibleRect(bounds));
