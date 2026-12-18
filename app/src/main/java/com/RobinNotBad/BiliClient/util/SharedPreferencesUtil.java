@@ -111,8 +111,9 @@ public class SharedPreferencesUtil {
     /** qookie「更多」菜单被隐藏的功能 id 串（逗号分隔）；与顺序串配合实现"开关显示哪些按钮"。 */
     public static final String PLAYER_QOOKIE_MORE_HIDDEN = "player_qookie_more_hidden";
     /**
-     * qookie 主题全局开关（界面设置页）：开启后自动把 PLAYER_UI_STYLE 设为 2(qookie)。
-     * 前置条件：设备被识别为圆屏，或已打开「圆屏适配」；不满足时开关会被回滚。
+     * qookie 主题全局开关（qookie 主题设置页）：仅作"允许使用 qookie 样式"的总许可，任何设备均可开启。
+     * 开启本开关不会默认打开菜单/私信/播放器等任何具体样式——那些由各自设置页单独控制（默认关）；
+     * 非圆屏在打开本许可并主动开启某样式后，同样可以使用该 qookie 样式。
      */
     public static final String PLAYER_QOOKIE_GLOBAL_ENABLE = "player_qookie_global_enable";
     public static final String QOOKIE_PM_COMPOSE_ENABLE = "qookie_pm_compose_enable";

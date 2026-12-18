@@ -21,21 +21,12 @@ public final class RoundQookie {
     }
 
     public static void setStyle(SharedPreferences prefs, int style) {
-        android.content.SharedPreferences.Editor editor = prefs.edit()
+        //只设置播放器样式并同步主题总许可位，不再顺带默认打开菜单/私信样式。
+        //所有 qookie 具体样式都由用户在各自设置页主动开启（默认关），主题开关仅作总许可。
+        prefs.edit()
                 .putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, style)
-                .putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, style == 2);
-        if (style == 2) {
-            //开启 qookie 主题时给 qookie 菜单样式与私信样式补默认值（两者原本各自默认关），
-            //否则开了主题却仍是原版菜单/私信，观感割裂。只在用户从未设置过时补默认，
-            //显式关掉过的选择保持关闭，避免每次切主题都覆盖用户决定。
-            if (!prefs.contains(SharedPreferencesUtil.QOOKIE_MENU_ENABLE)) {
-                editor.putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true);
-            }
-            if (!prefs.contains(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE)) {
-                editor.putBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, true);
-            }
-        }
-        editor.apply();
+                .putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, style == 2)
+                .apply();
     }
 
     public static void onRoundDetected(Activity activity) {

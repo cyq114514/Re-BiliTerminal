@@ -53,7 +53,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             //必须登记进 typeMap —— getItemViewType 直接对 get() 的结果拆箱，
             //未登记的类型会返回 null 并在这里 NPE
             put("switch_warn", 0);
-            //qookie 主题全局开关：任何设备均可开启，并联动 PLAYER_UI_STYLE
+            //qookie 主题全局开关：任何设备均可开启，仅作总许可，不默认改任何具体样式
             put("switch_qookie_global", 0);
             put("choose", 1);
             //弹窗式选择：外观同 open 卡片，点击弹单选对话框（选项多时不占页面空间）
@@ -191,18 +191,15 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             switchMaterial.setChecked(SharedPreferencesUtil.getBoolean(settingSection.id,
                     Boolean.parseBoolean(settingSection.defaultValue)));
             switchMaterial.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                //qookie 主题全局开关：不再限制圆屏，任何设备均可开启；
-                //并联动播放器样式（开=2 qookie，关=0 新版）。逻辑从界面设置页迁来。
+                //qookie 主题全局开关：任何设备均可开启，仅作为"允许使用 qookie 样式"的总许可。
+                //开启时不默认打开播放器/菜单/私信等任何具体样式——那些由各自设置页单独控制；
+                //关闭时只撤销许可，不改动用户已选的具体样式（尊重手动选择）。
                 if ("switch_qookie_global".equals(settingSection.type)) {
-                    if (isChecked) {
-                        RoundQookie.setStyle(SharedPreferencesUtil.getSharedPreferences(), 2);
-                        MsgUtil.showMsg("已启用 qookie 主题\n重进播放页生效");
-                    } else {
-                        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false);
-                        if (SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 0) == 2)
-                            SharedPreferencesUtil.putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 0);
-                        MsgUtil.showMsg("已关闭 qookie 主题\n重进播放页生效");
-                    }
+                    SharedPreferencesUtil.putBoolean(
+                            SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, isChecked);
+                    MsgUtil.showMsg(isChecked
+                            ? "已启用 qookie 主题\n可到各设置页开启具体样式"
+                            : "已关闭 qookie 主题");
                     return;
                 }
                 if (warn == null) {

@@ -41,22 +41,22 @@ public class RoundQookieTest {
         assertFalse(prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true));
     }
 
-    @Test public void enablingQookieAlsoTurnsOnMenuAndPrivateMsgStyle() {
-        //开启 qookie 主题应默认打开 qookie 菜单样式与私信样式，避免"开了主题仍是原版菜单/私信"。
+    @Test public void setStyleDoesNotEnableMenuOrPrivateMsgStyle() {
+        //主题开关/样式设置只做许可，不再默认打开 qookie 菜单样式与私信样式；
+        //所有具体样式由用户在各自设置页主动开启（默认关）。
         RoundQookie.setStyle(prefs, 2);
-        assertTrue("qookie 菜单样式应默认打开",
+        assertTrue(prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false));
+        assertEquals(2, prefs.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, -1));
+        assertFalse("qookie 菜单样式不应被主题默认打开",
                 prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
-        assertTrue("qookie 私信样式应默认打开",
+        assertFalse("qookie 私信样式不应被主题默认打开",
                 prefs.getBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, false));
-        //显式关掉过的子样式不能被「默认开启」覆盖
-        prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false).apply();
-        RoundQookie.setStyle(prefs, 2);
-        assertFalse("用户显式关闭的菜单样式应保留",
-                prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true));
-        //关闭主题不应强行关掉这两个开关（尊重用户手动选择）
-        prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false).apply();
+        //切换样式只改播放器样式与许可位，不动用户的菜单/私信选择
+        prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true).apply();
         RoundQookie.setStyle(prefs, 0);
-        assertFalse(prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true));
+        assertTrue("用户主动开启的菜单样式应保留",
+                prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
+        assertFalse(prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true));
     }
 
     @Test public void squareAndPhoneRequireExplicitRoundLayout() {

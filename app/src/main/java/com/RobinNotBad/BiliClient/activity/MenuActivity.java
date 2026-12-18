@@ -80,7 +80,7 @@ public class MenuActivity extends BaseActivity {
         android.view.accessibility.AccessibilityManager am =
                 (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
         boolean touchExploration = am != null && am.isTouchExplorationEnabled();
-        return QookieWheelPaging.shouldUseWheel(getScreenProfile().roundUi,
+        return QookieWheelPaging.shouldUseWheel(
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false),
                 touchExploration);
@@ -301,7 +301,7 @@ public class MenuActivity extends BaseActivity {
         AccessibilityManager accessibility =
                 (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
         boolean touchExploration = accessibility != null && accessibility.isTouchExplorationEnabled();
-        if (QookieWheelPaging.shouldUseWheel(getScreenProfile().roundUi,
+        if (QookieWheelPaging.shouldUseWheel(
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false),
                 touchExploration)) {

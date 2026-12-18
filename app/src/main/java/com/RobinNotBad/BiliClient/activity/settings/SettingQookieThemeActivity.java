@@ -44,12 +44,14 @@ public class SettingQookieThemeActivity extends RefreshListActivity {
         author.avatarMid = AUTHOR_MID;
         list.add(author);
 
-        //qookie 主题全局开关：置于作者卡片下方（用户要求"移到上一级、作者卡片下方"），
-        //开启需圆屏/圆屏适配，联动播放器样式（开=2 qookie，关=0 新版）。
-        //SettingsAdapter 的 "switch_qookie_global" 分支负责联动逻辑。
+        //qookie 主题全局开关：置于作者卡片下方（用户要求"移到上一级、作者卡片下方"）。
+        //仅作总许可——任何设备都能开，开启本身不默认打开任何具体样式；
+        //菜单/私信/播放器等样式由各自设置页单独控制（默认关），非圆屏同样可用。
+        //SettingsAdapter 的 "switch_qookie_global" 分支负责写入许可位。
         list.add(new SettingSection("switch_qookie_global", "启用 qookie 主题（测试）",
                 SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE,
-                "开启后自动把播放器样式切换为 qookie；仅圆屏设备或已打开圆屏适配时可用", "false"));
+                "总开关，开启后可在下方各设置页按需启用具体样式（非圆屏同样可用）；"
+                        + "开启本身不会默认打开菜单、私信或播放器样式", "false"));
 
         //测30：其余播放器相关设置收纳到此入口，点击进入 SettingQookiePlayerActivity
         list.add(new SettingSection("open", "播放器设置", SettingQookiePlayerActivity.class.getName(),

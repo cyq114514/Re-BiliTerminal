@@ -188,7 +188,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         };
         try {
             // Guest login occupies index 0; Settings is first on page 2, after five public pages.
-            assertTrue(prefs.edit().remove(SharedPreferencesUtil.QOOKIE_MENU_ENABLE)
+            assertTrue(prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true)
                     .putInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0)
                     .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
                     .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true)
@@ -201,12 +201,12 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     .putBoolean("menu_short_video", true).putBoolean("menu_bangumi", true)
                     .commit());
             RoundQookie.setStyle(prefs, 2);
-            assertTrue("全新启用 Qookie 必须打开轮盘偏好",
+            //主题总开关只作许可；菜单样式由用户在设置页主动开启（此处显式打开）。
+            assertTrue("主题许可 + 主动开启菜单样式后应启用轮盘",
                     prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
             Intent intent = new Intent(context, MenuActivity.class);
-            if (!round) {
-                assertSquareStandardMenu(name);
-            } else try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
+            //新语义：非圆屏也能用轮盘，不再按 round 分流，统一验证轮盘交互。
+            try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
                 Field page = MenuActivity.class.getDeclaredField("wheelPage");
                 page.setAccessible(true);
                 int[] target = new int[2];

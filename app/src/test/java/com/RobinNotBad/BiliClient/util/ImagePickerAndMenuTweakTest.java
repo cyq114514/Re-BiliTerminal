@@ -90,4 +90,21 @@ public class ImagePickerAndMenuTweakTest {
         float shrink = f.getFloat(null);
         assertTrue("按压缩放必须小于 1（缩小而非放大）", shrink > 0f && shrink < 1f);
     }
+
+    @Test public void themeSwitchIsPermissionOnlyAndNonRoundCanOptIn() {
+        //主题开关（setStyle）只设许可位与播放器样式，不默认打开菜单/私信样式。
+        RoundQookie.setStyle(prefs, 2);
+        assertTrue(prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false));
+        assertFalse("开主题不应默认打开菜单样式",
+                prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
+        assertFalse("开主题不应默认打开私信样式",
+                prefs.getBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, false));
+
+        //主题总开关 + 用户主动开启菜单样式 => 轮盘生效，与屏幕是否圆屏无关。
+        assertTrue("非圆屏开主题+菜单样式应可用轮盘",
+                QookieWheelPaging.shouldUseWheel(true, true, false));
+        //缺少任一条件都不生效
+        assertFalse(QookieWheelPaging.shouldUseWheel(false, true, false));
+        assertFalse(QookieWheelPaging.shouldUseWheel(true, false, false));
+    }
 }

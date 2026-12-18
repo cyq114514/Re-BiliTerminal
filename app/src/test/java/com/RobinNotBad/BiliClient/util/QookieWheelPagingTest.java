@@ -21,12 +21,13 @@ import java.util.Set;
 public class QookieWheelPagingTest {
 
     @Test
-    public void wheelIsOptInAndClassicMenuRemainsAccessible() {
-        assertTrue(QookieWheelPaging.shouldUseWheel(true, true, true, false));
-        assertFalse(QookieWheelPaging.shouldUseWheel(true, true, false, false));
-        assertFalse(QookieWheelPaging.shouldUseWheel(false, true, true, false));
-        assertFalse(QookieWheelPaging.shouldUseWheel(true, false, true, false));
-        assertFalse(QookieWheelPaging.shouldUseWheel(true, true, true, true));
+    public void wheelIsThemeGatedAndOptInOnAnyScreen() {
+        //主题总开关作为许可 + 用户主动开启菜单样式即可用轮盘，与屏幕是否圆屏无关。
+        assertTrue(QookieWheelPaging.shouldUseWheel(true, true, false));
+        assertFalse(QookieWheelPaging.shouldUseWheel(true, false, false));
+        assertFalse(QookieWheelPaging.shouldUseWheel(false, true, false));
+        //触控探索（无障碍）时回退到标准菜单
+        assertFalse(QookieWheelPaging.shouldUseWheel(true, true, true));
     }
 
 
