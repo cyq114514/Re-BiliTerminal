@@ -15,6 +15,8 @@ import com.RobinNotBad.BiliClient.listener.OnLoadMoreListener;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.view.ImageAutoLoadScrollListener;
+import com.RobinNotBad.BiliClient.util.view.LoadMoreTipController;
+import com.RobinNotBad.BiliClient.util.view.LoadMoreTipPolicy;
 
 
 /*
@@ -33,12 +35,22 @@ public class RefreshMainActivity extends InstanceActivity {
     //布局里一直有 emptyTip 节点但从未接线：空数据/失败时列表区纯空白（批次2/X-02）
     public TextView emptyView;
 
+    /** 底部加载状态条（与 RefreshListActivity 共用同一套策略/控制器）。 */
+    private LoadMoreTipController loadMoreTip;
+    private final Object loadStateLock = new Object();
+    private volatile boolean loadingMore = false;
+    private volatile boolean loadFailed = false;
+    private volatile boolean emptyShowing = false;
+    private volatile boolean fullRefreshing = false;
+    private volatile int lastLoadPage = 0;
+
     //帮你findView和设置滚动监测器，自动显示转圈动画
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_simple_main_refresh);
         emptyView = findViewById(R.id.emptyTip);
+        loadMoreTip = new LoadMoreTipController(findViewById(R.id.loadMoreTip), this::retryLoadMore);
         swipeRefreshLayout = findViewById(R.id.swipeRefreshLayout);
         swipeRefreshLayout.setEnabled(false);
         swipeRefreshLayout.setRefreshing(true);
@@ -53,7 +65,8 @@ public class RefreshMainActivity extends InstanceActivity {
             @Override
             public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
                 super.onScrollStateChanged(recyclerView, newState);
-                if (listener != null && !recyclerView.canScrollVertically(1) && !swipeRefreshLayout.isRefreshing() && newState == RecyclerView.SCROLL_STATE_DRAGGING && !bottom) {
+                if (listener != null && !recyclerView.canScrollVertically(1) && !swipeRefreshLayout.isRefreshing()
+                        && newState == RecyclerView.SCROLL_STATE_DRAGGING && !bottom && !loadFailed) {
                     goOnLoad();
                 }
             }
@@ -66,7 +79,8 @@ public class RefreshMainActivity extends InstanceActivity {
                     assert manager != null;
                     int lastItemPosition = manager.findLastCompletelyVisibleItemPosition();  //获取最后一个完全显示的itemPosition
                     int itemCount = manager.getItemCount();
-                    if (lastItemPosition >= (itemCount - 3) && dy > 0 && !swipeRefreshLayout.isRefreshing() && !isRefreshing && !bottom) {// 滑动到倒数第三个就可以刷新了
+                    if (lastItemPosition >= (itemCount - 3) && dy > 0 && !swipeRefreshLayout.isRefreshing()
+                            && !isRefreshing && !bottom && !loadFailed) {// 滑动到倒数第三个就可以刷新了
                         goOnLoad();
                     }
                 }
@@ -171,8 +185,25 @@ public class RefreshMainActivity extends InstanceActivity {
     }
 
     public void setRefreshing(boolean bool) {
-        runOnUiThread(() -> swipeRefreshLayout.setRefreshing(bool));
+        if (bool) {
+            synchronized (loadStateLock) {
+                if (!loadingMore) {
+                    fullRefreshing = true;
+                    loadFailed = false;
+                    emptyShowing = false;
+                }
+            }
+        } else {
+            synchronized (loadStateLock) {
+                loadingMore = false;
+                fullRefreshing = false;
+            }
+        }
         isRefreshing = bool;
+        runOnUiThread(() -> {
+            swipeRefreshLayout.setRefreshing(bool);
+            renderLoadMoreTipNow();
+        });
     }
 
     public void setOnLoadMoreListener(OnLoadMoreListener loadMore) {
@@ -181,24 +212,62 @@ public class RefreshMainActivity extends InstanceActivity {
 
     //自动
     private void goOnLoad() {
-        synchronized (this) {
-            long timeCurrent = System.currentTimeMillis();
-            if (timeCurrent - lastLoadTimestamp > 100) {
-                swipeRefreshLayout.setRefreshing(true);
-                page++;
-                listener.onLoad(page);
-                lastLoadTimestamp = timeCurrent;
-            }
+        int requestPage;
+        long timeCurrent = System.currentTimeMillis();
+        synchronized (loadStateLock) {
+            if (listener == null || loadingMore || loadFailed || bottom) return;
+            if (timeCurrent - lastLoadTimestamp <= 100) return;
+            loadingMore = true;
+            fullRefreshing = false;
+            loadFailed = false;
+            page++;
+            requestPage = page;
+            lastLoadPage = requestPage;
+            lastLoadTimestamp = timeCurrent;
         }
+        renderLoadMoreTipNow();
+        swipeRefreshLayout.setRefreshing(true);
+        listener.onLoad(requestPage);
+    }
+
+    /** 点击底部「加载失败，点击重试」：只重发失败页，不整表刷新。 */
+    public boolean retryLoadMore() {
+        int requestPage;
+        synchronized (loadStateLock) {
+            if (listener == null || loadingMore) return false;
+            requestPage = lastLoadPage > 0 ? lastLoadPage : Math.max(1, page);
+            page = requestPage;
+            loadingMore = true;
+            loadFailed = false;
+            fullRefreshing = false;
+            lastLoadTimestamp = System.currentTimeMillis();
+        }
+        renderLoadMoreTipNow();
+        runOnUiThread(() -> {
+            if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(true);
+        });
+        listener.onLoad(requestPage);
+        return true;
     }
 
     public void setBottom(boolean bool) {
-        bottom = bool;
+        synchronized (loadStateLock) {
+            bottom = bool;
+            if (bool) {
+                loadingMore = false;
+            }
+            loadFailed = false;
+        }
+        renderLoadMoreTip();
     }
 
     //空态/错误态（与 RefreshListActivity 同口径）；此前布局节点从未接线，失败时纯空白
     public void showEmptyView() {
         if (emptyView != null) {
+            synchronized (loadStateLock) {
+                emptyShowing = true;
+            }
+            renderLoadMoreTip();
             runOnUiThread(() -> {
                 recyclerView.setVisibility(View.GONE);
                 emptyView.setVisibility(View.VISIBLE);
@@ -209,6 +278,10 @@ public class RefreshMainActivity extends InstanceActivity {
     /** 带文案的空态/错误态，线程安全 */
     public void showEmptyView(String message) {
         if (emptyView != null) {
+            synchronized (loadStateLock) {
+                emptyShowing = true;
+            }
+            renderLoadMoreTip();
             runOnUiThread(() -> {
                 emptyView.setText(message);
                 recyclerView.setVisibility(View.GONE);
@@ -219,6 +292,10 @@ public class RefreshMainActivity extends InstanceActivity {
 
     public void hideEmptyView() {
         if (emptyView != null) {
+            synchronized (loadStateLock) {
+                emptyShowing = false;
+            }
+            renderLoadMoreTip();
             runOnUiThread(() -> {
                 recyclerView.setVisibility(View.VISIBLE);
                 emptyView.setVisibility(View.GONE);
@@ -226,15 +303,69 @@ public class RefreshMainActivity extends InstanceActivity {
         }
     }
 
+    /** 自定义失败路径：恢复页码到失败请求页并显示底部重试条。 */
+    public void markLoadFailed(int requestedPage) {
+        int failedPage = Math.max(1, requestedPage);
+        synchronized (loadStateLock) {
+            lastLoadPage = failedPage;
+            page = failedPage > 1 ? failedPage - 1 : 1;
+            loadingMore = false;
+            fullRefreshing = false;
+            loadFailed = true;
+        }
+        renderLoadMoreTip();
+        runOnUiThread(() -> {
+            if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
+        });
+    }
+
+    private void failCurrentLoad(Exception failure, boolean toast) {
+        int failedPage;
+        synchronized (loadStateLock) {
+            failedPage = Math.max(1, page);
+            lastLoadPage = failedPage;
+            page = failedPage > 1 ? failedPage - 1 : 1;
+            loadingMore = false;
+            fullRefreshing = false;
+            loadFailed = true;
+        }
+        if (toast) MsgUtil.showMsgLong("加载失败");
+        if (failure != null) report(failure);
+        renderLoadMoreTip();
+        runOnUiThread(() -> {
+            if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
+        });
+    }
+
     public void loadFail() {
-        page--;
-        MsgUtil.showMsgLong("加载失败");
-        setRefreshing(false);
+        failCurrentLoad(null, true);
     }
 
     public void loadFail(Exception e) {
-        page--;
-        report(e);
-        setRefreshing(false);
+        failCurrentLoad(e, false);
+    }
+
+    private void renderLoadMoreTip() {
+        runOnUiThread(this::renderLoadMoreTipNow);
+    }
+
+    private void renderLoadMoreTipNow() {
+        LoadMoreTipController controller = loadMoreTip;
+        if (controller == null) return;
+        LoadMoreTipPolicy.State state;
+        synchronized (loadStateLock) {
+            if (listener == null || fullRefreshing) {
+                state = LoadMoreTipPolicy.State.HIDDEN;
+            } else {
+                state = LoadMoreTipPolicy.stateOf(loadingMore, loadFailed, bottom, emptyShowing);
+            }
+        }
+        controller.render(state);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (loadMoreTip != null) loadMoreTip.release();
+        super.onDestroy();
     }
 }
