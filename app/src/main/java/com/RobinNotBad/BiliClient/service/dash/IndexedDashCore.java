@@ -104,6 +104,8 @@ public final class IndexedDashCore implements Closeable {
     }
     final IndexedTransport media,index;
     final Resource video,audio;
+    private final StartupSegment videoStart,audioStart;
+    private final long positionMs;
     final ServerSocket server;
     final String path="/"+UUID.randomUUID().toString()+"/";
     final long durationMs;
@@ -116,17 +118,26 @@ public final class IndexedDashCore implements Closeable {
     volatile State published;
 
     public static IndexedDashCore start(Track v,Track a,long durationMs,Listener diag) throws IOException {
-        return new IndexedDashCore(v,a,durationMs,diag,IndexedTransport.Client.BASE,IndexedTransport.POLICY);
+        return start(v,a,durationMs,0,diag);
     }
+    public static IndexedDashCore start(Track v,Track a,long durationMs,long positionMs,Listener diag) throws IOException {
+        return new IndexedDashCore(v,a,durationMs,positionMs,diag,IndexedTransport.Client.BASE,IndexedTransport.POLICY);
+    }
+    // The device fixture also constructs this overload by reflection.
     IndexedDashCore(Track vs,Track as,long duration,Listener log,OkHttpClient base,IndexedTransport.Policy policy) throws IOException {
+        this(vs,as,duration,0,log,base,policy);
+    }
+    IndexedDashCore(Track vs,Track as,long duration,long positionMs,Listener log,OkHttpClient base,IndexedTransport.Policy policy) throws IOException {
         durationMs=duration;
         video=new Resource(true,vs,policy);audio=new Resource(false,as,policy);
         java.util.concurrent.atomic.AtomicLong sessionIds=new java.util.concurrent.atomic.AtomicLong();
         media=new IndexedTransport(base,policy,log,sessionIds); index=new IndexedTransport(base,policy,log,sessionIds);
         server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
+        this.positionMs=positionMs;
+        videoStart=new StartupSegment(new IndexedTransport(base,policy,log,sessionIds));
+        audioStart=new StartupSegment(new IndexedTransport(base,policy,log,sessionIds));
         prepareStarted=System.nanoTime();
         vf=prep.submit(() -> prepare(video)); af=prep.submit(() -> prepare(audio));
-        prep.shutdown();
         new Thread(this::accept,"indexed-dash-listen").start();
     }
     public String url() {return "http://127.0.0.1:"+server.getLocalPort()+path+"manifest.mpd";}
@@ -140,6 +151,7 @@ public final class IndexedDashCore implements Closeable {
             end=hints.index.last;
             if(end<start || end-start>=MAX_PREFIX) throw new IOException("index exceeds limit");
         }
+        Ready ready;
         try(IndexedTransport.Reply body=index.open(r.source,start,end)) {
             long size=body.last-body.first+1;
             if(size<=0 || size>MAX_PREFIX || (hints!=null && body.last!=end)) throw new IOException("index extent");
@@ -154,8 +166,17 @@ public final class IndexedDashCore implements Closeable {
                 throw new IOException("inconsistent index");
             DashManifest.Track track=new DashManifest.Track(r.video,r.name(),r.spec.bandwidth,r.spec.codecs,hints,parsed);
             index.event("index_ready",r.video,body.id,parsed.segments.size(),size,IndexedTransport.ms(prepareStarted));
-            return new Ready(track,hints,parsed,start,bytes);
+            ready=new Ready(track,hints,parsed,start,bytes);
         }
+        int part=StartupSegment.locate(ready.sidx,positionMs);
+        if(part>=0 && !closing.get()) {
+            DashIndex.Range range=ready.sidx.segments.get(part).range;
+            if(range.first<ready.offset || range.last-ready.offset>=ready.seed.length) {
+                StartupSegment startup=r.video?videoStart:audioStart;
+                startup.start(prep,r.source,part,range.first,expandedEnd(r,ready,part,range.last));
+            }
+        }
+        return ready;
     }
     private Ready await(Future<Ready> f) throws Exception {
         long left=TimeUnit.MILLISECONDS.toNanos(PREPARE_MS)-(System.nanoTime()-prepareStarted);
@@ -171,10 +192,11 @@ public final class IndexedDashCore implements Closeable {
             index.event("manifest_indexed",false,0,v.sidx.segments.size(),a.sidx.segments.size(),IndexedTransport.ms(prepareStarted));
         } catch(Exception unavailable) {
             // In particular, a missing/malformed index is not a reason to deny normal playback.
+            videoStart.close();audioStart.close();
             published=new State(fallback(),null,null);
             index.event("manifest_baseurl_fallback",false,0,v==null?0:1,a==null?0:1,IndexedTransport.ms(prepareStarted));
         } finally {
-            vf.cancel(true);af.cancel(true);index.close();
+            vf.cancel(true);af.cancel(true);index.close();prep.shutdown();
         }
         return published;
     }
@@ -280,6 +302,18 @@ public final class IndexedDashCore implements Closeable {
             "\r\nAccept-Ranges: bytes\r\nConnection: close\r\nContent-Length: "+(l-f+1)+
             (partial?"\r\nContent-Range: bytes "+f+"-"+l+"/"+total:"")+"\r\n\r\n");
     }
+    private static long expandedEnd(Resource r,Ready ready,int part,long last) {
+        long expanded=last;
+        long budget=r.video?384*1024L:48*1024L;
+        // No prefetch across non-contiguous references or more than the next three segments.
+        for(int n=part+1;n<ready.sidx.segments.size() && n<=part+3;n++){
+            DashIndex.Range next=ready.sidx.segments.get(n).range;
+            if(next.first!=expanded+1 || next.last-last>budget)break;
+            expanded=next.last;
+        }
+        return expanded;
+    }
+
     private void serveMedia(OutputStream out, Resource r, Ready ready, DashIndex.Range bound,int part,String range) throws IOException {
         long size=bound!=null?bound.last-bound.first+1:-1;
         long[] limits=bounds(range,size);
@@ -303,20 +337,18 @@ public final class IndexedDashCore implements Closeable {
             } catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("closed");}
         }
         r.discardUnrelated(first,last);
+        StartupSegment startup=r.video?videoStart:audioStart;
         long expanded=last;
-        if(part>=0 && bound!=null && first==bound.first && last==bound.last) {
-            long budget=r.video?384*1024L:48*1024L;
-            // No prefetch across non-contiguous references or more than the next three segments.
-            for(int n=part+1;n<ready.sidx.segments.size() && n<=part+3;n++){
-                DashIndex.Range next=ready.sidx.segments.get(n).range;
-                if(next.first!=expanded+1 || next.last-last>budget)break;
-                expanded=next.last;
-            }
-        }
+        if(part>=0 && bound!=null && first==bound.first && last==bound.last && !startup.probingBeforeResume(part))
+            expanded=expandedEnd(r,ready,part,last);
         Window tail=expanded>last?r.reserve(last+1,expanded):null;
         try {
             IndexedTransport.Reply reply;
-            try {reply=media.open(r.source,first,expanded);}
+            try {
+                reply=startup.take(part,first,expanded);
+                if(reply==null) reply=media.open(r.source,first,expanded);
+                else media.event("startup_hit",r.video,reply.id,part,first,expanded);
+            }
             catch(IOException unreachable){error(out,502,"Media unavailable");return;}
             try(IndexedTransport.Reply body=reply) {
                 long actual=(tail==null?body.last:last)-body.first+1;
@@ -351,6 +383,7 @@ public final class IndexedDashCore implements Closeable {
             Socket[] snapshot; synchronized(peers){snapshot=peers.toArray(new Socket[0]);}
             for(Socket sock:snapshot)try{sock.close();}catch(IOException ignored){}
             vf.cancel(true);af.cancel(true);index.close();media.close();
+            videoStart.close();audioStart.close();
             workers.shutdownNow();prep.shutdownNow();
         },"indexed-dash-release").start();
     }

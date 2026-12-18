@@ -267,6 +267,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private IndexedDashCore indexedDashCore;
     private DashCoreTrace dashCoreTrace;
 
+    private long dashStartupPositionMs() {
+        if (pendingExplicitSeekMs > 0) return pendingExplicitSeekMs;
+        boolean explicit = pendingProgressHint != null && !pendingProgressHint.isEmpty();
+        return progress_history > 5 && (explicit || SharedPreferencesUtil.getBoolean("player_from_last", true))
+                ? progress_history : 0;
+    }
+
     private static IndexedDashCore.Track coreTrack(DashPlaybackSelection.Track track) {
         return new IndexedDashCore.Track(track.urls, track.bandwidth, track.codecs, track.initialization, track.indexRange);
     }
@@ -3406,7 +3413,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         final DashCoreTrace trace = dashCoreTrace;
                         try {
                             indexedDashCore = IndexedDashCore.start(coreTrack(indexedDash.video),
-                                    coreTrack(indexedDash.audio), videoDurationMs, trace == null ? null : trace::network);
+                                    coreTrack(indexedDash.audio), videoDurationMs, dashStartupPositionMs(),
+                                    trace == null ? null : trace::network);
                         } catch (IOException | RuntimeException error) {
                             dashCoreEvent("indexed_init_fallback", 0, 0, 0);
                         }
