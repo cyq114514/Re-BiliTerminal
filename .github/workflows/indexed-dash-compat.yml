@@ -1,0 +1,94 @@
+name: Indexed DASH compatibility
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/indexed-dash-playback]
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/indexed-dash-compat.yml'
+      - 'scripts/dash-core-qa/**'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/service/**'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/service/dash/**'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/model/Dash*'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/SettingTerminalPlayerActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/api/PlayerApi.java'
+permissions:
+  contents: read
+concurrency:
+  group: indexed-dash-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Verify production packaging and build test harness
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: bash scripts/ci-prepare-sdk.sh
+      - name: Build ordinary Release and emulator Debug without publisher credentials
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          ./gradlew -PkitkatIjkTest :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          aapt="$(find "$sdk/build-tools" -name aapt -print | sort -V | tail -1)"
+          release="$(find app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          "$aapt" dump badging "$release" > "$RUNNER_TEMP/release-badging"
+          grep -F "package: name='com.RobinNotBad.BiliClient.re'" "$RUNNER_TEMP/release-badging"
+          grep -F "sdkVersion:'19'" "$RUNNER_TEMP/release-badging"
+          python3 scripts/ijk-api19/verify-ijk-package.py "$release" armeabi-v7a
+          mkdir -p dash-compat-apks
+          cp app/build/outputs/apk/debug/app-debug.apk dash-compat-apks/debug.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk dash-compat-apks/tests.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dash-compat-apks
+          path: dash-compat-apks/
+          if-no-files-found: error
+          retention-days: 3
+  device:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [19, 21, 28]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dash-compat-apks
+          path: dash-compat-apks
+      - name: Enable KVM and install media fixture tools
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dash-core-api-${{ matrix.api }}
+          path: dash-core-qa-device/
+          if-no-files-found: warn
+          retention-days: 7

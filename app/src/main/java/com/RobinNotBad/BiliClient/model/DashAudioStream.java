@@ -17,6 +17,7 @@ public class DashAudioStream {
     public long bandwidth; // 所需最低带宽（Byte）
     public String mimeType; // 格式mimetype类型
     public String codecs; // 音频类型
+    public DashSegmentRanges segmentRanges;
     public int codecid; // 编码标识（音频流恒为0）
 
     public DashAudioStream() {
@@ -34,6 +35,7 @@ public class DashAudioStream {
         stream.mimeType = json.optString("mimeType", json.optString("mime_type", ""));
         stream.codecs = json.optString("codecs", "");
         stream.codecid = json.optInt("codecid", 0);
+        stream.segmentRanges = DashSegmentRanges.fromJson(json);
 
         // 解析备用URL
         JSONArray backupUrlArray = json.optJSONArray("backupUrl");
