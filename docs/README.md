@@ -26,6 +26,7 @@
 | [architecture/dependency-map.md](architecture/dependency-map.md) | 查依赖版本、`app/libs` 二进制、构建仓库/镜像、能不能升级 |
 | [architecture/data-flow.md](architecture/data-flow.md) | 追播放/番剧/下载/崩溃上报/更新/登录态的数据流与线程切换 |
 | [architecture/risk-map.md](architecture/risk-map.md) | 改动前评估「会连带崩哪里」；高风险机制与全局状态清单 |
+| [architecture/legacy-android.md](architecture/legacy-android.md) | 升级依赖/写新代码/排查 Android 4.4 兼容：minSdk19 约束、Java 脱糖与标准库 API 区分、API19 守卫与白名单、依赖锁定原因 |
 
 ### 模块专项（改对应模块前必读）
 
