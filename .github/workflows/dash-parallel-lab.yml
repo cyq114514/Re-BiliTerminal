@@ -29,19 +29,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           keytool -genkeypair -storetype JKS -keystore "$key" -alias dash-parallel-lab -storepass temporary-dash-parallel -keypass temporary-dash-parallel -keyalg RSA -keysize 2048 -validity 60 -dname 'CN=Re DASH parallel experiment' -noprompt
           ./gradlew -PdashParallelLab -PkitkatIjkTest -PdashParallelLabKeyPath="$key" :app:testDebugUnitTest :app:assembleRelease :app:assembleReleaseAndroidTest --stacktrace
-          mkdir parallel-apks
-          cp app/build/outputs/apk/release/app-release.apk parallel-apks/Re-DASH-parallel-release.apk
-          cp app/build/outputs/apk/androidTest/release/*-androidTest.apk parallel-apks/instrumentation.apk
-          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"; sign=$(find "$sdk/build-tools" -name apksigner | sort -V | tail -1)
-          digest(){ "$sign" verify --min-sdk-version 19 --print-certs --verbose "$1" > "$RUNNER_TEMP/verify"; grep -q 'Verified using v1 scheme (JAR signing): true' "$RUNNER_TEMP/verify"; grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/verify"; sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/verify"; }
-          cert=$(digest parallel-apks/Re-DASH-parallel-release.apk);test -n "$cert"
-          expected=$(keytool -exportcert -alias dash-parallel-lab -keystore "$key" -storepass temporary-dash-parallel | sha256sum | awk '{print $1}')
-          test "$cert" = "$expected";test "$(digest parallel-apks/instrumentation.apk)" = "$cert"
-          a="${sign%/*}/aapt"; "$a" dump badging parallel-apks/Re-DASH-parallel-release.apk > "$RUNNER_TEMP/badging"
-          grep -Fq "package: name='com.RobinNotBad.BiliClient.re.dashparallel'" "$RUNNER_TEMP/badging";grep -Fq "sdkVersion:'19'" "$RUNNER_TEMP/badging"
-          python3 scripts/ijk-api19/verify-ijk-package.py parallel-apks/Re-DASH-parallel-release.apk armeabi-v7a x86
-          printf '%s\n' "$GITHUB_SHA" >parallel-apks/SOURCE;printf '%s\n' "$cert" >parallel-apks/SIGNER-SHA256
-          (cd parallel-apks; sha256sum ./*.apk >SHA256SUMS)
+          bash scripts/dash-parallel-qa/package.sh "$key"
       - uses: actions/upload-artifact@v4
         with: {name: parallel-apks, path: parallel-apks/, if-no-files-found: error, retention-days: 7}
   device:
