@@ -26,35 +26,66 @@ public final class LocalHlsProxy {
                 .connectTimeout(8,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS)
                 .dns(new NetWorkUtil.Inet4Selector()).build();
     }
+    enum Stage { input, root_http, root_body, root_playlist, child_http, child_playlist,
+        segment_probe, segment_probe_full, resource_http, resource_body, local_bind, local_socket, budget }
     public static final class PreparationException extends IOException {
         public final String reason;
-        PreparationException(String safe){super(safe); reason=safe;}
+        final Stage stage;
+        public final int httpStatus;
+        PreparationException(Stage stage,String reason){this(stage,reason,0);}
+        PreparationException(Stage stage,String reason,int httpStatus){
+            super(reason); this.stage=stage; this.reason=reason; this.httpStatus=httpStatus;
+        }
     }
-    private static PreparationException failure(Throwable x){
+    private static PreparationException failure(Throwable x,Stage stage){
         if(x instanceof PreparationException) return (PreparationException)x;
-        if(x instanceof PreparedHlsManifest.Rejected) return new PreparationException(((PreparedHlsManifest.Rejected)x).reason);
-        if(x instanceof InterruptedIOException) return new PreparationException("timeout");
-        if(x instanceof javax.net.ssl.SSLException) return new PreparationException("tls");
-        if(x instanceof SecurityException) return new PreparationException("denied");
-        if("size_limit".equals(HlsPayload.failure(x))) return new PreparationException("resource_limit");
-        return new PreparationException("unavailable");
+        String reason;
+        if(x instanceof PreparedHlsManifest.Rejected) reason=((PreparedHlsManifest.Rejected)x).reason;
+        else if(x instanceof UnknownHostException) reason="dns";
+        else if(x instanceof ConnectException || x instanceof NoRouteToHostException) reason="connect";
+        else if(x instanceof javax.net.ssl.SSLException) reason="tls";
+        else if(x instanceof SocketTimeoutException) reason="timeout";
+        else if(x instanceof InterruptedIOException) reason=Thread.currentThread().isInterrupted()?"cancelled":"timeout";
+        else if(x instanceof BindException) reason="bind";
+        else if(x instanceof ProtocolException) reason="protocol";
+        else if(x instanceof EOFException) reason="truncated";
+        else if(x instanceof SocketException) reason="socket";
+        else if(x instanceof SecurityException) reason="denied";
+        else if("size_limit".equals(HlsPayload.failure(x))) reason="resource_limit";
+        else if(x instanceof IllegalArgumentException) reason="invalid_request";
+        else if(x instanceof IOException) reason="io";
+        else reason="internal";
+        return new PreparationException(stage,reason);
+    }
+    private static String trace(HlsSessionRegistry.Session s,Stage stage){
+        return "session="+s.episodeSession+" route="+s.episodeRoute+" stage="+stage;
+    }
+    private static void record(HlsSessionRegistry.Session s,PreparationException e){
+        Logu.w(TAG,trace(s,e.stage)+" error="+e.reason+(e.httpStatus==0?"":" http="+e.httpStatus));
     }
     /** Backwards-compatible entry; playback orchestration must use prepare to classify failed HLS. */
     @Deprecated public String rewrite(String url,Map<String,String> headers){
         try{return prepare(url,"",headers);}catch(PreparationException e){return "";}
     }
     public String prepare(String url,String mime,Map<String,String> headers) throws PreparationException {
+        return prepare(url,mime,headers,0,0);
+    }
+    String prepare(String url,String mime,Map<String,String> headers,long episodeSession,int episodeRoute) throws PreparationException {
+        HlsSessionRegistry.Session session=new HlsSessionRegistry.Session(UrlGuard.originOf(url),headers,episodeSession,episodeRoute);
+        Stage stage=Stage.input;
         try{
-            check(url);
+            check(url,stage);
             HttpUrl target=HttpUrl.parse(url);
             String path=target.encodedPath().toLowerCase(Locale.US);
             boolean declared=HlsPlaylist.isPlaylist(mime,null)||path.endsWith(".m3u8");
             if(!declared && (path.endsWith(".mp4")||path.endsWith(".flv")||path.endsWith(".mkv")
                     ||path.endsWith(".webm")||path.endsWith(".mov")||path.endsWith(".m4v"))) return url;
             long deadline=deadline(MANIFEST_BUDGET);
-            HlsSessionRegistry.Session session=new HlsSessionRegistry.Session(UrlGuard.originOf(url),headers);
-            try(Response r=open(url,session,null,deadline)){
-                requireSuccess(r); if(r.code()!=200) throw new PreparationException("invalid_playlist");
+            stage=Stage.root_http;
+            try(Response r=open(url,session,null,deadline,stage)){
+                requireSuccess(r,stage);
+                if(r.code()!=200) throw new PreparationException(stage,"invalid_playlist",r.code());
+                stage=Stage.root_body;
                 if(!declared){
                     byte[] prefix=r.peekBody(16).bytes();
                     String preview=new String(prefix,StandardCharsets.UTF_8);
@@ -64,17 +95,18 @@ public final class LocalHlsProxy {
                             ||(prefix.length>=9 && prefix[0]=='F' && prefix[1]=='L' && prefix[2]=='V' && prefix[3]==1)
                             ||(prefix.length>=4 && (prefix[0]&255)==0x1a && (prefix[1]&255)==0x45 && (prefix[2]&255)==0xdf && (prefix[3]&255)==0xa3);
                         if(container && url.equals(r.request().url().toString()))return url;
-                        throw new PreparationException(preview.trim().startsWith("<")?"invalid_playlist":"unsupported_media");
+                        throw new PreparationException(stage,preview.trim().startsWith("<")?"invalid_playlist":"unsupported_media");
                     }
                 }
+                stage=Stage.local_bind;
                 ensureServer();
-                session.manifest=buildManifest(r,session,0,deadline);
+                session.manifest=buildManifest(r,session,0,deadline,Stage.root_playlist);
             }
             registry.register(session);
-            Logu.w(TAG,"stage=manifest result=prepared routes="+session.byId.size());
+            Logu.w(TAG,trace(session,Stage.root_playlist)+" result=prepared routes="+session.byId.size());
             return local()+"/p/"+session.id+"/index.m3u8";
         }catch(IOException|RuntimeException x){
-            PreparationException safe=failure(x);Logu.w(TAG,"stage=prepare error="+safe.reason);throw safe;
+            PreparationException safe=failure(x,stage);record(session,safe);throw safe;
         }
     }
     /** Drop an unused or retired session. Only URLs issued by this instance are accepted. */
@@ -87,18 +119,18 @@ public final class LocalHlsProxy {
     }
     private static long deadline(long ms){return System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(ms);}
     private static long remaining(long at) throws PreparationException {
-        long ms=TimeUnit.NANOSECONDS.toMillis(at-System.nanoTime());if(ms<=0)throw new PreparationException("timeout");return ms;
+        long ms=TimeUnit.NANOSECONDS.toMillis(at-System.nanoTime());if(ms<=0)throw new PreparationException(Stage.budget,"timeout");return ms;
     }
     private String local(){return "http://127.0.0.1:"+server.getLocalPort();}
-    private static void check(String url) throws PreparationException {
+    private static void check(String url,Stage stage) throws PreparationException {
         HttpUrl u=url==null?null:HttpUrl.parse(url);
         if(u==null || !u.isHttps() || !UrlGuard.isAllowed(url) || !u.username().isEmpty() || !u.password().isEmpty())
-            throw new PreparationException("denied");
+            throw new PreparationException(stage,"denied");
     }
-    private Response open(String input,HlsSessionRegistry.Session session,String range,long until) throws IOException {
+    private Response open(String input,HlsSessionRegistry.Session session,String range,long until,Stage stage) throws IOException {
         String url=input; boolean sensitive=session.origin.equals(UrlGuard.originOf(input));
         for(int hop=0;hop<=4;hop++){
-            check(url);
+            check(url,stage);
             if(!session.origin.equals(UrlGuard.originOf(url))) sensitive=false;
             Request.Builder b=new Request.Builder().url(url).header("Accept-Encoding","identity");
             for(Map.Entry<String,String> h:session.headers.entrySet()){
@@ -113,48 +145,68 @@ public final class LocalHlsProxy {
             Response r=call.execute();
             int code=r.code();if(!(code==301||code==302||code==303||code==307||code==308))return r;
             String loc=r.header("Location");r.close();
-            if(loc==null || hop==4)throw new PreparationException("redirect");
-            String next=UrlGuard.resolveFromDirectory(url,loc);check(next);
-            if(url.regionMatches(true,0,"https:",0,6)&&!next.regionMatches(true,0,"https:",0,6))
-                throw new PreparationException("denied");
+            if(loc==null || hop==4)throw new PreparationException(stage,"redirect",code);
+            String next=UrlGuard.resolveFromDirectory(url,loc);check(next,stage);
             url=next;
         }
-        throw new PreparationException("redirect");
+        throw new PreparationException(stage,"redirect");
     }
-    private static void requireSuccess(Response r) throws PreparationException {
-        if(r.code()==401||r.code()==403)throw new PreparationException("denied");
-        if(r.code()==429)throw new PreparationException("rate_limited");
-        if(!r.isSuccessful()||r.body()==null)throw new PreparationException("unavailable");
+    private static void requireSuccess(Response r,Stage stage) throws PreparationException {
+        int code=r.code();
+        if(code==401||code==403||code==407||code==451||code==468)throw new PreparationException(stage,"denied",code);
+        if(code==429)throw new PreparationException(stage,"rate_limited",code);
+        if(code==404||code==410)throw new PreparationException(stage,"not_found",code);
+        if(code==416)throw new PreparationException(stage,"range_unsatisfied",code);
+        if(!r.isSuccessful())throw new PreparationException(stage,code>=500?"upstream_server":"http_error",code);
+        if(r.body()==null)throw new PreparationException(stage,"empty_body",code);
     }
-    private byte[] buildManifest(Response r,HlsSessionRegistry.Session s,int depth,long until) throws IOException {
-        String base=r.request().url().toString();
-        byte[] bytes=HlsPayload.readSmall(HlsPayload.bounded(r.body(),HlsPayload.MAX_PLAYLIST));
-        String body=new String(bytes, StandardCharsets.UTF_8);
-        final boolean[] evidence={false};
-        String result=PreparedHlsManifest.convert(body,base,(url,kind)->{
-            remaining(until);
-            String suffix=PreparedHlsManifest.mediaSuffix(url);
-            boolean verify=false;
-            if(kind==PreparedHlsManifest.Kind.PLAYLIST) suffix=".m3u8";
-            else if(kind==PreparedHlsManifest.Kind.SEGMENT && suffix.isEmpty()){
-                // One bounded identification request per manifest, not thousands at startup. Every
-                // resource given the identified TS suffix is checked again before any byte is served.
-                if(!evidence[0]){probeTransportStream(url,s,until);evidence[0]=true;}
-                suffix=".ts";verify=true;
+    private byte[] buildManifest(Response r,HlsSessionRegistry.Session s,int depth,long until,Stage stage) throws IOException {
+        try {
+            String base=r.request().url().toString();
+            byte[] bytes=HlsPayload.readSmall(HlsPayload.bounded(r.body(),HlsPayload.MAX_PLAYLIST));
+            String body=new String(bytes, StandardCharsets.UTF_8);
+            final boolean[] evidence={false};
+            String result=PreparedHlsManifest.convert(body,base,(url,kind)->{
+                remaining(until);
+                String suffix=PreparedHlsManifest.mediaSuffix(url);
+                boolean verify=false;
+                if(kind==PreparedHlsManifest.Kind.PLAYLIST) suffix=".m3u8";
+                else if(kind==PreparedHlsManifest.Kind.SEGMENT && suffix.isEmpty()){
+                    // One bounded identification request per manifest, not thousands at startup.
+                    if(!evidence[0]){probeTransportStream(url,s,until,true);evidence[0]=true;}
+                    suffix=".ts";verify=true;
+                }
+                return local()+"/f/"+s.id+"/"+s.add(url,kind,depth+1,suffix,verify);
+            });
+            return result.getBytes(StandardCharsets.UTF_8);
+        }catch(IOException|RuntimeException x){throw failure(x,stage);}
+    }
+    private void probeTransportStream(String url,HlsSessionRegistry.Session s,long until,boolean optionalRange)
+            throws IOException{
+        final String range="bytes=0-563";
+        Stage stage=Stage.segment_probe;
+        try {
+            try(Response r=open(url,s,range,until,stage)){
+                if(r.code()!=416 || !optionalRange){verifyTransportStream(r,stage,range);return;}
+                // Only an optional format probe may switch to a plain GET once. A playback Range
+                // and access/limit failures are never rewritten or retried by this branch.
+                record(s,new PreparationException(stage,"range_unsatisfied",416));
             }
-            return local()+"/f/"+s.id+"/"+s.add(url,kind,depth+1,suffix,verify);
-        });
-        return result.getBytes(StandardCharsets.UTF_8);
+            stage=Stage.segment_probe_full;
+            try(Response r=open(url,s,null,until,stage)){
+                verifyTransportStream(r,stage,null);
+                Logu.w(TAG,trace(s,stage)+" result=verified http="+r.code());
+            }
+        }catch(IOException|RuntimeException x){throw failure(x,stage);}
     }
-    private void probeTransportStream(String url,HlsSessionRegistry.Session s,long until)throws IOException{
-        try(Response r=open(url,s,"bytes=0-563",until)){
-            requireSuccess(r);
-            if(r.code()==206 && HlsByteRange.response(r.header("Content-Range"),HlsByteRange.request("bytes=0-563"),r.body().contentLength())==null)
-                throw new PreparationException("invalid_range");
-            if(r.code()!=200 && r.code()!=206)throw new PreparationException("unsupported_media");
-            byte[] p=new byte[CHECK];int n=prefix(r.body().byteStream(),p);
-            if(!PreparedHlsManifest.transportStream(p,n))throw new PreparationException("unsupported_media");
-        }
+    private static void verifyTransportStream(Response r,Stage stage,String range)throws IOException{
+        requireSuccess(r,stage);
+        if(r.code()==206 && HlsByteRange.response(r.header("Content-Range"),HlsByteRange.request(range),r.body().contentLength())==null)
+            throw new PreparationException(stage,"invalid_range",r.code());
+        if(r.code()!=200 && r.code()!=206)
+            throw new PreparationException(stage,"unsupported_media",r.code());
+        byte[] p=new byte[CHECK];int n=prefix(r.body().byteStream(),p);
+        if(!PreparedHlsManifest.transportStream(p,n))throw new PreparationException(stage,"unsupported_media",r.code());
     }
     private static int prefix(InputStream in,byte[] p)throws IOException{
         int n=0;while(n<p.length){int k=in.read(p,n,p.length-n);if(k<0)break;if(k>0)n+=k;}return n;
@@ -196,9 +248,9 @@ public final class LocalHlsProxy {
             }
             HlsSessionRegistry.Route route=path[1].equals("f")?session.get(path[3]):null;
             if(route==null){error(out,404);return;}
-            if(session.firstResource.compareAndSet(false,true))Logu.w(TAG,"stage=first_request kind="+route.kind);
+            if(session.firstResource.compareAndSet(false,true))Logu.w(TAG,trace(session,Stage.resource_http)+" first_request kind="+route.kind);
             serveRoute(out,session,route,range);
-        }catch(IOException|RuntimeException x){Logu.w(TAG,"stage=local error="+failure(x).reason);}
+        }catch(IOException|RuntimeException x){PreparationException e=failure(x,Stage.local_socket);Logu.w(TAG,"stage="+e.stage+" error="+e.reason);}
     }
     private static String line(InputStream in)throws IOException{
         ByteArrayOutputStream s=new ByteArrayOutputStream();
@@ -207,31 +259,33 @@ public final class LocalHlsProxy {
     }
     private void serveRoute(OutputStream out,HlsSessionRegistry.Session s,HlsSessionRegistry.Route route,String range)throws IOException{
         long until=deadline(25000);boolean sent=false;
+        boolean playlist=route.kind==PreparedHlsManifest.Kind.PLAYLIST;
+        Stage stage=playlist?Stage.child_http:Stage.resource_http;
         try {
-            boolean playlist=route.kind==PreparedHlsManifest.Kind.PLAYLIST;
             HlsByteRange.Interval request=HlsByteRange.request(range);
             if(playlist&&request!=null&&request.start!=0){error(out,416);return;}
             if(route.verifyTs && request!=null && (request.start!=0 || (request.end>=0&&request.end<CHECK-1)))
-                probeTransportStream(route.url,s,until);
-            try(Response r=open(route.url,s,playlist?null:range,until)){
-                if(!r.isSuccessful() || r.body()==null){Logu.w(TAG,"stage=resource code="+r.code());error(out,r.isSuccessful()?502:r.code());return;}
+                probeTransportStream(route.url,s,until,false);
+            try(Response r=open(route.url,s,playlist?null:range,until,stage)){
+                requireSuccess(r,stage);
                 if(playlist){
-                    if(r.code()!=200){error(out,502);return;}
-                    byte[] nested=buildManifest(r,s,route.depth,until);sent=true;writeManifest(out,nested);return;
+                    if(r.code()!=200)throw new PreparationException(stage,"invalid_playlist",r.code());
+                    byte[] nested=buildManifest(r,s,route.depth,until,Stage.child_playlist);sent=true;writeManifest(out,nested);return;
                 }
+                stage=Stage.resource_body;
                 ResponseBody b=r.body();long len=b.contentLength();String cr=null;
                 if(r.code()==206){
                     HlsByteRange.Interval got=HlsByteRange.response(r.header("Content-Range"),request,len);
-                    if(got==null){error(out,502);return;}
+                    if(got==null)throw new PreparationException(stage,"invalid_range",r.code());
                     cr="bytes "+got.start+"-"+got.end+"/"+got.total;len=got.end-got.start+1;
                 }else if(r.code()!=200 || (request!=null && (request.start!=0||request.end>=0))){
                     error(out,request==null?502:416);return;
                 }
-                if(len>MAX_MEDIA){error(out,502);return;}
+                if(len>MAX_MEDIA)throw new PreparationException(stage,"resource_limit",r.code());
                 BufferedInputStream data=new BufferedInputStream(HlsPayload.bounded(b,MAX_MEDIA));
                 if(route.verifyTs && (request==null || (request.start==0 && (request.end<0||request.end>=CHECK-1)))){
                     data.mark(CHECK);byte[] p=new byte[CHECK];int n=prefix(data,p);data.reset();
-                    if(!PreparedHlsManifest.transportStream(p,n)){error(out,415);return;}
+                    if(!PreparedHlsManifest.transportStream(p,n)){record(s,new PreparationException(stage,"unsupported_media",r.code()));error(out,415);return;}
                 }
                 String ct=route.verifyTs?"video/mp2t":r.header("Content-Type","application/octet-stream");
                 if(ct.indexOf('\r')>=0||ct.indexOf('\n')>=0){error(out,502);return;}
@@ -239,8 +293,11 @@ public final class LocalHlsProxy {
                 HlsPayload.copy(data,out,null,len<0);out.flush();
             }
         }catch(IOException|RuntimeException x){
-            String reason=failure(x).reason;Logu.w(TAG,"stage=resource error="+reason);
-            if(!sent)error(out,"timeout".equals(reason)?504:502);
+            PreparationException e=failure(x,stage);record(s,e);
+            if(!sent) {
+                int status=e.httpStatus>=400&&e.httpStatus<=599?e.httpStatus:"timeout".equals(e.reason)?504:502;
+                error(out,status);
+            }
         }
     }
     private static void writeManifest(OutputStream out,byte[] data)throws IOException{

@@ -25,6 +25,8 @@ public final class EpisodeFrameAcceptance {
     private static final String PLAYER="com.RobinNotBad.BiliClient.activity.player.PlayerActivity";
     private final Instrumentation inst; private final byte[] segment;
     private final AtomicInteger originBytes=new AtomicInteger(),details=new AtomicInteger(),playlists=new AtomicInteger();
+    private final AtomicInteger boundedProbeRefusals=new AtomicInteger(),rejectedMediaRequests=new AtomicInteger();
+    private final AtomicInteger probeFullRequests=new AtomicInteger();
     private String scenario;
     private EpisodeFrameAcceptance(Instrumentation i)throws Exception{
         inst=i;try(InputStream in=i.getContext().getAssets().open("owned-episode.ts")){
@@ -57,12 +59,19 @@ public final class EpisodeFrameAcceptance {
         try {
             source.set(null,fake);media.set(LocalHlsProxy.get(),fake);
             if(negative){
-                try{LocalHlsProxy.get().prepare(ROOT+"/refused.m3u8","application/x-mpegURL",Collections.emptyMap());
-                    throw new AssertionError("refused manifest handed to playback");
-                }catch(LocalHlsProxy.PreparationException e){if(!"denied".equals(e.reason))throw new AssertionError("expected denied");}
-                try{LocalHlsProxy.get().prepare(ROOT+"/markup","",Collections.emptyMap());
-                    throw new AssertionError("HTML masquerading as playable");
-                }catch(LocalHlsProxy.PreparationException e){if(!"invalid_playlist".equals(e.reason))throw new AssertionError("expected invalid playlist");}
+                expectPreparation("/refused.m3u8",LocalHlsProxy.Stage.root_http,"denied",403);
+                expectPreparation("/legal.m3u8",LocalHlsProxy.Stage.root_http,"denied",451);
+                expectPreparation("/limited.m3u8",LocalHlsProxy.Stage.root_http,"rate_limited",429);
+                expectPreparation("/absent.m3u8",LocalHlsProxy.Stage.root_http,"not_found",404);
+                expectPreparation("/broken-upstream.m3u8",LocalHlsProxy.Stage.root_http,"upstream_server",503);
+                expectPreparation("/offline.m3u8",LocalHlsProxy.Stage.root_http,"dns",0);
+                expectPreparation("/root-unsatisfied.m3u8",LocalHlsProxy.Stage.root_http,"range_unsatisfied",416);
+                expectPreparation("/markup",LocalHlsProxy.Stage.root_body,"invalid_playlist",0);
+                expectPreparation("/denied-segment.m3u8",LocalHlsProxy.Stage.segment_probe,"denied",403);
+                if(rejectedMediaRequests.get()!=1)throw new AssertionError("must never retry a denied probe");
+                expectPreparation("/broken-segment.m3u8",LocalHlsProxy.Stage.segment_probe_full,"unsupported_media",200);
+                if(boundedProbeRefusals.get()!=1 || probeFullRequests.get()!=1)
+                    throw new AssertionError("one optional Range fallback to GET, with TS validation");
                 int before=playlists.get();
                 String opaque=LocalHlsProxy.get().prepare(ROOT+"/opaque-manifest","",Collections.emptyMap());
                 if(!opaque.startsWith("http://127.0.0.1:") || playlists.get()!=before+1)throw new AssertionError("untyped HLS not reused");
@@ -113,9 +122,13 @@ public final class EpisodeFrameAcceptance {
                         }
                     }
                     image.recycle();}
-                if(green && originBytes.get()>0 && playlists.get()>0 && details.get()>0)
+                if(green && originBytes.get()>0 && playlists.get()>0 && details.get()>0){
+                    if(boundedProbeRefusals.get()<1 || probeFullRequests.get()<1)
+                        throw new AssertionError("real playback did not cover HTTP 416 probe recovery");
                     return "PASS EPISODE-PIXELS lane="+scenario+" api="+Build.VERSION.SDK_INT+" tapToObservedMs="+(SystemClock.elapsedRealtime()-start)
-                            +" manifestRequests="+playlists.get()+" segmentBytes="+originBytes.get();
+                            +" manifestRequests="+playlists.get()+" segmentBytes="+originBytes.get()
+                            +" optionalRangeRefusals="+boundedProbeRefusals.get()+" plainSegmentRequests="+probeFullRequests.get();
+                }
                 SystemClock.sleep(120);
             }while(SystemClock.elapsedRealtime()<end);
             throw new AssertionError("no fixture pixels; segmentBytes="+originBytes.get()+" manifestRequests="+playlists.get());
@@ -126,6 +139,17 @@ public final class EpisodeFrameAcceptance {
             source.set(null,oldSource);media.set(LocalHlsProxy.get(),oldMedia);SourceStore.save(oldRules);
         }
     }
+    private static void expectPreparation(String path, LocalHlsProxy.Stage stage,String reason,int code) throws IOException {
+        try {
+            String unexpected=LocalHlsProxy.get().prepare(ROOT+path,"/markup".equals(path)?"":"application/x-mpegURL",Collections.emptyMap());
+            LocalHlsProxy.get().discard(unexpected);
+            throw new AssertionError("failed fixture wrongly prepared");
+        }catch(LocalHlsProxy.PreparationException e){
+            if(e.stage!=stage || !reason.equals(e.reason) || e.httpStatus!=code || !e.getMessage().equals(reason)
+                    || e.getCause()!=null)
+                throw new AssertionError("safe failure class mismatch: "+e.stage+"/"+e.reason+"/"+e.httpStatus);
+        }
+    }
     private Response response(Request r)throws IOException{
         if(!HOST.equals(r.url().host()))throw new IOException("fixture host mismatch");
         String path=r.url().encodedPath();String type="text/plain";byte[] body;int code=200;String contentRange=null;
@@ -133,6 +157,20 @@ public final class EpisodeFrameAcceptance {
             details.incrementAndGet();type="text/html";
             body=("<html><body><a class='episode' href='/master.m3u8'>第1集</a></body></html>").getBytes("UTF-8");
         }else if(path.equals("/refused.m3u8")){code=403;body=new byte[0];}
+        else if(path.equals("/legal.m3u8")){code=451;body=new byte[0];}
+        else if(path.equals("/limited.m3u8")){code=429;body=new byte[0];}
+        else if(path.equals("/broken-upstream.m3u8")){code=503;body=new byte[0];}
+        else if(path.equals("/root-unsatisfied.m3u8")){code=416;body=new byte[0];}
+        else if(path.equals("/offline.m3u8"))throw new java.net.UnknownHostException("must not log the exception origin");
+        else if(path.equals("/denied-segment.m3u8")||path.equals("/broken-segment.m3u8")){
+            type="application/vnd.apple.mpegurl";
+            body=("#EXTM3U\n#EXTINF:4,\n"+(path.startsWith("/denied")?"/child/denied":"/child/fake-media")+"\n").getBytes("UTF-8");
+        }
+        else if(path.equals("/child/denied")){rejectedMediaRequests.incrementAndGet();code=403;body=new byte[0];}
+        else if(path.equals("/child/fake-media")){
+            if("bytes=0-563".equals(r.header("Range"))){boundedProbeRefusals.incrementAndGet();code=416;body=new byte[0];}
+            else{probeFullRequests.incrementAndGet();body="<html>not video</html>".getBytes("UTF-8");}
+        }
         else if(path.equals("/markup")){type="text/html";body="<html>owned fixture</html>".getBytes("UTF-8");}
         else if(path.equals("/opaque-manifest")){playlists.incrementAndGet();type="application/octet-stream";body="#EXTM3U\n#EXTINF:4,\nchild/s0.ts\n#EXT-X-ENDLIST\n".getBytes("UTF-8");}
         else if(path.equals("/master.m3u8")){
@@ -141,9 +179,11 @@ public final class EpisodeFrameAcceptance {
         }else if(path.equals("/child/playlist")){
             playlists.incrementAndGet();type="application/vnd.apple.mpegurl";
             StringBuilder b=new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n");
-            for(int i=0;i<1018;i++)b.append("#EXTINF:4.0,\n").append(i==1017?"opaque":("s"+i+".ts")).append('\n');
+            for(int i=0;i<1018;i++)b.append("#EXTINF:4.0,\n").append(i==0?"prefers-full":i==1017?"opaque":("s"+i+".ts")).append('\n');
             body=b.append("#EXT-X-ENDLIST\n").toString().getBytes("UTF-8");
-        }else if(path.matches("/child/(s[0-9]+\\.ts|opaque)")){
+        }else if(path.equals("/child/prefers-full")&&"bytes=0-563".equals(r.header("Range"))){
+            boundedProbeRefusals.incrementAndGet();code=416;body=new byte[0];
+        }else if(path.matches("/child/(s[0-9]+\\.ts|opaque|prefers-full)")){
             type="video/mp2t";body=segment;
             String value=r.header("Range");
             if(value!=null && value.matches("bytes=[0-9]+-[0-9]*")){
@@ -152,7 +192,8 @@ public final class EpisodeFrameAcceptance {
                 if(from>end){code=416;body=new byte[0];}
                 else{code=206;body=Arrays.copyOfRange(segment,from,end+1);contentRange="bytes "+from+"-"+end+"/"+segment.length;}
             }
-            if(path.endsWith(".ts"))originBytes.addAndGet(body.length);
+            if(path.endsWith("/prefers-full") && value==null)probeFullRequests.incrementAndGet();
+            if(path.endsWith(".ts") || path.endsWith("/prefers-full"))originBytes.addAndGet(body.length);
         }else{code=404;body=new byte[0];}
         Response.Builder out=new Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
                 .header("Content-Type",type).body(ResponseBody.create(MediaType.parse(type),body));

@@ -217,13 +217,16 @@ final class EpisodePlaybackSession {
         trace(t, "prepare", "start");
         submit(t, () -> {
             try {
-                String prepared = LocalHlsProxy.get().prepare(media.mediaUrl, media.mimeType, media.headers);
+                String prepared = LocalHlsProxy.get().prepare(media.mediaUrl, media.mimeType, media.headers, id, t.index + 1);
                 main.post(() -> ready(t, media, prepared));
             } catch (LocalHlsProxy.PreparationException e) {
                 Failure why = "denied".equals(e.reason) ? Failure.DENIED
                         : "rate_limited".equals(e.reason) ? Failure.RATE_LIMIT
                         : "timeout".equals(e.reason) ? Failure.TIMEOUT
-                        : "unsupported_media".equals(e.reason) ? Failure.UNSUPPORTED : Failure.PREPARATION;
+                        : "unsupported_media".equals(e.reason) ? Failure.UNSUPPORTED
+                        : "not_found".equals(e.reason) ? Failure.NOT_FOUND
+                        : "dns".equals(e.reason) || "connect".equals(e.reason) ? Failure.NETWORK
+                        : Failure.PREPARATION;
                 main.post(() -> failed(t, why));
             }
         });

@@ -18,6 +18,8 @@ final class HlsSessionRegistry {
     static final class Session {
         final String id = UUID.randomUUID().toString();
         final String origin;
+        final long episodeSession;
+        final int episodeRoute;
         final Map<String,String> headers;
         final Map<String,Route> byId = new HashMap<>();
         final Map<String,String> byKey = new HashMap<>();
@@ -25,7 +27,10 @@ final class HlsSessionRegistry {
         private long retainedChars;
         byte[] manifest;
         Session(String origin, Map<String,String> headers) {
-            this.origin=origin;
+            this(origin,headers,0,0);
+        }
+        Session(String origin, Map<String,String> headers,long episodeSession,int episodeRoute) {
+            this.origin=origin; this.episodeSession=episodeSession; this.episodeRoute=episodeRoute;
             this.headers=Collections.unmodifiableMap(headers==null?new HashMap<String,String>():new HashMap<>(headers));
         }
         synchronized String add(String url, PreparedHlsManifest.Kind kind, int depth, String suffix, boolean verifyTs)
