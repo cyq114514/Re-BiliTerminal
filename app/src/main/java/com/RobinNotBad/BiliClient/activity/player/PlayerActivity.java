@@ -3892,7 +3892,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         } else if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
                 dashCoreEvent("startup_seek_requested", progress_history, 0, 0);
-                if(indexedDashCore!=null)indexedDashCore.seekTarget(progress_history);
+                if(indexedDashCore!=null)indexedDashCore.startupSeekTarget(progress_history);
                 ijkPlayer.seekTo(progress_history);
                 seekDanmakuTo(progress_history, "START");
                 Logu.d("进度跳转", String.valueOf(progress_history));

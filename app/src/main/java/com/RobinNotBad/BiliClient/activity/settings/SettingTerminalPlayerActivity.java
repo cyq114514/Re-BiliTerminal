@@ -156,7 +156,7 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 "仅在启用 DASH 后生效。重新打开视频后应用；遇到兼容问题可切回原版。", "0",
                 new String[]{"原版 DASH", "新版 DASH（索引分段）"}));
         sectionList.add(new SettingSection("switch", "音视频并行请求与预读取（实验性）", DashCoreTrace.KEY_PARALLEL,
-                "仅新版 DASH 有效。从起播或跳转位置同时读一小段音视频；关闭后恢复原来的请求方式。重新打开视频生效。", "false"));
+                "仅新版 DASH 有效。起播和历史续播会同时读取一小段音视频；手动跳转沿用原有读取方式。重新打开视频生效。", "false"));
         sectionList.add(new SettingSection("switch", "记录 DASH 诊断", DashCoreTrace.KEY_DIAGNOSTICS,
                 "默认关闭。开启后，下次播放起会在本机记录请求状态、缓冲和首帧耗时，不包含播放地址或账号信息。", "false"));
         sectionList.add(new SettingSection("open", "导出 DASH 诊断", DashCoreExportActivity.class.getName(),

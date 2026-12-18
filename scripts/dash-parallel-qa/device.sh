@@ -34,10 +34,9 @@ else
   sed -n '/^FAIL: /p' "$out/settings.txt";settings_failed=1
 fi
 bash scripts/dash-core-qa/fixture.sh "$priv/media" > "$out/fixture.json"
-openssl req -new -newkey rsa:2048 -x509 -sha256 -nodes -days 2 -subj /CN=QA-DASH-Ephemeral-CA -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$priv/ca.key" -out "$priv/ca.crt" 2>/dev/null
-openssl req -new -newkey rsa:2048 -nodes -subj /CN=10.0.2.2 -keyout "$priv/s.key" -out "$priv/s.csr" 2>/dev/null
-printf 'subjectAltName=IP:10.0.2.2,IP:127.0.0.1\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n' > "$priv/ext"
-openssl x509 -req -sha256 -days 2 -in "$priv/s.csr" -CA "$priv/ca.crt" -CAkey "$priv/ca.key" -CAcreateserial -extfile "$priv/ext" -out "$priv/s.crt" 2>/dev/null
+# Hosted Ubuntu's system Python ships python3-cryptography. Guest clocks may trail
+# the host; keep strict validity verification and give both test certificates 1 hour of margin.
+/usr/bin/python3 scripts/dash-parallel-qa/fixture_tls.py "$priv"
 ca=$(openssl x509 -in "$priv/ca.crt" -outform der | base64 -w0)
 readarray -t ranges < <(python3 -c "import json,sys;x=json.load(open(sys.argv[1]));print(*(x[t][k] for t in ['video','audio'] for k in ['initialization','indexRange']),sep='\n')" "$out/fixture.json")
 fails=$settings_failed; samples=0

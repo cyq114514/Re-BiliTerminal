@@ -31,7 +31,7 @@ public class ParallelPrefetchTest {
         final byte[] v=media(4000,4000,4000),a=media(2000,2000,2000,2000,2000,2000);
         final List<String> counts=Collections.synchronizedList(new ArrayList<>());
         final CountDownLatch both=new CountDownLatch(2), gate=new CountDownLatch(1);
-        final AtomicInteger denies=new AtomicInteger();
+        final AtomicInteger denies=new AtomicInteger(),plans=new AtomicInteger(),handoffs=new AtomicInteger();
         final IndexedDashCore core;
         int off(byte[] b){return INIT+ByteBuffer.wrap(b,INIT,4).getInt();}
         IndexedDashCore.Track track(String name,byte[] b){
@@ -68,7 +68,10 @@ public class ParallelPrefetchTest {
                     .message("fixture").code(code).header("ETag","\"fixed\"")
                     .header("Content-Range","bytes "+left+"-"+right+"/"+b.length).body(body).build();
             }).build();
-            core=new IndexedDashCore(track("v",v),track("a",a),12000,null,client,POLICY,enable,0);
+            core=new IndexedDashCore(track("v",v),track("a",a),12000,(name,video,id,x,y,z)->{
+                if("prefetch_plan".equals(name))plans.incrementAndGet();
+                if("prefetch_interactive_fallback".equals(name))handoffs.incrementAndGet();
+            },client,POLICY,enable,0);
             assertTrue(new String(get("manifest.mpd"),"UTF-8").contains("SegmentTimeline"));
         }
         byte[] get(String suffix)throws IOException {
@@ -123,19 +126,21 @@ public class ParallelPrefetchTest {
             assertArrayEquals(Arrays.copyOfRange(h.v,h.off(h.v)+65536,h.off(h.v)+2*65536),h.get("v.mp4/s1.m4s"));
         }
     }
-    @Test public void burstSuppressionIsInstantAndRearmsAfterQuiet(){
-        ParallelPrefetch.SeekCadence cadence=new ParallelPrefetch.SeekCadence();
-        assertFalse(cadence.suppress(0));
-        assertFalse(cadence.suppress(TimeUnit.MILLISECONDS.toNanos(22)));
-        assertTrue(cadence.suppress(TimeUnit.MILLISECONDS.toNanos(44)));
-        assertTrue(cadence.suppress(TimeUnit.MILLISECONDS.toNanos(66)));
-        assertFalse(cadence.suppress(TimeUnit.MILLISECONDS.toNanos(266)));
+    @Test public void explicitSeekStopsExperimentWithoutExtraJumpOrRearming()throws Exception {
+        try(Harness h=new Harness(true,false,false)){
+            assertTrue(h.both.await(2,TimeUnit.SECONDS));assertEquals(2,h.plans.get());
+            h.core.seekTarget(6000);
+            h.core.seekTarget(2500);
+            h.core.startupSeekTarget(8500);
+            assertArrayEquals(Arrays.copyOfRange(h.a,h.off(h.a)+4*65536,h.off(h.a)+5*65536),h.get("a.m4a/s4.m4s"));
+            assertTrue(h.core.interactiveDemandOnly);assertEquals(2,h.plans.get());assertEquals(1,h.handoffs.get());
+        }
     }
     @Test public void seekMatchesEachTrackTimelineNotOrdinalAndRepeatedTargetDeduplicates()throws Exception{
         try(Harness h=new Harness(true,false,false)){
-            h.core.seekTarget(8500);
+            h.core.startupSeekTarget(8500);
             assertArrayEquals(Arrays.copyOfRange(h.a,h.off(h.a)+4*65536,h.off(h.a)+5*65536),h.get("a.m4a/s4.m4s"));
-            h.core.seekTarget(8900);
+            h.core.startupSeekTarget(8900);
             assertArrayEquals(Arrays.copyOfRange(h.v,h.off(h.v)+2*65536,h.v.length),h.get("v.mp4/s2.m4s"));
             assertEquals(1,h.count("v:"+(h.off(h.v)+2*65536)+"-"));
             assertEquals(1,h.count("a:"+(h.off(h.a)+4*65536)+"-"));

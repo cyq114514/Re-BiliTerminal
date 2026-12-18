@@ -140,28 +140,40 @@ public final class IndexedDashCore implements Closeable {
     // Main-thread seek never takes the manifest lock (it may be waiting on the network).
     final Object targetLock=new Object();
     long targetMs;
-    final ParallelPrefetch.SeekCadence seekCadence;
-    boolean rapidSeeks;
+    volatile boolean interactiveDemandOnly;
 
+    /**
+     * An explicit user seek uses the ordinary indexed transport for this and later virtual files.
+     * A speculative read already claimed by the decoder may finish, but not acquire new readers.
+     * Multiple overlapping data-source changes can upset IJK's native seek request lifecycle;
+     * don't let a speculative cache/cancellation alter the foreground seek route or timing.
+     */
     public void seekTarget(long ms) {
+        if(parallel==null || interactiveDemandOnly)return;
+        synchronized(targetLock) {
+            if(interactiveDemandOnly)return;
+            interactiveDemandOnly=true;
+            parallel.retireForInteractiveSeek(Math.max(0,ms));
+        }
+    }
+    /** The one history/comment-start position is known before the user starts scrubbing. */
+    public void startupSeekTarget(long ms) {
         if(parallel==null)return;
         synchronized(targetLock) {
+            if(interactiveDemandOnly)return;
             long requested=Math.max(0,ms);
             if(targetMs!=requested){
                 video.discardForSeek(parallel);audio.discardForSeek(parallel);
-                rapidSeeks=seekCadence.suppress(System.nanoTime());targetMs=requested;
+                targetMs=requested;
             }
             scheduleTarget();
         }
     }
     private void scheduleTarget() {
         State s=published;
-        if(s!=null && s.video!=null && s.audio!=null){
-            if(rapidSeeks)parallel.suspendForRapidSeek(targetMs);
-            else parallel.plan(s.video.sidx,s.audio.sidx,targetMs);
-        }
+        if(!interactiveDemandOnly && s!=null && s.video!=null && s.audio!=null)
+            parallel.plan(s.video.sidx,s.audio.sidx,targetMs);
     }
-
 
     public static IndexedDashCore start(Track v,Track a,long durationMs,Listener diag) throws IOException {
         return new IndexedDashCore(v,a,durationMs,diag,IndexedTransport.Client.BASE,IndexedTransport.POLICY);
@@ -180,7 +192,6 @@ public final class IndexedDashCore implements Closeable {
         media=new IndexedTransport(base,policy,log,sessionIds,enableParallel); index=new IndexedTransport(base,policy,log,sessionIds);
         server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
         targetMs=Math.max(0,initialTargetMs);
-        seekCadence=enableParallel?new ParallelPrefetch.SeekCadence():null;
         parallel=enableParallel?new ParallelPrefetch(media,video.source,audio.source,Runtime.getRuntime().maxMemory()):null;
         prepareStarted=System.nanoTime();
         vf=prep.submit(() -> prepare(video)); af=prep.submit(() -> prepare(audio));
@@ -371,7 +382,7 @@ public final class IndexedDashCore implements Closeable {
             out.write(ready.seed,(int)(first-ready.offset),(int)(last-first+1));
             media.event("index_seed_hit",r.video,0,first,last,0);return;
         }
-        ParallelPrefetch.Lane lane=parallel!=null && ready!=null?parallel.lane(r.video):null;
+        ParallelPrefetch.Lane lane=parallel!=null && ready!=null && !interactiveDemandOnly?parallel.lane(r.video):null;
         if(lane!=null && part>=0) {
             ParallelPrefetch.Flight f=lane.match(first,last);
             if(f!=null){
@@ -465,7 +476,7 @@ public final class IndexedDashCore implements Closeable {
         Window tail=expanded>last?r.reserve(last+1,expanded):null;
         try {
             IndexedTransport.Reply reply;
-            try {reply=media.open(r.source,first,expanded);}
+            try {reply=lane==null?media.openBaseline(r.source,first,expanded):media.open(r.source,first,expanded);}
             catch(IOException unreachable){error(out,502,"Media unavailable");return;}
             try(IndexedTransport.Reply body=reply) {
                 long actual=(tail==null?body.last:last)-body.first+1;

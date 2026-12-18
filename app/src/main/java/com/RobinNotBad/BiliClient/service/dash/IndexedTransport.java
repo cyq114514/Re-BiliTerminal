@@ -210,6 +210,12 @@ final class IndexedTransport implements Closeable {
     }
     Reply open(Track track,long first,long last) throws IOException { return open(track,first,last,null); }
     Reply open(Track track,long first,long last,Scope scope) throws IOException {
+        return open(track,first,last,scope,recoverStaleDemand);
+    }
+    Reply openBaseline(Track track,long first,long last) throws IOException {
+        return open(track,first,last,null,false);
+    }
+    private Reply open(Track track,long first,long last,Scope scope,boolean recoverStale) throws IOException {
         if(first<0 || (last>=0 && last<first)) throw new IOException("bad range");
         long id=ids.incrementAndGet();
         event("range",track.video,id,first,last,0);
@@ -220,19 +226,19 @@ final class IndexedTransport implements Closeable {
             synchronized(track) { lease=track.lease; }
             if(lease!=null && lease.start.equals(start) && System.nanoTime()-lease.until<0 && System.currentTimeMillis()<lease.wallUntil) {
                 try {
-                    Reply r=route(track,start,lease.end,first,last,id,ci,lease,scope);
+                    Reply r=route(track,start,lease.end,first,last,id,ci,lease,scope,recoverStale);
                     event("lease_hit",track.video,id,ci,0,0);return r;
                 } catch(IOException ignored) {
                     synchronized(track) {if(track.lease==lease)track.lease=null;}
                     event("lease_fallback",track.video,id,ci,0,0);
                 }
             }
-            try {return route(track,start,start,first,last,id,ci,null,scope);}
+            try {return route(track,start,start,first,last,id,ci,null,scope,recoverStale);}
             catch(IOException retry) {event("candidate_failed",track.video,id,ci,0,0);}
         }
         throw new IOException("media routes unavailable");
     }
-    private Reply route(Track t,HttpUrl start,HttpUrl url,long first,long last,long id,int ci,Lease leased,Scope scope) throws IOException {
+    private Reply route(Track t,HttpUrl start,HttpUrl url,long first,long last,long id,int ci,Lease leased,Scope scope,boolean recoverStale) throws IOException {
         final Set<HttpUrl> visited=new HashSet<>();
         final String range="bytes="+first+"-"+(last<0?"":Long.toString(last));
         boolean retried=false,freshNext=false;
@@ -295,7 +301,7 @@ final class IndexedTransport implements Closeable {
                 // A canceled speculative HTTP/1 connection can briefly remain in the pool.
                 // Retry *only* the same idempotent foreground GET, before any response headers
                 // were accepted, on a fresh connection. Never retry HTTP statuses/identity/TLS errors.
-                if(recoverStaleDemand && scope==null && !retried && !closed && !call.isCanceled()
+                if(recoverStale && scope==null && !retried && !closed && !call.isCanceled()
                         && r==null && st.reused && staleSocket(failure)){
                     retried=true;freshNext=true;visited.remove(url);hop--;
                     event("stale_socket_retry",t.video,id,ci,st.hop,0);continue;
