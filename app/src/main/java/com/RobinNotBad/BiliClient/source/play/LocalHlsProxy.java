@@ -1,7 +1,6 @@
 package com.RobinNotBad.BiliClient.source.play;
 
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
-import com.RobinNotBad.BiliClient.source.resolve.MediaUrls;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
@@ -44,7 +43,7 @@ import okhttp3.ResponseBody;
  *
  * <p><b>安全边界</b>：只绑 127.0.0.1；客户端只能按 token 取「本次注册过的 URL」，
  * 不接受任意地址（防 SSRF / 内网探测）；转发前仍过 {@link UrlGuard}；
- * 日志只打 host+path，不输出 query 里的 token。
+ * 日志只记录阶段、状态和内容分类，不输出地址、请求头或异常原文。
  *
  * <p>只在第三方 HLS 播放时启用；B 站链路与普通 mp4 直链零改动。启动失败一律回退原地址。
  */
@@ -86,10 +85,12 @@ public final class LocalHlsProxy {
 
     private static final class CachedPlaylist {
         final String body;
+        final String base;
         final long at;
 
-        CachedPlaylist(String body, long at) {
+        CachedPlaylist(String body, String base, long at) {
             this.body = body;
+            this.base = base;
             this.at = at;
         }
     }
@@ -101,48 +102,46 @@ public final class LocalHlsProxy {
      */
     public String rewrite(String mediaUrl, Map<String, String> headers) {
         if (mediaUrl == null || !mediaUrl.toLowerCase(Locale.ROOT).contains(".m3u8")) {
+            Logu.w(TAG, "stage=bypass reason=non_hls");
             return mediaUrl;
         }
+        String stage = "bind";
         try {
             ensureServer();
-            String body;
+            stage = "manifest";
+            CachedPlaylist playlist;
             synchronized (playlistCache) {
-                CachedPlaylist cached = playlistCache.get(mediaUrl);
-                if (cached != null && System.currentTimeMillis() - cached.at < PLAYLIST_CACHE_TTL_MS) {
-                    body = cached.body;
-                } else {
+                playlist = playlistCache.get(mediaUrl);
+                if (playlist != null && System.currentTimeMillis() - playlist.at >= PLAYLIST_CACHE_TTL_MS) {
                     playlistCache.remove(mediaUrl);
-                    body = null;
+                    playlist = null;
                 }
             }
-            if (body == null) {
-                body = fetchText(mediaUrl, headers);
-                if (body != null && body.contains("#EXTM3U")) {
-                    synchronized (playlistCache) {
-                        playlistCache.put(mediaUrl, new CachedPlaylist(body, System.currentTimeMillis()));
-                        while (playlistCache.size() > PLAYLIST_CACHE_MAX) {
-                            String oldest = playlistCache.keySet().iterator().next();
-                            playlistCache.remove(oldest);
-                        }
+            if (playlist == null) {
+                playlist = fetchPlaylist(mediaUrl, headers);
+                if (playlist == null) return mediaUrl;
+                synchronized (playlistCache) {
+                    playlistCache.put(mediaUrl, playlist);
+                    while (playlistCache.size() > PLAYLIST_CACHE_MAX) {
+                        playlistCache.remove(playlistCache.keySet().iterator().next());
                     }
                 }
+            } else {
+                Logu.w(TAG, "stage=manifest result=cache_hit");
             }
-            if (body == null || !body.contains("#EXTM3U")) return mediaUrl;
 
-            HlsRouteTable.Session session = table.newSession(mediaUrl, headers);
-            String rewritten = HlsPlaylist.rewrite(body, mediaUrl,
+            stage = "rewrite";
+            HlsRouteTable.Session session = table.newSession(playlist.base, headers);
+            String rewritten = HlsPlaylist.rewrite(playlist.body, playlist.base,
                     absolute -> localForwardUrl(table.routeFor(absolute, session)));
             session.playlist = rewritten.getBytes("UTF-8");
 
             table.register(session);
             String local = "http://127.0.0.1:" + port + "/p/" + session.id + "/index.m3u8";
-            Logu.w(TAG, "HLS 代理就绪 原=" + MediaUrls.summarize(mediaUrl)
-                    + " 映射=" + session.tokens.size() + " 本地=" + local);
+            Logu.w(TAG, "stage=rewrite result=ready routes=" + session.tokens.size());
             return local;
         } catch (Throwable t) {
-            //代理是增强能力，起不来就退回原来的直连，绝不让「播不了」变成「解析失败」
-            Logu.w(TAG, "HLS 代理启动失败，回退直连：" + t.getClass().getSimpleName()
-                    + " " + (t.getMessage() == null ? "" : t.getMessage()));
+            Logu.w(TAG, "stage=" + stage + " fallback=" + HlsPayload.failure(t));
             return mediaUrl;
         }
     }
@@ -212,7 +211,7 @@ public final class LocalHlsProxy {
                 writeError(socket.getOutputStream(), 404, "not found");
             }
         } catch (Throwable t) {
-            Logu.w(TAG, "本地请求处理失败：" + t.getClass().getSimpleName());
+            Logu.w(TAG, "stage=local error=" + HlsPayload.failure(t));
         } finally {
             try {
                 socket.close();
@@ -236,15 +235,18 @@ public final class LocalHlsProxy {
         try {
             response = client.newCall(builder.build()).execute();
             if (!response.isSuccessful()) {
+                Logu.w(TAG, "stage=resource error=http code=" + response.code());
                 writeError(out, response.code(), "upstream " + response.code());
                 return;
             }
             ResponseBody body = response.body();
             if (body == null) {
+                Logu.w(TAG, "stage=resource error=empty");
                 writeError(out, 502, "empty body");
                 return;
             }
             if (body.contentLength() > MAX_FORWARD_BYTES) {
+                Logu.w(TAG, "stage=resource error=size_limit");
                 writeError(out, 502, "segment too large");
                 return;
             }
@@ -266,16 +268,22 @@ public final class LocalHlsProxy {
                     playlist = HlsPayload.readSmall(HlsPayload.bounded(
                             input, body.contentLength(), HlsPayload.MAX_PLAYLIST));
                 } catch (IOException e) {
+                    Logu.w(TAG, "stage=child error=" + HlsPayload.failure(e));
                     writeError(out, 502, "playlist unavailable");
                     return;
                 }
+                String base = HlsPlaylist.responseBase(route.url, response.request().url().toString());
                 HlsRouteTable.Session session = table.newSessionWithId(
-                        "sub" + token, route.url, route.headers);
-                String rewritten = HlsPlaylist.rewrite(new String(playlist, "UTF-8"), route.url,
+                        "sub" + token, base, route.headers);
+                String rewritten = HlsPlaylist.rewrite(new String(playlist, "UTF-8"), base,
                         absolute -> localForwardUrl(table.routeFor(absolute, session)));
                 table.register(session);
                 writeOk(out, "application/vnd.apple.mpegurl", rewritten.getBytes("UTF-8"));
             } else {
+                if (route.firstResource.compareAndSet(false, true) || size <= 0 || prefix[0] == '<') {
+                    Logu.w(TAG, "stage=resource code=" + response.code()
+                            + " prefix=" + HlsPayload.prefixKind(prefix, size));
+                }
                 long length = body.contentLength();
                 writeOkHeaders(out, contentType, length);
                 HlsPayload.copy(input, out, null, length < 0);
@@ -288,7 +296,7 @@ public final class LocalHlsProxy {
 
     // ---------------------------------------------------------------- 工具
 
-    private String fetchText(String url, Map<String, String> headers) throws IOException {
+    private CachedPlaylist fetchPlaylist(String url, Map<String, String> headers) throws IOException {
         Request.Builder builder = new Request.Builder().url(url);
         for (Map.Entry<String, String> entry : headers.entrySet()) {
             if (entry.getValue() != null) builder.header(entry.getKey(), entry.getValue());
@@ -296,9 +304,22 @@ public final class LocalHlsProxy {
         Response response = client.newCall(builder.build()).execute();
         try {
             ResponseBody body = response.body();
-            if (!response.isSuccessful() || body == null) return null;
-            return new String(HlsPayload.readSmall(
-                    HlsPayload.bounded(body, HlsPayload.MAX_PLAYLIST)), "UTF-8");
+            if (!response.isSuccessful() || body == null) {
+                Logu.w(TAG, "stage=manifest fallback=" + (response.isSuccessful() ? "empty" : "http")
+                        + " code=" + response.code());
+                return null;
+            }
+            byte[] bytes = HlsPayload.readSmall(HlsPayload.bounded(body, HlsPayload.MAX_PLAYLIST));
+            String text = new String(bytes, "UTF-8");
+            if (!text.contains("#EXTM3U")) {
+                Logu.w(TAG, "stage=manifest fallback=no_marker code=" + response.code()
+                        + " prefix=" + HlsPayload.prefixKind(bytes, bytes.length));
+                return null;
+            }
+            String base = HlsPlaylist.responseBase(url, response.request().url().toString());
+            Logu.w(TAG, "stage=manifest result=ok code=" + response.code()
+                    + " redirected=" + (response.priorResponse() != null));
+            return new CachedPlaylist(text, base, System.currentTimeMillis());
         } finally {
             response.close();
         }

@@ -19,12 +19,39 @@ final class HlsPayload {
 
     private HlsPayload() {}
 
+    private static final class TooLarge extends IOException {
+        TooLarge() { super("HLS 响应超出大小限制"); }
+    }
+
+    // 异常原文可能带签名或请求头值，只返回固定分类。
+    static String failure(Throwable error) {
+        if (error instanceof TooLarge) return "size_limit";
+        if (error instanceof javax.net.ssl.SSLException) return "tls";
+        if (error instanceof java.net.UnknownHostException) return "dns";
+        if (error instanceof java.net.SocketTimeoutException) return "timeout";
+        if (error instanceof java.net.ConnectException) return "connect";
+        if (error instanceof IOException) return "io";
+        if (error instanceof IllegalArgumentException) return "invalid_request";
+        return "internal";
+    }
+
+    /** 仅读取已探测的前缀，不能据此断言整段可解码。 */
+    static String prefixKind(byte[] bytes, int count) {
+        if (count <= 0) return "empty";
+        if (bytes[0] == 0x47) return "ts_sync";
+        String prefix = new String(bytes, 0, Math.min(count, 16), StandardCharsets.ISO_8859_1);
+        if (prefix.startsWith("ftyp", 4) || prefix.startsWith("moof", 4)
+                || prefix.startsWith("styp", 4)) return "mp4_box";
+        if (prefix.trim().startsWith("<")) return "markup";
+        return "other";
+    }
+
     static InputStream bounded(ResponseBody body, long limit) throws IOException {
         return bounded(body.byteStream(), body.contentLength(), limit);
     }
 
     static InputStream bounded(InputStream in, long declaredLength, long limit) throws IOException {
-        if (limit < 0 || declaredLength > limit) throw new IOException("HLS 响应超出大小限制");
+        if (limit < 0 || declaredLength > limit) throw new TooLarge();
         return new FilterInputStream(in) {
             long remaining = limit;
 
@@ -44,7 +71,7 @@ final class HlsPayload {
             }
 
             private int endOrOverflow() throws IOException {
-                if (in.read() >= 0) throw new IOException("HLS 响应超出大小限制");
+                if (in.read() >= 0) throw new TooLarge();
                 return -1;
             }
         };
