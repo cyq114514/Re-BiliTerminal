@@ -27,11 +27,13 @@ public final class HlsRouteTable {
         final String url;
         final Map<String, String> headers;
 
+        final AtomicBoolean firstRequest;
         final AtomicBoolean firstResource;
 
         Route(String url, Session session) {
             this.url = url;
             this.headers = session.headers;
+            this.firstRequest = session.firstRequest;
             this.firstResource = session.firstResource;
         }
     }
@@ -41,13 +43,16 @@ public final class HlsRouteTable {
         String origin;
         Map<String, String> headers;
         byte[] playlist;
+        int unsuffixed;
+        final AtomicBoolean firstRequest = new AtomicBoolean();
         final AtomicBoolean firstResource = new AtomicBoolean();
         final Set<String> tokens = new HashSet<>();
     }
 
     // IJK 按本地分片路径校验扩展名。仅保留上游已有的媒体后缀，不猜测未知资源的类型。
     private static final String[] MEDIA_SUFFIXES = {
-            ".ts", ".m4s", ".mp4", ".m4a", ".aac", ".mp3", ".ac3", ".eac3", ".m3u8", ".vtt"
+            ".ts", ".mpegts", ".mpg", ".mpeg", ".cmfv", ".cmfa", ".fmp4",
+            ".m4s", ".mp4", ".m4a", ".aac", ".mp3", ".ac3", ".eac3", ".m3u8", ".vtt"
     };
 
     private static String mediaSuffix(String url) {
@@ -81,7 +86,9 @@ public final class HlsRouteTable {
     /** 登记「本地 token → 真实 URL」，返回 token；token 只在本会话内有效。 */
     public String routeFor(String remoteUrl, Session session) {
         // 后缀属于完整的路由键，不能通过替换或去掉后缀访问已登记的资源。
-        String token = Long.toHexString(ids.incrementAndGet()) + mediaSuffix(remoteUrl);
+        String suffix = mediaSuffix(remoteUrl);
+        if (suffix.isEmpty()) session.unsuffixed++;
+        String token = Long.toHexString(ids.incrementAndGet()) + suffix;
         routes.put(token, new Route(remoteUrl, session));
         session.tokens.add(token);
         return token;

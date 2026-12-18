@@ -138,7 +138,8 @@ public final class LocalHlsProxy {
 
             table.register(session);
             String local = "http://127.0.0.1:" + port + "/p/" + session.id + "/index.m3u8";
-            Logu.w(TAG, "stage=rewrite result=ready routes=" + session.tokens.size());
+            Logu.w(TAG, "stage=rewrite result=ready routes=" + session.tokens.size()
+                    + " unsuffixed=" + session.unsuffixed);
             return local;
         } catch (Throwable t) {
             Logu.w(TAG, "stage=" + stage + " fallback=" + HlsPayload.failure(t));
@@ -195,15 +196,18 @@ public final class LocalHlsProxy {
             String path = parts[1];
 
             if (path.startsWith("/p/")) {
+                Logu.w(TAG, "stage=loopback event=request");
                 String id = path.substring(3);
                 int slash = id.indexOf('/');
                 if (slash >= 0) id = id.substring(0, slash);
                 HlsRouteTable.Session session = table.session(id);
                 if (session == null) {
                     writeError(socket.getOutputStream(), 404, "session gone");
+                    Logu.w(TAG, "stage=loopback code=404");
                 } else {
                     writeOk(socket.getOutputStream(), "application/vnd.apple.mpegurl",
                             session.playlist);
+                    Logu.w(TAG, "stage=loopback code=200 bytes=" + session.playlist.length);
                 }
             } else if (path.startsWith("/f/")) {
                 forward(path.substring(3), socket.getOutputStream());
@@ -226,6 +230,9 @@ public final class LocalHlsProxy {
         if (route == null || UrlGuard.check(route.url) != null) {
             writeError(out, 403, "unknown route");
             return;
+        }
+        if (route.firstRequest.compareAndSet(false, true)) {
+            Logu.w(TAG, "stage=forward event=first");
         }
         Request.Builder builder = new Request.Builder().url(route.url);
         for (Map.Entry<String, String> entry : route.headers.entrySet()) {

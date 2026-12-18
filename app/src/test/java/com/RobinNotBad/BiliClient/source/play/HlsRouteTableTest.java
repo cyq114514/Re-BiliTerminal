@@ -87,6 +87,35 @@ public class HlsRouteTableTest {
         assertNull(table.route("3.mp4"));
         assertFalse(table.routeFor("https://cdn.example.com/opaque?fake=.ts", session).contains("."));
         assertFalse(table.routeFor("https://cdn.example.com/page.html", session).contains("."));
+        assertFalse(table.routeFor("https://cdn.example.com/file.bin?x=.mpegts", session).contains("."));
+        assertEquals(3, session.unsuffixed);
+        for (String suffix : new String[]{".mpg", ".mpeg", ".cmfv", ".cmfa", ".fmp4"}) {
+            assertTrue(table.routeFor("https://cdn.example.com/part" + suffix, session).endsWith(suffix));
+        }
+        assertEquals(3, session.unsuffixed);
+        assertSame(table.route("3.ts").firstRequest, table.route("4.m4s").firstRequest);
+        assertFalse(table.route("3.ts").firstRequest == table.route("3.ts").firstResource);
+    }
+
+    @Test
+    public void longPlaylistPreservesMpegTsEvenAtTheEnd() {
+        HlsRouteTable table = new HlsRouteTable();
+        HlsRouteTable.Session session = table.newSession(ORIGIN, null);
+        StringBuilder input = new StringBuilder("#EXTM3U\n#EXT-X-TARGETDURATION:1\n");
+        for (int i = 0; i < 1018; i++) {
+            input.append("#EXTINF:1,\n").append(i).append(i == 1017 ? ".MPEGTS?key=fixture" : ".ts").append('\n');
+        }
+        input.append("#EXT-X-ENDLIST\n");
+        String rewritten = HlsPlaylist.rewrite(input.toString(), ORIGIN,
+                url -> "/f/" + table.routeFor(url, session));
+        assertEquals(1018, table.routeCount());
+        assertEquals(0, session.unsuffixed);
+        assertFalse(rewritten.contains("fixture"));
+        String last = Long.toHexString(1019);
+        assertTrue(rewritten.contains("/f/" + last + ".mpegts\n"));
+        assertEquals("https://cdn.example.com/live/1017.MPEGTS?key=fixture", table.route(last + ".mpegts").url);
+        assertNull(table.route(last));
+        assertNull(table.route(last + ".ts"));
     }
 
     @Test
