@@ -53,8 +53,8 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             int expectedSdk = Integer.parseInt(arguments.getString("legacyExpectedSdk", "19"));
             if (fixture == null || Build.VERSION.SDK_INT != expectedSdk
                     || !Boolean.TRUE.equals(backend.getMethod("supportsDash").invoke(null))
-                    || Boolean.TRUE.equals(backend.getMethod("dashDefault").invoke(null))) {
-                throw new AssertionError("Expected DASH capability, single-file default and a media fixture");
+                    || !Boolean.TRUE.equals(backend.getMethod("dashDefault").invoke(null))) {
+                throw new AssertionError("Expected DASH capability, DASH default and a media fixture");
             }
             String audio = arguments.getString("legacyDashAudio");
             if (audio != null) {

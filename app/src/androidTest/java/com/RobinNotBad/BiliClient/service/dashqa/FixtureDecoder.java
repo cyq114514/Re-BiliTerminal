@@ -57,7 +57,13 @@ public final class FixtureDecoder {
     }
     public static String run(Instrumentation inst, Bundle args)throws Exception {
         int api=Integer.parseInt(args.getString("expectedSdk"));require(api==Build.VERSION.SDK_INT,"apiMismatch");
-        String lane=args.getString("coreLane");boolean indexed="indexed".equals(lane)||"indexed302".equals(lane);
+        String lane=args.getString("coreLane");
+        boolean fresh="default".equals(lane);
+        if (fresh) SettingsEntryCheck.requireFreshIndexed(inst);
+        boolean indexed=fresh
+                ? Boolean.TRUE.equals(inst.getTargetContext().getClassLoader()
+                    .loadClass("com.RobinNotBad.BiliClient.util.IjkBackend").getMethod("useIndexedDash").invoke(null))
+                : "indexed".equals(lane)||"indexed302".equals(lane);
         require(indexed||"old".equals(lane),"invalidLane");
         if ("indexed".equals(lane)) SettingsEntryCheck.run(inst);
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");
@@ -136,7 +142,7 @@ public final class FixtureDecoder {
                 " prepareMs="+(preparedAt-start)+" startPixelMs="+(px.redMs-start)+" seekPixelMs="+(px.greenMs-seek)+
                 " clockAdvanceMs="+(clock1-clock0)+" videoBufferMs="+vBuf+" audioBufferMs="+aBuf+
                 " rssBeforeKiB="+mem0+" rssAfterKiB="+mem1+" procCpuMs="+(android.os.Process.getElapsedCpuTime()-cpu0)+
-                " settingsRoundTrip="+("indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
+                " defaultsFromPreferences="+fresh+" settingsRoundTrip="+("indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
         }finally{
             if(p!=null)try{p.release();}catch(RuntimeException ignored){}
             if(proxy!=null)try{proxy.close();}catch(IOException ignored){}px.close();client.connectionPool().evictAll();

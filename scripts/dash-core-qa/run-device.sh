@@ -33,7 +33,7 @@ for t in ('video','audio'):
 PY
 )
 # Diagnostic separate route, not mixed into paired direct measurements. No preexisting account needed.
-for lane in old indexed indexed302; do
+for lane in default old indexed indexed302; do
     adb shell am instrument -w -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
         -e vi "${spec[0]}" -e vx "${spec[1]}" -e ai "${spec[2]}" -e ax "${spec[3]}" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/$lane.txt"

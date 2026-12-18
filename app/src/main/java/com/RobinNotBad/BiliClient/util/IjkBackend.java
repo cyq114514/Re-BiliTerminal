@@ -16,8 +16,11 @@ public final class IjkBackend {
         return sdk >= Build.VERSION_CODES.KITKAT;
     }
 
-    // 新版本只认用户在新开关上的选择；历史 player_dash 不迁移。
+    // 保留此开关和实现选择的显式保存值；更早的 player_dash 不迁移。
     public static final String DASH_KEY = "player_dash_manual_v2";
+    public static final String DASH_ENGINE_KEY = "player_dash_core";
+    public static final int DASH_ENGINE_INDEXED = 1;
+    public static final int DASH_ENGINE_DEFAULT = DASH_ENGINE_INDEXED;
 
     public static boolean dashEnabled() {
         return supportsDash() && SharedPreferencesUtil.getBoolean(DASH_KEY, dashDefault());
@@ -28,7 +31,11 @@ public final class IjkBackend {
     }
 
     static boolean dashDefault(int sdk) {
-        return false;
+        return supportsDash(sdk);
+    }
+
+    public static boolean useIndexedDash() {
+        return dashEnabled() && SharedPreferencesUtil.getInt(DASH_ENGINE_KEY, DASH_ENGINE_DEFAULT) == DASH_ENGINE_INDEXED;
     }
 
     // 旧系统的单文件播放继续由 IJK 直连，DASH 失败后也能避开代理。

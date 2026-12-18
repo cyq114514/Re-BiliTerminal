@@ -7,9 +7,7 @@ import java.util.UUID;
 
 /** Only fixed event names and numeric fields; no headers, IDs of videos, URLs or account fields. */
 public final class DashCoreTrace {
-    public static final String KEY_MODE = "player_dash_core";
     public static final String KEY_DIAGNOSTICS = "player_dash_core_diagnostics";
-    public static final int INDEXED_MODE = 1;
     private static final int MAX_EVENTS = 1800;
     private final Context app;
     private final String id = UUID.randomUUID().toString();
