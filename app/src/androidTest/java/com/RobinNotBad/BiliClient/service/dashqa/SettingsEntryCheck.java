@@ -6,7 +6,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.CompoundButton;
 import java.lang.reflect.Method;
 
 /** Exercises the real adapter, single-choice dialog and persisted option on an isolated test install. */
@@ -32,16 +35,34 @@ public final class SettingsEntryCheck {
         }
         return false;
     }
-    // The switch label is the compound button's own text.
-    private static boolean waitForSwitch(Instrumentation inst, boolean expected) {
+    private static CompoundButton findDashSwitch(View view) {
+        if (view instanceof CompoundButton && view.isShown()
+                && "启用 DASH 播放".contentEquals(((CompoundButton) view).getText()))
+            return (CompoundButton) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                CompoundButton match = findDashSwitch(group.getChildAt(i));
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    // Query and click the actual Android CompoundButton. Older Android accessibility bridges
+    // do not consistently expose the checkable state of this Material widget.
+    private static boolean dashSwitch(Instrumentation inst, Activity activity, boolean expected, boolean click) {
         long end = SystemClock.elapsedRealtime() + 7000;
         while (SystemClock.elapsedRealtime() < end) {
-            AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
-            if (root != null) {
-                for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("启用 DASH 播放")) {
-                    if ("启用 DASH 播放".contentEquals(node.getText() == null ? "" : node.getText())
-                            && node.isCheckable() && node.isVisibleToUser() && node.isChecked() == expected) return true;
-                }
+            final boolean[] done = {false};
+            inst.runOnMainSync(() -> {
+                CompoundButton toggle = findDashSwitch(activity.getWindow().getDecorView());
+                done[0] = toggle != null && toggle.isChecked() == expected
+                        && (!click || toggle.performClick());
+            });
+            if (done[0]) {
+                inst.waitForIdleSync();
+                return true;
             }
             SystemClock.sleep(100);
         }
@@ -80,16 +101,16 @@ public final class SettingsEntryCheck {
         Activity activity = inst.startActivitySync(open);
         try {
             inst.waitForIdleSync();
-            if (!waitForSwitch(inst, true)) throw new AssertionError("DASH switch does not initially show on");
+            if (!dashSwitch(inst, activity, true, false)) throw new AssertionError("DASH switch does not initially show on");
             requireFreshIndexed(inst); // Binding the screen may not persist defaults over existing settings.
-            if (!click(inst, "启用 DASH 播放") || !waitForSwitch(inst, false)
+            if (!dashSwitch(inst, activity, true, true) || !dashSwitch(inst, activity, false, false)
                     || !stored.contains("player_dash_manual_v2")
                     || (Boolean) dash.invoke(null) || (Boolean) indexed.invoke(null))
                 throw new AssertionError("Explicitly disabling DASH did not take effect");
             if (!click(inst, "DASH 实现") || !click(inst, "原版 DASH")
                     || stored.getInt("player_dash_core", -1) != 0 || (Boolean) dash.invoke(null))
                 throw new AssertionError("Selecting legacy DASH changed the master switch");
-            if (!click(inst, "启用 DASH 播放") || !waitForSwitch(inst, true)
+            if (!dashSwitch(inst, activity, false, true) || !dashSwitch(inst, activity, true, false)
                     || !(Boolean) dash.invoke(null) || (Boolean) indexed.invoke(null))
                 throw new AssertionError("Previously selected legacy DASH was not preserved");
             if (!click(inst, "DASH 实现") || !click(inst, "新版 DASH（索引分段）")

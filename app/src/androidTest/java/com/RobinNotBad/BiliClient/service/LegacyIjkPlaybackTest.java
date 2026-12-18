@@ -108,8 +108,12 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             result.putString("stream", "\nPASS: API " + expectedSdk + (proxy == null ? " MP4" : " DASH") + " unified IJK software playback at " + position + "ms\n");
             code = Activity.RESULT_OK;
         } catch (Throwable t) {
-            android.util.Log.e("LegacyIjkPlaybackTest", "KitKat playback failed", t);
-            result.putString("stream", "\nFAIL: " + t + "\n");
+            Throwable cause = t;
+            while (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            android.util.Log.e("LegacyIjkPlaybackTest", "Legacy playback failed", cause);
+            result.putString("stream", "\nFAIL: " + cause + "\n");
         } finally {
             if (player != null && release != null) {
                 try {
