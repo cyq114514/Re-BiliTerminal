@@ -21,6 +21,16 @@ public final class HlsPlaylist {
     private HlsPlaylist() {
     }
 
+    /** 同源 HTTPS 跳转后，相对分片应以收到清单的目录为准。跨源不扩大请求头的发送范围。 */
+    static String responseBase(String original, String effective) {
+        if (effective != null && effective.regionMatches(true, 0, "https://", 0, 8)
+                && UrlGuard.isAllowed(effective)
+                && UrlGuard.originOf(effective).equals(UrlGuard.originOf(original))) {
+            return effective;
+        }
+        return original;
+    }
+
     /** 把一个绝对远程地址登记成本地路径 */
     public interface RouteSink {
         String route(String absoluteUrl);

@@ -25,6 +25,22 @@ public class HlsPlaylistTest {
     /** 测试用 sink：把绝对地址包一层，方便断言「传进来的正是解析后的远程地址」。 */
     private static final HlsPlaylist.RouteSink PREFIX_SINK = url -> "LOCAL:" + url;
 
+    @Test public void sameOriginHttpsRedirectRebasesSegmentsAndChildren() {
+        String target = "https://cdn.example.com/v2/nested/new.m3u8?fixture=1";
+        String base = HlsPlaylist.responseBase(BASE_URL, target);
+        assertEquals("LOCAL:https://cdn.example.com/v2/nested/part.ts\n"
+                        + "LOCAL:https://cdn.example.com/v2/child.m3u8\n",
+                HlsPlaylist.rewrite("part.ts\n../child.m3u8", base, PREFIX_SINK));
+    }
+
+    @Test public void redirectDoesNotExpandOriginOrAllowDowngrade() {
+        for (String target : new String[] { "https://other.example.com/new.m3u8",
+                "https://cdn.example.com:8443/new.m3u8", "http://cdn.example.com/new.m3u8",
+                "https://127.0.0.1/new.m3u8", "invalid", null }) {
+            assertEquals(BASE_URL, HlsPlaylist.responseBase(BASE_URL, target));
+        }
+    }
+
     // ---------------------------------------------------------------- 分片
 
     @Test

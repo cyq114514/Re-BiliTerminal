@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -26,9 +27,12 @@ public final class HlsRouteTable {
         final String url;
         final Map<String, String> headers;
 
-        Route(String url, Map<String, String> headers) {
+        final AtomicBoolean firstResource;
+
+        Route(String url, Session session) {
             this.url = url;
-            this.headers = headers;
+            this.headers = session.headers;
+            this.firstResource = session.firstResource;
         }
     }
 
@@ -37,6 +41,7 @@ public final class HlsRouteTable {
         String origin;
         Map<String, String> headers;
         byte[] playlist;
+        final AtomicBoolean firstResource = new AtomicBoolean();
         final Set<String> tokens = new HashSet<>();
     }
 
@@ -77,7 +82,7 @@ public final class HlsRouteTable {
     public String routeFor(String remoteUrl, Session session) {
         // 后缀属于完整的路由键，不能通过替换或去掉后缀访问已登记的资源。
         String token = Long.toHexString(ids.incrementAndGet()) + mediaSuffix(remoteUrl);
-        routes.put(token, new Route(remoteUrl, session.headers));
+        routes.put(token, new Route(remoteUrl, session));
         session.tokens.add(token);
         return token;
     }
