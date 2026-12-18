@@ -16,20 +16,10 @@ import java.util.Map;
  * 导致日志口径不一致（出问题时定不到阶段）。日志只打 host 与状态码，
  * 不打完整 URL（query 里可能带 token 类参数）。
  *
- * <p><b>非 2xx 不直接判死</b>：不少站点在 403/404/5xx 上仍返回结构完整的页面
- * （CDN 错误页、反爬壳页之后才是真页面、临时 5xx 但内容已渲染）。Animeko 的
- * {@code PageEvaluator} 把这条写成硬规则——先按 selector 解析，解析出内容就算成功，
- * 即使状态码是 4xx。这里照同一口径：HTTP 状态只当诊断信息，成败由调用方解析结果决定。
- *
- * <p><b>429 退避一次</b>：站点限流时立刻换源只会把所有源都撞一遍；先按
- * {@code Retry-After}（没有就 800ms）等一次再重试，第二次失败才交给上层。
+ * <p>鉴权、限流和法律限制响应直接终止，不重试或解析响应体。
  */
 public final class WebFetch {
 
-    /** 429 没给 Retry-After 时的默认等待 */
-    private static final long DEFAULT_RETRY_WAIT_MS = 800L;
-    /** Retry-After 可能大到几十分钟（有站点直接回 3600），本地退避必须封顶，否则用户以为卡死 */
-    private static final long MAX_RETRY_WAIT_MS = 5_000L;
 
     private WebFetch() {
     }
@@ -80,21 +70,20 @@ public final class WebFetch {
                                           String sourceName, SourceException.Phase phase, long timeoutMs)
             throws SourceException {
         SourceHttp.Response response = executeGet(url, headers, sourceName, phase, timeoutMs);
-        if (response.code == 429) {
-            long wait = response.retryAfterMs > 0
-                    ? Math.min(response.retryAfterMs, MAX_RETRY_WAIT_MS)
-                    : DEFAULT_RETRY_WAIT_MS;
-            Logu.w("third", sourceName + " " + phase.label + " 429 限流，退避 " + wait + "ms 后重试一次");
-            if (!sleep(wait)) {
-                throw new SourceException(phase, SourceException.Kind.NETWORK, sourceName, "已取消");
-            }
-            response = executeGet(url, headers, sourceName, phase, timeoutMs);
-        }
+        // Never retry, parse or present an access-control/rate-limit response as media.
+        if (isProviderRefusal(response.code)) throw SourceException.http(sourceName,phase,response.code);
         if (!response.isSuccessful()) {
             //只留证据、不抛：调用方先解析，解析不出再按这个状态码报错
             Logu.w("third", sourceName + " " + phase.label + " HTTP " + response.code + "，继续尝试解析");
         }
         return response;
+    }
+
+    static boolean isProviderRefusal(int code) {
+        switch (code) {
+            case 401: case 402: case 403: case 407: case 429: case 451: case 468: return true;
+            default: return false;
+        }
     }
 
     private static SourceHttp.Response executeGet(String url, Map<String, String> headers,
@@ -149,7 +138,7 @@ public final class WebFetch {
     }
 
     /**
-     * 抓页面并解析成 DOM，<b>不因非 2xx 抛异常</b>；解析失败时返回的 {@link Html#document} 为 null。
+     * 抓取普通响应并解析 DOM；访问拒绝直接抛出带状态码的异常。
      *
      * <p>调用方拿到结果后自己决定：解析出内容就照常走；什么都没解析到再用
      * {@link Html#failureReason()} 报错（非 2xx 会报状态码，否则报解析错误）。
@@ -164,26 +153,11 @@ public final class WebFetch {
             return new Html(response.code, document, "");
         } catch (Throwable t) {
             //jsoup 解析异常不是网络问题：把状态码一起带回去，便于判断是不是站点回了错误页
-            return new Html(response.code, null, "HTML 解析失败：" + t.getMessage());
-        }
-    }
-
-    /** @return false 表示等待被中断（页面已退出），调用方应尽快结束 */
-    private static boolean sleep(long ms) {
-        if (ms <= 0) return true;
-        try {
-            Thread.sleep(ms);
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
+            return new Html(response.code, null, "HTML 解析失败");
         }
     }
 
     private static String describe(IOException e) {
-        String message = e.getMessage();
-        if (message == null || message.isEmpty()) return e.getClass().getSimpleName();
-        if (message.length() > 80) return message.substring(0, 80);
-        return message;
+        return e.getClass().getSimpleName();
     }
 }

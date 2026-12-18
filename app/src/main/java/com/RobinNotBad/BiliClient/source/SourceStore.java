@@ -104,6 +104,7 @@ public final class SourceStore {
                     //保留用户本地状态：启停、优先级、健康度不因订阅更新被重置
                     SourceInfo old = current.get(index);
                     info.enabled = old.enabled;
+                    info.tier = old.tier;
                     info.lastStatus = old.lastStatus;
                     info.lastError = old.lastError;
                     info.lastUsedAt = old.lastUsedAt;
@@ -114,6 +115,7 @@ public final class SourceStore {
                 }
             }
             save(current);
+            SourceManager.get().resetCatalogState();
             return added;
         }
     }
