@@ -118,6 +118,18 @@ public final class SourceStore {
         }
     }
 
+    public static int appendNewFromPreset(List<SourceInfo> incoming) {
+        synchronized (LOCK) {
+            List<SourceInfo> current = load();
+            List<SourceInfo> additions = SourcePresets.additions(current, incoming);
+            if (!additions.isEmpty()) {
+                current.addAll(additions);
+                save(current);
+            }
+            return additions.size();
+        }
+    }
+
     public static boolean setEnabled(String id, boolean enabled) {
         return update(id, info -> info.enabled = enabled);
     }

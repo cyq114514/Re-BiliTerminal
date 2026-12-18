@@ -58,6 +58,17 @@
                 android:textColor="@color/text_gray"
                 android:textSize="11sp" />
 
+            <TextView
+                android:id="@+id/btnPresets"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/sel_filter_chip"
+                android:gravity="center"
+                android:text="@string/source_import_presets"
+                android:textColor="@color/sel_bangumi_tab_text"
+                android:textSize="13sp" />
+
             <EditText
                 android:id="@+id/urlInput"
                 android:layout_width="match_parent"

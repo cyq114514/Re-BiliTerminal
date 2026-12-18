@@ -167,7 +167,18 @@ public final class MediaResolver {
         //会在序列化时被改写，正则反而抓不到原样的地址
         SourceHttp.Response response = WebFetch.get(url, headers, sourceName,
                 SourceException.Phase.RESOLVE, RuleLimits.RESOLVE_PAGE_TIMEOUT_MS);
-        return new Scanned(HtmlVideoScanner.scan(response.text(), url, rule), response.code);
+        return new Scanned(scanResponse(response, url, rule), response.code);
+    }
+
+    /** A relative reference belongs to the page that was actually received after redirects. */
+    static HtmlVideoScanner.Result scanResponse(SourceHttp.Response response, String requestedUrl, MediaRule rule) {
+        String effectiveUrl = response.finalUrl == null || response.finalUrl.isEmpty()
+                ? requestedUrl : response.finalUrl;
+        if (effectiveUrl == null || !effectiveUrl.toLowerCase(Locale.ROOT).startsWith("https://")
+                || !UrlGuard.isAllowed(effectiveUrl)) {
+            return new HtmlVideoScanner.Result();
+        }
+        return HtmlVideoScanner.scan(response.text(), effectiveUrl, rule);
     }
 
     /**
