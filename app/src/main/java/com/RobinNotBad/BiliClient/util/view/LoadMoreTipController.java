@@ -110,7 +110,10 @@ public final class LoadMoreTipController {
         int top = dp(context, 6f);
         int bottom = dp(context, 6f);
         try {
-            if (ScreenProfile.isRoundUi(context)) {
+            if (ScreenProfile.isRoundUi(context) || ScreenProfile.isRoundScreen(context)) {
+                //圆屏水平安全区：12sp 的「加载失败，点击重试」9 个字约 216px，左右 16dp 会把文字挤到省略号
+                left = dp(context, 8f);
+                right = dp(context, 8f);
                 int[] size = ScreenProfile.physicalScreenSizePx(context);
                 int sw = size[0];
                 int sh = size[1];
