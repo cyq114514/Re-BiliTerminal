@@ -49,6 +49,20 @@ public class RefreshMainActionsTest {
         assertEquals(1, menu.get());
     }
 
+    @Test public void clockTapFollowsCurrentTitleActionAndLongPressOnlyRefreshes() {
+        View row = inflateRow();
+        View top = row.findViewById(R.id.top);
+        View clock = row.findViewById(R.id.timeText);
+        AtomicInteger exits = new AtomicInteger(), refreshes = new AtomicInteger();
+        RefreshMainActivity.bindRefreshActions(row.findViewById(R.id.btn_refresh), top, clock,
+                true, true, refreshes::incrementAndGet);
+        top.setOnClickListener(v -> exits.incrementAndGet());
+        assertTrue(clock.performClick());
+        assertTrue(clock.performLongClick());
+        assertEquals(1, exits.get());
+        assertEquals(1, refreshes.get());
+    }
+
     @Test public void squareKeepsButtonPreferenceAndClockShortcut() {
         View row = inflateRow();
         View button = row.findViewById(R.id.btn_refresh);

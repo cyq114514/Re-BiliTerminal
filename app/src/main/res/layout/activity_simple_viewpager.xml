@@ -33,7 +33,7 @@
              alignTop+alignBottom 到 pageName，图标中心恒等于标题文字中心 -->
         <ImageView
             android:id="@+id/home_btn"
-            android:layout_width="24dp"
+            android:layout_width="48dp"
             android:layout_height="24dp"
             android:layout_marginEnd="2dp"
             android:layout_toStartOf="@id/timeText"
@@ -42,7 +42,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="回首页"
             android:padding="4dp"
-            android:scaleType="fitCenter"
+            android:scaleType="centerInside"
             android:src="@drawable/icon_home"
             android:visibility="gone" />
 

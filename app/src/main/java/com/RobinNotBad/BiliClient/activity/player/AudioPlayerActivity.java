@@ -682,7 +682,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricLine.setText("歌词加载中…");
         lyricLine.setAlpha(0f);
         lyricLine.setVisibility(View.VISIBLE);
-        lyricLine.animate().alpha(0.7f).setDuration(200).start();
+        lyricLine.animate().alpha(0.7f).setDuration(DesignTokens.duration(200)).start();
     }
 
     /** 歌词到达：有内容淡入，没有就淡出收起；两种都带过渡，不硬切 */
@@ -692,7 +692,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lastLyricIndex = -1;
         lyricLine.animate().cancel();
         if (loaded == null || loaded.isEmpty()) {
-            lyricLine.animate().alpha(0f).setDuration(160).withEndAction(() -> {
+            lyricLine.animate().alpha(0f).setDuration(DesignTokens.duration(160)).withEndAction(() -> {
                 if (lyricLine != null) lyricLine.setVisibility(View.GONE);
             }).start();
             return;
@@ -700,7 +700,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricLine.setAlpha(0f);
         lyricLine.setVisibility(View.VISIBLE);
         updateLyric(AudioPlayerService.getPositionMs());
-        lyricLine.animate().alpha(1f).setDuration(240).start();
+        lyricLine.animate().alpha(1f).setDuration(DesignTokens.duration(240)).start();
     }
 
     /** 显示「上一行 / 当前行（高亮）/ 下一行」，当前行不变时不重复 setText */
@@ -739,7 +739,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         //换行时从下方轻微滑入：每行都硬切会很生硬；动画必须短，
         //否则歌词密集（一句两秒）时会糊成一片，反而看不清
         lyricLine.setTranslationY(dpToPx(6));
-        lyricLine.animate().translationY(0f).setDuration(160).start();
+        lyricLine.animate().translationY(0f).setDuration(DesignTokens.duration(160)).start();
     }
 
     private int dpToPx(int dp) {
