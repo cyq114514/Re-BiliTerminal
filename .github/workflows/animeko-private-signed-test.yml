@@ -15,10 +15,10 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
         with:
-          ref: eef9ca6d58960183f192f29cbbdce9fb05f5b49f
+          ref: 77e93bf78ab59aa9ecb1d2a178c3d21ec5ff2ef3
           persist-credentials: false
       - name: Verify source revision
-        run: test "$(git rev-parse HEAD)" = 'eef9ca6d58960183f192f29cbbdce9fb05f5b49f'
+        run: test "$(git rev-parse HEAD)" = '77e93bf78ab59aa9ecb1d2a178c3d21ec5ff2ef3'
       - name: 配置 JDK 17（含 Gradle 缓存）
         uses: actions/setup-java@v4
         with:
@@ -81,13 +81,15 @@ jobs:
           build_tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
           build_tools=${build_tools%/*}
           cert=$("$build_tools/apksigner" verify --min-sdk-version 19 --print-certs "$apk")
-          printf '%s\n' "$cert"
-          mapfile -t signers < <(printf '%s\n' "$cert" | awk 'tolower($0) ~ /^signer .*certificate sha-256 digest:/ && $NF ~ /^[[:xdigit:]]+$/ { if (length($NF) == 64) print tolower($NF) }' | sort -u)
+          mapfile -t signers < <(printf '%s\n' "$cert" | awk 'tolower($0) ~ /^(v[0-9.]+ )?signer([ :#].*)?certificate sha-256 digest:/ && $NF ~ /^[[:xdigit:]]+$/ { if (length($NF) == 64) print tolower($NF) }' | sort -u)
           printf 'Observed %s certificate fingerprints: %s\n' "${#signers[@]}" "${signers[*]}"
           test "${#signers[@]}" = 1
           test "${signers[0]}" = 8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75
           printf 'Verified certificate %s\n' "${signers[0]}"
+          "$build_tools/zipalign" -c 4 "$apk"
           props=$("$build_tools/aapt" dump badging "$apk")
+          printf '%s\n' "$props" | grep -E '^(package:|sdkVersion:)'
+
           grep -Fq "package: name='com.RobinNotBad.BiliClient.re' versionCode='20261214' versionName='1.5.2'" <<<"$props"
           grep -Fq "sdkVersion:'19'" <<<"$props"
           mkdir -p verified
@@ -96,7 +98,7 @@ jobs:
       - name: Upload test APK to Actions only
         uses: actions/upload-artifact@v4
         with:
-          name: Re-BiliTerminal-v1.5.2-Animeko-test-eef9ca6
+          name: Re-BiliTerminal-v1.5.2-Animeko-test-77e93bf
           path: verified/
           if-no-files-found: error
           retention-days: 7
