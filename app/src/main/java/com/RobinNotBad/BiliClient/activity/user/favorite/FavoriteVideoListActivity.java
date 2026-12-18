@@ -215,21 +215,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         recyclerView.scrollToPosition(0);
     }
 
-    @Override
-    protected void onStart() {
-        super.onStart();
-        if (!screenProfile.roundUi) return;
-        TextView title = findViewById(R.id.pageName);
-        View content = findViewById(android.R.id.content);
-        if (title.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
-            // 基类已将标题改为居中；在第一次测量前限宽，不能等布局完成才修出圆的标题。
-            ViewGroup.MarginLayoutParams p = (ViewGroup.MarginLayoutParams) title.getLayoutParams();
-            int top = p.topMargin + content.getPaddingTop();
-            limitRoundTitleWidth(title, top, top + title.getHeight());
-        }
-    }
-
-    /** 只限制标题，保留返回箭头和原有的末尾省略行为。 */
+    /** 首帧沿用基类预留的时钟高度，布局后再按实际位置限宽。仅用 topMargin 会漏掉上方时钟。 */
     private void fitRoundListTitle() {
         if (!screenProfile.roundUi) return;
         TextView title = findViewById(R.id.pageName);

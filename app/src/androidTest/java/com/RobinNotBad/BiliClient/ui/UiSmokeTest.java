@@ -771,6 +771,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 assertNotNull("回到顶部后搜索按钮应恢复", search);
                 assertTrue(search.getGlobalVisibleRect(new Rect()));
                 RecyclerView list = activity.findViewById(R.id.recyclerView);
+                TextView title = activity.findViewById(R.id.pageName);
+                assertTrue("收藏夹标题只剩箭头或文字不完整", "默认收藏夹".contentEquals(title.getText())
+                        && title.getLayout().getEllipsisCount(0) == 0
+                        && title.getWidth() - title.getCompoundPaddingLeft() - title.getCompoundPaddingRight()
+                        >= Math.floor(title.getPaint().measureText(title.getText().toString())));
                 assertTrue("必须回到列表上边界，而不是仅滑回半个表头", !list.canScrollVertically(-1));
             });
             capture("favorite-video-header-return");
