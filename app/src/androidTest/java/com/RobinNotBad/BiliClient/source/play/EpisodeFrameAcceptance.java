@@ -108,7 +108,7 @@ public final class EpisodeFrameAcceptance {
                             if(g>100 && g>r*2 && g>b*2)yes++;total++;}
                     green=total>0 && yes*10>total;
                     if(green&&originBytes.get()>0&&playlists.get()>0&&details.get()>0){
-                        try(FileOutputStream out=inst.getTargetContext().openFileOutput("episode-"+scenario+".png",0)){
+                        try(OutputStream out=new android.util.Base64OutputStream(inst.getTargetContext().openFileOutput("episode-"+scenario+".png.b64",0),android.util.Base64.NO_WRAP)){
                             if(!image.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException("screenshot");
                         }
                     }
