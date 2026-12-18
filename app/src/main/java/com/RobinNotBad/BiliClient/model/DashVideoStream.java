@@ -20,6 +20,7 @@ public class DashVideoStream {
     public int width; // 视频宽度（像素）
     public int height; // 视频高度（像素）
     public String frameRate; // 视频帧率
+    public DashSegmentRanges segmentRanges;
     public int codecid; // 码流编码标识代码
 
     public DashVideoStream() {
@@ -40,6 +41,7 @@ public class DashVideoStream {
         stream.height = json.optInt("height", 0);
         stream.frameRate = json.optString("frameRate", json.optString("frame_rate", ""));
         stream.codecid = json.optInt("codecid", 0);
+        stream.segmentRanges = DashSegmentRanges.fromJson(json);
 
         // 解析备用URL
         JSONArray backupUrlArray = json.optJSONArray("backupUrl");

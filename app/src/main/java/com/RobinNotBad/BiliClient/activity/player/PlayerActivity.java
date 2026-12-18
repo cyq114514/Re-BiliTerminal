@@ -64,10 +64,12 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.player.PlayerLayout;
 import com.RobinNotBad.BiliClient.ui.player.PlayerButtonLayer;
 import com.RobinNotBad.BiliClient.ui.player.PlayerSideButtonSizing;
-import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
+import com.RobinNotBad.BiliClient.service.dash.IndexedDashCore;
+import com.RobinNotBad.BiliClient.model.DashPlaybackSelection;
+import com.RobinNotBad.BiliClient.util.DashCoreTrace;
 import com.RobinNotBad.BiliClient.activity.InteractionDebugActivity;
 import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.adapter.QualitySelectorAdapter;
@@ -258,8 +260,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         dashAudio = data.dashData == null ? null : data.audioUrl;
         videoCandidates = data.videoUrls;
         audioCandidates = data.audioUrls;
+        indexedDash = data.indexedDash;
     }
     private DashPlaybackProxy dashProxy;
+    private DashPlaybackSelection indexedDash;
+    private IndexedDashCore indexedDashCore;
+    private DashCoreTrace dashCoreTrace;
+
+    private static IndexedDashCore.Track coreTrack(DashPlaybackSelection.Track track) {
+        return new IndexedDashCore.Track(track.urls, track.bandwidth, track.codecs, track.initialization, track.indexRange);
+    }
+
+    private void dashCoreEvent(String kind, long a, long b, long c) {
+        if (dashCoreTrace != null) dashCoreTrace.player(kind, a, b, c);
+    }
     //MediaSession 的类型被隔离在 MediaSessionHelper 里（API21+ 才加载）：
     //PlayerActivity 自身不能再出现 android.media.session.* 签名，否则 EventBus 反射会在 4.4 上崩
     private MediaSessionHelper mediaSessionHelper;
@@ -811,6 +825,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         videoCandidates = intent.getStringArrayListExtra("videoCandidates");
         audioCandidates = intent.getStringArrayListExtra("audioCandidates");
         dashAudio = IjkBackend.supportsDash() ? intent.getStringExtra("dashAudio") : null;
+        indexedDash = DashPlaybackSelection.fromBundle(intent.getBundleExtra(DashPlaybackSelection.EXTRA));
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
 
@@ -2822,6 +2837,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         mutedAfterSurfaceRenderTail = null;
         awaitingPlaybackSurface = false;
         clearBuffering();
+        dashCoreEvent("closed", 0, 0, 0);
+        dashCoreTrace = null;
+        if (indexedDashCore != null) {
+            indexedDashCore.close();
+            indexedDashCore = null;
+        }
         if (dashProxy != null) {
             dashProxy.close();
             dashProxy = null;
@@ -3376,8 +3397,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //绝不把 B 站登录态发给外站
                 if (!isLiveMode && !isThirdPartyPlayback && (dashAudio != null
                         || (IjkBackend.proxySingleFile() && (epid > 0 || (aid > 0 && cid > 0))))) {
+                    final boolean chooseIndexed = dashAudio != null
+                            && SharedPreferencesUtil.getInt(DashCoreTrace.KEY_MODE, 0) == DashCoreTrace.INDEXED_MODE;
+                    if (dashAudio != null && SharedPreferencesUtil.getBoolean(DashCoreTrace.KEY_DIAGNOSTICS, false)) {
+                        dashCoreTrace = new DashCoreTrace(this);
+                        dashCoreEvent("source", chooseIndexed ? 1 : 0, currentQuality, progress_history);
+                    }
+                    if (chooseIndexed && indexedDash != null) {
+                        final DashCoreTrace trace = dashCoreTrace;
+                        try {
+                            indexedDashCore = IndexedDashCore.start(coreTrack(indexedDash.video),
+                                    coreTrack(indexedDash.audio), videoDurationMs, trace == null ? null : trace::network);
+                        } catch (IOException | RuntimeException error) {
+                            dashCoreEvent("indexed_init_fallback", 0, 0, 0);
+                        }
+                    } else if (chooseIndexed) {
+                        dashCoreEvent("indexed_metadata_unavailable", 0, 0, 0);
+                    }
                     // Keep TLS and per-host headers in OkHttp, including the single-file fallback.
-                    try {
+                    if (indexedDashCore == null) try {
                         dashProxy = new DashPlaybackProxy(playUrl, upgradeMediaUrlToHttps(dashAudio),
                                 videoDurationMs, videoCandidates, audioCandidates);
                     } catch (RuntimeException proxyError) {
@@ -3385,7 +3423,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         if (dashAudio == null) throw proxyError;
                         throw new IOException("DASH 代理初始化失败", proxyError);
                     }
-                    ijkPlayer.setDataSource(dashProxy.url());
+                    if (indexedDashCore != null) {
+                        int capMb = currentQuality >= 120 ? 10 : currentQuality >= 64 ? 2 : 1;
+                        ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", capMb * 1024 * 1024);
+                        dashCoreEvent("indexed_source", capMb, 0, 0);
+                        ijkPlayer.setDataSource(indexedDashCore.url());
+                    } else {
+                        dashCoreEvent("legacy_source", 0, 0, 0);
+                        ijkPlayer.setDataSource(dashProxy.url());
+                    }
                 } else {
                     ijkPlayer.setDataSource(playUrl, thirdPartyHeaders.isEmpty()
                             ? PlayerApi.mediaHeadersFor(playUrl) : thirdPartyHeaders);
@@ -3496,12 +3542,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     + " | 第三方=" + isThirdPartyPlayback
                     + " | url=" + com.RobinNotBad.BiliClient.source.resolve.MediaUrls.summarize(video_url)
                     + " | 头=" + thirdPartyHeaders.keySet());
+            dashCoreEvent("native_error", what, extra, 0);
             // Native IJK reports generic source/open failures as MEDIA_ERROR_IJK_PLAYER (-10000).
             // Only before preparation: do not disrupt active playback for a later decoder error.
             if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
                     && tryNextLiveRoute(iMediaPlayer)) return true;
             if (canRefreshSource() && (fixedOnlineQuality > 0
-                    || (dashProxy != null && dashAudio != null))) {
+                    || ((dashProxy != null || indexedDashCore != null) && dashAudio != null))) {
                 onSourceFailure(dashAudio == null ? "所选画质播放失败" : "DASH 播放失败");
                 return true;
             }
@@ -3583,6 +3630,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (mp != ijkPlayer || destroyed) return false;
             if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START
                     || what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START) {
+                if (what == IMediaPlayer.MEDIA_INFO_VIDEO_SEEK_RENDERING_START) {
+                    dashCoreEvent("video_seek_notification", 0, 0, 0);
+                }
                 hasRenderedVideo = true;
                 if (mp == pausedRepaintPlayer) {
                     if (pausedRepaintWaitForTexture) {
@@ -3599,6 +3649,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     if (waitingForFrame) {
                         waitingForFrame = false;
+                        dashCoreEvent("video_render_notification", SystemClock.elapsedRealtime() - prepareStarted, 0, 0);
                         Logu.i("ijk-load", "首帧 ms=" + (SystemClock.elapsedRealtime() - prepareStarted));
                         PlayerSentinel.stage("首帧就绪");
                     }
@@ -3609,8 +3660,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 // a new sample. Wait for this event or actual seek rendering before stopping.
                 onPausedRepaintDecodedSeek(mp);
             } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                dashCoreEvent("buffer_start", 0, 0, 0);
                 showBuffering();
             } else if (what == IMediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                dashCoreEvent("buffer_end", 0, 0, 0);
                 clearBuffering();
             }
             return false;
@@ -3635,6 +3688,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     @SuppressLint("SetTextI18n")
     @Override
     public void onPrepared(IMediaPlayer mediaPlayer) {
+        if (mediaPlayer == ijkPlayer) dashCoreEvent("prepared", SystemClock.elapsedRealtime() - prepareStarted, 0, 0);
         if (mediaPlayer != ijkPlayer || destroyed) return;
         //播放视频时暂停后台音乐（1.3.2 反馈：视频一起放音乐是刻意设计，按约定加开关、默认开）。
         //放在 onPrepared：真的要出声了才动音乐；isPlaying 兜住"本来就没在放"的情况，toggle 不会误开
@@ -3836,6 +3890,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (audioTarget > 0) ijkPlayer.seekTo(audioTarget);
         } else if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
+                dashCoreEvent("startup_seek_requested", progress_history, 0, 0);
                 ijkPlayer.seekTo(progress_history);
                 seekDanmakuTo(progress_history, "START");
                 Logu.d("进度跳转", String.valueOf(progress_history));
@@ -8071,6 +8126,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             avDriftSampleTick = 0;
             avDriftStrikes = 0;
 
+            dashCoreEvent("seek_requested", position, 0, 0);
             if (isPlaying || isAudioOnlyMode) ijkPlayer.seekTo(position);
             seekDanmakuTo(position, "USER");
             updateVideoPollVisibility((int) position);
