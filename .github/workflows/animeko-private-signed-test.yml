@@ -15,10 +15,10 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
         with:
-          ref: 87df75d92b4b3bc72bdf62b6037c1a0a51b9618a
+          ref: 1533218b8645405bba26ff7527f4ad8c94acc412
           persist-credentials: false
       - name: Verify source revision
-        run: test "$(git rev-parse HEAD)" = '87df75d92b4b3bc72bdf62b6037c1a0a51b9618a'
+        run: test "$(git rev-parse HEAD)" = '1533218b8645405bba26ff7527f4ad8c94acc412'
       - name: 配置 JDK 17（含 Gradle 缓存）
         uses: actions/setup-java@v4
         with:
@@ -98,7 +98,7 @@ jobs:
       - name: Upload test APK to Actions only
         uses: actions/upload-artifact@v4
         with:
-          name: Re-BiliTerminal-v1.5.2-Animeko-test-87df75d
+          name: Re-BiliTerminal-v1.5.2-Animeko-test-1533218
           path: verified/
           if-no-files-found: error
           retention-days: 7
