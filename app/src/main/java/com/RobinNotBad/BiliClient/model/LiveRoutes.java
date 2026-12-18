@@ -6,12 +6,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 
-/** Keep one server-ranked protocol/format/codec group: each entry is a CDN route for the same stream. */
+/** Keep the first group in server order; expose equivalent alternative transports as later routes. */
 public final class LiveRoutes {
     private LiveRoutes() {}
 
     public static ArrayList<String> from(LivePlayInfo info) {
         if (info == null || info.playUrl == null || info.playUrl.stream == null) return new ArrayList<>();
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+        LivePlayInfo.Codec primary = null;
         for (LivePlayInfo.ProtocolInfo protocol : info.playUrl.stream) {
             if (protocol == null || protocol.format == null) continue;
             for (LivePlayInfo.Format format : protocol.format) {
@@ -25,11 +27,26 @@ public final class LiveRoutes {
                         String url = combine(route.host, codec.base_url, route.extra);
                         if (url != null) group.add(url);
                     }
-                    if (!group.isEmpty()) return new ArrayList<>(group);
+                    if (group.isEmpty()) continue;
+                    if (primary == null) {
+                        primary = codec;
+                        result.addAll(group);
+                    } else if (primary.current_qn > 0 && primary.current_qn == codec.current_qn
+                            && primary.codec_name != null && !primary.codec_name.isEmpty()
+                            && primary.codec_name.equalsIgnoreCase(codec.codec_name)
+                            && primary.hdr_qn == codec.hdr_qn && primary.dolby_type == codec.dolby_type
+                            && (primary.attr_name == null ? codec.attr_name == null
+                                : primary.attr_name.equals(codec.attr_name))) {
+                        // Do not silently change picture quality, codec, HDR or Dolby on retry.
+                        // Never expand the selection to cleartext transport. PlayerActivity additionally
+                        // restricts automated retries to the existing trusted HTTPS domain set.
+                        for (String url : group)
+                            if (url.regionMatches(true, 0, "https://", 0, 8)) result.add(url);
+                    }
                 }
             }
         }
-        return new ArrayList<>();
+        return new ArrayList<>(result);
     }
 
     /** The explicitly selected URL is always first; other choices follow in server order. */
