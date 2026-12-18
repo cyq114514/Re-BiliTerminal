@@ -3,350 +3,241 @@ package com.RobinNotBad.BiliClient.source.play;
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+import okhttp3.*;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.util.LinkedHashMap;
-import java.util.Locale;
-import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
-
-import okhttp3.CookieJar;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
-
-/**
- * 第三方加密 HLS 的 loopback 代理。
- *
- * <p><b>解决什么问题</b>：ijk（k0.8.8 / FFmpeg 3.4）打不开
- * {@code crypto+https://cdn:9999/...ts} 这种「AES-128 加密 + 非 443 端口」的分片——
- * 真机日志里 {@code Opening 'crypto+https://…'} 与 {@code Failed to open segment}
- * 出现在同一毫秒，连 DNS 都没发起；而同一 URL 用 curl 是 200 / 1.88MB / TLS1.2 正常。
- * 这是播放器内核的协议层能力边界，不是地址失效也不是防盗链。
- *
- * <p><b>怎么做</b>：把 m3u8 里的 key URI 与所有分片 URL 改写成
- * {@code http://127.0.0.1:<port>/f/<token>}，ijk 改播本地 m3u8；
- * 代理收到 {@code /f/<token>} 时用 OkHttp 带原始 UA/Referer/Cookie 转发真实资源。
- * 这样分片变成 {@code crypto+http://127.0.0.1}，绕开内核不支持的组合。
- * 多级 m3u8（{@code #EXT-X-STREAM-INF}）在转发时递归改写，同样能走。
- *
- * <p><b>安全边界</b>：只绑 127.0.0.1；客户端只能按 token 取「本次注册过的 URL」，
- * 不接受任意地址（防 SSRF / 内网探测）；转发前仍过 {@link UrlGuard}；
- * 日志只记录阶段、状态和内容分类，不输出地址、请求头或异常原文。
- *
- * <p>只在第三方 HLS 播放时启用；B 站链路与普通 mp4 直链零改动。启动失败一律回退原地址。
- */
+/** Playback-only HLS preparation. A prepared manifest is not a successful first frame. */
 public final class LocalHlsProxy {
-
-    private static final String TAG = "third-hls";
-    private static final long MAX_FORWARD_BYTES = 16L * 1024 * 1024;
-
-    private static final LocalHlsProxy INSTANCE = new LocalHlsProxy();
-
-    public static LocalHlsProxy get() {
-        return INSTANCE;
+    private static final String TAG="third-hls";
+    private static final long MAX_MEDIA=16L*1024*1024, MANIFEST_BUDGET=15000;
+    private static final int CHECK=564;
+    private static class Shared { static final LocalHlsProxy INSTANCE=new LocalHlsProxy(); }
+    public static LocalHlsProxy get(){return Shared.INSTANCE;}
+    private final OkHttpClient client;
+    private final HlsSessionRegistry registry=new HlsSessionRegistry();
+    private volatile ServerSocket server;
+    private LocalHlsProxy(){
+        client=NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder()).cookieJar(CookieJar.NO_COOKIES)
+                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+                .connectTimeout(8,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS)
+                .dns(new NetWorkUtil.Inet4Selector()).build();
     }
-
-    private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
-            .cookieJar(CookieJar.NO_COOKIES)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .retryOnConnectionFailure(true)
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .dns(new NetWorkUtil.Inet4Selector())
-            .build();
-
-    private static final long PLAYLIST_CACHE_TTL_MS = 5 * 60 * 1000L;
-    private static final int PLAYLIST_CACHE_MAX = 16;
-
-    /** 会话/token 路由表（纯逻辑，见 HlsRouteTable；上限与淘汰规则在那里） */
-    private final HlsRouteTable table = new HlsRouteTable();
-    /** 同一集重看：省掉一次 m3u8 网络往返；改写仍每次重做，保证 token 绑定当前会话 */
-    private final LinkedHashMap<String, CachedPlaylist> playlistCache = new LinkedHashMap<>();
-
-    private ServerSocket server;
-    private int port = -1;
-    private ExecutorService workers;
-
-    private LocalHlsProxy() {
+    public static final class PreparationException extends IOException {
+        public final String reason;
+        PreparationException(String safe){super(safe); reason=safe;}
     }
-
-    private static final class CachedPlaylist {
-        final String body;
-        final String base;
-        final long at;
-
-        CachedPlaylist(String body, String base, long at) {
-            this.body = body;
-            this.base = base;
-            this.at = at;
-        }
+    private static PreparationException failure(Throwable x){
+        if(x instanceof PreparationException) return (PreparationException)x;
+        if(x instanceof PreparedHlsManifest.Rejected) return new PreparationException(((PreparedHlsManifest.Rejected)x).reason);
+        if(x instanceof InterruptedIOException) return new PreparationException("timeout");
+        if(x instanceof javax.net.ssl.SSLException) return new PreparationException("tls");
+        if(x instanceof SecurityException) return new PreparationException("denied");
+        if("size_limit".equals(HlsPayload.failure(x))) return new PreparationException("resource_limit");
+        return new PreparationException("unavailable");
     }
-
-    /**
-     * 把第三方 m3u8 变成本地可播地址。
-     *
-     * @return 本地 URL；非 HLS / 任何一步失败时原样返回 {@code mediaUrl}（调用方无需分支处理）
-     */
-    public String rewrite(String mediaUrl, Map<String, String> headers) {
-        if (mediaUrl == null || !mediaUrl.toLowerCase(Locale.ROOT).contains(".m3u8")) {
-            Logu.w(TAG, "stage=bypass reason=non_hls");
-            return mediaUrl;
-        }
-        String stage = "bind";
-        try {
+    /** Backwards-compatible entry; playback orchestration must use prepare to classify failed HLS. */
+    @Deprecated public String rewrite(String url,Map<String,String> headers){
+        try{return prepare(url,"",headers);}catch(PreparationException e){return "";}
+    }
+    public String prepare(String url,String mime,Map<String,String> headers) throws PreparationException {
+        try{
+            check(url);
+            HttpUrl target=HttpUrl.parse(url);
+            if(!target.encodedPath().toLowerCase(Locale.US).endsWith(".m3u8") &&
+                    !HlsPlaylist.isPlaylist(mime,null) &&
+                    !url.toLowerCase(Locale.US).contains(".m3u8")) return url;
+            long deadline=deadline(MANIFEST_BUDGET);
             ensureServer();
-            stage = "manifest";
-            CachedPlaylist playlist;
-            synchronized (playlistCache) {
-                playlist = playlistCache.get(mediaUrl);
-                if (playlist != null && System.currentTimeMillis() - playlist.at >= PLAYLIST_CACHE_TTL_MS) {
-                    playlistCache.remove(mediaUrl);
-                    playlist = null;
-                }
+            HlsSessionRegistry.Session session=new HlsSessionRegistry.Session(UrlGuard.originOf(url),headers);
+            try(Response r=open(url,session,null,deadline)){
+                requireSuccess(r); if(r.code()!=200) throw new PreparationException("invalid_playlist");
+                session.manifest=buildManifest(r,session,0,deadline);
             }
-            if (playlist == null) {
-                playlist = fetchPlaylist(mediaUrl, headers);
-                if (playlist == null) return mediaUrl;
-                synchronized (playlistCache) {
-                    playlistCache.put(mediaUrl, playlist);
-                    while (playlistCache.size() > PLAYLIST_CACHE_MAX) {
-                        playlistCache.remove(playlistCache.keySet().iterator().next());
-                    }
-                }
-            } else {
-                Logu.w(TAG, "stage=manifest result=cache_hit");
-            }
-
-            stage = "rewrite";
-            HlsRouteTable.Session session = table.newSession(playlist.base, headers);
-            String rewritten = HlsPlaylist.rewrite(playlist.body, playlist.base,
-                    absolute -> localForwardUrl(table.routeFor(absolute, session)));
-            session.playlist = rewritten.getBytes("UTF-8");
-
-            table.register(session);
-            String local = "http://127.0.0.1:" + port + "/p/" + session.id + "/index.m3u8";
-            Logu.w(TAG, "stage=rewrite result=ready routes=" + session.tokens.size());
-            return local;
-        } catch (Throwable t) {
-            Logu.w(TAG, "stage=" + stage + " fallback=" + HlsPayload.failure(t));
-            return mediaUrl;
+            registry.register(session);
+            Logu.w(TAG,"stage=manifest result=prepared routes="+session.byId.size());
+            return local()+"/p/"+session.id+"/index.m3u8";
+        }catch(IOException|RuntimeException x){
+            PreparationException safe=failure(x);Logu.w(TAG,"stage=prepare error="+safe.reason);throw safe;
         }
     }
-
-    // ---------------------------------------------------------------- 路由登记
-    // 播放列表改写本身在 HlsPlaylist、会话/token 表在 HlsRouteTable（两者都是纯 Java，可单测），
-    // 这里只负责把它们接到本地端口上。
-
-    /** token → 本机转发地址 */
-    private String localForwardUrl(String token) {
-        return "http://127.0.0.1:" + port + "/f/" + token;
+    /** Drop an unused or retired session. Only URLs issued by this instance are accepted. */
+    public void discard(String localUrl){
+        ServerSocket active=server;
+        if(active==null || localUrl==null)return;
+        String prefix="http://127.0.0.1:"+active.getLocalPort()+"/p/";
+        if(!localUrl.startsWith(prefix) || !localUrl.endsWith("/index.m3u8"))return;
+        int slash=localUrl.indexOf('/',prefix.length());if(slash>prefix.length())registry.discard(localUrl.substring(prefix.length(),slash));
     }
-
-    // ---------------------------------------------------------------- HTTP 服务
-
-    private synchronized void ensureServer() throws IOException {
-        if (server != null && !server.isClosed()) return;
-        server = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
-        port = server.getLocalPort();
-        workers = Executors.newFixedThreadPool(4, new ThreadFactory() {
-            @Override
-            public Thread newThread(Runnable r) {
-                Thread thread = new Thread(r, "hls-proxy-worker");
-                thread.setDaemon(true);
-                return thread;
+    private static long deadline(long ms){return System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(ms);}
+    private static long remaining(long at) throws PreparationException {
+        long ms=TimeUnit.NANOSECONDS.toMillis(at-System.nanoTime());if(ms<=0)throw new PreparationException("timeout");return ms;
+    }
+    private String local(){return "http://127.0.0.1:"+server.getLocalPort();}
+    private static void check(String url) throws PreparationException {
+        HttpUrl u=url==null?null:HttpUrl.parse(url);
+        if(u==null || !UrlGuard.isAllowed(url) || !u.username().isEmpty() || !u.password().isEmpty())
+            throw new PreparationException("denied");
+    }
+    private Response open(String input,HlsSessionRegistry.Session session,String range,long until) throws IOException {
+        String url=input; boolean sensitive=session.origin.equals(UrlGuard.originOf(input));
+        for(int hop=0;hop<=4;hop++){
+            check(url);
+            if(!session.origin.equals(UrlGuard.originOf(url))) sensitive=false;
+            Request.Builder b=new Request.Builder().url(url).header("Accept-Encoding","identity");
+            for(Map.Entry<String,String> h:session.headers.entrySet()){
+                String k=h.getKey(),v=h.getValue();
+                if(k==null||v==null) continue;
+                if(k.equalsIgnoreCase("User-Agent")||k.equalsIgnoreCase("Accept")||k.equalsIgnoreCase("Accept-Language")
+                        ||(sensitive && (k.equalsIgnoreCase("Cookie")||k.equalsIgnoreCase("Referer")||k.equalsIgnoreCase("Origin"))))
+                    b.header(k,v);
             }
+            if(range!=null)b.header("Range",range);
+            Call call=client.newCall(b.build());call.timeout().timeout(remaining(until),TimeUnit.MILLISECONDS);
+            Response r=call.execute();
+            int code=r.code();if(!(code==301||code==302||code==303||code==307||code==308))return r;
+            String loc=r.header("Location");r.close();
+            if(loc==null || hop==4)throw new PreparationException("redirect");
+            String next=UrlGuard.resolveFromDirectory(url,loc);check(next);
+            if(url.regionMatches(true,0,"https:",0,6)&&!next.regionMatches(true,0,"https:",0,6))
+                throw new PreparationException("denied");
+            url=next;
+        }
+        throw new PreparationException("redirect");
+    }
+    private static void requireSuccess(Response r) throws PreparationException {
+        if(r.code()==401||r.code()==403)throw new PreparationException("denied");
+        if(r.code()==429)throw new PreparationException("rate_limited");
+        if(!r.isSuccessful()||r.body()==null)throw new PreparationException("unavailable");
+    }
+    private byte[] buildManifest(Response r,HlsSessionRegistry.Session s,int depth,long until) throws IOException {
+        String base=r.request().url().toString();
+        byte[] bytes=HlsPayload.readSmall(HlsPayload.bounded(r.body(),HlsPayload.MAX_PLAYLIST));
+        String body=new String(bytes, StandardCharsets.UTF_8);
+        final boolean[] evidence={false};
+        String result=PreparedHlsManifest.convert(body,base,(url,kind)->{
+            remaining(until);
+            String suffix=PreparedHlsManifest.mediaSuffix(url);
+            boolean verify=false;
+            if(kind==PreparedHlsManifest.Kind.PLAYLIST) suffix=".m3u8";
+            else if(kind==PreparedHlsManifest.Kind.SEGMENT && suffix.isEmpty()){
+                // One bounded identification request per manifest, not thousands at startup. Every
+                // resource given the identified TS suffix is checked again before any byte is served.
+                if(!evidence[0]){probeTransportStream(url,s,until);evidence[0]=true;}
+                suffix=".ts";verify=true;
+            }
+            return local()+"/f/"+s.id+"/"+s.add(url,kind,depth+1,suffix,verify);
         });
-        Thread accept = new Thread(() -> {
-            while (server != null && !server.isClosed()) {
-                try {
-                    final Socket socket = server.accept();
-                    socket.setSoTimeout(30_000);
-                    workers.execute(() -> handle(socket));
-                } catch (IOException e) {
-                    if (server == null || server.isClosed()) return;
+        return result.getBytes(StandardCharsets.UTF_8);
+    }
+    private void probeTransportStream(String url,HlsSessionRegistry.Session s,long until)throws IOException{
+        try(Response r=open(url,s,"bytes=0-563",until)){
+            requireSuccess(r);
+            if(r.code()==206 && HlsByteRange.response(r.header("Content-Range"),HlsByteRange.request("bytes=0-563"),r.body().contentLength())==null)
+                throw new PreparationException("invalid_range");
+            if(r.code()!=200 && r.code()!=206)throw new PreparationException("unsupported_media");
+            byte[] p=new byte[CHECK];int n=prefix(r.body().byteStream(),p);
+            if(!PreparedHlsManifest.transportStream(p,n))throw new PreparationException("unsupported_media");
+        }
+    }
+    private static int prefix(InputStream in,byte[] p)throws IOException{
+        int n=0;while(n<p.length){int k=in.read(p,n,p.length-n);if(k<0)break;if(k>0)n+=k;}return n;
+    }
+    private synchronized void ensureServer() throws IOException {
+        if(server!=null && !server.isClosed())return;
+        final ServerSocket listener=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
+        server=listener;
+        ThreadPoolExecutor pool=new ThreadPoolExecutor(0,3,15,TimeUnit.SECONDS,new SynchronousQueue<Runnable>(),
+                r->{Thread t=new Thread(r,"hls-body");t.setDaemon(true);return t;});
+        Thread t=new Thread(()->{while(!listener.isClosed()){
+            try{
+                final Socket socket=listener.accept();
+                try{socket.setSoTimeout(5000);pool.execute(()->serve(socket));}
+                catch(RejectedExecutionException|SocketException ignored){socket.close();}
+            }catch(IOException e){if(listener.isClosed())break;}
+        }},"hls-accept");
+        t.setDaemon(true);t.start();
+    }
+    private void serve(Socket peer){
+        try(Socket socket=peer){
+            InputStream in=new BufferedInputStream(socket.getInputStream());OutputStream out=socket.getOutputStream();
+            String first=line(in);String[] parts=first.split(" ",3);
+            if(parts.length!=3 || !"GET".equals(parts[0])){error(out,405);return;}
+            String[] path=parts[1].split("/",-1);
+            if(path.length!=4){error(out,404);return;}
+            String range=null;for(int i=0;i<32;i++){
+                String l=line(in);if(l.isEmpty())break;
+                if(i==31){error(out,431);return;}
+                if(l.regionMatches(true,0,"Range:",0,6)){
+                    if(range!=null){error(out,416);return;}range=l.substring(6).trim();
                 }
             }
-        }, "hls-proxy-accept");
-        accept.setDaemon(true);
-        accept.start();
+            if(range!=null&&HlsByteRange.request(range)==null){error(out,416);return;}
+            HlsSessionRegistry.Session session=registry.get(path[2]);
+            if(session==null){Logu.w(TAG,"stage=manifest_read code=404");error(out,404);return;}
+            if(path[1].equals("p")&&path[3].equals("index.m3u8")){
+                writeManifest(out,session.manifest);Logu.w(TAG,"stage=manifest_read code=200");return;
+            }
+            HlsSessionRegistry.Route route=path[1].equals("f")?session.get(path[3]):null;
+            if(route==null){error(out,404);return;}
+            if(session.firstResource.compareAndSet(false,true))Logu.w(TAG,"stage=first_request kind="+route.kind);
+            serveRoute(out,session,route,range);
+        }catch(IOException|RuntimeException x){Logu.w(TAG,"stage=local error="+failure(x).reason);}
     }
-
-    private void handle(Socket socket) {
+    private static String line(InputStream in)throws IOException{
+        ByteArrayOutputStream s=new ByteArrayOutputStream();
+        while(s.size()<4096){int c=in.read();if(c<0)throw new EOFException();if(c=='\n')return s.toString("US-ASCII").trim();s.write(c);}
+        throw new IOException("headers");
+    }
+    private void serveRoute(OutputStream out,HlsSessionRegistry.Session s,HlsSessionRegistry.Route route,String range)throws IOException{
+        long until=deadline(25000);boolean sent=false;
         try {
-            BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(socket.getInputStream(), "ISO-8859-1"));
-            String requestLine = reader.readLine();
-            if (requestLine == null) return;
-            String[] parts = requestLine.split(" ");
-            if (parts.length < 2) return;
-            String path = parts[1];
-
-            if (path.startsWith("/p/")) {
-                String id = path.substring(3);
-                int slash = id.indexOf('/');
-                if (slash >= 0) id = id.substring(0, slash);
-                HlsRouteTable.Session session = table.session(id);
-                if (session == null) {
-                    writeError(socket.getOutputStream(), 404, "session gone");
-                } else {
-                    writeOk(socket.getOutputStream(), "application/vnd.apple.mpegurl",
-                            session.playlist);
+            boolean playlist=route.kind==PreparedHlsManifest.Kind.PLAYLIST;
+            HlsByteRange.Interval request=HlsByteRange.request(range);
+            if(playlist&&request!=null&&request.start!=0){error(out,416);return;}
+            if(route.verifyTs && request!=null && (request.start!=0 || (request.end>=0&&request.end<CHECK-1)))
+                probeTransportStream(route.url,s,until);
+            try(Response r=open(route.url,s,playlist?null:range,until)){
+                if(!r.isSuccessful() || r.body()==null){Logu.w(TAG,"stage=resource code="+r.code());error(out,r.isSuccessful()?502:r.code());return;}
+                if(playlist){
+                    if(r.code()!=200){error(out,502);return;}
+                    byte[] nested=buildManifest(r,s,route.depth,until);sent=true;writeManifest(out,nested);return;
                 }
-            } else if (path.startsWith("/f/")) {
-                forward(path.substring(3), socket.getOutputStream());
-            } else {
-                writeError(socket.getOutputStream(), 404, "not found");
-            }
-        } catch (Throwable t) {
-            Logu.w(TAG, "stage=local error=" + HlsPayload.failure(t));
-        } finally {
-            try {
-                socket.close();
-            } catch (IOException ignored) {
-            }
-        }
-    }
-
-    /** 转发真实资源；若返回的是另一级 m3u8，继续改写，支持多级播放列表 */
-    private void forward(String token, OutputStream out) throws IOException {
-        HlsRouteTable.Route route = table.route(token);
-        if (route == null || UrlGuard.check(route.url) != null) {
-            writeError(out, 403, "unknown route");
-            return;
-        }
-        Request.Builder builder = new Request.Builder().url(route.url);
-        for (Map.Entry<String, String> entry : route.headers.entrySet()) {
-            if (entry.getValue() != null) builder.header(entry.getKey(), entry.getValue());
-        }
-        Response response = null;
-        try {
-            response = client.newCall(builder.build()).execute();
-            if (!response.isSuccessful()) {
-                Logu.w(TAG, "stage=resource error=http code=" + response.code());
-                writeError(out, response.code(), "upstream " + response.code());
-                return;
-            }
-            ResponseBody body = response.body();
-            if (body == null) {
-                Logu.w(TAG, "stage=resource error=empty");
-                writeError(out, 502, "empty body");
-                return;
-            }
-            if (body.contentLength() > MAX_FORWARD_BYTES) {
-                Logu.w(TAG, "stage=resource error=size_limit");
-                writeError(out, 502, "segment too large");
-                return;
-            }
-            String contentType = response.header("Content-Type", "application/octet-stream");
-            BufferedInputStream input = new BufferedInputStream(HlsPayload.bounded(body, MAX_FORWARD_BYTES));
-            // 只探测播放列表签名所需的前 16B，不把媒体分片读成完整数组。
-            input.mark(16);
-            byte[] prefix = new byte[16];
-            int size = 0;
-            while (size < prefix.length) {
-                int n = input.read(prefix, size, prefix.length - size);
-                if (n < 0) break;
-                size += n;
-            }
-            input.reset();
-            if (HlsPlaylist.isPlaylist(contentType, prefix)) {
-                byte[] playlist;
-                try {
-                    playlist = HlsPayload.readSmall(HlsPayload.bounded(
-                            input, body.contentLength(), HlsPayload.MAX_PLAYLIST));
-                } catch (IOException e) {
-                    Logu.w(TAG, "stage=child error=" + HlsPayload.failure(e));
-                    writeError(out, 502, "playlist unavailable");
-                    return;
+                ResponseBody b=r.body();long len=b.contentLength();String cr=null;
+                if(r.code()==206){
+                    HlsByteRange.Interval got=HlsByteRange.response(r.header("Content-Range"),request,len);
+                    if(got==null){error(out,502);return;}
+                    cr="bytes "+got.start+"-"+got.end+"/"+got.total;len=got.end-got.start+1;
+                }else if(r.code()!=200 || (request!=null && (request.start!=0||request.end>=0))){
+                    error(out,request==null?502:416);return;
                 }
-                String base = HlsPlaylist.responseBase(route.url, response.request().url().toString());
-                HlsRouteTable.Session session = table.newSessionWithId(
-                        "sub" + token, base, route.headers);
-                String rewritten = HlsPlaylist.rewrite(new String(playlist, "UTF-8"), base,
-                        absolute -> localForwardUrl(table.routeFor(absolute, session)));
-                table.register(session);
-                writeOk(out, "application/vnd.apple.mpegurl", rewritten.getBytes("UTF-8"));
-            } else {
-                if (route.firstResource.compareAndSet(false, true) || size <= 0 || prefix[0] == '<') {
-                    Logu.w(TAG, "stage=resource code=" + response.code()
-                            + " prefix=" + HlsPayload.prefixKind(prefix, size));
+                if(len>MAX_MEDIA){error(out,502);return;}
+                BufferedInputStream data=new BufferedInputStream(HlsPayload.bounded(b,MAX_MEDIA));
+                if(route.verifyTs && (request==null || (request.start==0 && (request.end<0||request.end>=CHECK-1)))){
+                    data.mark(CHECK);byte[] p=new byte[CHECK];int n=prefix(data,p);data.reset();
+                    if(!PreparedHlsManifest.transportStream(p,n)){error(out,415);return;}
                 }
-                long length = body.contentLength();
-                writeOkHeaders(out, contentType, length);
-                HlsPayload.copy(input, out, null, length < 0);
-                out.flush();
+                String ct=route.verifyTs?"video/mp2t":r.header("Content-Type","application/octet-stream");
+                if(ct.indexOf('\r')>=0||ct.indexOf('\n')>=0){error(out,502);return;}
+                sent=true;headers(out,r.code(),ct,len,cr);
+                HlsPayload.copy(data,out,null,len<0);out.flush();
             }
-        } finally {
-            if (response != null) response.close();
+        }catch(IOException|RuntimeException x){
+            String reason=failure(x).reason;Logu.w(TAG,"stage=resource error="+reason);
+            if(!sent)error(out,"timeout".equals(reason)?504:502);
         }
     }
-
-    // ---------------------------------------------------------------- 工具
-
-    private CachedPlaylist fetchPlaylist(String url, Map<String, String> headers) throws IOException {
-        Request.Builder builder = new Request.Builder().url(url);
-        for (Map.Entry<String, String> entry : headers.entrySet()) {
-            if (entry.getValue() != null) builder.header(entry.getKey(), entry.getValue());
-        }
-        Response response = client.newCall(builder.build()).execute();
-        try {
-            ResponseBody body = response.body();
-            if (!response.isSuccessful() || body == null) {
-                Logu.w(TAG, "stage=manifest fallback=" + (response.isSuccessful() ? "empty" : "http")
-                        + " code=" + response.code());
-                return null;
-            }
-            byte[] bytes = HlsPayload.readSmall(HlsPayload.bounded(body, HlsPayload.MAX_PLAYLIST));
-            String text = new String(bytes, "UTF-8");
-            if (!text.contains("#EXTM3U")) {
-                Logu.w(TAG, "stage=manifest fallback=no_marker code=" + response.code()
-                        + " prefix=" + HlsPayload.prefixKind(bytes, bytes.length));
-                return null;
-            }
-            String base = HlsPlaylist.responseBase(url, response.request().url().toString());
-            Logu.w(TAG, "stage=manifest result=ok code=" + response.code()
-                    + " redirected=" + (response.priorResponse() != null));
-            return new CachedPlaylist(text, base, System.currentTimeMillis());
-        } finally {
-            response.close();
-        }
+    private static void writeManifest(OutputStream out,byte[] data)throws IOException{
+        headers(out,200,"application/vnd.apple.mpegurl",data.length,null);out.write(data);out.flush();
     }
-
-    private static void writeOk(OutputStream out, String contentType, byte[] bytes)
-            throws IOException {
-        writeOkHeaders(out, contentType, bytes.length);
-        out.write(bytes);
-        out.flush();
-    }
-
-    private static void writeOkHeaders(OutputStream out, String contentType, long size) throws IOException {
-        StringBuilder head = new StringBuilder(128);
-        head.append("HTTP/1.1 200 OK\r\n")
-                .append("Content-Type: ").append(contentType).append("\r\n");
-        if (size >= 0) head.append("Content-Length: ").append(size).append("\r\n");
-        else head.append("Transfer-Encoding: chunked\r\n");
-        head.append("Connection: close\r\n\r\n");
-        out.write(head.toString().getBytes("US-ASCII"));
-    }
-
-    private static void writeError(OutputStream out, int code, String message) throws IOException {
-        byte[] bytes = message.getBytes("US-ASCII");
-        out.write(("HTTP/1.1 " + code + " proxy\r\nContent-Length: " + bytes.length
-                + "\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));
-        out.write(bytes);
-        out.flush();
+    private static void error(OutputStream out,int code)throws IOException{headers(out,code,"text/plain",0,null);out.flush();}
+    private static void headers(OutputStream out,int status,String type,long len,String range)throws IOException{
+        String h="HTTP/1.1 "+status+" proxy\r\nContent-Type: "+type+"\r\n"+
+            (range==null?"":"Content-Range: "+range+"\r\n")+
+            (len<0?"Transfer-Encoding: chunked":"Content-Length: "+len)+"\r\nConnection: close\r\n\r\n";
+        out.write(h.getBytes(StandardCharsets.US_ASCII));
     }
 }
