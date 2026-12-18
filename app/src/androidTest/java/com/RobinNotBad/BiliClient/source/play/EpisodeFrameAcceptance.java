@@ -1,0 +1,137 @@
+package com.RobinNotBad.BiliClient.source.play;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.Bitmap;
+import android.os.*;
+import android.view.View;
+import androidx.recyclerview.widget.RecyclerView;
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.source.SourceAutoActivity;
+import com.RobinNotBad.BiliClient.activity.source.SourceDetailActivity;
+import com.RobinNotBad.BiliClient.source.*;
+import com.RobinNotBad.BiliClient.source.model.*;
+import com.RobinNotBad.BiliClient.source.net.SourceHttp;
+import java.io.*;
+import java.lang.reflect.Field;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import okhttp3.*;
+
+/** Only in androidTest. Source HTTP responses are injected; the app, loopback transport,
+ * IJK decoder/player, actual screen pixels and episode click are real. Nothing contacts this domain. */
+public final class EpisodeFrameAcceptance {
+    private static final String HOST="own-media.test",ROOT="https://"+HOST;
+    private static final String PLAYER="com.RobinNotBad.BiliClient.activity.player.PlayerActivity";
+    private final Instrumentation inst; private final byte[] segment;
+    private final AtomicInteger originBytes=new AtomicInteger(),details=new AtomicInteger(),playlists=new AtomicInteger();
+    private String scenario;
+    private EpisodeFrameAcceptance(Instrumentation i)throws Exception{
+        inst=i;try(InputStream in=i.getContext().getAssets().open("owned-episode.ts")){
+            ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;
+            while((n=in.read(buf))!=-1)out.write(buf,0,n);segment=out.toByteArray();
+        }
+    }
+    public static String run(Instrumentation i,Bundle args)throws Exception{return new EpisodeFrameAcceptance(i).execute(args);}
+    private String execute(Bundle args)throws Exception{
+        if(!Build.FINGERPRINT.contains("generic")&&!Build.MODEL.toLowerCase(Locale.US).contains("emulator")&&
+                !Build.HARDWARE.contains("ranchu")&&!Build.HARDWARE.contains("goldfish"))throw new AssertionError("disposable emulator required");
+        scenario=args.getString("episodeFixture");
+        boolean auto="auto".equals(scenario);
+        boolean negative="denied".equals(scenario);
+        OkHttpClient fake=new OkHttpClient.Builder().addInterceptor(c->response(c.request())).build();
+        Field source=SourceHttp.class.getDeclaredField("client");source.setAccessible(true);
+        Field media=LocalHlsProxy.class.getDeclaredField("client");media.setAccessible(true);
+        Object oldSource=source.get(null),oldMedia=media.get(LocalHlsProxy.get());
+        List<SourceInfo> oldRules=new ArrayList<>(SourceStore.load());Activity page=null,player=null;
+        Instrumentation.ActivityMonitor monitor=null;
+        try {
+            source.set(null,fake);media.set(LocalHlsProxy.get(),fake);
+            if(negative){
+                try{LocalHlsProxy.get().prepare(ROOT+"/refused.m3u8","application/x-mpegURL",Collections.emptyMap());
+                    throw new AssertionError("refused manifest handed to playback");
+                }catch(LocalHlsProxy.PreparationException e){if(!"denied".equals(e.reason))throw new AssertionError("expected denied");}
+                if(originBytes.get()!=0)throw new AssertionError("unnecessary media request");
+                return "PASS EPISODE-DENIAL api="+Build.VERSION.SDK_INT;
+            }
+            SourceInfo info=new SourceInfo();info.id="animeko:e2e:"+scenario;info.name="Fixture";info.factoryId="web-selector";
+            info.rawConfig="{\"factoryId\":\"web-selector\",\"version\":2,\"arguments\":{\"name\":\"Fixture\",\"searchConfig\":{\"searchUrl\":\"https://own-media.test/search?q={keyword}\",\"channelFormatId\":\"no-channel\",\"selectorChannelFormatNoChannel\":{\"selectEpisodes\":\"a.episode\"}}}}";
+            SourceStore.save(Collections.singletonList(info));SourceManager.get().clearSearchCache();
+            SourceSubject show=new SourceSubject();show.sourceId=info.id;show.sourceName=info.name;
+            show.title="Owned Fixture";show.detailUrl=ROOT+"/detail";
+            String scope=SourcePreferenceStore.scopeOf(info,show);
+            SourcePreferenceStore.setAutoChannel(scope,false);
+            Intent open;
+            if(auto){
+                open=new Intent(inst.getTargetContext(),SourceAutoActivity.class);
+                open.putExtra(SourceAutoActivity.EXTRA_TITLE,show.title);
+                open.putExtra(SourceAutoActivity.EXTRA_SUBJECTS,new ArrayList<>(Collections.singletonList(show)));
+            }else{
+                open=new Intent(inst.getTargetContext(),SourceDetailActivity.class);
+                open.putExtra(SourceDetailActivity.EXTRA_SOURCE_ID,info.id);open.putExtra(SourceDetailActivity.EXTRA_SUBJECT,show);
+            }
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);page=inst.startActivitySync(open);
+            final Activity visible=page;boolean[] clicked={false};long end=SystemClock.elapsedRealtime()+18000;
+            monitor=inst.addMonitor(PLAYER,null,false);
+            while(!clicked[0] && SystemClock.elapsedRealtime()<end){
+                inst.runOnMainSync(()->{RecyclerView recycler=visible.findViewById(R.id.recycler);
+                    if(recycler==null)return;RecyclerView.ViewHolder row=recycler.findViewHolderForAdapterPosition(0);
+                    if(row!=null && row.itemView.isShown())clicked[0]=row.itemView.performClick();});
+                if(!clicked[0])SystemClock.sleep(100);
+            }
+            if(!clicked[0])throw new AssertionError("episode row unavailable; detail requests="+details.get());
+            long start=SystemClock.elapsedRealtime();player=inst.waitForMonitorWithTimeout(monitor,24000);
+            if(player==null)throw new AssertionError("no player handoff; manifest requests="+playlists.get());
+            end=SystemClock.elapsedRealtime()+20000;
+            do{
+                Bitmap image=inst.getUiAutomation().takeScreenshot();boolean green=false;
+                if(image!=null){int yes=0,total=0;
+                    for(int y=image.getHeight()/5;y<image.getHeight()*4/5;y+=4)
+                        for(int x=image.getWidth()/5;x<image.getWidth()*4/5;x+=4){
+                            int p=image.getPixel(x,y),g=(p>>>8)&255,r=(p>>>16)&255,b=p&255;
+                            if(g>100 && g>r*2 && g>b*2)yes++;total++;}
+                    green=total>0 && yes*10>total;image.recycle();}
+                if(green && originBytes.get()>0 && playlists.get()>0 && details.get()>0)
+                    return "PASS EPISODE-PIXELS lane="+scenario+" api="+Build.VERSION.SDK_INT+" tapToObservedMs="+(SystemClock.elapsedRealtime()-start)
+                            +" manifestRequests="+playlists.get()+" segmentBytes="+originBytes.get();
+                SystemClock.sleep(120);
+            }while(SystemClock.elapsedRealtime()<end);
+            throw new AssertionError("no fixture pixels; segmentBytes="+originBytes.get()+" manifestRequests="+playlists.get());
+        }finally{
+            if(monitor!=null)inst.removeMonitor(monitor);
+            final Activity p=player,entry=page;
+            inst.runOnMainSync(()->{if(p!=null)p.finish();if(entry!=null)entry.finish();});
+            source.set(null,oldSource);media.set(LocalHlsProxy.get(),oldMedia);SourceStore.save(oldRules);
+        }
+    }
+    private Response response(Request r)throws IOException{
+        if(!HOST.equals(r.url().host()))throw new IOException("fixture host mismatch");
+        String path=r.url().encodedPath();String type="text/plain";byte[] body;int code=200;String contentRange=null;
+        if(path.equals("/detail")){
+            details.incrementAndGet();type="text/html";
+            body=("<html><body><a class='episode' href='/master.m3u8'>第1集</a></body></html>").getBytes("UTF-8");
+        }else if(path.equals("/refused.m3u8")){code=403;body=new byte[0];}
+        else if(path.equals("/master.m3u8")){
+            playlists.incrementAndGet();type="application/vnd.apple.mpegurl";
+            body="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=120000\nchild/playlist\n".getBytes("UTF-8");
+        }else if(path.equals("/child/playlist")){
+            playlists.incrementAndGet();type="application/vnd.apple.mpegurl";
+            StringBuilder b=new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n");
+            for(int i=0;i<1018;i++)b.append("#EXTINF:4.0,\n").append(i==1017?"opaque":("s"+i+".ts")).append('\n');
+            body=b.append("#EXT-X-ENDLIST\n").toString().getBytes("UTF-8");
+        }else if(path.matches("/child/(s[0-9]+\\.ts|opaque)")){
+            type="video/mp2t";body=segment;
+            String value=r.header("Range");
+            if(value!=null && value.matches("bytes=[0-9]+-[0-9]*")){
+                String[] bounds=value.substring(6).split("-",-1);
+                int from=(int)Math.min(Long.parseLong(bounds[0]),segment.length),end=(int)(bounds[1].isEmpty()?segment.length-1:Math.min(segment.length-1,Long.parseLong(bounds[1])));
+                if(from>end){code=416;body=new byte[0];}
+                else{code=206;body=Arrays.copyOfRange(segment,from,end+1);contentRange="bytes "+from+"-"+end+"/"+segment.length;}
+            }
+            if(path.endsWith(".ts"))originBytes.addAndGet(body.length);
+        }else{code=404;body=new byte[0];}
+        Response.Builder out=new Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
+                .header("Content-Type",type).body(ResponseBody.create(MediaType.parse(type),body));
+        if(contentRange!=null)out.header("Content-Range",contentRange);return out.build();
+    }
+}

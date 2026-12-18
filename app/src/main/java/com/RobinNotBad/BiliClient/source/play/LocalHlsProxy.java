@@ -79,7 +79,7 @@ public final class LocalHlsProxy {
     private String local(){return "http://127.0.0.1:"+server.getLocalPort();}
     private static void check(String url) throws PreparationException {
         HttpUrl u=url==null?null:HttpUrl.parse(url);
-        if(u==null || !UrlGuard.isAllowed(url) || !u.username().isEmpty() || !u.password().isEmpty())
+        if(u==null || !u.isHttps() || !UrlGuard.isAllowed(url) || !u.username().isEmpty() || !u.password().isEmpty())
             throw new PreparationException("denied");
     }
     private Response open(String input,HlsSessionRegistry.Session session,String range,long until) throws IOException {
