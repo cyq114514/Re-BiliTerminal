@@ -1,0 +1,95 @@
+name: Animeko episode playback acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/animeko-playback-acceptance, feature/animeko-third-party-rewrite]
+    paths:
+      - '.github/workflows/animeko-playback-acceptance.yml'
+      - 'scripts/animeko-qa/**'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/source/**'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/source/**'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/source/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/animeko-playback-acceptance.yml'
+      - 'scripts/animeko-qa/**'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/source/**'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/source/**'
+permissions:
+  contents: read
+concurrency:
+  group: third-qa-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Build tested fixture and signed-out emulator APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: bash scripts/ci-prepare-sdk.sh
+      - name: Generate own green H.264 + AAC clip, in test APK only
+        run: |
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
+          mkdir -p app/src/androidTest/assets
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=lime:s=256x144:r=12 -f lavfi -i sine=frequency=440 -t 4 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 12 -c:a aac -f mpegts app/src/androidTest/assets/owned-episode.ts
+      - run: ./gradlew -PkitkatIjkTest :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - run: |
+          mkdir third-qa-apks
+          cp app/build/outputs/apk/debug/app-debug.apk third-qa-apks/debug.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk third-qa-apks/tests.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-qa-apks
+          path: third-qa-apks/
+          retention-days: 2
+  playback:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 19, target: default, profile: 'Nexus One', shape: kitkat }
+          - { api: 21, target: default, profile: 'Nexus One', shape: lollipop }
+          - { api: 28, target: android-wear, profile: wearos_small_round, shape: round }
+          - { api: 28, target: android-wear, profile: wearos_square, shape: square }
+    name: Click manual and auto episodes (${{ matrix.shape }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 36
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: third-qa-apks
+          path: third-qa-apks/
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86
+          profile: ${{ matrix.profile }}
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: bash scripts/animeko-qa/run-device.sh ${{ matrix.api }} ${{ matrix.shape }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: episode-results-${{ matrix.shape }}
+          path: third-qa-results/
+          if-no-files-found: warn
+          retention-days: 7

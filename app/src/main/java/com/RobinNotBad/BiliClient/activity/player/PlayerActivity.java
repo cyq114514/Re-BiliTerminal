@@ -394,6 +394,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean thirdAutoRetry = false;
     /** 已经请求过自动换线：finish() 时把失败标记带回上一页，且避免错误码重复触发 */
     private boolean thirdAutoRetryRequested = false;
+    private boolean thirdFirstFrameConfirmed;
+    private long thirdSessionSequence;
     /** 第三方弹幕匹配参数（番剧名 + 集号）；为空表示不尝试 */
     private String thirdDanmakuTitle = "";
     private int thirdDanmakuEpisode = 0;
@@ -860,6 +862,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 || !thirdPartyHeaders.isEmpty();
         thirdDanmakuTitle = intent.getStringExtra("third_danmaku_title");
         if (thirdDanmakuTitle == null) thirdDanmakuTitle = "";
+        thirdSessionSequence = intent.getLongExtra("third_session_seq", 0L);
         thirdChannelKey = intent.getStringExtra("third_channel_key");
         if (thirdChannelKey == null) thirdChannelKey = "";
         thirdAutoRetry = intent.getBooleanExtra("third_auto_retry", false);
@@ -3537,8 +3540,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             clearBuffering();
             String EReport = "播放器可能遇到错误！\n错误码：" + what + "\n附加：" + extra;
             //日志里补上地址摘要（不带 query/token）与来源标记，toast 文案保持原样不变
-            Logu.e("ijk-err", EReport
-                    + " | 第三方=" + isThirdPartyPlayback
+            Logu.e("ijk-err", isThirdPartyPlayback ? EReport + " | 来源=第三方"
+                    : EReport + " | 第三方=" + isThirdPartyPlayback
                     + " | url=" + com.RobinNotBad.BiliClient.source.resolve.MediaUrls.summarize(video_url)
                     + " | 头=" + thirdPartyHeaders.keySet());
             dashCoreEvent("native_error", what, extra, 0);
@@ -3554,6 +3557,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //第三方线路实测播不了：自动屏蔽，返回选集页后这条不会再出现，也不再为它等超时。
             //屏蔽有 12h 期限且可在选集页「恢复」，一次 CDN 抖动不会永久丢线路。
             if (isThirdPartyPlayback && !thirdChannelKey.isEmpty()) {
+                Logu.w("third-session", "session=" + thirdSessionSequence + " stage=render result=native_error code=" + what);
                 com.RobinNotBad.BiliClient.source.SourceChannelHealth.get()
                         .notePlaybackFailure(thirdChannelKey);
                 //自动选线：这条已屏蔽，直接回选集页让引擎换下一条重试同一集。
@@ -3646,6 +3650,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
                 }
                 if (what == IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    if (isThirdPartyPlayback && !thirdFirstFrameConfirmed && !thirdAutoRetryRequested
+                            && !thirdChannelKey.isEmpty()) {
+                        thirdFirstFrameConfirmed = true;
+                        com.RobinNotBad.BiliClient.source.SourceChannelHealth.get().noteSuccess(thirdChannelKey);
+                        Logu.w("third-session", "session=" + thirdSessionSequence + " stage=render result=first_frame");
+                    }
                     if (waitingForFrame) {
                         waitingForFrame = false;
                         dashCoreEvent("video_render_notification", SystemClock.elapsedRealtime() - prepareStarted, 0, 0);
@@ -6442,6 +6452,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onDestroy() {
+        if (isThirdPartyPlayback && isFinishing() && getIntent().hasExtra("third_prepared_hls"))
+            com.RobinNotBad.BiliClient.source.play.LocalHlsProxy.get().discard(getIntent().getStringExtra("third_prepared_hls"));
         hideBatteryAudioOffer();
         onlineReleaseWait.cancel();
         startup.cancel();

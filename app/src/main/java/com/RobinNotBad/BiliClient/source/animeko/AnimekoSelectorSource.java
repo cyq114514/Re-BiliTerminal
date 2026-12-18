@@ -98,26 +98,26 @@ public class AnimekoSelectorSource implements ThirdPartySource {
 
         String format = config.search.subjectFormatId == null ? "a"
                 : config.search.subjectFormatId.trim();
-        //诊断日志：完整 URL + 关键词 + 格式。搜索词是用户自己输入的、不含凭证，
-        //出问题时没有这一行就无法判断「URL 拼错」还是「站点返回壳页」
-        Logu.d("third-diag", info.name + " 搜索 格式=" + format + " 关键词=[" + cleaned + "] URL=" + url);
+        Logu.d("third-diag", "开始搜索（已省略关键词和地址）");
         try {
             if ("json-path-indexed".equals(format)) return searchFromJson(url);
 
             //HTML 只抓一次：主格式、备用格式、通用兜底共用同一份文档，避免同一页请求 2~3 次
             WebFetch.Html page = WebFetch.getHtml(url, requestHeaders(), info.name,
                     SourceException.Phase.SEARCH, RuleLimits.SEARCH_TIMEOUT_MS);
+            if (!page.httpOk()) throw SourceException.http(info.name, SourceException.Phase.SEARCH, page.code);
             if (!page.hasDocument()) {
                 throw new SourceException(SourceException.Phase.SEARCH, SourceException.Kind.PARSE,
                         info.name, page.failureReason());
             }
             Document document = page.document;
+            String pageUrl = document.baseUri().isEmpty() ? url : document.baseUri();
             List<SourceSubject> subjects = null;
             SourceException primary = null;
             try {
                 subjects = "a".equals(format)
-                        ? searchFromAnchors(document, url)
-                        : searchFromIndexed(document, url);
+                        ? searchFromAnchors(document, pageUrl)
+                        : searchFromIndexed(document, pageUrl);
             } catch (SourceException e) {
                 primary = e;
             }
@@ -127,8 +127,8 @@ public class AnimekoSelectorSource implements ThirdPartySource {
             //站点改版常常只是「a 的结构变了、indexed 的还活着」
             try {
                 List<SourceSubject> alternate = "a".equals(format)
-                        ? (hasIndexedSelectors() ? searchFromIndexed(document, url) : null)
-                        : (hasAnchorSelector() ? searchFromAnchors(document, url) : null);
+                        ? (hasIndexedSelectors() ? searchFromIndexed(document, pageUrl) : null)
+                        : (hasAnchorSelector() ? searchFromAnchors(document, pageUrl) : null);
                 if (alternate != null && !alternate.isEmpty()) {
                     Logu.d("third-diag", info.name + " 备用条目格式命中 " + alternate.size() + " 条");
                     return alternate;
@@ -141,12 +141,16 @@ public class AnimekoSelectorSource implements ThirdPartySource {
             //代价是可能混入侧栏的其它作品，所以日志里明确标「兜底」。
             //只在 2xx 上启用：403/503 的反爬壳页往往带着全站导航，那会把侧栏链接当成搜索结果
             if (page.httpOk()) {
-                List<SourceSubject> generic = searchGenericAnchors(document, url);
+                List<SourceSubject> generic = searchGenericAnchors(document, pageUrl);
                 if (!generic.isEmpty()) {
                     Logu.d("third-diag", info.name + " 通用兜底命中 " + generic.size() + " 条");
                     return generic;
                 }
             }
+            // Only an explicit empty-state marker is evidence of no matches; a broken selector
+            // or a challenge shell is not a successful empty search.
+            if ((primary == null || primary.kind == SourceException.Kind.PARSE) && explicitEmpty(document))
+                return java.util.Collections.emptyList();
             if (primary != null) {
                 //页面本身就被拒（403/429…）时优先报状态码：这时「选择器没命中」只是次生现象
                 if (!page.httpOk())
@@ -161,11 +165,19 @@ public class AnimekoSelectorSource implements ThirdPartySource {
             throw e;
         } catch (IllegalArgumentException e) {
             throw new SourceException(SourceException.Phase.SEARCH, SourceException.Kind.CONFIG,
-                    info.name, "规则配置错误：" + e.getMessage(), e);
+                    info.name, "规则配置错误", e);
         } catch (Throwable t) {
             throw new SourceException(SourceException.Phase.SEARCH, SourceException.Kind.PARSE,
-                    info.name, "搜索结果解析失败：" + t.getMessage(), t);
+                    info.name, "搜索结果解析失败", t);
         }
+    }
+
+    static boolean explicitEmpty(Document document) {
+        for (Element node : document.select(".empty, .empty-state, .no-results, .no-result, .search-empty, [role=status]")) {
+            String text = node.text().trim().toLowerCase(java.util.Locale.ROOT);
+            if (text.matches("(?s).{0,32}(没有找到|未找到|无搜索结果|暂无搜索结果|没有搜索结果|no results|nothing found).{0,32}")) return true;
+        }
+        return false;
     }
 
     private boolean hasIndexedSelectors() {
@@ -219,9 +231,7 @@ public class AnimekoSelectorSource implements ThirdPartySource {
             throw SourceException.config(info.name, "条目格式 a 缺少 selectLists");
         List<Element> anchors = document.select(selector);
         //诊断日志：选择器命中数与文档长度是判断「站点改版 / 反爬壳页 / 选择器写错」的唯一线索
-        Logu.d("third-diag", info.name + " a分支 命中=" + anchors.size()
-                + " 文档=" + (document == null ? 0 : document.outerHtml().length())
-                + " 选择器=" + selector);
+        Logu.d("third-diag", info.name + " a分支 命中=" + anchors.size());
         List<SourceSubject> subjects = new ArrayList<>();
         String root = siteRoot(url);
         for (Element anchor : anchors) {
@@ -244,31 +254,15 @@ public class AnimekoSelectorSource implements ThirdPartySource {
         if (linkSelector == null || linkSelector.trim().isEmpty())
             throw SourceException.config(info.name, "条目格式 indexed 缺少 selectLinks");
 
-        List<String> names = new ArrayList<>();
-        for (Element element : document.select(nameSelector)) {
-            String text = element.text();
-            if (text != null && !text.trim().isEmpty()) names.add(text.trim());
-        }
-        List<String> links = new ArrayList<>();
-        List<Element> linkElements = new ArrayList<>();
-        for (Element element : document.select(linkSelector)) {
-            String href = element.attr("href");
-            if (href != null && !href.trim().isEmpty()) {
-                links.add(href.trim());
-                linkElements.add(element);
-            }
-        }
-
-        Logu.d("third-diag", info.name + " indexed分支 名称=" + names.size()
-                + " 链接=" + links.size() + " 文档=" + document.outerHtml().length()
-                + " 名称选择器=" + nameSelector + " 链接选择器=" + linkSelector);
+        List<Element> names = document.select(nameSelector);
+        List<Element> links = document.select(linkSelector);
+        if (names.size() != links.size()) throw new SourceException(SourceException.Phase.SEARCH,
+                SourceException.Kind.PARSE, info.name, "名称与链接数量不一致");
         List<SourceSubject> subjects = new ArrayList<>();
-        int size = Math.min(names.size(), links.size());
         String root = siteRoot(url);
-        for (int i = 0; i < size && subjects.size() < RuleLimits.MAX_SEARCH_RESULTS; i++) {
-            Element linkElement = i < linkElements.size() ? linkElements.get(i) : null;
-            addSubject(subjects, names.get(i), links.get(i),
-                    linkElement == null ? "" : coverOf(linkElement), root,
+        for (int i=0; i<names.size() && subjects.size()<RuleLimits.MAX_SEARCH_RESULTS; i++) {
+            Element link = links.get(i);
+            addSubject(subjects, names.get(i).text(), link.attr("href"), coverOf(link), root,
                     config.search.selectorIndexed.linkTemplate);
         }
         checkNotEmpty(subjects);
@@ -278,6 +272,7 @@ public class AnimekoSelectorSource implements ThirdPartySource {
     private List<SourceSubject> searchFromJson(String url) throws SourceException {
         SourceHttp.Response response = WebFetch.get(url, requestHeaders(), info.name,
                 SourceException.Phase.SEARCH, RuleLimits.SEARCH_TIMEOUT_MS);
+        if (!response.isSuccessful()) throw SourceException.http(info.name,SourceException.Phase.SEARCH,response.code);
         String body = response.text();
         JsonElement root;
         try {
@@ -285,28 +280,20 @@ public class AnimekoSelectorSource implements ThirdPartySource {
         } catch (Exception e) {
             //带上状态码：403/429 时站点回的是 HTML 错误页，只报「不是 JSON」会把真正原因藏起来
             throw new SourceException(SourceException.Phase.SEARCH, SourceException.Kind.PARSE,
-                    info.name, "搜索响应不是 JSON（HTTP " + response.code + "）：" + e.getMessage(), e);
+                    info.name, "搜索响应不是 JSON（HTTP " + response.code + "）", e);
         }
         JsonPathLite linkPath = JsonPathLite.parse(config.search.selectorJsonPath.selectLinks);
         JsonPathLite namePath = JsonPathLite.parse(config.search.selectorJsonPath.selectNames);
 
-        List<String> links = new ArrayList<>();
-        for (JsonElement element : linkPath.read(root)) {
-            String value = JsonPathLite.firstScalar(element);
-            if (!value.isEmpty()) links.add(value);
-        }
-        List<String> names = new ArrayList<>();
-        for (JsonElement element : namePath.read(root)) {
-            String value = JsonPathLite.firstScalar(element);
-            if (!value.isEmpty()) names.add(value);
-        }
-
+        JsonPathLite.Column links = linkPath.column(root);
+        JsonPathLite.Column names = namePath.column(root);
+        if (links.emptyArray && names.emptyArray) return java.util.Collections.emptyList();
+        if (links.cells.size() != names.cells.size()) throw new SourceException(
+                SourceException.Phase.SEARCH, SourceException.Kind.PARSE, info.name, "名称与链接数量不一致");
         List<SourceSubject> subjects = new ArrayList<>();
-        int size = Math.min(names.size(), links.size());
-        String root2 = siteRoot(url);
-        for (int i = 0; i < size && subjects.size() < RuleLimits.MAX_SEARCH_RESULTS; i++) {
-            //JSON 结果里没有封面字段（订阅里也没有约定），留空由调用方退回 Bangumi 封面
-            addSubject(subjects, names.get(i), links.get(i), "", root2,
+        String base = siteRoot(response.finalUrl == null || response.finalUrl.isEmpty() ? url : response.finalUrl);
+        for (int i=0; i<names.cells.size() && subjects.size()<RuleLimits.MAX_SEARCH_RESULTS; i++) {
+            addSubject(subjects, names.cells.get(i), links.cells.get(i), "", base,
                     config.search.selectorJsonPath.linkTemplate);
         }
         checkNotEmpty(subjects);
@@ -316,19 +303,14 @@ public class AnimekoSelectorSource implements ThirdPartySource {
     private void addSubject(List<SourceSubject> out, String name, String rawHref, String coverRaw,
                             String root, String linkTemplate) {
         if (name == null || name.trim().isEmpty()) {
-            Logu.d("third-diag", info.name + " 丢弃条目：名称为空");
             return;
         }
         if (rawHref == null || rawHref.trim().isEmpty()) {
-            Logu.d("third-diag", info.name + " 丢弃条目：链接为空 名称=" + name);
             return;
         }
         String templated = Templates.replaceValue(linkTemplate, rawHref.trim());
         String full = UrlGuard.resolveFromRoot(root, templated);
         if (UrlGuard.check(full) != null) {
-            //带上原始 href 与 base，才能看出是相对路径基准错了还是协议不对
-            Logu.d("third-diag", info.name + " 丢弃条目：链接非法 raw=" + rawHref
-                    + " full=[" + full + "] base=" + root);
             return;
         }
         SourceSubject subject = new SourceSubject();
@@ -387,6 +369,7 @@ public class AnimekoSelectorSource implements ThirdPartySource {
         throttle();
         WebFetch.Html fetched = WebFetch.getHtml(subject.detailUrl, requestHeaders(), info.name,
                 SourceException.Phase.CHANNEL, RuleLimits.RESOLVE_PAGE_TIMEOUT_MS);
+        if (!fetched.httpOk()) throw SourceException.http(info.name,SourceException.Phase.CHANNEL,fetched.code);
         if (!fetched.hasDocument()) {
             throw new SourceException(SourceException.Phase.CHANNEL, SourceException.Kind.PARSE,
                     info.name, fetched.failureReason());
@@ -403,10 +386,10 @@ public class AnimekoSelectorSource implements ThirdPartySource {
             throw e;
         } catch (IllegalArgumentException e) {
             throw new SourceException(SourceException.Phase.CHANNEL, SourceException.Kind.CONFIG,
-                    info.name, "规则配置错误：" + e.getMessage(), e);
+                    info.name, "规则配置错误", e);
         } catch (Throwable t) {
             throw new SourceException(SourceException.Phase.CHANNEL, SourceException.Kind.PARSE,
-                    info.name, "线路解析失败：" + t.getMessage(), t);
+                    info.name, "线路解析失败", t);
         }
         if (channels.isEmpty())
             throw new SourceException(SourceException.Phase.CHANNEL, SourceException.Kind.PARSE,
@@ -442,8 +425,7 @@ public class AnimekoSelectorSource implements ThirdPartySource {
         List<Element> lists = page.select(cf.selectEpisodeLists);
         //诊断日志：线路名/剧集容器的命中数，是判断「站点改版」还是「规则写错」的直接依据
         Logu.d("third-diag", info.name + " 线路 名称=" + nameElements.size()
-                + " 剧集容器=" + lists.size() + " 文档=" + page.outerHtml().length()
-                + " 线路选择器=" + cf.selectChannelNames);
+                + " 剧集容器=" + lists.size());
         List<SourceChannel> channels = new ArrayList<>();
         int size = Math.min(lists.size(), labels.size());
         for (int i = 0; i < size && channels.size() < RuleLimits.MAX_CHANNELS; i++) {
@@ -474,8 +456,7 @@ public class AnimekoSelectorSource implements ThirdPartySource {
             throw SourceException.config(info.name, "no-channel 缺少 selectEpisodes");
         List<SourceEpisode> episodes = collectEpisodes(page, cf.selectEpisodes,
                 cf.selectEpisodeLinks, cf.matchEpisodeSortFromName, subject);
-        Logu.d("third-diag", info.name + " 无线路 剧集=" + episodes.size()
-                + " 文档=" + page.outerHtml().length() + " 选择器=" + cf.selectEpisodes);
+        Logu.d("third-diag", info.name + " 无线路 剧集=" + episodes.size());
         List<SourceChannel> channels = new ArrayList<>();
         if (episodes.isEmpty()) return channels;
         SourceChannel channel = new SourceChannel(info.id + "|" + subject.key() + "|0",
@@ -495,7 +476,7 @@ public class AnimekoSelectorSource implements ThirdPartySource {
         if (linksSelector != null && !linksSelector.trim().isEmpty()) {
             for (Element element : scope.select(linksSelector)) {
                 String href = element.attr("href");
-                if (href != null && !href.trim().isEmpty()) overrideLinks.add(href.trim());
+                overrideLinks.add(href == null ? "" : href.trim());
             }
         }
         List<SourceEpisode> episodes = new ArrayList<>();
@@ -504,8 +485,10 @@ public class AnimekoSelectorSource implements ThirdPartySource {
             Element element = episodeElements.get(i);
             String name = element.text();
             name = name == null ? "" : name.trim();
-            String href = i < overrideLinks.size() ? overrideLinks.get(i) : element.attr("href");
-            String playUrl = UrlGuard.resolveFromDirectory(subject.detailUrl, href);
+            String href = linksSelector == null || linksSelector.trim().isEmpty() ? element.attr("href")
+                    : i < overrideLinks.size() ? overrideLinks.get(i) : "";
+            if (href == null || href.trim().isEmpty()) continue;
+            String playUrl = UrlGuard.resolveFromDirectory(scope.baseUri().isEmpty() ? subject.detailUrl : scope.baseUri(), href);
             if (playUrl == null || playUrl.isEmpty()) continue;
             if (UrlGuard.check(playUrl) != null) continue;
 

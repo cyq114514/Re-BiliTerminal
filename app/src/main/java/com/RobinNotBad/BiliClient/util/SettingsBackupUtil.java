@@ -177,6 +177,13 @@ public final class SettingsBackupUtil {
             if (sp == null) return -1;
             JSONObject types = root.optJSONObject(TYPES_KEY);
             SharedPreferences.Editor ed = sp.edit();
+            final boolean hasCatalog = root.has("third_sources_v1");
+            if (hasCatalog) {
+                Object catalog = root.get("third_sources_v1");
+                if (!(catalog instanceof String) || !(new org.json.JSONTokener((String) catalog).nextValue() instanceof org.json.JSONArray))
+                    return -1; // Never replace a working catalog with a mistyped/corrupt one.
+                if (root.has("third_sources_seeded_v1") && !(root.get("third_sources_seeded_v1") instanceof Boolean)) return -1;
+            }
             java.util.Iterator<String> keys = root.keys();
             int count = 0;
             int skipped = 0;
@@ -219,14 +226,19 @@ public final class SettingsBackupUtil {
             //保存类型快照供启动自愈；旧备份没有元数据则清掉过期快照
             if (types != null) ed.putString(SNAPSHOT_KEY, types.toString());
             else ed.remove(SNAPSHOT_KEY);
+            if (hasCatalog && !root.has("third_sources_seeded_v1")) ed.putBoolean("third_sources_seeded_v1", true);
             ed.apply();
+            if (hasCatalog) {
+                com.RobinNotBad.BiliClient.source.SourceStore.invalidateCache();
+                com.RobinNotBad.BiliClient.source.SourceManager.get().resetCatalogState();
+            }
             if (skippedOut != null && skippedOut.length > 0) skippedOut[0] = skipped;
             Logu.d("设置导入", "已导入 " + count + " 项（含类型元数据 "
                     + (types == null ? "无" : "有") + "），跳过无对应项 " + skipped
                     + (skippedKeys.isEmpty() ? "" : "：" + skippedKeys));
             return count;
         } catch (Throwable t) {
-            Logu.e("导入设置失败", String.valueOf(t));
+            Logu.e("导入设置失败", t.getClass().getSimpleName());
             return -1;
         }
     }

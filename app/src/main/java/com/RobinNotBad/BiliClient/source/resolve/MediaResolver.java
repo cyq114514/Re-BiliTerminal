@@ -34,6 +34,8 @@ public final class MediaResolver {
 
     public static final class Outcome {
         public SourceMedia media;
+        public int httpStatus;
+        public SourceException.Kind errorKind;
         /** 失败原因（人类可读，不含完整 URL） */
         public String reason = "";
         /** true 表示「纯 HTTP 这一级确实找不到，需要网页嗅探才有机会」 */
@@ -81,10 +83,17 @@ public final class MediaResolver {
 
         Scanned scanned;
         try {
-            scanned = scanPage(pageUrl, rule, name);
+            scanned = scanPage(pageUrl, pageUrl, rule, name);
         } catch (SourceException e) {
-            outcome.reason = e.userMessage();
+            outcome.errorKind = e.kind;
+            outcome.httpStatus = e.httpStatus;
+            outcome.reason = "播放页请求失败";
             Logu.w("third-resolve", "stage=fetch error=" + e.kind);
+            return outcome;
+        }
+        outcome.httpStatus = scanned.code;
+        if (!scanned.httpOk()) {
+            outcome.reason = "播放页请求失败（HTTP " + scanned.code + "）";
             return outcome;
         }
         if (scanned.result.mediaUrl != null && !scanned.result.mediaUrl.isEmpty()) {
@@ -102,7 +111,12 @@ public final class MediaResolver {
             if (followed >= 1) break;
             followed++;
             try {
-                Scanned inner = scanPage(nested, rule, name);
+                Scanned inner = scanPage(nested, pageUrl, rule, name);
+                if (!inner.httpOk()) {
+                    outcome.httpStatus = inner.code;
+                    outcome.reason = "嵌套播放页请求失败（HTTP " + inner.code + "）";
+                    return outcome;
+                }
                 if (inner.result.mediaUrl != null && !inner.result.mediaUrl.isEmpty()) {
                     outcome.media = build(info, subject, channel, episode, inner.result.mediaUrl, rule);
                     reportSuccess(outcome.media, "嵌套页:" + inner.result.via);
@@ -111,14 +125,16 @@ public final class MediaResolver {
                 for (String deeper : inner.result.nestedUrls) {
                     if (!outcome.nestedUrls.contains(deeper)) outcome.nestedUrls.add(deeper);
                 }
-            } catch (SourceException ignored) {
-                //一层失败继续下一层，不把整次解析判死
+            } catch (SourceException e) {
+                outcome.errorKind = e.kind;
+                outcome.httpStatus = e.httpStatus;
+                outcome.reason = "嵌套播放页请求失败";
+                return outcome;
             }
         }
 
-        //404/410 是「这一集确实没了」，开 WebView 只会白等 15 秒；其余（含 403/5xx）都值得再试
-        outcome.needWebView = scanned.code != 404 && scanned.code != 410;
-        //非 2xx 也允许走到这里（WebFetch 不再按状态码判死）：但既然没扫出地址，
+        // Only a successful ordinary document can use the optional WebView resolver.
+        outcome.needWebView = true;
         //上屏原因要带上状态码，否则「页面里没有地址」会把 403 掩盖成「站点改版」
         outcome.reason = scanned.httpOk()
                 ? "页面里没有可直接播放的地址（多数站点要等脚本执行后才有流）"
@@ -161,7 +177,7 @@ public final class MediaResolver {
                 + " mime=" + media.mimeType);
     }
 
-    private static Scanned scanPage(String url, MediaRule rule, String sourceName)
+    private static Scanned scanPage(String url, String cookieOrigin, MediaRule rule, String sourceName)
             throws SourceException {
         Map<String, String> headers = new LinkedHashMap<>();
         String ua = rule.playPageUserAgent();
@@ -169,13 +185,14 @@ public final class MediaResolver {
         String origin = UrlGuard.originOf(url);
         if (!origin.isEmpty()) headers.put("Referer", origin + "/");
         String cookies = rule.playPageCookies();
-        if (cookies != null && !cookies.trim().isEmpty())
+        if (cookies != null && !cookies.trim().isEmpty() && sameHttpsOrigin(cookieOrigin, url))
             headers.put("Cookie", cookies.trim().replace('\n', ';'));
         //刻意拿原始文本而不是 jsoup 重新序列化后的 DOM：脚本里的 `\/`、未闭合标签
         //会在序列化时被改写，正则反而抓不到原样的地址
         SourceHttp.Response response = WebFetch.get(url, headers, sourceName,
                 SourceException.Phase.RESOLVE, RuleLimits.RESOLVE_PAGE_TIMEOUT_MS);
-        return new Scanned(scanResponse(response, url, rule), response.code);
+        return new Scanned(response.code >= 200 && response.code < 300
+                ? scanResponse(response, url, rule) : new HtmlVideoScanner.Result(), response.code);
     }
 
     /** A relative reference belongs to the page that was actually received after redirects. */
@@ -217,6 +234,7 @@ public final class MediaResolver {
             Map<String, String> headers = rule.videoHeaders();
             if (headers != null) {
                 for (Map.Entry<String, String> entry : headers.entrySet())
+                    if ("Cookie".equalsIgnoreCase(entry.getKey()) && !sameHttpsOrigin(episode.pageUrl, mediaUrl)) continue;
                     media.addHeader(entry.getKey(), entry.getValue());
             }
         }
@@ -226,6 +244,11 @@ public final class MediaResolver {
             if (!origin.isEmpty()) media.addHeader("Referer", origin + "/");
         }
         return media;
+    }
+
+    static boolean sameHttpsOrigin(String a, String b) {
+        String origin = UrlGuard.originOf(a);
+        return origin.startsWith("https://") && origin.equals(UrlGuard.originOf(b));
     }
 
     private static String mimeOf(String url) {

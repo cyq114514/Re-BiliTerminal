@@ -13,6 +13,7 @@ import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.adapter.source.SourceSubjectAdapter;
 import com.RobinNotBad.BiliClient.api.BgmApi;
 import com.RobinNotBad.BiliClient.source.SourceManager;
+import com.RobinNotBad.BiliClient.source.SubjectSearchPlan;
 import com.RobinNotBad.BiliClient.source.SourceSearchTask;
 import com.RobinNotBad.BiliClient.source.model.SourceException;
 import com.RobinNotBad.BiliClient.source.model.SourceInfo;
@@ -57,9 +58,7 @@ public class SourceMatchActivity extends InstanceActivity {
     private int generation = 0;
     private int totalSources = 0;
     private String lastError = "";
-    private boolean retriedWithOriginal = false;
-    /** 被相关性过滤掉的候选数（站点返回整页无关内容时用来解释「为什么没结果」） */
-    private int filteredCount = 0;
+
     /** 是否已点过「搜索全部源」：之后同页搜索不再套 24 源上限 */
     private boolean searchAll = false;
     private TextView btnAll;
@@ -147,7 +146,6 @@ public class SourceMatchActivity extends InstanceActivity {
         foundSubjects.clear();
         if (btnAuto != null) btnAuto.setVisibility(View.GONE);
         lastError = "";
-        filteredCount = 0;
         List<SourceInfo> sources = searchAll
                 ? SourceManager.get().enabled()
                 : SourceManager.get().searchable();
@@ -157,41 +155,27 @@ public class SourceMatchActivity extends InstanceActivity {
             sources = new ArrayList<>(sources.subList(0, DEFAULT_SOURCE_LIMIT));
         totalSources = sources.size();
         if (sources.isEmpty()) {
-            showEmpty(getString(R.string.source_search_no_source));
+            showEmpty(!searchAll && !SourceManager.get().enabled().isEmpty()
+                    ? "已启用的源暂时不可用，可稍后重试或查看源管理"
+                    : getString(R.string.source_search_no_source));
             return;
         }
         emptyTip.setVisibility(View.GONE);
         recycler.setVisibility(View.VISIBLE);
         statusText.setText(getString(R.string.source_match_running, kw, 0, totalSources));
 
-        task = new SourceSearchTask(kw, sources, new SourceSearchTask.Listener() {
+        task = new SourceSearchTask(SubjectSearchPlan.catalog(kw, title, original, !manual), sources, new SourceSearchTask.Listener() {
             @Override
             public void onSourceResult(SourceInfo info, List<SourceSubject> subjects,
                                        SourceException error, long costMs, int done, int total) {
                 if (isFinishing() || myGeneration != generation) return;
+                if (error != null) lastError = error.userMessage();
+                else if (subjects != null) {
+                    for (SourceSubject row : subjects) addFoundSubject(row);
+                    adapter.addAll(subjects);
+                }
                 statusText.setText(getString(R.string.source_match_running, kw, done, total)
-                        + " · " + getString(R.string.source_search_count, adapter.size())
-                        + (filteredCount > 0
-                        ? " · " + getString(R.string.source_match_filtered, filteredCount) : ""));
-                if (error != null) {
-                    lastError = error.userMessage();
-                    return;
-                }
-                //站点搜不到时会返回「最新/推荐」整页，不过滤就会像上一版那样满屏不相关
-                List<SourceSubject> relevant = new ArrayList<>();
-                if (subjects != null) {
-                    for (SourceSubject candidate : subjects) {
-                        if (candidate == null) continue;
-                        if (matches(kw, candidate.title) || matches(title, candidate.title)
-                                || matches(original, candidate.title)) {
-                            relevant.add(candidate);
-                        } else {
-                            filteredCount++;
-                        }
-                    }
-                }
-                for (SourceSubject candidate : relevant) addFoundSubject(candidate);
-                adapter.addAll(relevant);
+                        + " · " + getString(R.string.source_search_count, adapter.size()));
                 if (adapter.size() > 0) {
                     emptyTip.setVisibility(View.GONE);
                     recycler.setVisibility(View.VISIBLE);
@@ -206,19 +190,13 @@ public class SourceMatchActivity extends InstanceActivity {
                     statusText.setText(getString(R.string.source_match_done, adapter.size(), success, failed));
                     return;
                 }
-                //中文名没搜到、且有原名且还没自动重试过：用原名再试一次
-                if (!retriedWithOriginal && !original.isEmpty() && !original.equals(kw)) {
-                    retriedWithOriginal = true;
-                    search(original, false);
-                    return;
-                }
-                showEmpty(filteredCount > 0
-                        ? getString(R.string.source_match_all_filtered, filteredCount)
-                        : getString(R.string.source_match_none, lastError));
+                if (success == 0 && failed > 0) showEmpty("所有来源搜索失败：" + lastError);
+                else if (failed > 0) showEmpty("已返回的来源未匹配到作品，另有 " + failed + " 个源失败");
+                else showEmpty("源搜索完成，没有匹配到这部作品");
+
             }
         });
         task.start();
-        if (manual) retriedWithOriginal = true;
     }
 
     private void openDetail(SourceSubject subject) {
@@ -275,39 +253,11 @@ public class SourceMatchActivity extends InstanceActivity {
      * 粗判宁可放过（用户能自己挑），也不能像上一版那样把整页无关内容全放进来。
      */
     static boolean matches(String query, String candidate) {
-        String q = norm(query);
-        String c = norm(candidate);
-        if (q.isEmpty() || c.isEmpty()) return false;
-        if (c.contains(q) || q.contains(c)) return true;
-        int need = Math.min(3, q.length());
-        return longestCommonSubstring(q, c) >= need;
+        return SubjectSearchPlan.matches(query,candidate);
     }
 
-    /** 去空白与标点、转小写 */
-    static String norm(String raw) {
-        if (raw == null) return "";
-        String text = raw.replaceAll("[\\s\\p{Punct}，。、！？：；…—“”‘’《》〈〉【】（）「」『』·～]", "")
-                .toLowerCase(java.util.Locale.ROOT);
-        return text.length() > 64 ? text.substring(0, 64) : text;
-    }
-
-    /** 最长公共子串长度（O(n*m)，两边都截到 64 字符，手表上也够快） */
-    static int longestCommonSubstring(String a, String b) {
-        if (a.isEmpty() || b.isEmpty()) return 0;
-        int[] prev = new int[b.length() + 1];
-        int best = 0;
-        for (int i = 1; i <= a.length(); i++) {
-            int[] cur = new int[b.length() + 1];
-            for (int j = 1; j <= b.length(); j++) {
-                if (a.charAt(i - 1) == b.charAt(j - 1)) {
-                    cur[j] = prev[j - 1] + 1;
-                    if (cur[j] > best) best = cur[j];
-                }
-            }
-            prev = cur;
-        }
-        return best;
-    }
+    static String norm(String raw) { return SubjectSearchPlan.norm(raw); }
+    static int longestCommonSubstring(String a,String b) { return SubjectSearchPlan.longest(a,b); }
 
     private int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);

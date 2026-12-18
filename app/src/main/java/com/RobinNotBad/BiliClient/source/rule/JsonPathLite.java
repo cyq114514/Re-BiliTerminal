@@ -248,6 +248,41 @@ public final class JsonPathLite {
         }
     }
 
+    /** Row-shaped selector output. Missing fields retain their row instead of shifting later links. */
+    public static final class Column {
+        public final List<String> cells = new ArrayList<>();
+        public boolean emptyArray;
+    }
+
+    public Column column(JsonElement root) {
+        Column column = new Column();
+        List<JsonElement> nodes = new ArrayList<>();
+        if (root != null) nodes.add(root);
+        for (int i=0; i<steps.size(); i++) {
+            Step step = steps.get(i);
+            if (step instanceof Wildcard && nodes.size()==1 && nodes.get(0).isJsonArray()) {
+                JsonArray rows = nodes.get(0).getAsJsonArray();
+                column.emptyArray = rows.size()==0;
+                for (JsonElement row : rows) {
+                    List<JsonElement> values = new ArrayList<>();
+                    values.add(row);
+                    for (int j=i+1; j<steps.size(); j++) values = next(steps.get(j),values);
+                    column.cells.add(values.isEmpty() ? "" : firstScalar(values.get(0)));
+                }
+                return column;
+            }
+            nodes = next(step, nodes);
+        }
+        for (JsonElement value : nodes) column.cells.add(firstScalar(value));
+        return column;
+    }
+
+    private static List<JsonElement> next(Step step,List<JsonElement> old) {
+        List<JsonElement> out = new ArrayList<>();
+        for (JsonElement v : old) apply(step,v,out);
+        return out;
+    }
+
     /** 取第一个命中的字符串值；缺失/空返回 "" */
     public String readFirstString(JsonElement root) {
         List<JsonElement> values = read(root);

@@ -77,7 +77,7 @@ public final class SourceSubscriptions {
                 collect(root, parsed);
             }
         } catch (Exception e) {
-            parsed.error = "不是合法 JSON：" + e.getMessage();
+            parsed.error = "订阅不是合法 JSON";
         }
         if (parsed.error.isEmpty() && parsed.sources.isEmpty()) {
             parsed.error = "没有解析到任何数据源（" + parsed.summary() + "）";
@@ -132,6 +132,12 @@ public final class SourceSubscriptions {
         SourceType type = typeOf(factoryId);
         if (type == null || type == SourceType.ANIMEKO_JSON_API) {
             //json-api 的类型先占位；本端暂无实现，不冒充支持
+            parsed.skippedUnsupported++;
+            return;
+        }
+        // Legacy single-rule imports sometimes have no version. Do not reinterpret an
+        // explicitly new schema as a v2 selector, or overwrite the user's working copy.
+        if (entry.has("version") && !"2".equals(entry.optString("version",""))) {
             parsed.skippedUnsupported++;
             return;
         }
