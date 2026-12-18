@@ -4,9 +4,15 @@ import com.RobinNotBad.BiliClient.source.animeko.AnimekoMediaRule;
 import com.RobinNotBad.BiliClient.source.animeko.AnimekoSelectorConfig;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.*;
 
+// MacCmsPlayer uses Android JSONObject, which the plain JVM android.jar stubs cannot parse.
+@RunWith(RobolectricTestRunner.class)
+@Config(manifest = Config.NONE, sdk = 33, application = android.app.Application.class)
 public class DeclaredMediaTest {
     private static final String ROOT = "https://fixture.example";
     private static final String PAGE = ROOT + "/show/page";
