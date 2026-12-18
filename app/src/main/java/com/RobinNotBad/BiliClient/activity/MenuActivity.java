@@ -821,5 +821,14 @@ public class MenuActivity extends BaseActivity {
         if (keyCode == KeyEvent.KEYCODE_MENU) finish();
         return super.onKeyDown(keyCode, event);
     }
+
+    @Override
+    public void finish() {
+        super.finish();
+        //qookie 轮盘：进场/退场都由轮盘自身的中心缩放动画负责，禁用系统窗口转场，
+        //否则关闭菜单、跳转目标页时仍会叠加滑动切入/切出动画（用户反馈"还有"）。
+        //标准菜单（wheelMenu==null）保持系统默认转场不变。
+        if (wheelMenu != null) overridePendingTransition(0, 0);
+    }
 }
 

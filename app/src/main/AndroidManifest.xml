@@ -692,7 +692,7 @@
             android:label="菜单"
             android:launchMode="singleTask"
             android:screenOrientation="locked"
-            android:theme="@style/Theme.NoSwipe.AppCompat" />
+            android:theme="@style/Theme.BiliClient.Fullscreen" />
         <activity
             android:name=".activity.video.PreciousActivity"
             android:exported="false"

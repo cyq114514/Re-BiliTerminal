@@ -11,6 +11,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -463,5 +464,41 @@ public class WheelMenuViewTest {
                 org.robolectric.RuntimeEnvironment.getApplication(),
                 com.RobinNotBad.BiliClient.R.drawable.icon_qookie_close);
         assertTrue("关闭键图标应可加载", d != null);
+    }
+
+    private static String readSource(String relPath) {
+        String full = "src/main/java/com/RobinNotBad/BiliClient/" + relPath;
+        java.io.File dir = new java.io.File(System.getProperty("user.dir", ".")).getAbsoluteFile();
+        for (int up = 0; up < 6 && dir != null; up++) {
+            java.io.File direct = new java.io.File(dir, full);
+            java.io.File underApp = new java.io.File(dir, "app/" + full);
+            java.io.File found = direct.isFile() ? direct : (underApp.isFile() ? underApp : null);
+            if (found != null) {
+                try {
+                    return new String(java.nio.file.Files.readAllBytes(found.toPath()), StandardCharsets.UTF_8);
+                } catch (Exception e) {
+                    org.junit.Assert.fail("读取源码失败：" + found + " -> " + e);
+                }
+            }
+            dir = dir.getParentFile();
+        }
+        org.junit.Assert.fail("找不到源码文件：" + relPath);
+        return "";
+    }
+
+    @Test
+    public void pageTurnUsesFadeOnlyNoRotation() {
+        //用户反馈翻页"抖动"：根因是整盘绕心旋转 9° + 缩放。现改为纯 alpha 淡入，
+        //故 onDraw 的翻页转场段不得再出现 canvas.rotate / 翻页用的 canvas.scale。
+        String src = readSource("ui/widget/WheelMenuView.java");
+        int from = src.indexOf("boolean pageFading");
+        assertTrue("应存在翻页淡入分支", from > 0);
+        int to = src.indexOf("// 中心关闭键", from);
+        if (to < 0) to = src.indexOf("canvas.drawCircle(ox, cy0, CANCEL_R", from);
+        assertTrue("应能定位翻页转场结束处", to > from);
+        String seg = src.substring(from, to);
+        assertFalse("翻页转场不得再整盘旋转（抖动根因）", seg.contains("canvas.rotate"));
+        assertFalse("翻页转场不得再做整盘缩放（抖动根因）", seg.contains("canvas.scale"));
+        assertTrue("翻页转场应使用 alpha 淡入", seg.contains("saveLayer") && seg.contains("setAlpha"));
     }
 }

@@ -157,10 +157,12 @@ public class WheelMenuView extends View {
     private ValueAnimator pressAnimator;
     private boolean pressedBefore;
 
-    // —— 翻页转场：整盘轻微旋转 + 缩放淡入，让翻页更灵活 ——
+    // —— 翻页转场：整盘内容柔和 alpha 淡入（不旋转/缩放，避免绕心旋转的抖动感）——
     private ValueAnimator pageTurnAnimator;
     private float pageTurnProgress = 1f; // 0=刚开始，1=完成
     private int pageTurnDir = 1;          // +1 下翻 / -1 上翻
+    /** 翻页淡入层画笔：给整盘按钮层做 alpha 淡入时用作 saveLayer 的 paint。 */
+    private final Paint pageFadePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     /** 当前页面对应的按钮 key：绘制时给该按钮加强调色高亮环（用户反馈「当前页面按钮高亮」）。 */
     private String highlightedKey = null;
@@ -285,7 +287,9 @@ public class WheelMenuView extends View {
     public void setStyle(int s) { this.style = (s == STYLE_FAN) ? STYLE_FAN : STYLE_WHEEL; invalidate(); }
 
     /**
-     * 翻页转场：整盘按方向轻微旋转 + 缩放淡入（进度 0→1），让翻页更灵活。
+     * 翻页转场：整盘内容柔和淡入（进度 0→1），只做 alpha 不做旋转/缩放。
+     * 此前用整盘绕心旋转 9° + 缩放 0.86→1，圆形轮盘看起来像"抖一下"，观感差；
+     * 现在方向仅保留给测试/语义，视觉上统一为无位移的淡入，稳定不晃。
      * 与按压动画相互独立；关界面动画时直接落终态。
      *
      * @param direction +1 下翻、-1 上翻
@@ -407,16 +411,16 @@ public class WheelMenuView extends View {
                 : Math.max(0f, Math.min(1f, (1f - pressScale) / (1f - PRESS_SHRINK)));
         int pressAlpha = Math.round(0x45 * pressAmount);
 
-        //翻页转场：整盘（扇叶+按钮，不含中心关闭键）按方向轻微旋转 + 缩放淡入。
-        //围绕圆心 (ox,cy0) 变换；进度 0→1 时偏移收敛到 0，落终态无残留变换。
+        //翻页转场：整盘（扇叶+按钮，不含中心关闭键）柔和 alpha 淡入，不再旋转/缩放。
+        //此前整盘绕心旋转 9° + 缩放 0.86→1，圆形轮盘看起来像"抖一下"；改为纯淡入后
+        //内容从透明平滑过渡到不透明，落终态无残留变换，观感稳定不晃。
+        //方向 pageTurnDir 仅保留给语义/测试，不参与几何变换。
+        boolean pageFading = pageTurnProgress < 1f;
         canvas.save();
-        if (pageTurnProgress < 1f) {
-            float e = 1f - pageTurnProgress;
-            canvas.translate(ox, cy0);
-            canvas.rotate(pageTurnDir * e * 9f);
-            float ptScale = 0.86f + 0.14f * pageTurnProgress;
-            canvas.scale(ptScale, ptScale);
-            canvas.translate(-ox, -cy0);
+        if (pageFading) {
+            //从 0.4 起淡入而非全透明，避免翻页瞬间"闪空"；收敛到 1 无残留。
+            pageFadePaint.setAlpha(Math.round(255f * (0.4f + 0.6f * pageTurnProgress)));
+            canvas.saveLayer(0f, 0f, getWidth(), getHeight(), pageFadePaint);
         }
 
         if (style == STYLE_FAN) {
@@ -501,7 +505,8 @@ public class WheelMenuView extends View {
                 canvas.drawText(clippedLabel(item.label), nx, nbase, namePaint);
             }
         }
-        canvas.restore(); // 结束翻页转场变换，中心关闭键保持原位不随翻页旋转
+        if (pageFading) canvas.restore(); // 结束淡入层合成
+        canvas.restore(); // 结束翻页转场 save，中心关闭键保持原位不随翻页变化
 
         // 中心关闭键：与周围按钮完全同款（圆形底 buttonBg + 图标 drawable），只是半径更小。
         // 最外圈 CANCEL_R 仅作分割线，不参与点击；内圈 CANCEL_BUTTON_R 才是按钮。

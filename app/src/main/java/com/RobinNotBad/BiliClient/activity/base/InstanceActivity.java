@@ -43,11 +43,10 @@ public class InstanceActivity extends BaseActivity {
         if (getIntent().hasExtra("from"))
             intent.putExtra("from", getIntent().getStringExtra("from"));
         startActivity(intent);
-        //qookie 轮盘自己会从屏幕中心弹出，去掉窗口下滑转场，避免两种动画叠加；
-        //标准菜单（未开轮盘/触控探索）且未关界面动画时，仍保留原来的下滑进入。
-        if (shouldUseSlideIn()) {
-            overridePendingTransition(R.anim.anim_activity_in_down, 0);
-        }
+        //qookie 轮盘自己会从屏幕中心弹出：必须用 (0,0) 显式关掉窗口级转场，
+        //否则 Android 回退到系统默认滑动动画，看起来仍是"下滑进入/右滑退出"（用户反馈）。
+        //标准菜单（未开轮盘/触控探索）且未关界面动画时，才保留原来的下滑进入。
+        overridePendingTransition(shouldUseSlideIn() ? R.anim.anim_activity_in_down : 0, 0);
     });
 
     /**
@@ -60,9 +59,8 @@ public class InstanceActivity extends BaseActivity {
     public void openMenuWithoutFrom() {
         Intent intent = new Intent(this, MenuActivity.class);
         startActivity(intent);
-        if (shouldUseSlideIn()) {
-            overridePendingTransition(R.anim.anim_activity_in_down, 0);
-        }
+        //同上：轮盘模式显式 (0,0) 关闭窗口转场，杜绝回退到系统默认滑动。
+        overridePendingTransition(shouldUseSlideIn() ? R.anim.anim_activity_in_down : 0, 0);
     }
 
     /** 标准菜单且用户未关界面动画时才用原来的窗口下滑进入；qookie 轮盘自己中心弹出。 */
