@@ -60,6 +60,13 @@ public final class EpisodeFrameAcceptance {
                 try{LocalHlsProxy.get().prepare(ROOT+"/refused.m3u8","application/x-mpegURL",Collections.emptyMap());
                     throw new AssertionError("refused manifest handed to playback");
                 }catch(LocalHlsProxy.PreparationException e){if(!"denied".equals(e.reason))throw new AssertionError("expected denied");}
+                try{LocalHlsProxy.get().prepare(ROOT+"/markup","",Collections.emptyMap());
+                    throw new AssertionError("HTML masquerading as playable");
+                }catch(LocalHlsProxy.PreparationException e){if(!"invalid_playlist".equals(e.reason))throw new AssertionError("expected invalid playlist");}
+                int before=playlists.get();
+                String opaque=LocalHlsProxy.get().prepare(ROOT+"/opaque-manifest","",Collections.emptyMap());
+                if(!opaque.startsWith("http://127.0.0.1:") || playlists.get()!=before+1)throw new AssertionError("untyped HLS not reused");
+                LocalHlsProxy.get().discard(opaque);
                 if(originBytes.get()!=0)throw new AssertionError("unnecessary media request");
                 return "PASS EPISODE-DENIAL api="+Build.VERSION.SDK_INT;
             }
@@ -126,6 +133,8 @@ public final class EpisodeFrameAcceptance {
             details.incrementAndGet();type="text/html";
             body=("<html><body><a class='episode' href='/master.m3u8'>第1集</a></body></html>").getBytes("UTF-8");
         }else if(path.equals("/refused.m3u8")){code=403;body=new byte[0];}
+        else if(path.equals("/markup")){type="text/html";body="<html>owned fixture</html>".getBytes("UTF-8");}
+        else if(path.equals("/opaque-manifest")){playlists.incrementAndGet();type="application/octet-stream";body="#EXTM3U\n#EXTINF:4,\nchild/s0.ts\n#EXT-X-ENDLIST\n".getBytes("UTF-8");}
         else if(path.equals("/master.m3u8")){
             playlists.incrementAndGet();type="application/vnd.apple.mpegurl";
             body="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=120000\nchild/playlist\n".getBytes("UTF-8");

@@ -47,14 +47,27 @@ public final class LocalHlsProxy {
         try{
             check(url);
             HttpUrl target=HttpUrl.parse(url);
-            if(!target.encodedPath().toLowerCase(Locale.US).endsWith(".m3u8") &&
-                    !HlsPlaylist.isPlaylist(mime,null) &&
-                    !url.toLowerCase(Locale.US).contains(".m3u8")) return url;
+            String path=target.encodedPath().toLowerCase(Locale.US);
+            boolean declared=HlsPlaylist.isPlaylist(mime,null)||path.endsWith(".m3u8");
+            if(!declared && (path.endsWith(".mp4")||path.endsWith(".flv")||path.endsWith(".mkv")
+                    ||path.endsWith(".webm")||path.endsWith(".mov")||path.endsWith(".m4v"))) return url;
             long deadline=deadline(MANIFEST_BUDGET);
-            ensureServer();
             HlsSessionRegistry.Session session=new HlsSessionRegistry.Session(UrlGuard.originOf(url),headers);
             try(Response r=open(url,session,null,deadline)){
                 requireSuccess(r); if(r.code()!=200) throw new PreparationException("invalid_playlist");
+                if(!declared){
+                    byte[] prefix=r.peekBody(16).bytes();
+                    String preview=new String(prefix,StandardCharsets.UTF_8);
+                    if(preview.startsWith("\uFEFF"))preview=preview.substring(1);
+                    if(!preview.startsWith("#EXTM3U")){
+                        boolean container=(prefix.length>=12 && prefix[4]=='f' && prefix[5]=='t' && prefix[6]=='y' && prefix[7]=='p')
+                            ||(prefix.length>=9 && prefix[0]=='F' && prefix[1]=='L' && prefix[2]=='V' && prefix[3]==1)
+                            ||(prefix.length>=4 && (prefix[0]&255)==0x1a && (prefix[1]&255)==0x45 && (prefix[2]&255)==0xdf && (prefix[3]&255)==0xa3);
+                        if(container && url.equals(r.request().url().toString()))return url;
+                        throw new PreparationException(preview.trim().startsWith("<")?"invalid_playlist":"unsupported_media");
+                    }
+                }
+                ensureServer();
                 session.manifest=buildManifest(r,session,0,deadline);
             }
             registry.register(session);
