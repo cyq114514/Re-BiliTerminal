@@ -57,7 +57,7 @@ public final class MediaResolver {
             String hit = rule.matchVideo(episode.directMediaUrl);
             if (hit != null) {
                 outcome.media = build(info, subject, channel, episode, hit, rule);
-                reportSuccess(name, outcome.media, "剧集自带直链");
+                reportSuccess(outcome.media, "剧集自带直链");
                 return outcome;
             }
         }
@@ -72,18 +72,24 @@ public final class MediaResolver {
             return outcome;
         }
 
+        // 选择器把 href 存在 pageUrl，可能已经是媒体。不要把播放列表或视频当 HTML 扫描。
+        if (isEpisodeMedia(pageUrl, rule)) {
+            outcome.media = build(info, subject, channel, episode, pageUrl, rule);
+            reportSuccess(outcome.media, "选集直链");
+            return outcome;
+        }
+
         Scanned scanned;
         try {
             scanned = scanPage(pageUrl, rule, name);
         } catch (SourceException e) {
             outcome.reason = e.userMessage();
-            Logu.w("third-resolve", "取播放页失败 源=" + name
-                    + " 原因=" + outcome.reason + " 页面=" + MediaUrls.summarize(pageUrl));
+            Logu.w("third-resolve", "stage=fetch error=" + e.kind);
             return outcome;
         }
         if (scanned.result.mediaUrl != null && !scanned.result.mediaUrl.isEmpty()) {
             outcome.media = build(info, subject, channel, episode, scanned.result.mediaUrl, rule);
-            reportSuccess(name, outcome.media, "HTML:" + scanned.result.via);
+            reportSuccess(outcome.media, "HTML:" + scanned.result.via);
             return outcome;
         }
         outcome.nestedUrls.addAll(scanned.result.nestedUrls);
@@ -99,7 +105,7 @@ public final class MediaResolver {
                 Scanned inner = scanPage(nested, rule, name);
                 if (inner.result.mediaUrl != null && !inner.result.mediaUrl.isEmpty()) {
                     outcome.media = build(info, subject, channel, episode, inner.result.mediaUrl, rule);
-                    reportSuccess(name, outcome.media, "嵌套页:" + inner.result.via);
+                    reportSuccess(outcome.media, "嵌套页:" + inner.result.via);
                     return outcome;
                 }
                 for (String deeper : inner.result.nestedUrls) {
@@ -117,11 +123,16 @@ public final class MediaResolver {
         outcome.reason = scanned.httpOk()
                 ? "页面里没有可直接播放的地址（多数站点要等脚本执行后才有流）"
                 : "页面返回 HTTP " + scanned.code + "，且没有可直接播放的地址";
-        Logu.w("third-resolve", "解析无结果 源=" + name
+        Logu.w("third-resolve", "stage=scan result=" + (scanned.httpOk() ? "empty" : "http_error")
                 + " HTTP=" + scanned.code
-                + " 页面=" + MediaUrls.summarize(pageUrl)
                 + " 嵌套候选=" + outcome.nestedUrls.size() + " 需嗅探=" + outcome.needWebView);
         return outcome;
+    }
+
+    static boolean isEpisodeMedia(String url, MediaRule rule) {
+        return url.regionMatches(true, 0, "https://", 0, 8)
+                && MediaUrls.isDirectMedia(url) && UrlGuard.isAllowed(url)
+                && url.equals(rule.matchVideo(url));
     }
 
     /** 一次播放页抓取的产物：扫描结果 + HTTP 状态码（用于区分「站点拒绝」与「页面里真的没有流」） */
@@ -142,14 +153,11 @@ public final class MediaResolver {
     /**
      * 解析结果落 W 级日志：正式包 {@code Logu.LOGD_ENABLED=false}，V/D/I 一律不进 logcat，
      * 之前「解析成功但播不了」在真机上没有任何一行可查的证据。
-     * 只输出 host + path 前缀，不输出 query（第三方流地址常带 token）。
+     * 只记录解析阶段和媒体类型，不输出地址、源名称或请求头。
      */
-    private static void reportSuccess(String sourceName, SourceMedia media, String via) {
+    private static void reportSuccess(SourceMedia media, String via) {
         if (media == null) return;
-        Logu.w("third-resolve", "解析成功 源=" + sourceName
-                + " via=" + via
-                + " url=" + MediaUrls.summarize(media.mediaUrl)
-                + " 头=" + media.headers.keySet()
+        Logu.w("third-resolve", "stage=resolve result=ok via=" + via
                 + " mime=" + media.mimeType);
     }
 
@@ -192,7 +200,7 @@ public final class MediaResolver {
         String hit = rule.matchVideo(mediaUrl);
         if (hit == null) return null;
         SourceMedia media = build(info, subject, null, episode, hit, rule);
-        reportSuccess(info == null ? "" : info.displayName(), media, "网页嗅探");
+        reportSuccess(media, "网页嗅探");
         return media;
     }
 
