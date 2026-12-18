@@ -264,12 +264,12 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
 
         //与视频卡片同款半透明卡片：直接 inflate 卡片布局（card_bg_new #4D262626 + 描边 + 零投影 + 同款外边距），
         //不再用自绘背景，保证与列表里的视频卡片视觉完全一致
-        header.addView(buildAudioEntryCard("听全部（纯音频）", "按当前列表顺序连续播放",
+        header.addView(buildAudioEntryCard(header, R.drawable.icon_audio_only_on, "听全部（纯音频）", "按当前列表顺序连续播放",
                 view -> {
                     if (keyword.isEmpty()) startAudioQueue();
                     else MsgUtil.showMsg(getString(R.string.favorite_search_clear_for_all));
                 }));
-        header.addView(buildAudioEntryCard("下载全部", "整夹缓存，可选视频或音频",
+        header.addView(buildAudioEntryCard(header, R.drawable.icon_download, "下载全部", "整夹缓存，可选视频或音频",
                 view -> {
                     if (keyword.isEmpty()) chooseDownloadAll();
                     else MsgUtil.showMsg(getString(R.string.favorite_search_clear_for_all));
@@ -283,11 +283,14 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     }
 
     /** 「听全部」「下载全部」共用的入口卡片：图标跟随主题色，文案由调用方给 */
-    private View buildAudioEntryCard(String title, String subtitle, View.OnClickListener listener) {
-        View card = getLayoutInflater().inflate(R.layout.view_audio_entry_card, null, false);
+    private View buildAudioEntryCard(ViewGroup parent, int iconRes, String title, String subtitle, View.OnClickListener listener) {
+        View card = getLayoutInflater().inflate(R.layout.view_audio_entry_card, parent, false);
         TextView titleView = card.findViewById(R.id.audioEntryTitle);
         TextView subView = card.findViewById(R.id.audioEntrySub);
         android.widget.ImageView icon = card.findViewById(R.id.audioEntryIcon);
+        icon.setContentDescription(null);
+        icon.setImageResource(iconRes);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         if (titleView != null) titleView.setText(title);
         if (subView != null) subView.setText(subtitle);
         //小屏/界面放大后两张入口卡会吃掉大半屏（用户反馈 2026-11-08：手表上占 3/4）。
