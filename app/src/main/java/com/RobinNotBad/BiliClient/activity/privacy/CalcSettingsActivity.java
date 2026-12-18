@@ -33,6 +33,7 @@ public class CalcSettingsActivity extends Activity {
         //与 CalculatorActivity 同款做法：非 AppCompat 环境（桌面别名链路）手动套主题
         setTheme(R.style.Theme_BiliClient);
         setContentView(R.layout.activity_calc_settings);
+        findViewById(R.id.calc_settings_title).setOnClickListener(view -> finish());
 
         SwitchMaterial haptic = findViewById(R.id.calc_haptic_switch);
         haptic.setChecked(SharedPreferencesUtil.getBoolean(KEY_CALC_HAPTIC, true));

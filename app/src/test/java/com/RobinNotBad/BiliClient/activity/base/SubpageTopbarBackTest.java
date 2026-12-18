@@ -40,6 +40,10 @@ public class SubpageTopbarBackTest {
                 R.id.cast_remote_stop);
     }
 
+    @Test public void noteUsesTheSameBackTarget() {
+        assertTitleReturns(R.layout.activity_note, R.string.public_notes_title, R.id.noteContainer);
+    }
+
     private static void assertTitleReturns(int resource, int title, int action) {
         Context context = new ContextThemeWrapper(
                 ApplicationProvider.getApplicationContext(), R.style.Theme_BiliClient);

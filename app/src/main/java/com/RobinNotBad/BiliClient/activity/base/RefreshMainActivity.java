@@ -122,7 +122,12 @@ public class RefreshMainActivity extends InstanceActivity {
         // Bind only the long click; a tap still uses the page's existing menu/back handler.
         if (round && titleBar != null) setRefreshLongClick(titleBar, action);
         // Preserve the old clock shortcut on both shapes, including when the button is disabled.
-        if (clock != null) setRefreshLongClick(clock, action);
+        if (clock != null) {
+            setRefreshLongClick(clock, action);
+            // 长按监听会消费短按，显式转给当前页面的菜单或返回动作。
+            if (titleBar != null && !clock.hasOnClickListeners())
+                clock.setOnClickListener(v -> titleBar.performClick());
+        }
         return show;
     }
 

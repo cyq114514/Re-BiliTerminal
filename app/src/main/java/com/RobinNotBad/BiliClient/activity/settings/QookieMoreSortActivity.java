@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+
 import android.annotation.SuppressLint;
 import android.os.Bundle;
 
@@ -141,9 +143,9 @@ public class QookieMoreSortActivity extends BaseActivity {
             super.onSelectedChanged(viewHolder, actionState);
             if (viewHolder == null) return;
             if (actionState == ItemTouchHelper.ACTION_STATE_DRAG)
-                ViewCompat.animate(viewHolder.itemView).setDuration(200).scaleX(1.05f).scaleY(1.05f).start();
+                ViewCompat.animate(viewHolder.itemView).setDuration(DesignTokens.duration(200)).scaleX(1.05f).scaleY(1.05f).start();
             else if (actionState == ItemTouchHelper.ACTION_STATE_IDLE)
-                ViewCompat.animate(viewHolder.itemView).setDuration(200).scaleX(1f).scaleY(1f).start();
+                ViewCompat.animate(viewHolder.itemView).setDuration(DesignTokens.duration(200)).scaleX(1f).scaleY(1f).start();
         }
     }
 }
