@@ -35,6 +35,7 @@ public class AgreementActivity extends Activity {
         //与 CalculatorActivity 同款做法：非 AppCompat 环境（桌面别名链路）手动套主题
         setTheme(R.style.Theme_BiliClient);
         setContentView(R.layout.activity_agreement);
+        findViewById(R.id.agreement_title).setOnClickListener(view -> finish());
 
         TextView body = findViewById(R.id.agreement_text);
         body.setText(readAgreement());

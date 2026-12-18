@@ -14,7 +14,7 @@
         android:layout_marginTop="6dp"
         android:alpha="0.5"
         android:gravity="center"
-        android:textSize="10sp"
+        android:textSize="11sp"
         android:visibility="gone" />
 
     <TextView

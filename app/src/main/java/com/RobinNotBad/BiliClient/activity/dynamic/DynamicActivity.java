@@ -203,7 +203,13 @@ public class DynamicActivity extends RefreshMainActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        setMenuClick();
+        if (isTopicMode()) {
+            setTopbarExit();
+            android.widget.TextView title = findViewById(R.id.pageName);
+            title.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.arrow_back, 0, 0, 0);
+        } else {
+            setMenuClick();
+        }
         Log.e("debug", "进入动态页");
 
         //手动下拉刷新视为已读（用户反馈 2026-11-07）：刷新后清掉 UP 头像小红点
