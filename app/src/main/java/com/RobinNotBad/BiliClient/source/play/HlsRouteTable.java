@@ -28,11 +28,15 @@ public final class HlsRouteTable {
         final Map<String, String> headers;
 
         final AtomicBoolean firstResource;
+        final AtomicBoolean firstIngress;
+        final long diagSequence;
 
         Route(String url, Session session) {
             this.url = url;
             this.headers = session.headers;
             this.firstResource = session.firstResource;
+            this.firstIngress = session.firstIngress;
+            this.diagSequence = session.diagSequence;
         }
     }
 
@@ -41,7 +45,10 @@ public final class HlsRouteTable {
         String origin;
         Map<String, String> headers;
         byte[] playlist;
+        long diagSequence;
         final AtomicBoolean firstResource = new AtomicBoolean();
+        final AtomicBoolean firstIngress = new AtomicBoolean();
+        final AtomicBoolean firstManifest = new AtomicBoolean();
         final Set<String> tokens = new HashSet<>();
     }
 
@@ -61,6 +68,7 @@ public final class HlsRouteTable {
     }
 
     private final AtomicLong ids = new AtomicLong();
+    private final AtomicLong diagSequences = new AtomicLong();
     private final ConcurrentHashMap<String, Route> routes = new ConcurrentHashMap<>();
     private final LinkedHashMap<String, Session> sessions = new LinkedHashMap<>();
 
@@ -72,6 +80,7 @@ public final class HlsRouteTable {
     /** 新建指定 id 的会话（多级 m3u8 的子会话用 origin+token 关联，便于日志定位）。 */
     public Session newSessionWithId(String id, String origin, Map<String, String> headers) {
         Session session = new Session();
+        session.diagSequence = diagSequences.incrementAndGet();
         session.id = id;
         session.origin = origin;
         session.headers = copyHeaders(headers);

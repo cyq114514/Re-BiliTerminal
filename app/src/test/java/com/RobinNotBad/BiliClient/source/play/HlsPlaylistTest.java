@@ -25,6 +25,26 @@ public class HlsPlaylistTest {
     /** 测试用 sink：把绝对地址包一层，方便断言「传进来的正是解析后的远程地址」。 */
     private static final HlsPlaylist.RouteSink PREFIX_SINK = url -> "LOCAL:" + url;
 
+    @Test public void diagnosticsCountLateBareSegmentsWithoutPrintingUrls() {
+        String prefix = "http://127.0.0.1:12345/f/";
+        StringBuilder body = new StringBuilder("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n");
+        for (int i = 0; i < 1017; i++) body.append("#EXTINF:1,\n").append(prefix).append(i).append(".ts\n");
+        body.append("#EXT-X-BYTERANGE:512@0\n#EXTINF:1,\n").append(prefix).append("1017\n");
+        String summary = HlsPlaylist.diagnostics(body.toString(), prefix);
+        assertTrue(summary.contains("segments=1018 bare=1 external=0"));
+        assertTrue(summary.contains("marker_first=true keys=1 maps=0 range=true aes128=true"));
+        assertFalse(summary.contains(prefix));
+        assertFalse(summary.contains("URI"));
+    }
+
+    @Test public void diagnosticsDoNotTreatChildPlaylistAsMedia() {
+        String prefix = "http://127.0.0.1:12345/f/";
+        String summary = HlsPlaylist.diagnostics("not the first line\n#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n"
+                + prefix + "child\n#EXTINF:1,\nhttps://example.com/blocked.ts\n", prefix);
+        assertTrue(summary.contains("segments=1 bare=0 external=1 marker_first=false"));
+        assertFalse(summary.contains("example.com"));
+    }
+
     @Test public void sameOriginHttpsRedirectRebasesSegmentsAndChildren() {
         String target = "https://cdn.example.com/v2/nested/new.m3u8?fixture=1";
         String base = HlsPlaylist.responseBase(BASE_URL, target);

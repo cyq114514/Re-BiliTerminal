@@ -79,6 +79,38 @@ public final class HlsPlaylist {
         return out.toString();
     }
 
+    /** Counts only, with no playlist text or URL in the resulting log. */
+    static String diagnostics(String body, String localResourcePrefix) {
+        int segments = 0, bare = 0, external = 0, keys = 0, maps = 0;
+        boolean mediaPending = false, range = false, aes = false, sampleAes = false;
+        String[] lines = body.split("\n", -1);
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.startsWith("#EXTINF:")) mediaPending = true;
+            else if (line.startsWith("#EXT-X-STREAM-INF:")) mediaPending = false;
+            else if (line.startsWith("#EXT-X-BYTERANGE:")) range = true;
+            else if (line.startsWith("#EXT-X-MAP:")) {
+                maps++;
+                range |= line.contains("BYTERANGE=");
+            } else if (line.startsWith("#EXT-X-KEY:") || line.startsWith("#EXT-X-SESSION-KEY:")) {
+                keys++;
+                aes |= line.contains("METHOD=AES-128");
+                sampleAes |= line.contains("METHOD=SAMPLE-AES");
+            } else if (!line.isEmpty() && !line.startsWith("#")) {
+                if (mediaPending) {
+                    segments++;
+                    if (!line.startsWith(localResourcePrefix)) external++;
+                    else if (line.indexOf('.', localResourcePrefix.length()) == -1) bare++;
+                }
+                mediaPending = false;
+            }
+        }
+        return " segments=" + segments + " bare=" + bare + " external=" + external
+                + " marker_first=" + (lines.length != 0 && "#EXTM3U".equals(lines[0]))
+                + " keys=" + keys + " maps=" + maps + " range=" + range
+                + " aes128=" + aes + " sample_aes=" + sampleAes;
+    }
+
     /** 转发回来的内容是不是又一级 m3u8（支持 #EXT-X-STREAM-INF 多级播放列表） */
     public static boolean isPlaylist(String contentType, byte[] bytes) {
         if (contentType != null) {

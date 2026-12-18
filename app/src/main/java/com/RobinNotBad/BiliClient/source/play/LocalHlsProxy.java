@@ -138,7 +138,9 @@ public final class LocalHlsProxy {
 
             table.register(session);
             String local = "http://127.0.0.1:" + port + "/p/" + session.id + "/index.m3u8";
-            Logu.w(TAG, "stage=rewrite result=ready routes=" + session.tokens.size());
+            Logu.w(TAG, "stage=rewrite result=ready routes=" + session.tokens.size()
+                    + " seq=" + session.diagSequence
+                    + HlsPlaylist.diagnostics(rewritten, localForwardUrl("")));
             return local;
         } catch (Throwable t) {
             Logu.w(TAG, "stage=" + stage + " fallback=" + HlsPayload.failure(t));
@@ -201,9 +203,14 @@ public final class LocalHlsProxy {
                 HlsRouteTable.Session session = table.session(id);
                 if (session == null) {
                     writeError(socket.getOutputStream(), 404, "session gone");
+                    Logu.w(TAG, "stage=local_manifest code=404 result=sent");
                 } else {
+                    boolean first = session.firstManifest.compareAndSet(false, true);
+                    if (first) Logu.w(TAG, "stage=local_manifest code=200 result=write_start"
+                            + " seq=" + session.diagSequence + " bytes=" + session.playlist.length);
                     writeOk(socket.getOutputStream(), "application/vnd.apple.mpegurl",
                             session.playlist);
+                    if (first) Logu.w(TAG, "stage=local_manifest code=200 result=sent seq=" + session.diagSequence);
                 }
             } else if (path.startsWith("/f/")) {
                 forward(path.substring(3), socket.getOutputStream());
@@ -223,8 +230,12 @@ public final class LocalHlsProxy {
     /** 转发真实资源；若返回的是另一级 m3u8，继续改写，支持多级播放列表 */
     private void forward(String token, OutputStream out) throws IOException {
         HlsRouteTable.Route route = table.route(token);
+        if (route != null && route.firstIngress.compareAndSet(false, true)) {
+            Logu.w(TAG, "stage=resource_ingress result=matched seq=" + route.diagSequence);
+        }
         if (route == null || UrlGuard.check(route.url) != null) {
             writeError(out, 403, "unknown route");
+            Logu.w(TAG, "stage=resource_ingress result=refused code=403");
             return;
         }
         Request.Builder builder = new Request.Builder().url(route.url);
@@ -279,6 +290,8 @@ public final class LocalHlsProxy {
                         absolute -> localForwardUrl(table.routeFor(absolute, session)));
                 table.register(session);
                 writeOk(out, "application/vnd.apple.mpegurl", rewritten.getBytes("UTF-8"));
+                Logu.w(TAG, "stage=child result=sent code=200 seq=" + session.diagSequence
+                        + HlsPlaylist.diagnostics(rewritten, localForwardUrl("")));
             } else {
                 if (route.firstResource.compareAndSet(false, true) || size <= 0 || prefix[0] == '<') {
                     Logu.w(TAG, "stage=resource code=" + response.code()
