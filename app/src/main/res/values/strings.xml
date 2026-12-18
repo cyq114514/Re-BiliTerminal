@@ -416,7 +416,10 @@
     <string name="source_delete_confirm">删除</string>
 
     <string name="source_import_title">导入订阅</string>
-    <string name="source_import_desc">支持 Animeko 的订阅 / 导出 JSON（factoryId=web-selector）。规则内容由你自行提供，应用不内置任何站点清单；只支持 https 地址。</string>
+    <string name="source_import_desc">支持 Animeko 的订阅 / 导出 JSON（factoryId=web-selector）。可以选择内置订阅或自行提供规则；远程订阅只支持 HTTPS。</string>
+    <string name="source_import_presets">选择内置订阅</string>
+    <string name="source_import_preset_none">该订阅没有可导入的已审核规则，本地设置未改。</string>
+    <string name="source_import_preset_result">新增 %1$d 条，保留已有 %2$d 条，跳过未审核或不兼容 %3$d 条。</string>
     <string name="source_import_url_hint">https://…（订阅地址）</string>
     <string name="source_import_from_url">从地址导入</string>
     <string name="source_import_paste_title">或粘贴 JSON（订阅文件 / 导出文件 / 单条配置）</string>
