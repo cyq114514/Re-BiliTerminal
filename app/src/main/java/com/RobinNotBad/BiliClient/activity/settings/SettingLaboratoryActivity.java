@@ -103,6 +103,17 @@ public class SettingLaboratoryActivity extends GroupedSettingsActivity {
                 "打开后，播放视频时会在屏幕底部显示一条加载轨迹，实时标出当前卡在哪个环节、"
                         + "以及从进入播放页到首帧每一步各花了多久。排查「一直卡在载入视频中」时打开；"
                         + "只在本机显示，不上传。默认关闭。", "false"));
+        //HTTP 请求追踪：默认关闭；开启后每个请求记录一行脱敏日志（不读媒体 body，不改变请求行为）
+        sectionList.add(new SettingSection("switch", "HTTP 请求追踪", Logu.KEY_HTTP_TRACE,
+                "打开后记录每个网络请求的方法、脱敏 URL、状态码、耗时、重定向次数/链路、DNS/TCP/TLS/首字节阶段耗时与受控响应摘要"
+                        + "（媒体/DASH/CDN 流不读响应体）。Cookie、SESSDATA、Authorization、access_key、bili_jct、签名参数等"
+                        + "进入日志前统一打码。关闭时每次请求只多一次布尔判断，几乎零开销。"
+                        + "日志写入 logcat、最近内存日志（可下方导出）与开启「调试日志落文件」时的 app-log.txt。",
+                "false"));
+        sectionList.add(new SettingSection("open", "导出诊断日志", LogExportActivity.class.getName(),
+                "把最近的内存日志（已脱敏，含已开启的 HTTP 追踪）导出为文件并调起系统分享，不自动上传。"
+                        + "排查加载失败、风控拦截或请求未发出时先打开「HTTP 请求追踪」复现一次，再从这里导出。",
+                ""));
         //Logu 级别开关：原「允许Logu.v/d/i」是日志黑话，改名（2026-11-07 设置页重构）
         sectionList.add(new SettingSection("switch", "调试日志：详细级", "dev_logv", context.getString(R.string.setting_lab_logv),
                 "false"));

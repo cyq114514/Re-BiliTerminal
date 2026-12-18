@@ -6,7 +6,9 @@ import android.util.Log;
 import java.io.File;
 import java.io.FileWriter;
 import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.Date;
+import java.util.Iterator;
 import java.util.Locale;
 
 /*
@@ -34,9 +36,22 @@ public class Logu {
     /** 设置项 key：调试日志落文件。改动需冷启动生效（与 dev_logv/d/i 一致） */
     public static final String KEY_FILE_LOG = "dev_log_file";
 
+    /** 设置项 key：HTTP 请求追踪（默认关闭；开启后写脱敏后的请求/响应摘要，见 HttpTrace）。 */
+    public static final String KEY_HTTP_TRACE = "dev_http_trace";
+
     /** 日志文件大小上限：超过就重建 */
     private static final long MAX_FILE_BYTES = 1024 * 1024;
     private static final String FILE_NAME = "app-log.txt";
+
+    /** 单行日志上限：防止超大响应/JSON 冲爆文件与内存环 */
+    private static final int MAX_LINE_CHARS = 4000;
+
+    /** 内存日志环容量上限（行数 / 字符数）：只保留最近一段，导出/崩溃时读取 */
+    private static final int RING_MAX_ENTRIES = 400;
+    private static final int RING_MAX_CHARS = 64 * 1024;
+    private static final Object RING_LOCK = new Object();
+    private static final ArrayDeque<String> RING = new ArrayDeque<>();
+    private static int ringChars = 0;
 
     private static final int LEVEL_V = 0;
     private static final int LEVEL_D = 1;
@@ -162,6 +177,11 @@ public class Logu {
         }
         if (sp == null) return;
         prefListener = (sharedPreferences, key) -> {
+            //HTTP 追踪开关可运行期切换：写入静态开关后下一个请求即生效（关闭时零额外开销）
+            if (KEY_HTTP_TRACE.equals(key)) {
+                NetWorkUtil.HTTP_TRACE = sharedPreferences.getBoolean(key, false);
+                return;
+            }
             if (!KEY_FILE_LOG.equals(key)) return;
             setFileLoggingEnabled(sharedPreferences.getBoolean(KEY_FILE_LOG, false));
         };
@@ -201,27 +221,92 @@ public class Logu {
         //所以多这一层 output 不会改变 tag
         String tag = getCaller();
 
-        writeToFile(level, tag, message);
+        emit(level, tag, message);
+    }
 
-        switch (level) {
-            case LEVEL_V:
-                Log.v(tag, message);
-                break;
-            case LEVEL_D:
-                Log.d(tag, message);
-                break;
-            case LEVEL_I:
-                Log.i(tag, message);
-                break;
-            case LEVEL_W:
-                Log.w(tag, message);
-                break;
-            case LEVEL_E:
-                Log.e(tag, message);
-                break;
-            default:
-                Log.wtf(tag, message);
-                break;
+    /**
+     * HTTP 请求追踪专用出口：诊断开关打开时无视 V/D/I 级别开关直接输出。
+     * 仍然先做统一脱敏与长度截断，再进入内存环/文件/logcat。
+     */
+    public static void httpTrace(String message) {
+        emit(LEVEL_I, "http-trace", message);
+    }
+
+    /**
+     * 所有出口的唯一收口：脱敏 → 截断 → 内存环 → 文件 → logcat。
+     * 脱敏必须在任何缓冲/落盘/导出之前完成（HTTP/SESSDATA/Authorization 等）。
+     */
+    private static void emit(int level, String tag, String message) {
+        String safe = LogSanitizer.sanitize(message == null ? "" : message);
+        if (safe.length() > MAX_LINE_CHARS) safe = safe.substring(0, MAX_LINE_CHARS) + "…";
+        appendRing(level, tag, safe);
+        writeToFile(level, tag, safe);
+        try {
+            switch (level) {
+                case LEVEL_V:
+                    Log.v(tag, safe);
+                    break;
+                case LEVEL_D:
+                    Log.d(tag, safe);
+                    break;
+                case LEVEL_I:
+                    Log.i(tag, safe);
+                    break;
+                case LEVEL_W:
+                    Log.w(tag, safe);
+                    break;
+                case LEVEL_E:
+                    Log.e(tag, safe);
+                    break;
+                default:
+                    Log.wtf(tag, safe);
+                    break;
+            }
+        } catch (RuntimeException stub) {
+            //纯 JVM 单测里 android.util.Log 是桩实现；不让日志链路把业务/测试带崩
+            System.out.println(tag + ": " + safe);
+        }
+    }
+
+    private static void appendRing(int level, String tag, String message) {
+        synchronized (RING_LOCK) {
+            String line = levelName(level) + " " + FILE_FMT.format(new Date()) + " " + tag + " " + message;
+            if (line.length() > RING_MAX_CHARS) line = line.substring(0, RING_MAX_CHARS);
+            RING.addLast(line);
+            ringChars += line.length() + 1;
+            while (!RING.isEmpty() && (RING.size() > RING_MAX_ENTRIES || ringChars > RING_MAX_CHARS)) {
+                String removed = RING.removeFirst();
+                ringChars -= removed.length() + 1;
+                if (ringChars < 0) ringChars = 0;
+            }
+        }
+    }
+
+    /** 最近日志的内存快照（已脱敏、有界）；给诊断导出/崩溃反馈使用。 */
+    public static String ringSnapshot() {
+        synchronized (RING_LOCK) {
+            if (RING.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder(Math.min(ringChars, RING_MAX_CHARS));
+            Iterator<String> it = RING.iterator();
+            while (it.hasNext()) {
+                sb.append(it.next()).append('\n');
+            }
+            return sb.toString();
+        }
+    }
+
+    /** 当前内存环行数（测试/诊断用）。 */
+    public static int ringSize() {
+        synchronized (RING_LOCK) {
+            return RING.size();
+        }
+    }
+
+    /** 清空内存环（测试用；业务应在关闭诊断开关时可选择保留最近日志，不主动清）。 */
+    public static void clearRing() {
+        synchronized (RING_LOCK) {
+            RING.clear();
+            ringChars = 0;
         }
     }
 

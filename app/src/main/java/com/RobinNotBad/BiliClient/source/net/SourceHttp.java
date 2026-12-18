@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.source.net;
 
 import com.RobinNotBad.BiliClient.source.rule.RuleLimits;
+import com.RobinNotBad.BiliClient.util.HttpTrace;
+import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
@@ -97,6 +99,8 @@ public final class SourceHttp {
                         .readTimeout(RuleLimits.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         .writeTimeout(RuleLimits.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         .dns(new NetWorkUtil.Inet4Selector())
+                        //追踪开关关闭时只多一次布尔判断；开启后按 THIRD_PARTY 类型记录脱敏日志（不读 body）
+                        .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_THIRD_PARTY))
                         .build();
             }
             return client;
@@ -135,12 +139,14 @@ public final class SourceHttp {
         String current = url;
         String currentMethod = method;
         String currentBody = body;
+        HttpTrace.Chain traceChain = HttpTrace.newChainIfEnabled();
 
         for (int hop = 0; hop <= 5; hop++) {
             String rejection = UrlGuard.check(current);
             if (rejection != null) throw new SecurityException(rejection + "（" + UrlGuard.hostOf(current) + "）");
 
             Request.Builder builder = new Request.Builder().url(current);
+            HttpTrace.tagRequest(builder, traceChain, HttpTrace.TYPE_THIRD_PARTY);
             Map<String, String> merged = defaultHeaders(headers);
             for (Map.Entry<String, String> entry : merged.entrySet()) {
                 if (entry.getValue() == null) continue;

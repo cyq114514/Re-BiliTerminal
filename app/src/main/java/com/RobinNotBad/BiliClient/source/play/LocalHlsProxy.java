@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.source.play;
 
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
+import com.RobinNotBad.BiliClient.util.HttpTrace;
+import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
@@ -66,6 +68,7 @@ public final class LocalHlsProxy {
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .dns(new NetWorkUtil.Inet4Selector())
+            .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_THIRD_PARTY))
             .build();
 
     private static final long PLAYLIST_CACHE_TTL_MS = 5 * 60 * 1000L;

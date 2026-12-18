@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.service.dash;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.util.HttpTrace;
+import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import java.io.Closeable;
 import java.io.IOException;
@@ -39,7 +41,9 @@ final class IndexedTransport implements Closeable {
     };
     static final class Client {
         static final OkHttpClient BASE = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
-                .dns(new NetWorkUtil.Inet4Selector()).build();
+                .dns(new NetWorkUtil.Inet4Selector())
+                .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH))
+                .build();
     }
     static final class Track {
         final boolean video;
@@ -198,10 +202,12 @@ final class IndexedTransport implements Closeable {
     private Reply route(Track t,HttpUrl start,HttpUrl url,long first,long last,long id,int ci,Lease leased) throws IOException {
         final Set<HttpUrl> visited=new HashSet<>();
         final String range="bytes="+first+"-"+(last<0?"":Long.toString(last));
+        HttpTrace.Chain traceChain=HttpTrace.newChainIfEnabled();
         for(int hop=0;hop<=3;hop++) {
             if(!visited.add(url)) throw new IOException("redirect loop");
             Stamp st=new Stamp(id,ci,hop,t.video);
             Request.Builder b=new Request.Builder().url(url).header("Range",range).header("Accept-Encoding","identity").tag(Stamp.class,st);
+            HttpTrace.tagRequest(b,traceChain,HttpTrace.TYPE_DASH);
             for(Map.Entry<String,String> h:policy.headers(url).entrySet()) {
                 String k=h.getKey();
                 // Recompute each hop; never forward arbitrary headers or credentials on untrusted hosts.

@@ -62,6 +62,17 @@
 - 拦截器里调 `ensureCookies` 会触发嵌套网络请求（`updateWebHeaders:794` 的上方注释 `:789-793`），这是"所有接口变慢"的隐蔽来源。
 - 域名常量散落在各 api 类（无集中表），改域名要全仓搜 `api.bilibili.com` 等字面量。
 
+## HTTP 请求追踪与日志脱敏（2026-12-18）
+
+- 开关：实验室「HTTP 请求追踪」（SP key `dev_http_trace`，默认关闭；`NetWorkUtil.HTTP_TRACE`，运行期热切换）。关闭时最外层 `HttpTraceInterceptor` 只做一次 `volatile boolean` 判断后直接放行。
+- 记录：`HTTP type=API/VIDEO_FETCH/DASH/CDN/THIRD_PARTY/OTHER id=<链路ID> #<重试序号> 方法 脱敏URL -> status/ERR/CANCELED time=..ms dns/tcp/tls/ttfb=..ms redirects=N chain=[...] final=<脱敏最终URL> err=<异常类型> body="<受控摘要>"`。
+- 覆盖：`NetWorkUtil` 全局客户端（API/视频取流/音频 CDN）、DASH（`IndexedTransport`/`DashPlaybackProxy`）、第三方源（`SourceHttp`/`LocalHlsProxy`/`HlsDownloader`）。同一请求的重试共享链路 ID，重定向次数/链路由跟跳拦截器写入同一追踪上下文（不改变跟跳/重试/Cookie 行为）。
+- 不消费媒体：只有 `API/THIRD_PARTY/OTHER` 且 Content-Type 明确为文本/JSON、声明长度 ≤512KB 时 `peekBody(512)` 取摘要（最多 400 字符）；`VIDEO_FETCH/DASH/CDN`、octet-stream、multipart、event-stream 一律不碰 body。
+- 脱敏：`LogSanitizer` 是唯一真相（`NetWorkUtil.maskSensitiveData` 也委托给它）；覆盖 `key=value`、`key%3Dvalue`、JSON `"key":"value"`、`Cookie/Set-Cookie/Authorization` 整行、`Bearer/Basic`、裸手机号；敏感键含 SESSDATA/bili_jct/csrf/access_key/refresh_token/token/sign/upsig/uparams/w_rid/appkey/Authorization 等，噪音键（WBI 指纹）替换为 `…`；URL 另做 userinfo/长度限制。
+- 有界缓存：`Logu` 内存环 400 行 / 64KB（脱敏后入环），逐出最旧；`app-log.txt` 仍 1MB 重建；单行最多 4000 字符。
+- 导出：实验室「导出诊断日志」（`LogExportActivity`）把 `Logu.ringSnapshot()` 写 cache/terminal 临时文件经 FileProvider 分享，或退回纯文本分享；不自动上传。日志进入环/文件/logcat 之前统一脱敏。
+- 回归：`LogSanitizerTest`、`HttpTraceTest`、`HttpTraceInterceptorTest`（正常/失败/取消/302/媒体不读 body/开关关闭无操作）。
+
 ## 相关文档
 
 - `../decisions-tls-backport.md`（TLS 回移决策与验证记录）

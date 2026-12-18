@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pagename_log_export">诊断日志</string>
+    <string name="log_export_preview">下方是最近的内存日志（已统一脱敏，最多 64KB）。点击下方按钮才会生成文件并调起系统分享，不会自动上传。</string>
+    <string name="log_export_share">导出并分享</string>
+    <string name="log_export_empty">暂时没有可导出的日志</string>
+    <string name="log_export_failed">导出失败，请稍后重试</string>
+    <string name="log_export_subject">哔哩终端诊断日志</string>
+    <string name="log_export_chooser">导出诊断日志</string>
+</resources>
