@@ -27,7 +27,7 @@ final class ParallelPrefetch implements Closeable {
         final long generation,first,last;
         final IndexedTransport.Scope scope=new IndexedTransport.Scope();
         boolean running,finished,obsolete;
-        int valid;
+        int valid,readers;
         String strong;
         long total;
         Flight(long g,long first,long last){generation=g;this.first=first;this.last=last;}
@@ -134,7 +134,18 @@ final class ParallelPrefetch implements Closeable {
             Flight f=current;
             if(f==null || first<f.first || first>f.last || last<first)return null;
             if(!f.running && (f.valid==0 || first>=f.first+f.valid))return null;
-            return f;
+            // A new demand for an as-yet unread successor must not queue behind an idle speculative
+            // tail. No bytes of this new slice are available. The caller cancels the old GET and
+            // reuses the lane for demand; completed/published bytes still take the normal hit path.
+            if(first>f.first && first>=f.first+f.valid && f.readers==0){
+                event("prefetch_takeover",f,first,last,f.valid);
+                invalidate();return null;
+            }
+            f.readers++;return f;
+        }
+        synchronized void releaseReader(Flight f){
+            f.readers--;
+            if(current==f && f.readers==0 && demands>0 && !f.finished)invalidate();
         }
         // -1 means normal fallback at the exact first unread byte. Obsolete readers stop at seek.
         synchronized int copy(Flight f,long pos,byte[] dst,int max) throws IOException {
@@ -152,7 +163,7 @@ final class ParallelPrefetch implements Closeable {
             return current!=null && !current.obsolete && current.first<=r.last && current.last>=r.first;
         }
         void enterDemand() throws IOException {
-            synchronized(this){demands++;if(current!=null && !current.finished)invalidate();}
+            synchronized(this){demands++;if(current!=null && current.readers==0 && !current.finished)invalidate();}
             try {permit.acquire();}
             catch(InterruptedException ie){synchronized(this){demands--;}Thread.currentThread().interrupt();throw new IOException("closed");}
         }

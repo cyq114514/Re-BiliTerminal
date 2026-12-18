@@ -1,0 +1,2 @@
+-keep class com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest { *; }
+-keep class com.RobinNotBad.BiliClient.service.dashqa.** { *; }

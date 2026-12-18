@@ -2,11 +2,14 @@ plugins {
     id 'com.android.application'
 }
 
+def parallelLab = project.hasProperty("dashParallelLab")
 int betaVer = 0 //如果为0则是正式版
 
 android {
 
     namespace 'com.RobinNotBad.BiliClient'
+    // Test the same minified, signed APK that is delivered, rather than a Debug surrogate.
+    if (parallelLab) testBuildType 'release'
     //noinspection GradleDependency
     compileSdk 33
 
@@ -34,7 +37,7 @@ android {
 
     defaultConfig {
         //作为独立分支使用的新包名，与上游哔哩终端互不覆盖、可共存
-        applicationId "com.RobinNotBad.BiliClient.re"
+        applicationId(parallelLab ? "com.RobinNotBad.BiliClient.re.dashparallel" : "com.RobinNotBad.BiliClient.re")
         minSdk 19
         //noinspection ExpiredTargetSdkVersion
         targetSdk 26
@@ -72,6 +75,7 @@ android {
         //缺失时功能自动关闭（第 3 方播放照常，只是没有弹幕）。
         def danmakuProps = new Properties()
         def danmakuPropsFile = project.rootProject.file("local.properties")
+        if (parallelLab && danmakuPropsFile.exists()) throw new GradleException("Experimental APK refuses local.properties")
         if (danmakuPropsFile.exists()) {
             danmakuProps.load(danmakuPropsFile.newDataInputStream())
         }
@@ -98,7 +102,16 @@ android {
     signingConfigs {
         release {
             def localPropsFile = project.rootProject.file("local.properties")
-            if (localPropsFile.exists()) {
+            if (parallelLab) {
+                def labKey = project.findProperty('dashParallelLabKeyPath')
+                if (!labKey) throw new GradleException("Missing disposable lab key")
+                storeFile file(labKey)
+                storePassword 'temporary-dash-parallel'
+                keyAlias 'dash-parallel-lab'
+                keyPassword 'temporary-dash-parallel'
+                enableV1Signing = true
+                enableV2Signing = true
+            } else if (localPropsFile.exists()) {
                 def props = new Properties()
                 props.load(localPropsFile.newDataInputStream())
                 //必须用 containsKey：hasProperty 查的是 Groovy 对象属性而非 Properties 的键，会误返回 false 导致 storeFile 不设置
@@ -115,6 +128,12 @@ android {
     buildTypes {
         release {
             buildConfigField "boolean", "BETA", String.valueOf(betaVer > 0)
+            if (parallelLab) {
+                ndk { abiFilters 'x86' }
+                signingConfig signingConfigs.release
+                proguardFiles 'dash-parallel-lab.pro'
+                testProguardFiles 'dash-parallel-lab-test.pro'
+            }
             shrinkResources true
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

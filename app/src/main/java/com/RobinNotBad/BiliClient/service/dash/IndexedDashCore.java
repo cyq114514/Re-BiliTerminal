@@ -53,11 +53,11 @@ public final class IndexedDashCore implements Closeable {
             return tail!=null && tail.contains(first,last)?tail:null;
         }
         synchronized Window reserve(long first,long last) {
-            if(tail!=null)tail.drop();
+            if(tail!=null)tail.dropUnlessReading();
             tail=new Window(first,last);return tail;
         }
         synchronized void discardUnrelated(long first,long last) {
-            if(tail!=null && !tail.contains(first,last)){tail.drop();tail=null;}
+            if(tail!=null && !tail.contains(first,last)){tail.dropUnlessReading();tail=null;}
         }
         synchronized void discardForSeek(ParallelPrefetch scheduler){
             if(tail!=null){scheduler.cancelAsync(tail.invalidate());tail=null;}
@@ -75,8 +75,15 @@ public final class IndexedDashCore implements Closeable {
         final long first,last;
         byte[] bytes;
         boolean done,dropped;
-        int available;
+        int available,readers;
         synchronized void publish(byte[] b,int count){if(!dropped){bytes=b;available=count;}notifyAll();}
+        synchronized boolean attachOrYield(long where){
+            if(dropped)return false;
+            if(readers==0 && (where<first || where-first>=available)){drop();return false;}
+            readers++;return true;
+        }
+        synchronized void releaseReader(){readers--;}
+        synchronized void dropUnlessReading(){if(readers==0)drop();}
         synchronized int copy(long where,byte[] dst,int limit)throws IOException{
             int at=(int)(where-first);
             while(!dropped && !done && available<=at){
@@ -361,12 +368,14 @@ public final class IndexedDashCore implements Closeable {
                 long pos=first,stop=Math.min(last,f.last),at=System.nanoTime();
                 byte[] buf=new byte[ParallelPrefetch.BLOCK];boolean sent=false;
                 lane.event("prefetch_hit",f,first,last,f.last);
+                try{
                 while(pos<=stop){
                     int n=lane.copy(f,pos,buf,(int)Math.min(stop-pos+1,buf.length));
                     if(n<0 || (!sent && stop<last && f.strong==null))break;
                     if(!sent){headers(out,range!=null,limits[0],limits[1],size,type);sent=true;}
                     out.write(buf,0,n);pos+=n;
                 }
+                }finally{lane.releaseReader(f);}
                 lane.event("prefetch_served",f,first,pos-first,IndexedTransport.ms(at));
                 if(pos>last)return;
                 if(sent){
@@ -395,8 +404,14 @@ public final class IndexedDashCore implements Closeable {
         // Existing adjacent tail cache is checked before entering the network lane, so hits
         // never wait behind a speculative transfer.
         Window pending=r.pending(first,last);
+        if(pending!=null && lane!=null && !pending.attachOrYield(first)){
+            // Do not wait on an unread adjacent speculative tail. If it hasn't started yet,
+            // invalidate prevents its owner from ever reading it; no foreground body is aborted.
+            pending=null;
+        }
         if(pending!=null && lane!=null){
             long pos=first;byte[] buf=new byte[ParallelPrefetch.BLOCK];
+            try{
             while(pos<=last){
                 int n=pending.copy(pos,buf,(int)Math.min(last-pos+1,buf.length));
                 if(n<0)break;
@@ -405,6 +420,7 @@ public final class IndexedDashCore implements Closeable {
             }
             if(pos>last){media.event("segment_cache_hit",r.video,0,first,last,0);return;}
             if(pos>first)throw new IOException("interrupted adjacent segment");
+            }finally{pending.releaseReader();}
         } else if(pending!=null) {
             try {
                 byte[] data=pending.ready();

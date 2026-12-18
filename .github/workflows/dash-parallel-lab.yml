@@ -1,0 +1,85 @@
+name: DASH parallel playback A/B (isolated Release)
+on:
+  push:
+    branches: [experiment/indexed-dash-parallel]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dash-parallel-lab-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.ref == 'refs/heads/experiment/indexed-dash-parallel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh
+      - name: Build the independent Release, its own signed instrumentation, JVM tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          python3 scripts/dash-parallel-qa/test-origin-report.py
+          key="$RUNNER_TEMP/parallel-test.jks"
+          trap 'rm -f "$key"' EXIT
+          keytool -genkeypair -storetype JKS -keystore "$key" -alias dash-parallel-lab -storepass temporary-dash-parallel -keypass temporary-dash-parallel -keyalg RSA -keysize 2048 -validity 60 -dname 'CN=Re DASH parallel experiment' -noprompt
+          ./gradlew -PdashParallelLab -PkitkatIjkTest -PdashParallelLabKeyPath="$key" :app:testDebugUnitTest :app:assembleRelease :app:assembleReleaseAndroidTest --stacktrace
+          mkdir parallel-apks
+          cp app/build/outputs/apk/release/app-release.apk parallel-apks/Re-DASH-parallel-release.apk
+          cp app/build/outputs/apk/androidTest/release/*-androidTest.apk parallel-apks/instrumentation.apk
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"; sign=$(find "$sdk/build-tools" -name apksigner | sort -V | tail -1)
+          digest(){ "$sign" verify --min-sdk-version 19 --print-certs --verbose "$1" > "$RUNNER_TEMP/verify"; grep -q 'Verified using v1 scheme (JAR signing): true' "$RUNNER_TEMP/verify"; grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/verify"; sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/verify"; }
+          cert=$(digest parallel-apks/Re-DASH-parallel-release.apk);test -n "$cert"
+          expected=$(keytool -exportcert -alias dash-parallel-lab -keystore "$key" -storepass temporary-dash-parallel | sha256sum | awk '{print $1}')
+          test "$cert" = "$expected";test "$(digest parallel-apks/instrumentation.apk)" = "$cert"
+          a="${sign%/*}/aapt"; "$a" dump badging parallel-apks/Re-DASH-parallel-release.apk > "$RUNNER_TEMP/badging"
+          grep -Fq "package: name='com.RobinNotBad.BiliClient.re.dashparallel'" "$RUNNER_TEMP/badging";grep -Fq "sdkVersion:'19'" "$RUNNER_TEMP/badging"
+          python3 scripts/ijk-api19/verify-ijk-package.py parallel-apks/Re-DASH-parallel-release.apk armeabi-v7a x86
+          printf '%s\n' "$GITHUB_SHA" >parallel-apks/SOURCE;printf '%s\n' "$cert" >parallel-apks/SIGNER-SHA256
+          (cd parallel-apks; sha256sum ./*.apk >SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with: {name: parallel-apks, path: parallel-apks/, if-no-files-found: error, retention-days: 7}
+  device:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 19, target: default, profile: 'Nexus One', shape: legacy, mode: smoke}
+          - {api: 21, target: default, profile: 'Nexus One', shape: legacy, mode: smoke}
+          - {api: 28, target: android-wear, profile: wearos_small_round, shape: round, mode: smoke}
+          - {api: 28, target: android-wear, profile: wearos_square, shape: square, mode: smoke}
+          - {api: 28, target: android-wear, profile: wearos_square, shape: square, mode: bench}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: parallel-apks, path: parallel-apks}
+      - name: Enable KVM and install synthetic fixture tools
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86
+          profile: ${{ matrix.profile }}
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: bash scripts/dash-parallel-qa/device.sh ${{ matrix.api }} ${{ matrix.shape }} ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parallel-evidence-${{ matrix.api }}-${{ matrix.shape }}-${{ matrix.mode }}
+          path: parallel-evidence/
+          if-no-files-found: warn
+          retention-days: 7
