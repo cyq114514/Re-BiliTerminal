@@ -103,29 +103,29 @@ jobs:
           mkdir -p encrypted
           cat > /tmp/animeko-test-recipient.pem <<'CERT'
           -----BEGIN CERTIFICATE-----
-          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
+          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
-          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
+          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
-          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
+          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
           -----END CERTIFICATE-----
           CERT
           tar -C verified -cf - SHA256SUMS Re-BiliTerminal-v1.5.2-Animeko-test.apk |
