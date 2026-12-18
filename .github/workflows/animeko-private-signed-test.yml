@@ -1,0 +1,140 @@
+name: Animeko private signed test APK (encrypted artifact)
+on:
+  push:
+    branches:
+      - test/animeko-rewrite-signed-acba449
+    paths:
+      - .github/workflows/animeko-private-signed-test.yml
+permissions:
+  contents: read
+jobs:
+  test-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: acba44994a8661b0c758788f56d6559b61baaba9
+          persist-credentials: false
+      - name: Verify source revision
+        run: test "$(git rev-parse HEAD)" = 'acba44994a8661b0c758788f56d6559b61baaba9'
+      - name: 配置 JDK 17（含 Gradle 缓存）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: 准备 Android SDK（platform 33 / build-tools）
+        run: ./scripts/ci-prepare-sdk.sh
+
+      - name: 写入构建配置（签名 + Bangumi + 弹弹play 凭据）
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
+          BGM_PROXY_AUTH: ${{ secrets.BGM_PROXY_AUTH }}
+          BGM_RB_SECRET: ${{ secrets.BGM_RB_SECRET }}
+          DANDAN_APP_ID: ${{ secrets.DANDAN_APP_ID }}
+          DANDAN_APP_SECRET: ${{ secrets.DANDAN_APP_SECRET }}
+        run: |
+          set -Eeuo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEY_PASSWORD" ] || [ -z "$ALIAS_NAME" ] || [ -z "$ALIAS_PASSWORD" ]; then
+            echo "::error::签名 secrets 不完整，无法产出可安装的测试包"
+            exit 1
+          fi
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            echo "$KEYSTORE_B64" | base64 -d > "$HOME/release.jks"
+            echo "KEY_PATH=$HOME/release.jks"
+            echo "KEY_PASSWORD=$KEY_PASSWORD"
+            echo "ALIAS_NAME=$ALIAS_NAME"
+            echo "ALIAS_PASSWORD=$ALIAS_PASSWORD"
+            if [ -n "$BGM_PROXY_AUTH" ]; then
+              echo "BGM_PROXY_AUTH=$BGM_PROXY_AUTH"
+            fi
+            if [ -n "$BGM_RB_SECRET" ]; then
+              echo "BGM_RB_SECRET=$BGM_RB_SECRET"
+            fi
+            if [ -n "$DANDAN_APP_ID" ] && [ -n "$DANDAN_APP_SECRET" ]; then
+              echo "DANDAN_APP_ID=$DANDAN_APP_ID"
+              echo "DANDAN_APP_SECRET=$DANDAN_APP_SECRET"
+            fi
+          } > local.properties
+          if [ -z "$DANDAN_APP_ID" ] || [ -z "$DANDAN_APP_SECRET" ]; then
+            echo "::warning::未配置 DANDAN_APP_ID / DANDAN_APP_SECRET，测试包不会有第三方弹幕"
+          fi
+      - name: 构建测试包（Release 变体、同签名、versionCode 不变）
+        run: ./gradlew :app:assembleRelease --stacktrace
+      - name: Verify package, version and official certificate
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk')
+          printf 'Found %s candidate APKs\n' "${#apks[@]}"
+          printf '%s\n' "${apks[@]}"
+          test "${#apks[@]}" -ge 1
+          apk=app/build/outputs/apk/release/app-release.apk
+          test -f "$apk" || { echo 'Canonical release APK missing'; exit 1; }
+          build_tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
+          build_tools=${build_tools%/*}
+          cert=$("$build_tools/apksigner" verify --min-sdk-version 19 --print-certs "$apk")
+          mapfile -t signers < <(printf '%s\n' "$cert" | awk 'tolower($0) ~ /^(v[0-9.]+ )?signer([ :#].*)?certificate sha-256 digest:/ && $NF ~ /^[[:xdigit:]]+$/ { if (length($NF) == 64) print tolower($NF) }' | sort -u)
+          printf 'Observed %s certificate fingerprints: %s\n' "${#signers[@]}" "${signers[*]}"
+          test "${#signers[@]}" = 1
+          test "${signers[0]}" = 8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75
+          printf 'Verified certificate %s\n' "${signers[0]}"
+          "$build_tools/zipalign" -c 4 "$apk"
+          props=$("$build_tools/aapt" dump badging "$apk")
+          printf '%s\n' "$props" | grep -E '^(package:|sdkVersion:)'
+
+          grep -Fq "package: name='com.RobinNotBad.BiliClient.re' versionCode='20261214' versionName='1.5.2'" <<<"$props"
+          grep -Fq "sdkVersion:'19'" <<<"$props"
+          mkdir -p verified
+          cp "$apk" verified/Re-BiliTerminal-v1.5.2-Animeko-test.apk
+          (cd verified && sha256sum *.apk | tee SHA256SUMS)
+      - name: Encrypt verified package for private delivery
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          mkdir -p encrypted
+          cat > /tmp/animeko-test-recipient.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEQTCCAqmgAwIBAgIUQoToxkvzr95a1IVsL7gJNKe8k54wDQYJKoZIhvcNAQEL
+          BQAwMDEuMCwGA1UEAwwlUmUtQmlsaVRlcm1pbmFsIHByaXZhdGUgdGVzdCBhcnRp
+          ZmFjdDAeFw0yNjEyMTgwNjUzMzRaFw0yNjEyMjUwNjUzMzRaMDAxLjAsBgNVBAMM
+          JVJlLUJpbGlUZXJtaW5hbCBwcml2YXRlIHRlc3QgYXJ0aWZhY3QwggGiMA0GCSqG
+          SIb3DQEBAQUAA4IBjwAwggGKAoIBgQDIpCFBdfWuviglylE0btBdjqv8xBHeiljf
+          o0ixXV4Imx37VO3bOI3plTsr8X7BrM9jsjQ41XI+IlUoA0ZQzrYdAExVmvNP8JKz
+          wGXqXZikDCyF6eUb+NFg20tkbjwKiI5mFjYHQ+MvZmY82pmbZkk7GGiXZZef6j42
+          Iw16AkVxONX1xLF2XP7iQUNf52I0cLHMs1LA2XSlFR4b2d+7Ohy2TssYnQivB+/x
+          IrYDce+du6l4/t28xerLkehhvPN6M+KDdruNCYLcI8T2wacHfr01n7lhkFZJjs5f
+          WsodkWeTeFByOWSd3Y34TNcwpTkX3oy5FVOScHq373I9hEODWLSAQCRXm1+I6Ad/
+          IQkCFemChxAqny965T0ronRyqcrqL8fwgdXPjO+/gQIvPB/PxW2dozomr5Z03PY9
+          WQum87Tur7vtBPz32doxwLj0oLBGXaqOk7o0sBfVQeW2I7B3jU68GsU5hHqcO6C5
+          4VCB8AuuVYw48mOkEujtaH0nyRApHBsCAwEAAaNTMFEwHQYDVR0OBBYEFPAkcS2N
+          GZiL/lEc87ZkYcwHxfJnMB8GA1UdIwQYMBaAFPAkcS2NGZiL/lEc87ZkYcwHxfJn
+          MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHJT9P3UqPWouDWc
+          9WSzBe/1xTLabKQRVP/o9ahjUc6In1Dy+5DyutLbOVjSE3cWuwFoCfCzOrseswrC
+          biIChxntbOrNouw3nvYuLVPgsm8W/EX6j2BFqLq4pd7QF+SUg/pMhiaxoo+dx5O6
+          67M46GtbfdjksjgIQTYChd2ZYyadTDImMjiMTVyU/UsB4oh1FglJ8bNZaoU9VTCg
+          UK7wVzz0BbW+Yrp81VEEHvAasbM5bX4u8vE407ZyBL7I7+THE5AD+ekMHCh4gaal
+          Vgf75VyAZHdRwnxUJdenSnuCdihIJS95HBAo1Tg8wMDcIsgUPVJ7KIzy3ab3OCVk
+          DUZynHq51p1r6zEi7UP3EDB0PYGTY/sfhY4EAZLxvcBP2p1pukWWcqeDSvnjnlzp
+          GoDWpIPQTnMUNBYhabaDmPBL13cli3r+PpzdwGMWZT2u94/50HaCms/78c3WfAI6
+          OXPuo8U6lPdaqfXUkqVT/+IPX1mSadb6AhUcCmLw8IGSk7xr7A==
+          -----END CERTIFICATE-----
+          CERT
+          tar -C verified -cf - SHA256SUMS Re-BiliTerminal-v1.5.2-Animeko-test.apk |
+            openssl cms -encrypt -binary -aes256 -outform DER -recip /tmp/animeko-test-recipient.pem -out encrypted/payload.cms
+          rm -f verified/Re-BiliTerminal-v1.5.2-Animeko-test.apk verified/SHA256SUMS
+      - name: Upload encrypted test package only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Re-BiliTerminal-v1.5.2-Animeko-test-acba449-encrypted
+          path: encrypted/payload.cms
+          if-no-files-found: error
+          retention-days: 3
