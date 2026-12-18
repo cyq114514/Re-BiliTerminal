@@ -44,9 +44,57 @@ public class WheelMenuViewTest {
     public void cancelKeyGeometryMatchesBlueprint() {
         assertEquals(56f, WheelMenuView.CANCEL_R, 0f);
         assertEquals(48f, WheelMenuView.CANCEL_INNER_R, 0f);
+        assertEquals("关闭按钮用内圈半径，外圈仅作分割线",
+                WheelMenuView.CANCEL_INNER_R, WheelMenuView.CANCEL_BUTTON_R, 0f);
         assertEquals(27f, WheelMenuView.CANCEL_X, 0f);
         // 图标缩放 1.25 * ICON_SCALE(1.15)
         assertEquals(1.4375f, WheelMenuView.ICON_SCALE, 0.0001f);
+    }
+
+    @Test
+    public void cancelHitAreaExcludesOuterDividerRing() {
+        List<String> clicked = new ArrayList<>();
+        WheelMenuView v = viewWith(440, clicked);
+        float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
+        float c = WheelMenuView.CENTER;
+        // 内圈 48 以内是关闭按钮
+        assertTrue("内圈应命中关闭按钮",
+                v.hitTest(c + 40f * s, c) == -2);
+        // 48~56 之间只是外圈分割线，不是按钮
+        assertEquals("外圈分割线不应命中关闭按钮", -1, v.hitTest(c + 52f * s, c));
+        // 外圈之外、但未靠近圆形按钮也不命中
+        assertEquals("分割线外空白处不应命中", -1, v.hitTest(c + 62f * s, c));
+    }
+
+    @Test
+    public void fanStyleSectorsAreButtonsAcrossWholeWedge() {
+        List<String> clicked = new ArrayList<>();
+        WheelMenuView v = viewWith(440, clicked);
+        v.setStyle(WheelMenuView.STYLE_FAN);
+        assertEquals("扇叶内缘应为中心分割线半径",
+                WheelMenuView.CANCEL_R, WheelMenuView.FAN_INNER_R, 0f);
+        assertEquals("扇叶外缘应与径向分隔线外缘一致",
+                WheelMenuView.R_INNER_LINE, WheelMenuView.FAN_OUTER_R, 0f);
+        float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
+        float c = WheelMenuView.CENTER;
+        double a0 = Math.toRadians(WheelMenuView.START_ANGLE);
+        float cos = (float) Math.cos(a0), sin = (float) Math.sin(a0);
+        // 整片扇形都是按钮：内圈附近（75）与外圈附近（155）都应命中同一项
+        assertEquals(0, v.hitTest(c + 75f * cos * s, c + 75f * sin * s));
+        assertEquals(0, v.hitTest(c + 155f * cos * s, c + 155f * sin * s));
+        // 中心分割线环与外缘之外不命中
+        assertEquals(-1, v.hitTest(c + 52f * cos * s, c + 52f * sin * s));
+        assertEquals(-1, v.hitTest(c + 172f * cos * s, c + 172f * sin * s));
+        // 相邻扇区按角度各归其位
+        double a1 = Math.toRadians(WheelMenuView.START_ANGLE + WheelMenuView.STEP_ANGLE);
+        assertEquals(1, v.hitTest(c + (float) (120f * Math.cos(a1)) * s,
+                c + (float) (120f * Math.sin(a1)) * s));
+        // 点击扇形外缘同样触发该项
+        float px = c + 155f * cos * s, py = c + 155f * sin * s;
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, px, py, 0));
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 50, MotionEvent.ACTION_UP, px, py, 0));
+        assertEquals(1, clicked.size());
+        assertEquals("k0", clicked.get(0));
     }
 
     @Test

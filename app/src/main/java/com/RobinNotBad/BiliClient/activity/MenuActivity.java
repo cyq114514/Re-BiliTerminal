@@ -105,6 +105,7 @@ public class MenuActivity extends BaseActivity {
     private long lastBackPressedAt;
     private int wheelPage;
     private WheelMenuView wheelMenu;
+    private boolean wheelClosing;
     private View standardMenu;
     private List<String> wheelKeys;
 
@@ -407,17 +408,6 @@ public class MenuActivity extends BaseActivity {
         //qookie 菜单启用时替换掉原来的菜单：轮盘铺满整屏并隐藏标题栏（top），
         //不再是「标题栏 + 下方轮盘」的两段式布局。取消时再还原标题栏。
         parent.addView(wheelMenu, params);
-        //测33：菜单打开加淡入+轻微缩放动画：0.9倍放大到 1，避免生硬铺上来。
-        //本轮低配优化：动画期间提升到硬件层，只合成不重绘；结束即释放，避免低配机每帧重画整屏轮盘。
-        wheelMenu.setAlpha(0f);
-        wheelMenu.setScaleX(0.9f);
-        wheelMenu.setScaleY(0.9f);
-        wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(180).setInterpolator(
-                        new android.view.animation.DecelerateInterpolator())
-                .withEndAction(() -> wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null))
-                .start();
         title.setVisibility(View.GONE);
         standardMenu.setVisibility(View.GONE);
         int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
@@ -429,6 +419,7 @@ public class MenuActivity extends BaseActivity {
         applyHighlightPage();
         wheelMenu.setListener(new WheelMenuView.Listener() {
             @Override public void onItemClick(String key) {
+                if (wheelClosing) return;
                 int pages = QookieWheelPaging.pageCount(wheelKeys.size());
                 if ("__next".equals(key)) {
                     wheelPage = QookieWheelPaging.nextPage(wheelPage, pages);
@@ -436,25 +427,73 @@ public class MenuActivity extends BaseActivity {
                 } else if ("__prev".equals(key)) {
                     wheelPage = QookieWheelPaging.prevPage(wheelPage, pages);
                     bindWheelPage();
-                } else {
+                } else if (MORE_MENU_KEY.equals(key) || "exit".equals(key)) {
+                    //弹窗类操作不关闭轮盘（对话框盖在轮盘之上）
                     killAndJump(key);
+                } else {
+                    // 先让按压反馈/收起动画播完，再执行跳转，避免点击瞬间页面生硬闪走
+                    dismissWheelThen(() -> killAndJump(key));
                 }
             }
 
             @Override public void onItemLongClick(String key) {
+                if (wheelClosing) return;
                 handleMenuLongClick(key);
             }
 
             @Override public void onSwipeBack() {
+                if (wheelClosing) return;
                 activity.onBackPressed();
             }
 
             @Override public void onCancel() {
                 //测34：中间 X 是「关闭菜单」而非退出应用——只结束菜单页回到来源页，不走 onBackPressed 的双击退出流程。
-                if (!activity.isFinishing()) activity.finish();
+                dismissWheelThen(() -> {
+                    if (!activity.isFinishing()) activity.finish();
+                });
             }
         });
         bindWheelPage();
+        // 进场动画放到配置完成之后：淡入 + 轻微放大，配合减速插值更顺滑；
+        // 动画期间提升到硬件层，只合成不重绘，结束即释放，避免低配机每帧重画整屏轮盘。
+        wheelMenu.setAlpha(0f);
+        wheelMenu.setScaleX(0.84f);
+        wheelMenu.setScaleY(0.84f);
+        wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(260)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+                .withEndAction(() -> {
+                    if (wheelMenu != null) wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null);
+                })
+                .start();
+    }
+
+    /**
+     * 轮盘收起：先留出短暂时间给点击/按压反馈播放，再淡出并轻微缩小后执行跳转或关闭。
+     * 仅在 qookie 轮盘模式下生效；普通菜单直接执行原动作。
+     */
+    private void dismissWheelThen(Runnable action) {
+        if (wheelMenu == null) {
+            action.run();
+            return;
+        }
+        if (wheelClosing) return;
+        wheelClosing = true;
+        wheelMenu.animate().cancel();
+        wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        wheelMenu.animate()
+                .alpha(0f)
+                .scaleX(0.84f)
+                .scaleY(0.84f)
+                .setStartDelay(90)
+                .setDuration(170)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.6f))
+                .withEndAction(() -> {
+                    if (wheelMenu != null) wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null);
+                    action.run();
+                })
+                .start();
     }
 
     /**
