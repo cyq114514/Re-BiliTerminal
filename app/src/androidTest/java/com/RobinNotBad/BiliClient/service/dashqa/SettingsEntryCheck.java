@@ -57,8 +57,11 @@ public final class SettingsEntryCheck {
             final boolean[] done = {false};
             inst.runOnMainSync(() -> {
                 CompoundButton toggle = findDashSwitch(activity.getWindow().getDecorView());
-                done[0] = toggle != null && toggle.isChecked() == expected
-                        && (!click || toggle.performClick());
+                if (toggle == null || toggle.isChecked() != expected) return;
+                if (click) toggle.performClick();
+                // CompoundButton toggles before returning; View.performClick's boolean only
+                // tells us whether an OnClickListener was registered, not whether it toggled.
+                done[0] = true;
             });
             if (done[0]) {
                 inst.waitForIdleSync();

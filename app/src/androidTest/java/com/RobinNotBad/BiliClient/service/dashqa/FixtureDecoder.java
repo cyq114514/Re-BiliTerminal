@@ -132,7 +132,15 @@ public final class FixtureDecoder {
             aBuf=p.getAudioCachedDuration();vBuf=p.getVideoCachedDuration();
             seek=SystemClock.elapsedRealtime();px.afterSeek=true;p.seekTo(TARGET);waitFor(landed,"seekTimeout");
             waitFor(px.green,"noGreenTargetFrame");px.check();
-            clock0=p.getCurrentPosition();require(px.greenMs>=seek && clock0>=TARGET-400 && clock0<TARGET+1600,"wrongTarget");
+            require(px.greenMs>=seek,"targetFrameBeforeSeek");
+            // The green marker independently verifies the decoded target frame. IJK's public
+            // clock can still report the previous seek position on the first Surface callback.
+            long clockDeadline=SystemClock.elapsedRealtime()+1000;
+            clock0=p.getCurrentPosition();
+            while(clock0<TARGET-400 && SystemClock.elapsedRealtime()<clockDeadline){
+                SystemClock.sleep(25);clock0=p.getCurrentPosition();
+            }
+            require(clock0>=TARGET-400 && clock0<TARGET+1600,"wrongTargetClock:"+clock0);
             final long deadline=SystemClock.elapsedRealtime()+5000;do{SystemClock.sleep(80);clock1=p.getCurrentPosition();}while((clock1<clock0+300 || !audioOutput.get()) && SystemClock.elapsedRealtime()<deadline);
             require(nativeError.get()==0 && clock1>=clock0+300 && audioOutput.get(),"noAudioOrClockAdvance");
             if(indexed)require(manifest.get(),"indexedPathUnexpectedFallback");
