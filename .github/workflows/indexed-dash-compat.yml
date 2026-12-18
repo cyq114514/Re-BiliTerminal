@@ -1,8 +1,6 @@
 name: Indexed DASH compatibility
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/indexed-dash-playback]
   pull_request:
     branches: [main]
     paths:

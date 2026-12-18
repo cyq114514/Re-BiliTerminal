@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.model.ClipInfo;
 import com.RobinNotBad.BiliClient.model.DashAudioStream;
 import com.RobinNotBad.BiliClient.model.DashData;
 import com.RobinNotBad.BiliClient.model.DashPlaybackSelection;
+import com.RobinNotBad.BiliClient.util.DashCoreTrace;
 import com.RobinNotBad.BiliClient.model.DashVideoStream;
 
 import com.RobinNotBad.BiliClient.model.PlayerData;
@@ -1251,7 +1252,8 @@ public class PlayerApi {
                     if (playerData.dashData != null) {
                         intent.putExtra("dashAudio", playerData.audioUrl);
                         intent.putStringArrayListExtra("audioCandidates", playerData.audioUrls);
-                        if (playerData.indexedDash != null) {
+                        if (playerData.indexedDash != null && SharedPreferencesUtil.getInt(
+                                DashCoreTrace.KEY_MODE, 0) == DashCoreTrace.INDEXED_MODE) {
                             intent.putExtra(DashPlaybackSelection.EXTRA, playerData.indexedDash.toBundle());
                         }
                     }

@@ -37,6 +37,10 @@ public final class SettingsEntryCheck {
         Class<?> prefs = loader.loadClass("com.RobinNotBad.BiliClient.util.SharedPreferencesUtil");
         Method getInt = prefs.getMethod("getInt", String.class, int.class);
         Method getBool = prefs.getMethod("getBoolean", String.class, boolean.class);
+        // This test-only install explicitly declines the unrelated first-run crash prompt;
+        // do not allow an optional network upload or let a modal obscure the setting under test.
+        String reportKey = (String) prefs.getField("CRASH_REPORT_ENABLE").get(null);
+        prefs.getMethod("putBoolean", String.class, boolean.class).invoke(null, reportKey, false);
         Intent open = new Intent().setClassName(ctx, "com.RobinNotBad.BiliClient.activity.settings.SettingTerminalPlayerActivity")
                 .putExtra("settings_group", "解码与渲染").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Activity activity = inst.startActivitySync(open);
