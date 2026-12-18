@@ -51,7 +51,7 @@ final class ParallelPrefetch implements Closeable {
                 f.obsolete=true;current=null;
                 Call c=f.scope.invalidate();
                 // close()/seekTarget() can run on the main thread. No socket/response operation there.
-                if(c!=null)cancels.execute(c::cancel);
+                if(c!=null)cancels.execute(() -> f.scope.cancelIfBound(c));
                 event("prefetch_cancel",f,f.first,f.last,f.valid);
             }
             notifyAll();

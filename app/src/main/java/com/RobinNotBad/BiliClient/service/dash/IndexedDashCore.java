@@ -168,7 +168,7 @@ public final class IndexedDashCore implements Closeable {
         durationMs=duration;
         video=new Resource(true,vs,policy);audio=new Resource(false,as,policy);
         java.util.concurrent.atomic.AtomicLong sessionIds=new java.util.concurrent.atomic.AtomicLong();
-        media=new IndexedTransport(base,policy,log,sessionIds); index=new IndexedTransport(base,policy,log,sessionIds);
+        media=new IndexedTransport(base,policy,log,sessionIds,enableParallel); index=new IndexedTransport(base,policy,log,sessionIds);
         server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
         targetMs=Math.max(0,initialTargetMs);
         parallel=enableParallel?new ParallelPrefetch(media,video.source,audio.source,Runtime.getRuntime().maxMemory()):null;
