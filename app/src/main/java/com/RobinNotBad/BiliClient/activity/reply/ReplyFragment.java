@@ -416,12 +416,11 @@ public class ReplyFragment extends RefreshListFragment {
         });
     }
 
-    /**根据 ReplyResult 的状态/API错误码给出用户友好的提示。网络错误时附带详情便于定位。*/
+    /** 首屏失败留在评论页内，诊断信息只送日志和用户主动开启的详情页。 */
     private void showLoadErrorMsg(ReplyApi.ReplyResult result) {
         String shortMsg = null;
         if (result.status == ReplyApi.ReplyResult.STATUS_NET_ERROR) {
-            //网络/解析失败：WBI 与无签名降级均失败，展示详情便于定位根因
-            shortMsg = "评论加载失败：" + result.message;
+            shortMsg = "评论加载失败";
         } else if (result.status == ReplyApi.ReplyResult.STATUS_API_ERROR) {
             String tip;
             switch (result.apiCode) {
@@ -429,7 +428,7 @@ public class ReplyFragment extends RefreshListFragment {
                 case -404: tip = "评论区不存在"; break;
                 case 12002: tip = "评论区已关闭"; break;
                 case 12014: tip = "评论已被风控，请稍后再试"; break;
-                default: tip = "评论加载失败（" + result.apiCode + "）" + (result.message != null && !result.message.isEmpty() ? "：" + result.message : ""); break;
+                default: tip = "评论加载失败（" + result.apiCode + "）"; break;
             }
             shortMsg = tip;
         }
@@ -442,7 +441,17 @@ public class ReplyFragment extends RefreshListFragment {
                 + "message=" + result.message + "\n\n"
                 + result.detail;
         Logu.e("ReplyFragment", detail.replace("\n", " | "));
-        MsgUtil.apiErrorDetail(shortMsg, detail);
+        if (getView() == null) return;
+        boolean inline = replyList == null || replyList.isEmpty();
+        if (inline) {
+            emptyView.setOnClickListener(v -> triggerRefresh());
+            showEmptyView(shortMsg + "\n点击重试");
+        }
+        if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.API_ERROR_DETAIL, false)) {
+            MsgUtil.apiErrorDetail(shortMsg, detail);
+        } else if (!inline && isResumed()) {
+            MsgUtil.showMsg(shortMsg);
+        }
     }
 
     //由 EventBus MAIN 线程回调（VideoInfoActivity/DynamicInfoActivity 订阅），所有数据修改必须在主线程，
@@ -466,6 +475,7 @@ public class ReplyFragment extends RefreshListFragment {
             loadedRpids.add(reply.rpid);   //手工插入的评论也要进去重集，否则翻页拉到同一条会重复显示
             int adapterPos = dataIndex + 1;   //头部占一格
             if (wasEmpty) {
+                hideEmptyView();
                 //空评论区插第一条：直接整表刷新。原来单独 notifyItemInserted 在"列表只有头部"
                 //这种状态下偶尔不会真正触发重新布局，表现就是"评论发出去了但列表里看不到"，
                 //再发一条才被顺带刷出来。这里只有 0→1 这一种情况，整表刷新的代价可以忽略
@@ -551,6 +561,7 @@ public class ReplyFragment extends RefreshListFragment {
             MsgUtil.showMsg("评论区不可用");
             return;
         }
+        hideEmptyView();
         //切换/下拉刷新时重置全部分页状态，确保不残留旧数据与旧游标
         pagination = "";
         isEnd = false;

@@ -72,6 +72,24 @@ public class HlsRouteTableTest {
     }
 
     @Test
+    public void proxyPreservesMediaSuffixWithoutExposingPathOrQuery() {
+        HlsRouteTable table = new HlsRouteTable();
+        HlsRouteTable.Session session = table.newSession(ORIGIN, null);
+        String rewritten = HlsPlaylist.rewrite("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+                        + "part.TS?key=fixture\nnext.m4s#frag\nchild.m3u8\n",
+                ORIGIN, url -> "/f/" + table.routeFor(url, session));
+        table.register(session);
+        assertTrue(rewritten.contains("URI=\"/f/2.mp4\""));
+        assertTrue(rewritten.contains("/f/3.ts\n/f/4.m4s\n/f/5.m3u8"));
+        assertFalse(rewritten.contains("fixture"));
+        assertEquals("https://cdn.example.com/live/part.TS?key=fixture", table.route("3.ts").url);
+        assertNull(table.route("3"));
+        assertNull(table.route("3.mp4"));
+        assertFalse(table.routeFor("https://cdn.example.com/opaque?fake=.ts", session).contains("."));
+        assertFalse(table.routeFor("https://cdn.example.com/page.html", session).contains("."));
+    }
+
+    @Test
     public void unknownOrBlankTokenReturnsNull() {
         HlsRouteTable table = new HlsRouteTable();
         assertNull(table.route(null));
@@ -110,7 +128,7 @@ public class HlsRouteTableTest {
         assertNotNull(table.session("s2"));
         assertEquals("https://example.com/p9.m3u8", table.session("s9").origin);
         // s1 的 token 已清掉，访问应返回 null（不能留下可转发入口）
-        assertNull(table.route("1"));
+        assertNull(table.route("1.ts"));
     }
 
     @Test

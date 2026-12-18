@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.activity;
 
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -461,7 +463,7 @@ public class MenuActivity extends BaseActivity {
         wheelMenu.setScaleY(0.84f);
         wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(260)
+                .setDuration(DesignTokens.duration(260))
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
                 .withEndAction(() -> {
                     if (wheelMenu != null) wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null);
@@ -486,8 +488,8 @@ public class MenuActivity extends BaseActivity {
                 .alpha(0f)
                 .scaleX(0.84f)
                 .scaleY(0.84f)
-                .setStartDelay(90)
-                .setDuration(170)
+                .setStartDelay(DesignTokens.duration(90))
+                .setDuration(DesignTokens.duration(170))
                 .setInterpolator(new android.view.animation.AccelerateInterpolator(1.6f))
                 .withEndAction(() -> {
                     if (wheelMenu != null) wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null);

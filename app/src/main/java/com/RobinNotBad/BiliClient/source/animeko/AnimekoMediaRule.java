@@ -50,6 +50,11 @@ public class AnimekoMediaRule implements MediaRule {
     public boolean isNestedPage(String url) {
         if (!config.search.matchVideo.enableNestedUrl) return false;
         if (nestedRegex == null || url == null) return false;
+        // 旧订阅的默认表达式也会命中 /vip/index.m3u8?… 等直链。
+        // 仅消除默认规则的歧义，仍需通过视频正则、UrlGuard 和媒体后缀检查。
+        if (AnimekoSelectorConfig.MatchVideo.DEFAULT_NESTED.equals(config.search.matchVideo.matchNestedUrl)
+                && url.regionMatches(true, 0, "https://", 0, 8) && MediaUrls.isDirectMedia(url))
+            return false;
         return nestedRegex.matches(url);
     }
 

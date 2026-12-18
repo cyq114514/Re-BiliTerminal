@@ -22,12 +22,10 @@ public final class SourceDefaults {
     /**
      * 内置快照对应的订阅地址（MajoSissi/animeko-source 的 online.json，导出格式）。
      *
-     * <p>用上游 README 给出的 gh-proxy 加速链，而不是 {@code raw.githubusercontent.com}：
-     * 后者在部分国内网络不可达。加速链与原链内容一致（2026-11-29 校验 sha256 相同）。
-     * 内置快照仍从 assets 读取，不是启动时实时拉这条地址。
+     * <p>保留发布者原始 HTTPS 地址，不依赖第三方转发。内置快照仍优先离线读取。
      */
     public static final String SUBSCRIPTION_URL =
-            "https://gh-proxy.com/raw.githubusercontent.com/MajoSissi/animeko-source/main/dist/online.json";
+            "https://raw.githubusercontent.com/MajoSissi/animeko-source/main/dist/online.json";
 
     private static final String ASSET_PATH = "sources/default_subscription.json";
 

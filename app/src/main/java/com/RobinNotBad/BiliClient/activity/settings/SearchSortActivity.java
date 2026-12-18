@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+
 import android.annotation.SuppressLint;
 import android.os.Bundle;
 
@@ -221,14 +223,14 @@ public class SearchSortActivity extends BaseActivity {
         @Override
         public void onSelectedChanged(@Nullable RecyclerView.ViewHolder viewHolder, int actionState) {
             if (actionState != ItemTouchHelper.ACTION_STATE_IDLE && viewHolder != null) {
-                ViewCompat.animate(viewHolder.itemView).setDuration(200).scaleX(1.3F).scaleY(1.3F).start();
+                ViewCompat.animate(viewHolder.itemView).setDuration(DesignTokens.duration(200)).scaleX(1.3F).scaleY(1.3F).start();
             }
             super.onSelectedChanged(viewHolder, actionState);
         }
 
         @Override
         public void clearView(RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder) {
-            ViewCompat.animate(viewHolder.itemView).setDuration(200).scaleX(1F).scaleY(1F).start();
+            ViewCompat.animate(viewHolder.itemView).setDuration(DesignTokens.duration(200)).scaleX(1F).scaleY(1F).start();
             super.clearView(recyclerView, viewHolder);
         }
 

@@ -121,6 +121,7 @@ public final class ThirdPartyPlayback {
             if (!health.isBlocked(channel.id)) usable.add(channel);
         }
         if (usable.isEmpty()) {
+            Logu.w("third-resolve", "stage=channel result=blocked");
             failEither(callback, resolveCallback, "线路均已被屏蔽，可在选集页点「恢复」重试");
             return;
         }
@@ -138,6 +139,7 @@ public final class ThirdPartyPlayback {
         }
         final ThirdPartySource source = SourceManager.get().newSource(info);
         if (source == null) {
+            Logu.w("third-resolve", "stage=rule result=unavailable");
             failEither(callback, resolveCallback, SourceManager.get().unsupportedReason(info));
             return;
         }
@@ -224,6 +226,7 @@ public final class ThirdPartyPlayback {
                 final SourceChannel channel = channels.get((preferredChannelIndex + order) % channels.size());
                 final SourceEpisode episode = episodeOf(channel, targetEpisode);
                 if (episode == null) {
+                    Logu.w("third-resolve", "stage=episode result=unmatched");
                     reasons.add(channel.name + "：没有对应剧集");
                     continue;
                 }
@@ -260,6 +263,7 @@ public final class ThirdPartyPlayback {
                 useSniff = outcome.needWebView && allowSniff && sniffAttempts == 0 && !finished;
                 if (useSniff) sniffAttempts++;
             }
+            Logu.w("third-resolve", "stage=webview enabled=" + allowSniff + " selected=" + useSniff);
             if (useSniff) {
                 String target = outcome.nestedUrls.isEmpty() ? episode.pageUrl : outcome.nestedUrls.get(0);
                 statusOnUi("正在网页解析线路 " + channel.name);
@@ -356,11 +360,7 @@ public final class ThirdPartyPlayback {
             //第三方源没有 B 站维度：aid/cid/epid 保持 0，进度上报与弹幕链路自动跳过
             SourcePreferenceStore.setChannelId(scope, channel.id);
             SourcePreferenceStore.setEpisodeIndex(scope, episode.index);
-            //W 级：正式包关掉 V/D/I，只有 W/E 一定进 logcat。起播前把「到底交了什么地址」留下证据
-            Logu.w("third-resolve", "起播 源=" + info.displayName() + " 线路=" + channel.name
-                    + " url=" + com.RobinNotBad.BiliClient.source.resolve.MediaUrls.summarize(playUrl)
-                    + " 代理=" + !playUrl.equals(media.mediaUrl)
-                    + " 头=" + media.headers.keySet());
+            Logu.w("third-resolve", "stage=handoff proxy=" + !playUrl.equals(media.mediaUrl));
             CenterThreadPool.runOnUiThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 try {
@@ -371,8 +371,10 @@ public final class ThirdPartyPlayback {
                     if (autoSelect) intent.putExtra("third_auto_retry", true);
                     //用 forResult 起播：自动换线需要拿到播放页「这条线路失败」的回传
                     activity.startActivityForResult(intent, REQUEST_PLAY);
+                    Logu.w("third-resolve", "stage=handoff result=started");
                     if (callback != null) callback.onStarted();
                 } catch (Throwable t) {
+                    Logu.w("third-resolve", "stage=handoff result=failed");
                     emitFail("打开播放器失败：" + t.getClass().getSimpleName());
                 }
             });

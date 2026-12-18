@@ -77,13 +77,13 @@
                 android:id="@+id/text_viewcount"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:alpha="0.85"
+                android:alpha="0.9"
                 android:drawableStart="@drawable/icon_play_12"
                 app:drawableTint="@android:color/white"
                 app:drawableTintMode="src_in"
                 android:singleLine="true"
                 android:textColor="@android:color/white"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 tools:text="11.4万" />
 
             <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
@@ -92,12 +92,12 @@
                 android:layout_weight="1"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
-                android:alpha="0.85"
+                android:alpha="0.9"
                 android:drawableStart="@drawable/icon_person"
                 app:drawableTint="@android:color/white"
                 app:drawableTintMode="src_in"
                 android:textColor="@android:color/white"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 tools:text="UP主" />
         </LinearLayout>
 

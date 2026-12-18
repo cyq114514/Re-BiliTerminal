@@ -110,12 +110,11 @@ public final class WebFetch {
                     + " " + cost + "ms " + com.RobinNotBad.BiliClient.source.net.UrlGuard.hostOf(url));
             return response;
         } catch (SecurityException e) {
-            Logu.e("third", sourceName + " " + phase.label + " 地址被拒绝：" + e.getMessage());
+            Logu.e("third", sourceName + " " + phase.label + " 地址被拒绝：" + e.getClass().getSimpleName());
             throw new SourceException(phase, SourceException.Kind.CONFIG, sourceName,
                     "地址不合法：" + e.getMessage(), e);
         } catch (IOException e) {
-            Logu.w("third", sourceName + " " + phase.label + " 网络失败：" + e.getClass().getSimpleName()
-                    + " " + e.getMessage());
+            Logu.w("third", sourceName + " " + phase.label + " 网络失败：" + e.getClass().getSimpleName());
             throw new SourceException(phase, SourceException.Kind.NETWORK, sourceName,
                     "网络错误：" + describe(e), e);
         }
@@ -139,12 +138,11 @@ public final class WebFetch {
                 throw SourceException.http(sourceName, phase, response.code);
             return response;
         } catch (SecurityException e) {
-            Logu.e("third", sourceName + " " + phase.label + " 地址被拒绝：" + e.getMessage());
+            Logu.e("third", sourceName + " " + phase.label + " 地址被拒绝：" + e.getClass().getSimpleName());
             throw new SourceException(phase, SourceException.Kind.CONFIG, sourceName,
                     "地址不合法：" + e.getMessage(), e);
         } catch (IOException e) {
-            Logu.w("third", sourceName + " " + phase.label + " 网络失败：" + e.getClass().getSimpleName()
-                    + " " + e.getMessage());
+            Logu.w("third", sourceName + " " + phase.label + " 网络失败：" + e.getClass().getSimpleName());
             throw new SourceException(phase, SourceException.Kind.NETWORK, sourceName,
                     "网络错误：" + describe(e), e);
         }

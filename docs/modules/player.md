@@ -92,7 +92,7 @@
 
 Debug 和 Release 都从 `app/libs` 打包同一套新版 IJK（`libijkffmpeg.so`、`libijksdl.so`、
 `libijkplayer.so`）。Debug 保留 ARMv7 和 x86，Release 保留 ARMv7，不加第二套播放器。
-内置播放器、短视频和后台音频共用原 JNI 接口。内置点播默认使用 MP4；Android 4.4 及以上可在内置播放器设置中手动开启 DASH。更新到本版时不会沿用旧的 DASH 开关状态；重新手动开启后，重启应用不会重置。
+内置播放器、短视频和后台音频共用原 JNI 接口。Android 4.4 及以上的内置点播默认使用新版索引分段 DASH；没有可用 DASH 源或播放失败时沿用现有回退。明确关闭 DASH 或选择原版实现的设置在升级后保留，不读取更早的旧键。
 开关位于「设置 → 内置播放器设置 → 解码与渲染 → 启用 DASH 播放」。关闭后，下次取流使用 MP4，画质偏好临时映射到不高于原值的单文件档位，重新开启时恢复原偏好。
 直播和第三方直连不经过点播的 DASH 代理，下载和后台音频的独立取流策略不受开关控制。
 原有 `-PijkDash`、`-PijkDashDual`、`-PijkDashUpstream`、`-PijkApi19` 开关不再参与选择。

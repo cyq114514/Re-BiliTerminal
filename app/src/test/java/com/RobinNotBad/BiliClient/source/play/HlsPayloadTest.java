@@ -42,4 +42,23 @@ public class HlsPayloadTest {
                 HlsPayload.copy(new ByteArrayInputStream(new byte[] {1}), output, () -> true, true));
         assertEquals(0, output.size());
     }
+
+    @Test public void failureReasonDoesNotIncludeRequestOrExceptionText() {
+        assertEquals("tls", HlsPayload.failure(new javax.net.ssl.SSLException("private")));
+        assertEquals("dns", HlsPayload.failure(new java.net.UnknownHostException("private")));
+        assertEquals("timeout", HlsPayload.failure(new java.net.SocketTimeoutException("private")));
+        assertEquals("invalid_request", HlsPayload.failure(new IllegalArgumentException("private")));
+        IOException e = assertThrows(IOException.class,
+                () -> HlsPayload.bounded(new ByteArrayInputStream(new byte[0]), 11, 10));
+        assertEquals("size_limit", HlsPayload.failure(e));
+    }
+
+    @Test public void classifiesOnlyObservedPrefix() {
+        assertEquals("empty", HlsPayload.prefixKind(new byte[0], -1));
+        assertEquals("ts_sync", HlsPayload.prefixKind(new byte[]{0x47}, 1));
+        assertEquals("markup", HlsPayload.prefixKind(new byte[]{32, 60, 104}, 3));
+        byte[] box = new byte[]{0, 0, 0, 16, 'f', 't', 'y', 'p'};
+        assertEquals("mp4_box", HlsPayload.prefixKind(box, 8));
+        assertEquals("other", HlsPayload.prefixKind(box, 4));
+    }
 }

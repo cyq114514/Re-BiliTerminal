@@ -4,8 +4,12 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.CompoundButton;
 import java.lang.reflect.Method;
 
 /** Exercises the real adapter, single-choice dialog and persisted option on an isolated test install. */
@@ -31,12 +35,66 @@ public final class SettingsEntryCheck {
         }
         return false;
     }
+    private static CompoundButton findDashSwitch(View view) {
+        if (view instanceof CompoundButton && view.isShown()
+                && "启用 DASH 播放".contentEquals(((CompoundButton) view).getText()))
+            return (CompoundButton) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                CompoundButton match = findDashSwitch(group.getChildAt(i));
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    // Query and click the actual Android CompoundButton. Older Android accessibility bridges
+    // do not consistently expose the checkable state of this Material widget.
+    private static boolean dashSwitch(Instrumentation inst, Activity activity, boolean expected, boolean click) {
+        long end = SystemClock.elapsedRealtime() + 7000;
+        while (SystemClock.elapsedRealtime() < end) {
+            final boolean[] done = {false};
+            inst.runOnMainSync(() -> {
+                CompoundButton toggle = findDashSwitch(activity.getWindow().getDecorView());
+                if (toggle == null || toggle.isChecked() != expected) return;
+                if (click) toggle.performClick();
+                // CompoundButton toggles before returning; View.performClick's boolean only
+                // tells us whether an OnClickListener was registered, not whether it toggled.
+                done[0] = true;
+            });
+            if (done[0]) {
+                inst.waitForIdleSync();
+                return true;
+            }
+            SystemClock.sleep(100);
+        }
+        return false;
+    }
+
+    static void requireFreshIndexed(Instrumentation inst) throws Exception {
+        ClassLoader loader = inst.getTargetContext().getClassLoader();
+        Class<?> helper = loader.loadClass("com.RobinNotBad.BiliClient.util.IjkBackend");
+        SharedPreferences prefs = (SharedPreferences) loader
+                .loadClass("com.RobinNotBad.BiliClient.util.SharedPreferencesUtil")
+                .getMethod("getSharedPreferences").invoke(null);
+        if (prefs.contains("player_dash_manual_v2") || prefs.contains("player_dash_core")
+                || prefs.getBoolean("player_dash_core_diagnostics", false)
+                || !Boolean.TRUE.equals(helper.getMethod("dashEnabled").invoke(null))
+                || !Boolean.TRUE.equals(helper.getMethod("useIndexedDash").invoke(null))) {
+            throw new AssertionError("Expected fresh settings to resolve to indexed DASH without enabling diagnostics");
+        }
+    }
+
     static void run(Instrumentation inst) throws Exception {
         Context ctx = inst.getTargetContext();
         ClassLoader loader = ctx.getClassLoader();
         Class<?> prefs = loader.loadClass("com.RobinNotBad.BiliClient.util.SharedPreferencesUtil");
-        Method getInt = prefs.getMethod("getInt", String.class, int.class);
-        Method getBool = prefs.getMethod("getBoolean", String.class, boolean.class);
+        Class<?> backend = loader.loadClass("com.RobinNotBad.BiliClient.util.IjkBackend");
+        Method dash = backend.getMethod("dashEnabled");
+        Method indexed = backend.getMethod("useIndexedDash");
+        SharedPreferences stored = (SharedPreferences) prefs.getMethod("getSharedPreferences").invoke(null);
+        requireFreshIndexed(inst);
         // This test-only install explicitly declines the unrelated first-run crash prompt;
         // do not allow an optional network upload or let a modal obscure the setting under test.
         String reportKey = (String) prefs.getField("CRASH_REPORT_ENABLE").get(null);
@@ -46,25 +104,25 @@ public final class SettingsEntryCheck {
         Activity activity = inst.startActivitySync(open);
         try {
             inst.waitForIdleSync();
-            if ((Integer) getInt.invoke(null, "player_dash_core", 0) != 0
-                    || (Boolean) getBool.invoke(null, "player_dash_manual_v2", false)
-                    || (Boolean) getBool.invoke(null, "player_dash_core_diagnostics", false))
-                throw new AssertionError("Expected fresh install: MP4, legacy DASH selection, diagnostics off");
-            if (!click(inst, "DASH 实现") || !click(inst, "新版 DASH（索引分段）"))
-                throw new AssertionError("Could not select indexed DASH through settings dialog");
-            long limit = SystemClock.elapsedRealtime() + 3000;
-            while ((Integer) getInt.invoke(null, "player_dash_core", 0) != 1 && SystemClock.elapsedRealtime() < limit) SystemClock.sleep(50);
-            if ((Integer) getInt.invoke(null, "player_dash_core", 0) != 1
-                    || (Boolean) getBool.invoke(null, "player_dash_manual_v2", false)
-                    || (Boolean) getBool.invoke(null, "player_dash_core_diagnostics", false))
-                throw new AssertionError("Implementation choice must not enable DASH or diagnostics");
-            if (!click(inst, "DASH 实现") || !click(inst, "原版 DASH"))
-                throw new AssertionError("Rollback via the same dialog unavailable");
-            limit = SystemClock.elapsedRealtime() + 3000;
-            while ((Integer) getInt.invoke(null, "player_dash_core", 1) != 0 && SystemClock.elapsedRealtime() < limit) SystemClock.sleep(50);
-            if ((Integer) getInt.invoke(null, "player_dash_core", 1) != 0) throw new AssertionError("Legacy rollback not persisted");
+            if (!dashSwitch(inst, activity, true, false)) throw new AssertionError("DASH switch does not initially show on");
+            requireFreshIndexed(inst); // Binding the screen may not persist defaults over existing settings.
+            if (!dashSwitch(inst, activity, true, true) || !dashSwitch(inst, activity, false, false)
+                    || !stored.contains("player_dash_manual_v2")
+                    || (Boolean) dash.invoke(null) || (Boolean) indexed.invoke(null))
+                throw new AssertionError("Explicitly disabling DASH did not take effect");
+            if (!click(inst, "DASH 实现") || !click(inst, "原版 DASH")
+                    || stored.getInt("player_dash_core", -1) != 0 || (Boolean) dash.invoke(null))
+                throw new AssertionError("Selecting legacy DASH changed the master switch");
+            if (!dashSwitch(inst, activity, false, true) || !dashSwitch(inst, activity, true, false)
+                    || !(Boolean) dash.invoke(null) || (Boolean) indexed.invoke(null))
+                throw new AssertionError("Previously selected legacy DASH was not preserved");
+            if (!click(inst, "DASH 实现") || !click(inst, "新版 DASH（索引分段）")
+                    || stored.getInt("player_dash_core", -1) != 1 || !(Boolean) indexed.invoke(null)
+                    || stored.getBoolean("player_dash_core_diagnostics", false))
+                throw new AssertionError("Indexed selection was not restored or enabled diagnostics");
         } finally {
             inst.runOnMainSync(activity::finish);
+            stored.edit().remove("player_dash_manual_v2").remove("player_dash_core").commit();
         }
     }
 }

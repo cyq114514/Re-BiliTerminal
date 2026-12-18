@@ -21,6 +21,7 @@ import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -583,7 +584,7 @@ public class WheelMenuView extends View {
         float target = pressing ? PRESS_SHRINK : 1f;
         try {
             pressAnimator = ValueAnimator.ofFloat(pressScale, target);
-            pressAnimator.setDuration(pressing ? 90 : 140);
+            pressAnimator.setDuration(DesignTokens.duration(pressing ? 90 : 140));
             pressAnimator.setInterpolator(new DecelerateInterpolator());
             pressAnimator.addUpdateListener(a -> {
                 pressScale = (float) a.getAnimatedValue();
@@ -614,7 +615,7 @@ public class WheelMenuView extends View {
         pulseCancel = cancel;
         try {
             pulseAnimator = ValueAnimator.ofFloat(0f, 1f);
-            pulseAnimator.setDuration(CLICK_PULSE_MS);
+            pulseAnimator.setDuration(DesignTokens.duration((int) CLICK_PULSE_MS));
             pulseAnimator.setInterpolator(new AccelerateDecelerateInterpolator());
             pulseAnimator.addUpdateListener(a -> {
                 float p = (float) a.getAnimatedValue();

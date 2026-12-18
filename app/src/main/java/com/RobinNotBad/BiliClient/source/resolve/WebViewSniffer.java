@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -15,8 +16,10 @@ import android.webkit.WebViewClient;
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
 import com.RobinNotBad.BiliClient.util.Logu;
 
+import java.io.ByteArrayInputStream;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 隐藏 WebView 嗅探：加载播放页，从网络请求里认出视频地址。
@@ -74,12 +77,11 @@ public final class WebViewSniffer {
             return;
         }
         final Handler handler = new Handler(Looper.getMainLooper());
-        final boolean[] finished = new boolean[]{false};
+        final AtomicBoolean finished = new AtomicBoolean();
         final WebView[] holder = new WebView[1];
 
         Runnable timeout = () -> {
-            if (finished[0]) return;
-            finished[0] = true;
+            if (!finished.compareAndSet(false, true)) return;
             destroy(holder[0]);
             failOnce(callback, "网页解析超时（未在限定时间内发现视频请求）");
         };
@@ -114,18 +116,19 @@ public final class WebViewSniffer {
                 }
 
                 @Override
-                public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-                    return check(url);
+                public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+                    return check(url, false);  // 旧接口无法确认请求方法，保留原加载行为
                 }
 
                 @Override
                 @androidx.annotation.RequiresApi(21)
-                public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                    return request == null ? null : check(request.getUrl() == null ? "" : request.getUrl().toString());
+                public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    if (request == null || request.getUrl() == null) return null;
+                    return check(request.getUrl().toString(), "GET".equalsIgnoreCase(request.getMethod()));
                 }
 
-                private android.webkit.WebResourceResponse check(String url) {
-                    if (finished[0] || url == null || url.isEmpty()) return null;
+                private WebResourceResponse check(String url, boolean get) {
+                    if (url == null || url.isEmpty()) return null;
                     String hit;
                     try {
                         hit = rule == null ? null : rule.matchVideo(url);
@@ -133,10 +136,19 @@ public final class WebViewSniffer {
                         return null;
                     }
                     if (hit == null) return null;
-                    finished[0] = true;
-                    handler.removeCallbacks(timeout);
-                    destroy(holder[0]);
-                    if (callback != null) callback.onFound(hit);
+                    // 拦截在 WebView IO 线程，销毁和回调必须回主线程，与超时只允许一方完成。
+                    if (finished.compareAndSet(false, true)) {
+                        handler.post(() -> {
+                            handler.removeCallbacks(timeout);
+                            destroy(holder[0]);
+                            if (callback != null) callback.onFound(hit);
+                        });
+                    }
+                    // 返回 null 会让 WebView 和代理同时下载同一份清单。只终止已命中的直链 GET。
+                    if (get && hit.equals(url) && url.toLowerCase(java.util.Locale.ROOT).contains(".m3u8")) {
+                        return new WebResourceResponse("application/octet-stream", null,
+                                new ByteArrayInputStream(new byte[0]));
+                    }
                     return null;
                 }
 
@@ -162,6 +174,7 @@ public final class WebViewSniffer {
             handler.postDelayed(timeout, timeoutMs <= 0 ? 15000 : timeoutMs);
         } catch (Throwable t) {
             //Wear OS 等没有 WebView 实现的设备会在这里抛
+            if (!finished.compareAndSet(false, true)) return;
             destroy(holder[0]);
             failOnce(callback, "本设备无法使用网页解析（" + t.getClass().getSimpleName() + "）");
         }
