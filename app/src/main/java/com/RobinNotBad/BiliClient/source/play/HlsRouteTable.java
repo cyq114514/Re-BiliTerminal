@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.source.play;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,6 +40,21 @@ public final class HlsRouteTable {
         final Set<String> tokens = new HashSet<>();
     }
 
+    // IJK 按本地分片路径校验扩展名。仅保留上游已有的媒体后缀，不猜测未知资源的类型。
+    private static final String[] MEDIA_SUFFIXES = {
+            ".ts", ".m4s", ".mp4", ".m4a", ".aac", ".mp3", ".ac3", ".eac3", ".m3u8", ".vtt"
+    };
+
+    private static String mediaSuffix(String url) {
+        okhttp3.HttpUrl parsed = url == null ? null : okhttp3.HttpUrl.parse(url);
+        if (parsed == null) return "";
+        String path = parsed.encodedPath().toLowerCase(Locale.ROOT);
+        for (String suffix : MEDIA_SUFFIXES) {
+            if (path.endsWith(suffix)) return suffix;
+        }
+        return "";
+    }
+
     private final AtomicLong ids = new AtomicLong();
     private final ConcurrentHashMap<String, Route> routes = new ConcurrentHashMap<>();
     private final LinkedHashMap<String, Session> sessions = new LinkedHashMap<>();
@@ -59,7 +75,8 @@ public final class HlsRouteTable {
 
     /** 登记「本地 token → 真实 URL」，返回 token；token 只在本会话内有效。 */
     public String routeFor(String remoteUrl, Session session) {
-        String token = Long.toHexString(ids.incrementAndGet());
+        // 后缀属于完整的路由键，不能通过替换或去掉后缀访问已登记的资源。
+        String token = Long.toHexString(ids.incrementAndGet()) + mediaSuffix(remoteUrl);
         routes.put(token, new Route(remoteUrl, session.headers));
         session.tokens.add(token);
         return token;
