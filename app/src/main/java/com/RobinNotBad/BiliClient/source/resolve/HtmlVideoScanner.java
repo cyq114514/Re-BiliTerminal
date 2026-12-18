@@ -28,6 +28,8 @@ public final class HtmlVideoScanner {
 
     private static final Pattern ATTR = Pattern.compile(
             "(?i)(?:src|data-src|data-video|data-url|data-play|data-original|href)\\s*=\\s*[\"']([^\"']{1,2048})[\"']");
+    private static final Pattern DECLARED_MEDIA = Pattern.compile(
+            "(?is)<(?:video|source)\\b[^>]{0,4096}?\\s+src\\s*=\\s*[\"']([^\"']{1,2048})[\"']");
     private static final Pattern SCRIPT = Pattern.compile(
             "(?i)(?:url|source|src|file|video|play|m3u8|mp4|hls)\\s*[:=]\\s*[\"']([^\"']{1,2048})[\"']");
     //必须有一个捕获组：collect() 统一取 group(1)，没有组时 matcher.group(1) 会抛
@@ -56,7 +58,7 @@ public final class HtmlVideoScanner {
         //① MacCMS 配置：先解出来，命中就直接返回
         MacCmsPlayer.Result macCms = MacCmsPlayer.parse(html);
         if (macCms.url != null && !macCms.url.isEmpty()) {
-            String normalized = normalize(macCms.url, pageUrl);
+            String normalized = normalize(macCms.url, pageUrl, true);
             String hit = rule.matchVideo(normalized);
             if (hit != null) {
                 result.mediaUrl = hit;
@@ -66,6 +68,8 @@ public final class HtmlVideoScanner {
             addNested(result, rule, normalized);
         }
 
+        Set<String> declaredMedia = new LinkedHashSet<>();
+        collect(DECLARED_MEDIA, html, declaredMedia);
         Set<String> candidates = new LinkedHashSet<>();
         collect(ATTR, html, candidates);
         collect(SCRIPT, html, candidates);
@@ -78,7 +82,7 @@ public final class HtmlVideoScanner {
         int checked = 0;
         for (String raw : candidates) {
             if (++checked > MAX_CANDIDATES) break;
-            String normalized = normalize(raw, pageUrl);
+            String normalized = normalize(raw, pageUrl, declaredMedia.contains(raw));
             if (normalized.isEmpty()) continue;
             String hit = rule.matchVideo(normalized);
             if (hit != null) {
@@ -124,6 +128,10 @@ public final class HtmlVideoScanner {
      * 协议相对 `//host/path`。任何一条没处理，得到的都是 404 或「URL 非法」。
      */
     static String normalize(String raw, String pageUrl) {
+        return normalize(raw, pageUrl, false);
+    }
+
+    private static String normalize(String raw, String pageUrl, boolean declaredMedia) {
         if (raw == null) return "";
         String text = raw.trim();
         if (text.isEmpty()) return "";
@@ -140,6 +148,12 @@ public final class HtmlVideoScanner {
         if (lower.startsWith("//")) return "https:" + text;
         if (lower.startsWith("http://") || lower.startsWith("https://")) return text;
         if (text.startsWith("/")) return UrlGuard.resolveFromRoot(pageUrl, text);
-        return "";
+        // HTML 媒体属性可以使用页面目录相对路径。只处理明显的媒体路径，
+        // 避免把任意脚本字符串变成可请求的嵌套页。
+        if (!declaredMedia || !MediaUrls.isDirectMedia(text)) return "";
+        String absolute = UrlGuard.resolveFromDirectory(pageUrl, text);
+        if (!absolute.toLowerCase(Locale.ROOT).startsWith("https://")
+                || !UrlGuard.isAllowed(absolute)) return "";
+        return absolute;
     }
 }
