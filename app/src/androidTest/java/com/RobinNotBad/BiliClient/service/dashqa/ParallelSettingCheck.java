@@ -21,7 +21,7 @@ final class ParallelSettingCheck {
                 AccessibilityNodeInfo node=null,root=null;
                 for(int page=0;page<20 && node==null;page++){
                     inst.waitForIdleSync();root=inst.getUiAutomation().getRootInActiveWindow();
-                    if(root==null || !c.getPackageName().contentEquals(root.getPackageName())){SystemClock.sleep(150);continue;}
+                    if(root==null || root.getPackageName()==null || !c.getPackageName().contentEquals(root.getPackageName())){SystemClock.sleep(150);continue;}
                     for(AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(LABEL))
                         if(n.isVisibleToUser() && n.getText()!=null && n.getText().toString().contains(LABEL)){node=n;break;}
                     if(node==null){ if(!scroll(root))SystemClock.sleep(120);else SystemClock.sleep(240); }
@@ -30,7 +30,7 @@ final class ParallelSettingCheck {
                 if(turn==0 && root!=null && c.getPackageName().contentEquals(root.getPackageName()) && a.hasWindowFocus()){
                     Bitmap bmp=inst.getUiAutomation().takeScreenshot();
                     if(bmp==null)throw new AssertionError("screenshot missing");
-                    File dir=c.getExternalFilesDir("dash-qa");if(dir==null)throw new AssertionError("screenshot dir missing");
+                    File dir=c.getExternalFilesDir("dash-qa");if(dir==null||(!dir.isDirectory()&&!dir.mkdirs()))throw new AssertionError("screenshot dir missing");
                     try(FileOutputStream out=new FileOutputStream(new File(dir,"settings.png"))){if(!bmp.compress(Bitmap.CompressFormat.PNG,100,out))throw new AssertionError("screenshot write");}
                     finally{bmp.recycle();}
                 }

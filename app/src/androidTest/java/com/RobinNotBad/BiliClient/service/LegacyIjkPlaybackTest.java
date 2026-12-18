@@ -109,7 +109,20 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             code = Activity.RESULT_OK;
         } catch (Throwable t) {
             android.util.Log.e("LegacyIjkPlaybackTest", "KitKat playback failed", t);
-            result.putString("stream", "\nFAIL: " + t + "\n");
+            // Only fixed fixture assertions / method and exception class names. Never dump arbitrary network exception text.
+            StringBuilder safe = new StringBuilder();
+            Throwable node=t;
+            for(int depth=0; depth<8 && node!=null; depth++,node=node.getCause()) {
+                safe.append(node.getClass().getSimpleName()).append(':');
+                String msg=node.getMessage();
+                if(node instanceof AssertionError && msg!=null && msg.matches("[a-zA-Z0-9 _:-]{1,90}"))safe.append(msg).append(':');
+                for(StackTraceElement frame:node.getStackTrace()){
+                    if(frame.getClassName().startsWith("com.RobinNotBad.")){
+                        safe.append(frame.getClassName()).append('.').append(frame.getMethodName()).append(':').append(frame.getLineNumber());break;
+                    }
+                }safe.append(' ');
+            }
+            result.putString("stream", "\nFAIL: " + safe + "\n");
         } finally {
             if (player != null && release != null) {
                 try {

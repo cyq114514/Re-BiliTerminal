@@ -69,6 +69,8 @@ public final class FixtureDecoder {
     private static String runSample(Instrumentation inst, Bundle args, OkHttpClient[] shared, boolean warmup)throws Exception {
         int api=Integer.parseInt(args.getString("expectedSdk"));require(api==Build.VERSION.SDK_INT,"apiMismatch");
         String lane=args.getString("coreLane");
+        final boolean export="export".equals(args.getString("experimentCase"));
+        final ParallelExportCheck exportCheck=export?new ParallelExportCheck(inst):null;
         final boolean exp=args.getString("experimentCase")!=null;
         final boolean active="p12".equals(lane);
         final boolean resume=exp && "resume".equals(args.getString("experimentCase"));
@@ -106,6 +108,7 @@ public final class FixtureDecoder {
                 Object audio=ticket.newInstance(Collections.singletonList(prefix+"audio.mp4"),64000,"mp4a.40.2",args.getString("ai"),args.getString("ax"));
                 Object obs=java.lang.reflect.Proxy.newProxyInstance(loader,new Class[]{listener},(obj,m,v)->{
                     if("onEvent".equals(m.getName())){
+                        if(exportCheck!=null)exportCheck.event(v);
                         if("manifest_indexed".equals(v[0]))manifest.set(true);
                         String n=String.valueOf(v[0]);
                         if(n.startsWith("prefetch_"))scheduled.incrementAndGet();
@@ -180,6 +183,7 @@ public final class FixtureDecoder {
             require(resume||burst||targetedPixel>=seek,"wrongTargetPixel");
             final long deadline=SystemClock.elapsedRealtime()+5000;do{SystemClock.sleep(80);clock1=p.getCurrentPosition();}while((clock1<clock0+300 || !audioOutput.get()) && SystemClock.elapsedRealtime()<deadline);
             require(nativeError.get()==0 && clock1>=clock0+300 && audioOutput.get(),"noAudioOrClockAdvance");
+            if(exportCheck!=null)exportCheck.finish(firstPixel-start, targetedPixel<0?-1L:targetedPixel-seek);
             if(indexed)require(manifest.get(),"indexedPathUnexpectedFallback");
             if(exp && indexed){if(active)require(planned.get()>=2,"noParallelTrackPlan");
                 else require(scheduled.get()==0,"offGeneratedSpeculation");}

@@ -19,9 +19,13 @@ sha256sum "$priv/installed.apk" | awk '{print $1}' > "$out/installed-apk.sha256"
 cat "$apks/SOURCE" > "$out/source-commit.txt"
 runner=$testpkg/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest
 # Same signed app under test on all targets. Images, screenshot and UI paths never use real hardware/accounts.
-adb shell am instrument -w -e indexedFixture 1 -e experimentCase settings -e shape "$shape" "$runner" > "$out/settings.txt"
-grep -F 'PASS DASH-PARALLEL-SETTINGS' "$out/settings.txt"
-adb pull "/sdcard/Android/data/$pkg/files/dash-qa/settings.png" "$out/settings.png" >/dev/null
+settings_failed=0
+adb shell am instrument -w -e indexedFixture 1 -e experimentCase settings -e shape "$shape" "$runner" > "$out/settings.txt" || settings_failed=1
+if [[ $settings_failed == 0 ]] && grep -F 'PASS DASH-PARALLEL-SETTINGS' "$out/settings.txt";then
+  adb pull "/sdcard/Android/data/$pkg/files/dash-qa/settings.png" "$out/settings.png" >/dev/null || settings_failed=1
+else
+  sed -n '/^FAIL: /p' "$out/settings.txt";settings_failed=1
+fi
 bash scripts/dash-core-qa/fixture.sh "$priv/media" > "$out/fixture.json"
 openssl req -new -newkey rsa:2048 -x509 -sha256 -nodes -days 2 -subj /CN=QA-DASH-Ephemeral-CA -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$priv/ca.key" -out "$priv/ca.crt" 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj /CN=10.0.2.2 -keyout "$priv/s.key" -out "$priv/s.csr" 2>/dev/null
@@ -29,7 +33,7 @@ printf 'subjectAltName=IP:10.0.2.2,IP:127.0.0.1\nkeyUsage=digitalSignature,keyEn
 openssl x509 -req -sha256 -days 2 -in "$priv/s.csr" -CA "$priv/ca.crt" -CAkey "$priv/ca.key" -CAcreateserial -extfile "$priv/ext" -out "$priv/s.crt" 2>/dev/null
 ca=$(openssl x509 -in "$priv/ca.crt" -outform der | base64 -w0)
 readarray -t ranges < <(python3 -c "import json,sys;x=json.load(open(sys.argv[1]));print(*(x[t][k] for t in ['video','audio'] for k in ['initialization','indexRange']),sep='\n')" "$out/fixture.json")
-fails=0; samples=0
+fails=$settings_failed; samples=0
 sample(){
   local lane=$1 scene=$2 warmth=$3 pause=$4 redirect=$5 run=$6
   local name="$scene-$warmth-$pause-$redirect-$lane-$run"
@@ -48,13 +52,25 @@ sample(){
   if grep -q "^PASS DASH-PIXELS lane=$lane api=$api " "$dir/frame.txt" && [[ -s "$dir/origin.jsonl" ]];then
      python3 scripts/dash-parallel-qa/origin_report.py "$dir/origin.jsonl" > "$dir/origin-summary.json"
   else
-     printf 'FAIL: %s\n' "$name";fails=$((fails+1))
+     sed -n '/^FAIL: /p' "$dir/frame.txt";printf 'FAIL: %s\n' "$name";fails=$((fails+1))
   fi
 }
 if [[ $mode == smoke ]];then
+  if [[ $api == 28 ]];then
+    sample p12 export cold 0 0 1
+    adb pull "/sdcard/Android/data/$pkg/files/dash-qa/synthetic-dash-core.txt" "$out/synthetic-dash-core.txt" >/dev/null || fails=$((fails+1))
+  fi
   for lane in old indexed off p12;do sample "$lane" start cold 0 0 1;done
   for pause in 150 250;do for lane in indexed p12;do sample "$lane" start cold "$pause" 0 1;done;done
   for lane in indexed p12;do sample "$lane" burst cold 150 1 1;sample "$lane" resume warm 250 0 1;done
+  # One rapid-seek trial failed on API28 square. Keep repetitions rather
+  # than dropping the entire failed shape or masking a stale seek callback.
+  if [[ $api == 28 && $shape == square ]];then
+    for i in {2..10};do
+      if ((i%2));then pair=(indexed p12);else pair=(p12 indexed);fi
+      for lane in "${pair[@]}";do sample "$lane" burst cold 150 1 "$i";done
+    done
+  fi
 else
   for i in {1..10};do
     # Alternate pair order; do not pool different RTT/body pauses, scenes, images or process temperatures.
