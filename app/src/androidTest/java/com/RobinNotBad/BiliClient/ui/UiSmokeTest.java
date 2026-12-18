@@ -188,7 +188,9 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         };
         try {
             // Guest login occupies index 0; Settings is first on page 2, after five public pages.
-            assertTrue(prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true)
+            //主题总许可与菜单样式分开写：setStyle 只管播放器样式，不再顺带写许可位。
+            assertTrue(prefs.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true)
+                    .putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true)
                     .putInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0)
                     .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
                     .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true)
