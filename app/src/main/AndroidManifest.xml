@@ -691,7 +691,8 @@
             android:exported="false"
             android:label="菜单"
             android:launchMode="singleTask"
-            android:screenOrientation="locked" />
+            android:screenOrientation="locked"
+            android:theme="@style/Theme.NoSwipe.AppCompat" />
         <activity
             android:name=".activity.video.PreciousActivity"
             android:exported="false"

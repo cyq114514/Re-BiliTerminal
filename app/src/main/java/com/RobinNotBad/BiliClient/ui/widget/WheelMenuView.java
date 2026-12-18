@@ -1,7 +1,5 @@
 package com.RobinNotBad.BiliClient.ui.widget;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -14,7 +12,6 @@ import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 
 import androidx.annotation.Nullable;
@@ -95,8 +92,6 @@ public class WheelMenuView extends View {
 
     /** 长按判定阈值：按下超过该时长仍未抬起即进入"悬停浏览"态，不触发跳转。 */
     private static final long LONG_PRESS_MS = 350;
-    /** 右滑关闭：横向位移需明显大于纵向（1.2 倍）才算右滑，避免纵向/斜向手势误关菜单。 */
-    private static final float SWIPE_DOMINANCE = 1.2f;
 
     /**
      * 菜单放大系数：图纸按钮环外缘 111+38=149，设计域半径 220，原占比仅 68%，边缘留白过多。
@@ -156,20 +151,16 @@ public class WheelMenuView extends View {
     private boolean pressedCancel = false;
 
     // —— qookie 主菜单按压缩放动画（按下缩小、抬起回弹）——
+    // 单一连续动画：按下从当前值缩到 PRESS_SHRINK，抬起从当前值平滑回弹到 1，
+    // 不再另起 sin 脉冲把 pressScale 拉回 1 重来（那正是「闪两下」的根因）。
     private float pressScale = 1f;
     private ValueAnimator pressAnimator;
     private boolean pressedBefore;
-    /** 点击脉冲：快速点击时也能看到一次完整的按下→回弹反馈。 */
-    private static final long CLICK_PULSE_MS = 190;
-    private int pulseIndex = -1;
-    private boolean pulseCancel = false;
-    private ValueAnimator pulseAnimator;
 
-    // —— 右滑关闭菜单 ——
-    // 本 View 处理所在菜单区域的触摸，
-    // 系统窗口级 windowSwipeToDismiss 收不到事件；因此必须自己识别右滑手势并关闭菜单。
-    private float swipeStartX = -1f, swipeStartY = -1f;
-    private boolean swipeDismissing = false;
+    // —— 翻页转场：整盘轻微旋转 + 缩放淡入，让翻页更灵活 ——
+    private ValueAnimator pageTurnAnimator;
+    private float pageTurnProgress = 1f; // 0=刚开始，1=完成
+    private int pageTurnDir = 1;          // +1 下翻 / -1 上翻
 
     /** 当前页面对应的按钮 key：绘制时给该按钮加强调色高亮环（用户反馈「当前页面按钮高亮」）。 */
     private String highlightedKey = null;
@@ -180,6 +171,8 @@ public class WheelMenuView extends View {
     private final Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pressFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** 关闭键选中态填充：主题色，和普通按钮的白色按压区分开。 */
+    private final Paint cancelPressFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeText = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** 扇叶式按钮底：与周边圆形按钮同一套卡片底色/描边。 */
@@ -199,6 +192,8 @@ public class WheelMenuView extends View {
 
     /** 原版按钮底 background_menu_button（复用系统主题颜色）。 */
     private Drawable buttonBg;
+    /** 中心关闭键图标：与周围按钮一样用 drawable 绘制，只按半径缩小。 */
+    private Drawable closeIcon;
 
     public WheelMenuView(Context context) { super(context); init(); }
     public WheelMenuView(Context context, @Nullable AttributeSet attrs) { super(context, attrs); init(); }
@@ -207,6 +202,8 @@ public class WheelMenuView extends View {
     private void init() {
         setBackgroundColor(android.graphics.Color.TRANSPARENT);
         buttonBg = ContextCompat.getDrawable(getContext(), R.drawable.background_menu_button);
+        closeIcon = ContextCompat.getDrawable(getContext(), R.drawable.icon_qookie_close);
+        if (closeIcon != null) closeIcon = closeIcon.mutate();
 
         //原版轮盘的弧线与外环是固定白色(0xFFE0E0E0)，刻意不跟随主题强调色：
         //此前这里空调 ThemeManager.getPrimary() 又把返回值丢掉，注释却写"复用系统主题颜色"，
@@ -238,6 +235,10 @@ public class WheelMenuView extends View {
         pressFill.setStyle(Paint.Style.FILL);
         pressFill.setColor(0xFFFFFFFF);
         pressFill.setAlpha(0x45);
+        //关闭键选中填充：主题色（onDraw 中动态取主题色），半透明以便透出按钮底
+        cancelPressFill.setStyle(Paint.Style.FILL);
+        cancelPressFill.setColor(0xFFF25C7C);
+        cancelPressFill.setAlpha(0x66);
         //扇叶式按钮底：与 background_menu_button 的卡片底/描边同色，保证和圆形按钮风格统一
         sectorFill.setStyle(Paint.Style.FILL);
         sectorFill.setColor(0x4D262626);
@@ -282,6 +283,40 @@ public class WheelMenuView extends View {
 
     public void setListener(Listener l) { this.listener = l; }
     public void setStyle(int s) { this.style = (s == STYLE_FAN) ? STYLE_FAN : STYLE_WHEEL; invalidate(); }
+
+    /**
+     * 翻页转场：整盘按方向轻微旋转 + 缩放淡入（进度 0→1），让翻页更灵活。
+     * 与按压动画相互独立；关界面动画时直接落终态。
+     *
+     * @param direction +1 下翻、-1 上翻
+     */
+    public void animatePageTurn(int direction) {
+        if (pageTurnAnimator != null) {
+            pageTurnAnimator.cancel();
+            pageTurnAnimator = null;
+        }
+        pageTurnDir = direction >= 0 ? 1 : -1;
+        int dur = DesignTokens.duration(240);
+        if (dur <= 0) {
+            pageTurnProgress = 1f;
+            invalidate();
+            return;
+        }
+        try {
+            pageTurnProgress = 0f;
+            pageTurnAnimator = ValueAnimator.ofFloat(0f, 1f);
+            pageTurnAnimator.setDuration(dur);
+            pageTurnAnimator.setInterpolator(new DecelerateInterpolator(1.4f));
+            pageTurnAnimator.addUpdateListener(a -> {
+                pageTurnProgress = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            pageTurnAnimator.start();
+        } catch (RuntimeException ignored) {
+            pageTurnProgress = 1f;
+            invalidate();
+        }
+    }
 
     /** 本轮：设置是否在按钮下方常驻显示名称；开启后中心取消键不再显示长按悬停名。 */
     public void setShowLabels(boolean show) {
@@ -343,8 +378,6 @@ public class WheelMenuView extends View {
     public int getPressedIndex() { return pressedIndex; }
     /** 当前是否按压在中心取消键上（供测试断言）。 */
     public boolean isPressedCancel() { return pressedCancel; }
-    /** 当前是否已判定为右滑关闭手势（供测试断言）。 */
-    public boolean isSwipeDismissing() { return swipeDismissing; }
 
     /** 设计域→像素的等比缩放与圆心（取较短边居中，含菜单放大系数）。 */
     private float scale() { return Math.min(getWidth(), getHeight()) / DESIGN * MENU_SCALE_BOOST; }
@@ -362,20 +395,29 @@ public class WheelMenuView extends View {
             badgeFill.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getUnreadIndicator());
             //测33：图标高亮色同步主题色
             highlightColor = com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
+            cancelPressFill.setColor(highlightColor);
         } catch (Throwable ignored) { }
         int n = Math.min(items.size(), BUTTON_COUNT);
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
-        // 当前需要展示按压态的按钮/取消键：真实按压优先，否则播放点击脉冲
+        // 当前需要展示按压态的按钮/取消键（单一按压源，不再叠加点击脉冲）
         int activePressIndex = pressedIndex;
         boolean activePressCancel = pressedCancel;
-        if (activePressIndex < 0 && !activePressCancel) {
-            activePressIndex = pulseIndex;
-            activePressCancel = pulseCancel;
-        }
         // 按压的视觉强度 0..1，用来同步驱动缩放与高亮透明度，让动画更平滑
         float pressAmount = PRESS_SHRINK >= 1f ? 0f
                 : Math.max(0f, Math.min(1f, (1f - pressScale) / (1f - PRESS_SHRINK)));
         int pressAlpha = Math.round(0x45 * pressAmount);
+
+        //翻页转场：整盘（扇叶+按钮，不含中心关闭键）按方向轻微旋转 + 缩放淡入。
+        //围绕圆心 (ox,cy0) 变换；进度 0→1 时偏移收敛到 0，落终态无残留变换。
+        canvas.save();
+        if (pageTurnProgress < 1f) {
+            float e = 1f - pageTurnProgress;
+            canvas.translate(ox, cy0);
+            canvas.rotate(pageTurnDir * e * 9f);
+            float ptScale = 0.86f + 0.14f * pageTurnProgress;
+            canvas.scale(ptScale, ptScale);
+            canvas.translate(-ox, -cy0);
+        }
 
         if (style == STYLE_FAN) {
             // 扇叶式：每一片扇形就是按钮本体（不再是扇形里套圆形按钮）。
@@ -459,10 +501,10 @@ public class WheelMenuView extends View {
                 canvas.drawText(clippedLabel(item.label), nx, nbase, namePaint);
             }
         }
+        canvas.restore(); // 结束翻页转场变换，中心关闭键保持原位不随翻页旋转
 
-        // 中心关闭键：
-        // 最外圈 CANCEL_R 只作分割线（与扇叶分隔线同一套轻描边），不参与点击；
-        // 内圈 CANCEL_BUTTON_R 才是按钮，复用周围按钮的圆形底 + X 图标与按压缩放，风格统一。
+        // 中心关闭键：与周围按钮完全同款（圆形底 buttonBg + 图标 drawable），只是半径更小。
+        // 最外圈 CANCEL_R 仅作分割线，不参与点击；内圈 CANCEL_BUTTON_R 才是按钮。
         canvas.drawCircle(ox, cy0, CANCEL_R * s, light);
         float cancelScale = activePressCancel ? pressScale : 1f;
         float cancelR = CANCEL_BUTTON_R * s * cancelScale;
@@ -471,17 +513,22 @@ public class WheelMenuView extends View {
                     Math.round(ox + cancelR), Math.round(cy0 + cancelR));
             buttonBg.draw(canvas);
         }
+        //选中态：主题色填充底 + 主题色图标，明显区别于普通按钮的白色按压
         if (activePressCancel) {
-            pressFill.setAlpha(pressAlpha);
-            canvas.drawCircle(ox, cy0, cancelR, pressFill);
+            canvas.drawCircle(ox, cy0, cancelR, cancelPressFill);
         }
-        float x = CANCEL_X * s * cancelScale;
-        //本轮：开启常驻名称后名称已在各按钮下方显示，中心始终画 X，不再显示长按悬停名
+        //本轮：开启常驻名称后名称已在各按钮下方显示，中心始终画关闭图标，不再显示长按悬停名
         //（用户明确「打开显示名称不会在中间显示名称」）；仅在关闭常驻名称时保留原长按中心名反馈。
         boolean centerShowName = !showLabels && hoverIndex >= 0 && !selectedLabel.isEmpty();
         if (!centerShowName) {
-            canvas.drawLine(ox - x, cy0 - x, ox + x, cy0 + x, main);
-            canvas.drawLine(ox - x, cy0 + x, ox + x, cy0 - x, main);
+            if (closeIcon != null) {
+                closeIcon.setColorFilter(activePressCancel ? filterFor(highlightColor) : null);
+                //图标尺寸与周围按钮同一比例（按钮半径的 0.62 半宽），只随按钮半径缩放
+                int half = Math.round(cancelR * 0.62f);
+                closeIcon.setBounds(Math.round(ox) - half, Math.round(cy0) - half,
+                        Math.round(ox) + half, Math.round(cy0) + half);
+                closeIcon.draw(canvas);
+            }
         } else {
             // 悬停反馈：长按时把当前按钮名称显示在中心（关闭按钮处），不跳转
             Paint.FontMetrics fm = labelPaint.getFontMetrics();
@@ -565,26 +612,35 @@ public class WheelMenuView extends View {
         selectedLabel = "";
         pressedIndex = -1;
         pressedCancel = false;
-        swipeDismissing = false;
     }
 
     /**
-     * 按压反馈动画：按下时按钮与图标一起缩小、抬起回弹到原尺寸。
-     * 仅在「是否按压」状态切换时启动一次，手指在同一按钮间移动不重复启动；
-     * 由动画逐帧 invalidate 驱动重绘，onTouchEvent 的状态逻辑完全不变。
+     * 按压反馈动画（单一连续）：按下从当前 pressScale 平滑缩到 PRESS_SHRINK，
+     * 抬起/取消从当前 pressScale 平滑回弹到 1。只在「按压有无」状态切换时换一次目标，
+     * 手指在同一按钮间移动不重启；起点永远是当前值，因此快速点击也不会闪。
+     *
+     * @param immediate 为 true 时直接落终态（关界面动画/脱离窗口），不走动画
      */
-    private void syncPressAnimation() {
+    private void syncPressAnimation(boolean immediate) {
         boolean pressing = pressedIndex >= 0 || pressedCancel;
-        if (pressing == pressedBefore) return;
+        if (pressing == pressedBefore && !immediate) return;
         pressedBefore = pressing;
         if (pressAnimator != null) {
             pressAnimator.cancel();
             pressAnimator = null;
         }
         float target = pressing ? PRESS_SHRINK : 1f;
+        if (immediate) {
+            pressScale = target;
+            invalidate();
+            return;
+        }
         try {
             pressAnimator = ValueAnimator.ofFloat(pressScale, target);
-            pressAnimator.setDuration(DesignTokens.duration(pressing ? 90 : 140));
+            //按下更快（跟手），抬起回弹略慢（更有弹性）——都从当前值起步，不会回跳。
+            pressAnimator.setDuration(DesignTokens.duration(pressing ? 80 : 150));
+            //抬起回弹前留一个极短驻留，让快速点击的按下缩小也能到位可见；不重置起点，故不闪。
+            pressAnimator.setStartDelay(pressing ? 0 : DesignTokens.duration(60));
             pressAnimator.setInterpolator(new DecelerateInterpolator());
             pressAnimator.addUpdateListener(a -> {
                 pressScale = (float) a.getAnimatedValue();
@@ -597,72 +653,17 @@ public class WheelMenuView extends View {
         }
     }
 
-    /**
-     * 点击脉冲：快速点击时 onDraw 往往还没画到按压帧手指就抬起了，导致「点击看不到按压动画」。
-     * 抬起瞬间补一段「按下→回弹」曲线（sin 波形），保证每次点击都有完整、顺滑的反馈。
-     */
-    private void startClickPulse(int index, boolean cancel) {
-        if (pressAnimator != null) {
-            pressAnimator.cancel();
-            pressAnimator = null;
-        }
-        if (pulseAnimator != null) {
-            pulseAnimator.cancel();
-            pulseAnimator = null;
-        }
-        pressedBefore = false;
-        pulseIndex = index;
-        pulseCancel = cancel;
-        try {
-            pulseAnimator = ValueAnimator.ofFloat(0f, 1f);
-            pulseAnimator.setDuration(DesignTokens.duration((int) CLICK_PULSE_MS));
-            pulseAnimator.setInterpolator(new AccelerateDecelerateInterpolator());
-            pulseAnimator.addUpdateListener(a -> {
-                float p = (float) a.getAnimatedValue();
-                pressScale = 1f - (1f - PRESS_SHRINK) * (float) Math.sin(Math.PI * p);
-                invalidate();
-            });
-            pulseAnimator.addListener(new AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(Animator animation) {
-                    pulseIndex = -1;
-                    pulseCancel = false;
-                    pressScale = 1f;
-                    pulseAnimator = null;
-                    invalidate();
-                }
-            });
-            pulseAnimator.start();
-        } catch (RuntimeException ignored) {
-            pulseIndex = -1;
-            pulseCancel = false;
-            pressScale = 1f;
-            invalidate();
-        }
-    }
-
-    private void cancelClickPulse(boolean resetScale) {
-        if (pulseAnimator != null) {
-            pulseAnimator.cancel();
-            pulseAnimator = null;
-        }
-        pulseIndex = -1;
-        pulseCancel = false;
-        if (resetScale) pressScale = 1f;
-    }
+    private void syncPressAnimation() { syncPressAnimation(false); }
 
     @Override protected void onDetachedFromWindow() {
-        if (pressAnimator != null) {
-            pressAnimator.cancel();
-            pressAnimator = null;
-        }
-        if (pulseAnimator != null) {
-            pulseAnimator.cancel();
-            pulseAnimator = null;
-        }
-        pulseIndex = -1;
-        pulseCancel = false;
+        syncPressAnimation(true);
         pressScale = 1f;
         pressedBefore = false;
+        if (pageTurnAnimator != null) {
+            pageTurnAnimator.cancel();
+            pageTurnAnimator = null;
+        }
+        pageTurnProgress = 1f;
         super.onDetachedFromWindow();
     }
 
@@ -671,17 +672,8 @@ public class WheelMenuView extends View {
         float px = e.getX(), py = e.getY();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
-                cancelClickPulse(true);
-                if (pressAnimator != null) {
-                    pressAnimator.cancel();
-                    pressAnimator = null;
-                }
-                pressedBefore = false;
-                pressScale = 1f;
                 resetTouch();
                 multiTouch = false;
-                swipeStartX = px;
-                swipeStartY = py;
                 int hit = hitTest(px, py);
                 downIndex = hit >= 0 ? hit : -1;
                 downOnCancel = (hit == -2);
@@ -701,35 +693,13 @@ public class WheelMenuView extends View {
             }
             case MotionEvent.ACTION_POINTER_DOWN:
                 multiTouch = true;
-                cancelClickPulse(true);
                 resetTouch();
                 syncPressAnimation();
                 invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 if (multiTouch) return true;
-                //右滑关闭：本 View 消费菜单区域触摸，系统 windowSwipeToDismiss 收不到，
-                //必须自己识别。横向右移超过阈值且明显大于纵向位移才算右滑，
-                //避免与"长按悬停浏览"和"圆周按钮点击"冲突。
-                if (swipeStartX >= 0f) {
-                    float dx = px - swipeStartX;
-                    float dy = py - swipeStartY;
-                    if (dx > swipeThreshold() && dx > Math.abs(dy) * SWIPE_DOMINANCE) {
-                        movedOffDown = true;
-                        if (!swipeDismissing) {
-                            swipeDismissing = true;
-                            //右滑一旦成立，清掉按压反馈与悬停，避免误显示按钮名
-                            pressedIndex = -1;
-                            pressedCancel = false;
-                            hoverIndex = -1;
-                            cancelHover = false;
-                            selectedLabel = "";
-                            syncPressAnimation();
-                        }
-                        invalidate();
-                        return true;
-                    }
-                }
+                //右滑不再关闭菜单（用户要求统一为中心缩小退出）；只保留按压跟随与长按悬停。
                 long held = e.getEventTime() - downTime;
                 int hit = hitTest(px, py);
                 if (held >= LONG_PRESS_MS) longPressMode = true;
@@ -753,28 +723,18 @@ public class WheelMenuView extends View {
                 long held = e.getEventTime() - downTime;
                 if (held >= LONG_PRESS_MS) longPressMode = true;
                 int hit = hitTest(px, py);
-                boolean wasSwipe = swipeDismissing;
                 boolean wasLongPress = longPressMode;
                 boolean wasMoved = movedOffDown || (downIndex >= 0 && hit != downIndex);
                 int wasDownIndex = downIndex;
                 boolean wasDownCancel = downOnCancel;
-                boolean clickedItem = !wasSwipe && !wasLongPress && !wasMoved
+                boolean clickedItem = !wasLongPress && !wasMoved
                         && wasDownIndex >= 0 && hit == wasDownIndex && hit < items.size();
-                boolean clickedCancel = !wasSwipe && !wasLongPress && !wasMoved
+                boolean clickedCancel = !wasLongPress && !wasMoved
                         && wasDownCancel && hit == -2;
                 resetTouch();
-                if (clickedItem || clickedCancel) {
-                    // 点击时补一段按压脉冲，避免“点击时看不到按压动画”
-                    startClickPulse(clickedItem ? wasDownIndex : -1, clickedCancel);
-                } else {
-                    syncPressAnimation();
-                }
+                //单一按压动画平滑回弹：按下已缩小，抬起从当前值弹回，不再起脉冲（不闪两下）
+                syncPressAnimation();
                 invalidate();
-                //右滑优先：一旦判定为右滑关闭，触发 onSwipeBack 且不跳转
-                if (wasSwipe) {
-                    if (listener != null) listener.onSwipeBack();
-                    return true;
-                }
                 // Preserve the standard menu's stationary long-press refresh; dragging never navigates.
                 if (wasLongPress) {
                     if (!wasMoved && wasDownIndex >= 0 && hit == wasDownIndex && hit < items.size()
@@ -792,7 +752,6 @@ public class WheelMenuView extends View {
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
-                cancelClickPulse(true);
                 resetTouch();
                 syncPressAnimation();
                 invalidate();
@@ -802,14 +761,13 @@ public class WheelMenuView extends View {
         }
     }
 
-    /** 右滑关闭的横向位移阈值：视图宽度的 20%（与短视频页右滑返回同一口径），最小值 48px。 */
-    private float swipeThreshold() {
-        return Math.max(48f, getWidth() * 0.2f);
-    }
-
     /** 中心取消键处当前显示的按钮名称（悬停反馈，供测试断言）。 */
     public String getSelectedLabel() { return selectedLabel; }
 
     /** 是否处于长按悬停浏览态（供测试断言）。 */
     public boolean isLongPressMode() { return longPressMode; }
+    /** 最近一次翻页方向（+1 下翻 / -1 上翻），供测试断言。 */
+    public int getPageTurnDir() { return pageTurnDir; }
+    /** 当前翻页转场进度（0..1），供测试断言。 */
+    public float getPageTurnProgress() { return pageTurnProgress; }
 }

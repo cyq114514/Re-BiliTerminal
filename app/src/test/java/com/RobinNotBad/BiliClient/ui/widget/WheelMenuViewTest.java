@@ -265,7 +265,7 @@ public class WheelMenuViewTest {
         assertFalse(WheelMenuView.isIconHighlighted(-1, -1, -1, "k0", "k0"));
     }
 
-    // —— 右滑关闭菜单：全屏 View 自己识别右滑手势触发 onCancel（MenuActivity 里是 finish）——
+    // —— 关闭统一为中心 X / 返回：右滑不再关闭菜单（用户要求去掉右滑退出）——
     private static WheelMenuView viewWithCancel(int size, final int[] cancelled) {
         WheelMenuView v = new WheelMenuView(org.robolectric.RuntimeEnvironment.getApplication());
         v.layout(0, 0, size, size);
@@ -275,51 +275,42 @@ public class WheelMenuViewTest {
         v.setListener(new WheelMenuView.Listener() {
             @Override public void onItemClick(String key) { }
             @Override public void onCancel() { cancelled[0]++; }
+            @Override public void onSwipeBack() { cancelled[0] += 100; }
         });
         return v;
     }
 
     @Test
-    public void swipeRightClosesMenu() {
+    public void swipeRightDoesNotDismissMenu() {
         int[] cancelled = {0};
         WheelMenuView v = viewWithCancel(440, cancelled);
-        //宽度 440 → 阈值 88px；右滑 150px 且纵向不动，应判定为右滑关闭
+        //右滑 150px 且纵向不动：不再触发任何关闭（中心缩小退出只由中心 X / 返回键发起）
         v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 100, 220, 0));
         v.dispatchTouchEvent(MotionEvent.obtain(0, 100, MotionEvent.ACTION_MOVE, 250, 220, 0));
-        assertTrue("右滑过程应进入关闭判定", v.isSwipeDismissing());
         v.dispatchTouchEvent(MotionEvent.obtain(0, 150, MotionEvent.ACTION_UP, 250, 220, 0));
-        assertEquals("右滑抬起应触发关闭(onCancel)", 1, cancelled[0]);
+        assertEquals("右滑不应关闭菜单", 0, cancelled[0]);
     }
 
     @Test
     public void verticalDragDoesNotDismissMenu() {
         int[] cancelled = {0};
         WheelMenuView v = viewWithCancel(440, cancelled);
-        //纵向滑动（dy 远大于 dx）不得误判为右滑关闭
+        //纵向滑动也不得关闭
         v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 220, 100, 0));
         v.dispatchTouchEvent(MotionEvent.obtain(0, 100, MotionEvent.ACTION_MOVE, 230, 300, 0));
-        assertFalse("纵向滑动不应判定为右滑", v.isSwipeDismissing());
         v.dispatchTouchEvent(MotionEvent.obtain(0, 150, MotionEvent.ACTION_UP, 230, 300, 0));
         assertEquals("纵向滑动不应关闭菜单", 0, cancelled[0]);
     }
 
     @Test
-    public void shortDragBelowThresholdDoesNotDismiss() {
+    public void centerCancelStillClosesMenu() {
+        //去掉右滑后，中心取消键仍是可靠的关闭入口
         int[] cancelled = {0};
         WheelMenuView v = viewWithCancel(440, cancelled);
-        //未达阈值的短距离移动当作普通点击/悬停，不得关闭
-        v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 220, 220, 0));
-        v.dispatchTouchEvent(MotionEvent.obtain(0, 100, MotionEvent.ACTION_MOVE, 250, 220, 0)); // dx=30<88
-        assertFalse("未达阈值的横移不判定右滑", v.isSwipeDismissing());
-        v.dispatchTouchEvent(MotionEvent.obtain(0, 150, MotionEvent.ACTION_UP, 250, 220, 0));
-        //圆心是取消键：短按圆心本就会 onCancel，这里只断言"不是因为右滑"
-        //用非取消键起点重测以排除干扰
-        int[] cancelled2 = {0};
-        WheelMenuView v2 = viewWithCancel(440, cancelled2);
-        v2.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 100, 100, 0));
-        v2.dispatchTouchEvent(MotionEvent.obtain(0, 100, MotionEvent.ACTION_MOVE, 130, 100, 0));
-        v2.dispatchTouchEvent(MotionEvent.obtain(0, 150, MotionEvent.ACTION_UP, 130, 100, 0));
-        assertEquals("短距离移动不触发右滑关闭", 0, cancelled2[0]);
+        float c = WheelMenuView.CENTER;
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, c, c, 0));
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 50, MotionEvent.ACTION_UP, c, c, 0));
+        assertEquals("点中心关闭键应触发关闭", 1, cancelled[0]);
     }
 
     // —— 分页空占位：不画圆、不命中、点了不跳转 ——
@@ -446,5 +437,31 @@ public class WheelMenuViewTest {
         assertTrue("开关应生效", v.isShowLabels());
         v.setShowLabels(false);
         assertFalse("可再次关闭", v.isShowLabels());
+    }
+
+    // —— 本轮：翻页转场 + 关闭键同款绘制 ——
+    @Test
+    public void pageTurnRecordsDirectionAndCompletes() {
+        List<String> clicked = new ArrayList<>();
+        WheelMenuView v = viewWith(440, clicked);
+        assertEquals("初始进度为完成态", 1f, v.getPageTurnProgress(), 0f);
+        v.animatePageTurn(1);
+        assertEquals("下翻方向应记录为 +1", 1, v.getPageTurnDir());
+        v.animatePageTurn(-1);
+        assertEquals("上翻方向应记录为 -1", -1, v.getPageTurnDir());
+        //Robolectric 下动画可推进到终态；推进后重绘不应崩
+        v.invalidate();
+        assertTrue("进度应在 0..1", v.getPageTurnProgress() >= 0f && v.getPageTurnProgress() <= 1f);
+    }
+
+    @Test
+    public void closeIconResourceIsLoadable() {
+        //关闭键图标为独立 drawable，与周围按钮同款矢量风格，必须能加载
+        assertTrue("关闭键图标资源应存在",
+                com.RobinNotBad.BiliClient.R.drawable.icon_qookie_close > 0);
+        android.graphics.drawable.Drawable d = androidx.core.content.ContextCompat.getDrawable(
+                org.robolectric.RuntimeEnvironment.getApplication(),
+                com.RobinNotBad.BiliClient.R.drawable.icon_qookie_close);
+        assertTrue("关闭键图标应可加载", d != null);
     }
 }

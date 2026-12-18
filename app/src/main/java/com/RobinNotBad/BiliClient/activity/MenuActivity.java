@@ -426,9 +426,11 @@ public class MenuActivity extends BaseActivity {
                 if ("__next".equals(key)) {
                     wheelPage = QookieWheelPaging.nextPage(wheelPage, pages);
                     bindWheelPage();
+                    wheelMenu.animatePageTurn(1);
                 } else if ("__prev".equals(key)) {
                     wheelPage = QookieWheelPaging.prevPage(wheelPage, pages);
                     bindWheelPage();
+                    wheelMenu.animatePageTurn(-1);
                 } else if (MORE_MENU_KEY.equals(key) || "exit".equals(key)) {
                     //弹窗类操作不关闭轮盘（对话框盖在轮盘之上）
                     killAndJump(key);
@@ -456,23 +458,30 @@ public class MenuActivity extends BaseActivity {
             }
         });
         bindWheelPage();
-        // 进场动画放到配置完成之后：淡入 + 轻微放大，配合减速插值更顺滑；
+        // 进场动画：从屏幕中心弹出（pivot 居中，scale 0.5→1 + 淡入），不再用窗口下滑转场。
+        // 必须等布局完成再取宽高设 pivot，否则 onCreate 期间 getWidth()=0 会变成从左上角弹出。
         // 动画期间提升到硬件层，只合成不重绘，结束即释放，避免低配机每帧重画整屏轮盘。
         wheelMenu.setAlpha(0f);
-        wheelMenu.setScaleX(0.84f);
-        wheelMenu.setScaleY(0.84f);
-        wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(DesignTokens.duration(260))
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
-                .withEndAction(() -> {
-                    if (wheelMenu != null) wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null);
-                })
-                .start();
+        wheelMenu.setScaleX(0.5f);
+        wheelMenu.setScaleY(0.5f);
+        wheelMenu.post(() -> {
+            if (wheelMenu == null || wheelMenu.getWidth() <= 0) return;
+            wheelMenu.setPivotX(wheelMenu.getWidth() / 2f);
+            wheelMenu.setPivotY(wheelMenu.getHeight() / 2f);
+            wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(DesignTokens.duration(280))
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+                    .withEndAction(() -> {
+                        if (wheelMenu != null) wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null);
+                    })
+                    .start();
+        });
     }
 
     /**
-     * 轮盘收起：先留出短暂时间给点击/按压反馈播放，再淡出并轻微缩小后执行跳转或关闭。
+     * 轮盘收起：向屏幕中心缩小 + 淡出（scale 1→0.5、pivot 居中），播完再执行跳转或关闭。
+     * 不再有右滑退出；关闭与跳转统一走这个中心收缩动画。
      * 仅在 qookie 轮盘模式下生效；普通菜单直接执行原动作。
      */
     private void dismissWheelThen(Runnable action) {
@@ -483,14 +492,16 @@ public class MenuActivity extends BaseActivity {
         if (wheelClosing) return;
         wheelClosing = true;
         wheelMenu.animate().cancel();
+        wheelMenu.setPivotX(wheelMenu.getWidth() / 2f);
+        wheelMenu.setPivotY(wheelMenu.getHeight() / 2f);
         wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         wheelMenu.animate()
                 .alpha(0f)
-                .scaleX(0.84f)
-                .scaleY(0.84f)
-                .setStartDelay(DesignTokens.duration(90))
-                .setDuration(DesignTokens.duration(170))
-                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.6f))
+                .scaleX(0.5f)
+                .scaleY(0.5f)
+                .setStartDelay(DesignTokens.duration(70))
+                .setDuration(DesignTokens.duration(180))
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
                 .withEndAction(() -> {
                     if (wheelMenu != null) wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null);
                     action.run();

@@ -3,10 +3,13 @@ package com.RobinNotBad.BiliClient.activity.base;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.accessibility.AccessibilityManager;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.util.QookieWheelPaging;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 public class InstanceActivity extends BaseActivity {
     @Override
@@ -40,9 +43,9 @@ public class InstanceActivity extends BaseActivity {
         if (getIntent().hasExtra("from"))
             intent.putExtra("from", getIntent().getStringExtra("from"));
         startActivity(intent);
-        //「关闭界面过渡动画」打开时不要再强行加转场（BaseActivity.startActivity 已经置成 0,0）
-        if (!com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getBoolean(
-                com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION, false)) {
+        //qookie 轮盘自己会从屏幕中心弹出，去掉窗口下滑转场，避免两种动画叠加；
+        //标准菜单（未开轮盘/触控探索）且未关界面动画时，仍保留原来的下滑进入。
+        if (shouldUseSlideIn()) {
             overridePendingTransition(R.anim.anim_activity_in_down, 0);
         }
     });
@@ -57,10 +60,25 @@ public class InstanceActivity extends BaseActivity {
     public void openMenuWithoutFrom() {
         Intent intent = new Intent(this, MenuActivity.class);
         startActivity(intent);
-        if (!com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getBoolean(
-                com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION, false)) {
+        if (shouldUseSlideIn()) {
             overridePendingTransition(R.anim.anim_activity_in_down, 0);
         }
+    }
+
+    /** 标准菜单且用户未关界面动画时才用原来的窗口下滑进入；qookie 轮盘自己中心弹出。 */
+    private boolean shouldUseSlideIn() {
+        return !isWheelMenuActive() && !SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.DISABLE_ANIMATION, false);
+    }
+
+    /** 是否使用 qookie 轮盘菜单（与 MenuActivity 的启用条件一致）。 */
+    private boolean isWheelMenuActive() {
+        AccessibilityManager am = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        boolean touchExploration = am != null && am.isTouchExplorationEnabled();
+        return QookieWheelPaging.shouldUseWheel(
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
+                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false),
+                touchExploration);
     }
 
     @Override
