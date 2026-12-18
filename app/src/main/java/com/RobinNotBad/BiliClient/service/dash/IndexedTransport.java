@@ -172,30 +172,43 @@ final class IndexedTransport implements Closeable {
         for(int i=1;i<e.length()-1;i++) {char c=e.charAt(i);if(c<0x21 || c=='"' || c>0x7e)return null;}
         return e;
     }
-    Reply open(Track track,long first,long last) throws IOException {
+    /** Restricts cancellation to a single speculative range (including its redirects and fallback attempts). */
+    static final class Scope {
+        private Call call;
+        private boolean stopped;
+        synchronized void bind(Call c) throws IOException {
+            if(stopped)throw new IOException("obsolete media request");
+            call=c;
+        }
+        synchronized void clear(Call c){if(call==c)call=null;}
+        synchronized Call invalidate(){stopped=true;return call;}
+        synchronized boolean stopped(){return stopped;}
+    }
+    Reply open(Track track,long first,long last) throws IOException { return open(track,first,last,null); }
+    Reply open(Track track,long first,long last,Scope scope) throws IOException {
         if(first<0 || (last>=0 && last<first)) throw new IOException("bad range");
         long id=ids.incrementAndGet();
         event("range",track.video,id,first,last,0);
         for(HttpUrl start:track.order()) {
-            if(closed) throw new IOException("closed");
+            if(closed || (scope!=null && scope.stopped())) throw new IOException("closed");
             int ci=track.urls.indexOf(start);
             Lease lease;
             synchronized(track) { lease=track.lease; }
             if(lease!=null && lease.start.equals(start) && System.nanoTime()-lease.until<0 && System.currentTimeMillis()<lease.wallUntil) {
                 try {
-                    Reply r=route(track,start,lease.end,first,last,id,ci,lease);
+                    Reply r=route(track,start,lease.end,first,last,id,ci,lease,scope);
                     event("lease_hit",track.video,id,ci,0,0);return r;
                 } catch(IOException ignored) {
                     synchronized(track) {if(track.lease==lease)track.lease=null;}
                     event("lease_fallback",track.video,id,ci,0,0);
                 }
             }
-            try {return route(track,start,start,first,last,id,ci,null);}
+            try {return route(track,start,start,first,last,id,ci,null,scope);}
             catch(IOException retry) {event("candidate_failed",track.video,id,ci,0,0);}
         }
         throw new IOException("media routes unavailable");
     }
-    private Reply route(Track t,HttpUrl start,HttpUrl url,long first,long last,long id,int ci,Lease leased) throws IOException {
+    private Reply route(Track t,HttpUrl start,HttpUrl url,long first,long last,long id,int ci,Lease leased,Scope scope) throws IOException {
         final Set<HttpUrl> visited=new HashSet<>();
         final String range="bytes="+first+"-"+(last<0?"":Long.toString(last));
         for(int hop=0;hop<=3;hop++) {
@@ -211,6 +224,7 @@ final class IndexedTransport implements Closeable {
             long at=System.nanoTime(); Call call=client.newCall(b.build()); add(call);
             Response r=null; boolean transferred=false;
             try {
+                if(scope!=null)scope.bind(call);
                 r=call.execute();
                 event("http",t.video,id,ci,hop,r.code());emit("headers_ms",st,ms(at));
                 if(r.isRedirect()) {
@@ -254,7 +268,7 @@ final class IndexedTransport implements Closeable {
                 Reply result=new Reply(this,call,r,f,l,n,id,t.video);transferred=true;return result;
             } finally {
                 // Reply ownership is transferred only on successful return.
-                if(!transferred) { try { if(r!=null) r.close(); } finally { done(call); } }
+                if(!transferred) { try { if(r!=null) r.close(); } finally { done(call); if(scope!=null)scope.clear(call); } }
             }
         }
         throw new IOException("redirect depth");

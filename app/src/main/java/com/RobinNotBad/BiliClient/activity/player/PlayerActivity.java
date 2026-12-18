@@ -3407,7 +3407,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         final DashCoreTrace trace = dashCoreTrace;
                         try {
                             indexedDashCore = IndexedDashCore.start(coreTrack(indexedDash.video),
-                                    coreTrack(indexedDash.audio), videoDurationMs, trace == null ? null : trace::network);
+                                    coreTrack(indexedDash.audio), videoDurationMs, trace == null ? null : trace::network,
+                                    SharedPreferencesUtil.getBoolean(DashCoreTrace.KEY_PARALLEL,false),0);
                         } catch (IOException | RuntimeException error) {
                             dashCoreEvent("indexed_init_fallback", 0, 0, 0);
                         }
@@ -3891,6 +3892,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         } else if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
                 dashCoreEvent("startup_seek_requested", progress_history, 0, 0);
+                if(indexedDashCore!=null)indexedDashCore.seekTarget(progress_history);
                 ijkPlayer.seekTo(progress_history);
                 seekDanmakuTo(progress_history, "START");
                 Logu.d("进度跳转", String.valueOf(progress_history));
@@ -8127,6 +8129,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             avDriftStrikes = 0;
 
             dashCoreEvent("seek_requested", position, 0, 0);
+            if(indexedDashCore!=null)indexedDashCore.seekTarget(position);
             if (isPlaying || isAudioOnlyMode) ijkPlayer.seekTo(position);
             seekDanmakuTo(position, "USER");
             updateVideoPollVisibility((int) position);

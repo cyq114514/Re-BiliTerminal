@@ -59,6 +59,9 @@ public final class IndexedDashCore implements Closeable {
         synchronized void discardUnrelated(long first,long last) {
             if(tail!=null && !tail.contains(first,last)){tail.drop();tail=null;}
         }
+        synchronized void discardForSeek(ParallelPrefetch scheduler){
+            if(tail!=null){scheduler.cancelAsync(tail.invalidate());tail=null;}
+        }
         Resource(boolean v, Track s, IndexedTransport.Policy policy) throws IOException {
             if(s==null) throw new IOException("two tracks required");
             spec=s;video=v;source=new IndexedTransport.Track(v,s.urls,policy);
@@ -72,6 +75,16 @@ public final class IndexedDashCore implements Closeable {
         final long first,last;
         byte[] bytes;
         boolean done,dropped;
+        int available;
+        synchronized void publish(byte[] b,int count){if(!dropped){bytes=b;available=count;}notifyAll();}
+        synchronized int copy(long where,byte[] dst,int limit)throws IOException{
+            int at=(int)(where-first);
+            while(!dropped && !done && available<=at){
+                try{wait();}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("closed");}
+            }
+            if(dropped || bytes==null || at>=available)return -1;
+            int count=Math.min(limit,available-at);System.arraycopy(bytes,at,dst,0,count);return count;
+        }
         okhttp3.Call speculative;
         Window(long f,long l){first=f;last=l;}
         boolean contains(long f,long l){return f>=first && l>=f && l<=last;}
@@ -85,7 +98,8 @@ public final class IndexedDashCore implements Closeable {
         }
         synchronized boolean begin(okhttp3.Call c) {if(dropped)return false;speculative=c;return true;}
         synchronized void finish(byte[] b) {if(!dropped)bytes=b;done=true;speculative=null;notifyAll();}
-        synchronized void drop(){dropped=true;bytes=null;if(speculative!=null)speculative.cancel();notifyAll();}
+        synchronized okhttp3.Call invalidate(){dropped=true;bytes=null;available=0;notifyAll();return speculative;}
+        synchronized void drop(){okhttp3.Call c=invalidate();if(c!=null)c.cancel();}
     }
     private static final class Ready {
         final DashManifest.Track track;
@@ -114,16 +128,43 @@ public final class IndexedDashCore implements Closeable {
     final Future<Ready> vf,af;
     final long prepareStarted;
     volatile State published;
+    final ParallelPrefetch parallel;
+    // Main-thread seek never takes the manifest lock (it may be waiting on the network).
+    final Object targetLock=new Object();
+    long targetMs;
+    public void seekTarget(long ms) {
+        if(parallel==null)return;
+        synchronized(targetLock) {
+            if(targetMs!=Math.max(0,ms)){video.discardForSeek(parallel);audio.discardForSeek(parallel);}
+            targetMs=Math.max(0,ms);
+            scheduleTarget();
+        }
+    }
+    private void scheduleTarget() {
+        State s=published;
+        if(s!=null && s.video!=null && s.audio!=null)
+            parallel.plan(s.video.sidx,s.audio.sidx,targetMs);
+    }
+
 
     public static IndexedDashCore start(Track v,Track a,long durationMs,Listener diag) throws IOException {
         return new IndexedDashCore(v,a,durationMs,diag,IndexedTransport.Client.BASE,IndexedTransport.POLICY);
     }
+    public static IndexedDashCore start(Track v,Track a,long durationMs,Listener diag,boolean parallel,long initialTargetMs) throws IOException {
+        return new IndexedDashCore(v,a,durationMs,diag,IndexedTransport.Client.BASE,IndexedTransport.POLICY,parallel,initialTargetMs);
+    }
     IndexedDashCore(Track vs,Track as,long duration,Listener log,OkHttpClient base,IndexedTransport.Policy policy) throws IOException {
+        this(vs,as,duration,log,base,policy,false,0);
+    }
+    IndexedDashCore(Track vs,Track as,long duration,Listener log,OkHttpClient base,IndexedTransport.Policy policy,
+                    boolean enableParallel,long initialTargetMs) throws IOException {
         durationMs=duration;
         video=new Resource(true,vs,policy);audio=new Resource(false,as,policy);
         java.util.concurrent.atomic.AtomicLong sessionIds=new java.util.concurrent.atomic.AtomicLong();
         media=new IndexedTransport(base,policy,log,sessionIds); index=new IndexedTransport(base,policy,log,sessionIds);
         server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
+        targetMs=Math.max(0,initialTargetMs);
+        parallel=enableParallel?new ParallelPrefetch(media,video.source,audio.source,Runtime.getRuntime().maxMemory()):null;
         prepareStarted=System.nanoTime();
         vf=prep.submit(() -> prepare(video)); af=prep.submit(() -> prepare(audio));
         prep.shutdown();
@@ -168,6 +209,7 @@ public final class IndexedDashCore implements Closeable {
             v=await(vf);a=await(af);
             String xml=DashManifest.build(durationMs,v.track,a.track,true);
             published=new State(xml,v,a);
+            if(parallel!=null) synchronized(targetLock){scheduleTarget();}
             index.event("manifest_indexed",false,0,v.sidx.segments.size(),a.sidx.segments.size(),IndexedTransport.ms(prepareStarted));
         } catch(Exception unavailable) {
             // In particular, a missing/malformed index is not a reason to deny normal playback.
@@ -208,8 +250,25 @@ public final class IndexedDashCore implements Closeable {
         throw new IOException("line too long");
     }
     private static void write(OutputStream o,String s) throws IOException {o.write(s.getBytes(StandardCharsets.US_ASCII));}
+    private final class LocalResponse extends OutputStream {
+        final OutputStream socket;
+        final boolean video;
+        final long id,at=System.nanoTime();
+        long bodyBytes;
+        int status;
+        LocalResponse(OutputStream out,boolean v,int part,DashIndex.Range absolute){
+            socket=out;video=v;id=media.ids.incrementAndGet();
+            media.event("local_begin",v,id,absolute==null?-1:absolute.first,absolute==null?-1:absolute.last,part);
+        }
+        public void write(int b)throws IOException{socket.write(b);if(status!=0)bodyBytes++;}
+        public void write(byte[] b,int offset,int length)throws IOException{socket.write(b,offset,length);if(status!=0)bodyBytes+=length;}
+        void finish(){media.event("local_end",video,id,status,bodyBytes,IndexedTransport.ms(at));}
+    }
+    private static void status(OutputStream o,int code){
+        if(o instanceof LocalResponse)((LocalResponse)o).status=code;
+    }
     private static void error(OutputStream o,int status,String label) throws IOException {
-        write(o,"HTTP/1.1 "+status+" "+label+"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        write(o,"HTTP/1.1 "+status+" "+label+"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");status(o,status);
     }
     private void serve(Socket socket) {
         try(Socket s=socket) {
@@ -248,7 +307,10 @@ public final class IndexedDashCore implements Closeable {
                     part=i;bound=ready.sidx.segments.get(i).range;
                 }
             }
-            serveMedia(out,r,ready,bound,part,range);
+            if(parallel!=null && media.listener!=null){
+                LocalResponse trace=new LocalResponse(out,r.video,part,bound);
+                try{serveMedia(trace,r,ready,bound,part,range);}finally{trace.finish();}
+            }else serveMedia(out,r,ready,bound,part,range);
         } catch(IOException ignored) {
             // Closing a peer on a normal seek aborts only that HTTP response. Never append another response to it.
         } finally {peers.remove(socket);}
@@ -278,21 +340,72 @@ public final class IndexedDashCore implements Closeable {
     private static void headers(OutputStream out,boolean partial,long f,long l,long total,String type) throws IOException {
         write(out,"HTTP/1.1 "+(partial?"206 Partial Content":"200 OK")+"\r\nContent-Type: "+type+
             "\r\nAccept-Ranges: bytes\r\nConnection: close\r\nContent-Length: "+(l-f+1)+
-            (partial?"\r\nContent-Range: bytes "+f+"-"+l+"/"+total:"")+"\r\n\r\n");
+            (partial?"\r\nContent-Range: bytes "+f+"-"+l+"/"+total:"")+"\r\n\r\n");status(out,partial?206:200);
     }
     private void serveMedia(OutputStream out, Resource r, Ready ready, DashIndex.Range bound,int part,String range) throws IOException {
         long size=bound!=null?bound.last-bound.first+1:-1;
         long[] limits=bounds(range,size);
         if(limits==null){error(out,416,"Bad Range");return;}
         long offset=bound==null?0:bound.first,first=offset+limits[0],last=limits[1]<0?-1:offset+limits[1];
+        if(out instanceof LocalResponse)media.event("local_range",r.video,((LocalResponse)out).id,first,last,range==null?0:1);
         String type=r.video?"video/mp4":"audio/mp4";
         if(ready!=null && first>=ready.offset && last>=first && last-ready.offset<ready.seed.length) {
             headers(out,range!=null,limits[0],limits[1],size,type);
             out.write(ready.seed,(int)(first-ready.offset),(int)(last-first+1));
             media.event("index_seed_hit",r.video,0,first,last,0);return;
         }
+        ParallelPrefetch.Lane lane=parallel!=null && ready!=null?parallel.lane(r.video):null;
+        if(lane!=null && part>=0) {
+            ParallelPrefetch.Flight f=lane.match(first,last);
+            if(f!=null){
+                long pos=first,stop=Math.min(last,f.last),at=System.nanoTime();
+                byte[] buf=new byte[ParallelPrefetch.BLOCK];boolean sent=false;
+                lane.event("prefetch_hit",f,first,last,f.last);
+                while(pos<=stop){
+                    int n=lane.copy(f,pos,buf,(int)Math.min(stop-pos+1,buf.length));
+                    if(n<0 || (!sent && stop<last && f.strong==null))break;
+                    if(!sent){headers(out,range!=null,limits[0],limits[1],size,type);sent=true;}
+                    out.write(buf,0,n);pos+=n;
+                }
+                lane.event("prefetch_served",f,first,pos-first,IndexedTransport.ms(at));
+                if(pos>last)return;
+                if(sent){
+                    // A signed URL and Content-Length alone are not a representation validator.
+                    if(f.strong==null)throw new IOException("cannot splice an unvalidated prefix");
+                    // A long part or an interrupted speculative body: request only the missing
+                    // suffix, preserving all origin validation. Do not write a second HTTP header.
+                    lane.enterDemand();
+                    try(IndexedTransport.Reply tail=media.open(r.source,pos,last)){
+                        if(tail.first!=pos || tail.last!=last || f.total!=tail.total ||
+                                !f.strong.equals(IndexedTransport.strong(tail.response.header("ETag"))))
+                            throw new IOException("suffix identity changed");
+                        InputStream in=tail.response.body().byteStream();long origin=pos;
+                        while(pos<=last){
+                            int n=in.read(buf,0,(int)Math.min(last-pos+1,buf.length));
+                            if(n<=0)throw new IOException("short suffix");
+                            out.write(buf,0,n);pos+=n;
+                        }
+                        media.event("media_written",r.video,tail.id,pos-origin,last-origin+1,IndexedTransport.ms(at));
+                    } finally {lane.leaveDemand();}
+                    return;
+                }
+            }
+        }
+        if(lane!=null)media.event("prefetch_miss",r.video,0,first,last,part);
+        // Existing adjacent tail cache is checked before entering the network lane, so hits
+        // never wait behind a speculative transfer.
         Window pending=r.pending(first,last);
-        if(pending!=null) {
+        if(pending!=null && lane!=null){
+            long pos=first;byte[] buf=new byte[ParallelPrefetch.BLOCK];
+            while(pos<=last){
+                int n=pending.copy(pos,buf,(int)Math.min(last-pos+1,buf.length));
+                if(n<0)break;
+                if(pos==first)headers(out,range!=null,limits[0],limits[1],size,type);
+                out.write(buf,0,n);pos+=n;
+            }
+            if(pos>last){media.event("segment_cache_hit",r.video,0,first,last,0);return;}
+            if(pos>first)throw new IOException("interrupted adjacent segment");
+        } else if(pending!=null) {
             try {
                 byte[] data=pending.ready();
                 if(data!=null) {
@@ -302,6 +415,15 @@ public final class IndexedDashCore implements Closeable {
                 }
             } catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("closed");}
         }
+        if(lane!=null){
+            r.discardUnrelated(first,last); // preempt only the speculative tail, before taking a network slot
+            lane.enterDemand();
+        }
+        try {serveOrigin(out,r,ready,bound,part,range,limits,size,first,last,type,lane);}
+        finally {if(lane!=null)lane.leaveDemand();}
+    }
+    private void serveOrigin(OutputStream out, Resource r,Ready ready,DashIndex.Range bound,int part,String range,
+                             long[] limits,long size,long first,long last,String type,ParallelPrefetch.Lane lane)throws IOException {
         r.discardUnrelated(first,last);
         long expanded=last;
         if(part>=0 && bound!=null && first==bound.first && last==bound.last) {
@@ -309,7 +431,8 @@ public final class IndexedDashCore implements Closeable {
             // No prefetch across non-contiguous references or more than the next three segments.
             for(int n=part+1;n<ready.sidx.segments.size() && n<=part+3;n++){
                 DashIndex.Range next=ready.sidx.segments.get(n).range;
-                if(next.first!=expanded+1 || next.last-last>budget)break;
+                if(next.first!=expanded+1 || next.last-last>budget
+                        || (lane!=null && lane.containsPlannedBytes(next)))break;
                 expanded=next.last;
             }
         }
@@ -335,6 +458,7 @@ public final class IndexedDashCore implements Closeable {
                     while(i<bytes.length){
                         int n=in.read(bytes,i,bytes.length-i);
                         if(n<=0)throw new IOException("incomplete tail");i+=n;
+                        if(lane!=null)tail.publish(bytes,i);
                     }
                     tail.finish(bytes);
                     media.event("segment_prefetch",r.video,body.id,tail.first,tail.last,bytes.length);
@@ -346,6 +470,7 @@ public final class IndexedDashCore implements Closeable {
     /** Response.close can drain TLS; cancel in a worker and never close an upstream body on a UI callback. */
     @Override public void close() {
         if(!closing.compareAndSet(false,true))return;
+        if(parallel!=null)parallel.close();
         new Thread(() -> {
             try{server.close();}catch(IOException ignored){}
             Socket[] snapshot; synchronized(peers){snapshot=peers.toArray(new Socket[0]);}
