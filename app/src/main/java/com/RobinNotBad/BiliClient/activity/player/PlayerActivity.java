@@ -68,6 +68,7 @@ import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.service.dash.IndexedDashCore;
+import com.RobinNotBad.BiliClient.service.dash.IndexedDashSeekQueue;
 import com.RobinNotBad.BiliClient.model.DashPlaybackSelection;
 import com.RobinNotBad.BiliClient.util.DashCoreTrace;
 import com.RobinNotBad.BiliClient.activity.InteractionDebugActivity;
@@ -265,10 +266,42 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private DashPlaybackProxy dashProxy;
     private DashPlaybackSelection indexedDash;
     private IndexedDashCore indexedDashCore;
+    private IndexedDashSeekQueue indexedDashSeekQueue;
+    private IjkMediaPlayer indexedDashSeekPlayer;
     private DashCoreTrace dashCoreTrace;
 
     private static IndexedDashCore.Track coreTrack(DashPlaybackSelection.Track track) {
         return new IndexedDashCore.Track(track.urls, track.bandwidth, track.codecs, track.initialization, track.indexRange);
+    }
+
+    private void attachIndexedDashSeekQueue(IjkMediaPlayer player) {
+        clearIndexedDashSeekQueue();
+        if (indexedDashCore == null || !indexedDashCore.optedIntoParallelExperiment()) return;
+        final Handler handler = mainHandler == null ? new Handler(Looper.getMainLooper()) : mainHandler;
+        IndexedDashSeekQueue q = new IndexedDashSeekQueue(position -> {
+            if (!destroyed && ijkPlayer == player) player.seekTo(position);
+        }, new IndexedDashSeekQueue.Timer() {
+            @Override public void schedule(Runnable task, long delayMs) { handler.postDelayed(task, delayMs); }
+            @Override public void cancel(Runnable task) { handler.removeCallbacks(task); }
+        }, (kind, position) -> dashCoreEvent(kind, position, 0, 0));
+        indexedDashSeekPlayer = player;
+        indexedDashSeekQueue = q;
+        player.setOnSeekCompleteListener(m -> {
+            if (!destroyed && ijkPlayer == player && indexedDashSeekQueue == q) q.onNativeComplete();
+        });
+    }
+
+    private void clearIndexedDashSeekQueue() {
+        IndexedDashSeekQueue q = indexedDashSeekQueue;
+        indexedDashSeekQueue = null;
+        indexedDashSeekPlayer = null;
+        if (q != null) q.close();
+    }
+
+    private void submitNativeSeek(IjkMediaPlayer player,long position) {
+        IndexedDashSeekQueue q = indexedDashSeekQueue;
+        if (q != null && indexedDashSeekPlayer == player) q.request(position);
+        else player.seekTo(position);
     }
 
     private void dashCoreEvent(String kind, long a, long b, long c) {
@@ -2837,6 +2870,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         mutedAfterSurfaceRenderTail = null;
         awaitingPlaybackSurface = false;
         clearBuffering();
+        clearIndexedDashSeekQueue();
         dashCoreEvent("closed", 0, 0, 0);
         dashCoreTrace = null;
         if (indexedDashCore != null) {
@@ -2991,7 +3025,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 probedRetainedPausedFrame = true;
                 mainHandler.postDelayed(retainedPausedFrameFallback, LegacyPausedFramePolicy.PROBE_MS);
             } else {
-                pausedRepaintPlayer.seekTo(target);
+                submitNativeSeek(pausedRepaintPlayer, target);
             }
             mainHandler.postDelayed(pausedRepaintTimeout, confirmForegroundFrame ? 2000 : 1500);
             pausedRepaintPlayer.start();
@@ -3009,7 +3043,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         pausedRepaintSeekSettled = false;
         try {
             // The original hard deadline still applies; never repeatedly seek an old decoder.
-            pausedRepaintPlayer.seekTo(target);
+            submitNativeSeek(pausedRepaintPlayer, target);
         } catch (RuntimeException e) {
             Logu.e("surface", "暂停帧补跳失败：" + e);
             finishPausedRepaint();
@@ -3105,7 +3139,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 watchTextureResume(true);
             } else if (replacedSurface) {
                 // 没收到丢失回调时只恢复绑定，不打断音频、不改变进度。
-                ijkPlayer.seekTo(video_now);
+                submitNativeSeek(ijkPlayer, video_now);
             }
         } catch (RuntimeException e) {
             Logu.e("surface", "回前台重挂 surface 失败：" + e);
@@ -3155,7 +3189,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     return;
                 }
                 try {
-                    player.seekTo(video_now);
+                    submitNativeSeek(player, video_now);
                 } catch (RuntimeException e) {
                     Logu.e("surface", "回前台刷新画面失败：" + e);
                 }
@@ -3428,6 +3462,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         int capMb = currentQuality >= 120 ? 10 : currentQuality >= 64 ? 2 : 1;
                         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", capMb * 1024 * 1024);
                         dashCoreEvent("indexed_source", capMb, 0, 0);
+                        attachIndexedDashSeekQueue(ijkPlayer);
                         ijkPlayer.setDataSource(indexedDashCore.url());
                     } else {
                         dashCoreEvent("legacy_source", 0, 0, 0);
@@ -3453,6 +3488,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         ijkPlayer.setOnCompletionListener(iMediaPlayer -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return;
+            // Native accurate seek to duration emits completion, not MEDIA_SEEK_COMPLETE.
+            // If the user already moved away from the end, honor that target before auto-advance.
+            IndexedDashSeekQueue q = indexedDashSeekQueue;
+            if (q != null && indexedDashSeekPlayer == iMediaPlayer && q.onNativeComplete()) {
+                if (isPlaying && !userPaused) iMediaPlayer.start();
+                return;
+            }
             // 回到暂停画面时补帧可能碰到片尾；迟到的 native 完成事件也不能触发循环/连播。
             if (PausedSurfaceRenderTail.isRepaintCompletion(iMediaPlayer == pausedRepaintPlayer,
                     iMediaPlayer == mutedAfterSurfaceRenderTail, isPlaying)) {
@@ -3488,7 +3530,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
             
             if (loop_enabled) {
-                ijkPlayer.seekTo(0);
+                submitNativeSeek(ijkPlayer, 0);
                 seekDanmakuTo(0L, "LOOP");
                 ijkPlayer.start();
             } else if (auto_next_enabled && hasMultiplePages() && currentPageIndex < pagenames.size() - 1) {
@@ -3526,6 +3568,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         ijkPlayer.setOnErrorListener((iMediaPlayer, what, extra) -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return true;
+            clearIndexedDashSeekQueue();
             startup.cancel();
             if (rewindOrigin != null) {
                 runOnUiThread(() -> {
@@ -3888,12 +3931,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             long audioTarget = PlayerBatteryAudioPolicy.resumeMs(batteryAudioSeekMs, video_all);
             batteryAudioSeekPlayer = null;
             batteryAudioSeekMs = -1;
-            if (audioTarget > 0) ijkPlayer.seekTo(audioTarget);
+            if (audioTarget > 0) submitNativeSeek(ijkPlayer, audioTarget);
         } else if ((jumpFromComment || SharedPreferencesUtil.getBoolean("player_from_last", true)) && !isLiveMode) {
             if (progress_history > 5) {
                 dashCoreEvent("startup_seek_requested", progress_history, 0, 0);
                 if(indexedDashCore!=null)indexedDashCore.startupSeekTarget(progress_history);
-                ijkPlayer.seekTo(progress_history);
+                submitNativeSeek(ijkPlayer, progress_history);
                 seekDanmakuTo(progress_history, "START");
                 Logu.d("进度跳转", String.valueOf(progress_history));
                 final String hint = pendingProgressHint;
@@ -5590,12 +5633,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 if (interactionData != null && interactionData.edges != null &&
                     interactionData.edges.questions != null && !questionShown) {
                     if (!questionShown) {
-                        ijkPlayer.seekTo(0);
+                        submitNativeSeek(ijkPlayer, 0);
                         seekDanmakuTo(0L, "REPLAY");
                         Logu.v("播完重播");
                     }
                 } else {
-                    ijkPlayer.seekTo(0);
+                    submitNativeSeek(ijkPlayer, 0);
                     seekDanmakuTo(0L, "REPLAY");
                     Logu.v("播完重播");
                 }
@@ -6174,7 +6217,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             long resumePosition = pendingPausedSeekMs >= 0 ? pendingPausedSeekMs : foregroundRepaintResumePosition;
             if (resumePosition >= 0) {
                 try {
-                    ijkPlayer.seekTo(resumePosition);
+                    submitNativeSeek(ijkPlayer, resumePosition);
                 } catch (Throwable ignored) {
                 }
             }
@@ -8130,7 +8173,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
             dashCoreEvent("seek_requested", position, 0, 0);
             if(indexedDashCore!=null)indexedDashCore.seekTarget(position);
-            if (isPlaying || isAudioOnlyMode) ijkPlayer.seekTo(position);
+            if (isPlaying || isAudioOnlyMode) submitNativeSeek(ijkPlayer, position);
             seekDanmakuTo(position, "USER");
             updateVideoPollVisibility((int) position);
 
@@ -8581,7 +8624,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * <p>只在倍速 ≠ 1x、非直播、非纯音频模式下生效：1x 没有 SoundTouch 参与，误伤没有收益。
      */
     private void maybeResyncAvDrift(int positionMs, IjkMediaPlayer player, long generation) {
-        if (isLiveMode || isAudioOnlyMode || !isPlaying || seekGuard.isSeeking()) {
+        IndexedDashSeekQueue q = indexedDashSeekQueue;
+        if (isLiveMode || isAudioOnlyMode || !isPlaying || seekGuard.isSeeking()
+                || (q != null && indexedDashSeekPlayer == player && q.isAwaitingNative())) {
             avDriftStrikes = 0;
             return;
         }
@@ -8622,10 +8667,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         runOnUiThread(() -> {
             if (destroyed || player != ijkPlayer || !isPrepared || !isPlaying
                     || userPaused || !seekGuard.isSettled(generation)) return;
+            IndexedDashSeekQueue activeQueue = indexedDashSeekQueue;
+            if (activeQueue != null && indexedDashSeekPlayer == player && activeQueue.isAwaitingNative()) return;
             //不走 seekToPosition：它会清空并重拉弹幕，而这里只修 A/V，不该打断弹幕
             avDriftLastFixWall = now;
             beginSeekGrace(player);
-            player.seekTo(target);
+            submitNativeSeek(player, target);
         });
     }
 

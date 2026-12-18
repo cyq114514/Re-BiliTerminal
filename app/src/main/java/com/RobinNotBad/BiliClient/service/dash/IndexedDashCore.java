@@ -213,6 +213,7 @@ public final class IndexedDashCore implements Closeable {
         prep.shutdown();
         new Thread(this::accept,"indexed-dash-listen").start();
     }
+    public boolean optedIntoParallelExperiment(){return parallel!=null;}
     public String url() {return "http://127.0.0.1:"+server.getLocalPort()+path+"manifest.mpd";}
 
     private Ready prepare(Resource r) throws IOException {

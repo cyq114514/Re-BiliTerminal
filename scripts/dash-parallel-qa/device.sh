@@ -77,7 +77,10 @@ if [[ $mode == smoke ]];then
   # One rapid-seek trial failed on API28 square. Keep repetitions rather
   # than dropping the entire failed shape or masking a stale seek callback.
   if [[ $shape == square || $shape == legacy ]];then
-    for i in {2..10};do
+    # Preserve the exact failing Android 9 square scenario; repeat more than ten times.
+    repetitions=10
+    if [[ $shape == square ]];then repetitions=20;fi
+    for ((i=2;i<=repetitions;i++));do
       if ((i%2));then pair=(indexed p12);else pair=(p12 indexed);fi
       if [[ $api == 19 ]];then
         case $((i%3)) in 0) pair=(indexed off p12);;1) pair=(p12 indexed off);;2) pair=(off p12 indexed);;esac

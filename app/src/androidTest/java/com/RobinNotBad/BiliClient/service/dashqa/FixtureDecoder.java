@@ -55,6 +55,45 @@ public final class FixtureDecoder {
         @Override public java.net.Socket createSocket(java.net.InetAddress h,int p)throws IOException{return enable(delegate.createSocket(h,p));}
         @Override public java.net.Socket createSocket(java.net.InetAddress h,int p,java.net.InetAddress l,int lp)throws IOException{return enable(delegate.createSocket(h,p,l,lp));}
     }
+    // Compare the actual target-APK seek queue, not a fixture implementation of its policy.
+    private static final class NativeDispatch implements Closeable {
+        final IjkMediaPlayer player; final List<String> trace;
+        final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+        final AtomicInteger inputs=new AtomicInteger(), sent=new AtomicInteger(), timeouts=new AtomicInteger(), errors=new AtomicInteger();
+        final AtomicLong last=new AtomicLong(-1);
+        final Object queue; final Method request,complete,release;
+        NativeDispatch(ClassLoader loader, IjkMediaPlayer p,List<String> events,boolean enabled)throws Exception {
+            player=p;trace=events;
+            if(!enabled){queue=null;request=complete=release=null;return;}
+            String type="com.RobinNotBad.BiliClient.service.dash.IndexedDashSeekQueue";
+            Class<?> c=loader.loadClass(type),t=loader.loadClass(type+"$Target"),clock=loader.loadClass(type+"$Timer"),d=loader.loadClass(type+"$Listener");
+            Object target=java.lang.reflect.Proxy.newProxyInstance(loader,new Class[]{t},(o,m,a)->{
+                if(!m.getName().equals("seek"))throw new UnsupportedOperationException(m.getName());send((Long)a[0]);return null;});
+            Object timer=java.lang.reflect.Proxy.newProxyInstance(loader,new Class[]{clock},(o,m,a)->{
+                if(m.getName().equals("schedule"))main.postDelayed((Runnable)a[0],(Long)a[1]);
+                else if(m.getName().equals("cancel"))main.removeCallbacks((Runnable)a[0]);
+                else throw new UnsupportedOperationException(m.getName());return null;});
+            Object listen=java.lang.reflect.Proxy.newProxyInstance(loader,new Class[]{d},(o,m,a)->{
+                if(!m.getName().equals("onEvent"))throw new UnsupportedOperationException(m.getName());
+                String name=(String)a[0];if(name.equals("queue_seek_timeout"))timeouts.incrementAndGet();
+                if(name.equals("queue_seek_dispatch_failed"))errors.incrementAndGet();
+                if(name.matches("queue_[a-z_]{1,25}"))record(name,(Long)a[1],0);
+                return null;});
+            queue=c.getConstructor(t,clock,d).newInstance(target,timer,listen);request=c.getMethod("request",long.class);
+            complete=c.getMethod("onNativeComplete");release=c.getMethod("close");
+        }
+        void record(String name,long pos,int n){trace.add("TRACE "+SystemClock.elapsedRealtime()+" "+name+" 0 "+n+" "+pos+" 0 0");}
+        private void send(long pos){int n=sent.incrementAndGet();last.set(pos);record("fixture_native_seek",pos,n);player.seekTo(pos);}
+        void seek(long pos,boolean manual){
+            if(manual)record("fixture_seek_sent",pos,inputs.incrementAndGet());
+            if(queue==null)send(pos);else try{request.invoke(queue,pos);}catch(Exception ex){throw new IllegalStateException("seekQueueRequest",ex);}
+        }
+        boolean onComplete(){
+            if(queue==null)return false;
+            try{return Boolean.TRUE.equals(complete.invoke(queue));}catch(Exception ex){errors.incrementAndGet();return false;}
+        }
+        public void close(){if(queue!=null)try{release.invoke(queue);}catch(Exception ex){throw new IllegalStateException("seekQueueRelease",ex);}}
+    }
     public static String run(Instrumentation inst, Bundle args)throws Exception {
         if (args.getString("experimentCase")==null) return runSample(inst,args,null,false);
         if ("settings".equals(args.getString("experimentCase"))) {
@@ -99,7 +138,7 @@ public final class FixtureDecoder {
         AtomicInteger bufferStarts=new AtomicInteger();AtomicBoolean running=new AtomicBoolean(true);
         Thread sampler=new Thread(()->{while(running.get()){
             long m=rss();if(m>peakRss.get())peakRss.set(m);SystemClock.sleep(200);}},"fixture-rss");sampler.start();
-        Closeable proxy=null;IjkMediaPlayer p=null; PixelProbe px=new PixelProbe();
+        Closeable proxy=null;NativeDispatch dispatch=null;IjkMediaPlayer p=null; PixelProbe px=new PixelProbe();
         try {
             start=SystemClock.elapsedRealtime();cpu0=android.os.Process.getElapsedCpuTime();mem0=rss();
             if(indexed){
@@ -153,6 +192,8 @@ public final class FixtureDecoder {
             CountDownLatch ready=new CountDownLatch(1),landed=new CountDownLatch(1);
             // Separate the native seek-at-start experiment from the actual PlayerActivity sequence:
             // create the proxy at zero, then onPrepared signal history target, native seek, later start.
+            final NativeDispatch route=new NativeDispatch(loader,p,events,active&&api>=21);dispatch=route;
+            final AtomicBoolean playing=new AtomicBoolean(false);
             final Closeable preparedCore=proxy;
             final AtomicReference<Throwable> startupError=new AtomicReference<>();
             final AtomicBoolean acceptManualCallback=new AtomicBoolean(!fromPrepared);
@@ -160,10 +201,13 @@ public final class FixtureDecoder {
                 if(fromPrepared){
                     events.add("TRACE "+SystemClock.elapsedRealtime()+" fixture_history_sent 0 0 "+TARGET+" 0 0");
                     if(active)preparedCore.getClass().getMethod("startupSeekTarget",long.class).invoke(preparedCore,TARGET);
-                    m.seekTo(TARGET);
+                    route.seek(TARGET,false);
                 }
             }catch(Throwable e){startupError.set(e);}finally{ready.countDown();}});
-            p.setOnSeekCompleteListener(m->{int n=seekCallbacks.incrementAndGet();events.add("TRACE "+SystemClock.elapsedRealtime()+" fixture_seek_callback 0 "+n+" "+m.getCurrentPosition()+" 0 0");if(acceptManualCallback.get())landed.countDown();});
+            p.setOnSeekCompleteListener(m->{int n=seekCallbacks.incrementAndGet();events.add("TRACE "+SystemClock.elapsedRealtime()+" fixture_seek_callback 0 "+n+" "+m.getCurrentPosition()+" 0 0");route.onComplete();if(acceptManualCallback.get())landed.countDown();});
+            // Production also accepts a real end-of-media event to advance queued input.
+            // No synthetic completion and no repeated target submission by the test.
+            if(active&&api>=21)p.setOnCompletionListener(m->{if(route.onComplete()&&playing.get())m.start();});
             p.setOnInfoListener((m,w,e)->{
                 if(w==IMediaPlayer.MEDIA_INFO_BUFFERING_START && bufferingSince.compareAndSet(-1,SystemClock.elapsedRealtime()))bufferStarts.incrementAndGet();
                 if(w==IMediaPlayer.MEDIA_INFO_BUFFERING_END){long b=bufferingSince.getAndSet(-1);if(b>=0)stallMs.addAndGet(SystemClock.elapsedRealtime()-b);}
@@ -177,7 +221,7 @@ public final class FixtureDecoder {
             boolean vt=false,at=false;
             for(ITrackInfo t:p.getTrackInfo()){vt|=t.getTrackType()==ITrackInfo.MEDIA_TRACK_TYPE_VIDEO;at|=t.getTrackType()==ITrackInfo.MEDIA_TRACK_TYPE_AUDIO;}
             require(at&&vt,"missingTrack");
-            p.start();
+            playing.set(true);p.start();
             if(resume)waitFor(px.green,"noResumeTargetPixel");else waitFor(px.red,"noRedStartFrame");
             px.check();long firstPixel=resume?px.greenMs:px.redMs;require(firstPixel>=start,"noStartFrameTime");
             long old=p.getCurrentPosition();require(resume?(old>=TARGET-400 && old<TARGET+1800):(old>=0 && old<1500),"wrongFirstPixelPosition");
@@ -186,13 +230,13 @@ public final class FixtureDecoder {
             if(burst){
                 for(long pos : new long[]{9000L,1000L,7500L,1600L}){
                     if(active)proxy.getClass().getMethod("seekTarget",long.class).invoke(proxy,pos);
-                    events.add("TRACE "+SystemClock.elapsedRealtime()+" fixture_seek_sent 0 0 "+pos+" 0 0");p.seekTo(pos); SystemClock.sleep(22);
+                    route.seek(pos,true); SystemClock.sleep(22);
                 }
                 // Stale seek callbacks do not prove the final position.
                 seek=SystemClock.elapsedRealtime();
             }
             px.afterSeek=true;if(active)proxy.getClass().getMethod("seekTarget",long.class).invoke(proxy,target);
-            events.add("TRACE "+SystemClock.elapsedRealtime()+" fixture_seek_sent 0 0 "+target+" 0 0");p.seekTo(target);waitFor(landed,"seekTimeout");
+            route.seek(target,true);waitFor(landed,"seekTimeout");
             waitFor(px.green,"noGreenTargetFrame");px.check();
             long posDeadline=SystemClock.elapsedRealtime()+5000;
             do{clock0=p.getCurrentPosition();if(clock0>=target-400 && clock0<target+1600)break;SystemClock.sleep(30);}while(SystemClock.elapsedRealtime()<posDeadline);
@@ -202,6 +246,16 @@ public final class FixtureDecoder {
             require(resume||burst||targetedPixel>=seek,"wrongTargetPixel");
             final long deadline=SystemClock.elapsedRealtime()+5000;do{SystemClock.sleep(80);clock1=p.getCurrentPosition();}while((clock1<clock0+300 || !audioOutput.get()) && SystemClock.elapsedRealtime()<deadline);
             require(nativeError.get()==0 && clock1>=clock0+300 && audioOutput.get(),"noAudioOrClockAdvance");
+            require(route.inputs.get()==(burst?5:1)&&route.last.get()==target,"finalUserIntentNotSubmitted");
+            require(route.timeouts.get()==0&&route.errors.get()==0,"seekQueueRecoveryUnexpected");
+            int expected=route.inputs.get()+(fromPrepared?1:0);
+            require(route.sent.get()>=1&&route.sent.get()<=expected,"badNativeSeekCount");
+            if(route.queue==null)require(route.sent.get()==expected,"baselineSeekUnexpectedlyCoalesced");
+            // A seek callback can project the requested clock while the decoded clock actually
+            // jumps to the preceding 9s intent. Require the advancing clock to STAY at the target.
+            long burstVerified=-1;
+            if(burst){require(clock1<target+2000,"burstAdvancedOutsideFinalTarget");
+                burstVerified=SystemClock.elapsedRealtime()-seek;}
             if(exportCheck!=null)exportCheck.finish(firstPixel-start, targetedPixel<0?-1L:targetedPixel-seek);
             if(indexed)require(manifest.get(),"indexedPathUnexpectedFallback");
             if(exp && indexed){if(active&&api>=21){require(platformFallback.get()==0,"unexpectedPlatformFallback");require(planned.get()>=2,"noParallelTrackPlan");require(interactive.get()==1&&latePlans.get()==0,"interactiveFallbackNotExact");}
@@ -213,7 +267,7 @@ public final class FixtureDecoder {
                 " clockAdvanceMs="+(clock1-clock0)+" videoBufferMs="+vBuf+" audioBufferMs="+aBuf+
                 " rssBeforeKiB="+mem0+" rssAfterKiB="+mem1+" procCpuMs="+(android.os.Process.getElapsedCpuTime()-cpu0)+
                 " observedPeakRssKiB="+peakRss.get()+" bufferStarts="+bufferStarts.get()+" completedBufferMs="+stallMs.get()+
-                " platformFallback="+platformFallback.get()+" prefetchEvents="+scheduled.get()+" settingsRoundTrip="+(!exp && "indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+firstPixel+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
+                " burstVerifiedMs="+burstVerified+" manualSeekInputs="+route.inputs.get()+" nativeSeekSubmissions="+route.sent.get()+" finalNativeTargetMs="+route.last.get()+" queueTimeouts="+route.timeouts.get()+" platformFallback="+platformFallback.get()+" prefetchEvents="+scheduled.get()+" settingsRoundTrip="+(!exp && "indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+firstPixel+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
         } catch(Throwable error) {
             if(exp){
                 // Only fixed event names, track lane, times, flags, byte counts and native error codes.
@@ -225,6 +279,7 @@ public final class FixtureDecoder {
             if(error instanceof Exception)throw (Exception)error;if(error instanceof Error)throw (Error)error;throw new AssertionError("unexpectedFixtureFailure");
         }finally{
             running.set(false);try{sampler.join(350);}catch(InterruptedException ex){Thread.currentThread().interrupt();}
+            if(dispatch!=null)dispatch.close();
             if(p!=null)try{p.release();}catch(RuntimeException ignored){}
             if(proxy!=null)try{proxy.close();}catch(IOException ignored){}px.close();if(shared==null)client.connectionPool().evictAll();
         }

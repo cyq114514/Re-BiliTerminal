@@ -42,7 +42,7 @@ def summarize_sessions(xs):
     return {k:dict(n=len(xs),median=statistics.median(x[k] for x in xs),
         p90=sorted(x[k] for x in xs)[math.ceil(.9*len(xs))-1]) for k in (
         'requests','body_bytes','repeated_origin_bytes','peak_origin','request_overlap_ms','body_span_overlap_ms',
-        'prepareMs','startPixelMs','seekPixelMs','procCpuMs','rssAfterKiB','observedPeakRssKiB','bufferStarts','completedBufferMs') if all(k in x and x[k]>=0 for x in xs)}
+        'prepareMs','startPixelMs','seekPixelMs','burstVerifiedMs','manualSeekInputs','nativeSeekSubmissions','finalNativeTargetMs','queueTimeouts','procCpuMs','rssAfterKiB','observedPeakRssKiB','bufferStarts','completedBufferMs') if all(k in x and x[k]>=0 for x in xs)}
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('trace',type=pathlib.Path);a=p.parse_args()
     print(json.dumps(summarize([json.loads(row) for row in a.trace.read_text().splitlines()]),indent=2))
