@@ -1385,10 +1385,17 @@ public class BaseActivity extends AppCompatActivity {
 
     protected void asyncInflate(int id, InflateCallBack callBack) {
         setContentView(R.layout.activity_loading);
+        // 加载占位也要能退出，尤其是异步布局尚未就绪的手表。
+        if (this instanceof InstanceActivity
+                && !(id == R.layout.activity_search && getIntent().getStringExtra("keyword") != null)) {
+            ((InstanceActivity) this).setMenuClick();
+        } else {
+            setTopbarExit();
+        }
         setAmbientBreathing(true); //加载期间氛围背景呼吸，内容就绪后停止
         new AsyncLayoutInflaterX(this).inflate(id, null, (view, layoutId, parent) -> {
             //低配设备 inflate 期间页面可能已被销毁，对已销毁窗口 setContentView 会崩
-            if (isDestroyed()) return;
+            if (isDestroyed() || isFinishing()) return;
             setContentView(view);
 
             //低性能设备（手表/低端机）上布局加载耗时可能超过转场动画时长：

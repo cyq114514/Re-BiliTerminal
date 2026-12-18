@@ -69,7 +69,9 @@ ui-smoke（每设备）:
 | `settingsPage` | `SettingMainActivity` | 启动、可见、重建（asyncInflate 最多轮询 8s） |
 | `audioQueuePage` | `AudioQueueActivity` | 空队列也能启动、可见、重建 |
 | `favoriteFolderPage` | `FavoriteFolderListActivity` | 游客未登录也能启动、空态可见、重建 |
-| `rotationSmoke` | 设置页横屏 | **仅手机设备**（Wear skip）；验证横竖屏切换 |
+| `rotationSmoke` | 设置页横屏 | **仅手机设备**（Wear skip）；临时启用应用横屏设置并断言屏宽大于屏高，结束后恢复偏好 |
+
+冒烟测试等待异步加载占位标题消失。常规截图最多尝试三次，连续失败或全黑会报错，失败现场截图仅供诊断。下载列表和音频队列重建后实际点击标题并检查页面退出。下载页与视频详情还会检查可见操作区和标题的边界，下载标题不允许省略。
 
 辅助判断：`android.R.id.content` 作为根视图（避免页面隐藏/替换 topbar 的误报），`pageName` 存在时校验可见，失败时 dump window hierarchy 与当前包名。单测有 180s 超时；instrumentation 总超时 1200s。
 

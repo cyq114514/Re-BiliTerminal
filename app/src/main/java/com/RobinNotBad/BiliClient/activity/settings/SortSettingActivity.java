@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+
 import android.annotation.SuppressLint;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -184,7 +186,7 @@ public class SortSettingActivity extends BaseActivity {
         public void onSelectedChanged(@Nullable RecyclerView.ViewHolder viewHolder, int actionState) {
             if (actionState != ItemTouchHelper.ACTION_STATE_IDLE) {
                 if (viewHolder != null) {
-                    ViewCompat.animate(viewHolder.itemView).setDuration(200).scaleX(1.3F).scaleY(1.3F).start();
+                    ViewCompat.animate(viewHolder.itemView).setDuration(DesignTokens.duration(200)).scaleX(1.3F).scaleY(1.3F).start();
                 }
             }
             super.onSelectedChanged(viewHolder, actionState);
@@ -197,7 +199,7 @@ public class SortSettingActivity extends BaseActivity {
             switch (Objects.requireNonNull(recyclerView.getLayoutManager()).getClass().getSimpleName()) {
                 case "GridLayoutManager":
                 case "LinearLayoutManager":
-                    ViewCompat.animate(viewHolder.itemView).setDuration(200).scaleX(1F).scaleY(1F).start();
+                    ViewCompat.animate(viewHolder.itemView).setDuration(DesignTokens.duration(200)).scaleX(1F).scaleY(1F).start();
                     break;
             }
             super.clearView(recyclerView, viewHolder);
