@@ -270,10 +270,10 @@ public class UserVideoFragment extends RefreshListFragment {
                 int result = UserInfoApi.getUserVideos(mid, requestPage, requestKeyword, requestOrder, list);
                 if (generation != loadGeneration) return;   //关键词/排序已变，这批是过期数据，丢掉
                 if (result == -1) {
-                    //翻页失败：与基类 loadFail 同口径回退页码，滑一下重试同一页，不会跳过这一页
+                    //翻页失败：恢复页码并显示底部重试条（点击重试同一页，不会跳过这一页）
                     runOnUiThread(() -> {
-                        if (generation == loadGeneration) page--;
-                        setRefreshing(false);
+                        if (generation == loadGeneration) markLoadFailed(requestPage);
+                        else setRefreshing(false);
                     });
                     return;
                 }

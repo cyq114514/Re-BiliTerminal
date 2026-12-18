@@ -611,7 +611,8 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         moreAction.setEnabled(true);
         setRefreshing(false);
         if (result == -1) {
-            page = Math.max(1, pageNumber - 1);
+            // 失败：恢复页码到请求页并让底部状态条显示可点击重试；不清空已有列表
+            markLoadFailed(pageNumber);
             if (videoList.isEmpty()) showEmptyView(getString(R.string.favorite_search_load_failed));
             if (failure != null) report(failure);
             else MsgUtil.showMsg(getString(R.string.favorite_search_load_failed));

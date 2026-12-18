@@ -61,10 +61,17 @@
 
     </RelativeLayout>
 
-    <FrameLayout
+    <LinearLayout
+        android:id="@+id/listContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_below="@id/top">
+        android:layout_below="@id/top"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
 
         <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
             android:id="@+id/swipeRefreshLayout"
@@ -85,6 +92,13 @@
             android:text="啥都木有~"
             android:visibility="gone" />
 
-    </FrameLayout>
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/loadMoreTip"
+            style="@style/Widget.BiliClient.LoadMoreTip"
+            android:visibility="gone" />
+
+    </LinearLayout>
 
 </RelativeLayout>
