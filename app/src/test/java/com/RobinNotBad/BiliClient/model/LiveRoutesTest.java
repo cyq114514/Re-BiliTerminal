@@ -44,6 +44,37 @@ public class LiveRoutesTest {
                 codec("/other.m3u8", route("https://hls.bilivideo.com", "")))));
     }
 
+    private static LivePlayInfo.Codec tagged(String base, String name, int quality, String host) {
+        LivePlayInfo.Codec c = codec(base, route(host, "?fake=fixture"));
+        c.codec_name = name;
+        c.current_qn = quality;
+        return c;
+    }
+
+    @Test public void equivalentHlsExposedWhenFirstFlvGroupCannotOpen() {
+        String host = "https://fixture.bilivideo.com";
+        LivePlayInfo.Codec a = tagged("/offline.flv", "avc", 150, host);
+        LivePlayInfo.Codec b = tagged("/live.m3u8", "AVC", 150, host);
+        LivePlayInfo first = streams(a);
+        first.playUrl.stream = Arrays.asList(first.playUrl.stream.get(1), streams(b, b).playUrl.stream.get(1));
+        assertEquals(Arrays.asList(host + "/offline.flv?fake=fixture", host + "/live.m3u8?fake=fixture"),
+                LiveRoutes.from(first));
+    }
+
+    @Test public void neverMixesUnknownQualityCodecHdrDolbyAttributesOrCleartextBackups() {
+        String host = "https://fixture.bilivideo.com";
+        LivePlayInfo.Codec a = tagged("/offline.flv", "avc", 150, host);
+        LivePlayInfo.Codec hdr = tagged("/hdr.m3u8", "avc", 150, host);
+        hdr.hdr_qn = 1;
+        LivePlayInfo.Codec dolby = tagged("/dolby.m3u8", "avc", 150, host);
+        dolby.dolby_type = 1;
+        LivePlayInfo.Codec atr = tagged("/special.m3u8", "avc", 150, host);
+        atr.attr_name = "special";
+        assertEquals(Collections.singletonList(host + "/offline.flv?fake=fixture"), LiveRoutes.from(streams(
+               a, hdr, dolby, atr, tagged("/hevc", "hevc",150, host), tagged("/other", "avc", 80, host),
+               tagged("/unknown", null, 150, host), tagged("/clear", "avc", 150, "http://test.bilivideo.com"))));
+    }
+
     @Test public void rejectsMalformedAuthorityUserinfoAndFragments() {
         assertTrue(LiveRoutes.from(streams(codec("/room.flv",
                 route("https://user@a.bilivideo.com", ""),
