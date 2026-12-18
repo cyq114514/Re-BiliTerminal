@@ -37,6 +37,15 @@ public final class EpisodeFrameAcceptance {
         if(!Build.FINGERPRINT.contains("generic")&&!Build.MODEL.toLowerCase(Locale.US).contains("emulator")&&
                 !Build.HARDWARE.contains("ranchu")&&!Build.HARDWARE.contains("goldfish"))throw new AssertionError("disposable emulator required");
         scenario=args.getString("episodeFixture");
+        if("catalog".equals(scenario)){
+            Class<?> test=getClass().getClassLoader().loadClass("com.RobinNotBad.BiliClient.source.SourceCatalogRestoreDeviceTest");
+            test.getMethod("restoreImmediatelyReplacesCachedCatalogAndHonorsEmptyList").invoke(test.getDeclaredConstructor().newInstance());
+            return "PASS EPISODE-CATALOG api="+Build.VERSION.SDK_INT;
+        }
+        String shape=args.getString("shape");
+        if(Build.VERSION.SDK_INT>=23 && ("round".equals(shape) || "square".equals(shape)) &&
+                inst.getTargetContext().getResources().getConfiguration().isScreenRound()!="round".equals(shape))
+            throw new AssertionError("emulator shape is not "+shape);
         boolean auto="auto".equals(scenario);
         boolean negative="denied".equals(scenario);
         OkHttpClient fake=new OkHttpClient.Builder().addInterceptor(c->response(c.request())).build();
@@ -51,6 +60,13 @@ public final class EpisodeFrameAcceptance {
                 try{LocalHlsProxy.get().prepare(ROOT+"/refused.m3u8","application/x-mpegURL",Collections.emptyMap());
                     throw new AssertionError("refused manifest handed to playback");
                 }catch(LocalHlsProxy.PreparationException e){if(!"denied".equals(e.reason))throw new AssertionError("expected denied");}
+                try{LocalHlsProxy.get().prepare(ROOT+"/markup","",Collections.emptyMap());
+                    throw new AssertionError("HTML masquerading as playable");
+                }catch(LocalHlsProxy.PreparationException e){if(!"invalid_playlist".equals(e.reason))throw new AssertionError("expected invalid playlist");}
+                int before=playlists.get();
+                String opaque=LocalHlsProxy.get().prepare(ROOT+"/opaque-manifest","",Collections.emptyMap());
+                if(!opaque.startsWith("http://127.0.0.1:") || playlists.get()!=before+1)throw new AssertionError("untyped HLS not reused");
+                LocalHlsProxy.get().discard(opaque);
                 if(originBytes.get()!=0)throw new AssertionError("unnecessary media request");
                 return "PASS EPISODE-DENIAL api="+Build.VERSION.SDK_INT;
             }
@@ -90,7 +106,13 @@ public final class EpisodeFrameAcceptance {
                         for(int x=image.getWidth()/5;x<image.getWidth()*4/5;x+=4){
                             int p=image.getPixel(x,y),g=(p>>>8)&255,r=(p>>>16)&255,b=p&255;
                             if(g>100 && g>r*2 && g>b*2)yes++;total++;}
-                    green=total>0 && yes*10>total;image.recycle();}
+                    green=total>0 && yes*10>total;
+                    if(green&&originBytes.get()>0&&playlists.get()>0&&details.get()>0){
+                        try(FileOutputStream out=inst.getTargetContext().openFileOutput("episode-"+scenario+".png",0)){
+                            if(!image.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException("screenshot");
+                        }
+                    }
+                    image.recycle();}
                 if(green && originBytes.get()>0 && playlists.get()>0 && details.get()>0)
                     return "PASS EPISODE-PIXELS lane="+scenario+" api="+Build.VERSION.SDK_INT+" tapToObservedMs="+(SystemClock.elapsedRealtime()-start)
                             +" manifestRequests="+playlists.get()+" segmentBytes="+originBytes.get();
@@ -111,6 +133,8 @@ public final class EpisodeFrameAcceptance {
             details.incrementAndGet();type="text/html";
             body=("<html><body><a class='episode' href='/master.m3u8'>第1集</a></body></html>").getBytes("UTF-8");
         }else if(path.equals("/refused.m3u8")){code=403;body=new byte[0];}
+        else if(path.equals("/markup")){type="text/html";body="<html>owned fixture</html>".getBytes("UTF-8");}
+        else if(path.equals("/opaque-manifest")){playlists.incrementAndGet();type="application/octet-stream";body="#EXTM3U\n#EXTINF:4,\nchild/s0.ts\n#EXT-X-ENDLIST\n".getBytes("UTF-8");}
         else if(path.equals("/master.m3u8")){
             playlists.incrementAndGet();type="application/vnd.apple.mpegurl";
             body="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=120000\nchild/playlist\n".getBytes("UTF-8");

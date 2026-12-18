@@ -22,6 +22,7 @@ final class HlsSessionRegistry {
         final Map<String,Route> byId = new HashMap<>();
         final Map<String,String> byKey = new HashMap<>();
         final AtomicBoolean firstResource = new AtomicBoolean();
+        private long retainedChars;
         byte[] manifest;
         Session(String origin, Map<String,String> headers) {
             this.origin=origin;
@@ -34,8 +35,9 @@ final class HlsSessionRegistry {
             String key = kind + ":" + depth + ":" + url + ":" + suffix;
             String existing=byKey.get(key);
             if(existing!=null) return existing;
-            if(byId.size()>=MAX_ROUTES) throw new PreparedHlsManifest.Rejected("resource_limit");
+            if(byId.size()>=MAX_ROUTES || retainedChars + key.length() + url.length() > 1536*1024L) throw new PreparedHlsManifest.Rejected("resource_limit");
             String token=Integer.toHexString(byId.size()+1)+suffix;
+            retainedChars += key.length() + url.length();
             byId.put(token,new Route(url,kind,depth,verifyTs)); byKey.put(key,token); return token;
         }
         synchronized Route get(String token) { return byId.get(token); }

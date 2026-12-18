@@ -361,6 +361,23 @@ public final class SourceManager {
         }
     }
 
+    /** Consume a previously rendered descriptor once: failure must not keep recycling an expired URL. */
+    public com.RobinNotBad.BiliClient.source.model.SourceMedia takeMedia(String sourceId, String episodeKey) {
+        String key = cacheKey(sourceId, episodeKey);
+        if (key == null) return null;
+        synchronized (mediaCache) {
+            CachedMedia cached = mediaCache.remove(key);
+            if (cached == null || System.currentTimeMillis() - cached.at > 3 * 60 * 1000L
+                    || cached.media.isExpired()) return null;
+            return cached.media;
+        }
+    }
+
+    public synchronized void putMediaIfCurrent(long generation, String sourceId, String episodeKey,
+            com.RobinNotBad.BiliClient.source.model.SourceMedia media) {
+        if (generation == catalogGeneration) putMedia(sourceId, episodeKey, media);
+    }
+
     public void putMedia(String sourceId, String episodeKey,
                          com.RobinNotBad.BiliClient.source.model.SourceMedia media) {
         String key = cacheKey(sourceId, episodeKey);

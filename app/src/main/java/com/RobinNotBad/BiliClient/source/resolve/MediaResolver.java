@@ -233,9 +233,10 @@ public final class MediaResolver {
         if (rule != null) {
             Map<String, String> headers = rule.videoHeaders();
             if (headers != null) {
-                for (Map.Entry<String, String> entry : headers.entrySet())
+                for (Map.Entry<String, String> entry : headers.entrySet()) {
                     if ("Cookie".equalsIgnoreCase(entry.getKey()) && !sameHttpsOrigin(episode.pageUrl, mediaUrl)) continue;
                     media.addHeader(entry.getKey(), entry.getValue());
+                }
             }
         }
         //播放页地址本身是最可靠的 Referer：很多站点只校验「同站」

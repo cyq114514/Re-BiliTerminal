@@ -26,6 +26,32 @@ public final class ThirdPartyPlayback {
         void onFailed(String reason);
     }
     private ThirdPartyPlayback() {}
+
+    // Local to this process. No URL is put in an Activity result, diagnostics, or persistent preferences.
+    private static final LinkedHashMap<Long, Receipt> pending = new LinkedHashMap<>();
+    private static final class Receipt {
+        final long catalog;
+        final String source, page, channel;
+        final SourceMedia media;
+        Receipt(long catalog, EpisodePlaybackSession.Route r, SourceMedia media) {
+            this.catalog = catalog; this.source = r.source.id; this.page = r.ep.pageUrl;
+            this.channel = r.channel.id; this.media = media;
+        }
+    }
+    static synchronized void rememberPending(long session, long catalog, EpisodePlaybackSession.Route route, SourceMedia media) {
+        if (pending.size() >= 12) pending.remove(pending.keySet().iterator().next());
+        pending.put(session, new Receipt(catalog, route, media));
+    }
+    /** Exactly one rendering event can credit a pending handoff; stale catalog or mismatched ID is ignored. */
+    public static synchronized void firstFrame(long session, String channel) {
+        Receipt receipt = pending.remove(session);
+        com.RobinNotBad.BiliClient.source.SourceManager manager = com.RobinNotBad.BiliClient.source.SourceManager.get();
+        if (receipt == null || !receipt.channel.equals(channel) || receipt.catalog != manager.catalogGeneration()) return;
+        manager.putMediaIfCurrent(receipt.catalog, receipt.source, receipt.page, receipt.media);
+        SourceChannelHealth.get().noteSuccess(channel);
+    }
+    public static synchronized void forget(long session) { pending.remove(session); }
+
     public static void cancel(Activity owner) { EpisodePlaybackSession.cancel(owner); }
 
     public static void start(Activity a, SourceInfo info, SourceSubject subject, List<SourceChannel> channels,
@@ -74,13 +100,29 @@ public final class ThirdPartyPlayback {
         return line == null || line.id == null ? Long.MIN_VALUE : SourceChannelHealth.get().lastSuccess(line.id);
     }
 
+    /** The native client may follow redirects beyond the original origin. It must not retain site credentials. */
+    static String directHeaders(SourceMedia media) {
+        SourceMedia safe = new SourceMedia();
+        for (Map.Entry<String,String> h : media.headers.entrySet()) {
+            String k = h.getKey(), v = h.getValue();
+            if (k == null || v == null || v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0 || v.indexOf(1) >= 0) continue;
+            if ("User-Agent".equalsIgnoreCase(k) || "Accept".equalsIgnoreCase(k) || "Accept-Language".equalsIgnoreCase(k))
+                safe.addHeader(k, v);
+            if ("Referer".equalsIgnoreCase(k) || "Origin".equalsIgnoreCase(k)) {
+                String origin = com.RobinNotBad.BiliClient.source.net.UrlGuard.originOf(v);
+                if (origin.startsWith("https://")) safe.addHeader(k, "Referer".equalsIgnoreCase(k) ? origin + "/" : origin);
+            }
+        }
+        return safe.headersForIntent();
+    }
+
     static boolean handoff(Activity activity, EpisodePlaybackSession.Route r, SourceMedia media, String url,
                            String scope, boolean auto, int position, long session) {
         PlayerData data = new PlayerData(PlayerData.TYPE_THIRD_PARTY);
         data.title = r.subject.title + " · " + r.ep.display();
         data.videoUrl = url;
         // Loopback proxy owns the upstream headers. Never give credentials to a local HTTP client.
-        data.extraHeaders = url.equals(media.mediaUrl) ? media.headersForIntent() : "";
+        data.extraHeaders = url.equals(media.mediaUrl) ? directHeaders(media) : "";
         data.progress = Math.max(0, position);
         String title = r.subject.danmakuTitle;
         if (title == null || title.isEmpty()) title = r.subject.title;
@@ -94,6 +136,7 @@ public final class ThirdPartyPlayback {
             if (auto) intent.putExtra("third_auto_retry", true);
             activity.startActivityForResult(intent, REQUEST_PLAY);
         } catch (RuntimeException e) {
+            forget(session);
             LocalHlsProxy.get().discard(url);
             Logu.w("third-session", "stage=handoff result=failed");
             return false;

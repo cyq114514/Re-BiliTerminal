@@ -49,6 +49,7 @@ final class EpisodePlaybackSession {
     private static final java.util.concurrent.atomic.AtomicLong sequence = new java.util.concurrent.atomic.AtomicLong();
     final long id = sequence.incrementAndGet();
     private final Activity activity;
+    private final long catalog = SourceManager.get().catalogGeneration();
     private final Sink sink;
     private final boolean resolveOnly;
     private final Set<String> exhausted;
@@ -98,6 +99,11 @@ final class EpisodePlaybackSession {
         if (closed) return false;
         if (activity.isFinishing() || activity.isDestroyed() || owners.get(activity) != this) {
             close(); return false;
+        }
+        if (catalog != SourceManager.get().catalogGeneration()) {
+            close();
+            sink.failed("来源设置已变化，请重新选集");
+            return false;
         }
         if (queue.expired(now())) { timeout(); return false; }
         return true;
@@ -159,7 +165,7 @@ final class EpisodePlaybackSession {
     private void resolve(Ticket<Route> t) {
         Route r = t.target;
         SourceManager manager = SourceManager.get();
-        SourceMedia cached = manager.cachedMedia(r.source.id, r.ep.pageUrl);
+        SourceMedia cached = manager.takeMedia(r.source.id, r.ep.pageUrl);
         if (cached != null && !cached.isExpired()) {
             main.post(() -> resolved(t, cached)); return;
         }
@@ -193,7 +199,7 @@ final class EpisodePlaybackSession {
         });
     }
     static Failure classify(MediaResolver.Outcome out) {
-        if (out.httpStatus == 401 || out.httpStatus == 403 || out.httpStatus == 451 || out.httpStatus == 468) return Failure.DENIED;
+        if (out.httpStatus == 401 || out.httpStatus == 403 || out.httpStatus == 407 || out.httpStatus == 451 || out.httpStatus == 468) return Failure.DENIED;
         if (out.httpStatus == 429) return Failure.RATE_LIMIT;
         if (out.httpStatus == 404 || out.httpStatus == 410) return Failure.NOT_FOUND;
         if (out.httpStatus >= 400 || out.errorKind == SourceException.Kind.NETWORK) return Failure.NETWORK;
@@ -234,7 +240,7 @@ final class EpisodePlaybackSession {
         workers.remove(t);
         trace(t, "prepare", resolveOnly ? "descriptor" : "ready");
         close(); // no stale resolver, WebView, or UI callback can publish after this point
-        SourceManager.get().putMedia(t.target.source.id, t.target.ep.pageUrl, media);
+        if (!resolveOnly) ThirdPartyPlayback.rememberPending(id, catalog, t.target, media);
         sink.ready(t.target, media, url, id); // first frame is reported by the player, not here
     }
     private void failed(Ticket<Route> t, Failure failure) {
