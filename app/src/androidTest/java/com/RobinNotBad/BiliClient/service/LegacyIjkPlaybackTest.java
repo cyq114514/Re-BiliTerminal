@@ -30,6 +30,23 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         int code = Activity.RESULT_CANCELED;
         try {
             waitForIdleSync(); // Application.attachBaseContext installs the target's secondary DEX files.
+            if ("1".equals(arguments.getString("indexedFixture"))) {
+                // The target's MultiDexApplication mounts only the target APK. Dalvik also
+                // needs the instrumentation APK's secondary DEX where the pixel probe lives.
+                if (Build.VERSION.SDK_INT < 21) {
+                    Class<?> multiDex = getTargetContext().getClassLoader().loadClass("androidx.multidex.MultiDex");
+                    multiDex.getMethod("installInstrumentation", android.content.Context.class,
+                            android.content.Context.class).invoke(null, getContext(), getTargetContext());
+                }
+                // Resolve only after the test and target DEX files are visible.
+                Class<?> audit = getClass().getClassLoader().loadClass(
+                        "com.RobinNotBad.BiliClient.service.dashqa.FixtureDecoder");
+                String evidence = (String) audit.getMethod("run", Instrumentation.class, Bundle.class)
+                        .invoke(null, this, arguments);
+                result.putString("stream", "\n" + evidence + "\n");
+                code = Activity.RESULT_OK;
+                return; // finally still finishes the instrumentation exactly once.
+            }
             ClassLoader loader = getTargetContext().getClassLoader();
             Class<?> backend = loader.loadClass("com.RobinNotBad.BiliClient.util.IjkBackend");
             String fixture = arguments.getString("kitkatFixture");
@@ -123,3 +140,4 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         if (!unified) throw new AssertionError("Unified IJK is missing from process mappings");
     }
 }
+
