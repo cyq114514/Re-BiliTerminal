@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
@@ -33,7 +34,6 @@ public class DownloadListActivity extends RefreshListActivity {
     private DownloadAdapter adapter;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean destroyed;
-    private boolean emptyTipShown;
     private int refreshSequence;
     private ArrayList<DownloadSection> allSections = new ArrayList<>();
     private ArrayList<DownloadSection> sections = new ArrayList<>();
@@ -66,6 +66,14 @@ public class DownloadListActivity extends RefreshListActivity {
         searchButton.setVisibility(View.VISIBLE);
         searchButton.setOnClickListener(v -> showSearch());
         updateSearchButton();
+        if (!getScreenProfile().specialPagesRound) {
+            TextView title = findViewById(R.id.pageName);
+            title.addOnLayoutChangeListener((v, left, top, right, bottom, ol, ot, or, ob) -> {
+                int needed = title.getCompoundPaddingLeft() + title.getCompoundPaddingRight()
+                        + (int) Math.ceil(title.getPaint().measureText(title.getText().toString()));
+                if (right - left < needed) stackDownloadActions(title);
+            });
+        }
 
         refreshList();
         mainHandler.postDelayed(updateProgress, 300);
@@ -75,6 +83,22 @@ public class DownloadListActivity extends RefreshListActivity {
     protected void onSaveInstanceState(Bundle outState) {
         outState.putString(LocalListSearch.STATE_QUERY, searchQuery);
         super.onSaveInstanceState(outState);
+    }
+
+    // 标题、时钟或批量数量变宽时，将按钮移到下一行。先解除标题对按钮的依赖。
+    private void stackDownloadActions(TextView title) {
+        View actions = findViewById(R.id.download_actions);
+        RelativeLayout.LayoutParams row = (RelativeLayout.LayoutParams) actions.getLayoutParams();
+        if (row.getRules()[RelativeLayout.BELOW] == R.id.pageName) return;
+        RelativeLayout.LayoutParams label = (RelativeLayout.LayoutParams) title.getLayoutParams();
+        label.addRule(RelativeLayout.START_OF, R.id.timeText);
+        label.addRule(RelativeLayout.LEFT_OF, R.id.timeText);
+        title.setLayoutParams(label);
+        row = new RelativeLayout.LayoutParams(row.width, row.height);
+        row.addRule(RelativeLayout.BELOW, R.id.pageName);
+        row.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        row.bottomMargin = getResources().getDimensionPixelSize(R.dimen.list_margin_vertical);
+        actions.setLayoutParams(row);
     }
 
     private void showSearch() {
@@ -310,17 +334,9 @@ public class DownloadListActivity extends RefreshListActivity {
             adapter.setDownloadList(rows);
         }
         if (rows.isEmpty()) {
-            if (!searchQuery.isEmpty()) {
-                showEmptyView(getString(R.string.local_list_search_no_results));
-            } else {
-                // The inline state already communicates this on round displays; don't cover it
-                // with a second message anchored to the cut-off bottom arc.
-                if (!emptyTipShown && !getScreenProfile().roundUi) MsgUtil.showMsg("下载列表为空");
-                showEmptyView("下载列表为空");
-            }
-            emptyTipShown = true;
+            showEmptyView(searchQuery.isEmpty() ? "下载列表为空"
+                    : getString(R.string.local_list_search_no_results));
         } else {
-            emptyTipShown = false;
             hideEmptyView();
         }
     }
