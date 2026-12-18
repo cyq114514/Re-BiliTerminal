@@ -37,6 +37,15 @@ public final class EpisodeFrameAcceptance {
         if(!Build.FINGERPRINT.contains("generic")&&!Build.MODEL.toLowerCase(Locale.US).contains("emulator")&&
                 !Build.HARDWARE.contains("ranchu")&&!Build.HARDWARE.contains("goldfish"))throw new AssertionError("disposable emulator required");
         scenario=args.getString("episodeFixture");
+        if("catalog".equals(scenario)){
+            Class<?> test=getClass().getClassLoader().loadClass("com.RobinNotBad.BiliClient.source.SourceCatalogRestoreDeviceTest");
+            test.getMethod("restoreImmediatelyReplacesCachedCatalogAndHonorsEmptyList").invoke(test.getDeclaredConstructor().newInstance());
+            return "PASS EPISODE-CATALOG api="+Build.VERSION.SDK_INT;
+        }
+        String shape=args.getString("shape");
+        if(Build.VERSION.SDK_INT>=23 && ("round".equals(shape) || "square".equals(shape)) &&
+                inst.getTargetContext().getResources().getConfiguration().isScreenRound()!="round".equals(shape))
+            throw new AssertionError("emulator shape is not "+shape);
         boolean auto="auto".equals(scenario);
         boolean negative="denied".equals(scenario);
         OkHttpClient fake=new OkHttpClient.Builder().addInterceptor(c->response(c.request())).build();
@@ -90,7 +99,13 @@ public final class EpisodeFrameAcceptance {
                         for(int x=image.getWidth()/5;x<image.getWidth()*4/5;x+=4){
                             int p=image.getPixel(x,y),g=(p>>>8)&255,r=(p>>>16)&255,b=p&255;
                             if(g>100 && g>r*2 && g>b*2)yes++;total++;}
-                    green=total>0 && yes*10>total;image.recycle();}
+                    green=total>0 && yes*10>total;
+                    if(green&&originBytes.get()>0&&playlists.get()>0&&details.get()>0){
+                        try(FileOutputStream out=inst.getTargetContext().openFileOutput("episode-"+scenario+".png",0)){
+                            if(!image.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException("screenshot");
+                        }
+                    }
+                    image.recycle();}
                 if(green && originBytes.get()>0 && playlists.get()>0 && details.get()>0)
                     return "PASS EPISODE-PIXELS lane="+scenario+" api="+Build.VERSION.SDK_INT+" tapToObservedMs="+(SystemClock.elapsedRealtime()-start)
                             +" manifestRequests="+playlists.get()+" segmentBytes="+originBytes.get();
