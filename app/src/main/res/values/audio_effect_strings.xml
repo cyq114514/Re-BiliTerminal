@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="audio_effect_title">音效</string>
+    <string name="audio_effect_note">仅影响收藏夹听歌，视频播放器不受影响</string>
+    <string name="audio_eq_enable">均衡器</string>
+    <string name="audio_eq_presets">均衡器预设</string>
+    <string name="audio_eq_preset_original">原声</string>
+    <string name="audio_eq_preset_bass">重低音</string>
+    <string name="audio_eq_preset_vocal">人声清澈</string>
+    <string name="audio_eq_preset_night">夜间柔和</string>
+    <string name="audio_eq_preset_custom">自定义</string>
+    <string name="audio_eq_bands">自定义频段（-100 ~ +100）</string>
+    <string name="audio_eq_band_bass">低音</string>
+    <string name="audio_eq_band_low_mid">中低</string>
+    <string name="audio_eq_band_mid">中频</string>
+    <string name="audio_eq_band_high_mid">中高</string>
+    <string name="audio_eq_band_treble">高频</string>
+    <string name="audio_loudness_title">响度增强</string>
+    <string name="audio_loudness_desc">100% 不放大；125% 约 +1.75dB，150% 约 +3.5dB（音量过高时可能轻微削波）。设备不支持时自动按 100% 处理。</string>
+    <string name="audio_loudness_100">100%</string>
+    <string name="audio_loudness_125">125%</string>
+    <string name="audio_loudness_150">150%</string>
+    <string name="audio_effect_reset">恢复默认设置</string>
+    <string name="audio_effect_status_idle">当前：原声（均衡器关闭，响度增强 100%）</string>
+    <string name="audio_effect_status_unknown">设备支持将在播放时自动检测；不支持时自动降级，不影响播放</string>
+    <string name="audio_effect_status_eq_ok">均衡器：已应用</string>
+    <string name="audio_effect_status_eq_unavailable">均衡器：当前设备不支持，已保持原声</string>
+    <string name="audio_effect_status_boost_ok">响度增强：已应用</string>
+    <string name="audio_effect_status_boost_unavailable">响度增强：当前设备不支持，按 100% 处理</string>
+    <string name="audio_effect_unsupported_toast">当前设备不支持所选系统音效，已安全降级</string>
+    <string name="audio_effect_reset_done">已恢复默认设置</string>
+</resources>

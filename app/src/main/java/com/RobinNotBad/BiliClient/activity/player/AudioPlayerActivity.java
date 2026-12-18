@@ -44,6 +44,9 @@ import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
 import com.RobinNotBad.BiliClient.util.VolumeKeyHelper;
+import com.RobinNotBad.BiliClient.util.audio.AudioEffectPrefs;
+import com.RobinNotBad.BiliClient.util.audio.AudioEqPreset;
+import com.RobinNotBad.BiliClient.util.audio.AudioLoudnessPolicy;
 
 import java.util.List;
 import java.util.Locale;
@@ -71,6 +74,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private TextView speedText;
     /** 主页面倍速入口文字（与单曲循环并排），点击弹倍速选择 */
     private TextView speedMainText;
+    /** 听歌音效入口：显示当前音效摘要，点击进音效页 */
+    private TextView btnAudioEffect;
     private ImageButton btnPlay;
     private AudioManager audioManager;
     /** 音量键：短按系统音量 ±1 档 + 提示，按住 600ms 弹无极调音（用户反馈 2026-11-07） */
@@ -260,6 +265,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         View speedBtn = findViewById(R.id.speedBtn);
         if (speedBtn != null) speedBtn.setOnClickListener(v -> showSpeedDialog());
         if (speedMainText != null) speedMainText.setOnClickListener(v -> showSpeedDialog());
+        btnAudioEffect = findViewById(R.id.btnAudioEffect);
+        if (btnAudioEffect != null) {
+            btnAudioEffect.setOnClickListener(v -> startActivity(new Intent(this, AudioEffectActivity.class)));
+        }
+        updateAudioEffectText();
         initLockScreen();
         findViewById(R.id.btnPrev).setOnClickListener(v -> AudioPlayerService.previous(this));
         findViewById(R.id.btnNext).setOnClickListener(v -> AudioPlayerService.next(this));
@@ -522,6 +532,22 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                     ? "导出完成\n" + result.output.getAbsolutePath()
                     : result.message);
         });
+    }
+
+    /** 音效入口摘要：均衡器预设 · 响度 N%；全默认时显示「音效」。 */
+    private void updateAudioEffectText() {
+        if (btnAudioEffect == null) return;
+        StringBuilder label = new StringBuilder();
+        if (AudioEffectPrefs.isEqEnabled()) {
+            AudioEqPreset preset = AudioEffectPrefs.getPreset();
+            if (preset != AudioEqPreset.ORIGINAL) label.append(preset.displayName);
+        }
+        int boost = AudioEffectPrefs.getLoudnessBoostPercent();
+        if (boost > AudioLoudnessPolicy.BASE_PERCENT) {
+            if (label.length() > 0) label.append(" · ");
+            label.append("响度 ").append(boost).append('%');
+        }
+        btnAudioEffect.setText(label.length() == 0 ? "音效" : label.toString());
     }
 
     private void updateSpeedText() {
@@ -1007,6 +1033,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         }
         coverBreathe.start();
         coverBreatheRunning = true;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateAudioEffectText();
     }
 
     @Override

@@ -206,6 +206,11 @@
             android:exported="false"
             android:label="播放队列"
             android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.player.AudioEffectActivity"
+            android:exported="false"
+            android:label="音效"
+            android:screenOrientation="locked" />
         <service
             android:name=".service.AudioPlayerService"
             android:exported="false"

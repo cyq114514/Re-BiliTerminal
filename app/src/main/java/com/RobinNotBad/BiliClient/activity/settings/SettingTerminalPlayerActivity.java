@@ -6,6 +6,7 @@ import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.util.DashCoreTrace;
+import com.RobinNotBad.BiliClient.activity.player.AudioEffectActivity;
 import com.RobinNotBad.BiliClient.activity.player.PlayerSubtitlePreference;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
@@ -133,6 +134,9 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                         + "最多占用 80MB 本地空间，超出后自动清理最久没听的；关掉后不占用空间，但加载变慢",
                 "true"));
 
+        sectionList.add(new SettingSection("open", "听歌音效", AudioEffectActivity.class.getName(),
+                "均衡器预设/自定义五段增益、响度增强（100%/125%/150%）；只影响收藏夹听歌，"
+                        + "设备不支持系统音效时自动降级为原声/100%，不影响播放", ""));
         sectionList.add(new SettingSection("switch", "网易云歌词兜底", SharedPreferencesUtil.AUDIO_LYRIC_NETEASE,
                 "只在找不到 B 站字幕时把从标题提取的歌曲关键词发送给网易云音乐查询歌词。"
                         + "关闭后不再发起新的网易云查询，仍可使用已保存的歌词。",
