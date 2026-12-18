@@ -109,6 +109,10 @@ public class UiSmokeTest {
             // 部分 Wear 镜像不支持唤醒；host 已通过 KEYCODE_WAKEUP/dismiss-keyguard 兜底
         }
         device.waitForIdle(1000);
+        // Wear 的 sys.boot_completed 可能早于系统启动遮罩消失，首个用例会被表盘抢走焦点。
+        if (context.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)) {
+            assertTrue("Wear OS 启动画面未消失", device.wait(Until.gone(By.textStartsWith("Starting")), 45000));
+        }
 
         SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
         boolean round = context.getResources().getConfiguration().isScreenRound();
@@ -889,19 +893,40 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         smokePage(name, intent, true);
     }
 
+    private void awaitTitleFocus(String name, ActivityScenario<Activity> scenario) {
+        long deadline = SystemClock.elapsedRealtime() + 30000;
+        AtomicBoolean focused = new AtomicBoolean();
+        do {
+            wake();
+            if (context.getPackageName().equals(device.getCurrentPackageName())) {
+                scenario.onActivity(activity -> {
+                    View title = activity.findViewById(R.id.pageName);
+                    focused.set(title != null && title.hasWindowFocus() && title.getGlobalVisibleRect(new Rect()));
+                });
+                if (focused.get()) return;
+            }
+            SystemClock.sleep(200);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError(name + "：标题未获得窗口焦点，当前前台包 " + device.getCurrentPackageName());
+    }
+
     private void smokePage(String name, Intent intent, boolean recreate) {
+        boolean checkBack = "downloads".equals(name) || "audio-queue".equals(name);
         wake();
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
             // 页面里有 asyncInflate / 网络空态；固定等 1.2s 会误判「根视图不可见」。
             assertRootVisible(name, scenario, 8000);
+            if (checkBack) awaitTitleFocus(name, scenario);
             capture(name);
 
             if (recreate) {
                 try {
                     scenario.recreate();
                     assertRootVisible(name + "（重建后）", scenario, 8000);
+                    if (checkBack) awaitTitleFocus(name, scenario);
                     capture(name + "-recreated");
-                    if ("downloads".equals(name) || "audio-queue".equals(name)) {
+                    if (checkBack) {
+                        awaitTitleFocus(name, scenario);
                         Rect title = new Rect();
                         scenario.onActivity(activity -> assertTrue(name + "：标题不可点击",
                                 activity.findViewById(R.id.pageName).getGlobalVisibleRect(title)));
