@@ -3397,8 +3397,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //绝不把 B 站登录态发给外站
                 if (!isLiveMode && !isThirdPartyPlayback && (dashAudio != null
                         || (IjkBackend.proxySingleFile() && (epid > 0 || (aid > 0 && cid > 0))))) {
-                    final boolean chooseIndexed = dashAudio != null
-                            && SharedPreferencesUtil.getInt(DashCoreTrace.KEY_MODE, 0) == DashCoreTrace.INDEXED_MODE;
+                    final boolean chooseIndexed = dashAudio != null && IjkBackend.useIndexedDash();
                     if (dashAudio != null && SharedPreferencesUtil.getBoolean(DashCoreTrace.KEY_DIAGNOSTICS, false)) {
                         dashCoreTrace = new DashCoreTrace(this);
                         dashCoreEvent("source", chooseIndexed ? 1 : 0, currentQuality, progress_history);

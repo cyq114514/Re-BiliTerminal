@@ -53,8 +53,8 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             int expectedSdk = Integer.parseInt(arguments.getString("legacyExpectedSdk", "19"));
             if (fixture == null || Build.VERSION.SDK_INT != expectedSdk
                     || !Boolean.TRUE.equals(backend.getMethod("supportsDash").invoke(null))
-                    || Boolean.TRUE.equals(backend.getMethod("dashDefault").invoke(null))) {
-                throw new AssertionError("Expected DASH capability, single-file default and a media fixture");
+                    || !Boolean.TRUE.equals(backend.getMethod("dashDefault").invoke(null))) {
+                throw new AssertionError("Expected DASH capability, DASH default and a media fixture");
             }
             String audio = arguments.getString("legacyDashAudio");
             if (audio != null) {
@@ -108,8 +108,12 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             result.putString("stream", "\nPASS: API " + expectedSdk + (proxy == null ? " MP4" : " DASH") + " unified IJK software playback at " + position + "ms\n");
             code = Activity.RESULT_OK;
         } catch (Throwable t) {
-            android.util.Log.e("LegacyIjkPlaybackTest", "KitKat playback failed", t);
-            result.putString("stream", "\nFAIL: " + t + "\n");
+            Throwable cause = t;
+            while (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            android.util.Log.e("LegacyIjkPlaybackTest", "Legacy playback failed", cause);
+            result.putString("stream", "\nFAIL: " + cause + "\n");
         } finally {
             if (player != null && release != null) {
                 try {

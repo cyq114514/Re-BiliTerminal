@@ -57,7 +57,13 @@ public final class FixtureDecoder {
     }
     public static String run(Instrumentation inst, Bundle args)throws Exception {
         int api=Integer.parseInt(args.getString("expectedSdk"));require(api==Build.VERSION.SDK_INT,"apiMismatch");
-        String lane=args.getString("coreLane");boolean indexed="indexed".equals(lane)||"indexed302".equals(lane);
+        String lane=args.getString("coreLane");
+        boolean fresh="default".equals(lane);
+        if (fresh) SettingsEntryCheck.requireFreshIndexed(inst);
+        boolean indexed=fresh
+                ? Boolean.TRUE.equals(inst.getTargetContext().getClassLoader()
+                    .loadClass("com.RobinNotBad.BiliClient.util.IjkBackend").getMethod("useIndexedDash").invoke(null))
+                : "indexed".equals(lane)||"indexed302".equals(lane);
         require(indexed||"old".equals(lane),"invalidLane");
         if ("indexed".equals(lane)) SettingsEntryCheck.run(inst);
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");
@@ -126,7 +132,15 @@ public final class FixtureDecoder {
             aBuf=p.getAudioCachedDuration();vBuf=p.getVideoCachedDuration();
             seek=SystemClock.elapsedRealtime();px.afterSeek=true;p.seekTo(TARGET);waitFor(landed,"seekTimeout");
             waitFor(px.green,"noGreenTargetFrame");px.check();
-            clock0=p.getCurrentPosition();require(px.greenMs>=seek && clock0>=TARGET-400 && clock0<TARGET+1600,"wrongTarget");
+            require(px.greenMs>=seek,"targetFrameBeforeSeek");
+            // The green marker independently verifies the decoded target frame. IJK's public
+            // clock can still report the previous seek position on the first Surface callback.
+            long clockDeadline=SystemClock.elapsedRealtime()+1000;
+            clock0=p.getCurrentPosition();
+            while(clock0<TARGET-400 && SystemClock.elapsedRealtime()<clockDeadline){
+                SystemClock.sleep(25);clock0=p.getCurrentPosition();
+            }
+            require(clock0>=TARGET-400 && clock0<TARGET+1600,"wrongTargetClock:"+clock0);
             final long deadline=SystemClock.elapsedRealtime()+5000;do{SystemClock.sleep(80);clock1=p.getCurrentPosition();}while((clock1<clock0+300 || !audioOutput.get()) && SystemClock.elapsedRealtime()<deadline);
             require(nativeError.get()==0 && clock1>=clock0+300 && audioOutput.get(),"noAudioOrClockAdvance");
             if(indexed)require(manifest.get(),"indexedPathUnexpectedFallback");
@@ -136,7 +150,7 @@ public final class FixtureDecoder {
                 " prepareMs="+(preparedAt-start)+" startPixelMs="+(px.redMs-start)+" seekPixelMs="+(px.greenMs-seek)+
                 " clockAdvanceMs="+(clock1-clock0)+" videoBufferMs="+vBuf+" audioBufferMs="+aBuf+
                 " rssBeforeKiB="+mem0+" rssAfterKiB="+mem1+" procCpuMs="+(android.os.Process.getElapsedCpuTime()-cpu0)+
-                " settingsRoundTrip="+("indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
+                " defaultsFromPreferences="+fresh+" settingsRoundTrip="+("indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
         }finally{
             if(p!=null)try{p.release();}catch(RuntimeException ignored){}
             if(proxy!=null)try{proxy.close();}catch(IOException ignored){}px.close();client.connectionPool().evictAll();
