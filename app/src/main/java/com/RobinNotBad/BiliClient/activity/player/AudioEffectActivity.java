@@ -275,6 +275,11 @@ public class AudioEffectActivity extends BaseActivity {
             effectStatus.setText(R.string.audio_effect_status_idle);
             return;
         }
+        if (!AudioPlayerService.isRunning()) {
+            //尚未起播/服务未运行：只显示一次「等待播放时自动检测」，避免两项各拼一遍
+            effectStatus.setText(R.string.audio_effect_status_unknown);
+            return;
+        }
         StringBuilder sb = new StringBuilder();
         boolean unavailable = false;
         if (eqActive) {
@@ -284,8 +289,6 @@ public class AudioEffectActivity extends BaseActivity {
                 unavailable = true;
             } else if (state == AudioPlayerService.SUPPORT_OK) {
                 sb.append(getString(R.string.audio_effect_status_eq_ok));
-            } else if (!AudioPlayerService.isRunning()) {
-                sb.append(getString(R.string.audio_effect_status_unknown));
             }
         }
         if (boostActive) {
@@ -296,8 +299,6 @@ public class AudioEffectActivity extends BaseActivity {
                 unavailable = true;
             } else if (state == AudioPlayerService.SUPPORT_OK) {
                 line = getString(R.string.audio_effect_status_boost_ok);
-            } else if (!AudioPlayerService.isRunning()) {
-                line = getString(R.string.audio_effect_status_unknown);
             }
             if (line != null) {
                 if (sb.length() > 0) sb.append(" · ");
