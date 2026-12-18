@@ -98,7 +98,8 @@ public class AnimekoSelectorConfig {
     public static class MatchVideo {
         //上游缺省值（SelectorSearchConfig.MatchVideoConfig:150-156），缺字段的源也能取流
         public boolean enableNestedUrl = true;
-        public String matchNestedUrl = "^.+(m3u8|vip|xigua\\.php).+\\?";
+        static final String DEFAULT_NESTED = "^.+(m3u8|vip|xigua\\.php).+\\?";
+        public String matchNestedUrl = DEFAULT_NESTED;
         public String matchVideoUrl =
                 "(^http(s)?:\\/\\/(?!.*http(s)?:\\/\\/).+((\\.mp4)|(\\.mkv)|(m3u8)).*(\\?.+)?)|(akamaized)|(bilivideo.com)";
         /** 每行一个 name=value，加载播放页时注入 WebView */
@@ -159,7 +160,10 @@ public class AnimekoSelectorConfig {
             MatchVideo mv = sc.matchVideo;
             mv.enableNestedUrl = optBool(matchVideo, "enableNestedUrl", false);
             mv.matchNestedUrl = str(matchVideo, "matchNestedUrl", "");
-            mv.matchVideoUrl = str(matchVideo, "matchVideoUrl", "");
+            // 旧规则可只配置请求头。仅缺省字段沿用默认值，显式空串仍不匹配。
+            if (matchVideo.has("matchVideoUrl")) {
+                mv.matchVideoUrl = str(matchVideo, "matchVideoUrl", "");
+            }
             mv.cookies = str(matchVideo, "cookies", "");
             JsonObject headers = object(matchVideo, "addHeadersToVideo");
             if (headers != null) {
