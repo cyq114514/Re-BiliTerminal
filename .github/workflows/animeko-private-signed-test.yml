@@ -1,0 +1,119 @@
+name: Animeko private signed test APK (encrypted artifact)
+on:
+  push:
+    branches:
+      - test/animeko-diagnostic-signed-c6d57c1
+    paths:
+      - .github/workflows/animeko-private-signed-test.yml
+permissions:
+  contents: read
+jobs:
+  test-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: c6d57c1275ca19f33ee0391dd90d50d632c9b43e
+          persist-credentials: false
+      - name: Verify source revision
+        run: test "$(git rev-parse HEAD)" = 'c6d57c1275ca19f33ee0391dd90d50d632c9b43e'
+      - name: 配置 JDK 17（含 Gradle 缓存）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: 准备 Android SDK（platform 33 / build-tools）
+        run: ./scripts/ci-prepare-sdk.sh
+
+      - name: Configure APK signing only (no third-party credentials)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test -n "$KEYSTORE_B64" && test -n "$KEY_PASSWORD" && test -n "$ALIAS_NAME" && test -n "$ALIAS_PASSWORD"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          printf '%s\n' "sdk.dir=$ANDROID_HOME" "KEY_PATH=$RUNNER_TEMP/release.jks" "KEY_PASSWORD=$KEY_PASSWORD" "ALIAS_NAME=$ALIAS_NAME" "ALIAS_PASSWORD=$ALIAS_PASSWORD" > local.properties
+      - name: 构建测试包（Release 变体、同签名、versionCode 不变）
+        run: |
+          set -Eeuo pipefail
+          trap 'rm -f local.properties "$RUNNER_TEMP/release.jks"' EXIT
+          ./gradlew :app:assembleRelease --stacktrace
+      - name: Verify package, version and official certificate
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk')
+          printf 'Found %s candidate APKs\n' "${#apks[@]}"
+          printf '%s\n' "${apks[@]}"
+          test "${#apks[@]}" -ge 1
+          apk=app/build/outputs/apk/release/app-release.apk
+          test -f "$apk" || { echo 'Canonical release APK missing'; exit 1; }
+          build_tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
+          build_tools=${build_tools%/*}
+          cert=$("$build_tools/apksigner" verify --min-sdk-version 19 --print-certs "$apk")
+          mapfile -t signers < <(printf '%s\n' "$cert" | awk 'tolower($0) ~ /^(v[0-9.]+ )?signer([ :#].*)?certificate sha-256 digest:/ && $NF ~ /^[[:xdigit:]]+$/ { if (length($NF) == 64) print tolower($NF) }' | sort -u)
+          printf 'Observed %s certificate fingerprints: %s\n' "${#signers[@]}" "${signers[*]}"
+          test "${#signers[@]}" = 1
+          test "${signers[0]}" = 8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75
+          printf 'Verified certificate %s\n' "${signers[0]}"
+          "$build_tools/zipalign" -c 4 "$apk"
+          props=$("$build_tools/aapt" dump badging "$apk")
+          printf '%s\n' "$props" | grep -E '^(package:|sdkVersion:)'
+
+          grep -Fq "package: name='com.RobinNotBad.BiliClient.re' versionCode='20261214' versionName='1.5.2'" <<<"$props"
+          grep -Fq "sdkVersion:'19'" <<<"$props"
+          mkdir -p verified
+          cp "$apk" verified/Re-BiliTerminal-v1.5.2-Animeko-diagnostic-c6d57c1.apk
+          (cd verified && sha256sum *.apk | tee SHA256SUMS)
+      - name: Encrypt verified package for private delivery
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          mkdir -p encrypted
+          cat > /tmp/animeko-test-recipient.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIETTCCArWgAwIBAgIUdVrril6h+8u1MeoTRjQ1SBDBz7EwDQYJKoZIhvcNAQEL
+          BQAwNjE0MDIGA1UEAwwrUmUtQmlsaVRlcm1pbmFsIHByaXZhdGUgZGlhZ25vc3Rp
+          YyBhcnRpZmFjdDAeFw0yNjEyMTgxMjIxMjVaFw0yNjEyMjUxMjIxMjVaMDYxNDAy
+          BgNVBAMMK1JlLUJpbGlUZXJtaW5hbCBwcml2YXRlIGRpYWdub3N0aWMgYXJ0aWZh
+          Y3QwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQCu2JX31q8Jku5ivXA2
+          SnJ4lpof5miriANa+mQ2HOrMyHRnnj2CfInJOP+s7+engTe4LFOpHnbFKmhlid7W
+          a2k68YBBQWv94D3+cCBtNTjFuzax99xopp1z+zXKVbHocSeT/JT1cI4+7cpM4775
+          h2jPEUFSc4yznhajeUnaA1Y5++ZgE6VKW3iRApklxNQpBzlwxTv3Qcj+EePbKjtr
+          noDgQ1+RZqQSTdVkBw3WZkJH4Wc1K+StpYO2rojdaZq15kZI/Mzc3QydB0Eb+GHf
+          c3Jq6ICM4o94IOgbXQ0FOSybC0kn9uHZtSnIPc+9SayQ7p7rtUIWyaXa/8cmQuz9
+          NW7K0QZDg3tiDM7JtTDRHqwYJaJ0PIkvlenIH2qHmCnODdfO163ChsVNCc2UhX6I
+          zRsskDaVSWwhrTp65ChZE6NQOiZAXRIRBpyXR+jWC0HuPOsCD31NxifiqwP7qYjm
+          TfZOs/r+1O1jH+Udeq8A3qmrL5SCxHKYM0oANc4SNYkxQJkCAwEAAaNTMFEwHQYD
+          VR0OBBYEFMmGBjx+On6HcEVyFI7F9u+J2akcMB8GA1UdIwQYMBaAFMmGBjx+On6H
+          cEVyFI7F9u+J2akcMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGB
+          AC0Ldb/Rq3qZE6h+KtN8yDmofotQtvGnI0a7fAnf4vAQDqCaFYpvTkEVsTYyKPJu
+          P5GWiMxdVkqmPSDe+gUL5NzMvt6hHMXiJVUDQ3JRCB5SaWr115DkJISaOdyUhgD8
+          rU6E9nk/oJG+3qTIclBaFdenbYO8t+GHQqia65gZ7P0PTLPeTA09fmQvv2FrPuzH
+          ACQ3NosfzcmO46vfgCJtYeLEJ7wq1ZCJk3e2ocAHJCbT9jgtzTh4rwUkuYWmQry3
+          Q584x40fYDztvzHaCLEeRRiCuQw0u25V8q6HbS9kdZxKeec2vBRLkNxsiTOMvrfa
+          EqJH629QhKH3eguwCm+tAwAxOdsl5wxRS63KUJKbELxLAqeA6WiufvVaUfC7khX0
+          Jg2snUCjlPTgbGVYlljPgxf5hwvx/M3XU6vEV5d2sIkCRbKGHQZFMxiNOkFODjMn
+          DYlQ0SBH5mH4SIMUF69wKiEooXn2vRCtwhkauXtYD2Z5mixGfOXOMuTjc9ViaLi6
+          Ww==
+          -----END CERTIFICATE-----
+          CERT
+          tar -C verified -cf - SHA256SUMS Re-BiliTerminal-v1.5.2-Animeko-diagnostic-c6d57c1.apk |
+            openssl cms -encrypt -binary -aes256 -outform DER -recip /tmp/animeko-test-recipient.pem -out encrypted/payload.cms
+          rm -f verified/Re-BiliTerminal-v1.5.2-Animeko-diagnostic-c6d57c1.apk verified/SHA256SUMS
+      - name: Upload encrypted test package only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Re-BiliTerminal-v1.5.2-Animeko-diagnostic-c6d57c1-encrypted
+          path: encrypted/payload.cms
+          if-no-files-found: error
+          retention-days: 3
