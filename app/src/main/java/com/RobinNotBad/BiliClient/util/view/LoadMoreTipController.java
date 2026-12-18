@@ -3,13 +3,13 @@ package com.RobinNotBad.BiliClient.util.view;
 import android.content.Context;
 import android.graphics.Paint;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
-import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 
 /**
@@ -88,7 +88,7 @@ public final class LoadMoreTipController {
             tip.setClickable(false);
             tip.setContentDescription(null);
         }
-        applySafePadding(context);
+        applyLayout(context);
         tip.setVisibility(View.VISIBLE);
         if (LoadMoreTipPolicy.autoHides(newState)) {
             tip.postDelayed(hideTask, LoadMoreTipPolicy.END_VISIBLE_MS);
@@ -101,32 +101,58 @@ public final class LoadMoreTipController {
     }
 
     /**
-     * 圆屏：按实际文字宽度反解底部安全内缩，让单行文字完全落在圆心安全区内；
-     * 方屏只保留既有的上下 6dp / 左右 16dp。
+     * 排版内边距与圆屏安全区的矩形约束。
+     *
+     * <p>圆屏几何门禁按控件的可见矩形四角判「出圆」，只把文字居中放在全宽 TextView 里、
+     * 靠 padding 抬高仍会四角出圆（UI 冒烟 favorite-video 曾因此失败）。所以在圆屏上
+     * 把控件本身收成一个居中矩形：宽度取屏幕短边 75%（足够 9 字 12sp 文案），再按
+     * 内接圆反解底部 margin，使矩形四角留有 2dp 容差全部落在圆内。
+     * 方屏保持原 16dp/6dp 内边距、无额外 margin。
      */
-    private void applySafePadding(Context context) {
+    private void applyLayout(Context context) {
         int left = dp(context, 16f);
         int right = dp(context, 16f);
         int top = dp(context, 6f);
         int bottom = dp(context, 6f);
+        int marginH = 0;
+        int marginBottom = 0;
         try {
             if (ScreenProfile.isRoundUi(context) || ScreenProfile.isRoundScreen(context)) {
-                //圆屏水平安全区：12sp 的「加载失败，点击重试」9 个字约 216px，左右 16dp 会把文字挤到省略号
-                left = dp(context, 8f);
-                right = dp(context, 8f);
+                left = dp(context, 4f);
+                right = dp(context, 4f);
                 int[] size = ScreenProfile.physicalScreenSizePx(context);
                 int sw = size[0];
                 int sh = size[1];
-                Paint paint = tip.getPaint();
-                int textWidth = paint != null ? (int) Math.ceil(paint.measureText(tip.getText().toString())) : 0;
-                int contentWidth = Math.min(sw, textWidth + dp(context, 24f));
-                int inset = RoundGeometry.verticalInsetForWidth(sw, sh, contentWidth);
-                bottom = Math.max(bottom, Math.min(inset, dp(context, 48f)));
+                int diameter = Math.min(sw, sh);
+                int parentW = 0;
+                if (tip.getParent() instanceof View) {
+                    parentW = ((View) tip.getParent()).getWidth();
+                }
+                if (parentW <= 0) parentW = sw;
+                int targetW = Math.min(parentW, (int) (diameter * 0.75f));
+                marginH = Math.max(0, (parentW - targetW) / 2);
+                double radius = diameter / 2.0;
+                double tolerance = 2.0 * context.getResources().getDisplayMetrics().density;
+                double allowed = Math.max(0, radius - tolerance);
+                double half = targetW / 2.0;
+                double vertical = Math.sqrt(Math.max(0, allowed * allowed - half * half));
+                marginBottom = (int) Math.ceil(Math.max(0, radius - vertical));
             }
         } catch (Throwable ignored) {
-            //安全内缩失败退回默认 padding，不影响列表功能
+            //几何计算失败退回默认 padding/无 margin，不影响列表功能
         }
         tip.setPadding(left, top, right, bottom);
+        ViewGroup.LayoutParams lp = tip.getLayoutParams();
+        if (lp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) lp;
+            if (margins.leftMargin != marginH || margins.rightMargin != marginH
+                    || margins.bottomMargin != marginBottom) {
+                margins.leftMargin = marginH;
+                margins.rightMargin = marginH;
+                margins.bottomMargin = marginBottom;
+                tip.setLayoutParams(margins);
+            }
+        }
     }
 
     private static int dp(Context context, float value) {
