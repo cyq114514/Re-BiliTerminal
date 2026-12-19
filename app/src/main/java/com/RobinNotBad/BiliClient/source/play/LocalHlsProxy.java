@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.source.play;
 
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
+import com.RobinNotBad.BiliClient.util.HttpTrace;
+import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import java.io.*;
@@ -24,6 +26,7 @@ public final class LocalHlsProxy {
         client=NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder()).cookieJar(CookieJar.NO_COOKIES)
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
                 .connectTimeout(8,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS)
+                .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_THIRD_PARTY))
                 .dns(new NetWorkUtil.Inet4Selector()).build();
     }
     enum Stage { input, root_http, root_body, root_playlist, child_http, child_playlist,

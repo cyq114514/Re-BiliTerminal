@@ -4,6 +4,8 @@ import com.RobinNotBad.BiliClient.source.model.SourceMedia;
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MediaMerger;
+import com.RobinNotBad.BiliClient.util.HttpTrace;
+import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import java.io.File;
@@ -115,6 +117,7 @@ public final class HlsDownloader {
                             .connectTimeout(10, TimeUnit.SECONDS)
                             .readTimeout(15, TimeUnit.SECONDS)   //单片刻录 15s 足够；卡住的分片快速失败重试，别拖住整集
                             .dns(new NetWorkUtil.Inet4Selector())
+                            .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_THIRD_PARTY))
                             .build();
                 }
             }

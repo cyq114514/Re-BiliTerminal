@@ -33,6 +33,7 @@ import com.RobinNotBad.BiliClient.util.FrameMonitor;
 import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
 import com.RobinNotBad.BiliClient.util.LaunchPing;
 import com.RobinNotBad.BiliClient.util.Logu;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
@@ -261,6 +262,8 @@ public class BiliTerminal extends Application {
             //第二个参数 false：冷启动不做目录探测（探测是 3 次真实写盘），
             //历史日志的清理交给设置页切换开关时那一次（cleanExisting=true）
             Logu.setFileLoggingEnabled(SharedPreferencesUtil.getBoolean(Logu.KEY_FILE_LOG, false), false);
+            //HTTP 追踪总开关：默认关闭；开启后拦截器才创建上下文并落脱敏日志（关闭时每次请求只多一次布尔判断）
+            NetWorkUtil.HTTP_TRACE = SharedPreferencesUtil.getBoolean(Logu.KEY_HTTP_TRACE, false);
             //注册设置项监听，让开关切换立即生效（SharedPreferences 只持弱引用，强引用在 Logu 内部）
             Logu.registerPreferenceListener();
 
