@@ -78,6 +78,7 @@ ui-smoke（每设备）:
 ### 离线专项回归
 
 - 所有矩阵设备：旧弹幕退出/切集（`DanmakuRetirementDeviceTest`）及前后台音频组件、搜索历史（`P2LifecycleDeviceTest`）。
+- 所有矩阵设备：版本代号彩蛋（`VersionCodenameDeviceTest`）——关于页入口按登记表显隐、点入口进代号页、系统返回/点顶栏回到关于页且保留滚动位置；文字完整、触摸与表冠滚动、圆屏安全区、1.5/1.8 倍界面缩放、自定义主题与壁纸下代号页配色不变、反复进出不残留视图。截图 `codename-about*`、`codename-page*`。
 - 圆屏、方屏手表：卡片边缘动画与设置（`WearEdgeMotionDeviceTest`，按 AVD 形态传参；转场保持关闭，只恢复系统属性动画比例以验证真实动效）。
 - 标准手机：Toy WebView 会话同步、域隔离与登出（`ToyCookieDeviceTest`，仅连接本地测试页，使用合成数据）。
 
