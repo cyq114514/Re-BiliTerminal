@@ -2,7 +2,6 @@ package com.RobinNotBad.BiliClient.activity.user.info;
 
 import android.annotation.SuppressLint;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.View;
 
 import androidx.annotation.NonNull;
@@ -14,7 +13,6 @@ import com.RobinNotBad.BiliClient.model.ArticleCard;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 
 import java.util.ArrayList;
-import java.util.List;
 
 //用户专栏
 //2023-09-30
@@ -22,6 +20,7 @@ import java.util.List;
 
 public class UserArticleFragment extends RefreshListFragment {
 
+    private int generation;
     private long mid;
     private ArrayList<ArticleCard> articleList;
     private ArticleCardAdapter adapter;
@@ -50,54 +49,54 @@ public class UserArticleFragment extends RefreshListFragment {
         super.onViewCreated(view, savedInstanceState);
 
         articleList = new ArrayList<>();
-        setOnLoadMoreListener(this::continueLoading);
-        //注册下拉刷新+空态/失败态（X-26）
-        setOnRefreshListener(() -> loadArticles());
-        loadArticles();
+        adapter = new ArticleCardAdapter(requireContext(), articleList);
+        setAdapter(adapter);
+        setOnLoadMoreListener(this::loadPage);
+        setOnRefreshListener(this::loadFirstPage);
+        loadFirstPage();
     }
 
-    private void loadArticles() {
-        CenterThreadPool.run(() -> {
-            try {
-                //刷新=重新开始：游标与列表复位，下拉刷新复用同一入口
-                page = 1;
-                articleList.clear();
-                bottom = (UserInfoApi.getUserArticles(mid, page, articleList) == 1);
-                if (isAdded()) {
-                    adapter = new ArticleCardAdapter(requireContext(), articleList);
-                    setAdapter(adapter);
-                    setRefreshing(false);
-                    if (bottom && articleList.isEmpty()) showEmptyView("TA 还没有发布过专栏~");
-                    else hideEmptyView();
-                }
-            } catch (Exception e) {
-                loadFail(e);
-                if (articleList.isEmpty()) showEmptyView("加载失败，请下拉重试");
-            }
-        });
+    private void loadFirstPage() {
+        generation++;
+        page = 1;
+        setBottom(false);
+        setRefreshing(true);
+        loadPage(1);
     }
 
     @SuppressLint("NotifyDataSetChanged")
-    private void continueLoading(int page) {
+    private void loadPage(int requestedPage) {
+        final int epoch = generation;
         CenterThreadPool.run(() -> {
+            final ArrayList<ArticleCard> batch = new ArrayList<>();
             try {
-                List<ArticleCard> list = new ArrayList<>();
-                int result = UserInfoApi.getUserArticles(mid, page, list);
-                if (result != -1) {
-                    Log.e("debug", "下一页");
-                    if (isAdded()) requireActivity().runOnUiThread(() -> {
-                        articleList.addAll(list);
-                        adapter.notifyItemRangeInserted(articleList.size() - list.size(), list.size());
-                    });
-                    if (result == 1) {
-                        Log.e("debug", "到底了");
-                        bottom = true;
-                    }
-                }
-                setRefreshing(false);
+                int result = UserInfoApi.getUserArticles(mid, requestedPage, batch);
+                if (result < 0) throw new java.io.IOException("获取用户专栏失败");
+                CenterThreadPool.runOnUiThread(() -> {
+                    if (epoch != generation || !isAdded() || getView() == null) return;
+                    int start = articleList.size();
+                    if (requestedPage == 1) articleList.clear();
+                    articleList.addAll(batch);
+                    if (requestedPage == 1) adapter.notifyDataSetChanged();
+                    else if (!batch.isEmpty()) adapter.notifyItemRangeInserted(start, batch.size());
+                    setBottom(result == 1);
+                    setRefreshing(false);
+                    if (bottom && articleList.isEmpty()) showEmptyView("TA 还没有发布过专栏~");
+                    else hideEmptyView();
+                });
             } catch (Exception e) {
-                loadFail(e);
+                CenterThreadPool.runOnUiThread(() -> {
+                    if (epoch != generation || !isAdded() || getView() == null) return;
+                    loadFail(e);
+                    if (articleList.isEmpty()) showEmptyView("加载失败，请下拉重试");
+                });
             }
         });
+    }
+
+    @Override
+    public void onDestroyView() {
+        generation++;
+        super.onDestroyView();
     }
 }

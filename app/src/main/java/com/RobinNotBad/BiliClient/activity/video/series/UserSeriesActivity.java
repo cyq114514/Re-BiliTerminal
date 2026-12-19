@@ -1,7 +1,6 @@
 package com.RobinNotBad.BiliClient.activity.video.series;
 
 import android.os.Bundle;
-import android.util.Log;
 
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.video.SeriesCardAdapter;
@@ -32,39 +31,34 @@ public class UserSeriesActivity extends RefreshListActivity {
         setPageName("投稿的系列");
 
         seriesList = new ArrayList<>();
+        adapter = new SeriesCardAdapter(this, seriesList);
+        setAdapter(adapter);
         mid = getIntent().getLongExtra("mid", 0);
-
-        setOnLoadMoreListener(this::continueLoading);
-
-        CenterThreadPool.run(() -> {
-            try {
-                bottom = (SeriesApi.getUserSeries(mid, page, seriesList) == 1);
-                setRefreshing(false);
-                adapter = new SeriesCardAdapter(this, seriesList);
-                setAdapter(adapter);
-                if (bottom && seriesList.isEmpty()) showEmptyView();
-            } catch (Exception e) {
-                loadFail(e);
-            }
-        });
+        setOnLoadMoreListener(this::loadPage);
+        loadPage(1);
     }
 
-    private void continueLoading(int page) {
+    private void loadPage(int requestedPage) {
         CenterThreadPool.run(() -> {
+            ArrayList<Series> fetched = new ArrayList<>();
             try {
-                int last = seriesList.size();
-                int result = SeriesApi.getUserSeries(mid, page, seriesList);
-                if (result != -1) {
-                    Log.e("debug", "下一页");
-                    runOnUiThread(() -> adapter.notifyItemRangeInserted(last, seriesList.size() - last));
-                    if (result == 1) {
-                        Log.e("debug", "到底了");
-                        bottom = true;
-                    }
-                }
-                setRefreshing(false);
+                int result = SeriesApi.getUserSeries(mid, requestedPage, fetched);
+                if (result < 0) throw new java.io.IOException("获取投稿系列失败");
+                boolean atEnd = result == 1;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    int start = seriesList.size();
+                    seriesList.addAll(fetched);
+                    if (!fetched.isEmpty()) adapter.notifyItemRangeInserted(start, fetched.size());
+                    setBottom(atEnd);
+                    setRefreshing(false);
+                    if (atEnd && seriesList.isEmpty()) showEmptyView();
+                    else hideEmptyView();
+                });
             } catch (Exception e) {
-                loadFail(e);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) loadFail(e);
+                });
             }
         });
     }

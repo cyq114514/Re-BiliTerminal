@@ -19,6 +19,8 @@ import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.view.ImageAutoLoadScrollListener;
+import com.RobinNotBad.BiliClient.util.view.LoadMoreTipController;
+import com.RobinNotBad.BiliClient.util.view.LoadMoreTipPolicy;
 
 /*
 跟RefreshListActivity基本相同
@@ -38,6 +40,15 @@ public class RefreshListFragment extends BaseFragment {
     public long lastLoadTimestamp;
     public boolean force_single_column = false;
 
+    /** 底部加载状态条（与三个列表基类共用同一套策略/控制器）。 */
+    private LoadMoreTipController loadMoreTip;
+    private final Object loadStateLock = new Object();
+    private volatile boolean loadingMore = false;
+    private volatile boolean loadFailed = false;
+    private volatile boolean emptyShowing = false;
+    private volatile boolean fullRefreshing = false;
+    private volatile int lastLoadPage = 0;
+
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         return inflater.inflate(R.layout.fragment_simple_refresh, container, false);
@@ -47,6 +58,7 @@ public class RefreshListFragment extends BaseFragment {
     public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         emptyView = view.findViewById(R.id.emptyTip);
+        loadMoreTip = new LoadMoreTipController(view.findViewById(R.id.loadMoreTip), this::retryLoadMore);
         swipeRefreshLayout = view.findViewById(R.id.swipeRefreshLayout);
         swipeRefreshLayout.setEnabled(false);
         swipeRefreshLayout.setRefreshing(true);
@@ -68,7 +80,8 @@ public class RefreshListFragment extends BaseFragment {
             @Override
             public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
                 super.onScrollStateChanged(recyclerView, newState);
-                if (listener != null && !recyclerView.canScrollVertically(1) && !isRefreshing() && newState == RecyclerView.SCROLL_STATE_DRAGGING && !bottom) {
+                if (listener != null && !recyclerView.canScrollVertically(1) && !isRefreshing()
+                        && newState == RecyclerView.SCROLL_STATE_DRAGGING && !bottom && !loadFailed) {
                     goOnLoad();
                 }
             }
@@ -81,7 +94,8 @@ public class RefreshListFragment extends BaseFragment {
                     assert manager != null;
                     int lastItemPosition = manager.findLastVisibleItemPosition();  //获取最后一个显示的itemPosition
                     int itemCount = manager.getItemCount();
-                    if (lastItemPosition >= (itemCount - 3) && dy > 0 && !isRefreshing() && !bottom) {// 滑动到倒数第三个就可以刷新了
+                    if (lastItemPosition >= (itemCount - 3) && dy > 0 && !isRefreshing()
+                            && !bottom && !loadFailed) {// 滑动到倒数第三个就可以刷新了
                         goOnLoad();
                     }
                 }
@@ -95,8 +109,18 @@ public class RefreshListFragment extends BaseFragment {
     }
 
     public void setOnRefreshListener(SwipeRefreshLayout.OnRefreshListener listener) {
-        this.refreshListener = listener;
-        swipeRefreshLayout.setOnRefreshListener(listener);
+        this.refreshListener = listener == null ? null : () -> {
+            synchronized (loadStateLock) {
+                fullRefreshing = true;
+                loadingMore = false;
+                loadFailed = false;
+                page = 1;
+                lastLoadPage = 0;
+            }
+            renderLoadMoreTip();
+            listener.onRefresh();
+        };
+        swipeRefreshLayout.setOnRefreshListener(this.refreshListener);
         swipeRefreshLayout.setEnabled(true);
     }
 
@@ -116,10 +140,25 @@ public class RefreshListFragment extends BaseFragment {
     }
 
     public void setRefreshing(boolean bool) {
+        if (bool) {
+            synchronized (loadStateLock) {
+                if (!loadingMore) {
+                    fullRefreshing = true;
+                    loadFailed = false;
+                    emptyShowing = false;
+                }
+            }
+        } else {
+            synchronized (loadStateLock) {
+                loadingMore = false;
+                fullRefreshing = false;
+            }
+        }
         runOnUiThread(() -> {
             swipeRefreshLayout.setRefreshing(bool);
             //Fragment 宿主若是 BaseActivity，把列表加载态联动到氛围呼吸
             if (getActivity() instanceof BaseActivity) ((BaseActivity) getActivity()).setAmbientBreathing(bool);
+            renderLoadMoreTipNow();
         });
     }
 
@@ -128,21 +167,63 @@ public class RefreshListFragment extends BaseFragment {
     }
 
     private void goOnLoad() {
+        int requestPage;
         long timeCurrent = System.currentTimeMillis();
-        if (timeCurrent - lastLoadTimestamp > 100) {
-            swipeRefreshLayout.setRefreshing(true);
+        synchronized (loadStateLock) {
+            if (listener == null || fullRefreshing || loadingMore || loadFailed || bottom) return;
+            if (timeCurrent - lastLoadTimestamp <= 100) return;
+            loadingMore = true;
+            fullRefreshing = false;
+            loadFailed = false;
             page++;
-            listener.onLoad(page);
+            requestPage = page;
+            lastLoadPage = requestPage;
             lastLoadTimestamp = timeCurrent;
         }
+        renderLoadMoreTipNow();
+        swipeRefreshLayout.setRefreshing(true);
+        listener.onLoad(requestPage);
+    }
+
+    /** 点击底部「加载失败，点击重试」：只重发失败页，不整表刷新。 */
+    public boolean retryLoadMore() {
+        final int requestPage;
+        final LoadMoreTipPolicy.RetryAction action;
+        synchronized (loadStateLock) {
+            requestPage = lastLoadPage;
+            action = LoadMoreTipPolicy.retryAction(loadFailed, loadingMore || fullRefreshing,
+                    requestPage, refreshListener != null, listener != null);
+            if (action == LoadMoreTipPolicy.RetryAction.NONE) return false;
+            page = requestPage;
+            loadingMore = action == LoadMoreTipPolicy.RetryAction.PAGE;
+            fullRefreshing = !loadingMore;
+            loadFailed = false;
+            lastLoadTimestamp = System.currentTimeMillis();
+        }
+        renderLoadMoreTipNow();
+        runOnUiThread(() -> {
+            if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(true);
+        });
+        if (action == LoadMoreTipPolicy.RetryAction.FIRST) refreshListener.onRefresh();
+        else listener.onLoad(requestPage);
+        return true;
     }
 
     public void setBottom(boolean bool) {
-        bottom = bool;
+        synchronized (loadStateLock) {
+            bottom = bool;
+            if (bool) loadingMore = false;
+            loadFailed = false;
+        }
+        renderLoadMoreTip();
     }
 
     public void showEmptyView() {
         if (emptyView != null) {
+            synchronized (loadStateLock) {
+                emptyShowing = true;
+            }
+            renderLoadMoreTip();
             runOnUiThread(() -> {
                 recyclerView.setVisibility(View.GONE);
                 emptyView.setVisibility(View.VISIBLE);
@@ -153,6 +234,10 @@ public class RefreshListFragment extends BaseFragment {
     /** 带文案的空态/错误态（与 RefreshListActivity 同口径），线程安全 */
     public void showEmptyView(String message) {
         if (emptyView != null) {
+            synchronized (loadStateLock) {
+                emptyShowing = true;
+            }
+            renderLoadMoreTip();
             runOnUiThread(() -> {
                 emptyView.setText(message);
                 recyclerView.setVisibility(View.GONE);
@@ -163,6 +248,10 @@ public class RefreshListFragment extends BaseFragment {
 
     public void hideEmptyView() {
         if (emptyView != null) {
+            synchronized (loadStateLock) {
+                emptyShowing = false;
+            }
+            renderLoadMoreTip();
             runOnUiThread(() -> {
                 recyclerView.setVisibility(View.VISIBLE);
                 emptyView.setVisibility(View.GONE);
@@ -179,16 +268,71 @@ public class RefreshListFragment extends BaseFragment {
         MsgUtil.err(e);
     }
 
+    /** 自定义失败路径：恢复页码到失败请求页并显示底部重试条。 */
+    public void markLoadFailed(int requestedPage) {
+        int failedPage = Math.max(1, requestedPage);
+        synchronized (loadStateLock) {
+            lastLoadPage = failedPage;
+            page = failedPage > 1 ? failedPage - 1 : 1;
+            loadingMore = false;
+            fullRefreshing = false;
+            loadFailed = true;
+        }
+        renderLoadMoreTip();
+        runOnUiThread(() -> {
+            if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
+        });
+    }
+
+    private void failCurrentLoad(Throwable failure, boolean toast) {
+        int failedPage;
+        synchronized (loadStateLock) {
+            failedPage = Math.max(1, page);
+            lastLoadPage = failedPage;
+            page = failedPage > 1 ? failedPage - 1 : 1;
+            loadingMore = false;
+            fullRefreshing = false;
+            loadFailed = true;
+        }
+        if (toast) MsgUtil.showMsgLong("加载失败");
+        if (failure != null) report(failure);
+        renderLoadMoreTip();
+        runOnUiThread(() -> {
+            if (swipeRefreshLayout != null) swipeRefreshLayout.setRefreshing(false);
+        });
+    }
+
     public void loadFail() {
-        page--;
-        MsgUtil.showMsgLong("加载失败");
-        setRefreshing(false);
+        failCurrentLoad(null, true);
     }
 
     public void loadFail(Throwable e) {
-        page--;
-        report(e);
-        setRefreshing(false);
+        failCurrentLoad(e, false);
+    }
+
+    private void renderLoadMoreTip() {
+        runOnUiThread(this::renderLoadMoreTipNow);
+    }
+
+    private void renderLoadMoreTipNow() {
+        LoadMoreTipController controller = loadMoreTip;
+        if (controller == null) return;
+        LoadMoreTipPolicy.State state;
+        synchronized (loadStateLock) {
+            if (listener == null || fullRefreshing) {
+                state = LoadMoreTipPolicy.State.HIDDEN;
+            } else {
+                state = LoadMoreTipPolicy.stateOf(loadingMore, loadFailed, bottom, emptyShowing);
+            }
+        }
+        controller.render(state);
+    }
+
+    @Override
+    public void onDestroyView() {
+        if (loadMoreTip != null) loadMoreTip.release();
+        loadMoreTip = null;
+        super.onDestroyView();
     }
 
     public RecyclerView.LayoutManager getLayoutManager() {
