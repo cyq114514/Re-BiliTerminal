@@ -1,0 +1,252 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.FileOutputStream;
+
+/** Framework-only runner, including Dalvik. See scripts/ui/settings-acceptance.sh.
+ * The same test APK drives two independently built versions of the target app.
+ * No app classes or resource IDs are linked into the test. */
+final class SettingsAcceptance {
+    private static final String BASE = "com.RobinNotBad.BiliClient.";
+    private static final String TITLE = "启用 DASH 播放";
+    private static final String DASH = "player_dash_manual_v2";
+    private final Instrumentation runner;
+    private final Context target;
+    private String prefix;
+
+    SettingsAcceptance(Instrumentation runner) {
+        this.runner = runner;
+        target = runner.getTargetContext();
+    }
+
+    void run(Bundle args) throws Exception {
+        // Instrumentation.onCreate starts its thread before Application.onCreate completes.
+        runner.waitForIdleSync();
+        check((BASE + "re.test").equals(target.getPackageName())
+                && ("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE)),
+                "requires disposable debug emulator");
+        String phase = args.getString("phase");
+        check("before".equals(phase) || "after".equals(phase) || "cold".equals(phase), "phase");
+        boolean before = "before".equals(phase);
+        int scale = Integer.parseInt(args.getString("scale"));
+        prefix = phase + "-" + scale;
+        boolean watch = !"phone".equals(args.getString("shape"));
+        boolean round = "round".equals(args.getString("shape"));
+        if (watch) {
+            check(Build.VERSION.SDK_INT >= 23
+                    && target.getResources().getConfiguration().isScreenRound() == round, "Wear shape");
+        }
+
+        SharedPreferences prefs = target.getSharedPreferences("default", Context.MODE_PRIVATE);
+        check(prefs.getLong("mid", 0L) == 0L, "requires empty account");
+        if (before && scale == 100) {
+            check(!prefs.contains(DASH), "fresh DASH must be unset");
+            check(prefs.edit().putBoolean("setup", true).putBoolean("crash_report_enable", false)
+                    .putBoolean("crash_report_asked", true).putBoolean("crash_report_notice_121", true)
+                    .putBoolean("usage_stats_enable", false).putBoolean("disclaimer_shown", true)
+                    .putBoolean("night_reminder_enable", false).putBoolean("ui_rotatory_enable", true)
+                    .putInt("update_log_seen_code", Integer.MAX_VALUE).putString("menu_sort", "settings")
+                    .putBoolean("player_ui_round", round).putBoolean("player_dash", true)
+                    .putInt("player_dash_core", 0).putFloat("dpi", 1f).commit(), "seed");
+        }
+        check(prefs.getFloat("dpi", -1f) == scale / 100f, "persisted scale / legacy integer conversion");
+        check(prefs.getInt("player_dash_core", -1) == 0, "explicit original engine lost");
+        boolean enabled = !before && !"cold".equals(phase) && scale != 150;
+        checkDash(prefs, enabled, !before);
+        if ("cold".equals(phase)) return;
+
+        Activity menu = runner.startActivitySync(new Intent()
+                .setClassName(target, BASE + "activity.MenuActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        Activity home = open(menu, await(menu, null, "设置"), "SettingMainActivity");
+        View scroll = await(home, "scrollView", null);
+        check(home.getResources().getDisplayMetrics().densityDpi == (int) (160 * (scale / 100f)),
+                "app density not applied");
+        capture("home", watch);
+        if (!before) {
+            exerciseScroll(home, scroll);
+            capture("scrolled", watch);
+            runner.runOnMainSync(() -> scroll.scrollTo(0, 0));
+        }
+        // Keep the historical high-scale homepage as evidence even if its search layout was cropped.
+        if (!before || scale == 100) {
+            Activity search = open(home, await(home, "searchSetting", null), "SettingSearchActivity");
+            EditText input = (EditText) await(search, "searchInput", null);
+            runner.runOnMainSync(() -> {
+                input.setText(TITLE);
+                input.clearFocus();
+                ((InputMethodManager) search.getSystemService(Context.INPUT_METHOD_SERVICE))
+                        .hideSoftInputFromWindow(input.getWindowToken(), 0);
+            });
+            View result = await(search, "resultTitle", TITLE);
+            capture("search", watch);
+            Activity player = open(search, result, "SettingTerminalPlayerActivity");
+            CompoundButton button = (CompoundButton) await(player, "setting_switch", TITLE);
+            check(button.isChecked() == enabled, "incorrect DASH switch");
+            capture("player", watch);
+            if (!before) {
+                tap(button);
+                runner.waitForIdleSync();
+                checkDash(prefs, !enabled, true);
+                check(button.isChecked() != enabled, "unchanged switch");
+                capture("toggled", watch);
+            }
+        }
+
+        SharedPreferences.Editor next = prefs.edit();
+        if (before && scale == 180) {
+            // Simulate an old import which decoded 1.0 as an integer just before upgrading.
+            next.putBoolean(DASH, true).putInt("dpi", 1);
+        } else {
+            next.putFloat("dpi", scale == 100 ? 1.5f : scale == 150 ? 1.8f : 1f);
+        }
+        check(next.commit(), "persist before process death");
+    }
+
+    private void checkDash(SharedPreferences prefs, boolean value, boolean explicit) throws Exception {
+        check(prefs.contains(DASH) == explicit && prefs.getBoolean(DASH, false) == value,
+                "missing/explicit DASH mismatch");
+        Class<?> backend = target.getClassLoader().loadClass(BASE + "util.IjkBackend");
+        check((Boolean) backend.getMethod("dashEnabled").invoke(null) == value, "DASH consumer");
+        check(!(Boolean) backend.getMethod("useIndexedDash").invoke(null), "engine consumer");
+    }
+
+    private Activity open(Activity from, View view, String name) {
+        Instrumentation.ActivityMonitor monitor = runner.addMonitor(BASE + "activity.settings." + name, null, false);
+        check(from.hasWindowFocus(), "lost focus opening " + name);
+        tap(view);
+        Activity opened = runner.waitForMonitorWithTimeout(monitor, 10000);
+        check(opened != null, "could not open " + name);
+        return opened;
+    }
+
+    private View await(Activity activity, String resource, String text) {
+        int id = resource == null ? 0 : target.getResources().getIdentifier(resource, "id", target.getPackageName());
+        check(resource == null || id != 0, "missing resource " + resource);
+        View[] result = new View[1];
+        long end = SystemClock.uptimeMillis() + 20000;
+        do {
+            SystemClock.sleep(100);
+            runner.runOnMainSync(() -> {
+                if (activity.hasWindowFocus()) result[0] = find(activity.getWindow().getDecorView(), id, text);
+            });
+        } while (result[0] == null && SystemClock.uptimeMillis() < end);
+        check(result[0] != null, "not visible " + activity.getLocalClassName() + "/" + resource);
+        SystemClock.sleep(350);
+        return result[0];
+    }
+
+    private static View find(View root, int id, String text) {
+        if (!root.isShown()) return null;
+        if ((id == 0 || root.getId() == id)
+                && (text == null || (root instanceof TextView && text.contentEquals(((TextView) root).getText())))
+                && root.getGlobalVisibleRect(new Rect())) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View result = find(group.getChildAt(i), id, text);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
+
+    private Rect bounds(View view) {
+        Rect rect = new Rect();
+        runner.runOnMainSync(() -> {
+            if (view.getGlobalVisibleRect(rect)) {
+                int[] offset = new int[2];
+                view.getRootView().getLocationOnScreen(offset);
+                rect.offset(offset[0], offset[1]);
+            }
+        });
+        check(!rect.isEmpty(), "empty touch target");
+        return rect;
+    }
+
+    private void tap(View view) {
+        Rect r = bounds(view);
+        gesture(r.centerX(), r.centerY(), r.centerY());
+    }
+
+    private void gesture(int x, int startY, int endY) {
+        int steps = startY == endY ? 1 : 10;
+        long down = SystemClock.uptimeMillis();
+        for (int i = 0; i <= steps; i++) {
+            int action = i == 0 ? MotionEvent.ACTION_DOWN :
+                    (i == steps ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE);
+            MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    x, startY + (endY - startY) * i / steps, 0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try {
+                runner.sendPointerSync(event);
+            } finally {
+                event.recycle();
+            }
+            SystemClock.sleep(35);
+        }
+    }
+
+    private void exerciseScroll(Activity home, View scroll) {
+        Rect r = bounds(scroll);
+        int initial = scroll.getScrollY();
+        gesture(r.centerX(), r.centerY() + r.height() / 4, r.centerY() - r.height() / 4);
+        SystemClock.sleep(1000);
+        int touched = scroll.getScrollY();
+        check(touched > initial, "swipe did not advance");
+        if (Build.VERSION.SDK_INT < 26) return;
+        MotionEvent.PointerCoords axis = new MotionEvent.PointerCoords();
+        axis.setAxisValue(MotionEvent.AXIS_SCROLL, -1f);
+        long now = SystemClock.uptimeMillis();
+        MotionEvent.PointerProperties pointer = new MotionEvent.PointerProperties();
+        pointer.id = 0;
+        MotionEvent event = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[]{pointer},
+                new MotionEvent.PointerCoords[]{axis}, 0, 0, 1f, 1f, 0, 0,
+                InputDevice.SOURCE_ROTARY_ENCODER, 0);
+        try {
+            runner.runOnMainSync(() -> home.dispatchGenericMotionEvent(event));
+            check(scroll.getScrollY() > touched, "rotary event did not advance");
+        } finally {
+            event.recycle();
+        }
+    }
+
+    private void capture(String page, boolean watch) throws Exception {
+        runner.waitForIdleSync();
+        SystemClock.sleep(250);
+        Bitmap screen = runner.getUiAutomation().takeScreenshot();
+        check(screen != null, "no screenshot");
+        File directory = target.getExternalFilesDir(null);
+        check(directory != null, "no external storage");
+        try (FileOutputStream out = new FileOutputStream(new File(directory, prefix + "-" + page + ".png"))) {
+            if (watch) check(screen.getWidth() == 240 && screen.getHeight() == 240, "Wear resolution");
+            check(screen.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot encoding");
+        } finally {
+            screen.recycle();
+        }
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+}

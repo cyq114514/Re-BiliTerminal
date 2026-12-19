@@ -21,14 +21,22 @@ import android.graphics.drawable.Drawable;
  */
 public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private boolean wheelOnly;
+    private Bundle settingsArgs;
 
     @Override public void onCreate(Bundle args) {
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
+        if (args != null && "settings".equals(args.getString("suite"))) settingsArgs = args;
         start();
     }
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (settingsArgs != null) {
+                new SettingsAcceptance(this).run(settingsArgs);
+                result.putString("stream", "PASS settings SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (wheelOnly) {
                 checkWheel();
                 result.putString("stream", "PASS wheel SDK " + Build.VERSION.SDK_INT);

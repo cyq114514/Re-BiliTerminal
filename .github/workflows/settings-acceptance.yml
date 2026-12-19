@@ -1,0 +1,84 @@
+name: Settings upgrade and watch UI
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/settings-reglass]
+permissions:
+  contents: read
+concurrency:
+  group: settings-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  settings:
+    runs-on: ubuntu-latest
+    name: Settings API ${{ matrix.api }} ${{ matrix.shape }}
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 19, target: default, profile: 'Nexus One', shape: phone, ram: 512M}
+          - {api: 21, target: default, profile: 'Nexus One', shape: phone, ram: 768M}
+          - {api: 28, target: android-wear, profile: wearos_small_round, shape: round, ram: 1536M}
+          - {api: 30, target: android-wear, profile: wearos_square, shape: square, ram: 1536M}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+          path: settings-baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build both Debug versions on the same disposable runner
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          test ! -e settings-baseline/local.properties
+          bash scripts/ci-prepare-sdk.sh
+          (cd settings-baseline && ./gradlew :app:assembleDebug)
+          ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          profile: ${{ matrix.profile }}
+          ram-size: ${{ matrix.ram }}
+          arch: x86
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
+          script: bash scripts/ui/settings-acceptance.sh ${{ matrix.api }} ${{ matrix.shape }}
+      - name: Compare matching screenshots (review the original PNGs for clipping)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow
+          mkdir -p settings-evidence/{before,after}
+          for old in settings-evidence/before-*.png; do
+            page=${old#settings-evidence/before-}
+            cp "$old" "settings-evidence/before/$page"
+            cp "settings-evidence/after-$page" "settings-evidence/after/$page"
+          done
+          python3 scripts/ui/visual-diff.py --baseline settings-evidence/before \
+            --current settings-evidence/after --out settings-evidence/diff
+      - name: Collect only offline settings screens and stage results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-${{ matrix.api }}-${{ matrix.shape }}
+          path: |
+            settings-evidence/*.png
+            settings-evidence/results.txt
+            settings-evidence/diff/
+          if-no-files-found: warn
+          retention-days: 7
