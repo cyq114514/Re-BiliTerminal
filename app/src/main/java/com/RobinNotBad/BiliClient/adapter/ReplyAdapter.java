@@ -563,37 +563,48 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             MsgUtil.showMsg("还没有登录喵~");
             return;
         }
-        if (!pendingReactionIds.add(reply.rpid)) return;
-        ReplyReaction current = ReplyReaction.fromFlags(reply.liked, reply.disliked);
-        int action = current.actionFor(button);
+        long rpid = reply.rpid;
+        if (!pendingReactionIds.add(rpid)) return;
+        int action = ReplyReaction.fromFlags(reply.liked, reply.disliked).actionFor(button);
         String label = (action == 0 ? "取消" : "") + (button == ReplyReaction.DISLIKE ? "点踩" : "点赞");
         renderReaction(holder, reply);
         CenterThreadPool.run(() -> {
             int code;
             try {
-                code = ReplyApi.reactToReply(oid, reply.rpid, replyType, button, action, mid, generation);
+                code = ReplyApi.reactToReply(oid, rpid, replyType, button, action, mid, generation);
             } catch (IOException | JSONException | IllegalArgumentException ignored) {
                 code = -1;
             }
             final int result = code;
             activity.runOnUiThread(() -> {
-                pendingReactionIds.remove(reply.rpid);
-                if (activity.isFinishing() || activity.isDestroyed()) return;
-                int index = replyList.indexOf(reply);
-                if (!NetWorkUtil.isCurrentReadAccount(mid, generation)) {
-                    if (index >= 0) notifyItemChanged(isDetail && index == 0 ? 0 : index + 1);
+                if (activity.isFinishing() || activity.isDestroyed()) {
+                    pendingReactionIds.remove(rpid);
                     return;
                 }
-                if (result == 0) {
-                    ReplyReaction next = current.afterSuccess(button, action);
-                    reply.likeCount = current.likeCountAfter(next, reply.likeCount);
-                    reply.liked = next == ReplyReaction.LIKE;
-                    reply.disliked = next == ReplyReaction.DISLIKE;
-                }
-                if (index >= 0) notifyItemChanged(isDetail && index == 0 ? 0 : index + 1);
-                MsgUtil.showMsg(label + (result == 0 ? "成功" : "失败"));
+                boolean sameAccount = NetWorkUtil.isCurrentReadAccount(mid, generation);
+                onReactionResult(rpid, button, action, result == 0, sameAccount);
+                if (sameAccount) MsgUtil.showMsg(label + (result == 0 ? "成功" : "失败"));
             });
         });
+    }
+
+    // A refresh can replace Reply objects while the request is in flight. Resolve by ID on the UI thread.
+    void onReactionResult(long rpid, ReplyReaction button, int action, boolean success, boolean sameAccount) {
+        pendingReactionIds.remove(rpid);
+        for (int index = 0; index < replyList.size(); index++) {
+            Reply row = replyList.get(index);
+            if (row == null || row.rpid != rpid) continue;
+            if (success && sameAccount) {
+                ReplyReaction before = ReplyReaction.fromFlags(row.liked, row.disliked);
+                ReplyReaction after = before.afterSuccess(button, action);
+                // If the refresh already saw the result, before == after and the count is unchanged.
+                row.likeCount = before.likeCountAfter(after, row.likeCount);
+                row.liked = after == ReplyReaction.LIKE;
+                row.disliked = after == ReplyReaction.DISLIKE;
+            }
+            notifyItemChanged(isDetail && index == 0 ? 0 : index + 1);
+            return;
+        }
     }
 
     /**
