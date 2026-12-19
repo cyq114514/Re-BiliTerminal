@@ -1,0 +1,49 @@
+name: Qookie 161 device probe
+on:
+  push:
+    branches: [probe/qookie-161-525bf09d]
+permissions:
+  contents: read
+concurrency:
+  group: probe-161
+  cancel-in-progress: true
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: |
+          git diff --exit-code 9762c880d766c753f950271a8a2130f3d0f96113 HEAD -- . ':!app/src/androidTest/**' ':!.github/workflows/probe-161.yml'
+          bash scripts/ci-prepare-sdk.sh
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+          sudo chmod 666 /dev/kvm
+          cat > probe.sh <<'SCRIPT'
+          set -eu
+          trap 'timeout 10 adb logcat -d -s Probe161:I TestRunner:E AndroidRuntime:E || true' EXIT
+          adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
+          adb shell svc power stayon true
+          adb install -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          timeout 240 adb shell am instrument -w -e class com.RobinNotBad.BiliClient.ui.Qookie161Probe com.RobinNotBad.BiliClient.re.test.test/androidx.test.runner.AndroidJUnitRunner | tee results
+          grep -F 'OK (2 tests)' results
+          SCRIPT
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 28
+          arch: x86
+          target: default
+          profile: Nexus One
+          disable-animations: false
+          emulator-boot-timeout: 360
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot -no-boot-anim
+          script: bash probe.sh
