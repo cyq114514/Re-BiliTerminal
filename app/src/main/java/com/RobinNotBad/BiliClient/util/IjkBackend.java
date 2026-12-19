@@ -31,7 +31,7 @@ public final class IjkBackend {
     }
 
     static boolean dashDefault(int sdk) {
-        return supportsDash(sdk);
+        return false;
     }
 
     public static boolean useIndexedDash() {
