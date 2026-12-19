@@ -57,6 +57,21 @@ public class LiveOriginProbeTest {
         assertFalse(line.contains("TEST_secret"));
     }
 
+    @Test public void optionalProbeDoesNotRetryOrLeaveTheGlobalSlotHeldWhenThreadStartFails() {
+        HttpUrl allowed = LiveOriginProbe.target("https://fixture.bilivideo.com/live.flv");
+        java.util.concurrent.atomic.AtomicInteger launches = new java.util.concurrent.atomic.AtomicInteger();
+        assertFalse(new LiveOriginProbe().start(allowed, LiveOriginProbe.InputScheme.https, -10000, task -> {
+            launches.incrementAndGet();
+            throw new OutOfMemoryError("fixture pthread_create");
+        }));
+        assertEquals(1, launches.get());
+        assertFalse(new LiveOriginProbe().start(allowed, LiveOriginProbe.InputScheme.https, -10000, task -> {
+            launches.incrementAndGet();
+            throw new SecurityException("fixture launcher denied");
+        }));
+        assertEquals(2, launches.get());
+    }
+
     @Test public void nativeEioBeforeStatusDiffersFromHttpErrorsAndMissingEvidence() {
         LiveOpenEvidence nativeEvent = new LiveOpenEvidence();
         assertFalse(nativeEvent.sawIoBeforeStatus());

@@ -34,15 +34,24 @@ import okhttp3.Response;
 final class LiveOriginProbe {
     private static final AtomicBoolean BUSY = new AtomicBoolean();
     private static final long TIMEOUT_MS = 6000L;
+    interface WorkerStarter { void start(Runnable task); }
+    private static final WorkerStarter START_DAEMON = task -> {
+        Thread worker = new Thread(task, "live-origin-diagnostic");
+        worker.setDaemon(true);
+        worker.start();
+    };
     private volatile Call call;
     private volatile boolean closed;
 
     static HttpUrl target(String url) {
         HttpUrl parsed = url == null ? null : HttpUrl.parse(url);
-        if (parsed == null || !parsed.isHttps() || !parsed.encodedUsername().isEmpty()
-                || !parsed.encodedPassword().isEmpty() || parsed.encodedFragment() != null
-                || !NetWorkUtil.isBilibiliHost(parsed.host())) return null;
-        return parsed;
+        return allowed(parsed) ? parsed : null;
+    }
+
+    private static boolean allowed(HttpUrl parsed) {
+        return parsed != null && parsed.isHttps() && parsed.encodedUsername().isEmpty()
+                && parsed.encodedPassword().isEmpty() && parsed.encodedFragment() == null
+                && NetWorkUtil.isBilibiliHost(parsed.host());
     }
 
     enum InputScheme {
@@ -56,13 +65,17 @@ final class LiveOriginProbe {
     }
 
     boolean start(HttpUrl target, InputScheme inputScheme, int nativeState) {
-        if (target == null || target(target.toString()) == null || !BUSY.compareAndSet(false, true)) return false;
-        Thread worker = new Thread(() -> run(target, inputScheme, nativeState), "live-origin-diagnostic");
-        worker.setDaemon(true);
+        return start(target, inputScheme, nativeState, START_DAEMON);
+    }
+
+    boolean start(HttpUrl target, InputScheme inputScheme, int nativeState, WorkerStarter starter) {
+        if (!allowed(target) || !BUSY.compareAndSet(false, true)) return false;
         try {
-            worker.start();
+            starter.start(() -> run(target, inputScheme, nativeState));
             return true;
-        } catch (RuntimeException cannotStart) {
+        } catch (RuntimeException | OutOfMemoryError cannotStart) {
+            // Android can throw OOM on pthread_create even without a Java heap error.
+            // This optional diagnostic must not crash playback, retry, or log in this path.
             BUSY.set(false);
             return false;
         }
@@ -75,11 +88,12 @@ final class LiveOriginProbe {
     }
 
     private void run(HttpUrl target, InputScheme inputScheme, int nativeState) {
-        Timing timing = new Timing();
+        Timing timing = null;
         String result = "internal";
         int status = 0;
         try {
             if (closed) return;
+            timing = new Timing();
             // Use Android's standard proxy/DNS and verified TLS (including the existing API <=22
             // socket compatibility). Do not use the account client, cookies, or its redirect logic.
             OkHttpClient transport = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
@@ -106,11 +120,18 @@ final class LiveOriginProbe {
             if (status == 0) result = failure(e);
         } catch (RuntimeException ignored) {
             // Exception messages may contain signed paths; do not emit them.
+        } catch (OutOfMemoryError noResources) {
+            timing = null; // Do not allocate an error report when the diagnostic runs out of resources.
         } finally {
             call = null;
-            BUSY.set(false);
-            if (!closed && NetWorkUtil.HTTP_TRACE) Logu.httpTrace(timing.summary(inputScheme,
-                    target.port() != 443, nativeState, status, result));
+            try {
+                if (timing != null && !closed && NetWorkUtil.HTTP_TRACE)
+                    Logu.httpTrace(timing.summary(inputScheme, target.port() != 443, nativeState, status, result));
+            } catch (OutOfMemoryError ignored) {
+                // Optional report only.
+            } finally {
+                BUSY.set(false);
+            }
         }
     }
 
