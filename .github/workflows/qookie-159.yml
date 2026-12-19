@@ -1,0 +1,102 @@
+name: Qookie 159 review
+on:
+  push:
+    branches: [fix/qookie-159-review-cloud]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: bash scripts/ci-prepare-sdk.sh
+      - run: |
+          sed -i 's@mirrors.cloud.tencent.com/gradle/@services.gradle.org/distributions/@' gradle/wrapper/gradle-wrapper.properties
+          ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+          mkdir apks
+          cp app/build/outputs/apk/debug/app-debug.apk apks/app.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apks/wheel.apk
+          ./gradlew :app:assembleDebugAndroidTest --stacktrace
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apks/smoke.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review-apks
+          path: apks
+          retention-days: 3
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: bash scripts/ci-prepare-sdk.sh
+      - run: |
+          sed -i 's@mirrors.cloud.tencent.com/gradle/@services.gradle.org/distributions/@' gradle/wrapper/gradle-wrapper.properties
+          ./gradlew :app:testDebugUnitTest --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jvm-results
+          path: app/build/test-results/testDebugUnitTest
+          retention-days: 3
+  device:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 19, target: default, profile: 'Nexus One'}
+          - {api: 21, target: default, profile: 'Nexus One'}
+          - {api: 28, target: android-wear, profile: wearos_small_round}
+          - {api: 28, target: android-wear, profile: wearos_square}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: review-apks
+          path: apks
+      - name: Prepare KVM and review assertions
+        run: |
+          sudo chmod 666 /dev/kvm
+          cat > review.sh <<'SCRIPT'
+          set -euo pipefail
+          trap 'adb logcat -d -t 400' ERR
+          adb shell input keyevent 82
+          adb install -r -t apks/app.apk
+          adb install -r -t apks/wheel.apk
+          testpkg=com.RobinNotBad.BiliClient.re.test.test
+          timeout 180 adb shell am instrument -w -e suite wheel "$testpkg/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tee wheel.log
+          grep -F "PASS wheel SDK $1" wheel.log
+          if [ "$1" = 28 ]; then
+            adb uninstall "$testpkg"
+            adb install -r -t apks/smoke.apk
+            suite=com.RobinNotBad.BiliClient.ui.UiSmokeTest
+            timeout 480 adb shell am instrument -w -e class "$suite#qookieMenuPagesAndOpensSettingsOnRoundOnly,$suite#favoriteVideoPage" "$testpkg/androidx.test.runner.AndroidJUnitRunner" | tee smoke.log
+            grep -F 'OK (2 tests)' smoke.log
+          fi
+          SCRIPT
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86
+          profile: ${{ matrix.profile }}
+          disable-animations: false
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot -no-boot-anim
+          script: bash review.sh ${{ matrix.api }}
