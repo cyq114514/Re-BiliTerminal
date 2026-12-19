@@ -212,6 +212,10 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
         < "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
     rm -rf -- "$FIXTURE_DIR"
     TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest)
+    if [[ "${GITHUB_HEAD_REF:-}" == fix/live-verified-https-transport && "$UI_DEVICE_ID" == small-phone ]]; then
+        stage "characterize verified native HTTPS versus Java relay"
+        bash scripts/live-https-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-https"
+    fi
 fi
 case "$UI_DEVICE_ID" in
     round-watch|square-watch)
