@@ -211,7 +211,7 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     adb shell -T "run-as $PKG sh -c 'cat > files/player-battery-audio-fixture.mp4'" \
         < "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
     rm -rf -- "$FIXTURE_DIR"
-    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest)
+    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest PlayerResourceGrowthDeviceTest)
     if [[ "${GITHUB_HEAD_REF:-}" == fix/live-verified-java-recovery && "$UI_DEVICE_ID" == small-phone ]]; then
         stage "play live FLV and sliding HLS through verified Java recovery"
         bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-recovery"
@@ -222,7 +222,7 @@ case "$UI_DEVICE_ID" in
         adb shell dumpsys battery unplug >/dev/null
         # 边缘动效尊重系统「移除动画」；保留转场为 0，只恢复属性动画比例。
         adb shell settings put global animator_duration_scale 1
-        TEST_CLASSES+=(WearEdgeMotionDeviceTest UserInfoRotaryDeviceTest)
+        TEST_CLASSES+=(WearEdgeMotionDeviceTest UserInfoRotaryDeviceTest RoundInsetLayoutLoopDeviceTest)
         if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
             TEST_CLASSES+=(PlayerLayoutEditorDeviceTest)
             if [[ "$UI_DEVICE_ID" == round-watch ]]; then

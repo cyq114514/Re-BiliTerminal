@@ -118,6 +118,7 @@
 | --- | --- |
 | [audit/](audit/) | 21 份一次性审计：`ui-audit-20261105/`（12 份）、`ui-adaptation-audit-20261107/`（2 份）、番剧/第三方源/弹幕/收藏夹/主题等专项 |
 | [audit/piliplus-home-recommendation-audit.md](audit/piliplus-home-recommendation-audit.md) | 首页推荐改造的 79KB 详细审计 |
+| [audit/UI卡死与ANR专项审计-20261220.md](audit/UI卡死与ANR专项审计-20261220.md) | 2026-12-20 UI 卡死/ANR 专项：真机崩溃日志、圆屏布局风暴、Qookie 每 tick 重排/热区、播放器线程累积（Draft PR #181） |
 | [screens/](screens/) | 39 张历史截图（约 24.7MB）。**仅风格参考，不能当当前 UI 的证据**（最新审计自述为「历史遗留」） |
 
 ## 阅读注意
