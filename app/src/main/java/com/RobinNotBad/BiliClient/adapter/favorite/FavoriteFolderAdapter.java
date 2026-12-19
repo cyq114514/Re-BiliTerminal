@@ -14,10 +14,12 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteAggregateActivity;
 import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteVideoListActivity;
 import com.RobinNotBad.BiliClient.activity.user.favorite.FavouriteOpusListActivity;
 import com.RobinNotBad.BiliClient.model.FavoriteFolder;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
@@ -43,6 +45,8 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     private static final int TYPE_CREATE = 0;
     private static final int TYPE_FOLDER = 1;
     private static final int TYPE_OPUS = 2;
+    private static final int TYPE_AGGREGATE = 3;
+    private final long aggregateAccountGeneration = NetWorkUtil.getAccountGeneration();
 
     public interface OnLongClickListener {
         void onLongClick(int position);
@@ -85,8 +89,12 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
         return !readOnly;
     }
 
+    private boolean showAggregateEntry() {
+        return !readOnly && mid > 0;
+    }
+
     private int folderStart() {
-        return showCreateEntry() ? 1 : 0;
+        return (showCreateEntry() ? 1 : 0) + (showAggregateEntry() ? 1 : 0);
     }
 
     private int opusPosition() {
@@ -97,6 +105,8 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     public int getItemViewType(int position) {
         if (showCreateEntry() && position == 0) {
             return TYPE_CREATE;
+        } else if (showAggregateEntry() && position == 1) {
+            return TYPE_AGGREGATE;
         } else if (showOpusEntry() && position == opusPosition()) {
             return TYPE_OPUS;
         } else {
@@ -107,7 +117,7 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     @NonNull
     @Override
     public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        if (viewType == TYPE_CREATE) {
+        if (viewType == TYPE_CREATE || viewType == TYPE_AGGREGATE) {
             View view = LayoutInflater.from(this.context).inflate(R.layout.cell_create_folder_button, parent, false);
             PressFeedback.install(view);
             return new CreateButtonHolder(view);
@@ -125,6 +135,14 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
             return;
         if (holder instanceof CreateButtonHolder) {
             CreateButtonHolder createHolder = (CreateButtonHolder) holder;
+            if (getItemViewType(position) == TYPE_AGGREGATE) {
+                createHolder.text.setText(R.string.favorite_aggregate_title);
+                createHolder.itemView.setOnClickListener(v ->
+                        context.startActivity(new Intent(context, FavoriteAggregateActivity.class)
+                                .putExtra(FavoriteAggregateActivity.EXTRA_MID, mid)
+                                .putExtra(FavoriteAggregateActivity.EXTRA_GENERATION, aggregateAccountGeneration)));
+                return;
+            }
             createHolder.itemView.setOnClickListener(v -> {
                 if (onCreateClickListener != null) {
                     onCreateClickListener.onCreateClick();
@@ -189,6 +207,7 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
         int count = folderSize();
         if (showCreateEntry()) count++;
         if (showOpusEntry()) count++;
+        if (showAggregateEntry()) count++;
         return count;
     }
 
