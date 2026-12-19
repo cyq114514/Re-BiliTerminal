@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.player;
 
+import com.RobinNotBad.BiliClient.source.play.LiveHttpsRelay;
+
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Locale;
@@ -13,13 +15,14 @@ final class LiveRouteAttempt {
     private int retries;
     private String firstKind;
     private boolean firstNativeFailure;
+    private String javaRoute;
 
     LiveRouteAttempt(List<String> trustedAlternates) {
         this.trustedAlternates = new LinkedHashSet<>(trustedAlternates);
     }
 
     String takeAlternate(String current, boolean prepared, boolean nativeFailure, long elapsedMs) {
-        if (prepared || retries >= 2) return null;
+        if (prepared || retries >= 2 || javaRoute != null) return null;
         String kind = mediaKind(current);
         for (String url : trustedAlternates) {
             if (url.equals(current)) continue;
@@ -75,5 +78,20 @@ final class LiveRouteAttempt {
         return what == -10000 || extra == -10000;
     }
 
-    void resetForManualRetry() { retries = 0; firstKind = null; firstNativeFailure = false; }
+    /** Only called after existing alternate selection is exhausted; never substitute a different URL. */
+    boolean claimJava(String current, boolean prepared, boolean nativeIoBeforeStatus) {
+        if (prepared || !nativeIoBeforeStatus || javaRoute != null || !trustedAlternates.contains(current)
+                || !LiveHttpsRelay.supports(current)) return false;
+        javaRoute = current;
+        return true;
+    }
+
+    boolean usesJava(String current) { return javaRoute != null && javaRoute.equals(current); }
+
+    void resetForManualRetry() {
+        retries = 0;
+        firstKind = null;
+        firstNativeFailure = false;
+        javaRoute = null;
+    }
 }

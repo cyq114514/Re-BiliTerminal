@@ -69,6 +69,28 @@ public class LiveRouteAttemptTest {
         assertFalse(LiveRouteAttempt.isFastOpen(3001));
     }
 
+    @Test public void javaRecoveryIsSingleUseExactRouteAndOnlyForPreHeaderNativeFailure() {
+        String selected = "https://a.bilivideo.com/a.flv?proof=one";
+        String alternate = "https://b.bilivideo.com/b.flv?proof=two";
+        String hls = "https://b.bilivideo.com/b.m3u8?proof=three";
+        LiveRouteAttempt t = new LiveRouteAttempt(Arrays.asList(selected, alternate, hls));
+        assertEquals(alternate, t.takeAlternate(selected, false, true, 100));
+        assertEquals(hls, t.takeAlternate(alternate, false, true, 100));
+        assertNull(t.takeAlternate(hls, false, true, 100));
+        assertFalse(t.claimJava(hls, true, true));
+        assertFalse(t.claimJava(hls, false, false));
+        assertFalse(t.claimJava(hls.replace("three", "changed"), false, true));
+        assertTrue(t.claimJava(hls, false, true));
+        assertTrue(t.usesJava(hls));
+        assertFalse(t.usesJava(alternate));
+        assertFalse(t.claimJava(hls, false, true));
+        assertFalse(t.claimJava(alternate, false, true));
+        assertNull(t.takeAlternate(hls, false, true, 100));
+        t.resetForManualRetry();
+        assertFalse(t.usesJava(hls));
+        assertEquals(selected, t.takeAlternate(hls, false, true, 100));
+    }
+
     @Test public void recognizesNativeReportInEitherErrorCodeField() {
         assertTrue(LiveRouteAttempt.isNativeOpenFailure(-10000, 0));
         assertTrue(LiveRouteAttempt.isNativeOpenFailure(1, -10000));
