@@ -79,6 +79,7 @@ public final class SettingsEntryCheck {
                 .loadClass("com.RobinNotBad.BiliClient.util.SharedPreferencesUtil")
                 .getMethod("getSharedPreferences").invoke(null);
         if (prefs.contains("player_dash_manual_v2") || prefs.contains("player_dash_core")
+                || prefs.getBoolean("player_dash_parallel_prefetch", false)
                 || prefs.getBoolean("player_dash_core_diagnostics", false)
                 || !Boolean.FALSE.equals(helper.getMethod("dashEnabled").invoke(null))
                 || !Boolean.FALSE.equals(helper.getMethod("useIndexedDash").invoke(null))) {
