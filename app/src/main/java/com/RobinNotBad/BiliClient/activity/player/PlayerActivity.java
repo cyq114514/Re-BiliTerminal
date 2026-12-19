@@ -240,6 +240,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean refreshingSource;
     private long prepareStarted;
     private boolean waitingForFrame;
+    private final FirstFrameLoading firstFrameLoading = new FirstFrameLoading(
+            new Handler(Looper.getMainLooper()), this::hideLoadingIfIdle);
     /** 定时关闭到期时刻（elapsedRealtime，0 = 未启用）；视频播放归本页所有，到点直接 finish() */
     private long sleepTimerDeadline = 0;
     private final Runnable sleepTimerRunnable = () -> {
@@ -266,6 +268,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private DashPlaybackSelection indexedDash;
     private IndexedDashCore indexedDashCore;
     private DashCoreTrace dashCoreTrace;
+
+    private long dashStartupPositionMs() {
+        if (pendingExplicitSeekMs > 0) return pendingExplicitSeekMs;
+        boolean explicit = pendingProgressHint != null && !pendingProgressHint.isEmpty();
+        return progress_history > 5 && (explicit || SharedPreferencesUtil.getBoolean("player_from_last", true))
+                ? progress_history : 0;
+    }
 
     private static IndexedDashCore.Track coreTrack(DashPlaybackSelection.Track track) {
         return new IndexedDashCore.Track(track.urls, track.bandwidth, track.codecs, track.initialization, track.indexRange);
@@ -1027,6 +1036,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             SharedPreferencesUtil.putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, uiStyle);
         }
         if (uiStyle < 0 || uiStyle > 2) uiStyle = 0;
+        uiStyle = com.RobinNotBad.BiliClient.util.RoundQookie.effectivePlayerStyle(
+                SharedPreferencesUtil.getSharedPreferences(), uiStyle);
         legacy_control_layout = (uiStyle == 1);
         qookie_layout = (uiStyle == 2);
         setContentView(legacy_control_layout ? R.layout.activity_player_legacy : R.layout.activity_player);
@@ -1299,7 +1310,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             videoMoveBy(0, 0);
             if (videoAspectKnown && isPrepared && video_width > 0 && video_height > 0
                     && right - left == video_width && bottom - top == video_height) {
-                videoAspectMask.setVisibility(View.GONE);
+                revealVideo();
             }
         });
         mDanmakuView = findViewById(R.id.sv_danmaku);
@@ -2827,6 +2838,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         batteryAudioSeekPlayer = null;
         batteryAudioSeekMs = -1;
         startup.cancel();
+        firstFrameLoading.cancel();
         waitingForFrame = false;
         cancelTextureResumeProbe();
         hasTextureFrame = false;
@@ -3409,7 +3421,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         final DashCoreTrace trace = dashCoreTrace;
                         try {
                             indexedDashCore = IndexedDashCore.start(coreTrack(indexedDash.video),
-                                    coreTrack(indexedDash.audio), videoDurationMs, trace == null ? null : trace::network);
+                                    coreTrack(indexedDash.audio), videoDurationMs, dashStartupPositionMs(),
+                                    trace == null ? null : trace::network);
                         } catch (IOException | RuntimeException error) {
                             dashCoreEvent("indexed_init_fallback", 0, 0, 0);
                         }
@@ -3460,6 +3473,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 finishPausedRepaint();
                 return;
             }
+            firstFrameLoading.finish();
             clearBuffering();
             if (isLiveMode) {
                 isPlaying = false;
@@ -3537,6 +3551,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             // 原片段自己也无法重开时交回现有错误/重试界面，不持续锁住切 P/清晰度。
             pendingInteractionRecovery = null;
             finishPausedRepaint();
+            firstFrameLoading.finish();
             clearBuffering();
             String EReport = "播放器可能遇到错误！\n错误码：" + what + "\n附加：" + extra;
             //日志里补上地址摘要（不带 query/token）与来源标记，toast 文案保持原样不变
@@ -3665,6 +3680,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     }
                     changeVideoSize();
                 }
+                updateFirstFrameLoading();
             } else if (what == IMediaPlayer.MEDIA_INFO_MEDIA_ACCURATE_SEEK_COMPLETE) {
                 // Demux acknowledgement alone can arrive before either stream has decoded
                 // a new sample. Wait for this event or actual seek rendering before stopping.
@@ -3917,8 +3933,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     () -> MsgUtil.showMsg("当前静音播放，可在内置播放器调音恢复"), 900));
         }
 
-        loading_info.setVisibility(View.GONE);
-        anim_loading.stop();
+        // prepared 只表示可以启动，首帧和画面布局可能都还没到。
+        if (!isAudioOnlyMode && !inBackground && pendingInteractionRewind == null
+                && pendingInteractionRecovery == null) {
+            firstFrameLoading.begin(useTextureView());
+            updateFirstFrameLoading();
+        } else {
+            hideLoadingIfIdle();
+        }
         isPlaying = true;
         btn_control.setImageResource(playIconRes(true));
         if (isLiveMode) btn_control.setVisibility(View.GONE);
@@ -4057,6 +4079,22 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
+    private void revealVideo() {
+        videoAspectMask.setVisibility(View.GONE);
+        updateFirstFrameLoading();
+    }
+
+    private void updateFirstFrameLoading() {
+        firstFrameLoading.update(videoAspectMask.getVisibility() == View.GONE,
+                hasTextureFrame, hasRenderedVideo);
+    }
+
+    private void hideLoadingIfIdle() {
+        if (bufferingOverlayVisible || firstFrameLoading.active()) return;
+        loading_info.setVisibility(View.GONE);
+        anim_loading.stop();
+    }
+
     private void showBuffering() {
         if ((!isOnlineVideo && !isLiveMode) || !isPrepared || !isPlaying
                 || pausedRepaintPlayer != null || isBuffering) return;
@@ -4084,8 +4122,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         if (!bufferingOverlayVisible) return;
         bufferingOverlayVisible = false;
-        loading_info.setVisibility(View.GONE);
-        anim_loading.stop();
+        hideLoadingIfIdle();
         loading_text1.setText("");
         if (danmakuPausedByBuffering && hasDanmaku && mDanmakuView != null
                 && isPlaying && !userPaused) {
@@ -4188,7 +4225,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //布局已稳定就把遮罩收掉（与下方 params 命中分支同语义）
             if (layout_video.getWidth() == video_width && layout_video.getHeight() == video_height
                     && !layout_video.isLayoutRequested()) {
-                videoAspectMask.setVisibility(View.GONE);
+                revealVideo();
             }
             return;
         }
@@ -4201,7 +4238,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             layout_video.setLayoutParams(params);
         } else if (layout_video.getWidth() == video_width && layout_video.getHeight() == video_height
                 && !layout_video.isLayoutRequested()) {
-            videoAspectMask.setVisibility(View.GONE);
+            revealVideo();
         }
         lastAppliedVideoWidth = video_width;
         lastAppliedVideoHeight = video_height;
@@ -6140,6 +6177,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         isPlaying = false;
         userPaused = true;
         midstreamWatchdog.resetObservation();
+        firstFrameLoading.finish();
         clearBuffering();
         //用户主动暂停后，缓冲期的"待恢复"标记作废，避免缓冲结束时把弹幕又拉起来
         danmakuPausedByBuffering = false;
@@ -7565,6 +7603,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 public void onSurfaceTextureUpdated(@NonNull SurfaceTexture surfaceTexture) {
                     if (surfaceTexture != mSurfaceTexture || ijkPlayer == null || !isPrepared) return;
                     hasTextureFrame = true;
+                    if (firstFrameLoading.active()) updateFirstFrameLoading();
                     textureFrameSerial++;
                     cancelTextureResumeProbe();
                     if (pausedRepaintPlayer != ijkPlayer || !pausedRepaintWaitForTexture) return;

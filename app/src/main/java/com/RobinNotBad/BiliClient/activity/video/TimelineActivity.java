@@ -29,14 +29,15 @@ public class TimelineActivity extends RefreshMainActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        //番剧分区统一：点标题栏返回。布局 activity_simple_main_refresh 被推荐/动态等页共用，
-        //不能改 XML 图标，只在本页把标题的箭头换成返回样式
-        setTopbarExit();
+        // 菜单跳转会关闭原页面。只有从子页进入才可直接 finish。
+        if ("timeline".equals(getIntent().getStringExtra("from")) || isTaskRoot()) {
+            setMenuClick();
+        } else {
+            setTopbarExit();
+            android.widget.TextView title = findViewById(R.id.pageName);
+            title.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.arrow_back, 0, 0, 0);
+        }
         setPageName("时间线");
-        android.widget.TextView pageName = findViewById(com.RobinNotBad.BiliClient.R.id.pageName);
-        if (pageName != null)
-            pageName.setCompoundDrawablesWithIntrinsicBounds(
-                    com.RobinNotBad.BiliClient.R.drawable.arrow_back, 0, 0, 0);
 
         dayInfoList = new ArrayList<>();
 

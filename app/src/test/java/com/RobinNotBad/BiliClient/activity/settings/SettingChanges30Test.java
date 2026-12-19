@@ -33,7 +33,7 @@ public class SettingChanges30Test {
     @Test
     public void themePageOnlyKeepsIntroAuthorAndPlayerEntry() {
         List<SettingSection> s = SettingQookieThemeActivity.buildSections(ctx());
-        assertEquals(8, s.size());
+        assertEquals(9, s.size());
         assertEquals("text", s.get(1).type);
         assertEquals("open", s.get(2).type);
         assertEquals("@qcumber100", s.get(2).name);
@@ -62,8 +62,22 @@ public class SettingChanges30Test {
         assertTrue("更多菜单设置入口应迁入", hasName(s, "更多菜单设置"));
         //测42：删除播放器设置页首张空的「播放器设置」标题卡片（其下无归属设置项）
         assertFalse("空的播放器设置标题卡片应删除", hasName(s, "播放器设置"));
-        assertEquals("随心按钮应为首张卡片", "title", s.get(0).type);
-        assertEquals("随心按钮", s.get(0).name);
+        //本轮：新增「启用」分组置顶，内含 qookie 播放器样式启用开关
+        assertEquals("启用分组应为首张卡片", "title", s.get(0).type);
+        assertEquals("启用", s.get(0).name);
+        SettingSection playerSwitch = null;
+        for (SettingSection sec : s) {
+            if ("switch_player_qookie".equals(sec.type)) playerSwitch = sec;
+        }
+        assertTrue("应有 qookie 播放器启用开关(type=switch_player_qookie)", playerSwitch != null);
+        assertEquals("启用开关应绑定 PLAYER_UI_STYLE 作为数据源",
+                SharedPreferencesUtil.PLAYER_UI_STYLE, playerSwitch.id);
+        //严格审查：重复的「图标颜色随主题色」开关只保留一条
+        int followThemeCount = 0;
+        for (SettingSection sec : s) {
+            if (SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME.equals(sec.id)) followThemeCount++;
+        }
+        assertEquals("图标颜色随主题色开关不应重复", 1, followThemeCount);
     }
 
     @Test

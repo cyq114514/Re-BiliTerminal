@@ -26,10 +26,11 @@ public class SettingQookiePrivateMsgActivity extends RefreshListActivity {
         List<SettingSection> list = new ArrayList<>();
         list.add(new SettingSection("title", "私信设置", "", "", ""));
 
-        //启用总开关：与 PrivateMsgActivity 消费的 QOOKIE_PM_COMPOSE_ENABLE 一致，默认关
+        //私信样式开关：与 PrivateMsgActivity 消费的 QOOKIE_PM_COMPOSE_ENABLE 一致，默认关。
+        //需先在主设置页打开 qookie 主题（总许可），非圆屏同样可用；开启后私信页显示弓形输入样式。
         list.add(new SettingSection("switch", "启用 qookie 私信样式",
                 SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE,
-                "开启后私信页在圆屏 + qookie 主题下显示图纸弓形输入样式；需同时满足圆屏与 qookie 主题，默认关",
+                "需先在「qookie 主题设置」打开主题总开关；开启后私信页显示图纸弓形输入样式（非圆屏同样可用），默认关",
                 "false"));
 
         list.add(new SettingSection("divider",

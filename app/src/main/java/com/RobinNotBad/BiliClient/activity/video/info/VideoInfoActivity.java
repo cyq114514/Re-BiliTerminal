@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.ImageView;
+import android.widget.RelativeLayout;
 
 import androidx.fragment.app.Fragment;
 import androidx.viewpager.widget.ViewPager;
@@ -102,6 +103,21 @@ public class VideoInfoActivity extends BaseActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        View home = findViewById(R.id.home_btn);
+        if (home != null && home.getVisibility() == View.VISIBLE) {
+            // 时钟居中时让首页键靠右，避免和标题挤在时钟左侧。
+            boolean centered = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.TIME_CENTER_TITLE, false);
+            RelativeLayout.LayoutParams icon = (RelativeLayout.LayoutParams) home.getLayoutParams();
+            icon.addRule(RelativeLayout.START_OF, centered ? 0 : R.id.timeText);
+            icon.addRule(RelativeLayout.ALIGN_PARENT_END, centered ? RelativeLayout.TRUE : 0);
+            home.setLayoutParams(icon);
+            View label = findViewById(R.id.pageName);
+            RelativeLayout.LayoutParams title = (RelativeLayout.LayoutParams) label.getLayoutParams();
+            int anchor = centered ? R.id.timeText : R.id.home_btn;
+            title.addRule(RelativeLayout.START_OF, anchor);
+            title.addRule(RelativeLayout.LEFT_OF, anchor);
+            label.setLayoutParams(title);
+        }
         View top = findViewById(R.id.top);
         if (top == null || detailTitleLongPressHost == top || top.isLongClickable()) return;
         if (!closeDetailsByTitle() && !legacyMenuByTitle()) return;

@@ -27,7 +27,6 @@ import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.RoundQookie;
-import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.google.android.material.radiobutton.MaterialRadioButton;
@@ -50,11 +49,17 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             put("divider", -1);
             put("title", -2);
             put("switch", 0);
+            //开关式整数：外观同普通开关，但读写 int（开=1 / 关=0），供历史以 int 存储的样式项改用开关 UI，
+            //消费端与历史值均无需改动（如 qookie 菜单样式 0=轮盘 / 1=扇叶）。
+            put("switch_int", 0);
+            //qookie 播放器样式启用开关：状态由 PLAYER_UI_STYLE 派生（2=启用 / 0=新版），
+            //写入走 RoundQookie.setStyle，与其它样式入口共用同一数据源，不与主题总许可耦合。
+            put("switch_player_qookie", 0);
             //带警告的开关：复用 SwitchHolder，只是在切换时先弹确认。
             //必须登记进 typeMap —— getItemViewType 直接对 get() 的结果拆箱，
             //未登记的类型会返回 null 并在这里 NPE
             put("switch_warn", 0);
-            //qookie 主题全局开关：开启需圆屏/圆屏适配，并联动 PLAYER_UI_STYLE
+            //qookie 主题全局开关：任何设备均可开启，仅作总许可，不默认改任何具体样式
             put("switch_qookie_global", 0);
             put("choose", 1);
             //弹窗式选择：外观同 open 卡片，点击弹单选对话框（选项多时不占页面空间）
@@ -188,35 +193,46 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             }
             switchMaterial.setText(settingSection.name);
             final String[] warn = warnMessages(settingSection);
+            final boolean intSwitch = "switch_int".equals(settingSection.type);
+            final boolean playerQookieSwitch = "switch_player_qookie".equals(settingSection.type);
             switchMaterial.setOnCheckedChangeListener(null);
-            switchMaterial.setChecked(SharedPreferencesUtil.getBoolean(settingSection.id,
-                    Boolean.parseBoolean(settingSection.defaultValue)));
+            //qookie 播放器开关：状态直接由播放器样式派生（2=启用），无独立开关键，杜绝双写源不一致。
+            if (playerQookieSwitch) {
+                switchMaterial.setChecked(SharedPreferencesUtil.getInt(
+                        SharedPreferencesUtil.PLAYER_UI_STYLE, 0) == 2);
+            } else if (intSwitch) {
+                //开关式整数：仅 int==1 视为开，与消费端 MenuActivity 的 `style==1?扇叶:轮盘` 完全一致。
+                //历史 input_int 若存过 2/3 等非法值，这里显示关、消费端也走轮盘，闭环不打架。
+                switchMaterial.setChecked(SharedPreferencesUtil.getInt(settingSection.id,
+                        safeParseInt(settingSection.defaultValue)) == 1);
+            } else {
+                switchMaterial.setChecked(SharedPreferencesUtil.getBoolean(settingSection.id,
+                        Boolean.parseBoolean(settingSection.defaultValue)));
+            }
             switchMaterial.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                //qookie 主题全局开关：开启需满足「圆屏设备 或 已开圆屏适配」，
-                //并联动播放器样式（开=2 qookie，关=0 新版）。逻辑从界面设置页迁来。
+                //qookie 主题全局开关：任何设备均可开启，仅作为"允许使用 qookie 样式"的总许可。
+                //开启时不默认打开播放器/菜单/私信等任何具体样式——那些由各自设置页单独控制；
+                //关闭时只撤销许可，不改动用户已选的具体样式（尊重手动选择）。
                 if ("switch_qookie_global".equals(settingSection.type)) {
-                    if (isChecked) {
-                        boolean roundDevice = ScreenProfile.isRoundScreen(switchMaterial.getContext());
-                        boolean roundAdapt = SharedPreferencesUtil.getBoolean(
-                                ScreenProfile.KEY_ROUND_ENABLED, false);
-                        if (!roundDevice && !roundAdapt) {
-                            //数据未落库，按存储值重新 bind 把开关拨回去
-                            bind(settingSection);
-                            MsgUtil.showMsg("qookie 主题仅支持圆屏设备\n请打开「圆屏适配」后再试");
-                            return;
-                        }
-                        RoundQookie.setStyle(SharedPreferencesUtil.getSharedPreferences(), 2);
-                        MsgUtil.showMsg("已启用 qookie 主题\n重进播放页生效");
-                    } else {
-                        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false);
-                        if (SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 0) == 2)
-                            SharedPreferencesUtil.putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 0);
-                        MsgUtil.showMsg("已关闭 qookie 主题\n重进播放页生效");
-                    }
+                    SharedPreferencesUtil.putBoolean(
+                            SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, isChecked);
+                    MsgUtil.showMsg(isChecked
+                            ? "已启用 qookie 主题\n可到各设置页开启具体样式"
+                            : "已关闭 qookie 主题");
                     return;
                 }
                 if (warn == null) {
-                    SharedPreferencesUtil.putBoolean(settingSection.id, isChecked);
+                    if (playerQookieSwitch) {
+                        //写入走统一入口：开=2(qookie 表盘) / 关=0(新版控制栏)，只动播放器样式，
+                        //不碰主题总许可——避免把已开的菜单/私信样式连带关掉（历史闭环缺陷）。
+                        com.RobinNotBad.BiliClient.util.RoundQookie.setStyle(
+                                SharedPreferencesUtil.getSharedPreferences(), isChecked ? 2 : 0);
+                        MsgUtil.showMsg(isChecked ? "已启用 qookie 播放器样式" : "已关闭 qookie 播放器样式");
+                    } else if (intSwitch) {
+                        SharedPreferencesUtil.putInt(settingSection.id, isChecked ? 1 : 0);
+                    } else {
+                        SharedPreferencesUtil.putBoolean(settingSection.id, isChecked);
+                    }
                     //重新打开「启动时检查更新」：清掉此前的「忽略此版本」并重置节流，
                     //否则用户会看到开关拨上去了却仍然没有任何提示（2026-11-21 反馈）
                     if (isChecked && SharedPreferencesUtil.UPDATE_CHECK_ON_START.equals(settingSection.id)) {
@@ -226,6 +242,16 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 }
                 showWarnConfirm(settingSection, isChecked, isChecked ? warn[0] : warn[1]);
             });
+        }
+
+        /** 开关式整数的默认值安全解析：非法/空值回落到 0，避免历史脏 defaultValue 导致 NumberFormatException。 */
+        private static int safeParseInt(String value) {
+            if (value == null) return 0;
+            try {
+                return Integer.parseInt(value.trim());
+            } catch (NumberFormatException e) {
+                return 0;
+            }
         }
 
         /**
@@ -629,7 +655,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 
             itemView.setOnClickListener(v -> {
                 if (strings == null || strings.length == 0) return;
-                final int checked = current;
+                final int checked = currentIndex(SharedPreferencesUtil.getInt(settingSection.id, stored),
+                        values, mapped, strings.length);
                 new AdaptiveDialog.Builder(v.getContext())
                         .setTitle(settingSection.name)
                         .setSingleChoiceItems(strings, checked, (dialog, which) -> {

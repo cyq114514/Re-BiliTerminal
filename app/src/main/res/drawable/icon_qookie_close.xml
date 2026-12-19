@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- qookie 主菜单中心关闭键图标：与周围按钮图标同一套矢量风格（24dp/960 viewport）。
+     两条圆头斜线构成 X，pathData 用 stroke 方式无法在 vector 里直接描边，故用两条粗线段路径，
+     fillColor 由代码按主题色 tint（选中态用主题色突出，常态用按钮图标白）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M6,6 L18,18"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M18,6 L6,18"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round" />
+</vector>

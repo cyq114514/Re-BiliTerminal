@@ -5,6 +5,8 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
@@ -107,6 +109,10 @@ public class UiSmokeTest {
             // 部分 Wear 镜像不支持唤醒；host 已通过 KEYCODE_WAKEUP/dismiss-keyguard 兜底
         }
         device.waitForIdle(1000);
+        // Wear 的 sys.boot_completed 可能早于系统启动遮罩消失，首个用例会被表盘抢走焦点。
+        if (context.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)) {
+            assertTrue("Wear OS 启动画面未消失", device.wait(Until.gone(By.textStartsWith("Starting")), 45000));
+        }
 
         SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
         boolean round = context.getResources().getConfiguration().isScreenRound();
@@ -188,7 +194,9 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         };
         try {
             // Guest login occupies index 0; Settings is first on page 2, after five public pages.
-            assertTrue(prefs.edit().remove(SharedPreferencesUtil.QOOKIE_MENU_ENABLE)
+            //主题总许可与菜单样式分开写：setStyle 只管播放器样式，不再顺带写许可位。
+            assertTrue(prefs.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true)
+                    .putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true)
                     .putInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0)
                     .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
                     .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true)
@@ -201,12 +209,12 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     .putBoolean("menu_short_video", true).putBoolean("menu_bangumi", true)
                     .commit());
             RoundQookie.setStyle(prefs, 2);
-            assertTrue("全新启用 Qookie 必须打开轮盘偏好",
+            //主题总开关只作许可；菜单样式由用户在设置页主动开启（此处显式打开）。
+            assertTrue("主题许可 + 主动开启菜单样式后应启用轮盘",
                     prefs.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false));
             Intent intent = new Intent(context, MenuActivity.class);
-            if (!round) {
-                assertSquareStandardMenu(name);
-            } else try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
+            //新语义：非圆屏也能用轮盘，不再按 round 分流，统一验证轮盘交互。
+            try (ActivityScenario<MenuActivity> scenario = ActivityScenario.launch(intent)) {
                 Field page = MenuActivity.class.getDeclaredField("wheelPage");
                 page.setAccessible(true);
                 int[] target = new int[2];
@@ -672,19 +680,26 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         // 真实手表不支持横竖屏切换，记为 SKIP（报告中可见），手机设备必须通过。
         Assume.assumeFalse("Wear OS 不执行横竖屏测试",
                 context.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH));
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        boolean hadKey = prefs.contains("ui_landscape");
+        boolean previous = prefs.getBoolean("ui_landscape", false);
         try {
+            prefs.edit().putBoolean("ui_landscape", true).commit();
             device.setOrientationLeft();
             wake();
             SystemClock.sleep(1200);
             Intent intent = new Intent(context, SettingMainActivity.class);
             try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
                 assertRootVisible("settings-landscape", scenario, 8000);
+                assertTrue("设置页未切到横屏", device.getDisplayWidth() > device.getDisplayHeight());
                 capture("settings-landscape");
             }
         } catch (Throwable t) {
             capture("settings-landscape-FAILED");
             throw t;
         } finally {
+            if (hadKey) prefs.edit().putBoolean("ui_landscape", previous).commit();
+            else prefs.edit().remove("ui_landscape").commit();
             try {
                 device.setOrientationNatural();
                 device.unfreezeRotation();
@@ -727,11 +742,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             if (device.hasObject(By.clazz("android.widget.EditText"))) device.pressBack();
             assertTrue("搜索弹窗关闭", device.wait(Until.gone(By.clazz("android.widget.EditText")), 6000));
 
-            scenario.onActivity(activity -> {
-                injectFakeFavorites(activity);
-                // 圆屏上键盘关闭前后可用高度变化，先把起点固定到列表顶部再检查可见性。
-                favoriteLayout(activity).scrollToPositionWithOffset(0, 0);
-            });
+            device.waitForIdle(1500);
+            scenario.onActivity(this::injectFakeFavorites);
+            // 键盘收起和数据刷新会改变表头锚点，初始定位与回顶都只用触摸。
+            device.waitForIdle(1500);
+            swipeFavoriteListUntil(scenario, true);
             awaitFavoriteSearchVisibility(scenario, true);
             scenario.onActivity(activity -> {
                 assertRoundSafe("favorite-video-header", activity);
@@ -762,6 +777,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 assertNotNull("回到顶部后搜索按钮应恢复", search);
                 assertTrue(search.getGlobalVisibleRect(new Rect()));
                 RecyclerView list = activity.findViewById(R.id.recyclerView);
+                TextView title = activity.findViewById(R.id.pageName);
+                assertTrue("收藏夹标题只剩箭头或文字不完整", "默认收藏夹".contentEquals(title.getText())
+                        && title.getLayout().getEllipsisCount(0) == 0
+                        && title.getWidth() - title.getCompoundPaddingLeft() - title.getCompoundPaddingRight()
+                        >= Math.floor(title.getPaint().measureText(title.getText().toString())));
                 assertTrue("必须回到列表上边界，而不是仅滑回半个表头", !list.canScrollVertically(-1));
             });
             capture("favorite-video-header-return");
@@ -775,8 +795,8 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
 
     /** 在列表可见范围内沿屏幕中线拖动（圆屏不碰圆角），不改焦点、布局或滚动位置。 */
     private void swipeFavoriteListUntil(ActivityScenario<Activity> scenario, boolean toTop) {
-        // 离线样本只需要滚出首项；哪怕低 DPI，小幅拖动的 12 次也足够覆盖来回。
-        for (int attempt = 0; attempt < 12; attempt++) {
+        int stable = 0;
+        for (int attempt = 0; attempt < 14; attempt++) {
             AtomicBoolean reached = new AtomicBoolean();
             Rect bounds = new Rect();
             scenario.onActivity(activity -> {
@@ -786,18 +806,34 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 int first = favoriteLayout(activity).findFirstVisibleItemPosition();
                 boolean searchingForTop = first == 0 && shown && !list.canScrollVertically(-1);
                 boolean pastHeader = first > 0 && !shown;
-                reached.set(toTop ? searchingForTop : pastHeader);
+                boolean settled = list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE
+                        && !list.isComputingLayout() && !list.isLayoutRequested() && !list.isAnimating();
+                reached.set(settled && (toTop ? searchingForTop : pastHeader));
+                View header = favoriteLayout(activity).findViewByPosition(0);
+                android.util.Log.i("FavoriteGesture", "top=" + toTop + " first=" + first
+                        + " shown=" + shown + " settled=" + settled + " padding=" + list.getPaddingTop()
+                        + " header=" + (header == null ? "none" : header.getTop())
+                        + " canUp=" + list.canScrollVertically(-1));
                 assertTrue("列表应在屏幕内可触摸", list.getGlobalVisibleRect(bounds));
             });
-            if (reached.get()) return;
+            if (reached.get()) {
+                if (++stable == 3) return;
+                SystemClock.sleep(125);
+                continue;
+            }
+            stable = 0;
             int x = bounds.centerX();
-            int upper = bounds.top + bounds.height() / 4;
-            int maxDrag = Math.round(context.getResources().getDisplayMetrics().density * 80);
-            int lower = Math.min(bounds.bottom - bounds.height() / 5, upper + maxDrag);
+            // 方屏上长距离下拉会越过列表起点进入下拉刷新，释放后表头仍偏移数像素。
+            // 回顶用从列表中部开始的短划，交给列表自身的惯性滚动到边界。
+            int upper = toTop ? bounds.centerY() : bounds.top + bounds.height() / 5;
+            int drag = Math.round(context.getResources().getDisplayMetrics().density * 38);
+            int lower = toTop ? Math.min(bounds.bottom - 2, upper + drag)
+                    : bounds.bottom - bounds.height() / 6;
             assertTrue("触摸滑动应被系统注入", device.swipe(x, toTop ? upper : lower,
-                    x, toTop ? lower : upper, 55));
-            device.waitForIdle(750);
+                    x, toTop ? lower : upper, toTop ? 8 : 55));
+            device.waitForIdle(1000);
         }
+        throw new AssertionError(toTop ? "真实下滑未稳定到达收藏列表顶部" : "真实上滑未稳定滚出表头");
     }
 
     private LinearLayoutManager favoriteLayout(Activity activity) {
@@ -875,18 +911,50 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         smokePage(name, intent, true);
     }
 
+    private void awaitTitleFocus(String name, ActivityScenario<Activity> scenario) {
+        long deadline = SystemClock.elapsedRealtime() + 30000;
+        AtomicBoolean focused = new AtomicBoolean();
+        do {
+            wake();
+            if (context.getPackageName().equals(device.getCurrentPackageName())) {
+                scenario.onActivity(activity -> {
+                    View title = activity.findViewById(R.id.pageName);
+                    focused.set(title != null && title.hasWindowFocus() && title.getGlobalVisibleRect(new Rect()));
+                });
+                if (focused.get()) return;
+            }
+            SystemClock.sleep(200);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError(name + "：标题未获得窗口焦点，当前前台包 " + device.getCurrentPackageName());
+    }
+
     private void smokePage(String name, Intent intent, boolean recreate) {
+        boolean checkBack = "downloads".equals(name) || "audio-queue".equals(name);
         wake();
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
             // 页面里有 asyncInflate / 网络空态；固定等 1.2s 会误判「根视图不可见」。
             assertRootVisible(name, scenario, 8000);
+            if (checkBack) awaitTitleFocus(name, scenario);
             capture(name);
 
             if (recreate) {
                 try {
                     scenario.recreate();
                     assertRootVisible(name + "（重建后）", scenario, 8000);
+                    if (checkBack) awaitTitleFocus(name, scenario);
                     capture(name + "-recreated");
+                    if (checkBack) {
+                        awaitTitleFocus(name, scenario);
+                        Rect title = new Rect();
+                        scenario.onActivity(activity -> assertTrue(name + "：标题不可点击",
+                                activity.findViewById(R.id.pageName).getGlobalVisibleRect(title)));
+                        assertTrue(name + "：点击失败", device.click(title.centerX(), title.centerY()));
+                        long deadline = SystemClock.elapsedRealtime() + 5000;
+                        while (scenario.getState() != androidx.lifecycle.Lifecycle.State.DESTROYED
+                                && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100);
+                        assertTrue(name + "：点击标题后页面未退出",
+                                scenario.getState() == androidx.lifecycle.Lifecycle.State.DESTROYED);
+                    }
                 } catch (Throwable t) {
                     dumpFailure(name + "-recreate");
                     throw t;
@@ -934,7 +1002,8 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     TextView pageName = activity.findViewById(R.id.pageName);
                     Rect bounds = new Rect();
                     visible.set(root != null && root.isShown() && root.getGlobalVisibleRect(bounds)
-                            && (pageName == null || pageName.isShown()));
+                            && (pageName == null || (pageName.isShown() && pageName.getLayout() != null
+                            && !activity.getString(R.string.pagename_loading).contentEquals(pageName.getText()))));
                 });
             } catch (Throwable t) {
                 destroyed.set(true);
@@ -955,6 +1024,18 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                     assertTrue(name + "：根视图超出屏幕下边界", rect.bottom <= root.getRootView().getHeight());
                     TextView pageName = activity.findViewById(R.id.pageName);
                     if (pageName != null) assertTrue(name + "：pageName 不可见", pageName.isShown());
+                    if (activity instanceof DownloadListActivity || activity instanceof VideoInfoActivity) {
+                        boolean downloads = activity instanceof DownloadListActivity;
+                        View actions = activity.findViewById(downloads ? R.id.download_actions : R.id.home_btn);
+                        if (actions != null && actions.isShown()) {
+                            Rect label = new Rect(), buttons = new Rect();
+                            assertTrue(name + "：标题或操作区不可见", pageName.getGlobalVisibleRect(label)
+                                    && actions.getGlobalVisibleRect(buttons));
+                            assertTrue(name + "：标题与操作区重叠", !Rect.intersects(label, buttons));
+                            if (downloads) assertTrue("下载列表标题被截断",
+                                    pageName.getLayout().getEllipsisCount(0) == 0);
+                        }
+                    }
                     assertRoundSafe(name, activity);
                     if (activity instanceof RecommendActivity) {
                         assertRecommendRefreshControls(activity);
@@ -1123,10 +1204,36 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
 
     private void capture(String name) {
         File file = new File(shotDir, name + ".png");
-        if (!device.takeScreenshot(file)) {
-            System.out.println("UI_SCREENSHOT_FAILED=" + file.getAbsolutePath());
-            return;
+        boolean diagnostic = name.endsWith("-FAILED");
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (!diagnostic) {
+                wake();
+                SystemClock.sleep(500);
+            }
+            if (device.takeScreenshot(file) && (diagnostic || hasVisiblePixels(file))) {
+                System.out.println("UI_SCREENSHOT=" + file.getAbsolutePath());
+                return;
+            }
+            if (diagnostic) break;
         }
-        System.out.println("UI_SCREENSHOT=" + file.getAbsolutePath());
+        System.out.println("UI_SCREENSHOT_FAILED=" + file.getAbsolutePath());
+        assertTrue(name + "：连续三次截图失败或全黑", diagnostic);
+    }
+
+    private boolean hasVisiblePixels(File file) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 8;
+        Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+        if (bitmap == null) return false;
+        try {
+            for (int y = 0; y < bitmap.getHeight(); y++) {
+                for (int x = 0; x < bitmap.getWidth(); x++) {
+                    if ((bitmap.getPixel(x, y) & 0x00e0e0e0) != 0) return true;
+                }
+            }
+            return false;
+        } finally {
+            bitmap.recycle();
+        }
     }
 }

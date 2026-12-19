@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- qookie 主题设置入口图标：圆环既像圆屏表盘、又构成字母 Q，右下尾巴点出「qookie」名称首字母。
+     颜色硬编码以兼容 minSdk 19 的 build-time PNG 生成（不支持 @color 引用）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- 圆环：圆屏表盘造型，同时是 Q 的主体 -->
+    <path
+        android:pathData="M24,24 m -15,0 a 15,15 0 1,0 30,0 a 15,15 0 1,0 -30,0"
+        android:fillColor="#00000000"
+        android:strokeColor="#ebe0e2"
+        android:strokeWidth="5" />
+    <!-- Q 的尾巴：从圆心右下斜出，坐实字母 Q -->
+    <path
+        android:pathData="M24,24 L33,33"
+        android:fillColor="#00000000"
+        android:strokeColor="#ebe0e2"
+        android:strokeWidth="5"
+        android:strokeLineCap="round" />
+</vector>

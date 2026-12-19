@@ -82,6 +82,33 @@ public class RoundPagesTest {
     }
 
     @Test
+    public void wheelVisibilityAndSwipeFollowActualMenu() throws Exception {
+        java.lang.reflect.Field field = MenuActivity.class.getDeclaredField("wheelMenu");
+        field.setAccessible(true);
+        prefs.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true).commit();
+        for (boolean enabled : new boolean[]{true, false}) {
+            for (boolean disabled : new boolean[]{true, false}) {
+                prefs.edit().putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, enabled)
+                        .putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, disabled).commit();
+                try (var controller = Robolectric.buildActivity(MenuActivity.class).setup()) {
+                    MenuActivity menu = controller.get();
+                    android.util.TypedValue swipe = new android.util.TypedValue();
+                    assertTrue(menu.getTheme().resolveAttribute(android.R.attr.windowSwipeToDismiss, swipe, true));
+                    assertEquals(!enabled, swipe.data != 0);
+                    View wheel = (View) field.get(menu);
+                    assertEquals(enabled, wheel != null);
+                    if (enabled) {
+                        if (!disabled) wheel.animate().cancel();
+                        assertEquals(1f, wheel.getAlpha(), 0f);
+                        assertEquals(1f, wheel.getScaleX(), 0f);
+                        assertEquals(1f, wheel.getScaleY(), 0f);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     public void roundPagesUseFullWidth() {
         pages(true, 0, 0);
     }
@@ -114,6 +141,24 @@ public class RoundPagesTest {
             pages(true, 0, 0);
         } finally {
             RuntimeEnvironment.setFontScale(previousScale);
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w180dp-h180dp-notround-xhdpi")
+    public void squareDownloadTitleAndActionsDoNotCompete() {
+        prefs.edit().putBoolean(ScreenProfile.KEY_ROUND_ENABLED, false).commit();
+        try (var controller = Robolectric.buildActivity(DownloadListActivity.class).setup()) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+            Activity page = controller.get();
+            TextView title = page.findViewById(R.id.pageName);
+            View actions = page.findViewById(R.id.download_actions);
+            assertTrue(actions.getTop() >= title.getBottom());
+            assertTrue(title.getLayout().getEllipsisCount(0) == 0);
+            assertTrue(title.getWidth() > title.getCompoundPaddingLeft());
+            assertTrue(actions.getBottom() <= page.findViewById(R.id.top).getHeight());
+            assertTrue(page.findViewById(R.id.top).performClick());
+            assertTrue(page.isFinishing());
         }
     }
 
@@ -153,7 +198,11 @@ public class RoundPagesTest {
                     Shadows.shadowOf(Looper.getMainLooper()).idleFor(100, java.util.concurrent.TimeUnit.MILLISECONDS);
                     assertTrue(type.getName(), list.getPaddingBottom() > 0);
                     assertInside(activity.findViewById(R.id.pageName));
-                    if (type == DownloadListActivity.class) {
+                    if (type == FavoriteVideoListActivity.class) {
+                        TextView title = activity.findViewById(R.id.pageName);
+                        int available = title.getWidth() - title.getCompoundPaddingLeft() - title.getCompoundPaddingRight();
+                        assertTrue("收藏夹至少保留两个字和省略号", available >= title.getPaint().measureText("很长…"));
+                    } else if (type == DownloadListActivity.class) {
                         assertInside(activity.findViewById(R.id.download_search));
                         assertInside(activity.findViewById(R.id.btn_batch));
                     } else if (type == SettingMainActivity.class) {

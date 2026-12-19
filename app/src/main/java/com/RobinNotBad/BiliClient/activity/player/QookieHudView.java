@@ -633,11 +633,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private void applyPressScale(View view, int action) {
         switch (action) {
             case MotionEvent.ACTION_DOWN:
-                view.animate().scaleX(0.88f).scaleY(0.88f).setDuration(90).start();
+                view.animate().scaleX(0.88f).scaleY(0.88f).setDuration(DesignTokens.duration(90)).start();
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                view.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+                view.animate().scaleX(1f).scaleY(1f).setDuration(DesignTokens.duration(140)).start();
                 break;
         }
     }

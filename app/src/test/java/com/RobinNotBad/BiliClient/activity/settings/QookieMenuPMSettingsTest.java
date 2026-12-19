@@ -27,17 +27,23 @@ public class QookieMenuPMSettingsTest {
     private static Context ctx() { return ApplicationProvider.getApplicationContext(); }
 
     private static boolean hasId(List<SettingSection> s, String id) {
-        for (SettingSection x : s) if (x.id != null && x.id.equals(id)) return true;
-        return false;
+        return firstWithId(s, id) != null;
+    }
+
+    private static SettingSection firstWithId(List<SettingSection> s, String id) {
+        for (SettingSection x : s) if (x.id != null && x.id.equals(id)) return x;
+        return null;
     }
 
     @Test
     public void themePageHasNewEntries() {
         List<SettingSection> s = SettingQookieThemeActivity.buildSections(ctx());
-        assertEquals(8, s.size());
+        assertEquals(9, s.size());
         assertTrue(hasId(s, SettingQookieMenuActivity.class.getName()));
         assertTrue(hasId(s, SettingQookiePrivateMsgActivity.class.getName()));
         assertTrue(hasId(s, SettingQookiePageActivity.class.getName()));
+        assertTrue("主题页应有独立的快捷面板设置入口",
+                hasId(s, SettingQookieQuickPanelActivity.class.getName()));
     }
 
     @Test
@@ -48,7 +54,9 @@ public class QookieMenuPMSettingsTest {
         //测33：原「菜单页豁免界面边距」开关已删除——qookie 主题启用时自动豁免边距与 density
         assertFalse("旧菜单边距豁免开关应已移除",
                 hasId(s, SharedPreferencesUtil.QOOKIE_MENU_PADDING_EXEMPT));
-        assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_MENU_STYLE));
+        SettingSection style = firstWithId(s, SharedPreferencesUtil.QOOKIE_MENU_STYLE);
+        assertTrue("菜单样式项应存在", style != null);
+        assertTrue("菜单样式应改为开关式(switch_int)，不再手输数值", "switch_int".equals(style.type));
         //按钮顺序复用已有排序设置页
         assertTrue(hasId(s, com.RobinNotBad.BiliClient.activity.settings.SortSettingActivity.class.getName()));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_MENU_HIDE_CONTENT));
@@ -94,14 +102,36 @@ public class QookieMenuPMSettingsTest {
     }
 
     @Test
-    public void pageStylePageHasQuickPanelSettings() {
-        List<SettingSection> s = SettingQookiePageActivity.buildSections(ctx());
-        //测37：右缘左滑快捷面板——单独开关 + 灵敏度 + 大小 + 功能自定义入口
+    public void quickPanelSettingsMovedToDedicatedPage() {
+        //快捷面板设置已分离为独立页，页面样式页不再承载这些项
+        List<SettingSection> pageStyle = SettingQookiePageActivity.buildSections(ctx());
+        assertFalse("页面样式页不应再有快捷面板开关",
+                hasId(pageStyle, SharedPreferencesUtil.QOOKIE_QUICK_ENABLE));
+
+        List<SettingSection> s = SettingQookieQuickPanelActivity.buildSections(ctx());
+        //测37：右缘左滑快捷面板——单独开关 + 灵敏度 + 大小 + 名称 + 偏移 + 字号 + 功能自定义入口
         assertTrue("应有快捷面板开关", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_ENABLE));
         assertTrue("应有灵敏度设置", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_SENSITIVITY));
         assertTrue("应有面板大小设置", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_SIZE));
+        assertTrue("应有名称开关", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_LABELS));
+        assertTrue("应有水平偏移设置", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_OFFSET_X));
+        assertTrue("应有名称字号设置", hasId(s, SharedPreferencesUtil.QOOKIE_QUICK_LABEL_SP));
         assertTrue("应有功能自定义入口",
                 hasId(s, com.RobinNotBad.BiliClient.activity.settings.QookieQuickActionsActivity.class.getName()));
+    }
+
+    @Test
+    public void quickPanelPageIsRegisteredInSearchIndex() throws Exception {
+        java.lang.reflect.Field f = SettingSearchActivity.class.getDeclaredField("AUTO_PAGES");
+        f.setAccessible(true);
+        Object[] pages = (Object[]) f.get(null);
+        boolean found = false;
+        for (Object page : pages) {
+            java.lang.reflect.Field target = page.getClass().getDeclaredField("target");
+            target.setAccessible(true);
+            if (target.get(page) == SettingQookieQuickPanelActivity.class) found = true;
+        }
+        assertTrue("独立快捷面板设置页应注册进设置搜索索引", found);
     }
 
     @Test
