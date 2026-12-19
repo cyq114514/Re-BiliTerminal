@@ -31,10 +31,10 @@ def serve(args):
         def log_message(self, *_):
             pass
 
-        def respond(self, code, payload=b"", mime="text/plain", extra=(), chunked=False):
+        def respond(self, code, payload=b"", mime="text/plain", extra=(), chunked=False, keepalive=False):
             self.send_response(code)
             self.send_header("Content-Type", mime)
-            self.send_header("Connection", "close")
+            self.send_header("Connection", "keep-alive" if keepalive else "close")
             if chunked:
                 self.send_header("Transfer-Encoding", "chunked")
             else:
@@ -55,7 +55,7 @@ def serve(args):
                 self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
                 pass
-            self.close_connection = True
+            self.close_connection = not keepalive
 
         def do_GET(self):
             nonlocal reloads
@@ -84,7 +84,7 @@ def serve(args):
             if p.path == "/nested/master.m3u8" and p.query == "sig=qa%2Bredirect":
                 row("master", 200)
                 self.respond(200, b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"avc1.42e01e,mp4a.40.2\"\n"
-                                  b"leaf/playlist.m3u8?sig=qa%2Bchild\n", PLAYLIST)
+                                  b"leaf/playlist.m3u8?sig=qa%2Bchild\n", PLAYLIST, keepalive=True)
                 return
             if p.path == "/nested/leaf/playlist.m3u8" and p.query == "sig=qa%2Bchild":
                 with lock:

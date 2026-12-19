@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.Call;
+import okhttp3.ConnectionPool;
 import okhttp3.CookieJar;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -71,6 +72,7 @@ public final class LiveHttpsRelay implements Closeable {
     private final ServerSocket listener;
     private final ThreadPoolExecutor workers;
     private final OkHttpClient client;
+    private final ConnectionPool upstreamPool = new ConnectionPool(2, 30L, TimeUnit.SECONDS);
     private final HostPolicy policy;
     private final AtomicBoolean closing = new AtomicBoolean();
     private final AtomicBoolean resourcesClosed = new AtomicBoolean();
@@ -110,7 +112,7 @@ public final class LiveHttpsRelay implements Closeable {
 
     private LiveHttpsRelay(HttpUrl initial, OkHttpClient base, HostPolicy policy) throws IOException {
         this.policy = policy;
-        this.client = base.newBuilder().cookieJar(CookieJar.NO_COOKIES).authenticator(okhttp3.Authenticator.NONE)
+        this.client = base.newBuilder().connectionPool(upstreamPool).cookieJar(CookieJar.NO_COOKIES).authenticator(okhttp3.Authenticator.NONE)
                 .proxyAuthenticator(okhttp3.Authenticator.NONE)
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
                 .connectTimeout(6000, TimeUnit.MILLISECONDS).readTimeout(12000, TimeUnit.MILLISECONDS)
@@ -124,8 +126,10 @@ public final class LiveHttpsRelay implements Closeable {
             return thread;
         }) {
             @Override protected void terminated() {
-                // Do not permit a replacement session while this one still owns body workers.
-                ACTIVE.set(false);
+                // A canceled call may return its connection after close()'s first eviction.
+                // Repeat after the last worker, then permit a replacement session.
+                try { upstreamPool.evictAll(); }
+                finally { ACTIVE.set(false); }
             }
         };
         this.listener = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
@@ -497,7 +501,8 @@ public final class LiveHttpsRelay implements Closeable {
                 byTarget.clear();
             }
         } finally {
-            workers.shutdownNow();
+            try { upstreamPool.evictAll(); }
+            finally { workers.shutdownNow(); }
         }
     }
 

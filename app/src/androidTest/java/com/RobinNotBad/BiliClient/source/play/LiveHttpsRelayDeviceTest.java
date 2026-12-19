@@ -34,6 +34,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
+import okhttp3.ConnectionPool;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.Protocol;
@@ -74,6 +75,9 @@ public final class LiveHttpsRelayDeviceTest {
         try (LiveHttpsRelay relay = LiveHttpsRelay.start(source, upstream,
                 url -> HOST.equals(url.host()) && url.port() == PORT)) {
             assertTrue(relay.url().startsWith("http://127.0.0.1:"));
+            ConnectionPool pool = ((OkHttpClient) field(LiveHttpsRelay.class, "client")
+                    .get(relay)).connectionPool();
+            assertNotSame("relay cannot retain the caller's idle connections", upstream.connectionPool(), pool);
             if (hls) {
                 // Refresh the master twice independently, without opening the child beforehand.
                 OkHttpClient loopback = new OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
@@ -86,8 +90,15 @@ public final class LiveHttpsRelayDeviceTest {
                     assertFalse("synthetic upstream URL and query must stay outside native manifest",
                             first.contains(HOST) || first.contains("sig="));
                 } finally { loopback.connectionPool().evictAll(); }
+                long idleDeadline = SystemClock.elapsedRealtime() + 1000L;
+                while (pool.idleConnectionCount() == 0 && SystemClock.elapsedRealtime() < idleDeadline)
+                    SystemClock.sleep(15L);
+                assertTrue("fixture must leave at least one TLS connection in the idle pool",
+                        pool.idleConnectionCount() > 0);
             }
             render(relay, hls);
+            relay.closeBeforeNativeRelease(); // Wait only from the instrumentation thread.
+            assertEquals("closed live recovery must not retain idle HTTPS sockets", 0, pool.connectionCount());
         } finally { upstream.connectionPool().evictAll(); }
     }
 
