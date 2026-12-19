@@ -180,7 +180,7 @@ public final class SettingsBackupUtil {
             final boolean hasCatalog = root.has("third_sources_v1");
             if (hasCatalog) {
                 Object catalog = root.get("third_sources_v1");
-                if (!(catalog instanceof String) || !(new org.json.JSONTokener((String) catalog).nextValue() instanceof org.json.JSONArray))
+                if (!(catalog instanceof String) || !com.RobinNotBad.BiliClient.source.SourceStore.canRestoreCatalog((String) catalog))
                     return -1; // Never replace a working catalog with a mistyped/corrupt one.
                 if (root.has("third_sources_seeded_v1") && !(root.get("third_sources_seeded_v1") instanceof Boolean)) return -1;
             }

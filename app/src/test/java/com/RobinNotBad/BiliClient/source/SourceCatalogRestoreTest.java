@@ -33,6 +33,15 @@ public class SourceCatalogRestoreTest {
             SourceStore.save(Collections.singletonList(old));assertEquals("old",SourceStore.load().get(0).id);
             JSONObject record=new JSONObject().put("name","fixture-new").put("id","new").put("rawConfig","{}")
                     .put("enabled",false).put("tier",7);
+            java.util.Map<String, ?> original=sp.getAll();
+            for (String broken : new String[]{"[null]", "[{}]", "[]trailing",
+                    new JSONArray().put(record).put(new JSONObject().put("name","broken")
+                            .put("rawConfig",JSONObject.NULL)).toString()}) {
+                JSONObject bad=new JSONObject().put(key,broken).put(seeded,true).put("dpi",1.8);
+                assertEquals(-1,SettingsBackupUtil.importFromJson(bad.toString()));
+                assertEquals(original,sp.getAll());
+                assertEquals("old",SourceStore.load().get(0).id);
+            }
             JSONObject backup=new JSONObject().put(key,new JSONArray().put(record).toString()).put(seeded,true);
             assertTrue(SettingsBackupUtil.importFromJson(backup.toString())>0);
             SourceInfo restored=SourceStore.load().get(0);assertEquals("new",restored.id);

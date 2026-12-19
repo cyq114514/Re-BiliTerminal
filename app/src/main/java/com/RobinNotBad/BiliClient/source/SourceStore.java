@@ -5,6 +5,8 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
+import org.json.JSONException;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -63,6 +65,35 @@ public final class SourceStore {
             cache = list;
             return new ArrayList<>(list);
         }
+    }
+
+    /**
+     * Unlike best-effort startup reads, replacing a working catalog must be all-or-nothing.
+     * Validate only the stored envelope; the original rule text remains opaque and versioned.
+     * An explicitly empty array is a valid user choice.
+     */
+    public static boolean canRestoreCatalog(String raw) {
+        if (raw == null) return false;
+        try {
+            JSONTokener tokens = new JSONTokener(raw);
+            Object value = tokens.nextValue();
+            if (!(value instanceof JSONArray) || tokens.nextClean() != 0) return false;
+            JSONArray rows = (JSONArray) value;
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null || !nonEmptyString(row, "name") || !nonEmptyString(row, "rawConfig")) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (JSONException malformed) {
+            return false;
+        }
+    }
+
+    private static boolean nonEmptyString(JSONObject row, String key) {
+        Object value = row.opt(key);
+        return value instanceof String && !((String) value).trim().isEmpty();
     }
 
     /** 外部改过 SP（如恢复备份）时手动失效 */
