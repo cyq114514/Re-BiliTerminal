@@ -377,6 +377,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean livePausedForBackground;
     private boolean liveReconnectPending;
     private LiveRouteAttempt liveRouteAttempt;
+    private LiveOpenEvidence liveOpenEvidence;
     private boolean liveReconnectDeferred;
     private final MidstreamPlaybackWatchdog midstreamWatchdog = new MidstreamPlaybackWatchdog();
     private boolean isBuffering;
@@ -3213,10 +3214,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         mainHandler.postDelayed(textureResumeProbe, 1500);
     }
 
-    private boolean tryNextLiveRoute(IMediaPlayer source) {
+    private boolean tryNextLiveRoute(IMediaPlayer source, boolean nativeOpenFailure) {
         if (liveRouteAttempt == null || source != ijkPlayer || destroyed || isFinishing()
                 || liveReconnectPending) return false;
-        String next = liveRouteAttempt.takeAlternate(upgradeMediaUrlToHttps(video_url), isPrepared);
+        String next = liveRouteAttempt.takeAlternate(upgradeMediaUrlToHttps(video_url), isPrepared,
+                nativeOpenFailure, liveOpenEvidence == null ? -1 : liveOpenEvidence.elapsedMs());
         if (next == null) return false;
         video_url = next;
         MsgUtil.showMsg("当前直播线路不可用，正在尝试备用线路");
@@ -3226,7 +3228,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void liveStartupFailed(IMediaPlayer source, String reason) {
         if (source != ijkPlayer || destroyed || isFinishing() || isPrepared) return;
-        if (tryNextLiveRoute(source)) return;
+        if (liveOpenEvidence != null)
+            Logu.w("live-open", reason + " " + liveRouteAttempt.routeSummary(upgradeMediaUrlToHttps(video_url))
+                    + " " + liveOpenEvidence.summary());
+        if (tryNextLiveRoute(source, false)) return;
         closeLiveDanmaku();
         retirePlayer();
         playerError = true;
@@ -3432,6 +3437,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (circle != null) circle.setVisibility(View.VISIBLE);
         });
         if (isLiveMode) {
+            if (liveRouteAttempt != null) {
+                liveOpenEvidence = new LiveOpenEvidence();
+                ijkPlayer.setOnNativeInvokeListener(liveOpenEvidence);
+            }
             danmuSocketConnect();
         }
         PlayerSentinel.stage("设置数据源");
@@ -3600,7 +3609,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             clearBuffering();
             String EReport = "播放器可能遇到错误！\n错误码：" + what + "\n附加：" + extra;
             //日志里补上地址摘要（不带 query/token）与来源标记，toast 文案保持原样不变
-            Logu.e("ijk-err", isThirdPartyPlayback ? EReport + " | 来源=第三方"
+            if (isLiveMode && liveRouteAttempt != null && liveOpenEvidence != null) {
+                Logu.e("live-open", "stage=" + (isPrepared ? "playback" : "open") + " what=" + what
+                        + " extra=" + extra + " " + liveRouteAttempt.routeSummary(upgradeMediaUrlToHttps(video_url))
+                        + " " + liveOpenEvidence.summary());
+            } else Logu.e("ijk-err", isThirdPartyPlayback ? EReport + " | 来源=第三方"
                     : EReport + " | 第三方=" + isThirdPartyPlayback
                     + " | url=" + com.RobinNotBad.BiliClient.source.resolve.MediaUrls.summarize(video_url)
                     + " | 头=" + thirdPartyHeaders.keySet());
@@ -3608,7 +3621,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             // Native IJK reports generic source/open failures as MEDIA_ERROR_IJK_PLAYER (-10000).
             // Only before preparation: do not disrupt active playback for a later decoder error.
             if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
-                    && tryNextLiveRoute(iMediaPlayer)) return true;
+                    && tryNextLiveRoute(iMediaPlayer, true)) return true;
             if (canRefreshSource() && (fixedOnlineQuality > 0
                     || ((dashProxy != null || indexedDashCore != null) && dashAudio != null))) {
                 onSourceFailure(dashAudio == null ? "所选画质播放失败" : "DASH 播放失败");
@@ -3761,6 +3774,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     public void onPrepared(IMediaPlayer mediaPlayer) {
         if (mediaPlayer == ijkPlayer) dashCoreEvent("prepared", SystemClock.elapsedRealtime() - prepareStarted, 0, 0);
         if (mediaPlayer != ijkPlayer || destroyed) return;
+        if (liveOpenEvidence != null && liveRouteAttempt != null) {
+            ijkPlayer.setOnNativeInvokeListener(null); // no work on continuing HLS segment opens
+            if (Logu.isFileLoggingEnabled()) Logu.w("live-open", "stage=prepared "
+                    + liveRouteAttempt.routeSummary(upgradeMediaUrlToHttps(video_url)) + " " + liveOpenEvidence.summary());
+        }
         //播放视频时暂停后台音乐（1.3.2 反馈：视频一起放音乐是刻意设计，按约定加开关、默认开）。
         //放在 onPrepared：真的要出声了才动音乐；isPlaying 兜住"本来就没在放"的情况，toggle 不会误开
         if (SharedPreferencesUtil.getBoolean("player_pause_bg_music", true)
