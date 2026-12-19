@@ -43,7 +43,7 @@
                 android:textStyle="bold"
                 android:visibility="gone" />
 
-            <ScrollView
+            <com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView
                 android:id="@+id/dialog_scroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -72,7 +72,7 @@
                         android:layout_height="wrap_content"
                         android:visibility="gone" />
                 </LinearLayout>
-            </ScrollView>
+            </com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView>
 
             <!-- 表冠机型的单选列表（如上百集选P）也要能转圈滚：换 Rotary 容器，开关关时行为同普通 RecyclerView -->
             <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView

@@ -377,6 +377,26 @@ public final class AdaptiveDialog {
             root.measure(exactly(maxWidth), unspecified());
             int chromeHeight = root.getMeasuredHeight();
 
+            // 240px 表盘放大后可能只剩一行甚至没有正文空间。先回收装饰留白，
+            // 再按需收起第二行固定标题，给正文或选项留出可滚动区域。
+            if (contentVisibility != View.GONE && maxHeight - chromeHeight - contentMarginTop < dp(44)) {
+                int gap = dp(4);
+                root.setPadding(gap, gap, gap, gap);
+                View column = (View) titleView.getParent();
+                column.setPadding(dp(6), gap, dp(6), gap);
+                for (int i = 0; i < buttonBar.getChildCount(); i++) {
+                    View button = buttonBar.getChildAt(i);
+                    button.setPadding(gap, button.getPaddingTop(), gap, button.getPaddingBottom());
+                }
+                root.measure(exactly(maxWidth), unspecified());
+                chromeHeight = root.getMeasuredHeight();
+                if (maxHeight - chromeHeight - contentMarginTop < dp(44)) {
+                    titleView.setMaxLines(1);
+                    root.measure(exactly(maxWidth), unspecified());
+                    chromeHeight = root.getMeasuredHeight();
+                }
+            }
+
             //2) 自然总高：内容区按 wrap_content 参与测量（消息型与列表型同一套逻辑，
             //   不再对列表行高做估算——估算偏差正是窗口偏矮的来源）
             content.setVisibility(contentVisibility);
@@ -386,7 +406,11 @@ public final class AdaptiveDialog {
             } else {
                 lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
                 content.setLayoutParams(lp);
-                root.measure(exactly(maxWidth), unspecified());
+                // 列表只量到窗口上限，避免在小表上创建整季条目。
+                int heightSpec = listMode
+                        ? View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST)
+                        : unspecified();
+                root.measure(exactly(maxWidth), heightSpec);
                 naturalHeight = root.getMeasuredHeight();
             }
 
@@ -401,6 +425,12 @@ public final class AdaptiveDialog {
             }
 
             window.setLayout(maxWidth, windowHeight);
+            // 测量完成后再请求焦点，避免临时 GONE 丢失表冠目标；自定义输入框保持原焦点。
+            if (contentVisibility == View.VISIBLE && (listMode || customContainer.getChildCount() == 0)
+                    && SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) {
+                content.setFocusableInTouchMode(true);
+                content.requestFocus();
+            }
         }
 
         private int dp(int value) {
