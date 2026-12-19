@@ -378,6 +378,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean liveReconnectPending;
     private LiveRouteAttempt liveRouteAttempt;
     private LiveOpenEvidence liveOpenEvidence;
+    private LiveOriginProbe liveOriginProbe;
     private boolean liveReconnectDeferred;
     private final MidstreamPlaybackWatchdog midstreamWatchdog = new MidstreamPlaybackWatchdog();
     private boolean isBuffering;
@@ -3214,6 +3215,32 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         mainHandler.postDelayed(textureResumeProbe, 1500);
     }
 
+    private void maybeProbeFailedLiveOrigin(int what) {
+        if (!NetWorkUtil.HTTP_TRACE || liveOriginProbe != null || isPrepared || isFinishing()
+                || liveOpenEvidence == null || !liveOpenEvidence.sawIoBeforeStatus()) return;
+        String normalized = upgradeMediaUrlToHttps(video_url);
+        okhttp3.HttpUrl https = LiveOriginProbe.target(normalized);
+        if (https == null) return;
+        LiveOriginProbe.InputScheme input = LiveOriginProbe.InputScheme.unknown;
+        ArrayList<String> originals = getIntent().getStringArrayListExtra("liveRoutes");
+        if (originals != null) {
+            for (String original : originals) {
+                if (!normalized.equals(upgradeMediaUrlToHttps(original))) continue;
+                LiveOriginProbe.InputScheme candidate = LiveOriginProbe.InputScheme.of(original);
+                if (input != LiveOriginProbe.InputScheme.unknown && candidate != input) {
+                    input = LiveOriginProbe.InputScheme.unknown;
+                    break;
+                }
+                input = candidate;
+            }
+        }
+        // The original intent's selected URL still carries the API's raw scheme on attempt one.
+        if (input == LiveOriginProbe.InputScheme.unknown && video_url.equals(getIntent().getStringExtra("url")))
+            input = LiveOriginProbe.InputScheme.of(video_url);
+        liveOriginProbe = new LiveOriginProbe();
+        liveOriginProbe.start(https, input, what);
+    }
+
     private boolean tryNextLiveRoute(IMediaPlayer source, boolean nativeOpenFailure) {
         if (liveRouteAttempt == null || source != ijkPlayer || destroyed || isFinishing()
                 || liveReconnectPending) return false;
@@ -3620,8 +3647,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             dashCoreEvent("native_error", what, extra, 0);
             // Native IJK reports generic source/open failures as MEDIA_ERROR_IJK_PLAYER (-10000).
             // Only before preparation: do not disrupt active playback for a later decoder error.
-            if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
-                    && tryNextLiveRoute(iMediaPlayer, true)) return true;
+            if (LiveRouteAttempt.isNativeOpenFailure(what, extra)) {
+                if (tryNextLiveRoute(iMediaPlayer, true)) return true;
+                if (isLiveMode && !isThirdPartyPlayback) maybeProbeFailedLiveOrigin(what);
+            }
             if (canRefreshSource() && (fixedOnlineQuality > 0
                     || ((dashProxy != null || indexedDashCore != null) && dashAudio != null))) {
                 onSourceFailure(dashAudio == null ? "所选画质播放失败" : "DASH 播放失败");
@@ -6550,6 +6579,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onDestroy() {
+        if (liveOriginProbe != null) liveOriginProbe.cancel();
         if (isThirdPartyPlayback && isFinishing()) com.RobinNotBad.BiliClient.source.play.ThirdPartyPlayback.forget(thirdSessionSequence);
         if (isThirdPartyPlayback && isFinishing() && getIntent().hasExtra("third_prepared_hls"))
             com.RobinNotBad.BiliClient.source.play.LocalHlsProxy.get().discard(getIntent().getStringExtra("third_prepared_hls"));

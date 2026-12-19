@@ -69,6 +69,7 @@
 - 覆盖：`NetWorkUtil` 全局客户端（API/视频取流/音频 CDN）、DASH（`IndexedTransport`/`DashPlaybackProxy`）、第三方源（`SourceHttp`/`LocalHlsProxy`/`HlsDownloader`）。同一请求的重试共享链路 ID，重定向次数/链路由跟跳拦截器写入同一追踪上下文（不改变跟跳/重试/Cookie 行为）。
 - 隐私边界：不读取任何请求或响应正文；仅记源站，不记录路径、查询、片段及异常消息。未观测的耗时或重定向数记为 n/a，而不是 0。
 - 脱敏：`LogSanitizer` 是唯一真相（`NetWorkUtil.maskSensitiveData` 也委托给它）；覆盖 `key=value`、`key%3Dvalue`、JSON `"key":"value"`、`Cookie/Set-Cookie/Authorization` 整行、`Bearer/Basic`、裸手机号；敏感键含 SESSDATA/bili_jct/csrf/access_key/refresh_token/token/sign/upsig/uparams/w_rid/appkey/Authorization 等，噪音键（WBI 指纹）替换为 `…`；URL 另做 userinfo/长度限制。
+- 定位直播传输差异：开启「HTTP 请求追踪」后，只有内置直播已耗尽现有自动换线，且 IJK 在准备前报告 `HTTP=0 / native=-5`，才对当前同一个可信 HTTPS 地址用 Android/OkHttp 发起一次匿名只读检查。不跟跳、不发送 Cookie、不读取响应体，不改变播放和回退选择。导出的 `LIVE-PROBE` 记录原始协议类别、系统代理有无、DNS/连接/TLS/响应头阶段和 HTTP 状态或固定错误类别；不含地址、IP、路径、签名或请求头。匿名 401/403 不能与原来带登录态的原生请求作等价比较。
 - 有界缓存：`Logu` 仅结构化 HTTP 事件进入可导出内存环，保留至多 400 行 / 64KB（脱敏后入环），逐出最旧；`app-log.txt` 仍 1MB 重建；单行最多 4000 字符。
 - 导出：实验室「导出诊断日志」（`LogExportActivity`）把 `Logu.ringSnapshot()` 写 cache/terminal 临时文件经 FileProvider 分享，或退回纯文本分享；不自动上传。日志进入环/文件/logcat 之前统一脱敏。
 - 回归：`LogSanitizerTest`、`HttpTraceTest`、`HttpTraceInterceptorTest`（正常/失败/取消/302/媒体不读 body/开关关闭无操作）。
