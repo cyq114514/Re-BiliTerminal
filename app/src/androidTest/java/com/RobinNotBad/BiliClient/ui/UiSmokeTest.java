@@ -742,11 +742,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             if (device.hasObject(By.clazz("android.widget.EditText"))) device.pressBack();
             assertTrue("搜索弹窗关闭", device.wait(Until.gone(By.clazz("android.widget.EditText")), 6000));
 
-            scenario.onActivity(activity -> {
-                injectFakeFavorites(activity);
-                // 圆屏上键盘关闭前后可用高度变化，先把起点固定到列表顶部再检查可见性。
-                favoriteLayout(activity).scrollToPositionWithOffset(0, 0);
-            });
+            device.waitForIdle(1500);
+            scenario.onActivity(this::injectFakeFavorites);
+            // 键盘收起和数据刷新会改变表头锚点，初始定位与回顶都只用触摸。
+            device.waitForIdle(1500);
+            swipeFavoriteListUntil(scenario, true);
             awaitFavoriteSearchVisibility(scenario, true);
             scenario.onActivity(activity -> {
                 assertRoundSafe("favorite-video-header", activity);
@@ -795,8 +795,8 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
 
     /** 在列表可见范围内沿屏幕中线拖动（圆屏不碰圆角），不改焦点、布局或滚动位置。 */
     private void swipeFavoriteListUntil(ActivityScenario<Activity> scenario, boolean toTop) {
-        // 离线样本只需要滚出首项；哪怕低 DPI，小幅拖动的 12 次也足够覆盖来回。
-        for (int attempt = 0; attempt < 12; attempt++) {
+        int stable = 0;
+        for (int attempt = 0; attempt < 18; attempt++) {
             AtomicBoolean reached = new AtomicBoolean();
             Rect bounds = new Rect();
             scenario.onActivity(activity -> {
@@ -806,18 +806,30 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 int first = favoriteLayout(activity).findFirstVisibleItemPosition();
                 boolean searchingForTop = first == 0 && shown && !list.canScrollVertically(-1);
                 boolean pastHeader = first > 0 && !shown;
-                reached.set(toTop ? searchingForTop : pastHeader);
+                boolean settled = list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE
+                        && !list.isComputingLayout() && !list.isLayoutRequested() && !list.isAnimating();
+                reached.set(settled && (toTop ? searchingForTop : pastHeader));
+                View header = favoriteLayout(activity).findViewByPosition(0);
+                android.util.Log.i("FavoriteGesture", "top=" + toTop + " first=" + first
+                        + " shown=" + shown + " settled=" + settled + " padding=" + list.getPaddingTop()
+                        + " header=" + (header == null ? "none" : header.getTop())
+                        + " canUp=" + list.canScrollVertically(-1));
                 assertTrue("列表应在屏幕内可触摸", list.getGlobalVisibleRect(bounds));
             });
-            if (reached.get()) return;
+            if (reached.get()) {
+                if (++stable == 3) return;
+                SystemClock.sleep(125);
+                continue;
+            }
+            stable = 0;
             int x = bounds.centerX();
-            int upper = bounds.top + bounds.height() / 4;
-            int maxDrag = Math.round(context.getResources().getDisplayMetrics().density * 80);
-            int lower = Math.min(bounds.bottom - bounds.height() / 5, upper + maxDrag);
+            int upper = bounds.top + bounds.height() / 5;
+            int lower = bounds.bottom - bounds.height() / 6;
             assertTrue("触摸滑动应被系统注入", device.swipe(x, toTop ? upper : lower,
                     x, toTop ? lower : upper, 55));
-            device.waitForIdle(750);
+            device.waitForIdle(1000);
         }
+        throw new AssertionError(toTop ? "真实下滑未稳定到达收藏列表顶部" : "真实上滑未稳定滚出表头");
     }
 
     private LinearLayoutManager favoriteLayout(Activity activity) {

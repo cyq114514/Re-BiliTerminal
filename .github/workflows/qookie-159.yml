@@ -78,7 +78,7 @@ jobs:
           sudo chmod 666 /dev/kvm
           cat > review.sh <<'SCRIPT'
           set -euo pipefail
-          trap 'adb logcat -d -t 400' ERR
+          trap 'timeout -k 2 10 adb logcat -d -s FavoriteGesture:I TestRunner:E AndroidRuntime:E || true' ERR
           adb shell input keyevent 82
           adb shell svc power stayon true
           if [ "$1" = 28 ]; then
@@ -119,7 +119,7 @@ jobs:
           set -euo pipefail
           "$ANDROID_HOME/emulator/emulator" -avd qookie -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none > emulator.log 2>&1 &
           pid=$!
-          trap 'tail -60 emulator.log; kill "$pid" 2>/dev/null || true' EXIT
+          trap 'tail -60 emulator.log; kill -KILL "$pid" 2>/dev/null || true' EXIT
           deadline=$((SECONDS + 360))
           until timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
             kill -0 "$pid"
