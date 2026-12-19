@@ -1,7 +1,6 @@
 package com.RobinNotBad.BiliClient.activity.user.favorite;
 
 import android.os.Bundle;
-import android.util.Log;
 
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.article.OpusAdapter;
@@ -21,33 +20,32 @@ public class FavouriteOpusListActivity extends RefreshListActivity {
         setPageName("图文收藏夹");
 
         list = new ArrayList<>();
-
-        CenterThreadPool.run(() -> {
-            try {
-                FavoriteApi.getFavouriteOpus(list, page);
-                adapter = new OpusAdapter(this, list);
-                Log.e("", "amount:" + list.size());
-                setAdapter(adapter);
-                setRefreshing(false);
-            } catch (Exception e) {
-                loadFail(e);
-            }
-        });
-
-        setOnLoadMoreListener(this::loadMore);
+        adapter = new OpusAdapter(this, list);
+        setAdapter(adapter);
+        setOnLoadMoreListener(this::loadPage);
+        loadPage(1);
     }
 
-    public void loadMore(int page) {
+    private void loadPage(int requestedPage) {
         CenterThreadPool.run(() -> {
+            ArrayList<Opus> fetched = new ArrayList<>();
             try {
-                int lastSize = list.size();
-                setBottom(!FavoriteApi.getFavouriteOpus(list, page));
-                runOnUiThread(() -> adapter.notifyItemRangeInserted(lastSize, list.size() - lastSize));
-                setRefreshing(false);
+                boolean atEnd = !FavoriteApi.getFavouriteOpus(fetched, requestedPage);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    int start = list.size();
+                    list.addAll(fetched);
+                    if (!fetched.isEmpty()) adapter.notifyItemRangeInserted(start, fetched.size());
+                    setBottom(atEnd);
+                    setRefreshing(false);
+                    if (atEnd && list.isEmpty()) showEmptyView();
+                    else hideEmptyView();
+                });
             } catch (Exception e) {
-                loadFail(e);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) loadFail(e);
+                });
             }
-
         });
     }
 }

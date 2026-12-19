@@ -377,7 +377,8 @@ public class FavoriteApi {
         String json = NetWorkUtil.getJson(url).toString();
         ApiResponse<OpusFavData> resp = GsonUtil.fromJson(json,
                 new com.google.gson.reflect.TypeToken<ApiResponse<OpusFavData>>(){}.getType());
-        if (resp == null || !resp.isSuccess() || resp.data == null) return false;
+        if (resp == null || !resp.isSuccess() || resp.data == null)
+            throw new IOException("图文收藏未返回有效列表");
         if (resp.data.items != null) {
             for (OpusItem item : resp.data.items) {
                 if (item == null) continue;

@@ -232,6 +232,11 @@
 
         </FrameLayout>
 
+        <TextView
+            android:id="@+id/loadMoreTip"
+            style="@style/Widget.BiliClient.LoadMoreTip"
+            android:visibility="gone" />
+
     </LinearLayout>
 
 </RelativeLayout>
