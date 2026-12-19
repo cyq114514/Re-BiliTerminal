@@ -51,6 +51,9 @@ public final class SourceManager {
      */
     private static final long FAIL_BLOCK_MS = 10 * 60 * 1000L;
     private final Map<String, Long> blockedUntil = new HashMap<>();
+    private volatile long catalogGeneration;
+    public long catalogGeneration() { return catalogGeneration; }
+
     private volatile long lastPersistAt = 0;
     private ExecutorService pool;
 
@@ -153,8 +156,7 @@ public final class SourceManager {
             //构造时没有抛异常只说明结构可读；真正的可用性由第一次请求决定
             return source;
         } catch (Throwable t) {
-            noteFailure(info.id, t.getClass().getSimpleName()
-                    + (t.getMessage() == null ? "" : "：" + t.getMessage()));
+            // Invalid local config is not a transport failure, nor a reason to quarantine a provider.
             return null;
         }
     }
@@ -267,6 +269,11 @@ public final class SourceManager {
         }
     }
 
+    public synchronized void putSearchIfCurrent(long generation, String sourceId, String keyword,
+                         List<com.RobinNotBad.BiliClient.source.model.SourceSubject> subjects) {
+        if (generation == catalogGeneration) putSearch(sourceId, keyword, subjects);
+    }
+
     public void putSearch(String sourceId, String keyword,
                           List<com.RobinNotBad.BiliClient.source.model.SourceSubject> subjects) {
         String key = cacheKey(sourceId, keyword);
@@ -354,6 +361,23 @@ public final class SourceManager {
         }
     }
 
+    /** Consume a previously rendered descriptor once: failure must not keep recycling an expired URL. */
+    public com.RobinNotBad.BiliClient.source.model.SourceMedia takeMedia(String sourceId, String episodeKey) {
+        String key = cacheKey(sourceId, episodeKey);
+        if (key == null) return null;
+        synchronized (mediaCache) {
+            CachedMedia cached = mediaCache.remove(key);
+            if (cached == null || System.currentTimeMillis() - cached.at > 3 * 60 * 1000L
+                    || cached.media.isExpired()) return null;
+            return cached.media;
+        }
+    }
+
+    public synchronized void putMediaIfCurrent(long generation, String sourceId, String episodeKey,
+            com.RobinNotBad.BiliClient.source.model.SourceMedia media) {
+        if (generation == catalogGeneration) putMedia(sourceId, episodeKey, media);
+    }
+
     public void putMedia(String sourceId, String episodeKey,
                          com.RobinNotBad.BiliClient.source.model.SourceMedia media) {
         String key = cacheKey(sourceId, episodeKey);
@@ -361,6 +385,14 @@ public final class SourceManager {
         synchronized (mediaCache) {
             mediaCache.put(key, new CachedMedia(media));
         }
+    }
+
+    /** Reused IDs in an imported catalog must not point to an old site's channels or media. */
+    public synchronized void resetCatalogState() {
+        catalogGeneration++;
+        synchronized (health) { health.clear(); }
+        synchronized (blockedUntil) { blockedUntil.clear(); }
+        clearSearchCache();
     }
 
     /** 删除/停用源后调用：避免继续命中旧结果（搜索、线路、播放地址一起清） */

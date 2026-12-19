@@ -135,13 +135,14 @@ public final class SourceHttp {
         String current = url;
         String currentMethod = method;
         String currentBody = body;
+        boolean includeProviderHeaders = true;
 
         for (int hop = 0; hop <= 5; hop++) {
             String rejection = UrlGuard.check(current);
             if (rejection != null) throw new SecurityException(rejection + "（" + UrlGuard.hostOf(current) + "）");
 
             Request.Builder builder = new Request.Builder().url(current);
-            Map<String, String> merged = defaultHeaders(headers);
+            Map<String, String> merged = defaultHeaders(includeProviderHeaders ? headers : null);
             for (Map.Entry<String, String> entry : merged.entrySet()) {
                 if (entry.getValue() == null) continue;
                 builder.header(entry.getKey(), entry.getValue());
@@ -173,7 +174,13 @@ public final class SourceHttp {
                         currentMethod = "GET";
                         currentBody = null;
                     }
-                    Logu.d("third", "重定向 " + code + " → " + UrlGuard.hostOf(next));
+                    if (!UrlGuard.originOf(current).equals(UrlGuard.originOf(next))) {
+                        // Never replay rule credentials or POST payloads to another origin, even if a later hop returns.
+                        if (!next.regionMatches(true, 0, "https://", 0, 8) || "POST".equals(currentMethod))
+                            throw new IOException("重定向目标不受信任");
+                        includeProviderHeaders = false;
+                    }
+                    Logu.d("third", "重定向 HTTP " + code);
                     current = next;
                     continue;
                 }

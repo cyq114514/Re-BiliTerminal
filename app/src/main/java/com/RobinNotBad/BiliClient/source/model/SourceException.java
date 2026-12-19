@@ -48,23 +48,27 @@ public class SourceException extends Exception {
         }
     }
 
+    /** 0 when the error did not carry an HTTP response. */
+    public final int httpStatus;
     public final Phase phase;
     public final Kind kind;
     /** 出错的源（人类可读名），便于日志定位 */
     public final String sourceName;
 
     public SourceException(Phase phase, Kind kind, String sourceName, String message) {
-        super(message);
+        this(phase, kind, sourceName, message, null, 0);
+    }
+
+    private SourceException(Phase phase, Kind kind, String sourceName, String message, Throwable cause, int code) {
+        super(message,cause);
+        this.httpStatus = code;
         this.phase = phase;
         this.kind = kind;
         this.sourceName = sourceName == null ? "" : sourceName;
     }
 
     public SourceException(Phase phase, Kind kind, String sourceName, String message, Throwable cause) {
-        super(message, cause);
-        this.phase = phase;
-        this.kind = kind;
-        this.sourceName = sourceName == null ? "" : sourceName;
+        this(phase, kind, sourceName, message, cause, 0);
     }
 
     /** 用户可见的一句话（不含堆栈、不含 URL 里的敏感 query） */
@@ -86,7 +90,7 @@ public class SourceException extends Exception {
     }
 
     public static SourceException http(String source, Phase phase, int code) {
-        return new SourceException(phase, Kind.HTTP, source, describeHttp(code));
+        return new SourceException(phase, Kind.HTTP, source, describeHttp(code), null, code);
     }
 
     /**
