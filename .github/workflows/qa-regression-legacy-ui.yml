@@ -10,8 +10,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
- with:
-   ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -37,8 +37,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
- with:
-   ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
