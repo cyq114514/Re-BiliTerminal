@@ -2,7 +2,7 @@
 
 > 用途：仓库内所有文档的入口索引，按「什么时候读」分三级，避免每次全量扫描。
 > 新增文档请同时在本页登记。
-> 根目录入口：[AGENTS.md](../AGENTS.md)（Agent/开发总规范）、[readme.md](../readme.md)（项目介绍/下载/构建）、[DESIGN.md](../DESIGN.md)（界面规范）。
+> 根目录入口：[AGENTS.md](../AGENTS.md)（Agent/开发总规范）、[readme.md](../readme.md)（项目介绍/下载/构建）、[DESIGN.md](../DESIGN.md)（界面规范）、[CODENAMES.md](../CODENAMES.md)（版本代号档案）。
 
 ## 一级 · 每次先读
 
@@ -36,7 +36,8 @@
 | [modules/anime.md](modules/anime.md) | 番剧/追番/索引、PGC 进度、Bangumi 反代、番剧缓存 |
 | [modules/network.md](modules/network.md) | 网络封装、API、Cookie/登录态、WBI、TLS、错误处理 |
 | [modules/download.md](modules/download.md) | 下载/缓存、`download.db`、DASH 合成、音频缓存代理 |
-| [modules/settings.md](modules/settings.md) | 设置项、设置搜索、主题/强调色、SP 持久化 |
+| [modules/settings.md](modules/settings.md) | 设置项、设置搜索、主题/强调色、SP 持久化、关于页的版本代号彩蛋 |
+| [../CODENAMES.md](../CODENAMES.md) | 新增/修改版本代号：历代代号档案、匹配规则与新增步骤（不参与版本管理） |
 | [audit/settings-inventory.md](audit/settings-inventory.md) | 设置重构基线，逐键读写、合法值、备份与兼容决策 |
 | [modules/crash-console.md](modules/crash-console.md) | 改官网崩溃控制台前：`crash_reports` 真实字段清单、筛选/统计口径、不可用能力与索引迁移 |
 

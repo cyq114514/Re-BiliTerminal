@@ -78,8 +78,10 @@ ui-smoke（每设备）:
 ### 离线专项回归
 
 - 所有矩阵设备：旧弹幕退出/切集（`DanmakuRetirementDeviceTest`）及前后台音频组件、搜索历史（`P2LifecycleDeviceTest`）。
+- 所有矩阵设备：版本代号彩蛋（`VersionCodenameDeviceTest`）——关于页入口按登记表显隐、点入口进代号页、系统返回/点顶栏回到关于页且保留滚动位置；文字完整、触摸与表冠滚动、圆屏安全区、1.5/1.8 倍界面缩放、自定义主题与壁纸下代号页配色不变、反复进出不残留视图。截图 `codename-about*`、`codename-page*`。
 - 圆屏、方屏手表：卡片边缘动画与设置（`WearEdgeMotionDeviceTest`，按 AVD 形态传参；转场保持关闭，只恢复系统属性动画比例以验证真实动效）。
 - 标准手机：Toy WebView 会话同步、域隔离与登出（`ToyCookieDeviceTest`，仅连接本地测试页，使用合成数据）。
+- 旧系统（API 19 / 21 / 28 / 30）：另一条手动触发的 `settings-acceptance.yml`（`scripts/ui/settings-acceptance.sh`）用不带 AndroidX 的 `KitkatWatchUiDeviceTest` 跑设置页验收；末尾的 codename 套件在 100/150/180% 缩放下验收版本代号彩蛋（关于页入口 → 点进代号页 → 文字完整 → 滚到底 → 点顶栏返回），产出 `codename-<缩放>-{about,page,page-bottom}.png`。api-smoke 矩阵跑不了 API 19，这条是 Android 4.4 的唯一云端证据。
 
 运行器退出异常、报告缺失或被选中的专项全部跳过，均不会记为通过；单个有明确设备限制的用例仍可按原规则跳过。
 
