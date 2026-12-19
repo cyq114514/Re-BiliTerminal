@@ -379,6 +379,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean liveReconnectPending;
     private LiveRouteAttempt liveRouteAttempt;
     private LiveOpenEvidence liveOpenEvidence;
+    private interface LiveRelayFactory { LiveHttpsRelay start(String route) throws IOException; }
+    private LiveRelayFactory liveRelayFactory = LiveHttpsRelay::start;
     private LiveHttpsRelay liveRelay;
     private boolean liveReconnectDeferred;
     private final MidstreamPlaybackWatchdog midstreamWatchdog = new MidstreamPlaybackWatchdog();
@@ -2970,6 +2972,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void onPlaybackSurfaceAvailable() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            IjkMediaPlayer expected = ijkPlayer;
+            runOnUiThread(() -> {
+                if (expected == ijkPlayer) onPlaybackSurfaceAvailable();
+            });
+            return;
+        }
         if (destroyed || isFinishing() || !hasPlaybackSurface()) return;
         if (ijkPlayer != null && awaitingPlaybackSurface) {
             awaitingPlaybackSurface = false;
@@ -3228,9 +3237,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void closeLiveRelay() {
-        if (liveRelay != null) {
-            liveRelay.close();
-            liveRelay = null;
+        LiveHttpsRelay retiring = liveRelay;
+        liveRelay = null;
+        if (retiring != null) {
+            // Wake this relay's own accept worker first; cancellation cannot depend on a
+            // previously stuck native release. The FIFO also drains before the next player.
+            retiring.requestClose();
+            PLAYER_OPS.execute(retiring::closeBeforeNativeRelease);
         }
     }
 
@@ -3267,6 +3280,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void reconnectLiveAfterBackground() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            IjkMediaPlayer expected = ijkPlayer;
+            runOnUiThread(() -> {
+                if (expected == ijkPlayer) reconnectLiveAfterBackground();
+            });
+            return;
+        }
         if (destroyed || isFinishing() || liveReconnectPending) return;
         if (inBackground || !hasPlaybackSurface()) {
             liveReconnectDeferred = true;
@@ -3438,6 +3458,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void MPPrepare(String nowurl) {
+        final IjkMediaPlayer source = ijkPlayer;
+        if (source == null || destroyed || isFinishing()) return;
         seekGuard.reset();
         finishPausedRepaint();
         clearBuffering();
@@ -3474,11 +3496,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
                 if (isLiveMode && !isThirdPartyPlayback && liveRouteAttempt != null && liveRouteAttempt.usesJava(playUrl)) {
+                    final LiveHttpsRelay open;
                     try {
-                        liveRelay = LiveHttpsRelay.start(playUrl);
+                        open = liveRelayFactory.start(playUrl);
                     } catch (RuntimeException | OutOfMemoryError relayUnavailable) {
                         throw new IOException("直播安全连接不可用");
                     }
+                    if (source != ijkPlayer || destroyed || isFinishing() || liveRouteAttempt == null
+                            || !liveRouteAttempt.usesJava(upgradeMediaUrlToHttps(video_url))) {
+                        open.requestClose();
+                        PLAYER_OPS.execute(open::closeBeforeNativeRelease);
+                        return;
+                    }
+                    liveRelay = open;
                     // The media origin lives only in Java. Native I/O may open only capability
                     // URLs returned by the loopback relay; never carry upstream login headers.
                     ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "protocol_whitelist", "http,tcp");

@@ -72,7 +72,8 @@ public final class LiveHttpsRelay implements Closeable {
     private final ThreadPoolExecutor workers;
     private final OkHttpClient client;
     private final HostPolicy policy;
-    private final AtomicBoolean stopped = new AtomicBoolean();
+    private final AtomicBoolean closing = new AtomicBoolean();
+    private final AtomicBoolean resourcesClosed = new AtomicBoolean();
     private final AtomicInteger evidence = new AtomicInteger();
     private final Set<Socket> peers = new HashSet<>();
     private final Set<Call> calls = new HashSet<>();
@@ -173,10 +174,10 @@ public final class LiveHttpsRelay implements Closeable {
 
     private void accept() {
         try {
-            while (!stopped.get()) {
+            while (!closing.get()) {
                 Socket peer = listener.accept();
                 synchronized (this) {
-                    if (stopped.get()) {
+                    if (closing.get()) {
                         closeSocket(peer);
                         break;
                     }
@@ -190,6 +191,9 @@ public final class LiveHttpsRelay implements Closeable {
                 }
             }
         } catch (IOException ignored) {
+        } finally {
+            // Closing the listening FD unblocks accept independently of native retirement
+            // or a queued player-ops release. All origin/peer cancellation stays off UI.
             close();
         }
     }
@@ -235,13 +239,13 @@ public final class LiveHttpsRelay implements Closeable {
                         data = checkPrefix(route, data);
                         sent = true;
                         writeHeaders(out, status, route.kind == Kind.FLV ? "video/x-flv" : "application/octet-stream", length, contentRange);
-                        if (length < 0) HlsPayload.copy(data, out, stopped::get, true);
+                        if (length < 0) HlsPayload.copy(data, out, closing::get, true);
                         else copyExact(data, out, length);
                     }
                     out.flush();
                 }
             } catch (IOException | RuntimeException error) {
-                if (stopped.get()) return;
+                if (closing.get()) return;
                 int code = error instanceof Denied ? ((Denied) error).status : 502;
                 if (!(error instanceof Denied)) evidence(null, 0, HlsPayload.failure(error));
                 if (!sent) {
@@ -280,7 +284,7 @@ public final class LiveHttpsRelay implements Closeable {
     private void copyExact(InputStream input, OutputStream out, long length) throws IOException {
         byte[] chunk = new byte[16 * 1024];
         for (long remaining = length; remaining > 0; ) {
-            if (stopped.get()) throw new EOFException();
+            if (closing.get()) throw new EOFException();
             int count = input.read(chunk, 0, (int) Math.min(remaining, chunk.length));
             if (count < 0) throw new EOFException();
             if (count == 0) continue;
@@ -303,7 +307,7 @@ public final class LiveHttpsRelay implements Closeable {
     }
 
     private byte[] registerManifest(Route route, HttpUrl effective, String input) throws IOException {
-        if (stopped.get() || !approved(effective, policy) || !sameOrigin(route.upstream, effective))
+        if (closing.get() || !approved(effective, policy) || !sameOrigin(route.upstream, effective))
             throw new Denied(403);
         Map<String, Route> existing;
         synchronized (this) { existing = new HashMap<>(byTarget); }
@@ -349,7 +353,7 @@ public final class LiveHttpsRelay implements Closeable {
         if (output.length > MAX_PLAYLIST) throw new Denied(413);
         // Do not expose half a playlist if any line is rejected.
         synchronized (this) {
-            if (stopped.get()) throw new Denied(503);
+            if (closing.get()) throw new Denied(503);
             for (Map.Entry<String, Route> entry : used.entrySet()) {
                 byTarget.put(entry.getKey(), entry.getValue());
                 byPath.put(entry.getValue().path, entry.getValue());
@@ -388,7 +392,7 @@ public final class LiveHttpsRelay implements Closeable {
             Call call = client.newCall(request.build());
             if (route.kind == Kind.PLAYLIST) call.timeout().timeout(8000, TimeUnit.MILLISECONDS);
             synchronized (this) {
-                if (stopped.get()) throw new Denied(503);
+                if (closing.get()) throw new Denied(503);
                 calls.add(call);
             }
             Response response;
@@ -465,18 +469,36 @@ public final class LiveHttpsRelay implements Closeable {
             Logu.w(TAG, "kind=" + (kind == null ? "request" : kind) + " status=" + status + " result=" + state);
     }
 
-    @Override public void close() {
-        if (!stopped.compareAndSet(false, true)) return;
-        try { listener.close(); } catch (IOException ignored) { }
-        synchronized (this) {
-            for (Call call : calls) call.cancel();
-            for (Socket peer : peers) closeSocket(peer);
-            calls.clear();
-            peers.clear();
-            byPath.clear();
-            byTarget.clear();
+    /** Only signals this session's listening FD. No origin/body I/O or wait occurs on UI. */
+    public void requestClose() {
+        if (closing.compareAndSet(false, true)) {
+            try { listener.close(); } catch (IOException ignored) { }
         }
-        workers.shutdownNow();
+    }
+
+    /** Bounded drain for the player's existing retirement worker; must not run on UI. */
+    public void closeBeforeNativeRelease() {
+        close();
+        try { workers.awaitTermination(600L, TimeUnit.MILLISECONDS); }
+        catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+    }
+
+    @Override public void close() {
+        requestClose();
+        if (!resourcesClosed.compareAndSet(false, true)) return;
+        try {
+            synchronized (this) {
+                // Unblock native loopback reads before canceling any independent HTTPS call.
+                for (Socket peer : peers) closeSocket(peer);
+                for (Call call : calls) call.cancel();
+                calls.clear();
+                peers.clear();
+                byPath.clear();
+                byTarget.clear();
+            }
+        } finally {
+            workers.shutdownNow();
+        }
     }
 
     private void drop(Socket socket) {

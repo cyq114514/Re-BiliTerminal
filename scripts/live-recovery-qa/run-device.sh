@@ -44,10 +44,13 @@ done
 "${ready[@]}" >/dev/null
 ca=$(openssl x509 -in "$priv/ca.pem" -outform der | base64 -w0)
 class=com.RobinNotBad.BiliClient.source.play.LiveHttpsRelayDeviceTest
-for lane in flv hls; do
+for lane in flv hls activity; do
+  method=playsVerifiedLoopbackFixture
+  deadline=50s
+  if [[ "$lane" == activity ]]; then method=activityRecoversExactRouteAndRetiresOldRelay; deadline=73s; fi
   log="$out/$lane.txt"
   adb shell am force-stop "$pkg"
-  timeout 50s adb shell am instrument -w -r -e class "$class" -e relayFixtureCa "$ca" -e relayLane "$lane" \
+  timeout "$deadline" adb shell am instrument -w -r -e class "$class#$method" -e relayFixtureCa "$ca" -e relayLane "$lane" \
     "$test_pkg/androidx.test.runner.AndroidJUnitRunner" > "$log" || { cat "$log"; exit 1; }
   cat "$log"
   grep -q "LIVE_RECOVERY_QA lane=$lane" "$log"

@@ -194,6 +194,33 @@ public class LiveHttpsRelayTest {
         }
     }
 
+    @Test public void closeSignalRevokesBlockedPeerWithoutAnyPlayerRetirementThread() throws Exception {
+        java.util.concurrent.CountDownLatch insideUpstream = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch holdUpstream = new java.util.concurrent.CountDownLatch(1);
+        try (LiveHttpsRelay relay = proxy(ROOT + "/live.flv", c -> {
+            insideUpstream.countDown();
+            try { holdUpstream.await(5, java.util.concurrent.TimeUnit.SECONDS); }
+            catch (InterruptedException e) { throw new java.io.InterruptedIOException("test origin retired"); }
+            return form(c, 404, "", null);
+        })) {
+            java.util.concurrent.FutureTask<Boolean> requester = new java.util.concurrent.FutureTask<>(() -> {
+                try { local(relay.url(), null); return false; }
+                catch (IOException closedSocket) { return true; }
+            });
+            Thread peer = new Thread(requester, "live-relay-test-peer");
+            peer.setDaemon(true);
+            peer.start();
+            assertTrue(insideUpstream.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            relay.requestClose(); // Does not call closeBeforeNativeRelease or start any cleanup executor.
+            assertTrue(requester.get(2, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            holdUpstream.countDown();
+        }
+        try (LiveHttpsRelay replacement = proxy(ROOT + "/next.flv", c -> form(c, 404, "", null))) {
+            assertEquals(404, local(replacement.url(), null).code);
+        }
+    }
+
     @Test public void oneActiveRelayAndClosingItRevokesLoopbackAccess() throws Exception {
         String address;
         try (LiveHttpsRelay relay = proxy(ROOT + "/live.flv", c -> form(c, 404, "", null))) {
