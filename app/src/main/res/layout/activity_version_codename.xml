@@ -43,18 +43,22 @@
     </RelativeLayout>
 
     <!-- 横向内缩由页面按屏幕形态设置（圆屏收到安全列宽）；圆屏上下余量走 allowRoundEdgeScroll -->
+    <!-- fillViewport：内容不足一屏时内容列撑满滚动区，卡片在其中竖直居中（整页像一张海报）；
+         内容超过一屏（手表、大字号）时照常纵向滚动 -->
     <com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView
         android:id="@+id/scrollView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_below="@id/top"
         android:clipToPadding="false"
+        android:fillViewport="true"
         android:paddingTop="8dp"
         android:paddingBottom="20dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:gravity="center_vertical"
             android:orientation="vertical"
             android:paddingLeft="@dimen/activity_padding_horizontal"
             android:paddingRight="@dimen/activity_padding_horizontal">

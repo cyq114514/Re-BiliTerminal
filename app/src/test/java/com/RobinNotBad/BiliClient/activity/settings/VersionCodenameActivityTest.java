@@ -235,6 +235,22 @@ public class VersionCodenameActivityTest {
     }
 
     @Test
+    @Config(qualifiers = "w411dp-h914dp-xxhdpi")
+    public void tallScreenCentresTheCardLikeAPoster() {
+        //内容不足一屏：卡片在顶栏与屏幕底部之间竖直居中，整页像一张海报，而不是吊在顶上
+        try (ActivityController<VersionCodenameActivity> controller = launch(1)) {
+            Activity page = idle(controller.get());
+            View card = page.findViewById(R.id.codename_card);
+            ViewGroup column = (ViewGroup) card.getParent();
+            ViewGroup scroll = page.findViewById(R.id.scrollView);
+            assertTrue("内容不足一屏时不应可滚动", column.getHeight() <= scroll.getHeight());
+            assertTrue("卡片应竖直居中：上留白 " + card.getTop() + "，下留白 " + (column.getHeight() - card.getBottom()),
+                    Math.abs(card.getTop() - (column.getHeight() - card.getBottom())) <= dp(page, 2));
+            assertCardInsets(page, 16, 6);
+        }
+    }
+
+    @Test
     public void compactWidthGivesTheSpaceBackToContent() {
         //默认配置 192dp 宽（手表，或开了大字号的小屏手机）：留白收紧，宽度让给文字和插画
         try (ActivityController<VersionCodenameActivity> controller = launch(1)) {
