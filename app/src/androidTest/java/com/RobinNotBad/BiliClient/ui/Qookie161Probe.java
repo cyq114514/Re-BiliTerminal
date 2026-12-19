@@ -1,6 +1,11 @@
 package com.RobinNotBad.BiliClient.ui;
 
 import android.app.Instrumentation;
+import android.app.Activity;
+import android.view.*;
+import android.widget.TextView;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.*;
@@ -25,25 +30,53 @@ public class Qookie161Probe {
     final UiDevice device = UiDevice.getInstance(inst);
     final Context app = inst.getTargetContext();
     final SharedPreferences prefs = app.getSharedPreferences("default", 0);
-    UiObject2 visible(String title) {
-        UiObject2 item = device.wait(Until.findObject(By.text(title)), 6000);
-        assertNotNull(title, item);
-        assertFalse(item.getVisibleBounds().isEmpty());
-        return item;
-    }
-    void clickRow(String title) {
-        int x = device.getDisplayWidth()/2, h = device.getDisplayHeight();
-        for (int i=0; i<10; i++) {
-            UiObject2 row = device.wait(Until.findObject(By.text(title)), 1000);
-            if (row != null && row.getVisibleBounds().height()>5) { row.click(); device.waitForIdle(); return; }
-            device.swipe(x,h*4/5,x,h/3,35);
+    void find(View v, String title, Rect out, StringBuilder seen) {
+        if (v instanceof TextView && v.isShown()) {
+            String label=((TextView)v).getText().toString();
+            Rect bounds=new Rect();
+            if (v.getGlobalVisibleRect(bounds)) {
+                seen.append(label).append(" ");
+                if (label.equals(title) && v.getId()!=R.id.searchInput && bounds.height()>5) out.set(bounds);
+            }
         }
-        fail(title);
+        if (v instanceof ViewGroup) {
+            ViewGroup g=(ViewGroup)v;
+            for(int n=0;n<g.getChildCount();n++) find(g.getChildAt(n),title,out,seen);
+        }
     }
-    @Test public void routeAndSearch() {
+    Rect locate(String title, boolean scroll) {
+        int x=device.getDisplayWidth()/2,h=device.getDisplayHeight();
+        for(int i=0;i<14;i++){
+            SystemClock.sleep(420);
+            StringBuilder seen=new StringBuilder();
+            Rect bounds=new Rect();
+            inst.runOnMainSync(()->{
+                for(Activity a:ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)){
+                    seen.append(a.getClass().getSimpleName()).append(" focus=").append(a.hasWindowFocus());
+                    if(a.hasWindowFocus()) find(a.getWindow().getDecorView(),title,bounds,seen);
+                }
+            });
+            android.util.Log.i("Probe161",seen.toString());
+            if(!bounds.isEmpty())return bounds;
+            if(scroll && i>=2 && i%2==0) device.swipe(x,h*4/5,x,h/3,55);
+        }
+        throw new AssertionError(title);
+    }
+    void visible(String title) { locate(title,false); }
+    void clickRow(String title) {
+        Rect r=locate(title,true);
+        assertTrue(device.click(r.centerX(),r.centerY()));
+        device.waitForIdle();
+    }
+    @org.junit.Before public void seed() {
         prefs.edit().putBoolean("setup", true).putBoolean("disclaimer_shown", true)
             .putBoolean("night_reminder_enable", false).putInt("qookie_quick_offset_x", -17)
             .putInt("qookie_quick_sensitivity", 89).commit();
+        prefs.edit().putBoolean("crash_report_asked",true).putBoolean("crash_report_notice_121",true)
+             .putBoolean("usage_stats_enable",false).commit();
+        device.waitForIdle();
+    }
+    @Test public void route() {
         try (ActivityScenario<SettingMainActivity> home=ActivityScenario.launch(SettingMainActivity.class)) {
             clickRow("qookie 主题设置");
             clickRow("快捷面板设置");
@@ -53,12 +86,12 @@ public class Qookie161Probe {
             device.pressBack(); device.waitForIdle();
             device.pressBack(); device.waitForIdle();
         }
+    }
+    @Test public void searchRoute() {
         try (ActivityScenario<SettingSearchActivity> search=ActivityScenario.launch(SettingSearchActivity.class)) {
             search.onActivity(a -> ((EditText)a.findViewById(R.id.searchInput)).setText("水平位置偏移"));
             visible("qookie 右缘快捷面板");
-            UiObject2 result = device.wait(Until.findObject(By.res(app.getPackageName(),"resultTitle").text("水平位置偏移")),5000);
-            assertNotNull(result);
-            result.click();
+            clickRow("水平位置偏移");
             visible("右缘快捷面板");
             visible("-17");
             assertEquals(-17,prefs.getInt("qookie_quick_offset_x",0));

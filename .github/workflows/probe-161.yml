@@ -32,10 +32,10 @@ jobs:
           adb shell input keyevent 82
           adb shell wm dismiss-keyguard
           adb shell svc power stayon true
-          adb install -t app/build/outputs/apk/debug/app-debug.apk
-          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb install -g -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -g -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           timeout 240 adb shell am instrument -w -e class com.RobinNotBad.BiliClient.ui.Qookie161Probe com.RobinNotBad.BiliClient.re.test.test/androidx.test.runner.AndroidJUnitRunner | tee results
-          grep -F 'OK (2 tests)' results
+          grep -F 'OK (3 tests)' results
           SCRIPT
       - uses: reactivecircus/android-emulator-runner@v2
         with:
