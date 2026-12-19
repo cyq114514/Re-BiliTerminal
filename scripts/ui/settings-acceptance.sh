@@ -23,6 +23,7 @@ mkdir "$dest"
 device shell svc wifi disable
 device shell svc data disable
 device shell svc power stayon true
+device shell settings put system screen_off_timeout 1800000
 device shell input keyevent 82
 # The API 19 square is a 240 px legacy phone framebuffer, not a Wear round-screen API.
 if [[ "$shape" != phone ]]; then
@@ -48,6 +49,8 @@ install_apk "$apk/androidTest/debug/app-debug-androidTest.apk"
 run_stage() {
     local phase=$1 scale=$2 page log="$RUNNER_TEMP/settings-stage.log"
     echo "Running $phase $scale%" | tee -a "$dest/results.txt"
+    if (( api >= 21 )); then device shell input keyevent 224; fi
+    if (( api >= 26 )); then device shell wm dismiss-keyguard; fi
     device shell am force-stop "$app"
     device shell am instrument -w -e suite settings -e phase "$phase" -e scale "$scale" \
         -e shape "$shape" "$runner" | tr -d '\r' | tee "$log"

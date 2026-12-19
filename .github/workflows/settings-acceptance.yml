@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: settings-acceptance-${{ github.ref }}
+  group: settings-acceptance-v2-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   settings:
@@ -48,7 +48,48 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # API 28 Wear has left the action's unbounded 'adb emu kill' running after
+      # a finished assertion. Use the repository's qookie-159 isolated-AVD pattern;
+      # only terminate the child emulator started here, keeping the test's exit status.
+      - name: Boot and exercise bounded Android 9 Wear AVD
+        if: matrix.api == 28
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/settings-avd"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager --install emulator 'system-images;android-28;android-wear;x86'
+          echo no | avdmanager create avd -n settings-round -k 'system-images;android-28;android-wear;x86' -d wearos_small_round
+          test -s "$ANDROID_AVD_HOME/settings-round.ini"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd settings-round -port 5556 -memory 1536 -cores 2 \
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot \
+            -camera-back none -camera-front none > "$RUNNER_TEMP/settings-round-emulator.log" 2>&1 &
+          pid=$!
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            kill -TERM "$pid" 2>/dev/null || true
+            for i in {1..12}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+            kill -KILL "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            exit "$status"
+          }
+          trap cleanup EXIT
+          deadline=$((SECONDS + 240))
+          until timeout -k 2 8 adb -s emulator-5556 shell getprop sys.boot_completed | grep -q 1; do
+            kill -0 "$pid"
+            (( SECONDS < deadline ))
+            sleep 2
+          done
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            timeout -k 2 8 adb -s emulator-5556 shell settings put global "$setting" 0
+          done
+          timeout -k 15 700 bash scripts/ui/settings-acceptance.sh 28 round
       - uses: reactivecircus/android-emulator-runner@v2
+        if: matrix.api != 28
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}

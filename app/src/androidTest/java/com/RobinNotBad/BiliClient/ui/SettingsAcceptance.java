@@ -29,7 +29,9 @@ import java.util.List;
 
 /** Framework-only runner, including Dalvik. See scripts/ui/settings-acceptance.sh.
  * The same test APK drives two independently built versions of the target app.
- * No app classes or resource IDs are linked into the test. */
+ * No app classes or resource IDs are linked into the test. Use explicit Runnable classes:
+ * the API19 baseline run hit NoClassDefFoundError on a synthetic lambda, whereas this
+ * existing framework runner's KitKat suite uses explicit callback classes. */
 final class SettingsAcceptance {
     private static final String BASE = "com.RobinNotBad.BiliClient.";
     private static final String TITLE = "启用 DASH 播放";
@@ -82,7 +84,7 @@ final class SettingsAcceptance {
         Activity menu = runner.startActivitySync(new Intent()
                 .setClassName(target, BASE + "activity.MenuActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
-        Activity home = open(menu, await(menu, null, "设置"), "SettingMainActivity");
+        Activity home = open(menu, menuSettings(menu), "SettingMainActivity");
         View scroll = await(home, "scrollView", null);
         check(home.getResources().getDisplayMetrics().densityDpi == (int) (160 * (scale / 100f)),
                 "app density not applied");
@@ -90,17 +92,21 @@ final class SettingsAcceptance {
         if (!before) {
             exerciseScroll(home, scroll);
             capture("scrolled", watch);
-            runner.runOnMainSync(() -> scroll.scrollTo(0, 0));
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() { scroll.scrollTo(0, 0); }
+            });
         }
         // Keep the historical high-scale homepage as evidence even if its search layout was cropped.
         if (!before || scale == 100) {
             Activity search = open(home, await(home, "searchSetting", null), "SettingSearchActivity");
             EditText input = (EditText) await(search, "searchInput", null);
-            runner.runOnMainSync(() -> {
-                input.setText(TITLE);
-                input.clearFocus();
-                ((InputMethodManager) search.getSystemService(Context.INPUT_METHOD_SERVICE))
-                        .hideSoftInputFromWindow(input.getWindowToken(), 0);
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() {
+                    input.setText(TITLE);
+                    input.clearFocus();
+                    ((InputMethodManager) search.getSystemService(Context.INPUT_METHOD_SERVICE))
+                            .hideSoftInputFromWindow(input.getWindowToken(), 0);
+                }
             });
             View result = await(search, "resultTitle", TITLE);
             capture("search", watch);
@@ -133,11 +139,13 @@ final class SettingsAcceptance {
     private void exerciseEngineChoice(Activity search, SharedPreferences prefs, boolean watch) throws Exception {
         runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
         EditText input = (EditText) await(search, "searchInput", null);
-        runner.runOnMainSync(() -> {
-            input.setText("DASH 实现");
-            input.clearFocus();
-            ((InputMethodManager) search.getSystemService(Context.INPUT_METHOD_SERVICE))
-                    .hideSoftInputFromWindow(input.getWindowToken(), 0);
+        runner.runOnMainSync(new Runnable() {
+            @Override public void run() {
+                input.setText("DASH 实现");
+                input.clearFocus();
+                ((InputMethodManager) search.getSystemService(Context.INPUT_METHOD_SERVICE))
+                        .hideSoftInputFromWindow(input.getWindowToken(), 0);
+            }
         });
         Activity player = open(search, await(search, "resultTitle", "DASH 实现"), "SettingTerminalPlayerActivity");
         View row = await(player, "setting_open_name", "DASH 实现");
@@ -233,6 +241,37 @@ final class SettingsAcceptance {
         return opened;
     }
 
+    private View menuSettings(final Activity menu) {
+        final View[] entry = new View[1];
+        final View[] viewport = new View[1];
+        final int grid = target.getResources().getIdentifier("menu_grid", "id", target.getPackageName());
+        // High-DPI small round screens may initially show the first row's icon but not
+        // its label. Exercise real user scrolls, not performClick() or a direct Intent.
+        int swipes = 0;
+        long until = SystemClock.uptimeMillis() + 20000;
+        do {
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() {
+                    viewport[0] = null;
+                    if (!menu.hasWindowFocus()) return;
+                    View decor = menu.getWindow().getDecorView();
+                    entry[0] = find(decor, 0, "设置");
+                    if (grid != 0) viewport[0] = find(decor, grid, null);
+                }
+            });
+            if (entry[0] != null) return entry[0];
+            if (viewport[0] != null && swipes < 16) {
+                Rect r = bounds(viewport[0]);
+                int direction = swipes++ < 8 ? 1 : -1;
+                int shift = Math.max(8, r.height()/8);
+                gesture(r.centerX(), r.centerY() + direction*shift, r.centerY() - direction*shift);
+            }
+            SystemClock.sleep(180);
+        } while (SystemClock.uptimeMillis() < until);
+        throw new AssertionError("settings menu not reachable after " + swipes + " real swipes; focus="
+                + menu.hasWindowFocus());
+    }
+
     private View await(Activity activity, String resource, String text) {
         int id = resource == null ? 0 : target.getResources().getIdentifier(resource, "id", target.getPackageName());
         check(resource == null || id != 0, "missing resource " + resource);
@@ -240,8 +279,10 @@ final class SettingsAcceptance {
         long end = SystemClock.uptimeMillis() + 20000;
         do {
             SystemClock.sleep(100);
-            runner.runOnMainSync(() -> {
-                if (activity.hasWindowFocus()) result[0] = find(activity.getWindow().getDecorView(), id, text);
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() {
+                    if (activity.hasWindowFocus()) result[0] = find(activity.getWindow().getDecorView(), id, text);
+                }
             });
         } while (result[0] == null && SystemClock.uptimeMillis() < end);
         check(result[0] != null, "not visible " + activity.getLocalClassName() + "/" + resource);
@@ -266,11 +307,13 @@ final class SettingsAcceptance {
 
     private Rect bounds(View view) {
         Rect rect = new Rect();
-        runner.runOnMainSync(() -> {
-            if (view.getGlobalVisibleRect(rect)) {
-                int[] offset = new int[2];
-                view.getRootView().getLocationOnScreen(offset);
-                rect.offset(offset[0], offset[1]);
+        runner.runOnMainSync(new Runnable() {
+            @Override public void run() {
+                if (view.getGlobalVisibleRect(rect)) {
+                    int[] offset = new int[2];
+                    view.getRootView().getLocationOnScreen(offset);
+                    rect.offset(offset[0], offset[1]);
+                }
             }
         });
         check(!rect.isEmpty(), "empty touch target");
@@ -309,7 +352,9 @@ final class SettingsAcceptance {
         check(touched > initial, "swipe did not advance");
         if (Build.VERSION.SDK_INT < 26) return;
         // Isolate crown movement from both touch fling and bottom-of-page saturation.
-        runner.runOnMainSync(() -> scroll.scrollTo(0, 0));
+        runner.runOnMainSync(new Runnable() {
+            @Override public void run() { scroll.scrollTo(0, 0); }
+        });
         runner.waitForIdleSync();
         MotionEvent.PointerCoords axis = new MotionEvent.PointerCoords();
         axis.setAxisValue(MotionEvent.AXIS_SCROLL, -1f);
@@ -321,12 +366,16 @@ final class SettingsAcceptance {
                 new MotionEvent.PointerCoords[]{axis}, 0, 0, 1f, 1f, 0, 0,
                 InputDevice.SOURCE_ROTARY_ENCODER, 0);
         try {
-            runner.runOnMainSync(() -> home.dispatchGenericMotionEvent(event));
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() { home.dispatchGenericMotionEvent(event); }
+            });
             long end = SystemClock.uptimeMillis() + 2000;
             int[] position = {0};
             do {
                 SystemClock.sleep(40);
-                runner.runOnMainSync(() -> position[0] = scroll.getScrollY());
+                runner.runOnMainSync(new Runnable() {
+                    @Override public void run() { position[0] = scroll.getScrollY(); }
+                });
             } while (position[0] == 0 && SystemClock.uptimeMillis() < end);
             check(position[0] > 0, "rotary event did not advance");
         } finally {
