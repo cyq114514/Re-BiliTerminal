@@ -22,6 +22,7 @@ import android.graphics.drawable.Drawable;
 public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private boolean wheelOnly;
     private Bundle settingsArgs;
+    private Bundle pullArgs;
 
     @Override public void onCreate(Bundle args) {
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
@@ -33,14 +34,32 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
                 androidx.multidex.MultiDex.installInstrumentation(getContext(), getTargetContext());
             }
         }
+        if (args != null && "compactRefresh".equals(args.getString("suite"))) {
+            pullArgs = args;
+            if (Build.VERSION.SDK_INT < 21) androidx.multidex.MultiDex.installInstrumentation(getContext(), getTargetContext());
+        }
         start();
     }
+    @Override public Activity newActivity(ClassLoader loader, String className, android.content.Intent intent)
+            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        if (pullArgs != null && "com.RobinNotBad.BiliClient.activity.video.RecommendActivity".equals(className)) {
+            return new KitkatPullRefreshAcceptance.OfflineRecommend();
+        }
+        return super.newActivity(loader, className, intent);
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
             if (settingsArgs != null) {
                 new SettingsAcceptance(this).run(settingsArgs);
                 result.putString("stream", "PASS settings SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (pullArgs != null) {
+                new KitkatPullRefreshAcceptance(this).run(pullArgs);
+                result.putString("stream", "PASS compactRefresh SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;
             }

@@ -1,0 +1,79 @@
+name: KitKat compact pull refresh
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/ReSwipeRefreshLayout.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/KitkatPullRefreshAcceptance.java'
+      - '.github/workflows/kitkat-pull-refresh.yml'
+permissions:
+  contents: read
+concurrency:
+  group: kitkat-pull-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  api19:
+    runs-on: ubuntu-latest
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Assemble unsigned Debug and framework instrumentation
+        run: |
+          bash scripts/ci-prepare-sdk.sh
+          ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Prepare isolated emulator checks
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p evidence
+          cat > "$RUNNER_TEMP/check-pull.sh" <<'SCRIPT'
+          set -eu -o pipefail
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 19
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell svc power stayon true
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell settings put secure immersive_mode_confirmations confirmed
+          adb shell input keyevent 82
+          adb shell wm size 240x240
+          adb shell wm density 160
+          app=com.RobinNotBad.BiliClient.re.test
+          adb install -t app/build/outputs/apk/debug/app-debug.apk | grep Success
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk | grep Success
+          for scale in 100 150 180; do
+            adb shell am force-stop "$app"
+            timeout 115 adb shell am instrument -w -e suite compactRefresh -e scale "$scale" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "evidence/scale-$scale.txt"
+            if ! grep -F 'PASS compactRefresh SDK 19' "evidence/scale-$scale.txt"; then
+              adb shell dumpsys window windows | grep -m 2 -E 'mCurrentFocus=|mFocusedApp=' || true
+              exit 1
+            fi
+            for state in idle refreshing; do
+              adb shell run-as "$app" cat "files/pull-$scale-$state.png.b64" | tr -d '\r' | base64 -d > "evidence/$scale-$state.png"
+              test -s "evidence/$scale-$state.png"
+            done
+          done
+          SCRIPT
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 19
+          target: default
+          arch: x86
+          profile: Nexus One
+          ram-size: 768M
+          emulator-boot-timeout: 720
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash "$RUNNER_TEMP/check-pull.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api19-square-pull-refresh
+          path: evidence/
+          retention-days: 7
