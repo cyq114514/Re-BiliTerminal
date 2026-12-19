@@ -832,6 +832,11 @@ public class BaseActivity extends AppCompatActivity {
                 if (gesture == QookieQuickPanelView.DismissGesture.TAP) return false;
                 panelDismissHandled = true;
                 panelDismissTracking = false;
+                //手势要被消费时，先给底层补 CANCEL：DOWN 已放行给底层 View，
+                //不补会导致底层长按计时器残留、误触发 onLongClick。
+                if (QookieQuickPanelView.shouldCancelUnderlyingOnDismiss(gesture)) {
+                    cancelUnderlyingPress(ev);
+                }
                 dismissQuickPanel();
                 //右滑要消费，阻止窗口级右滑退出；普通滑动放行，让页面照常滚动返回 false。
                 return gesture == QookieQuickPanelView.DismissGesture.RIGHT_SWIPE;
@@ -841,6 +846,11 @@ public class BaseActivity extends AppCompatActivity {
                 if (!wasTracking || panelDismissHandled) return false;
                 panelDismissHandled = true;
                 //未越过 slop 的抬起：点击面板外空白 → 收起面板并消费（不触发底层操作）。
+                //DOWN 放行给了底层，这里消费 UP 前必须补 CANCEL，否则底层长按计时器残留。
+                if (QookieQuickPanelView.shouldCancelUnderlyingOnDismiss(
+                        QookieQuickPanelView.DismissGesture.TAP)) {
+                    cancelUnderlyingPress(ev);
+                }
                 dismissQuickPanel();
                 return true;
             case MotionEvent.ACTION_CANCEL:
@@ -849,6 +859,24 @@ public class BaseActivity extends AppCompatActivity {
             default:
                 return false;
         }
+    }
+
+    /**
+     * 收起手势被本类消费时，向底层视图树补发一个 ACTION_CANCEL。
+     * <p>
+     * 面板展开期间，落在面板外的 DOWN 是被放行给底层 View 的，底层会进入 pressed 态并
+     * post 一个长按计时器（ViewConfiguration 长按超时）。若宿主随后消费了这次手势
+     * （点空白收起 / 右滑收起），底层就收不到 UP，长按计时器不会被移除，超时后误触发
+     * onLongClick——表现为「点空白没触发点击，却弹出底层的长按菜单」。
+     * 按 ViewGroup 拦截子 View 事件时的标准做法，消费前补发 CANCEL 让底层清理按压态与
+     * 长按计时器。这里用 super.dispatchTouchEvent 直接分发给 DecorView 下的视图树，
+     * 不再经过本类 dispatchTouchEvent 的旁听逻辑，避免递归。
+     */
+    private void cancelUnderlyingPress(MotionEvent source) {
+        MotionEvent cancel = MotionEvent.obtain(source);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        super.dispatchTouchEvent(cancel);
+        cancel.recycle();
     }
 
     /** 右缘左滑打开面板；面板已展开时右滑由面板自身处理收起，这里只管打开。 */

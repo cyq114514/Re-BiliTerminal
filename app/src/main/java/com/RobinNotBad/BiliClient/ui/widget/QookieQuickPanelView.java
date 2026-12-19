@@ -296,6 +296,18 @@ public class QookieQuickPanelView extends FrameLayout {
         return DismissGesture.TAP;
     }
 
+    /**
+     * 收起手势若被宿主消费（不再下发给底层），是否必须先向底层补发 ACTION_CANCEL。
+     * <p>
+     * 面板展开时 DOWN 被放行给底层 View，底层会进入 pressed 态并 post 一个长按计时器；
+     * 若随后宿主消费了这次手势（TAP/RIGHT_SWIPE），底层收不到 UP，长按计时器不会被
+     * 取消，500ms 后会误触发 onLongClick（用户反馈「点空白不触发点击，却触发长按」）。
+     * 因此凡是被消费的收起手势都要补 CANCEL；SCROLL 是放行、底层自己处理，无需补。
+     */
+    public static boolean shouldCancelUnderlyingOnDismiss(DismissGesture gesture) {
+        return gesture == DismissGesture.TAP || gesture == DismissGesture.RIGHT_SWIPE;
+    }
+
     public void show() {
         if (showing) return;
         stopPopAnimator();
