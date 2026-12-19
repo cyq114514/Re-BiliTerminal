@@ -429,6 +429,11 @@
             android:label="特殊登录"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.user.BlacklistActivity"
+            android:exported="false"
+            android:label="@string/blacklist_title"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.user.FollowUsersActivity"
             android:exported="false"
             android:label="关注"

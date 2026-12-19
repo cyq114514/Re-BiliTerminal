@@ -12,7 +12,7 @@ public final class MySpaceSections {
     public static final String PREF = "myspace_menu_sections";
     public static final List<String> KNOWN = Collections.unmodifiableList(Arrays.asList(
             "follow", "watchlater", "favorite", "bangumi", "history", "creative",
-            "vip", "login_record", "coin_log", "exp_log", "edit_sign"));
+            "vip", "login_record", "coin_log", "exp_log", "edit_sign", "blacklist"));
 
     public final List<String> primary = new ArrayList<>();
     public final List<String> more = new ArrayList<>();
@@ -77,6 +77,7 @@ public final class MySpaceSections {
             case "coin_log": return "硬币变化记录";
             case "exp_log": return "经验变化记录";
             case "edit_sign": return "修改资料";
+            case "blacklist": return "黑名单";
             default: return key;
         }
     }
