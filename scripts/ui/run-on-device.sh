@@ -222,7 +222,12 @@ case "$UI_DEVICE_ID" in
         adb shell dumpsys battery unplug >/dev/null
         # 边缘动效尊重系统「移除动画」；保留转场为 0，只恢复属性动画比例。
         adb shell settings put global animator_duration_scale 1
-        TEST_CLASSES+=(WearEdgeMotionDeviceTest UserInfoRotaryDeviceTest RoundInsetLayoutLoopDeviceTest)
+        TEST_CLASSES+=(WearEdgeMotionDeviceTest UserInfoRotaryDeviceTest)
+        if [[ "$UI_DEVICE_ID" == round-watch ]]; then
+            # 圆屏内缩诊断用例只在圆屏有意义；方屏上 assertAssume 会记为 assumption-failed，
+            # 被 make-report 判成"专项未执行"（INFRA_FAILED），故不加入方屏矩阵。
+            TEST_CLASSES+=(RoundInsetLayoutLoopDeviceTest)
+        fi
         if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
             TEST_CLASSES+=(PlayerLayoutEditorDeviceTest)
             if [[ "$UI_DEVICE_ID" == round-watch ]]; then
