@@ -83,7 +83,8 @@
                     android:layout_marginTop="16dp"
                     android:importantForAccessibility="no" />
 
-                <!-- 主标题保持单行；字距在代码里拉开，极小屏幕上自动缩小字号避免横向溢出 -->
+                <!-- 主标题保持单行；字距在代码里拉开，极小屏幕上自动缩小字号避免横向溢出。
+                     下限 8sp 只在「384 圆表开到 1.8 倍缩放」这种内容列只剩约 50dp 的情况下才会用到 -->
                 <TextView
                     android:id="@+id/codename_title"
                     android:layout_width="match_parent"
@@ -93,7 +94,7 @@
                     android:maxLines="1"
                     android:textSize="24sp"
                     app:autoSizeMaxTextSize="24sp"
-                    app:autoSizeMinTextSize="10sp"
+                    app:autoSizeMinTextSize="8sp"
                     app:autoSizeStepGranularity="1sp"
                     app:autoSizeTextType="uniform" />
 
