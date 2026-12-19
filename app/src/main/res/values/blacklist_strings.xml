@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="blacklist_title">黑名单</string>
+    <string name="blacklist_empty">黑名单为空</string>
+    <string name="blacklist_failed">黑名单加载失败，请下拉重试</string>
+    <string name="blacklist_login">请先登录，再查看黑名单</string>
+    <string name="blacklist_unblock">解除拉黑</string>
+    <string name="blacklist_confirm">确定解除对「%1$s」的拉黑？</string>
+    <string name="blacklist_unblocked">已解除拉黑</string>
+    <string name="blacklist_unblock_failed">解除拉黑失败，请刷新黑名单确认状态</string>
+    <string name="blacklist_account_changed">登录账号已变化，请重新进入黑名单</string>
+</resources>

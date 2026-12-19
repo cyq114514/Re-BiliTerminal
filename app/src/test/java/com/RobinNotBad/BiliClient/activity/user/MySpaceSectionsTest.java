@@ -39,4 +39,14 @@ public class MySpaceSectionsTest {
         assertEquals("follow", read.primary.get(read.primary.size() - 1));
         assertEquals(model.primary, read.primary);
     }
+
+    @Test public void blacklistIsDiscoverableAfterUpgradeAndCanMoveToMore() {
+        MySpaceSections upgraded = MySpaceSections.decode("history;follow|login_record");
+        assertTrue(upgraded.primary.contains("blacklist"));
+        assertEquals("blacklist", upgraded.primary.get(upgraded.primary.size() - 1));
+        upgraded.move("blacklist", true);
+        MySpaceSections restored = MySpaceSections.decode(upgraded.encode());
+        assertFalse(restored.primary.contains("blacklist"));
+        assertEquals(Arrays.asList("login_record", "blacklist"), restored.more);
+    }
 }
