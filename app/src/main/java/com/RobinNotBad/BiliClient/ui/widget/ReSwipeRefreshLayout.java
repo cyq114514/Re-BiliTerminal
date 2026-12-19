@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.os.Build;
 import android.util.AttributeSet;
+import android.view.ViewConfiguration;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -23,7 +24,7 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
  *
  * <p>Android 5.0+ 保持透明圆底。旧系统的 AndroidX 进度圈由旧版绘制路径渲染，
  * 留下深色实底和高对比圆环，避免透明圆底、暗色强调色或缩放进场首帧看起来完全没有提示。
- * 不改变测量、手势或刷新回调；Activity 里的 {@code SwipeRefreshLayout} 类型仍然成立。
+ * 不改变列表滚动和刷新回调；Activity 里的 {@code SwipeRefreshLayout} 类型仍然成立。
  */
 public class ReSwipeRefreshLayout extends SwipeRefreshLayout
         implements ThemeManager.OnThemeChangedListener {
@@ -49,6 +50,24 @@ public class ReSwipeRefreshLayout extends SwipeRefreshLayout
         if (legacy) setColorSchemeColors(Color.WHITE);
         applyThemeColor();
         startListening();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.LOLLIPOP && h > 0) {
+            // AndroidX's non-nested touch path counts half the finger travel after touch slop.
+            // 64dp can exceed the reachable pull on a scaled 240px watch, especially on an
+            // empty/error page without a scrolling child. Keep its normal distance on tall views.
+            // Do not reposition/reset the indicator or interfere with nested scroll dispatch.
+            int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+            setDistanceToTriggerSync(legacyPullDistance(getProgressViewEndOffset(), h, slop));
+        }
+    }
+
+    static int legacyPullDistance(int normal, int height, int slop) {
+        // For compact views a deliberate pull spanning just over half of the viewport suffices.
+        return Math.min(normal, Math.max(slop + 1, (height - 2 * slop) / 4));
     }
 
     private void applyThemeColor() {

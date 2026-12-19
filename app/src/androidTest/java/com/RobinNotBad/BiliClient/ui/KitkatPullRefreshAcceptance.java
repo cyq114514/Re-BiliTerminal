@@ -1,0 +1,210 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Base64;
+import android.util.Base64OutputStream;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.TextView;
+
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import com.RobinNotBad.BiliClient.activity.video.RecommendActivity;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Offline API19 emulator only. Real recommendation Activity, view tree and input dispatch.
+ * Replace only the network listener/data after its initial offline load has finished.
+ * Capture actual window pixels, not a detached drawable's background. */
+final class KitkatPullRefreshAcceptance {
+    private final Instrumentation inst;
+    private RecommendActivity page;
+    private SwipeRefreshLayout refresh;
+    private final AtomicInteger callbacks = new AtomicInteger();
+    private final AtomicInteger taps = new AtomicInteger();
+    private final Rect box = new Rect();
+    private int scale;
+    private int stockDistance;
+    KitkatPullRefreshAcceptance(Instrumentation inst) { this.inst = inst; }
+
+    void run(Bundle args) throws Exception {
+        final Context ctx = inst.getTargetContext();
+        check(Build.VERSION.SDK_INT == 19 && ctx.getPackageName().endsWith(".test")
+                && ("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE)), "not a disposable API19 emulator");
+        scale = Integer.parseInt(args.getString("scale"));
+        inst.waitForIdleSync();
+        check(ctx.getSharedPreferences("default", 0).edit()
+                .putBoolean("setup", true).putBoolean("update_check_on_start", false)
+                .putBoolean("crash_report_notice_121", true).putBoolean("crash_report_asked", true)
+                .putBoolean("night_reminder_enable", false).putBoolean("usage_stats_enable", false)
+                .putInt("update_log_seen_code", Integer.MAX_VALUE)
+                .putInt("tutorial_ver_recommend", Integer.MAX_VALUE)
+                .putFloat("dpi", scale / 100f).commit(), "prefs");
+        page = (RecommendActivity) inst.startActivitySync(new Intent(ctx, RecommendActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            refresh = page.swipeRefreshLayout;
+            long timeout = SystemClock.elapsedRealtime() + 45000;
+            while (!ready()) {
+                check(SystemClock.elapsedRealtime() < timeout, "offline first page did not settle");
+                SystemClock.sleep(100);
+            }
+            ui(() -> {
+                check(refresh.isEnabled() && refresh.getGlobalVisibleRect(box), "default listener disabled or hidden");
+                stockDistance = refresh.getProgressViewEndOffset();
+                check(Math.abs(refresh.getResources().getDisplayMetrics().density - scale / 100f) < .04f, "wrong scale");
+                page.setOnLoadMoreListener(null);
+                page.setOnRefreshListener(callbacks::incrementAndGet);
+                page.showEmptyView("offline");
+            });
+            status("scale=" + scale + " viewport=" + box + " stockDistance=" + stockDistance);
+            // The offline error/empty case uses the regular (non-nested) touch path.
+            Bitmap before = screenshot("idle");
+            pull(.03f, .69f);
+            awaitCount(1);
+            verifyIndicator(before);
+            // A second drag while still refreshing must not start a second callback.
+            pull(.03f, .69f);
+            check(callbacks.get() == 1, "duplicate callback while refreshing");
+            before.recycle();
+            settle();
+
+            ui(() -> {
+                page.hideEmptyView();
+                page.recyclerView.setAdapter(new Rows());
+                page.recyclerView.scrollToPosition(12);
+            });
+            idle();
+            final int[] old = {0};
+            ui(() -> {
+                old[0] = page.recyclerView.computeVerticalScrollOffset();
+                check(page.recyclerView.canScrollVertically(-1), "list not scrolled");
+            });
+            pull(.13f, .48f);
+            idle();
+            ui(() -> check(callbacks.get() == 1 && page.recyclerView.canScrollVertically(-1)
+                    && page.recyclerView.computeVerticalScrollOffset() < old[0], "ordinary list scroll intercepted"));
+            ui(() -> page.recyclerView.scrollToPosition(0));
+            idle();
+            point(box.centerX(), box.top + box.height() / 3);
+            idle();
+            check(taps.get() == 1 && callbacks.get() == 1, "list tap was intercepted");
+            pull(.03f, .90f);
+            awaitCount(2);
+            settle();
+
+            // Isolate the threshold ONLY: same old gesture algorithm, view, top bar,
+            // density, touch stream and error state; restore AndroidX's original 64dp.
+            ui(() -> {
+                page.showEmptyView("offline");
+                refresh.setDistanceToTriggerSync(stockDistance);
+            });
+            idle();
+            pull(.03f, .69f);
+            idle();
+            int reference = callbacks.get() - 2;
+            status("emptyGestureTravel=" + Math.round(box.height() * .66f)
+                    + "px stockCallbacks=" + reference + " compactCallbacks=1 listCallbacks=1");
+            if (scale == 180) check(reference == 0, "original threshold did not reproduce at 1.8x");
+        } finally { ui(() -> page.finish()); }
+    }
+
+    private final class Rows extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
+            TextView row = new TextView(parent.getContext());
+            row.setLayoutParams(new RecyclerView.LayoutParams(-1, 44));
+            row.setOnClickListener(v -> taps.incrementAndGet());
+            return new RecyclerView.ViewHolder(row) {};
+        }
+        @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int pos) {
+            ((TextView) holder.itemView).setText("row " + pos);
+        }
+        @Override public int getItemCount() { return 40; }
+    }
+
+    private boolean ready() {
+        boolean[] ok = {false};
+        ui(() -> ok[0] = page.hasWindowFocus() && refresh.getHeight() > 0 && !refresh.isRefreshing());
+        return ok[0];
+    }
+    private void ui(Runnable action) {
+        final Throwable[] error = {null};
+        inst.runOnMainSync(() -> { try { action.run(); } catch (Throwable t) { error[0] = t; } });
+        if (error[0] != null) throw new AssertionError(error[0]);
+    }
+    private void idle() { inst.waitForIdleSync(); SystemClock.sleep(450); inst.waitForIdleSync(); }
+    private void settle() { ui(() -> page.setRefreshing(false)); idle(); }
+    private void awaitCount(int value) {
+        long deadline = SystemClock.elapsedRealtime() + 4000;
+        while (callbacks.get() < value && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20);
+        check(callbacks.get() == value, "expected " + value + " refresh callbacks, got " + callbacks);
+    }
+    private void point(int x, int y) {
+        long down = SystemClock.uptimeMillis();
+        input(down, MotionEvent.ACTION_DOWN, x, y);
+        input(down, MotionEvent.ACTION_UP, x, y);
+    }
+    private void pull(float begin, float end) {
+        int x = box.centerX();
+        long down = SystemClock.uptimeMillis();
+        input(down, MotionEvent.ACTION_DOWN, x, box.top + Math.round(box.height() * begin));
+        for (int step = 1; step <= 16; step++) {
+            SystemClock.sleep(16);
+            input(down, MotionEvent.ACTION_MOVE, x, box.top + Math.round(box.height() * (begin + (end - begin)*step/16f)));
+        }
+        input(down, MotionEvent.ACTION_UP, x, box.top + Math.round(box.height()*end));
+    }
+    private void input(long down, int action, int x, int y) {
+        MotionEvent e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try { inst.sendPointerSync(e); } finally { e.recycle(); }
+    }
+    private void verifyIndicator(Bitmap before) throws Exception {
+        final Rect circle = new Rect();
+        ui(() -> {
+            for (int i = 0; i < refresh.getChildCount(); i++) {
+                View child = refresh.getChildAt(i);
+                if (child instanceof ImageView && child.isShown()) child.getGlobalVisibleRect(circle);
+            }
+        });
+        check(circle.width() > 15 && circle.height() > 15 && box.contains(circle), "missing/clipped indicator " + circle);
+        Bitmap after = screenshot("refreshing");
+        int newlyDark = 0, ring = 0;
+        for (int y = circle.top; y < circle.bottom; y++) for (int x = circle.left; x < circle.right; x++) {
+            int rgb = after.getPixel(x, y);
+            if (rgb == 0xff262626 && before.getPixel(x,y) != rgb) newlyDark++;
+            if (android.graphics.Color.red(rgb) >= 180 && android.graphics.Color.green(rgb) >= 65
+                    && Math.abs(android.graphics.Color.blue(rgb) - android.graphics.Color.green(rgb)) > 12) ring++;
+            else if (rgb == 0xffffffff) ring++;
+        }
+        after.recycle();
+        status("indicatorBounds=" + circle + " changedDiscPixels=" + newlyDark + " brightRingPixels=" + ring);
+        check(newlyDark >= circle.width() && ring > 0, "indicator not visible in actual window pixels");
+    }
+    private Bitmap screenshot(String name) throws Exception {
+        Bitmap b = inst.getUiAutomation().takeScreenshot();
+        check(b != null && b.getWidth() == 240 && b.getHeight() == 240, "screenshot not 240x240");
+        File f = new File(page.getFilesDir(), "pull-" + scale + "-" + name + ".png.b64");
+        try (Base64OutputStream out = new Base64OutputStream(new FileOutputStream(f), Base64.NO_WRAP)) {
+            check(b.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot compression failed");
+        }
+        return b;
+    }
+    private void status(String text) {
+        Bundle result = new Bundle(); result.putString("stream", text + "\n"); inst.sendStatus(0, result);
+    }
+    private static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
+}
