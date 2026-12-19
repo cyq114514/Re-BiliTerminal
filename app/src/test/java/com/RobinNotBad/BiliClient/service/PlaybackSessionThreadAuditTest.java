@@ -106,21 +106,36 @@ public class PlaybackSessionThreadAuditTest {
         }
     }
 
+    /** HTTP/1.1 keep-alive 上游（真实 CDN 的连接会被客户端 OkHttp 连接池保留空闲复用）。 */
     private static void serveLoop(ServerSocket cdn) {
         while (!cdn.isClosed()) {
-            try (Socket s = cdn.accept()) {
-                s.setSoTimeout(2000);
-                BufferedReader in = new BufferedReader(
-                        new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII));
-                String line = in.readLine();
-                while (line != null && !line.isEmpty()) line = in.readLine();
-                OutputStream out = s.getOutputStream();
-                out.write(("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nabcd")
-                        .getBytes(StandardCharsets.US_ASCII));
-                out.flush();
+            try {
+                Socket s = cdn.accept();
+                s.setSoTimeout(5000);
+                Thread conn = new Thread(() -> serveConnection(s), "audit-cdn-conn");
+                conn.setDaemon(true);
+                conn.start();
             } catch (IOException e) {
                 if (cdn.isClosed()) return;
             }
+        }
+    }
+
+    private static void serveConnection(Socket s) {
+        try (Socket socket = s) {
+            BufferedReader in = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+            OutputStream out = socket.getOutputStream();
+            String line;
+            while ((line = in.readLine()) != null) {
+                while (line != null && !line.isEmpty()) line = in.readLine();
+                if (line == null) return;
+                out.write(("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd")
+                        .getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+            }
+        } catch (IOException ignored) {
+            // client closed
         }
     }
 
@@ -129,7 +144,7 @@ public class PlaybackSessionThreadAuditTest {
         for (Thread t : Thread.getAllStackTraces().keySet()) {
             if (baseline.contains(t) || !t.isAlive()) continue;
             String name = t.getName();
-            if ("audit-cdn".equals(name)) continue;
+            if ("audit-cdn".equals(name) || "audit-cdn-conn".equals(name)) continue;
             String key = name.replaceAll("#\\d+", "#N").replaceAll("pool-\\d+-", "pool-N-");
             result.merge(key, 1, Integer::sum);
         }
