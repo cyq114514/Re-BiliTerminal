@@ -211,6 +211,30 @@ public class VersionCodenameActivityTest {
     }
 
     @Test
+    public void messageKeepsNormalLineHeightsInBothRhythms() {
+        //setLineSpacing 的参数顺序是 (额外行距, 倍率)：传反了会把每一行撑成几百像素高
+        assertLineHeights(8, 1.0f);
+        prefs.edit().putFloat("dpi", 1.5f).commit();
+        assertLineHeights(8, 1.5f);
+        prefs.edit().putFloat("dpi", 1.0f).commit();
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    public void regularWidthGivesTheMessageAnAirierRhythm() {
+        try (ActivityController<VersionCodenameActivity> controller = launch(1)) {
+            Activity page = idle(controller.get());
+            TextView message = page.findViewById(R.id.codename_message);
+            Layout layout = message.getLayout();
+            assertEquals(2, layout.getLineCount());
+            //两行之间多出 12dp 的空行感，行高仍然只有一个字的量级（CJK 行高本身约 1.9 倍字号）
+            assertTrue("line height " + (layout.getLineBottom(0) - layout.getLineTop(0)),
+                    layout.getLineBottom(0) - layout.getLineTop(0) <= message.getTextSize() * 3f);
+            assertTrue(layout.getLineBottom(0) - layout.getLineTop(0) >= dp(page, 30));
+        }
+    }
+
+    @Test
     public void compactWidthGivesTheSpaceBackToContent() {
         //默认配置 192dp 宽（手表，或开了大字号的小屏手机）：留白收紧，宽度让给文字和插画
         try (ActivityController<VersionCodenameActivity> controller = launch(1)) {
@@ -335,6 +359,21 @@ public class VersionCodenameActivityTest {
         assertTrue(params instanceof ViewGroup.MarginLayoutParams);
         assertEquals(dp(page, insetDp), ((ViewGroup.MarginLayoutParams) params).leftMargin);
         assertEquals(dp(page, insetDp), ((ViewGroup.MarginLayoutParams) params).rightMargin);
+    }
+
+    private void assertLineHeights(int expectedPaddingDp, float scale) {
+        try (ActivityController<VersionCodenameActivity> controller = launch(1)) {
+            Activity page = idle(controller.get());
+            TextView message = page.findViewById(R.id.codename_message);
+            Layout layout = message.getLayout();
+            assertTrue(layout.getLineCount() >= 2);
+            for (int line = 0; line < layout.getLineCount(); line++) {
+                float height = layout.getLineBottom(line) - layout.getLineTop(line);
+                assertTrue("scale " + scale + " line " + line + " height " + height + " vs text " + message.getTextSize(),
+                        height <= message.getTextSize() * 2.4f);
+            }
+            assertCardInsets(page, expectedPaddingDp, 0);
+        }
     }
 
     private static void assertPageHasHeight(Activity page) {

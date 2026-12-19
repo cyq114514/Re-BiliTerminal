@@ -147,8 +147,9 @@ public class VersionCodenameActivity extends BaseActivity {
         message.setText(codename.messageRes);
         message.setTextColor(color(palette.message));
         //寄语行距：常规宽度下两句之间留出参考图那种空行感；窄屏上句子自己会折行，收紧行距免得散
-        message.setLineSpacing(0f, getResources().getDimension(compact
-                ? R.dimen.codename_line_gap_compact : R.dimen.codename_line_gap));
+        //参数顺序是 (额外行距 px, 倍率)：倍率传成尺寸会把每一行撑成几百像素高，几行字散得七零八落
+        message.setLineSpacing(getResources().getDimension(compact
+                ? R.dimen.codename_line_gap_compact : R.dimen.codename_line_gap), 1f);
 
         TextView footer = findViewById(R.id.codename_footer);
         footer.setText(getString(R.string.codename_footer, codename.number, codename.name));
