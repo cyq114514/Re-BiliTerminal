@@ -102,9 +102,16 @@ jobs:
         if: matrix.api == 28
         timeout-minutes: 6
         run: |
+          export ANDROID_USER_HOME="$RUNNER_TEMP/user" ANDROID_EMULATOR_HOME="$RUNNER_TEMP/user" ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          for key in ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_AVD_HOME; do
+            echo "$key=${!key}" >> "$GITHUB_ENV"
+          done
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager --install emulator 'system-images;android-28;android-wear;x86'
           echo no | avdmanager create avd -n qookie -k 'system-images;android-28;android-wear;x86' -d "${{ matrix.profile }}"
+          find "$RUNNER_TEMP" -name qookie.ini -print
+          test -s "$ANDROID_AVD_HOME/qookie.ini"
       - name: Boot isolated Wear AVD and exercise menu and favorites
         if: matrix.api == 28
         timeout-minutes: 18
@@ -113,7 +120,12 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd qookie -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none > emulator.log 2>&1 &
           pid=$!
           trap 'tail -60 emulator.log; kill "$pid" 2>/dev/null || true' EXIT
-          timeout 360 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 4; done'
+          deadline=$((SECONDS + 360))
+          until timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+            kill -0 "$pid"
+            test "$SECONDS" -lt "$deadline"
+            sleep 4
+          done
           adb shell getprop ro.build.version.sdk
           timeout -k 10 660 bash -x review.sh 28
       - uses: reactivecircus/android-emulator-runner@v2
