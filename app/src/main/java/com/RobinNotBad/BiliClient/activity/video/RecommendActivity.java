@@ -4,6 +4,12 @@ import android.annotation.SuppressLint;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Log;
+import android.view.View;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.util.RecommendationLayout;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity;
@@ -28,6 +34,26 @@ public class RecommendActivity extends RefreshMainActivity {
     private List<VideoCard> videoCardList;
     private VideoCardAdapter videoCardAdapter;
     private boolean firstRefresh = true;
+    private int layoutMode;
+
+    @Override
+    public RecyclerView.LayoutManager getLayoutManager() {
+        layoutMode = RecommendationLayout.current();
+        if (layoutMode == RecommendationLayout.TWO_COLUMNS) return new CustomGridManager(this, 2);
+        if (layoutMode == RecommendationLayout.LARGE) return new CustomLinearManager(this);
+        return super.getLayoutManager();
+    }
+
+    private void applyRecommendationLayout() {
+        if (layoutMode == RecommendationLayout.current()) return;
+        LinearLayoutManager previous = (LinearLayoutManager) recyclerView.getLayoutManager();
+        int position = previous.findFirstVisibleItemPosition();
+        View anchor = position == RecyclerView.NO_POSITION ? null : previous.findViewByPosition(position);
+        int offset = anchor == null ? 0 : previous.getDecoratedTop(anchor) - recyclerView.getPaddingTop();
+        LinearLayoutManager next = (LinearLayoutManager) getLayoutManager();
+        recyclerView.setLayoutManager(next);
+        if (position != RecyclerView.NO_POSITION) next.scrollToPositionWithOffset(position, offset);
+    }
 
     /**
      * 客户端兜底去重：服务端换批（fresh_idx/idx 游标）已经能保证"相邻两页不重复"，
@@ -59,6 +85,7 @@ public class RecommendActivity extends RefreshMainActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        applyRecommendationLayout();
         //封面卡片样式由 VideoCardAdapter 的实时 SP 监听自动刷新，无需在 onResume 手动同步
         //自动检查更新：推荐页是新版默认首页，回到这里时触发
         //（UpdateManager 内部读开关、6h 节流、失败重试；不在这里直接发请求）

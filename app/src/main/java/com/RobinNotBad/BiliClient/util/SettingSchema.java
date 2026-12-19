@@ -111,6 +111,7 @@ public final class SettingSchema {
         number(NetworkPlaybackQuality.WIFI, -1, -1, Integer.MAX_VALUE);
         number(FixedPlaybackQuality.KEY, 0, 0, 8);
         number(QuickCacheQuality.PREF_KEY, 0, 0, 6);
+        number(RecommendationLayout.KEY, RecommendationLayout.FOLLOW, 0, RecommendationLayout.TWO_COLUMNS);
         number(AudioQueue.KEY_AUDIO_PLAY_MODE, AudioQueue.MODE_LIST_LOOP, 0, AudioQueue.MODE_RANDOM);
         number(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f, 0.25f, 3);
         number("player_volume_gain", 100f, 0, 100);
