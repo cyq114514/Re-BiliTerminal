@@ -71,18 +71,20 @@ final class CodenameAcceptance {
         observeLifecycle();
         final Activity about = runner.startActivitySync(new Intent().setClassName(target, ABOUT)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
-        final View card = awaitView(about, "codename_card");
+        //入口卡片排在头像、标题、版本卡片之后，放大字号后落在首屏之外：先找到它，再滚进可视区
+        View card = awaitView(about, "codename_card", false);
         TextView entryTitle = (TextView) card.findViewById(id("codename_card_title"));
         TextView entryHint = (TextView) card.findViewById(id("codename_card_hint"));
         String entry = String.valueOf(entryTitle.getText());
         check(entry.endsWith("Vinland") && entryHint.getText().toString().equals("点击查看版本彩蛋"),
                 "entry card text: " + entry + " / " + entryHint.getText());
         checkTextsComplete(new TextView[]{entryTitle, entryHint});
+        reveal(about, card);
+        card = awaitView(about, "codename_card", true);
         capture("about");
 
-        //真实点击入口；About 页内容较长时先把卡片滚进可视区
+        //真实点击入口
         Instrumentation.ActivityMonitor monitor = runner.addMonitor(PAGE, null, false);
-        reveal(about, card);
         check(about.hasWindowFocus(), "about lost focus before tapping the entry");
         tap(card);
         final Activity page = runner.waitForMonitorWithTimeout(monitor, 10000);
@@ -181,8 +183,8 @@ final class CodenameAcceptance {
         return id;
     }
 
-    /** 等页面拿到窗口焦点并且控件真正显示出来 */
-    private View awaitView(final Activity activity, final String resource) {
+    /** 等页面拿到窗口焦点并且控件已经排好版；requireVisible 时还要它有可见部分 */
+    private View awaitView(final Activity activity, final String resource, final boolean requireVisible) {
         final int id = id(resource);
         final View[] result = new View[1];
         long end = SystemClock.uptimeMillis() + 20000;
@@ -191,7 +193,7 @@ final class CodenameAcceptance {
             if (!activity.hasWindowFocus()) acknowledgeApi28DebugWarning();
             runner.runOnMainSync(new Runnable() {
                 @Override public void run() {
-                    if (activity.hasWindowFocus()) result[0] = find(activity.getWindow().getDecorView(), id);
+                    if (activity.hasWindowFocus()) result[0] = find(activity.getWindow().getDecorView(), id, requireVisible);
                 }
             });
         } while (result[0] == null && SystemClock.uptimeMillis() < end);
@@ -212,13 +214,13 @@ final class CodenameAcceptance {
         SystemClock.sleep(350);
     }
 
-    private static View find(View root, int id) {
-        if (!root.isShown()) return null;
-        if (root.getId() == id && root.getGlobalVisibleRect(new Rect())) return root;
+    private static View find(View root, int id, boolean requireVisible) {
+        if (!root.isShown() || root.getWidth() <= 0) return null;
+        if (root.getId() == id && (!requireVisible || root.getGlobalVisibleRect(new Rect()))) return root;
         if (root instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) root;
             for (int i = 0, count = group.getChildCount(); i < count; i++) {
-                View match = find(group.getChildAt(i), id);
+                View match = find(group.getChildAt(i), id, requireVisible);
                 if (match != null) return match;
             }
         }
