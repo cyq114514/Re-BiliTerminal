@@ -1,0 +1,94 @@
+name: Settings 168 private standalone package
+on:
+  push:
+    branches: ['qa/settings-168-private-release']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d5d4bb76c6849ccf68b87623e5c506c34339e679
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Build clean coexisting Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          ./scripts/ci-prepare-sdk.sh
+          test ! -e local.properties
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('app/build.gradle')
+          old = 'applicationId "com.RobinNotBad.BiliClient.re"'
+          new = 'applicationId "com.RobinNotBad.BiliClient.re.qa.settings168"'
+          s = p.read_text()
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new))
+          PY
+          ./gradlew :app:assembleRelease --stacktrace
+      - name: Sign with disposable QA key, then encrypt packaging output
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          temp="$(mktemp -d "$RUNNER_TEMP/settings-qa.XXXXXX")"
+          trap 'rm -rf -- "$temp"' EXIT
+          buildtools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          test -x "$buildtools/apksigner" && test -x "$buildtools/aapt"
+          src=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$src"
+          export QA_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -alias qa -keyalg RSA -keysize 3072 -dname 'CN=Re Settings QA 168' -validity 30 -keystore "$temp/qa.p12" -storetype PKCS12 -storepass:env QA_PASS -keypass:env QA_PASS
+          "$buildtools/apksigner" sign --min-sdk-version 19 --v1-signing-enabled true --v2-signing-enabled true --ks "$temp/qa.p12" --ks-key-alias qa --ks-pass env:QA_PASS --key-pass env:QA_PASS --out "$temp/Re-BiliTerminal-Settings-QA-release.apk" "$src"
+          unset QA_PASS
+          "$buildtools/apksigner" verify --min-sdk-version 19 --verbose --print-certs "$temp/Re-BiliTerminal-Settings-QA-release.apk"
+          "$buildtools/aapt" dump badging "$temp/Re-BiliTerminal-Settings-QA-release.apk" > "$temp/badging"
+          grep -F "package: name='com.RobinNotBad.BiliClient.re.qa.settings168'" "$temp/badging"
+          grep -F "sdkVersion:'19'" "$temp/badging"
+          grep -F "native-code: 'armeabi-v7a'" "$temp/badging"
+          python3 scripts/ijk-api19/verify-ijk-package.py "$temp/Re-BiliTerminal-Settings-QA-release.apk" armeabi-v7a
+          cat > "$temp/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIUWSYcAD47mf8l2HKJ1kty0xgiNwswDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweUmUtQmlsaVRlcm1pbmFsIHByaXZhdGUgUUEgMTY4MB4X
+          DTI2MTIxOTEyMTc0NVoXDTI2MTIyMTEyMTc0NVowKTEnMCUGA1UEAwweUmUtQmls
+          aVRlcm1pbmFsIHByaXZhdGUgUUEgMTY4MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAsTN+YIDOosbphDy4d+P4ID1t8jbpAUUCTTeEiXw6yvRff1pbDO2e
+          PSPPCyRUSDzBVQFRFdA5zn7bUkxHIi036YUR5H579pRnw1mrNFYN9cLVOdqTq1CI
+          MMrDIq/orahLArE37WfhjdX4+oqNCbI2Bw1shpi69JDYfl1tKlSYxLHze+3u2Z/s
+          4neqf2ASybkBX8eSFdvFpOx17vw8OvfCAlUDNp2qGEHJdsaEJzQOF5QNEB/dir/w
+          mXqUPMDkW51q0ns5MwZqeeYFnQR4wNys27DEwwQ90XgJ4jq/koN04jap1uWJjiDQ
+          hUpdeSFO7ZueMjmzaQkbv/XLwy3bJpvi/zUZtc8nEuBSCnBykNlFU/Ar5PdsSm/e
+          9bQLbb24y4RzOhpkpybBbne2cKfMPe+BgcgXjMd/3T3R1ha2lCZscQacG82iMy1c
+          jsgwYsJcADmvtmAu2Zl0Z8RUvzkyAgFTPw37N82QPE5xPpydr71SWSHLU+KP3L1q
+          n7Xck++udek7AgMBAAGjUzBRMB0GA1UdDgQWBBQ3e5jEMSt2d2bhI3ifXVWxz/zV
+          HDAfBgNVHSMEGDAWgBQ3e5jEMSt2d2bhI3ifXVWxz/zVHDAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQCcS/hKu4HHKLinXdTsRVnuUyCyvZVRD0eM
+          rZXOgzIYAzuzwcyRrvb5la7SLIRR+GVIJfWvXFg/W1jmDX3bSc5ZtlNkZZrGHlxN
+          jqsDH9mhSx2+U8SSTbjDZihYfqUdXBN/HHPwXBcxwGrRUOBhDWNoVRXa0VhcCBdM
+          U4FAyivgJq9y8SdfBgShR3E52zZCfUFC9tgEQWZzTyUii2AVnl/GK8W/SRdgnHDb
+          nfVy2px4OnuaoOm+bdYiPZRt8SXxeIsJFQcQcB3l3M4+rD2JcDI5UHpj9Do8O0Bp
+          SKSLgoIRGULatEeBLKkq6OpKEsCPH+QeLddkQP5w81n8YiMoKe8NiGhFm6gJ0xsx
+          Qx0TfvykS7B3VUcUP1xyYGwKP2V5sL2ufFyctasYH8zDBhicDtPBKt3tAbwc8Sfs
+          8W6Ur8FwNK6bEqlg1qwyHMRZn9z9mFYFM64rzyHyNMtm6KHWYMdAFItCbpWP46Qk
+          5DBV2YJepoCa4t1iHZ8xdv5hydKdO6U=
+          -----END CERTIFICATE-----
+          CERT
+          sha256sum "$temp/Re-BiliTerminal-Settings-QA-release.apk"
+          openssl cms -encrypt -binary -aes-256-gcm -in "$temp/Re-BiliTerminal-Settings-QA-release.apk" -out "$RUNNER_TEMP/settings-168-qa-release.cms" -outform DER "$temp/recipient.pem"
+          test -s "$RUNNER_TEMP/settings-168-qa-release.cms"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settings-168-private-encrypted
+          path: ${{ runner.temp }}/settings-168-qa-release.cms
+          retention-days: 1
+          if-no-files-found: error
