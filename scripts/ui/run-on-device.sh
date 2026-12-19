@@ -199,6 +199,10 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     adb shell -T run-as "$PKG" mkdir -p files
     adb shell -T "run-as $PKG sh -c 'cat > files/player-resume-fixture.mp4'" \
         < "$FIXTURE_DIR/player-resume-fixture.mp4"
+    # Use the same generated video for the live fallback: no network fixture or binary in Git.
+    ffmpeg -hide_banner -loglevel error -i "$FIXTURE_DIR/player-resume-fixture.mp4" \
+        -t 6 -c copy -f mpegts "$FIXTURE_DIR/live-route.ts"
+    adb shell -T "run-as $PKG sh -c 'cat > files/live-route.ts'" < "$FIXTURE_DIR/live-route.ts"
     stage "prepare offline H.264+AAC battery audio fixture"
     ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=240x180:rate=12' \
         -f lavfi -i 'sine=frequency=440:sample_rate=44100' -t 45 \
