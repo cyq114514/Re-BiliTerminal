@@ -415,15 +415,13 @@ public class SharedPreferencesUtil {
         if (sharedPreferences == null) return def;
         try {
             int value = sharedPreferences.getInt(key, def);
-            if (value == def || SettingSchema.rule(key) == null) return value;
-            return SettingSchema.accepts(key, value) ? value : def;
+            if (value == def) return value;
+            SettingSchema.Rule rule = SettingSchema.rule(key);
+            return rule == null ? value : rule.readInt(key, value, def);
         } catch (ClassCastException e) {
             Object v = rawValue(key);
             SettingSchema.Rule rule = SettingSchema.rule(key);
-            if (rule != null) {
-                Object converted = rule.normalize(key, v);
-                return converted instanceof Number ? ((Number) converted).intValue() : def;
-            }
+            if (rule != null) return rule.readInt(key, v, def);
             if (v instanceof Number) {
                 int converted = ((Number) v).intValue();
                 return converted;

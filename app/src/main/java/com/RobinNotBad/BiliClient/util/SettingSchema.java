@@ -83,10 +83,11 @@ public final class SettingSchema {
                 ScreenProfile.KEY_ROUND_ENABLED, SharedPreferencesUtil.PLAYER_UI_LEGACY_CONTROL,
                 SharedPreferencesUtil.QUICK_SWIPE_ENABLE);
         flags(Build.VERSION.SDK_INT < 26, "player_display");
-        number(SharedPreferencesUtil.UI_CARD_RADIUS, 10, 0, 24);
-        number(SharedPreferencesUtil.UI_CARD_STROKE, 100, 0, 100);
-        number(SharedPreferencesUtil.UI_ANIM_SCALE, 100, 50, 150);
-        number(SharedPreferencesUtil.UI_PANEL_ALPHA, 0, 0, 100);
+        clampedInt(SharedPreferencesUtil.UI_CARD_RADIUS, 10, 0, 24, 0, 24);
+        clampedInt(SharedPreferencesUtil.UI_CARD_STROKE, 100, 0, 100, 0, 100);
+        // DesignTokens accepted 20–300 on disk, although the editor offers only 50–150.
+        clampedInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100, 50, 150, 20, 300);
+        clampedInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0, 0, 100, 0, 100);
         number("ui_rotatory_recycler", 0f, 0, 20);
         number("ui_rotatory_scroll", 0f, 0, 20);
         number("ui_rotatory_image_zoom_step", 0f, 0, 3);
@@ -134,6 +135,10 @@ public final class SettingSchema {
         RULES.put(key, new Rule(value, min, max));
     }
 
+    private static void clampedInt(String key, int value, int editMin, int editMax, int readMin, int readMax) {
+        RULES.put(key, new Rule(value, editMin, editMax, readMin, readMax));
+    }
+
     static Rule rule(String key) {
         if (key != null && key.startsWith("player_qookie_more_show_") && key.length() > 24) return VISIBLE;
         return RULES.get(key);
@@ -154,10 +159,29 @@ public final class SettingSchema {
         final Object initial;
         final double min, max;
 
+        final int readMin, readMax;
+
         Rule(Object initial, double min, double max) {
+            this(initial, min, max, 1, 0); // Empty interval: strict reads, like imports.
+        }
+
+        Rule(Object initial, double min, double max, int readMin, int readMax) {
+            this.readMin = readMin;
+            this.readMax = readMax;
             this.initial = initial;
             this.min = min;
             this.max = max;
+        }
+
+        /** Reading legacy data is not an edit: preserve the previous consumers' clamp,
+         * without rewriting the disk, widening edit/import limits or coercing malformed data. */
+        int readInt(String key, Object stored, int fallback) {
+            if (readMin <= readMax && stored instanceof Number) {
+                double n = ((Number) stored).doubleValue();
+                if (n == (int) n) return Math.max(readMin, Math.min(readMax, (int) n));
+            }
+            Object value = normalize(key, stored);
+            return value instanceof Integer ? (Integer) value : fallback;
         }
 
         /** null means reject the import or leave the original disk value alone. */

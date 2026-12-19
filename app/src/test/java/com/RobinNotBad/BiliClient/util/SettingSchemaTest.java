@@ -100,6 +100,25 @@ public class SettingSchemaTest {
         assertFalse(prefs.getBoolean("player_qookie_more_show_cast", true));
     }
 
+    @Test public void legacyVisualBoundsAreReadWithoutBroadeningImportsOrWritingOnRead() {
+        String radius = SharedPreferencesUtil.UI_CARD_RADIUS;
+        String alpha = SharedPreferencesUtil.UI_PANEL_ALPHA;
+        String stroke = SharedPreferencesUtil.UI_CARD_STROKE;
+        String speed = SharedPreferencesUtil.UI_ANIM_SCALE;
+        prefs.edit().putLong(radius, 999L).putInt(alpha, 125).putInt(stroke, -1)
+                .putInt(speed, 225).commit();
+        SettingsBackupUtil.repairTypes(prefs);
+        assertEquals(24, SharedPreferencesUtil.getInt(radius, 10));
+        assertEquals(100, SharedPreferencesUtil.getInt(alpha, 0));
+        assertEquals(0, SharedPreferencesUtil.getInt(stroke, 100));
+        assertEquals(225, SharedPreferencesUtil.getInt(speed, 100));
+        assertEquals(999L, prefs.getLong(radius, 0));
+        assertEquals(0, SettingsBackupUtil.importFromJson("{\"ui_card_radius\":999,\"ui_anim_scale\":225}"));
+        assertEquals(225, prefs.getInt(speed, 0));
+        prefs.edit().putFloat(radius, 15.5f).commit();
+        assertEquals(10, SharedPreferencesUtil.getInt(radius, 10));
+    }
+
     @Test public void malformedValuesFailClosedWithoutDestroyingEvidence() {
         prefs.edit().putFloat("dpi", Float.NaN).putString("player_codec", "bad")
                 .putLong("play_qn", 4294967312L).putString("crash_report_opt_in", "true").commit();
