@@ -1,0 +1,92 @@
+name: Private main in-place QA APK
+on:
+  push:
+    branches: ['qa/main-overwrite-20261219-2055']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d5d4bb76c6849ccf68b87623e5c506c34339e679
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Build unsigned Release from pinned main without account or service credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          test "$(git rev-parse HEAD)" = d5d4bb76c6849ccf68b87623e5c506c34339e679
+          ./scripts/ci-prepare-sdk.sh
+          test ! -e local.properties
+          ./gradlew :app:assembleRelease --stacktrace
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/release/app-release-unsigned.apk armeabi-v7a
+      - name: Sign and encrypt APK without exporting signing material
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KEYSTORE_B64" && test -n "$KEY_PASSWORD" && test -n "$ALIAS_NAME" && test -n "$ALIAS_PASSWORD"
+          tmp="$(mktemp -d "$RUNNER_TEMP/private-main.XXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$tmp/release.jks"
+          unset KEYSTORE_B64
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          apk="$tmp/Re-BiliTerminal-main-d5d4bb7-release.apk"
+          "$bt/apksigner" sign --min-sdk-version 19 --v1-signing-enabled true --v2-signing-enabled true --ks "$tmp/release.jks" --ks-key-alias "$ALIAS_NAME" --ks-pass env:KEY_PASSWORD --key-pass env:ALIAS_PASSWORD --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          unset KEY_PASSWORD ALIAS_NAME ALIAS_PASSWORD
+          rm -f "$tmp/release.jks"
+          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$apk"
+          "$bt/aapt" dump badging "$apk" > "$tmp/badging"
+          grep -F "package: name='com.RobinNotBad.BiliClient.re' versionCode='20261214'" "$tmp/badging"
+          grep -F "sdkVersion:'19'" "$tmp/badging"
+          grep -F "native-code: 'armeabi-v7a'" "$tmp/badging"
+          cat > "$tmp/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIUWSYcAD47mf8l2HKJ1kty0xgiNwswDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweUmUtQmlsaVRlcm1pbmFsIHByaXZhdGUgUUEgMTY4MB4X
+          DTI2MTIxOTEyMTc0NVoXDTI2MTIyMTEyMTc0NVowKTEnMCUGA1UEAwweUmUtQmls
+          aVRlcm1pbmFsIHByaXZhdGUgUUEgMTY4MIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAsTN+YIDOosbphDy4d+P4ID1t8jbpAUUCTTeEiXw6yvRff1pbDO2e
+          PSPPCyRUSDzBVQFRFdA5zn7bUkxHIi036YUR5H579pRnw1mrNFYN9cLVOdqTq1CI
+          MMrDIq/orahLArE37WfhjdX4+oqNCbI2Bw1shpi69JDYfl1tKlSYxLHze+3u2Z/s
+          4neqf2ASybkBX8eSFdvFpOx17vw8OvfCAlUDNp2qGEHJdsaEJzQOF5QNEB/dir/w
+          mXqUPMDkW51q0ns5MwZqeeYFnQR4wNys27DEwwQ90XgJ4jq/koN04jap1uWJjiDQ
+          hUpdeSFO7ZueMjmzaQkbv/XLwy3bJpvi/zUZtc8nEuBSCnBykNlFU/Ar5PdsSm/e
+          9bQLbb24y4RzOhpkpybBbne2cKfMPe+BgcgXjMd/3T3R1ha2lCZscQacG82iMy1c
+          jsgwYsJcADmvtmAu2Zl0Z8RUvzkyAgFTPw37N82QPE5xPpydr71SWSHLU+KP3L1q
+          n7Xck++udek7AgMBAAGjUzBRMB0GA1UdDgQWBBQ3e5jEMSt2d2bhI3ifXVWxz/zV
+          HDAfBgNVHSMEGDAWgBQ3e5jEMSt2d2bhI3ifXVWxz/zVHDAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQCcS/hKu4HHKLinXdTsRVnuUyCyvZVRD0eM
+          rZXOgzIYAzuzwcyRrvb5la7SLIRR+GVIJfWvXFg/W1jmDX3bSc5ZtlNkZZrGHlxN
+          jqsDH9mhSx2+U8SSTbjDZihYfqUdXBN/HHPwXBcxwGrRUOBhDWNoVRXa0VhcCBdM
+          U4FAyivgJq9y8SdfBgShR3E52zZCfUFC9tgEQWZzTyUii2AVnl/GK8W/SRdgnHDb
+          nfVy2px4OnuaoOm+bdYiPZRt8SXxeIsJFQcQcB3l3M4+rD2JcDI5UHpj9Do8O0Bp
+          SKSLgoIRGULatEeBLKkq6OpKEsCPH+QeLddkQP5w81n8YiMoKe8NiGhFm6gJ0xsx
+          Qx0TfvykS7B3VUcUP1xyYGwKP2V5sL2ufFyctasYH8zDBhicDtPBKt3tAbwc8Sfs
+          8W6Ur8FwNK6bEqlg1qwyHMRZn9z9mFYFM64rzyHyNMtm6KHWYMdAFItCbpWP46Qk
+          5DBV2YJepoCa4t1iHZ8xdv5hydKdO6U=
+          -----END CERTIFICATE-----
+          CERT
+          sha256sum "$apk"
+          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -out "$RUNNER_TEMP/main-overwrite-qa.cms" -outform DER "$tmp/recipient.pem"
+          test -s "$RUNNER_TEMP/main-overwrite-qa.cms"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: main-overwrite-private-encrypted
+          path: ${{ runner.temp }}/main-overwrite-qa.cms
+          retention-days: 1
+          if-no-files-found: error
