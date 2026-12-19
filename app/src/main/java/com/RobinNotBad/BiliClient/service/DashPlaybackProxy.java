@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.service;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.util.HttpTrace;
+import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import java.io.BufferedInputStream;
@@ -45,7 +47,9 @@ public final class DashPlaybackProxy implements Closeable {
     private final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
             .followRedirects(false).followSslRedirects(false)
-            .dns(new NetWorkUtil.Inet4Selector()).build();
+            .dns(new NetWorkUtil.Inet4Selector())
+            .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH))
+            .build();
 
     public DashPlaybackProxy(String video, String audio, long duration) throws IOException {
         this(video, audio, duration, null, null);
@@ -158,11 +162,13 @@ public final class DashPlaybackProxy implements Closeable {
         long start = System.nanoTime();
         AtomicBoolean connected = urls == video ? videoConnected : audioConnected;
         String track = urls == video ? "video" : "audio";
+        HttpTrace.Chain traceChain = HttpTrace.newChainIfEnabled();
         for (int i = 0; i < urls.size(); i++) {
             HttpUrl url = urls.get(i);
             for (int hop = 0; hop <= 3; hop++) {
                 if (server.isClosed()) return null;
                 Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
+                HttpTrace.tagRequest(request, traceChain, HttpTrace.TYPE_DASH);
                 for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url.toString()).entrySet())
                     request.header(h.getKey(), h.getValue());
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);

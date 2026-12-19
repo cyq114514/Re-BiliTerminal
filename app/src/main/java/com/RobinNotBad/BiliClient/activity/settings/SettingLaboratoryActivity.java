@@ -103,6 +103,15 @@ public class SettingLaboratoryActivity extends GroupedSettingsActivity {
                 "打开后，播放视频时会在屏幕底部显示一条加载轨迹，实时标出当前卡在哪个环节、"
                         + "以及从进入播放页到首帧每一步各花了多久。排查「一直卡在载入视频中」时打开；"
                         + "只在本机显示，不上传。默认关闭。", "false"));
+        //HTTP 请求追踪：默认关闭；开启后每个请求记录一行脱敏日志（不读媒体 body，不改变请求行为）
+        sectionList.add(new SettingSection("switch", "HTTP 请求追踪", Logu.KEY_HTTP_TRACE,
+                "记录方法、源站、状态、耗时及可观测的重定向。不记录路径、查询参数、请求或响应正文。"
+                        + "未测阶段显示 n/a。仅在主动导出时分享最近的 HTTP 追踪。",
+                "false"));
+        sectionList.add(new SettingSection("open", "导出诊断日志", LogExportActivity.class.getName(),
+                "把最近的 HTTP 追踪（只含请求元数据）导出为文件并调起系统分享，不自动上传。"
+                        + "排查加载失败、风控拦截或请求未发出时先打开「HTTP 请求追踪」复现一次，再从这里导出。",
+                ""));
         //Logu 级别开关：原「允许Logu.v/d/i」是日志黑话，改名（2026-11-07 设置页重构）
         sectionList.add(new SettingSection("switch", "调试日志：详细级", "dev_logv", context.getString(R.string.setting_lab_logv),
                 "false"));
