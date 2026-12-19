@@ -2,18 +2,13 @@ package com.RobinNotBad.BiliClient.util;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import com.RobinNotBad.BiliClient.activity.image.BuiltinImagePickerActivity;
-import com.RobinNotBad.BiliClient.activity.settings.SettingPrefActivity;
-import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
 
 import org.junit.After;
@@ -24,9 +19,8 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.lang.reflect.Field;
-import java.util.List;
 
-/** 本轮优化回归：内置图片选择器开关、qookie 按压缩小、表情光标插入口径、qookie 非圆屏放开。 */
+/** 本轮优化回归：qookie 按压缩小、表情光标插入口径、qookie 非圆屏放开。 */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33, manifest = Config.NONE)
 public class ImagePickerAndMenuTweakTest {
@@ -45,43 +39,6 @@ public class ImagePickerAndMenuTweakTest {
     @After public void cleanUp() {
         SharedPreferencesUtil.sharedPreferences = original;
         prefs.edit().clear().commit();
-    }
-
-    private Context context() {
-        return ApplicationProvider.getApplicationContext();
-    }
-
-    @Test public void builtinPickerIsDefaultAndCanFallBackToSystem() {
-        //默认：内置选择器
-        Intent builtin = PickImageUtil.imagePickerIntent(context(), 1);
-        assertNotNull(builtin.getComponent());
-        assertEquals(BuiltinImagePickerActivity.class.getName(),
-                builtin.getComponent().getClassName());
-
-        //关闭开关：回退系统 ACTION_GET_CONTENT，多选随 maxImages
-        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.USE_BUILTIN_IMAGE_PICKER, false);
-        Intent system = PickImageUtil.imagePickerIntent(context(), 4);
-        assertEquals(Intent.ACTION_GET_CONTENT, system.getAction());
-        assertTrue(system.hasCategory(Intent.CATEGORY_OPENABLE));
-        assertEquals("image/*", system.getType());
-        assertTrue(system.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false));
-
-        Intent systemSingle = PickImageUtil.imagePickerIntent(context(), 1);
-        assertFalse(systemSingle.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, true));
-    }
-
-    @Test public void prefPageExposesBuiltinPickerSwitch() {
-        List<SettingSection> sections = SettingPrefActivity.buildSections(
-                ApplicationProvider.getApplicationContext());
-        boolean found = false;
-        for (SettingSection s : sections) {
-            if (SharedPreferencesUtil.USE_BUILTIN_IMAGE_PICKER.equals(s.id)) {
-                found = true;
-                assertEquals("switch", s.type);
-                assertEquals("true", s.defaultValue); // 默认开启内置选择器
-            }
-        }
-        assertTrue("偏好设置应提供内置图片选择器开关", found);
     }
 
     @Test public void qookiePressShrinksRatherThanEnlarges() throws Exception {

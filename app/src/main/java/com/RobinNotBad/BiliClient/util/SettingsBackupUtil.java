@@ -303,9 +303,6 @@ public final class SettingsBackupUtil {
             //上游 ea8ab4cc 新增「短视频使用首页推荐」开关：护栏测试 everySpKeyConstantIsAcceptedByBackup
             //会遍历所有 SP 常量，合并上游后缺此项会变红，换机恢复备份也会丢这个设置。
             "short_video_home_feed",
-            //本轮新增「是否使用内置图片选择器」开关：护栏测试遍历所有 SP 常量，
-            //不加入白名单会导致换机恢复备份时丢失该设置。
-            "use_builtin_image_picker",
             "player_show_clock", "player_show_online", "player_show_viewpoints",
             "player_speed_remember", "player_speed_value", "player_subtitle_ai_allowed",
             "player_subtitle_autoshow", "player_subtitle_delta", "player_subtitle_offset_y", "player_subtitle_start_mode",

@@ -55,11 +55,6 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
                     context.getString(R.string.desc_usage_stats), "false"));
             sectionList.add(new SettingSection("title", "日常操作", "", "", ""));
             sectionList.add(new SettingSection("switch", "长按复制", "copy_enable", context.getString(R.string.desc_copy_enable), "true"));
-            //内置图片选择器：默认开（本地 MediaStore 浏览，不上传原图）；
-            //关闭后发图改用系统自带的图片选择器。
-            sectionList.add(new SettingSection("switch", "使用内置图片选择器",
-                    SharedPreferencesUtil.USE_BUILTIN_IMAGE_PICKER,
-                    "开启时用应用内的图片选择器浏览本地图片；关闭后改用系统自带的图片选择器", "true"));
             //「显示主页刷新按钮」开关已删除：随滚动刷新 chip 功能整体移除，下拉刷新保留。
 
             //旧开关自测50 起已无消费者，留着只会让用户以为设置坏了。
