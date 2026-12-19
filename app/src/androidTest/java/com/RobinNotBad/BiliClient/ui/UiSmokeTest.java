@@ -796,7 +796,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     /** 在列表可见范围内沿屏幕中线拖动（圆屏不碰圆角），不改焦点、布局或滚动位置。 */
     private void swipeFavoriteListUntil(ActivityScenario<Activity> scenario, boolean toTop) {
         int stable = 0;
-        for (int attempt = 0; attempt < 18; attempt++) {
+        for (int attempt = 0; attempt < 14; attempt++) {
             AtomicBoolean reached = new AtomicBoolean();
             Rect bounds = new Rect();
             scenario.onActivity(activity -> {
@@ -823,10 +823,14 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             }
             stable = 0;
             int x = bounds.centerX();
-            int upper = bounds.top + bounds.height() / 5;
-            int lower = bounds.bottom - bounds.height() / 6;
+            // 方屏上长距离下拉会越过列表起点进入下拉刷新，释放后表头仍偏移数像素。
+            // 回顶用从列表中部开始的短划，交给列表自身的惯性滚动到边界。
+            int upper = toTop ? bounds.centerY() : bounds.top + bounds.height() / 5;
+            int drag = Math.round(context.getResources().getDisplayMetrics().density * 38);
+            int lower = toTop ? Math.min(bounds.bottom - 2, upper + drag)
+                    : bounds.bottom - bounds.height() / 6;
             assertTrue("触摸滑动应被系统注入", device.swipe(x, toTop ? upper : lower,
-                    x, toTop ? lower : upper, 55));
+                    x, toTop ? lower : upper, toTop ? 8 : 55));
             device.waitForIdle(1000);
         }
         throw new AssertionError(toTop ? "真实下滑未稳定到达收藏列表顶部" : "真实上滑未稳定滚出表头");
