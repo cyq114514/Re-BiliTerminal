@@ -4,6 +4,9 @@ import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.RobinNotBad.BiliClient.source.SourceManager;
+import com.RobinNotBad.BiliClient.source.SourcePreferenceStore;
+
 import androidx.test.core.app.ApplicationProvider;
 
 import org.junit.After;
@@ -33,6 +36,20 @@ public class SettingSchemaTest {
 
     @After public void tearDown() {
         SharedPreferencesUtil.sharedPreferences = previous;
+    }
+
+    @Test public void webpageParsingDefaultsOnWithoutOverwritingExplicitOptOut() {
+        SourceManager sources = SourceManager.get();
+        String key = SourcePreferenceStore.KEY_SNIFF;
+        SettingsBackupUtil.repairTypes(prefs);
+        assertTrue(sources.sniffEnabled());
+        assertFalse(prefs.contains(key));
+        sources.setSniffEnabled(false);
+        SettingsBackupUtil.repairTypes(prefs);
+        assertTrue(prefs.contains(key));
+        assertFalse(sources.sniffEnabled());
+        sources.setSniffEnabled(true);
+        assertTrue(sources.sniffEnabled());
     }
 
     @Test public void absentDashIsNeverRestoredFromObsoleteFlag() {
