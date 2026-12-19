@@ -96,6 +96,8 @@ public class NetWorkUtil {
                         //安全边界不变：目标必须在 B 站域名白名单内且为 https 才携带请求头跟随，
                         //否则原样返回（绝不把带 Cookie 的请求转发给任意域名，也绝不跟跳到明文 http）
                         Request request = chain.request();
+                        boolean accountRead = request.tag(AccountReadRequest.class) != null;
+                        if (accountRead) requireAccountReadHop(request, request.url());
                         int hops = 0;
                         Response response = chain.proceed(request);
                         // 带资源校验符的续传请求只允许直达原始地址，不把 If-Range 转给另一资源。
@@ -125,12 +127,15 @@ public class NetWorkUtil {
 
                             //resolve 同时兼容绝对与相对 Location（HttpUrl.parse 只认绝对地址）
                             HttpUrl target = request.url().resolve(location);
-                            if (target == null || !target.isHttps() || !isBilibiliHost(target.host())) break;
+                            if (!accountRead && (target == null || !target.isHttps() || !isBilibiliHost(target.host()))) break;
                             if (hops >= 5) break;   //防恶意循环重定向打爆调用栈
                             hops++;
-                            Request follow = request.newBuilder().url(target).build();
+                            Request follow;
                             Response next;
                             try {
+                                // 私有列表不能复用普通媒体的重定向白名单；每跳只准原 API origin。
+                                if (accountRead) requireAccountReadHop(request, target);
+                                follow = request.newBuilder().url(target).build();
                                 next = chain.proceed(follow);
                             } catch (IOException e) {
                                 response.close();   //跟跳失败也不能泄漏当前响应的连接
@@ -285,6 +290,69 @@ public class NetWorkUtil {
         String bodyString = getBodyStringWithDoctypeRetry(url, headers, maxRetryTimes);
         if (bodyString != null) return new JSONObject(bodyString);
         throw new JSONException("在访问" + url + "时返回数据为空");
+    }
+
+    /**
+     * GET for account-owned lists. Bind the Cookie and request generation in the
+     * account-switch lock, then release it before the network operation.
+     */
+    public static JSONObject getJsonForReadAccount(String url, long mid, long generation, int maxTries)
+            throws IOException, JSONException {
+        JSONObject result = readJsonForAccount(buildReadAccountRequest(url, mid, generation), generation, maxTries);
+        if (!isCurrentReadAccount(mid, generation)) throw new IOException("会话已变更");
+        return result;
+    }
+
+    static JSONObject readJsonForAccount(Request request, long generation, int maxTries)
+            throws IOException, JSONException {
+        if (generation != accountGeneration) throw new IOException("会话已变更");
+        String body = getBodyStringWithDoctypeRetry(request, maxTries, true);
+        if (body == null || generation != accountGeneration) throw new IOException("会话已变更或返回为空");
+        return new JSONObject(body);
+    }
+
+    public static synchronized boolean isCurrentReadAccount(long mid, long generation) {
+        String cookie = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
+        return mid > 0 && generation == accountGeneration
+                && Long.toString(mid).equals(getInfoFromCookie("DedeUserID", cookie))
+                && !getInfoFromCookie("SESSDATA", cookie).isEmpty();
+    }
+
+    static final String ACCOUNT_READ_API_HOST = "api.bilibili.com";
+
+    static boolean isReadAccountOrigin(HttpUrl target) {
+        return target != null && target.isHttps() && ACCOUNT_READ_API_HOST.equals(target.host())
+                && target.port() == 443;
+    }
+
+    private enum AccountReadRequest { INSTANCE }
+
+    private static final class AccountReadRejected extends IOException {
+        AccountReadRejected() { super("只读请求的来源或账号已变更"); }
+    }
+
+    private static void requireAccountReadHop(Request request, HttpUrl target) throws AccountReadRejected {
+        Long generation = request.tag(Long.class);
+        if (generation == null || generation != accountGeneration || !isReadAccountOrigin(target)) {
+            throw new AccountReadRejected();
+        }
+    }
+
+    static Request.Builder markReadAccount(Request.Builder request, long generation) {
+        return request.tag(Long.class, generation).tag(AccountReadRequest.class, AccountReadRequest.INSTANCE);
+    }
+
+    static synchronized Request buildReadAccountRequest(String url, long mid, long generation) throws IOException {
+        HttpUrl target = HttpUrl.parse(url);
+        if (!isReadAccountOrigin(target) || !isCurrentReadAccount(mid, generation)) {
+            throw new IOException("无效的只读请求或会话已变更");
+        }
+        String cookie = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
+        Request.Builder request = markReadAccount(new Request.Builder().url(target).get(), generation)
+                .header("Cookie", cookie);
+        ArrayList<String> headers = webHeadersWithoutCookie();
+        for (int i = 0; i < headers.size(); i += 2) request.addHeader(headers.get(i), headers.get(i + 1));
+        return request.build();
     }
 
     public static JSONObject getJsonNoCookie(String url) throws IOException, JSONException {
@@ -445,15 +513,22 @@ public class NetWorkUtil {
     }
 
     private static String getBodyStringWithDoctypeRetry(String url, ArrayList<String> headers, int maxRetryTimes) throws IOException {
+        return getBodyStringWithDoctypeRetry(buildGetRequest(url, headers, null), maxRetryTimes, false);
+    }
+
+    private static String getBodyStringWithDoctypeRetry(Request request, int maxRetryTimes, boolean accountBound) throws IOException {
         int maxTimes = maxRetryTimes > 0 ? maxRetryTimes
                 : Math.max(1, SharedPreferencesUtil.getInt(SharedPreferencesUtil.API_RETRY_MAX_TIMES, 5));
         float intervalSeconds = SharedPreferencesUtil.getFloat(SharedPreferencesUtil.API_RETRY_INTERVAL_SECONDS, 0.1f);
         long intervalMillis = Math.max(0L, (long) (intervalSeconds * 1000));
 
         OkHttpClient client = getOkHttpInstance();
-        Request request = buildGetRequest(url, headers, null);
         String latestBodyString = null;
         for (int attempt = 0; attempt < maxTimes; attempt++) {
+            Long generation = request.tag(Long.class);
+            if (accountBound && (generation == null || generation != accountGeneration)) {
+                throw new IOException("会话已变更");
+            }
             Response response = null;
             IOException callFailure = null;
             try {
@@ -461,7 +536,8 @@ public class NetWorkUtil {
                 if (NetworkCallScope.cancellingScope()) throw new IOException("请求已取消");
                 response = NetworkCallScope.scopedCall(client, request).execute();
             } catch (IOException e) {
-                if (attempt == maxTimes - 1 || NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted()) throw e;
+                if (e instanceof AccountReadRejected || attempt == maxTimes - 1
+                        || NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted()) throw e;
                 callFailure = e;
             }
 
