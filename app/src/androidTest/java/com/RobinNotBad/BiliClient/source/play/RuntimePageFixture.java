@@ -118,14 +118,16 @@ final class RuntimePageFixture {
 
     boolean preflight(Instrumentation.ActivityMonitor monitor) throws Exception {
         SourceManager manager = SourceManager.get();
-        if (manager.sniffEnabled()) throw new AssertionError("expected default opt-out");
+        if (!manager.sniffEnabled()) throw new AssertionError("expected webpage parsing on by default");
         Activity settings = inst.startActivitySync(new Intent(inst.getTargetContext(), SourceListActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             attach(settings);
+            inst.runOnMainSync(() -> settings.findViewById(R.id.btnSniff).performClick());
+            if (manager.sniffEnabled()) throw new AssertionError("explicit opt-out unavailable");
             attempt(settings, "/runtime", Failure.WEB_DISABLED);
             attempt(settings, "/runtime", Failure.WEB_DISABLED);
-            if (created.get() != 0) throw new AssertionError("WebView before opt-in");
+            if (created.get() != 0) throw new AssertionError("WebView despite explicit opt-out");
             inst.runOnMainSync(() -> settings.findViewById(R.id.btnSniff).performClick());
             if (!manager.sniffEnabled()) throw new AssertionError("opt-in unavailable");
             if (!WebViewSniffer.available()) {

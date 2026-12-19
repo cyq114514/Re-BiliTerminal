@@ -18,8 +18,9 @@ import java.util.Map;
  */
 public final class SourcePreferenceStore {
 
-    /** 网页嗅探总开关（默认关：手表上未必有 WebView，见方案 D1） */
+    /** 网页解析默认开启；缺少 WebView 时播放层仍会跳过。 */
     public static final String KEY_SNIFF = "third_sniff_enabled";
+    public static final boolean DEFAULT_SNIFF = true;
 
     private static final String PREFIX_LINE = "third_line_";
     private static final String PREFIX_EPISODE = "third_ep_";
