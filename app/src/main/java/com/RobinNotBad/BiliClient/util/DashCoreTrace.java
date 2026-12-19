@@ -7,6 +7,7 @@ import java.util.UUID;
 
 /** Only fixed event names and numeric fields; no headers, IDs of videos, URLs or account fields. */
 public final class DashCoreTrace {
+    public static final String KEY_PARALLEL = "player_dash_parallel_prefetch";
     public static final String KEY_DIAGNOSTICS = "player_dash_core_diagnostics";
     private static final int MAX_EVENTS = 1800;
     private final Context app;

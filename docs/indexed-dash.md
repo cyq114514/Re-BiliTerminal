@@ -38,3 +38,7 @@ Use the same start/seek position, decoder, device and network. Report cold and
 warm first target frame, request count, 302s, request-stage timing, startup bytes,
 memory and CPU, and keep failed trials. Distinguish live-service, emulator, and
 host fixtures. Do not cite the host fixture as phone or watch performance.
+
+### 可选的并行字节预读取
+
+DASH 仍默认关闭；启用 DASH 时优先使用索引式实现。Android 5.0 及以上可另外手动打开「音视频并行请求与预读取（实验性）」，重新打开视频生效。关闭时（或 Android 4.4）继续沿用主线既有的两路起播响应预热；开启后改用有界、可增量消费的两路预读取，不同时运行两套预热，也不会修改 MP4 或原版 DASH。用户主动跳转时停止进一步预读取、保留已被播放器消费的响应，并用串行提交机制确保只处理最新位置。诊断默认关闭，可用原有导出入口做对照；此开关不保证所有设备、片源或网络均有收益。
