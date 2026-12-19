@@ -58,6 +58,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import tv.danmaku.ijk.media.player.IMediaPlayer;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
@@ -157,6 +160,22 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private int preloadToken = 0;
 
     private GestureDetector gestureDetector;
+    /**
+     * 短视频专用 native release FIFO（语义同 PlayerActivity.PLAYER_OPS）：
+     * 旧 IjkMediaPlayer 的 release 可能在低端机上秒级阻塞，之前丢给 CenterThreadPool(Dispatchers.IO)
+     * 既不保证顺序、也不等它完成就新建实例，快速滑页时会同时存活多个 IJK 实例
+     * （各自 native 线程/解码器/EGL 缓冲叠加）。单线程 FIFO 保证旧实例释放完成之后
+     * 才创建下一个实例，同时 release 仍不占主线程。
+     */
+    private static final ThreadPoolExecutor SHORT_PLAYER_OPS =
+            new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<>(), r -> {
+                Thread t = new Thread(r, "short-player-ops");
+                t.setDaemon(true);
+                t.setPriority(Thread.NORM_PRIORITY - 1);
+                return t;
+            });
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean controlsVisible = true;
     private float speedBeforeBoost = 1f;
@@ -509,7 +528,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             old.setSurface(null);
         } catch (Throwable ignored) {
         }
-        CenterThreadPool.run(() -> {
+        SHORT_PLAYER_OPS.execute(() -> {
             try {
                 old.release();
             } catch (Throwable ignored) {
@@ -843,7 +862,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             old.setSurface(null);
         } catch (Throwable ignored) {
         }
-        CenterThreadPool.run(() -> {
+        SHORT_PLAYER_OPS.execute(() -> {
             try {
                 old.release();
             } catch (Throwable ignored) {
@@ -966,8 +985,6 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     private void startPlayback(ShortVideoItem item, int position) {
-        ensurePlayer();
-        if (player == null) return;   //ensurePlayer 已提示过（so 加载失败），没有可用的播放器
         if (!surfaceReady) {
             //surface 还没建好（进页面第一帧）：等 surfaceCreated 再挂。重试要封顶，
             //否则页面被系统悄悄销毁时这里会一直 post 自己
@@ -998,14 +1015,29 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         firstFrameShown = false;
         userPaused = false;
         cancelWatchdog();
+        //这里绝不能 reset()：本方法由 onScrollStateChanged 回调，跑在主线程，而 reset 内部
+        //SDL_WaitThread 等 native 读线程退出的等待没有超时——上一条还在 prepare/连 CDN 时
+        //滑到下一条，主线程就被拖住，系统判 10 秒无输入响应直接 ANR（线上 SM-R920 一条）。
+        //沿用 dropPlayer 的既有做法：旧实例丢给后台 release（但改为单线程 FIFO）；
+        //新实例（含首次创建）排在同一个 FIFO 之后回主线程创建，旧 release 完成前不再并存第二个实例。
+        dropPlayer();
+        SHORT_PLAYER_OPS.execute(() -> handler.post(() -> {
+            if (destroyed || token != playToken || currentIndex != position || currentItem() != item) return;
+            if (!surfaceReady) {   //等待期间 Surface 被销毁：回到 startPlayback 重新排队
+                startPlayback(item, position);
+                return;
+            }
+            createAndStartPlayback(item, position, playUrl, token);
+        }));
+    }
+
+    /**
+     * 在旧实例 release 完成（SHORT_PLAYER_OPS FIFO 之后）于主线程创建新实例并 prepare。
+     */
+    private void createAndStartPlayback(ShortVideoItem item, int position, String playUrl, int token) {
+        ensurePlayer();
+        if (player == null) return;   //ensurePlayer 已提示过（so 加载失败），没有可用的播放器
         try {
-            //这里绝不能 reset()：本方法由 onScrollStateChanged 回调，跑在主线程，而 reset 内部
-            //SDL_WaitThread 等 native 读线程退出的等待没有超时——上一条还在 prepare/连 CDN 时
-            //滑到下一条，主线程就被拖住，系统判 10 秒无输入响应直接 ANR（线上 SM-R920 一条）。
-            //沿用 dropPlayer 的既有做法：旧实例丢给后台线程 release，直接起一个新实例，
-            //播放选项由 ensurePlayer 内部重新下发，效果与 reset 后重挂一致。
-            dropPlayer();
-            ensurePlayer();
             player.setSurface(videoSurface);
             bindPlayerListeners(player, token);
             //必须带 Referer：B 站媒体 CDN 对缺 Referer 的请求会 403，表现就是 prepare 永远不回调。
