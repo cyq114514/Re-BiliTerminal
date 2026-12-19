@@ -260,6 +260,15 @@ final class CodenameAcceptance {
         }
     }
 
+    /** 这一行文字的实际占宽：去掉行尾空白。换行处留在行末的空格不显示，但 Layout.getLineWidth 会把它算进去。 */
+    private static float visibleLineWidth(TextView view, int line) {
+        Layout layout = view.getLayout();
+        CharSequence text = view.getText().subSequence(layout.getLineStart(line), layout.getLineEnd(line));
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) end--;
+        return layout.getPaint().measureText(text, 0, end);
+    }
+
     /** 每一行都没有省略、没有超出可用宽度，高度不被裁切 */
     private static void checkTextsComplete(TextView[] views) {
         for (TextView view : views) {
@@ -268,8 +277,9 @@ final class CodenameAcceptance {
             int available = view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight();
             for (int line = 0; line < layout.getLineCount(); line++) {
                 check(layout.getEllipsisCount(line) == 0, "line " + line + " ellipsized: " + view.getText());
-                check(layout.getLineWidth(line) <= available + 1f,
-                        "line " + line + " overflows " + layout.getLineWidth(line) + " > " + available + ": " + view.getText());
+                float width = visibleLineWidth(view, line);
+                check(width <= available + 1f,
+                        "line " + line + " overflows " + width + " > " + available + ": " + view.getText());
             }
             check(layout.getHeight() <= view.getHeight() + 1, "text clipped: " + view.getText());
         }

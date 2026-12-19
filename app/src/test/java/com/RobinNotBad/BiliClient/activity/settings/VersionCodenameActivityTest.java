@@ -410,6 +410,15 @@ public class VersionCodenameActivityTest {
     }
 
     /** 文字完整：每一行都没有省略、没有超出可用宽度，行数与高度都不被裁。 */
+    /** 这一行文字的实际占宽：去掉行尾空白。换行处留在行末的空格不显示，但 Layout.getLineWidth 会把它算进去。 */
+    private static float visibleLineWidth(TextView view, int line) {
+        Layout layout = view.getLayout();
+        CharSequence text = view.getText().subSequence(layout.getLineStart(line), layout.getLineEnd(line));
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) end--;
+        return layout.getPaint().measureText(text, 0, end);
+    }
+
     private static void assertEveryTextIsComplete(Activity page) {
         for (int id : TEXTS) {
             TextView view = page.findViewById(id);
@@ -420,8 +429,9 @@ public class VersionCodenameActivityTest {
             assertTrue(name + "：可用宽度应大于 0", available > 0);
             for (int line = 0; line < layout.getLineCount(); line++) {
                 assertEquals(name + "：第 " + line + " 行被省略", 0, layout.getEllipsisCount(line));
-                assertTrue(name + "：第 " + line + " 行溢出（" + layout.getLineWidth(line) + " > " + available + "）",
-                        layout.getLineWidth(line) <= available + 1f);
+                float width = visibleLineWidth(view, line);
+                assertTrue(name + "：第 " + line + " 行溢出（" + width + " > " + available + "）",
+                        width <= available + 1f);
             }
             assertTrue(name + "：文字高度被裁切（" + layout.getHeight() + " > " + view.getHeight() + "）",
                     layout.getHeight() <= view.getHeight() + 1);

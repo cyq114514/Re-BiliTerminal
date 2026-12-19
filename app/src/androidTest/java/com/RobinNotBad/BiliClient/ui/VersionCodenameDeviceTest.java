@@ -608,6 +608,15 @@ public class VersionCodenameDeviceTest {
         assertTextsComplete(page, views);
     }
 
+    /** 这一行文字的实际占宽：去掉行尾空白。换行处留在行末的空格不显示，但 Layout.getLineWidth 会把它算进去。 */
+    private static float visibleLineWidth(TextView view, int line) {
+        Layout layout = view.getLayout();
+        CharSequence text = view.getText().subSequence(layout.getLineStart(line), layout.getLineEnd(line));
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) end--;
+        return layout.getPaint().measureText(text, 0, end);
+    }
+
     /** 文字完整：每一行都没有省略、没有超出可用宽度，高度不被裁切 */
     private static void assertTextsComplete(Activity page, TextView[] views) {
         List<String> problems = callOnMain(() -> {
@@ -623,8 +632,9 @@ public class VersionCodenameDeviceTest {
                 if (available <= 0) out.add(name + "：可用宽度为 0");
                 for (int line = 0; line < layout.getLineCount(); line++) {
                     if (layout.getEllipsisCount(line) != 0) out.add(name + "：第 " + line + " 行被省略");
-                    if (layout.getLineWidth(line) > available + 1f) {
-                        out.add(name + "：第 " + line + " 行溢出 " + layout.getLineWidth(line) + " > " + available);
+                    float width = visibleLineWidth(view, line);
+                    if (width > available + 1f) {
+                        out.add(name + "：第 " + line + " 行溢出 " + width + " > " + available);
                     }
                 }
                 if (layout.getHeight() > view.getHeight() + 1) {
@@ -654,28 +664,49 @@ public class VersionCodenameDeviceTest {
             int lines = callOnMain(view::getLineCount);
             for (int line = 0; line < lines; line++) {
                 bringLineToViewportCenter(page, view, line);
-                Rect text = lineRectInWindow(view, line);
-                Rect viewport = callOnMain(() -> {
-                    int[] location = new int[2];
-                    ScrollView scroll = page.findViewById(R.id.scrollView);
-                    scroll.getLocationInWindow(location);
-                    return new Rect(location[0], location[1], location[0] + scroll.getWidth(),
-                            location[1] + scroll.getHeight());
-                });
-                assertTrue(name + " 第 " + (line + 1) + " 行应完整落在滚动区里：" + text + "，滚动区 " + viewport,
-                        text.left >= viewport.left && text.right <= viewport.right
-                                && text.top >= viewport.top && text.bottom <= viewport.bottom);
-                if (round) assertRectInsideCircle(page, text, name + " 第 " + (line + 1) + " 行");
+                assertLineInsideViewport(page, view, line, name + " 第 " + (line + 1) + " 行");
             }
         }
     }
 
-    /** 滚到底后底部小字完整可见（圆屏上还要落在圆内） */
+    /**
+     * 滚到底后底部小字可见（圆屏上还要落在圆内）。整块放得下就要求整块完整可见；大字号下滚动区可能只剩
+     * 一小截（384 圆表开到 1.8 倍时底部小字 148px，底端停靠区只有 147px），放不下时退而要求最后一行完整可见。
+     */
     private void assertBottomReachable(Activity page, String prefix) {
-        TextView footer = page.findViewById(R.id.codename_footer);
         assertEquals(prefix + "应停在滚动范围的底端", maxScroll(page), scrollY(page));
-        assertFullyVisible(footer, prefix + "底部小字");
+        TextView footer = page.findViewById(R.id.codename_footer);
+        if (fitsInBottomRestArea(page, footer)) {
+            assertFullyVisible(footer, prefix + "底部小字");
+        } else {
+            int last = callOnMain(footer::getLineCount) - 1;
+            assertLineInsideViewport(page, footer, last, prefix + "底部小字最后一行");
+        }
         if (ScreenProfile.isRoundUi(page)) assertInsideCircle(page, footer);
+    }
+
+    /** 滚到底时末尾这块内容上方还有没有顶栏以下的整块空间：滚动区高度减去底部内边距与卡片下内边距 */
+    private static boolean fitsInBottomRestArea(Activity page, View view) {
+        return callOnMain(() -> {
+            ScrollView scroll = page.findViewById(R.id.scrollView);
+            View card = page.findViewById(R.id.codename_card);
+            return view.getHeight() <= scroll.getHeight() - scroll.getPaddingBottom() - card.getPaddingBottom();
+        });
+    }
+
+    private static void assertLineInsideViewport(Activity page, TextView view, int line, String what) {
+        Rect text = lineRectInWindow(view, line);
+        Rect viewport = callOnMain(() -> {
+            int[] location = new int[2];
+            ScrollView scroll = page.findViewById(R.id.scrollView);
+            scroll.getLocationInWindow(location);
+            return new Rect(location[0], location[1], location[0] + scroll.getWidth(),
+                    location[1] + scroll.getHeight());
+        });
+        assertTrue(what + " 应完整落在滚动区里：" + text + "，滚动区 " + viewport,
+                text.left >= viewport.left && text.right <= viewport.right
+                        && text.top >= viewport.top && text.bottom <= viewport.bottom);
+        if (ScreenProfile.isRoundUi(page)) assertRectInsideCircle(page, text, what);
     }
 
     private static void assertFullyVisible(View view, String name) {
