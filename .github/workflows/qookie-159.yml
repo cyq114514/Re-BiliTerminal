@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: qookie-review-${{ github.ref }}
+  group: qookie-review-bounded-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
@@ -80,6 +80,11 @@ jobs:
           set -euo pipefail
           trap 'adb logcat -d -t 400' ERR
           adb shell input keyevent 82
+          adb shell svc power stayon true
+          if [ "$1" = 28 ]; then
+            adb shell wm dismiss-keyguard
+            adb shell settings put system screen_off_timeout 1800000
+          fi
           adb install -r -t apks/app.apk
           adb install -r -t apks/wheel.apk
           testpkg=com.RobinNotBad.BiliClient.re.test.test
@@ -93,7 +98,26 @@ jobs:
             grep -F 'OK (2 tests)' smoke.log
           fi
           SCRIPT
+      - name: Install Wear image
+        if: matrix.api == 28
+        timeout-minutes: 6
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager --install emulator 'system-images;android-28;android-wear;x86'
+          echo no | avdmanager create avd -n qookie -k 'system-images;android-28;android-wear;x86' -d "${{ matrix.profile }}"
+      - name: Boot isolated Wear AVD and exercise menu and favorites
+        if: matrix.api == 28
+        timeout-minutes: 18
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/emulator/emulator" -avd qookie -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none > emulator.log 2>&1 &
+          pid=$!
+          trap 'tail -60 emulator.log; kill "$pid" 2>/dev/null || true' EXIT
+          timeout 360 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 4; done'
+          adb shell getprop ro.build.version.sdk
+          timeout -k 10 660 bash -x review.sh 28
       - uses: reactivecircus/android-emulator-runner@v2
+        if: matrix.api != 28
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
