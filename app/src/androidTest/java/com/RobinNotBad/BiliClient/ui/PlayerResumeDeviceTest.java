@@ -159,6 +159,96 @@ public class PlayerResumeDeviceTest {
         } finally { releaseFirst.countDown(); server.shutdown(); }
     }
 
+    /** Decoded offline video, real fade end action, and geometry sampled on animation frames. */
+    @Test(timeout = 65000) public void sideControlsKeepTheirGeometryUntilFadeCompletes() throws Exception {
+        String styleKey = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.PLAYER_UI_STYLE;
+        String qookieKey = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE;
+        java.util.Map<String, ?> saved = prefs.getAll();
+        try {
+            for (int style = 0; style < 3; style++) {
+                final int layout = style;
+                assertTrue(prefs.edit().putInt(styleKey, style).putBoolean(qookieKey, style == 2).commit());
+                try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+                    awaitFrames(player, 0, 0);
+                    player.onActivity(activity -> invokeControl(activity, "showcon"));
+                    Thread.sleep(265);
+                    CountDownLatch done = new CountDownLatch(1);
+                    AtomicReference<Throwable> failure = new AtomicReference<>();
+                    player.onActivity(activity -> {
+                        try {
+                            View speed = activity.findViewById(R.id.text_speed);
+                            View right = activity.findViewById(R.id.right_control);
+                            View watchHud = (View) field("qookieHud").get(activity);
+                            assertEquals(layout == 1, field("legacy_control_layout").getBoolean(activity));
+                            assertEquals(layout == 2, field("qookie_layout").getBoolean(activity));
+                            View target = layout == 2 ? watchHud : right;
+                            View rot = activity.findViewById(R.id.rotate_btn);
+                            assertNotNull("Missing selected HUD", target);
+                            assertEquals(View.VISIBLE, target.getVisibility());
+                            if (layout != 2) assertTrue("No rotation button geometry", rot.getWidth() > 0);
+                            final int width = rot.getWidth(), height = rot.getHeight();
+                            final long start = SystemClock.uptimeMillis();
+                            final boolean expectAnimation = android.animation.ValueAnimator.areAnimatorsEnabled();
+                            final boolean[] faded = {false};
+                            ((Runnable) field("hidecon").get(activity)).run();
+                            assertEquals("A VOD speed row must not be removed by hiding its parent",
+                                    View.VISIBLE, speed.getVisibility());
+                            android.view.Choreographer.getInstance().postFrameCallback(
+                                    new android.view.Choreographer.FrameCallback() {
+                                @Override public void doFrame(long frameTimeNanos) {
+                                    try {
+                                        if (target.getVisibility() == View.GONE) {
+                                            assertTrue("The HUD did not enter its fade", !expectAnimation || faded[0]);
+                                            assertFalse(rot.isShown());
+                                            done.countDown();
+                                            return;
+                                        }
+                                        if (target.getAlpha() > 0f && target.getAlpha() < 1f) faded[0] = true;
+                                        if (layout != 2) {
+                                            assertEquals("Rotation button width changed during fade", width, rot.getWidth());
+                                            assertEquals("Rotation button height changed during fade", height, rot.getHeight());
+                                        }
+                                        assertTrue("The HUD did not disappear", SystemClock.uptimeMillis() - start < 2500);
+                                        android.view.Choreographer.getInstance().postFrameCallback(this);
+                                    } catch (Throwable err) {
+                                        failure.set(err);
+                                        done.countDown();
+                                    }
+                                }
+                            });
+                        } catch (Throwable err) {
+                            failure.set(err);
+                            done.countDown();
+                        }
+                    });
+                    assertTrue("Timed out waiting for control fade", done.await(4, TimeUnit.SECONDS));
+                    if (failure.get() != null) throw new AssertionError("style=" + style, failure.get());
+                    player.onActivity(activity -> {
+                        invokeControl(activity, "showcon");
+                        assertEquals(View.VISIBLE, activity.findViewById(R.id.text_speed).getVisibility());
+                    });
+                }
+            }
+        } finally {
+            SharedPreferences.Editor restore = prefs.edit();
+            if (saved.containsKey(styleKey)) restore.putInt(styleKey, (Integer) saved.get(styleKey));
+            else restore.remove(styleKey);
+            if (saved.containsKey(qookieKey)) restore.putBoolean(qookieKey, (Boolean) saved.get(qookieKey));
+            else restore.remove(qookieKey);
+            restore.commit();
+        }
+    }
+
+    private static void invokeControl(PlayerActivity activity, String name) {
+        try {
+            Method method = PlayerActivity.class.getDeclaredMethod(name);
+            method.setAccessible(true);
+            method.invoke(activity);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
     @Test public void textureDrawsNewFramesAfterBackgroundAndManualPauseStaysPaused() {
         try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
             State started = awaitFrames(player, 0, 0);
