@@ -162,6 +162,9 @@ public class MenuActivity extends BaseActivity {
     @SuppressLint({"MissingInflatedId", "InflateParams"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // 在窗口创建前决定主题，布局使用同一份无障碍与偏好快照。
+        boolean useWheel = isQookieStyledPage();
+        if (useWheel) setTheme(R.style.Theme_BiliClient_Fullscreen);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_menu);
 
@@ -300,14 +303,7 @@ public class MenuActivity extends BaseActivity {
             }
         }
 
-        // Default to the standard, accessible menu, including for existing Qookie users.
-        AccessibilityManager accessibility =
-                (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
-        boolean touchExploration = accessibility != null && accessibility.isTouchExplorationEnabled();
-        if (QookieWheelPaging.shouldUseWheel(
-                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
-                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false),
-                touchExploration)) {
+        if (useWheel) {
             setupWheelMenu(btnList, findViewById(newUi ? R.id.menu_grid : R.id.menu_scroll));
         }
 
@@ -458,24 +454,22 @@ public class MenuActivity extends BaseActivity {
             }
         });
         bindWheelPage();
-        // 进场动画：从屏幕中心弹出（pivot 居中，scale 0.5→1 + 淡入），不再用窗口下滑转场。
-        // 必须等布局完成再取宽高设 pivot，否则 onCreate 期间 getWidth()=0 会变成从左上角弹出。
-        // 动画期间提升到硬件层，只合成不重绘，结束即释放，避免低配机每帧重画整屏轮盘。
-        wheelMenu.setAlpha(0f);
-        wheelMenu.setScaleX(0.5f);
-        wheelMenu.setScaleY(0.5f);
-        wheelMenu.post(() -> {
-            if (wheelMenu == null || wheelMenu.getWidth() <= 0) return;
-            wheelMenu.setPivotX(wheelMenu.getWidth() / 2f);
-            wheelMenu.setPivotY(wheelMenu.getHeight() / 2f);
-            wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                    .setDuration(DesignTokens.duration(280))
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
-                    .withEndAction(() -> {
-                        if (wheelMenu != null) wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null);
-                    })
-                    .start();
+        // View 默认围绕布局中心缩放。布局前保持可见，避免尚未测量时留下透明轮盘。
+        int duration = DesignTokens.duration(280);
+        if (duration == 0) return;
+        wheelMenu.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                 int oldL, int oldT, int oldR, int oldB) {
+                v.removeOnLayoutChangeListener(this);
+                if (wheelClosing || isFinishing() || isDestroyed() || r <= l || b <= t) return;
+                v.setAlpha(0f);
+                v.setScaleX(.5f);
+                v.setScaleY(.5f);
+                v.animate().withLayer().alpha(1f).scaleX(1f).scaleY(1f)
+                        .setDuration(duration)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+                        .start();
+            }
         });
     }
 
@@ -492,10 +486,11 @@ public class MenuActivity extends BaseActivity {
         if (wheelClosing) return;
         wheelClosing = true;
         wheelMenu.animate().cancel();
-        wheelMenu.setPivotX(wheelMenu.getWidth() / 2f);
-        wheelMenu.setPivotY(wheelMenu.getHeight() / 2f);
-        wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        wheelMenu.animate()
+        if (DesignTokens.duration(180) == 0 || !wheelMenu.isLaidOut()) {
+            action.run();
+            return;
+        }
+        wheelMenu.animate().withLayer()
                 .alpha(0f)
                 .scaleX(0.5f)
                 .scaleY(0.5f)
@@ -503,8 +498,7 @@ public class MenuActivity extends BaseActivity {
                 .setDuration(DesignTokens.duration(180))
                 .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
                 .withEndAction(() -> {
-                    if (wheelMenu != null) wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null);
-                    action.run();
+                    if (!isFinishing() && !isDestroyed()) action.run();
                 })
                 .start();
     }

@@ -420,7 +420,7 @@ public class WheelMenuView extends View {
         if (pageFading) {
             //从 0.4 起淡入而非全透明，避免翻页瞬间"闪空"；收敛到 1 无残留。
             pageFadePaint.setAlpha(Math.round(255f * (0.4f + 0.6f * pageTurnProgress)));
-            canvas.saveLayer(0f, 0f, getWidth(), getHeight(), pageFadePaint);
+            canvas.saveLayer(0f, 0f, getWidth(), getHeight(), pageFadePaint, Canvas.ALL_SAVE_FLAG);
         }
 
         if (style == STYLE_FAN) {

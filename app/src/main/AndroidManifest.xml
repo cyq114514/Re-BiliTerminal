@@ -691,8 +691,7 @@
             android:exported="false"
             android:label="菜单"
             android:launchMode="singleTask"
-            android:screenOrientation="locked"
-            android:theme="@style/Theme.BiliClient.Fullscreen" />
+            android:screenOrientation="locked" />
         <activity
             android:name=".activity.video.PreciousActivity"
             android:exported="false"
