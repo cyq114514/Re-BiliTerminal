@@ -37,6 +37,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
 import androidx.test.runner.lifecycle.Stage;
 import androidx.test.uiautomator.UiDevice;
 
+import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
@@ -79,7 +80,7 @@ public class VersionCodenameDeviceTest {
     private static final int LATEST_CODENAME_NUMBER = 1;
 
     /** 文兰主题配色（values/codename.xml），用来确认代号页不跟随应用主题 */
-    private static final int PAGE_COLOR = 0xFF101820;
+    private static final int PAGE_COLOR = 0xFF0C1217;
     private static final int TITLE_COLOR = 0xFFE3EAF0;
     private static final int MESSAGE_COLOR = 0xFFD5DEE6;
 
@@ -92,11 +93,15 @@ public class VersionCodenameDeviceTest {
     private SharedPreferences prefs;
     private String packageName;
     private String versionName;
+    /** 设备的真实 density（取自测试包自己的资源，不受应用界面缩放影响） */
+    private float realDensity;
 
     @Before
     public void setUp() throws Exception {
         context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        realDensity = InstrumentationRegistry.getInstrumentation().getContext()
+                .getResources().getDisplayMetrics().density;
         packageName = context.getPackageName();
         wake();
         device.waitForIdle(1000);
@@ -112,10 +117,10 @@ public class VersionCodenameDeviceTest {
                 .putBoolean("disclaimer_shown", true)
                 .putBoolean("night_reminder_enable", false)
                 .putBoolean("developer", false)
-                .putFloat("dpi", 1.0f)
                 .putInt("paddingH_percent", 0)
                 .putInt("paddingV_percent", 0)
                 .commit();
+        restoreUiScale();
 
         shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         if (!shotDir.exists() && !shotDir.mkdirs()) {
@@ -125,8 +130,9 @@ public class VersionCodenameDeviceTest {
 
     @After
     public void tearDown() {
-        prefs.edit().putBoolean("developer", false).putFloat("dpi", 1.0f)
+        prefs.edit().putBoolean("developer", false)
                 .putInt("paddingH_percent", 0).putInt("paddingV_percent", 0).commit();
+        restoreUiScale();
         //壁纸文件只由本类写入；删掉后其余用例回到无壁纸状态
         new File(context.getFilesDir(), "custom_background.jpg").delete();
     }
@@ -142,12 +148,16 @@ public class VersionCodenameDeviceTest {
             assertNotNull("关于页缺少版本代号入口卡片", card);
             assertEquals(registered ? "当前版本登记了代号，入口应直接显示" : "没有登记代号的版本不显示入口",
                     registered, card.isShown());
-            if (!registered) capture("codename-about-hidden");
+            if (!registered) {
+                awaitWindowFocus(about);
+                capture("codename-about-hidden");
+            }
         }
 
         prefs.edit().putBoolean("developer", true).commit();
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(aboutIntent())) {
             Activity about = awaitAboutContent(scenario);
+            awaitWindowFocus(about);
             View card = about.findViewById(R.id.codename_card);
             assertTrue("开发者模式下应能预览最新代号", card.isShown());
             centerInScroll(about, card);
@@ -186,12 +196,12 @@ public class VersionCodenameDeviceTest {
             Activity about = awaitAboutContent(scenario);
             View card = about.findViewById(R.id.codename_card);
             assertTrue(card.isShown());
+            awaitWindowFocus(about);
             centerInScroll(about, card);
             int scrollBefore = scrollY(about);
 
             //第一次进入，用系统返回键退出
-            clickCenter(card);
-            Activity page = awaitCodenamePage();
+            Activity page = openEntry(about, card);
             awaitPageReady(page);
             assertPageContent(page);
             assertSwipeToDismissStillAllowed(page);
@@ -199,20 +209,15 @@ public class VersionCodenameDeviceTest {
             device.pressBack();
             awaitResumed(about);
             assertEquals("返回关于页后应保留原来的滚动位置", scrollBefore, scrollY(about));
+            awaitClosed(page);
 
-            //第二次进入，点顶栏返回；退出后页面视图脱离窗口
-            clickCenter(card);
-            Activity again = awaitCodenamePage();
+            //第二次进入，点顶栏返回；退出后页面销毁、视图脱离窗口
+            Activity again = openEntry(about, card);
             awaitPageReady(again);
             assertPageContent(again);
             assertTrue("顶栏必须可以点击", callOnMain(() -> again.findViewById(R.id.top).performClick()).booleanValue());
             awaitResumed(about);
-            onMain(() -> {
-                assertTrue("代号页应已结束", again.isFinishing() || again.isDestroyed());
-                assertFalse("退出后页面视图应脱离窗口",
-                        again.findViewById(R.id.codename_root).isAttachedToWindow());
-                assertFalse("退出后页面不应再持有窗口焦点", again.hasWindowFocus());
-            });
+            awaitClosed(again);
         }
     }
 
@@ -223,32 +228,23 @@ public class VersionCodenameDeviceTest {
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(codenameIntent())) {
             Activity page = activityOf(scenario);
             awaitPageReady(page);
+            assertUiScale(page, 1.0f, "本用例开始时界面缩放应为 1.0 倍");
             assertPageContent(page);
             assertAllTextsComplete(page);
             capture("codename-page");
+            printLayout(page, "1x");
 
-            boolean round = ScreenProfile.isRoundUi(page);
-            ScrollView scroll = page.findViewById(R.id.scrollView);
-            int viewport = callOnMain(scroll::getHeight);
-            int content = callOnMain(() -> scroll.getChildAt(0).getHeight());
-            boolean scrollable = content > viewport;
-            System.out.println("CODENAME_LAYOUT round=" + round + " scrollPad=" + scroll.getPaddingLeft()
-                    + "," + scroll.getPaddingTop() + "," + scroll.getPaddingRight() + "," + scroll.getPaddingBottom()
-                    + " viewport=" + scroll.getWidth() + "x" + viewport + " contentHeight=" + content
-                    + " scrollable=" + scrollable + " titleSp=" + titleSp(page));
+            //每一块内容都要能滚到眼前：插画整块可见；文字逐行可见（窄屏上整块文字可能比视口还高），
+            //圆屏上还要落在圆内
+            assertEveryContentReachable(page);
 
-            //每一块内容都要能完整滚到眼前；圆屏上还要整块落在圆内
-            for (int id : PAGE_TEXTS) centerAndAssertFullyVisible(page, page.findViewById(id));
-            centerAndAssertFullyVisible(page,
-                    ((ViewGroup) page.findViewById(R.id.codename_illustration)).getChildAt(0));
-
-            if (scrollable) {
+            if (maxScroll(page) > 0) {
                 //触摸滚动
                 scrollTo(page, 0);
                 int before = scrollY(page);
                 Rect area = callOnMain(() -> {
                     Rect rect = new Rect();
-                    assertTrue("滚动区应可见", scroll.getGlobalVisibleRect(rect));
+                    assertTrue("滚动区应可见", page.findViewById(R.id.scrollView).getGlobalVisibleRect(rect));
                     return rect;
                 });
                 device.swipe(area.centerX(), area.top + area.height() * 3 / 4,
@@ -275,11 +271,10 @@ public class VersionCodenameDeviceTest {
                     else prefs.edit().remove("ui_rotatory_enable").commit();
                 }
 
-                //滚到底：最后一行完整可见
-                scrollTo(page, Integer.MAX_VALUE);
-                View footer = page.findViewById(R.id.codename_footer);
-                assertFullyVisible(footer, "底部小字");
-                if (round) assertInsideCircle(page, footer);
+                //滚到底：底部小字完整可见
+                scrollToBottom(page);
+                assertEquals("应停在滚动范围的底端", maxScroll(page), scrollY(page));
+                assertBottomReachable(page, "");
                 capture("codename-page-bottom");
             }
         }
@@ -288,32 +283,35 @@ public class VersionCodenameDeviceTest {
     @Test(timeout = 180000)
     public void pageStaysReadableAtLargeUiScale() {
         float[] scales = {1.5f, 1.8f};
-        for (float scale : scales) {
-            prefs.edit().putFloat("dpi", scale).commit();
-            String tag = "scale" + Math.round(scale * 100);
-            try {
+        try {
+            for (float scale : scales) {
+                prefs.edit().putFloat("dpi", scale).commit();
+                String tag = "scale" + Math.round(scale * 100);
                 try (ActivityScenario<Activity> scenario = ActivityScenario.launch(codenameIntent())) {
                     Activity page = activityOf(scenario);
                     awaitPageReady(page);
+                    assertUiScale(page, scale, tag);
                     assertPageContent(page);
                     assertAllTextsComplete(page);
                     TextView title = page.findViewById(R.id.codename_title);
                     assertEquals(tag + "：主标题不换行", 1, callOnMain(title::getLineCount).intValue());
-                    ScrollView scroll = page.findViewById(R.id.scrollView);
-                    System.out.println("CODENAME_LAYOUT " + tag + " scrollPad=" + scroll.getPaddingLeft()
-                            + " viewport=" + scroll.getWidth() + "x" + callOnMain(scroll::getHeight)
-                            + " contentHeight=" + callOnMain(() -> scroll.getChildAt(0).getHeight())
-                            + " titleSp=" + titleSp(page));
+                    printLayout(page, tag);
                     capture("codename-page-" + tag);
 
-                    for (int id : PAGE_TEXTS) centerAndAssertFullyVisible(page, page.findViewById(id));
-                    scrollTo(page, Integer.MAX_VALUE);
-                    assertFullyVisible(page.findViewById(R.id.codename_footer), tag + "：底部小字");
+                    assertEveryContentReachable(page);
+                    scrollToBottom(page);
+                    assertBottomReachable(page, tag + "：");
                     capture("codename-page-" + tag + "-bottom");
                 }
-            } finally {
-                prefs.edit().putFloat("dpi", 1.0f).commit();
             }
+        } finally {
+            restoreUiScale();
+        }
+        //界面缩放是进程级状态：证实它确实复原了，否则后面的用例（包括其它测试类）都会被带偏
+        try (ActivityScenario<Activity> scenario = ActivityScenario.launch(codenameIntent())) {
+            Activity page = activityOf(scenario);
+            awaitPageReady(page);
+            assertUiScale(page, 1.0f, "缩放用例结束后界面缩放应复原为 1.0 倍");
         }
     }
 
@@ -340,6 +338,7 @@ public class VersionCodenameDeviceTest {
 
             try (ActivityScenario<Activity> scenario = ActivityScenario.launch(aboutIntent())) {
                 Activity about = awaitAboutContent(scenario);
+                awaitWindowFocus(about);
                 View card = about.findViewById(R.id.codename_card);
                 assertTrue("自定义主题下关于页入口照常显示", card.isShown());
                 centerInScroll(about, card);
@@ -391,25 +390,21 @@ public class VersionCodenameDeviceTest {
         long nativeBefore = Debug.getNativeHeapAllocatedSize();
         List<WeakReference<Activity>> pages = new ArrayList<>();
         for (int round = 0; round < 6; round++) {
-            pages.add(openAndClosePage());
-        }
-        for (WeakReference<Activity> reference : pages) {
-            //测试框架的生命周期监视器会持有已销毁的 Activity，这里一定还活着，可以检查它的收尾状态
-            Activity page = reference.get();
-            assertNotNull(page);
-            onMain(() -> {
-                assertTrue("代号页应已销毁", page.isDestroyed() || page.isFinishing());
-                assertFalse("退出后页面视图应脱离窗口",
-                        page.findViewById(R.id.codename_root).isAttachedToWindow());
-                assertFalse("退出后页面不应再持有窗口焦点", page.hasWindowFocus());
-            });
+            pages.add(new WeakReference<>(openAndClosePage()));
         }
         System.gc();
+        SystemClock.sleep(300);
+        System.gc();
+        int collected = 0;
+        for (WeakReference<Activity> reference : pages) {
+            if (reference.get() == null) collected++;
+        }
         long javaGrowth = usedJavaHeap() - javaBefore;
         long nativeGrowth = Debug.getNativeHeapAllocatedSize() - nativeBefore;
-        System.out.println("CODENAME_MEMORY rounds=6 javaGrowthBytes=" + javaGrowth
-                + " nativeGrowthBytes=" + nativeGrowth);
-        //监视器本身会留下 6 个已销毁的页面，阈值放宽；这里只拦「每次进出都涨一大块」的异常
+        //已关闭的页面能否被回收取决于测试框架的生命周期监视器有没有放手（各系统版本不同），只记录不判定；
+        //这里硬性拦的是「每次进出都涨一大块」的异常
+        System.out.println("CODENAME_MEMORY rounds=6 collected=" + collected
+                + " javaGrowthBytes=" + javaGrowth + " nativeGrowthBytes=" + nativeGrowth);
         assertTrue("6 次进出后 Java 堆不应持续大幅增长：" + javaGrowth, javaGrowth < 8L * 1024 * 1024);
         assertTrue("6 次进出后原生堆不应持续大幅增长：" + nativeGrowth, nativeGrowth < 8L * 1024 * 1024);
     }
@@ -440,6 +435,23 @@ public class VersionCodenameDeviceTest {
         return false;
     }
 
+    /**
+     * 界面缩放回到 1.0 倍。缩放是进程级的：{@code BiliTerminal.getFitDisplayContext} 会就地改写应用共用的
+     * 配置对象，改回 1.0 之后还要置 {@link BiliTerminal#DPI_FORCE_CHANGE} 让基类重建一次密度上下文
+     * （应用内把缩放改回 1.0 时也是这个流程），否则之后启动的页面都沿用最后一次的缩放。
+     */
+    private void restoreUiScale() {
+        prefs.edit().putFloat("dpi", 1.0f).commit();
+        BiliTerminal.DPI_FORCE_CHANGE = true;
+    }
+
+    /** 确认页面确实按这个界面缩放在排版：既证实缩放生效，也证实它被复原。 */
+    private void assertUiScale(Activity page, float scale, String when) {
+        float density = callOnMain(() -> page.getResources().getDisplayMetrics().density);
+        assertTrue(when + "：界面缩放应为 " + scale + " 倍，实际 " + (density / realDensity),
+                Math.abs(density - realDensity * scale) <= realDensity * scale * 0.02f);
+    }
+
     /** 关于页走 asyncInflate：入口卡片出现即代表真正的布局已经换上、绑定回调已执行完 */
     private Activity awaitAboutContent(ActivityScenario<Activity> scenario) {
         long deadline = SystemClock.elapsedRealtime() + 15000;
@@ -454,18 +466,24 @@ public class VersionCodenameDeviceTest {
     }
 
     /** 点入口后代号页由应用自己启动：等它进入 RESUMED */
-    private Activity awaitCodenamePage() {
-        long deadline = SystemClock.elapsedRealtime() + 15000;
-        do {
-            wake();
-            Activity page = activityInStage(Stage.RESUMED);
-            if (page != null && !ABOUT_PAGE.equals(page.getClass().getName())
-                    && page.findViewById(R.id.codename_root) != null) {
-                return page;
-            }
-            SystemClock.sleep(100);
-        } while (SystemClock.elapsedRealtime() < deadline);
-        throw new AssertionError("点击入口后 15s 内没有进入代号页");
+    private Activity openEntry(Activity about, View card) {
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            awaitWindowFocus(about);
+            centerInScroll(about, card);
+            clickCenter(card);
+            long deadline = SystemClock.elapsedRealtime() + 8000;
+            do {
+                wake();
+                Activity page = activityInStage(Stage.RESUMED);
+                if (page != null && !ABOUT_PAGE.equals(page.getClass().getName())
+                        && page.findViewById(R.id.codename_root) != null) {
+                    return page;
+                }
+                SystemClock.sleep(100);
+            } while (SystemClock.elapsedRealtime() < deadline);
+            System.out.println("CODENAME_ENTRY 第 " + attempt + " 次点击后没有进入代号页，重试");
+        }
+        throw new AssertionError("点击入口 3 次后仍没有进入代号页");
     }
 
     private void awaitResumed(Activity expected) {
@@ -478,8 +496,23 @@ public class VersionCodenameDeviceTest {
         throw new AssertionError("15s 内没有回到 " + expected.getClass().getSimpleName());
     }
 
-    /** 文字排完版、插画量出高度、淡入结束 */
+    /**
+     * 等页面真正拿到窗口焦点。模拟器刚开机那会儿系统很忙，应用的起始窗口（「Starting…」）会在页面
+     * 画好之后还盖一小会儿，这时的点击会被它吞掉、截图也会拍成它；拿到焦点才算真正可交互。
+     * 等不到也不直接判失败，留给后面的断言去说明问题。
+     */
+    private static void awaitWindowFocus(Activity page) {
+        long deadline = SystemClock.elapsedRealtime() + 10000;
+        do {
+            if (callOnMain(page::hasWindowFocus)) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        System.out.println("CODENAME_FOCUS 10s 内没有拿到窗口焦点：" + page.getClass().getSimpleName());
+    }
+
+    /** 文字排完版、插画量出高度、淡入结束、窗口可以交互 */
     private static void awaitPageReady(Activity page) {
+        awaitWindowFocus(page);
         long deadline = SystemClock.elapsedRealtime() + 15000;
         do {
             Boolean ready = callOnMain(() -> {
@@ -495,14 +528,33 @@ public class VersionCodenameDeviceTest {
         throw new AssertionError("代号页 15s 内没有完成渲染");
     }
 
-    private WeakReference<Activity> openAndClosePage() {
+    /** 等页面走完退出动画并销毁，再核对收尾状态：刚回到关于页那一刻页面可能还在退场。 */
+    private static void awaitClosed(Activity page) {
+        long deadline = SystemClock.elapsedRealtime() + 8000;
+        while (SystemClock.elapsedRealtime() < deadline && !callOnMain(page::isDestroyed)) {
+            SystemClock.sleep(100);
+        }
+        assertClosed(page);
+    }
+
+    private static void assertClosed(Activity page) {
+        onMain(() -> {
+            assertTrue("代号页应已销毁", page.isDestroyed() || page.isFinishing());
+            assertFalse("退出后页面视图应脱离窗口",
+                    page.findViewById(R.id.codename_root).isAttachedToWindow());
+            assertFalse("退出后页面不应再持有窗口焦点", page.hasWindowFocus());
+        });
+    }
+
+    private Activity openAndClosePage() {
         Activity[] holder = new Activity[1];
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(codenameIntent())) {
             holder[0] = activityOf(scenario);
             awaitPageReady(holder[0]);
             assertPageContent(holder[0]);
         }
-        return new WeakReference<>(holder[0]);
+        assertClosed(holder[0]);   //ActivityScenario.close() 等页面销毁后才返回
+        return holder[0];
     }
 
     private Activity activityInStage(Stage stage) {
@@ -576,10 +628,46 @@ public class VersionCodenameDeviceTest {
         assertTrue(page.getClass().getSimpleName() + " 文字不完整：" + problems, problems.isEmpty());
     }
 
-    private void centerAndAssertFullyVisible(Activity page, View view) {
-        centerInScroll(page, view);
-        assertFullyVisible(view, nameOf(view));
-        if (ScreenProfile.isRoundUi(page)) assertInsideCircle(page, view);
+    /**
+     * 每一块内容都能滚到眼前：插画整块完整可见；文字逐行完整可见——窄屏或大字号下一段文字会折成
+     * 好几行、整块比视口还高，要求「整块同时可见」做不到，能保证的是每一行都能滚进来。
+     * 圆屏上还要求整块（整行）落在圆内。
+     */
+    private static void assertEveryContentReachable(Activity page) {
+        boolean round = ScreenProfile.isRoundUi(page);
+        View illustration = ((ViewGroup) page.findViewById(R.id.codename_illustration)).getChildAt(0);
+        centerInScroll(page, illustration);
+        assertFullyVisible(illustration, "插画");
+        if (round) assertInsideCircle(page, illustration);
+
+        for (int id : PAGE_TEXTS) {
+            TextView view = page.findViewById(id);
+            String name = nameOf(view);
+            int lines = callOnMain(view::getLineCount);
+            for (int line = 0; line < lines; line++) {
+                bringLineToViewportCenter(page, view, line);
+                Rect text = lineRectInWindow(view, line);
+                Rect viewport = callOnMain(() -> {
+                    int[] location = new int[2];
+                    ScrollView scroll = page.findViewById(R.id.scrollView);
+                    scroll.getLocationInWindow(location);
+                    return new Rect(location[0], location[1], location[0] + scroll.getWidth(),
+                            location[1] + scroll.getHeight());
+                });
+                assertTrue(name + " 第 " + (line + 1) + " 行应完整落在滚动区里：" + text + "，滚动区 " + viewport,
+                        text.left >= viewport.left && text.right <= viewport.right
+                                && text.top >= viewport.top && text.bottom <= viewport.bottom);
+                if (round) assertRectInsideCircle(page, text, name + " 第 " + (line + 1) + " 行");
+            }
+        }
+    }
+
+    /** 滚到底后底部小字完整可见（圆屏上还要落在圆内） */
+    private void assertBottomReachable(Activity page, String prefix) {
+        TextView footer = page.findViewById(R.id.codename_footer);
+        assertEquals(prefix + "应停在滚动范围的底端", maxScroll(page), scrollY(page));
+        assertFullyVisible(footer, prefix + "底部小字");
+        if (ScreenProfile.isRoundUi(page)) assertInsideCircle(page, footer);
     }
 
     private static void assertFullyVisible(View view, String name) {
@@ -593,22 +681,29 @@ public class VersionCodenameDeviceTest {
 
     /** 圆屏几何：控件四角都要在内接圆里（容差 2dp，同 UiSmokeTest 的口径） */
     private static void assertInsideCircle(Activity page, View view) {
+        Rect rect = callOnMain(() -> {
+            Rect out = new Rect();
+            assertTrue(nameOf(view) + " 应可见", view.getGlobalVisibleRect(out) && !out.isEmpty());
+            return out;
+        });
+        assertRectInsideCircle(page, rect, nameOf(view));
+    }
+
+    private static void assertRectInsideCircle(Activity page, Rect rect, String what) {
         Float depth = callOnMain(() -> {
-            Rect rect = new Rect();
-            if (!view.getGlobalVisibleRect(rect) || rect.isEmpty()) return Float.MAX_VALUE;
             View decor = page.getWindow().getDecorView();
             int cx = decor.getWidth() / 2;
             int cy = decor.getHeight() / 2;
             int radius = Math.min(decor.getWidth(), decor.getHeight()) / 2;
-            float max = 0f;
-            max = Math.max(max, (float) Math.hypot(rect.left - cx, rect.top - cy));
-            max = Math.max(max, (float) Math.hypot(rect.right - cx, rect.top - cy));
-            max = Math.max(max, (float) Math.hypot(rect.left - cx, rect.bottom - cy));
-            max = Math.max(max, (float) Math.hypot(rect.right - cx, rect.bottom - cy));
-            return max - radius;
+            float far = 0f;
+            far = Math.max(far, (float) Math.hypot(rect.left - cx, rect.top - cy));
+            far = Math.max(far, (float) Math.hypot(rect.right - cx, rect.top - cy));
+            far = Math.max(far, (float) Math.hypot(rect.left - cx, rect.bottom - cy));
+            far = Math.max(far, (float) Math.hypot(rect.right - cx, rect.bottom - cy));
+            return far - radius;
         });
         float tolerance = 2f * page.getResources().getDisplayMetrics().density;
-        assertTrue(nameOf(view) + " 出圆 " + depth + "px（容差 " + tolerance + "px）", depth <= tolerance);
+        assertTrue(what + " 出圆 " + depth + "px（容差 " + tolerance + "px）：" + rect, depth <= tolerance);
     }
 
     /** 代号页沿用应用主题：Wear 的右滑返回手势（窗口滑动关闭）不能被禁用 */
@@ -663,7 +758,86 @@ public class VersionCodenameDeviceTest {
         assertTrue(detail, Math.abs(Color.blue(expected) - Color.blue(actual)) <= 6);
     }
 
-    // ---------------------------------------------------------------- 操作
+    // ---------------------------------------------------------------- 操作与量测
+
+    private static int scrollY(Activity page) {
+        return callOnMain(() -> page.findViewById(R.id.scrollView).getScrollY());
+    }
+
+    /** 滚动范围：内容高度减去去掉内边距后的视口高度（ScrollView 自己也是按这个夹的） */
+    private static int maxScroll(Activity page) {
+        return callOnMain(() -> {
+            ScrollView scroll = page.findViewById(R.id.scrollView);
+            return Math.max(0, scroll.getChildAt(0).getHeight()
+                    - (scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom()));
+        });
+    }
+
+    private static void scrollTo(Activity page, int y) {
+        onMain(() -> ((ScrollView) page.findViewById(R.id.scrollView)).scrollTo(0, y));
+        SystemClock.sleep(150);
+    }
+
+    /**
+     * 滚到底。不能写成 {@code scrollTo(0, Integer.MAX_VALUE)}：ScrollView.scrollTo 并不会把它夹到
+     * 滚动上限，而是原样生效，整页内容会滚出屏幕。
+     */
+    private static void scrollToBottom(Activity page) {
+        scrollTo(page, maxScroll(page));
+    }
+
+    /** 把某块内容滚到滚动区正中（滚不动时停在能到的极限位置） */
+    private static void centerInScroll(Activity page, View view) {
+        onMain(() -> {
+            ScrollView scroll = page.findViewById(R.id.scrollView);
+            int top = topInsideScroll(view, scroll);
+            int target = top - Math.max(0, (scroll.getHeight() - view.getHeight()) / 2);
+            scroll.scrollTo(0, clampToRange(scroll, target));
+        });
+        SystemClock.sleep(150);
+    }
+
+    /** 把某一行文字滚到滚动区竖直正中（已经在可达范围内时不必正好居中） */
+    private static void bringLineToViewportCenter(Activity page, TextView view, int line) {
+        onMain(() -> {
+            ScrollView scroll = page.findViewById(R.id.scrollView);
+            Rect bounds = new Rect();
+            view.getLayout().getLineBounds(line, bounds);
+            int center = topInsideScroll(view, scroll) + view.getTotalPaddingTop() + bounds.centerY();
+            scroll.scrollTo(0, clampToRange(scroll, center - scroll.getHeight() / 2));
+        });
+        SystemClock.sleep(150);
+    }
+
+    /** 某一行文字在窗口坐标里的矩形：上下取行高，左右取文字实际占宽（居中排版两侧的留白不算） */
+    private static Rect lineRectInWindow(TextView view, int line) {
+        return callOnMain(() -> {
+            Layout layout = view.getLayout();
+            Rect bounds = new Rect();
+            layout.getLineBounds(line, bounds);
+            bounds.left = (int) Math.floor(layout.getLineLeft(line));
+            bounds.right = (int) Math.ceil(layout.getLineRight(line));
+            int[] location = new int[2];
+            view.getLocationInWindow(location);
+            bounds.offset(location[0] + view.getTotalPaddingLeft(), location[1] + view.getTotalPaddingTop());
+            return bounds;
+        });
+    }
+
+    /** 控件顶边在滚动内容里的位置（不含滚动容器自身的滚动偏移） */
+    private static int topInsideScroll(View view, ScrollView scroll) {
+        int top = 0;
+        for (View v = view; v != null && v != scroll; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+            top += v.getTop();
+        }
+        return top;
+    }
+
+    private static int clampToRange(ScrollView scroll, int y) {
+        int max = Math.max(0, scroll.getChildAt(0).getHeight()
+                - (scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom()));
+        return Math.max(0, Math.min(y, max));
+    }
 
     private void wake() {
         try {
@@ -685,29 +859,6 @@ public class VersionCodenameDeviceTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
-    }
-
-    private static int scrollY(Activity page) {
-        return callOnMain(() -> page.findViewById(R.id.scrollView).getScrollY());
-    }
-
-    private static void scrollTo(Activity page, int y) {
-        onMain(() -> ((ScrollView) page.findViewById(R.id.scrollView)).scrollTo(0, y));
-        SystemClock.sleep(150);
-    }
-
-    /** 把某块内容滚到滚动区正中（滚不动时停在能到的极限位置） */
-    private static void centerInScroll(Activity page, View view) {
-        onMain(() -> {
-            ScrollView scroll = page.findViewById(R.id.scrollView);
-            int top = 0;
-            for (View v = view; v != null && v != scroll; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
-                top += v.getTop();
-            }
-            int target = top - Math.max(0, (scroll.getHeight() - view.getHeight()) / 2);
-            scroll.scrollTo(0, Math.max(0, target));
-        });
-        SystemClock.sleep(150);
     }
 
     private void clickCenter(View view) {
@@ -749,6 +900,16 @@ public class VersionCodenameDeviceTest {
         } finally {
             bitmap.recycle();
         }
+    }
+
+    private static void printLayout(Activity page, String tag) {
+        ScrollView scroll = page.findViewById(R.id.scrollView);
+        System.out.println("CODENAME_LAYOUT " + tag + " round=" + ScreenProfile.isRoundUi(page)
+                + " scrollPad=" + scroll.getPaddingLeft() + "," + scroll.getPaddingTop()
+                + "," + scroll.getPaddingRight() + "," + scroll.getPaddingBottom()
+                + " viewport=" + scroll.getWidth() + "x" + scroll.getHeight()
+                + " contentHeight=" + callOnMain(() -> scroll.getChildAt(0).getHeight())
+                + " maxScroll=" + maxScroll(page) + " titleSp=" + titleSp(page));
     }
 
     private static float titleSp(Activity page) {
