@@ -268,7 +268,8 @@ public final class SettingsBackupUtil {
     private static final java.util.Set<String> VALID_EXACT_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
             "_uuid", "api_retry_interval_seconds", "api_retry_max_times", "app_version_last",
             "async_inflate_enable", "audio_fast_load", "audio_fast_load_asked", "audio_lyric_netease_enable",
-            "audio_playback_speed", "auto_refresh_on_enter", "avatar", "b_lsid", "b_nut",
+            "audio_playback_speed", "audio_eq_enabled", "audio_eq_preset", "audio_eq_custom_bands",
+            "audio_loudness_boost", "auto_refresh_on_enter", "avatar", "b_lsid", "b_nut",
             "back_disable", "bangumi_show_recommend", "battery_low_alert_enable",
             "battery_low_threshold", "bgm_base_mode", "bgm_image_proxy", "bili_ticket",
             "bili_ticket_expires", "buvid3", "buvid4", "buvid_fp", "cookies", "copy_enable",
