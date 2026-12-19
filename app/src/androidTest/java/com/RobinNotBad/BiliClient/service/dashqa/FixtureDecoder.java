@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.service.dashqa;
 
 import android.app.Instrumentation;
+import com.RobinNotBad.BiliClient.service.dash.IndexedDashSeekQueue;
+import com.RobinNotBad.BiliClient.service.dash.IndexedDashCore;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -61,7 +63,10 @@ public final class FixtureDecoder {
         boolean fresh="default".equals(lane);
         boolean settingsRoundTrip=fresh||"indexed".equals(lane);
         boolean optedInIndexed=settingsRoundTrip && SettingsEntryCheck.run(inst);
-        boolean indexed=fresh ? optedInIndexed : "indexed".equals(lane)||"indexed302".equals(lane);
+        boolean requested=lane.startsWith("p2");
+        boolean active=requested && api>=21;
+        boolean drag="p2drag".equals(lane);
+        boolean indexed=requested || fresh ? optedInIndexed : "indexed".equals(lane)||"indexed302".equals(lane);
         require(indexed||"old".equals(lane),"invalidLane");
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");
         tls.init(null,new TrustManager[]{tm},null);
@@ -74,7 +79,7 @@ public final class FixtureDecoder {
         AtomicInteger nativeError=new AtomicInteger(),drop=new AtomicInteger();
         List<String> events=Collections.synchronizedList(new ArrayList<String>());
         long start,cpu0,mem0,preparedAt,seek,clock0,clock1,aBuf,vBuf;
-        Closeable proxy=null;IjkMediaPlayer p=null; PixelProbe px=new PixelProbe();
+        IndexedDashSeekQueue queue=null; Closeable proxy=null;IjkMediaPlayer p=null; PixelProbe px=new PixelProbe();
         try {
             start=SystemClock.elapsedRealtime();cpu0=android.os.Process.getElapsedCpuTime();mem0=rss();
             if(indexed){
@@ -99,8 +104,9 @@ public final class FixtureDecoder {
                     if("headers".equals(m.getName()))return Collections.emptyMap();
                     throw new IllegalStateException("testPolicyMethod");
                 });
-                Constructor<?> make=core.getDeclaredConstructor(track,track,long.class,listener,OkHttpClient.class,policy);make.setAccessible(true);
-                proxy=(Closeable)make.newInstance(video,audio,12000L,obs,client,permissions);
+                Constructor<?> make=core.getDeclaredConstructor(track,track,long.class,listener,OkHttpClient.class,policy,boolean.class,long.class,int.class);make.setAccessible(true);
+                proxy=(Closeable)make.newInstance(video,audio,12000L,obs,client,permissions,requested,0L,api);
+                require(((IndexedDashCore)proxy).optedIntoParallelExperiment()==active,"wrongP2Gate");
             }else{
                 Class<?> c=loader.loadClass("com.RobinNotBad.BiliClient.service.DashPlaybackProxy");
                 proxy=(Closeable)c.getConstructor(String.class,String.class,long.class).newInstance(prefix+"video.mp4",prefix+"audio.mp4",12000L);
@@ -127,7 +133,26 @@ public final class FixtureDecoder {
             p.start();waitFor(px.red,"noRedStartFrame");px.check();require(px.redMs>=start,"noStartFrameTime");
             long old=p.getCurrentPosition();require(old>=0 && old<1500,"seekTooLate");
             aBuf=p.getAudioCachedDuration();vBuf=p.getVideoCachedDuration();
-            seek=SystemClock.elapsedRealtime();px.afterSeek=true;p.seekTo(TARGET);waitFor(landed,"seekTimeout");
+            seek=SystemClock.elapsedRealtime();px.afterSeek=true;
+            if(active){
+                IndexedDashCore core=(IndexedDashCore)proxy;
+                IjkMediaPlayer player=p;
+                android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+                List<Long> sent=Collections.synchronizedList(new ArrayList<>());
+                IndexedDashSeekQueue q=new IndexedDashSeekQueue(pos->{sent.add(pos);player.seekTo(pos);},
+                    new IndexedDashSeekQueue.Timer(){
+                        public void schedule(Runnable r,long ms){handler.postDelayed(r,ms);}
+                        public void cancel(Runnable r){handler.removeCallbacks(r);}
+                    },null);
+                queue=q;
+                p.setOnSeekCompleteListener(m->{if(!q.onNativeComplete())landed.countDown();});
+                synchronized(q){
+                    if(drag)for(long ms:new long[]{1500,2500,3100,1300,2200}){core.seekTarget(ms);q.request(ms);}
+                    core.seekTarget(TARGET);q.request(TARGET);
+                }
+                waitFor(landed,"queueTimeout");
+                require(sent.equals(drag?Arrays.asList(1500L,TARGET):Collections.singletonList(TARGET)),"wrongSeekOrder");
+            }else{p.seekTo(TARGET);waitFor(landed,"seekTimeout");}
             waitFor(px.green,"noGreenTargetFrame");px.check();
             require(px.greenMs>=seek,"targetFrameBeforeSeek");
             // The green marker independently verifies the decoded target frame. IJK's public
@@ -143,12 +168,20 @@ public final class FixtureDecoder {
             if(indexed)require(manifest.get(),"indexedPathUnexpectedFallback");
             long mem1=rss();
             StringBuilder trace=new StringBuilder();synchronized(events){for(String e:events)trace.append('\n').append(e);}
-            return "PASS DASH-PIXELS lane="+lane+" api="+api+" observation=surface-pixel decoder=software fixture=320x180"+
+            if(indexed){
+                String t=trace.toString();
+                require(t.contains(" prefetch_plan ")==active,"unexpectedPlanning");
+                if(active)require(!t.contains(" startup_hit ") && t.contains(" prefetch_hit ")
+                        && t.contains(" prefetch_interactive_fallback "),"missingP2OrDoubleWarm");
+                if(requested&&!active)require(t.contains(" parallel_platform_fallback "),"noKitkatFallback");
+            }
+            return "PASS DASH-PIXELS lane="+lane+" api="+api+" p2="+active+" drag="+drag+" observation=surface-pixel decoder=software fixture=320x180"+
                 " prepareMs="+(preparedAt-start)+" startPixelMs="+(px.redMs-start)+" seekPixelMs="+(px.greenMs-seek)+
                 " clockAdvanceMs="+(clock1-clock0)+" videoBufferMs="+vBuf+" audioBufferMs="+aBuf+
                 " rssBeforeKiB="+mem0+" rssAfterKiB="+mem1+" procCpuMs="+(android.os.Process.getElapsedCpuTime()-cpu0)+
                 " defaultsFromPreferences="+fresh+" settingsRoundTrip="+(settingsRoundTrip?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
         }finally{
+            if(queue!=null)queue.close();
             if(p!=null)try{p.release();}catch(RuntimeException ignored){}
             if(proxy!=null)try{proxy.close();}catch(IOException ignored){}px.close();client.connectionPool().evictAll();
         }

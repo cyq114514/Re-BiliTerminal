@@ -55,6 +55,12 @@ def server(folder,port,trace,delay_ms=0):
             try:
                 self.end_headers();head=time.monotonic_ns()
                 if route=='cdn':
+                    marker=folder/'cut'
+                    if track=='video' and a>0 and z-a>2048 and marker.exists():
+                        marker.unlink()
+                        self.wfile.write(payload[a:a+2048]);written=2048
+                        self.wfile.flush();self.close_connection=True
+                        return
                     for i in range(a,z+1,16384):
                         chunk=payload[i:min(i+16384,z+1)]
                         self.wfile.write(chunk);written+=len(chunk)

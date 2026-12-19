@@ -33,9 +33,27 @@ for t in ('video','audio'):
 PY
 )
 # Diagnostic separate route, not mixed into paired direct measurements. No preexisting account needed.
-for lane in default old indexed indexed302; do
+lanes=(default old indexed indexed302 p2)
+if [[ "$api" -ge 21 ]]; then lanes+=(p2drag p2cut); fi
+for lane in "${lanes[@]}"; do
+    if [[ "$lane" == p2cut ]]; then
+        touch "$priv/media/cut"
+        offset=$(wc -l < "$out/origin.jsonl")
+    fi
     adb shell am instrument -w -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
         -e vi "${spec[0]}" -e vx "${spec[1]}" -e ai "${spec[2]}" -e ax "${spec[3]}" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/$lane.txt"
     grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$out/$lane.txt"
 done
+
+if [[ "$api" -ge 21 ]]; then
+    python3 - "$out/origin.jsonl" "$offset" <<'END'
+import json,sys
+rows=[json.loads(line) for line in open(sys.argv[1]).readlines()[int(sys.argv[2]):]]
+video=[r for r in rows if r["track"]=="video" and r["status"]==206]
+cut=next(r for r in video if r["body_bytes"]==2048 and r["hi"]-r["lo"]>2048)
+tail=next(r for r in video if r["lo"]==cut["lo"]+2048 and r["connection"]!=cut["connection"])
+assert tail["body_bytes"]==tail["hi"]-tail["lo"]+1
+print("PASS P2 reconnect Range",cut["lo"],tail["lo"],tail["hi"])
+END
+fi
