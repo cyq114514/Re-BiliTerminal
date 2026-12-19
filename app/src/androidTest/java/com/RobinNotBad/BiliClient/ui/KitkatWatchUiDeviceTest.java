@@ -20,10 +20,21 @@ import android.graphics.drawable.Drawable;
  * The AndroidX runner can fail while loading its secondary DEX on Dalvik API 19.
  */
 public final class KitkatWatchUiDeviceTest extends Instrumentation {
-    @Override public void onCreate(Bundle args) { start(); }
+    private boolean wheelOnly;
+
+    @Override public void onCreate(Bundle args) {
+        wheelOnly = args != null && "wheel".equals(args.getString("suite"));
+        start();
+    }
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (wheelOnly) {
+                checkWheel();
+                result.putString("stream", "PASS wheel SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (Build.VERSION.SDK_INT != 19) throw new AssertionError("expected API 19");
             waitForIdleSync();
             final Throwable[] error = new Throwable[1];
@@ -50,6 +61,65 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         Bundle b = new Bundle();
         b.putString("stream", msg + "\n");
         sendStatus(0, b);
+    }
+
+    // Keep AndroidX and app types out of the Dalvik runner's startup DEX.
+    private void checkWheel() throws Exception {
+        Context c = getTargetContext();
+        check(c.getSharedPreferences("default", 0).edit()
+                .putBoolean("setup", true).putInt("update_log_seen_code", Integer.MAX_VALUE)
+                .putBoolean("player_qookie_global_enable", true).putBoolean("qookie_menu_enable", true)
+                .putBoolean("ui_disable_animation", false).putInt("ui_anim_scale", 100)
+                .putString("menu_sort", "recommend;popular;hotsearch;short_video;bangumi;settings;search;local")
+                .putBoolean("menu_popular", true).putBoolean("menu_hotsearch", true)
+                .putBoolean("menu_short_video", true).putBoolean("menu_bangumi", true).commit(), "prefs");
+        final Activity activity = startActivitySync(new android.content.Intent()
+                .setClassName(c, "com.RobinNotBad.BiliClient.activity.MenuActivity")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        waitForIdleSync();
+        android.os.SystemClock.sleep(1000);
+        final Throwable[] failure = new Throwable[1];
+        runOnMainSync(new Runnable() {
+            @Override public void run() {
+                try {
+                    java.lang.reflect.Field field = activity.getClass().getDeclaredField("wheelMenu");
+                    field.setAccessible(true);
+                    View wheel = (View) field.get(activity);
+                    check(wheel != null && wheel.isShown() && wheel.getAlpha() == 1f
+                            && wheel.getScaleX() == 1f, "wheel not visible");
+                    java.lang.reflect.Field page = activity.getClass().getDeclaredField("wheelPage");
+                    page.setAccessible(true);
+                    int w = wheel.getWidth(), h = wheel.getHeight();
+                    Bitmap pixels = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    Canvas canvas = new Canvas(pixels);
+                    for (int direction : new int[]{1, -1}) {
+                        float y = h / 2f + direction * Math.min(w, h) * 1.25f * 111f / 440f;
+                        long now = android.os.SystemClock.uptimeMillis();
+                        for (int action = 0; action <= 1; action++) {
+                            android.view.MotionEvent event = android.view.MotionEvent.obtain(
+                                    now, now, action, w / 2f, y, 0);
+                            wheel.dispatchTouchEvent(event);
+                            event.recycle();
+                        }
+                        int expected = direction == 1 ? 1 : 0;
+                        check(page.getInt(activity) == expected, "wrong page");
+                        float progress = (Float) wheel.getClass().getMethod("getPageTurnProgress").invoke(wheel);
+                        check(progress < 1f, "fade not running");
+                        pixels.eraseColor(Color.TRANSPARENT);
+                        wheel.draw(canvas);
+                        boolean drawn = false;
+                        for (int x = 0; x < w; x += 2) {
+                            if (Color.alpha(pixels.getPixel(x, (int) y)) > 0) drawn = true;
+                        }
+                        check(drawn, "empty wheel frame");
+                        status("PASS animated page " + expected + " progress=" + progress);
+                    }
+                    pixels.recycle();
+                } catch (Throwable t) { failure[0] = t; }
+                finally { activity.finish(); }
+            }
+        });
+        if (failure[0] != null) throw new AssertionError(failure[0]);
     }
 
     private void checkRefresh() throws Exception {

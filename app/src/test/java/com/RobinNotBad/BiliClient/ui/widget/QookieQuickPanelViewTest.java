@@ -132,6 +132,38 @@ public class QookieQuickPanelViewTest {
     }
 
     @Test
+    public void overlayBoundsIsNarrowStripNotFullScreen() {
+        //本轮：判定区缩到右侧弧槽窄条，不再是全屏：宽度远小于屏宽，且覆盖可见按钮与竖向弧。
+        int[] b = QookieQuickPanelView.overlayBounds(1000, 800, 150, 48, 0, 12, 120);
+        int stripW = b[2] - b[0];
+        assertTrue("判定区应远窄于全屏", stripW < 1000 / 3);
+        assertTrue("判定区宽度不小于下限", stripW >= 120);
+        assertEquals("右缘到屏幕右缘", 1000, b[2]);
+        assertTrue("判定区应覆盖中点竖向", b[1] < 400 && b[3] > 400);
+        assertTrue("判定区应落在屏内", b[0] >= 0 && b[1] >= 0 && b[3] <= 800);
+    }
+
+    @Test
+    public void overlayBoundsCoversVisibleSlotsUnderOffset() {
+        //负偏移把按钮往左移时，判定区左缘应跟着左移，仍覆盖最左可见按钮(cx-radius)。
+        int[] base = QookieQuickPanelView.overlayBounds(1000, 800, 150, 48, 0, 12, 120);
+        int[] shifted = QookieQuickPanelView.overlayBounds(1000, 800, 150, 48, -80, 12, 120);
+        assertTrue("左移偏移应扩大判定区左缘", shifted[0] < base[0]);
+        int cx = QookieQuickPanelView.orbitCenterX(1000, 150, -80);
+        assertTrue("判定区应覆盖最左可见按钮", shifted[0] <= cx - 150);
+        assertTrue("判定区右缘仍到屏幕右缘", shifted[2] == 1000);
+    }
+
+    @Test
+    public void overlayBoundsClampsOnSmallScreen() {
+        //小屏上各边钳进屏内，不越界、不出现 top>bottom。
+        int[] b = QookieQuickPanelView.overlayBounds(400, 400, 150, 48, 0, 12, 120);
+        assertTrue(b[0] >= 0 && b[1] >= 0 && b[2] <= 400 && b[3] <= 400);
+        assertTrue(b[3] >= b[1]);
+        assertTrue(b[2] >= b[0]);
+    }
+
+    @Test
     public void trackColorKeepsHueButLowersAlpha() {
         //测38：轨道背景保留主题色 RGB，仅把 alpha 压到约 22%。
         int primary = 0xFF336699;

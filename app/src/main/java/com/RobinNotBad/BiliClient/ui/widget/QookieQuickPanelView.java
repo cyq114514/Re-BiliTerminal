@@ -67,6 +67,10 @@ public class QookieQuickPanelView extends FrameLayout {
     static final float LABEL_GAP_DP = 4f;
     /** 名称文字默认大小(sp)，次级文字。 */
     static final float LABEL_TEXT_SP = 11f;
+    /** 本轮：判定区窄条相对弧槽在四周留的余量(dp)，保证按钮与名称完整可点、不越界。 */
+    static final float HIT_PAD_DP = 12f;
+    /** 本轮：判定区窄条宽度下限(dp)，避免小屏上过窄难点。 */
+    static final float HIT_MIN_WIDTH_DP = 120f;
     /** 整体水平偏移限幅(dp)，正右负左。开发者复核意见：原 ±240dp 会把按钮整体推出屏幕，
      *  收紧到 ±80dp，保证最大尺寸(160%)下最左槽位仍有可点击面积留在屏内。 */
     static final float OFFSET_LIMIT_DP = 80f;
@@ -154,8 +158,10 @@ public class QookieQuickPanelView extends FrameLayout {
 
     private void init() {
         setClipChildren(false);
-        setClickable(true);                       // 空白区点击 → 收起
-        setOnClickListener(v -> dismiss());
+        //本轮：面板自身不再全屏 clickable 收起——否则判定区仍是全屏，点击左侧空白会被吞。
+        //面板不可点击后，只有右侧弧槽窄条(scrollOverlay)与弧上按钮会消费事件；
+        //窄条外在面板区域内无子 View 命中，事件自然穿透到底层页面，判定区由此缩小。
+        setClickable(false);
 
         trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         trackPaint.setStyle(Paint.Style.STROKE);
@@ -172,8 +178,8 @@ public class QookieQuickPanelView extends FrameLayout {
         scrollOverlay = new View(getContext());
         scrollOverlay.setBackgroundColor(Color.TRANSPARENT);
         scrollOverlay.setClickable(true);
-        LayoutParams overlayLp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT);
+        //本轮：判定区改为右侧弧槽窄条（MATCH_PARENT 会覆盖全屏），真实矩形在 layoutSlots 里按几何更新。
+        LayoutParams overlayLp = new LayoutParams(0, 0);
         addView(scrollOverlay, overlayLp);
         scrollOverlay.setOnTouchListener(arcTouch);
         scrollOverlay.setOnClickListener(v -> dismiss());
@@ -374,6 +380,19 @@ public class QookieQuickPanelView extends FrameLayout {
         int offsetPx = DesignTokens.dp(getContext(), horizontalOffsetDp);
         int cx = orbitCenterX(getWidth(), radiusPx, offsetPx);
         int cy = getHeight() / 2;
+
+        //本轮：判定区缩到右侧弧槽窄条，不再全屏。覆盖所有可见槽位（|angle|<=FADE_END）
+        //的按钮与名称范围，四周留 HIT_PAD_DP 余量，宽度有下限保证可点。
+        int pad = DesignTokens.dp(getContext(), HIT_PAD_DP);
+        int minW = DesignTokens.dp(getContext(), HIT_MIN_WIDTH_DP);
+        int[] bounds = overlayBounds(getWidth(), getHeight(), radiusPx, buttonPx, offsetPx, pad, minW);
+        FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) scrollOverlay.getLayoutParams();
+        olp.width = bounds[2] - bounds[0];
+        olp.height = bounds[3] - bounds[1];
+        olp.leftMargin = bounds[0];
+        olp.topMargin = bounds[1];
+        olp.gravity = Gravity.TOP | Gravity.LEFT;
+        scrollOverlay.setLayoutParams(olp);
 
         for (int slot = 0; slot < VISIBLE_SLOTS; slot++) {
             ImageButton b = slotButtons.get(slot);
@@ -619,6 +638,32 @@ public class QookieQuickPanelView extends FrameLayout {
     }
 
     // ---------------- 纯几何函数（供单测钉死） ----------------
+
+    /**
+     * 本轮：判定区窄条矩形 [left, top, right, bottom]（View 局部坐标，绝对像素）。
+     *
+     * <p>覆盖所有可见槽位（|angle|<=FADE_END）的按钮与名称：x 最左取 angle=0 的 cx-radius，
+     * 最右取屏幕右缘 width；y 取 cy±radius*sin(FADE_END)（cy=height/2），四周留 pad。
+     * 宽度不足 minW 时向左补足保证可点，各边钳进 [0,width]×[0,height] 不越界。
+     */
+    static int[] overlayBounds(int width, int height, int radiusPx, int buttonPx,
+                               int offsetPx, int pad, int minW) {
+        int cx = orbitCenterX(width, radiusPx, offsetPx);
+        int cy = height / 2;
+        int vHalf = Math.round(radiusPx * (float) Math.sin(Math.toRadians(FADE_END_DEG)))
+                + buttonPx / 2 + pad;
+        int left = cx - radiusPx - buttonPx / 2 - pad;
+        int right = width;                       // 判定区右缘到屏幕右缘，不越界
+        if (right - left < minW) left = right - minW;
+        if (left < 0) left = 0;
+        if (right < left) right = left;
+        int top = cy - vHalf;
+        int bottom = cy + vHalf;
+        if (top < 0) top = 0;
+        if (bottom > height) bottom = height;
+        if (bottom < top) bottom = top;
+        return new int[]{left, top, right, bottom};
+    }
 
     /** 槽位中心相对轨道圆心的坐标 [x, y]（angle=0 指向左，正角向上）。 */
     static int[] slotPosition(float angleDeg, int cx, int cy, int radius) {

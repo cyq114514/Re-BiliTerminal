@@ -21,14 +21,12 @@ import java.util.List;
 public class SettingQookieThemeActivity extends RefreshListActivity {
 
     /**
-     * 主题简介（测29，按用户给定文案原样展示）：原「目前主题仍在施工，敬请期待」是 divider
-     * 类型，只渲染成一条 1dp 横线，文案根本看不到；换成 text 行真正显示。
+     * 主题简介：简短说明「是什么 / 能用什么 / 谁能用 / 怎么反馈」，用 text 行真正显示
+     * （divider 类型只渲染 1dp 横线，文字看不到）。
      */
     public static final String THEME_INTRO =
-            "本主题仍处于施工阶段，目前仅支持播放器（别的还在优化，未落地），"
-                    + "诚恳邀请所有圆屏用户参加测试，有任何问题或者建议请到@qcumber100任意动态评论区提出（私信容易被顶掉）。"
-                    + "已落地的 qookie 功能：右缘弧形快捷入口（左滑呼出、表冠滚动、联动按键呼出、整体位置与名称字号可调、弹出动画）、"
-                    + "时间/标题置顶、新私信不打断输入、tips 跑马灯。";
+            "qookie 主题仍在施工：已落地播放器、右缘弧形快捷入口、时间/标题置顶、新私信不打断输入。"
+                    + "所有设备均可开总开关按需试样式（默认关）；圆屏用户测试反馈请到 @qcumber100 任意动态评论区（私信易被顶掉）。";
 
     /** qcumber100 的 B 站 mid，与关于页维护者卡片一致（见 AboutActivity）。 */
     public static final long AUTHOR_MID = 675069750L;
@@ -44,12 +42,14 @@ public class SettingQookieThemeActivity extends RefreshListActivity {
         author.avatarMid = AUTHOR_MID;
         list.add(author);
 
-        //qookie 主题全局开关：置于作者卡片下方（用户要求"移到上一级、作者卡片下方"），
-        //开启需圆屏/圆屏适配，联动播放器样式（开=2 qookie，关=0 新版）。
-        //SettingsAdapter 的 "switch_qookie_global" 分支负责联动逻辑。
+        //qookie 主题全局开关：置于作者卡片下方（用户要求"移到上一级、作者卡片下方"）。
+        //仅作总许可——任何设备都能开，开启本身不默认打开任何具体样式；
+        //菜单/私信/播放器等样式由各自设置页单独控制（默认关），非圆屏同样可用。
+        //SettingsAdapter 的 "switch_qookie_global" 分支负责写入许可位。
         list.add(new SettingSection("switch_qookie_global", "启用 qookie 主题（测试）",
                 SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE,
-                "开启后自动把播放器样式切换为 qookie；仅圆屏设备或已打开圆屏适配时可用", "false"));
+                "总开关，开启后可在下方各设置页按需启用具体样式（非圆屏同样可用）；"
+                        + "开启本身不会默认打开菜单、私信或播放器样式", "false"));
 
         //测30：其余播放器相关设置收纳到此入口，点击进入 SettingQookiePlayerActivity
         list.add(new SettingSection("open", "播放器设置", SettingQookiePlayerActivity.class.getName(),

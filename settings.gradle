@@ -18,7 +18,10 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        if (!System.getenv("GITHUB_ACTIONS")) {
+        if (System.getenv("GITHUB_ACTIONS")) {
+            //CI 用 Google GCS 中央库镜像前置，规避 Maven Central 对 Actions 出口 IP 的 429 限流。
+            maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+        } else {
         maven { url "https://maven.aliyun.com/repository/public" }
         maven { url 'https://maven.aliyun.com/repository/google' }
         }

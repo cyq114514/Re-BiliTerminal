@@ -28,11 +28,12 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 33, application = Application.class, qualifiers = "w192dp-h192dp-round-watch")
 public class QookiePrivateMsgLayoutTest {
     @Test
-    public void onlyQookieRoundLayoutUsesNewComposer() {
-        assertTrue(PrivateMsgActivity.useQookieCompose(true, true, true));
-        assertFalse(PrivateMsgActivity.useQookieCompose(true, false, true));
-        assertFalse(PrivateMsgActivity.useQookieCompose(false, true, true));
-        assertFalse(PrivateMsgActivity.useQookieCompose(true, true, false));
+    public void qookieComposeIsThemeGatedAndOptInOnAnyScreen() {
+        //主题总开关作为许可 + 用户主动开启私信样式即可用弓形输入，与屏幕是否圆屏无关。
+        assertTrue(PrivateMsgActivity.useQookieCompose(true, true));
+        assertFalse(PrivateMsgActivity.useQookieCompose(true, false));
+        assertFalse(PrivateMsgActivity.useQookieCompose(false, true));
+        assertFalse(PrivateMsgActivity.useQookieCompose(false, false));
     }
 
     @Test

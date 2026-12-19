@@ -38,9 +38,15 @@ public final class QookieWheelPaging {
     private QookieWheelPaging() {
     }
 
-    public static boolean shouldUseWheel(boolean round, boolean themeEnabled,
-                                         boolean enabled, boolean touchExploration) {
-        return round && themeEnabled && enabled && !touchExploration;
+    /**
+     * 是否使用 qookie 环形菜单。
+     *
+     * <p>不再要求圆屏：主题总开关（themeEnabled）作为许可，用户再主动开启菜单样式（enabled）
+     * 即可在非圆屏使用；仍保留触控探索的无障碍回退（开启触控探索时不用轮盘）。
+     */
+    public static boolean shouldUseWheel(boolean themeEnabled, boolean enabled,
+                                         boolean touchExploration) {
+        return themeEnabled && enabled && !touchExploration;
     }
 
     /** 总页数：≤8 项一页全放（不分页）；含 0 项也返回 1（空菜单仍要能显示取消键）。 */

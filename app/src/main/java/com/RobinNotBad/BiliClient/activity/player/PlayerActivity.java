@@ -1033,6 +1033,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             SharedPreferencesUtil.putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, uiStyle);
         }
         if (uiStyle < 0 || uiStyle > 2) uiStyle = 0;
+        uiStyle = com.RobinNotBad.BiliClient.util.RoundQookie.effectivePlayerStyle(
+                SharedPreferencesUtil.getSharedPreferences(), uiStyle);
         legacy_control_layout = (uiStyle == 1);
         qookie_layout = (uiStyle == 2);
         setContentView(legacy_control_layout ? R.layout.activity_player_legacy : R.layout.activity_player);
