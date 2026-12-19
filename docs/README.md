@@ -37,6 +37,7 @@
 | [modules/network.md](modules/network.md) | 网络封装、API、Cookie/登录态、WBI、TLS、错误处理 |
 | [modules/download.md](modules/download.md) | 下载/缓存、`download.db`、DASH 合成、音频缓存代理 |
 | [modules/settings.md](modules/settings.md) | 设置项、设置搜索、主题/强调色、SP 持久化 |
+| [audit/settings-inventory.md](audit/settings-inventory.md) | 设置重构基线，逐键读写、合法值、备份与兼容决策 |
 | [modules/crash-console.md](modules/crash-console.md) | 改官网崩溃控制台前：`crash_reports` 真实字段清单、筛选/统计口径、不可用能力与索引迁移 |
 
 ### 开发与协作
