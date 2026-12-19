@@ -5401,12 +5401,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //同屏弹幕上限（2026-11-14 反馈：低性能设备弹幕滚动一卡一卡）：DFM 的数量过滤器在
         //同屏滚动弹幕满员后暂扣新弹幕（带防连丢豁免），直接砍低性能设备的每帧绘制量。
         //-1=引擎自动，0=不限制；解析失败回落 30。改完从下个视频生效（与其它弹幕设置同口径）
-        int maxVisibleInScreen = 30;
-        try {
-            maxVisibleInScreen = Integer.parseInt(
-                    SharedPreferencesUtil.getString("player_danmaku_max_visible", "30").trim());
-        } catch (NumberFormatException ignored) {
-        }
+        int maxVisibleInScreen = SharedPreferencesUtil.getInt("player_danmaku_max_visible", 30);
         if (maxVisibleInScreen < -1) maxVisibleInScreen = -1;   //除 -1(自动)/0(不限) 外的负数无意义
         mContext.setMaximumVisibleSizeInScreen(maxVisibleInScreen);
         //记下当前因子：建context时已经按设置值设过一次，变速时要用它算新旧比例

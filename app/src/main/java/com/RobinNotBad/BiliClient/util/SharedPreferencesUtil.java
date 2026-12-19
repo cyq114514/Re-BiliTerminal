@@ -304,6 +304,19 @@ public class SharedPreferencesUtil {
 
     public static SharedPreferences sharedPreferences;
 
+    /** Keep the returned cancellation handle for the lifetime of the view (SP uses weak listeners). */
+    public static Runnable observe(SharedPreferences.OnSharedPreferenceChangeListener listener) {
+        SharedPreferences prefs = sharedPreferences;
+        if (prefs == null) return () -> {};
+        prefs.registerOnSharedPreferenceChangeListener(listener);
+        return () -> prefs.unregisterOnSharedPreferenceChangeListener(listener);
+    }
+
+    /** Missing keys are deliberately distinct from explicit false/zero, including after upgrades. */
+    public static boolean isSet(String key) {
+        return sharedPreferences != null && sharedPreferences.contains(key);
+    }
+
     public static SharedPreferences getSharedPreferences() {
         return sharedPreferences;
     }
@@ -320,7 +333,7 @@ public class SharedPreferencesUtil {
     public static void migrateLegacyQuickPanel() {
         SharedPreferences prefs = getSharedPreferences();
         if (prefs == null || prefs.contains(QUICK_PANEL_MIGRATION_APPLIED)) return;
-        boolean legacyEnabled = prefs.getBoolean(QUICK_SWIPE_ENABLE, false);
+        boolean legacyEnabled = getBoolean(QUICK_SWIPE_ENABLE, false);
         boolean newKeyPresent = prefs.contains(QOOKIE_QUICK_ENABLE);
         SharedPreferences.Editor editor = prefs.edit().putBoolean(QUICK_PANEL_MIGRATION_APPLIED, true);
         if (shouldEnableQuickPanelAfterMigration(legacyEnabled, newKeyPresent)) {
@@ -344,7 +357,6 @@ public class SharedPreferencesUtil {
                 Object value = sharedPreferences.getAll().get(key);
                 if (value instanceof Number || value instanceof Boolean) {
                     String converted = String.valueOf(value);
-                    Logu.w("sp", "getString 类型兜底 " + key + ": " + converted);
                     return converted;
                 }
             } catch (Throwable ignored) {
@@ -402,12 +414,16 @@ public class SharedPreferencesUtil {
     public static int getInt(String key, int def) {
         if (sharedPreferences == null) return def;
         try {
-            return sharedPreferences.getInt(key, def);
+            int value = sharedPreferences.getInt(key, def);
+            if (value == def) return value;
+            SettingSchema.Rule rule = SettingSchema.rule(key);
+            return rule == null ? value : rule.readInt(key, value, def);
         } catch (ClassCastException e) {
             Object v = rawValue(key);
+            SettingSchema.Rule rule = SettingSchema.rule(key);
+            if (rule != null) return rule.readInt(key, v, def);
             if (v instanceof Number) {
                 int converted = ((Number) v).intValue();
-                Logu.w("sp", "getInt 类型兜底 " + key + ": " + converted);
                 return converted;
             }
             return def;
@@ -426,7 +442,6 @@ public class SharedPreferencesUtil {
             Object v = rawValue(key);
             if (v instanceof Number) {
                 long converted = ((Number) v).longValue();
-                Logu.w("sp", "getLong 类型兜底 " + key + ": " + converted);
                 return converted;
             }
             return def;
@@ -443,15 +458,16 @@ public class SharedPreferencesUtil {
             return sharedPreferences.getBoolean(key, def);
         } catch (ClassCastException e) {
             Object v = rawValue(key);
+            if (CrashReportUtil.isDeviceConsentKey(key)) return false;
             if (v instanceof Boolean) return (Boolean) v;
             // 旧播放端曾把此键解读为下标。兼容手动导入或保存的 0/1。
             if (PLAYER_MUTE_MODE.equals(key) && v instanceof Number) {
-                return ((Number) v).intValue() != 1;
+                Object mode = SettingSchema.rule(key).normalize(key, v);
+                return mode instanceof Boolean ? (Boolean) mode : def;
             }
             if (v instanceof String) {
-                boolean converted = Boolean.parseBoolean((String) v);
-                Logu.w("sp", "getBoolean 类型兜底 " + key + ": " + converted);
-                return converted;
+                if ("true".equalsIgnoreCase((String) v)) return true;
+                if ("false".equalsIgnoreCase((String) v)) return false;
             }
             return def;
         }
@@ -468,12 +484,22 @@ public class SharedPreferencesUtil {
     public static float getFloat(String key, float def) {
         if (sharedPreferences == null) return def;
         try {
-            return sharedPreferences.getFloat(key, def);
+            float value = sharedPreferences.getFloat(key, def);
+            // These consumers clamp and, for audio speed, persist the nearest supported value.
+            if (AUDIO_PLAYBACK_SPEED.equals(key) || "player_volume_gain".equals(key)) {
+                return Float.isNaN(value) ? def : value;
+            }
+            if (value == def || SettingSchema.rule(key) == null) return value;
+            return SettingSchema.accepts(key, value) ? value : def;
         } catch (ClassCastException e) {
             Object v = rawValue(key);
+            SettingSchema.Rule rule = SettingSchema.rule(key);
+            if (rule != null) {
+                Object converted = rule.normalize(key, v);
+                return converted instanceof Number ? ((Number) converted).floatValue() : def;
+            }
             if (v instanceof Number) {
                 float converted = ((Number) v).floatValue();
-                Logu.w("sp", "getFloat 类型兜底 " + key + ": " + converted);
                 return converted;
             }
             return def;

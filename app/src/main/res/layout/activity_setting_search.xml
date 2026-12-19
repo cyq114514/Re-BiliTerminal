@@ -17,7 +17,8 @@
             android:layout_height="wrap_content"
             android:layout_alignParentStart="true"
             android:layout_alignParentLeft="true"
-            android:layout_marginVertical="3dp"
+            android:layout_marginTop="3dp"
+            android:layout_marginBottom="3dp"
             android:layout_marginStart="8dp"
             android:layout_toStartOf="@id/timeText"
             android:layout_toLeftOf="@id/timeText"
@@ -31,7 +32,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="8dp"
-            android:layout_marginVertical="3dp"
+            android:layout_marginTop="3dp"
+            android:layout_marginBottom="3dp"
             android:layout_alignParentRight="true"
             android:layout_alignParentEnd="true" />
 
@@ -47,28 +49,31 @@
             android:id="@+id/searchInput"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
+            android:layout_marginLeft="@dimen/activity_padding_horizontal"
+            android:layout_marginRight="@dimen/activity_padding_horizontal"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="4dp"
             android:background="?attr/selectableItemBackground"
-            android:hint="搜索设置项，如：弹幕 / 进度 / 更新"
+            android:hint="搜索设置"
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:maxLines="1"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="6dp"
+            android:padding="6dp"
+            android:singleLine="true"
             android:textSize="13sp" />
 
         <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView
             android:id="@+id/recyclerView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:focusableInTouchMode="true" />
 
         <TextView
             android:id="@+id/emptyTip"
             style="@style/Widget.BiliClient.EmptyTip"
-            android:layout_marginBottom="40dp"
+            android:layout_height="0dp"
+            android:layout_weight="1"
             android:text="没有找到相关设置"
             android:visibility="gone" />
 

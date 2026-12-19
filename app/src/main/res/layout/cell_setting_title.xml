@@ -2,7 +2,8 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
+    android:layout_marginLeft="@dimen/activity_padding_horizontal"
+    android:layout_marginRight="@dimen/activity_padding_horizontal"
     android:layout_marginTop="5dp"
     android:orientation="vertical">
 
@@ -10,10 +11,9 @@
         android:id="@+id/setting_title_text"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="标题"
         android:textSize="14sp"
         android:textStyle="bold"
-        android:paddingHorizontal="6dp" />
+        android:paddingLeft="@dimen/activity_padding_horizontal"
+        android:paddingRight="@dimen/activity_padding_horizontal" />
 
 </LinearLayout>
-

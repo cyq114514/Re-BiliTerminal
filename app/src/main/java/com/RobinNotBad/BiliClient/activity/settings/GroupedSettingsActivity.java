@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
+import android.content.Context;
+import android.content.Intent;
 import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
@@ -10,6 +12,16 @@ import java.util.List;
 
 abstract class GroupedSettingsActivity extends RefreshListActivity {
     private static final String EXTRA_GROUP = "settings_group";
+
+    static Bundle groupArgs(String groupName) {
+        Bundle args = new Bundle();
+        args.putString(EXTRA_GROUP, groupName);
+        return args;
+    }
+
+    static Intent groupIntent(Context context, Class<? extends GroupedSettingsActivity> target, String name) {
+        return new Intent(context, target).putExtras(groupArgs(name));
+    }
 
     protected final List<SettingSection> groupSettings(List<SettingSection> sections) {
         String requestedGroup = getIntent().getStringExtra(EXTRA_GROUP);
@@ -25,9 +37,8 @@ abstract class GroupedSettingsActivity extends RefreshListActivity {
                 }
                 groupName = section.name;
                 group = new ArrayList<>();
-                Bundle args = new Bundle();
-                args.putString(EXTRA_GROUP, groupName);
-                index.add(new SettingSection("open", groupName, getClass().getName(), "", "", args));
+                index.add(new SettingSection("open", groupName, getClass().getName(),
+                        "", "", groupArgs(groupName)));
             } else {
                 group.add(section);
             }

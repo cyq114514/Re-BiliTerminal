@@ -7,6 +7,7 @@ import android.content.ContextWrapper;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -29,6 +30,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.radiobutton.MaterialRadioButton;
 
 import java.util.ArrayList;
@@ -45,8 +47,8 @@ import java.util.List;
  * 超出的部分被屏幕直接裁掉——表现为正文看不到结尾、按钮点不到、列表选不到最后几集。
  *
  * <p><b>这里怎么做</b>：窗口宽度固定为屏宽 92%、高度上限为屏高 86%（不用系统的最小宽度
- * 65% 规则）；标题与按钮区常驻，正文/单选列表按实测高度分配，超过上限就钉死高度交给
- * 内部滚动。这样无论字号放大多少，按钮永远可见、内容永远能滚到结尾。
+ * 65% 规则）；正文/单选列表按实测高度分配，超过上限交给内部滚动。小屏放大后
+ * 单选标题随列表滚动，避免固定标题和按钮挤掉可阅读的选项空间；按钮仍常驻。
  *
  * <p><b>按钮顺序</b>：从左到右依次是 neutral、negative、positive，与系统 AlertDialog 一致。
  * <b>回调顺序</b>：先执行点击回调、再 dismiss。{@code SettingsAdapter} 依赖
@@ -87,6 +89,7 @@ public final class AdaptiveDialog {
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.DIALOG_CANCEL_ON_TOUCH_OUTSIDE, true);
         private String[] items;
         private boolean plainItems;
+        private ChoiceAdapter choiceAdapter;
         private int checkedIndex = -1;
         private DialogInterface.OnClickListener itemPickListener;
         private DialogInterface.OnDismissListener dismissListener;
@@ -290,13 +293,14 @@ public final class AdaptiveDialog {
             listView.setVisibility(listMode ? View.VISIBLE : View.GONE);
             if (listMode) {
                 listView.setLayoutManager(new LinearLayoutManager(context));
-                listView.setAdapter(new ChoiceAdapter(items, checkedIndex, !plainItems, (position, adapter) -> {
+                choiceAdapter = new ChoiceAdapter(items, checkedIndex, !plainItems, (position, adapter) -> {
                     checkedIndex = position;
                     //只刷新旧两行：整表 notifyDataSetChanged 在番剧上百集时会把所有可见行重绑一遍，
                     //低端机/手表上点选会有明显顿挫感
                     adapter.select(position);
                     if (itemPickListener != null) itemPickListener.onClick(dialog, position);
-                }));
+                });
+                listView.setAdapter(choiceAdapter);
             }
 
             buildButtons();
@@ -377,6 +381,46 @@ public final class AdaptiveDialog {
             root.measure(exactly(maxWidth), unspecified());
             int chromeHeight = root.getMeasuredHeight();
 
+            // 240px 表盘放大后，不只要看见一行，还需要空间读完换行的选项。
+            // 小窗的单选标题纳入同一个 RecyclerView（不是套第二层滚动）；
+            // 借用固定标题的高度，收起装饰留白，但保留常驻取消/关闭按钮。
+            int initialSpace = maxHeight - chromeHeight - contentMarginTop;
+            boolean compactChoice = listMode && !plainItems && initialSpace < dp(68);
+            if (compactChoice) {
+                int gap = dp(2);
+                root.setPadding(gap, gap, gap, gap);
+                View column = (View) titleView.getParent();
+                column.setPadding(dp(6), gap, dp(6), gap);
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+                    // API 19/20 的兼容阴影在卡片内部占高度。只在小窗单选上去掉它，
+                    // 给列表让位；保留圆角安全留白、描边和取消按钮原有触控高度。
+                    MaterialCardView card = root.findViewById(R.id.dialog_card);
+                    card.setCardElevation(0f);
+                    card.setMaxCardElevation(0f);
+                }
+                choiceAdapter.useCompactRows(titleView.getVisibility() == View.VISIBLE ? title : null);
+                titleView.setVisibility(View.GONE);
+                root.measure(exactly(maxWidth), unspecified());
+                chromeHeight = root.getMeasuredHeight();
+            // 消息和普通动作列表继续使用原本的小屏策略，不改变其他弹窗。
+            } else if (contentVisibility != View.GONE && initialSpace < dp(44)) {
+                int gap = dp(4);
+                root.setPadding(gap, gap, gap, gap);
+                View column = (View) titleView.getParent();
+                column.setPadding(dp(6), gap, dp(6), gap);
+                for (int i = 0; i < buttonBar.getChildCount(); i++) {
+                    View button = buttonBar.getChildAt(i);
+                    button.setPadding(gap, button.getPaddingTop(), gap, button.getPaddingBottom());
+                }
+                root.measure(exactly(maxWidth), unspecified());
+                chromeHeight = root.getMeasuredHeight();
+                if (maxHeight - chromeHeight - contentMarginTop < dp(44)) {
+                    titleView.setMaxLines(1);
+                    root.measure(exactly(maxWidth), unspecified());
+                    chromeHeight = root.getMeasuredHeight();
+                }
+            }
+
             //2) 自然总高：内容区按 wrap_content 参与测量（消息型与列表型同一套逻辑，
             //   不再对列表行高做估算——估算偏差正是窗口偏矮的来源）
             content.setVisibility(contentVisibility);
@@ -386,7 +430,11 @@ public final class AdaptiveDialog {
             } else {
                 lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
                 content.setLayoutParams(lp);
-                root.measure(exactly(maxWidth), unspecified());
+                // 列表只量到窗口上限，避免在小表上创建整季条目。
+                int heightSpec = listMode
+                        ? View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST)
+                        : unspecified();
+                root.measure(exactly(maxWidth), heightSpec);
                 naturalHeight = root.getMeasuredHeight();
             }
 
@@ -401,6 +449,12 @@ public final class AdaptiveDialog {
             }
 
             window.setLayout(maxWidth, windowHeight);
+            // 测量完成后再请求焦点，避免临时 GONE 丢失表冠目标；自定义输入框保持原焦点。
+            if (contentVisibility == View.VISIBLE && (listMode || customContainer.getChildCount() == 0)
+                    && SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) {
+                content.setFocusableInTouchMode(true);
+                content.requestFocus();
+            }
         }
 
         private int dp(int value) {
@@ -430,12 +484,17 @@ public final class AdaptiveDialog {
         void onPick(int position, @NonNull ChoiceAdapter adapter);
     }
 
-    private static final class ChoiceAdapter extends RecyclerView.Adapter<ChoiceAdapter.Holder> {
+    private static final class ChoiceAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+
+        private static final int TYPE_CHOICE = 0;
+        private static final int TYPE_HEADING = 1;
 
         private final String[] items;
         private final boolean showRadio;
         private final AdapterPick pick;
         private int checked;
+        private boolean compactRows;
+        private CharSequence scrollingTitle;
 
         ChoiceAdapter(String[] items, int checked, boolean showRadio, AdapterPick pick) {
             this.items = items;
@@ -444,23 +503,56 @@ public final class AdaptiveDialog {
             this.pick = pick;
         }
 
-        @NonNull
-        @Override
-        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View view = LayoutInflater.from(parent.getContext())
-                    .inflate(R.layout.item_dialog_choice, parent, false);
-            return new Holder(view);
+        // Called during initial measurement, before the dialog window is attached.
+        void useCompactRows(@Nullable CharSequence heading) {
+            compactRows = true;
+            scrollingTitle = heading;
+        }
+
+        private int headerCount() {
+            return scrollingTitle == null ? 0 : 1;
         }
 
         @Override
-        public void onBindViewHolder(@NonNull Holder holder, int position) {
-            holder.text.setText(items[position]);
+        public int getItemViewType(int position) {
+            return position < headerCount() ? TYPE_HEADING : TYPE_CHOICE;
+        }
+
+        @NonNull
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            LayoutInflater inflater = LayoutInflater.from(parent.getContext());
+            if (viewType == TYPE_HEADING) {
+                return new HeadingHolder(inflater.inflate(R.layout.item_dialog_choice_heading, parent, false));
+            }
+            Holder holder = new Holder(inflater.inflate(R.layout.item_dialog_choice, parent, false));
+            if (compactRows) {
+                float density = parent.getResources().getDisplayMetrics().density;
+                holder.itemView.setPadding(0, 0, Math.round(4 * density), 0);
+                ViewGroup.LayoutParams radioParams = holder.radio.getLayoutParams();
+                radioParams.width = Math.round(28 * density);
+                holder.radio.setLayoutParams(radioParams);
+                int vertical = Math.round(4 * density);
+                holder.text.setPadding(0, vertical, 0, vertical);
+            }
+            return holder;
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder viewHolder, int position) {
+            if (viewHolder instanceof HeadingHolder) {
+                ((HeadingHolder) viewHolder).text.setText(scrollingTitle);
+                return;
+            }
+            Holder holder = (Holder) viewHolder;
+            int choice = position - headerCount();
+            holder.text.setText(items[choice]);
             holder.radio.setVisibility(showRadio ? View.VISIBLE : View.GONE);
-            holder.radio.setChecked(position == checked);
+            holder.radio.setChecked(choice == checked);
             holder.itemView.setOnClickListener(v -> {
                 int pos = holder.getAdapterPosition();
                 if (pos == RecyclerView.NO_POSITION) return;
-                pick.onPick(pos, this);
+                pick.onPick(pos - headerCount(), this);
             });
         }
 
@@ -474,13 +566,22 @@ public final class AdaptiveDialog {
             int old = checked;
             checked = position;
             if (old == position) return;
-            if (old >= 0 && old < items.length) notifyItemChanged(old);
-            if (position >= 0 && position < items.length) notifyItemChanged(position);
+            if (old >= 0 && old < items.length) notifyItemChanged(old + headerCount());
+            if (position >= 0 && position < items.length) notifyItemChanged(position + headerCount());
         }
 
         @Override
         public int getItemCount() {
-            return items.length;
+            return items.length + headerCount();
+        }
+
+        static final class HeadingHolder extends RecyclerView.ViewHolder {
+            final TextView text;
+
+            HeadingHolder(@NonNull View itemView) {
+                super(itemView);
+                text = (TextView) itemView;
+            }
         }
 
         static final class Holder extends RecyclerView.ViewHolder {
