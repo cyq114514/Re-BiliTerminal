@@ -27,13 +27,29 @@ import java.io.FileOutputStream;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Offline API19 emulator only. Real recommendation Activity, view tree and input dispatch.
- * Replace only the network listener/data after its initial offline load has finished.
+ * A test-only Recommendation Activity subclass substitutes only the fetch operation.
  * Capture actual window pixels, not a detached drawable's background. */
 final class KitkatPullRefreshAcceptance {
     private final Instrumentation inst;
-    private RecommendActivity page;
+    // Keep Activity.onCreate, its own setOnRefreshListener registration, view hierarchy,
+    // onTouch/scroll, and indicator intact. Never depend on Bilibili or an external timeout.
+    public static final class OfflineRecommend extends RecommendActivity {
+        final AtomicInteger refreshCalls = new AtomicInteger();
+        private boolean initial = true;
+        @Override public void refreshRecommend() {
+            if (!initial) {
+                refreshCalls.incrementAndGet();
+                setRefreshing(true); // hold the response for pixel/callback assertions
+                return;
+            }
+            initial = false;
+            showEmptyView("offline");
+            setRefreshing(false);
+        }
+    }
+    private OfflineRecommend page;
     private SwipeRefreshLayout refresh;
-    private final AtomicInteger callbacks = new AtomicInteger();
+    private AtomicInteger callbacks;
     private final AtomicInteger taps = new AtomicInteger();
     private final Rect box = new Rect();
     private int scale;
@@ -53,13 +69,18 @@ final class KitkatPullRefreshAcceptance {
                 .putInt("update_log_seen_code", Integer.MAX_VALUE)
                 .putInt("tutorial_ver_recommend", Integer.MAX_VALUE)
                 .putFloat("dpi", scale / 100f).commit(), "prefs");
-        page = (RecommendActivity) inst.startActivitySync(new Intent(ctx, RecommendActivity.class)
+        page = (OfflineRecommend) inst.startActivitySync(new Intent(ctx, RecommendActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             refresh = page.swipeRefreshLayout;
+            callbacks = page.refreshCalls;
             long timeout = SystemClock.elapsedRealtime() + 45000;
             while (!ready()) {
-                check(SystemClock.elapsedRealtime() < timeout, "offline first page did not settle");
+                if (SystemClock.elapsedRealtime() >= timeout) {
+                    ui(() -> status("focus=" + page.hasWindowFocus() + " height=" + refresh.getHeight()
+                            + " refreshing=" + refresh.isRefreshing() + " enabled=" + refresh.isEnabled()));
+                    throw new AssertionError("recommendation window did not settle");
+                }
                 SystemClock.sleep(100);
             }
             ui(() -> {
@@ -67,7 +88,6 @@ final class KitkatPullRefreshAcceptance {
                 stockDistance = refresh.getProgressViewEndOffset();
                 check(Math.abs(refresh.getResources().getDisplayMetrics().density - scale / 100f) < .04f, "wrong scale");
                 page.setOnLoadMoreListener(null);
-                page.setOnRefreshListener(callbacks::incrementAndGet);
                 page.showEmptyView("offline");
             });
             status("scale=" + scale + " viewport=" + box + " stockDistance=" + stockDistance);

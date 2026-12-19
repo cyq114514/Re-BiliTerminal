@@ -40,6 +40,7 @@ jobs:
           adb shell svc data disable
           adb shell svc power stayon true
           adb shell settings put system screen_off_timeout 1800000
+          adb shell settings put secure immersive_mode_confirmations confirmed
           adb shell input keyevent 82
           adb shell wm size 240x240
           adb shell wm density 160
@@ -49,7 +50,10 @@ jobs:
           for scale in 100 150 180; do
             adb shell am force-stop "$app"
             timeout 115 adb shell am instrument -w -e suite compactRefresh -e scale "$scale" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "evidence/scale-$scale.txt"
-            grep -F 'PASS compactRefresh SDK 19' "evidence/scale-$scale.txt"
+            if ! grep -F 'PASS compactRefresh SDK 19' "evidence/scale-$scale.txt"; then
+              adb shell dumpsys window windows | grep -m 2 -E 'mCurrentFocus=|mFocusedApp=' || true
+              exit 1
+            fi
             for state in idle refreshing; do
               adb shell run-as "$app" cat "files/pull-$scale-$state.png.b64" | tr -d '\r' | base64 -d > "evidence/$scale-$state.png"
               test -s "evidence/$scale-$state.png"
