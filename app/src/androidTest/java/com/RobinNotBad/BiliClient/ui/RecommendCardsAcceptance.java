@@ -128,6 +128,24 @@ final class RecommendCardsAcceptance {
                 }
             });
             if (mode != 0) {
+                // The real feed makes its normal offline request. Let the resulting transient
+                // Snackbar dismiss itself; don't hide it or clear the production failure state.
+                long until = SystemClock.elapsedRealtime() + 8000;
+                long cleanSince = 0;
+                while (SystemClock.elapsedRealtime() < until) {
+                    boolean[] clean = {false};
+                    i.runOnMainSync(() -> {
+                        View snack = feed.findViewById(com.google.android.material.R.id.snackbar_text);
+                        clean[0] = feed.hasWindowFocus() && (snack == null || !snack.isShown());
+                    });
+                    if (clean[0]) {
+                        if (cleanSince == 0) cleanSince = SystemClock.elapsedRealtime();
+                        if (SystemClock.elapsedRealtime() - cleanSince >= 500) break;
+                    } else cleanSince = 0;
+                    SystemClock.sleep(100);
+                }
+                require(cleanSince != 0 && SystemClock.elapsedRealtime() - cleanSince >= 500,
+                        "feed still obscured; not a valid layout screenshot");
                 Bitmap shot = i.getUiAutomation().takeScreenshot();
                 require(shot != null && shot.getWidth() == 240 && shot.getHeight() == 240, "expected 240px screen");
                 File file = new File(target.getFilesDir(), "rec-" + scale + "-" + mode + ".png.b64");
