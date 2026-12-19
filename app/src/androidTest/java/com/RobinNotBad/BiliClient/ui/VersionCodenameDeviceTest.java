@@ -1,7 +1,7 @@
 package com.RobinNotBad.BiliClient.ui;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.fail;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -528,21 +528,29 @@ public class VersionCodenameDeviceTest {
         throw new AssertionError("代号页 15s 内没有完成渲染");
     }
 
-    /** 等页面走完退出动画并销毁，再核对收尾状态：刚回到关于页那一刻页面可能还在退场。 */
+    /**
+     * 等页面彻底收尾：已销毁、视图脱离窗口、不再持有焦点。刚回到关于页那一刻页面往往还在退场，
+     * 销毁与摘窗口也不在同一步完成，所以要轮询到三件事都成立，超时再报是哪一项没收尾。
+     */
     private static void awaitClosed(Activity page) {
         long deadline = SystemClock.elapsedRealtime() + 8000;
-        while (SystemClock.elapsedRealtime() < deadline && !callOnMain(page::isDestroyed)) {
+        String pending = "尚未检查";
+        do {
+            pending = pendingCloseStep(page);
+            if (pending == null) return;
             SystemClock.sleep(100);
-        }
-        assertClosed(page);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail("代号页退出后 8s 内没有收尾：" + pending);
     }
 
-    private static void assertClosed(Activity page) {
-        onMain(() -> {
-            assertTrue("代号页应已销毁", page.isDestroyed() || page.isFinishing());
-            assertFalse("退出后页面视图应脱离窗口",
-                    page.findViewById(R.id.codename_root).isAttachedToWindow());
-            assertFalse("退出后页面不应再持有窗口焦点", page.hasWindowFocus());
+    /** 三件事都办完返回 null，否则返回还没办完的那一项 */
+    private static String pendingCloseStep(Activity page) {
+        return callOnMain(() -> {
+            if (!page.isDestroyed()) return "页面还没有销毁（isFinishing=" + page.isFinishing() + "）";
+            View root = page.findViewById(R.id.codename_root);
+            if (root != null && root.isAttachedToWindow()) return "页面视图仍挂在窗口上";
+            if (page.hasWindowFocus()) return "页面仍持有窗口焦点";
+            return null;
         });
     }
 
@@ -553,7 +561,7 @@ public class VersionCodenameDeviceTest {
             awaitPageReady(holder[0]);
             assertPageContent(holder[0]);
         }
-        assertClosed(holder[0]);   //ActivityScenario.close() 等页面销毁后才返回
+        awaitClosed(holder[0]);   //ActivityScenario.close() 等页面销毁后才返回，摘窗口可能再晚一步
         return holder[0];
     }
 
