@@ -66,7 +66,7 @@ public final class FixtureDecoder {
         boolean requested=lane.startsWith("p2");
         boolean active=requested && api>=21;
         boolean drag="p2drag".equals(lane);
-        boolean indexed=requested || fresh ? optedInIndexed : "indexed".equals(lane)||"indexed302".equals(lane);
+        boolean indexed=fresh ? optedInIndexed : requested || "indexed".equals(lane)||"indexed302".equals(lane);
         require(indexed||"old".equals(lane),"invalidLane");
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");
         tls.init(null,new TrustManager[]{tm},null);
