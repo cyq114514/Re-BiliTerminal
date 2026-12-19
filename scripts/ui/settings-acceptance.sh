@@ -24,6 +24,11 @@ device shell svc wifi disable
 device shell svc data disable
 device shell svc power stayon true
 device shell settings put system screen_off_timeout 1800000
+if [[ "$shape" == round || "$shape" == square ]]; then
+    # Same offline Wear fixture as run-on-device.sh. Avoid the ambient clock stealing focus.
+    device shell settings put secure doze_always_on 0
+    device shell settings put system ambient_enabled 0
+fi
 device shell input keyevent 82
 # The API 19 square is a 240 px legacy phone framebuffer, not a Wear round-screen API.
 if [[ "$shape" != phone ]]; then
@@ -61,11 +66,18 @@ run_stage() {
         if [[ "$scale" == 100 ]]; then pages+=(search player); fi
     elif [[ "$phase" == after ]]; then
         pages=(home scrolled search player toggled engine-choice)
+        if (( api >= 29 )); then pages+=(engine-choice-start); fi
     fi
     # The legacy default API21 image can have no mounted shared/external storage. Export
     # only named offline images from the disposable Debug app; Base64 survives API19 shell CRLF.
     local success=true filename exported
-    if ! grep -F "PASS settings SDK $api" "$log" | tee -a "$dest/results.txt"; then success=false; fi
+    if ! grep -F "PASS settings SDK $api" "$log" | tee -a "$dest/results.txt"; then
+        success=false
+        # The device starts empty and offline. Only export package/class or power-state markers,
+        # never activity extras, UI text, full dumps or user data.
+        device shell dumpsys window windows | grep -E 'mCurrentFocus=|mFocusedApp=' | head -2 || true
+        device shell dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -2 || true
+    fi
     for page in "${pages[@]}"; do
         filename="$phase-$scale-$page.png"
         if ! exported=$(device shell run-as "$app" cat "files/settings-acceptance/$filename.b64" | tr -d '\r') || [[ "$exported" != iVBOR* ]]; then

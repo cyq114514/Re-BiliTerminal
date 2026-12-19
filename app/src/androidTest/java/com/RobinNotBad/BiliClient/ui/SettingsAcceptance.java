@@ -70,6 +70,7 @@ final class SettingsAcceptance {
             check(prefs.edit().putBoolean("setup", true).putBoolean("crash_report_enable", false)
                     .putBoolean("crash_report_asked", true).putBoolean("crash_report_notice_121", true)
                     .putBoolean("usage_stats_enable", false).putBoolean("disclaimer_shown", true)
+                    .putBoolean("update_check_on_start", false)
                     .putBoolean("night_reminder_enable", false).putBoolean("ui_rotatory_enable", true)
                     .putInt("update_log_seen_code", Integer.MAX_VALUE).putString("menu_sort", "settings")
                     .putBoolean("player_ui_round", round).putBoolean("player_dash", true)
@@ -153,6 +154,11 @@ final class SettingsAcceptance {
         runner.waitForIdleSync();
         // The dialog has a separate window from the Activity decor.
         Rect indexed = dialogOption("新版 DASH（索引分段）");
+        if (Build.VERSION.SDK_INT >= 29) {
+            capture("engine-choice-start", watch);
+            assertOptionCanBeRead("新版 DASH（索引分段）");
+            indexed = dialogOption("新版 DASH（索引分段）");
+        }
         capture("engine-choice", watch);
         gesture(indexed.centerX(), indexed.centerY(), indexed.centerY());
         await(player, "setting_open_name", "DASH 实现");
@@ -166,6 +172,80 @@ final class SettingsAcceptance {
         await(player, "setting_open_name", "DASH 实现");
         check(prefs.getInt("player_dash_core", -1) == 0
                 && !(Boolean) backend.getMethod("useIndexedDash").invoke(null), "DASH engine not restored");
+    }
+
+    /** The accessibility node may keep its entire text even if only one character is drawn.
+     * Count only complete lines actually laid out and visible inside the ancestor clip. If a
+     * label scrolls, cover it with real short swipes. Capture the original and final view. */
+    @android.annotation.TargetApi(29)
+    private void assertOptionCanBeRead(final String label) {
+        final java.util.BitSet seen = new java.util.BitSet(label.length());
+        final Rect viewport = new Rect();
+        int[] best = {0};
+        for (int i = 0; i <= 24; i++) {
+            runner.waitForIdleSync();
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() {
+                    Readback29.sample(label, target.getPackageName(), seen, viewport, best);
+                }
+            });
+            if (seen.nextClearBit(0) >= label.length()) return;
+            check(!viewport.isEmpty(), "no visible choice viewport");
+            int shift = Math.max(2, Math.min(16, viewport.height() / 5));
+            int direction = i < 12 ? 1 : -1;
+            gesture(viewport.centerX(), viewport.centerY() + direction * shift,
+                    viewport.centerY() - direction * shift);
+            SystemClock.sleep(120);
+        }
+        throw new AssertionError("choice not fully readable: " + seen.cardinality() + "/" + label.length()
+                + " visible chars; best snapshot " + best[0]);
+    }
+
+    // The SDK29 WindowInspector reference is isolated so the API19 verifier never resolves it
+    // while loading the instrumented app. No hidden APIs or product instrumentation hooks.
+    @android.annotation.TargetApi(29)
+    private static final class Readback29 {
+        static void sample(String label, String pkg, java.util.BitSet seen, Rect viewport, int[] best) {
+            for (View decor : android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                if (!decor.hasWindowFocus() || !pkg.equals(decor.getContext().getPackageName())) continue;
+                View v = find(decor, 0, label);
+                if (!(v instanceof TextView)) continue;
+                TextView text = (TextView) v;
+                android.text.Layout layout = text.getLayout();
+                Rect visible = new Rect();
+                if (layout == null || !text.getLocalVisibleRect(visible)) continue;
+                View host = text;
+                while (host.getParent() instanceof View) {
+                    if (host.canScrollVertically(1) || host.canScrollVertically(-1)) break;
+                    host = (View) host.getParent();
+                }
+                Rect outer = new Rect();
+                if (host.getGlobalVisibleRect(outer)) {
+                    int[] xy = new int[2];
+                    host.getRootView().getLocationOnScreen(xy);
+                    outer.offset(xy[0], xy[1]);
+                    viewport.set(outer);
+                }
+                int readable = 0;
+                int x = text.getCompoundPaddingLeft() - text.getScrollX();
+                int y = text.getTotalPaddingTop() - text.getScrollY();
+                for (int line = 0; line < layout.getLineCount(); line++) {
+                    if (layout.getEllipsisCount(line) != 0) continue;
+                    // Tolerate a single rasterization pixel, not truncation of glyphs or lines.
+                    if (layout.getLineLeft(line) + x < visible.left - 1
+                            || layout.getLineRight(line) + x > visible.right + 1
+                            || layout.getLineTop(line) + y < visible.top - 1
+                            || layout.getLineBottom(line) + y > visible.bottom + 1) continue;
+                    int a = layout.getLineStart(line), b = layout.getLineEnd(line);
+                    if (a >= 0 && b > a && b <= label.length()) {
+                        seen.set(a, b);
+                        readable += b - a;
+                    }
+                }
+                best[0] = Math.max(best[0], readable);
+                return;
+            }
+        }
     }
 
     private Rect dialogOption(String label) {
@@ -268,8 +348,15 @@ final class SettingsAcceptance {
             }
             SystemClock.sleep(180);
         } while (SystemClock.uptimeMillis() < until);
-        throw new AssertionError("settings menu not reachable after " + swipes + " real swipes; focus="
-                + menu.hasWindowFocus());
+        AccessibilityNodeInfo active = runner.getUiAutomation().getRootInActiveWindow();
+        String owner = "unknown";
+        if (active != null) {
+            // No UI text or account information in diagnostics.
+            owner = String.valueOf(active.getPackageName()) + "/" + active.getClassName();
+            active.recycle();
+        }
+        throw new AssertionError("settings menu unreachable after " + swipes + " swipes; focus="
+                + menu.hasWindowFocus() + " destroyed=" + menu.isDestroyed() + " active=" + owner);
     }
 
     private View await(Activity activity, String resource, String text) {

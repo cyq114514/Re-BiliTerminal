@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 小屏单选弹窗的非交互标题：随选项滚动，让选项可以使用完整的可视区域。 -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingBottom="4dp"
+    android:textColor="@color/textwhite"
+    android:textSize="14sp"
+    android:textStyle="bold" />
