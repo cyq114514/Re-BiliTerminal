@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subscription_title">我的订阅</string>
+    <string name="subscription_untitled">未命名</string>
+    <string name="subscription_unavailable">内容已失效</string>
+    <string name="subscription_video">视频</string>
+    <string name="subscription_folder_count">收藏夹 · %1$d</string>
+    <string name="subscription_season_count">合集 · %1$d</string>
+    <string name="subscription_account_changed">登录账号已变化，请返回重新进入</string>
+    <string name="subscription_failed">订阅内容加载失败，请重试</string>
+    <string name="subscription_empty">没有可显示的内容</string>
+    <string name="subscription_empty_page">本页没有可显示的内容，可以继续加载</string>
+    <string name="subscription_limit">已达到本次浏览上限</string>
+    <string name="subscription_retry">重试</string>
+    <string name="subscription_more">加载更多</string>
+</resources>
