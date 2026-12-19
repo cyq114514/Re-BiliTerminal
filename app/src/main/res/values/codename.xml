@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 版本代号彩蛋的文案与配色。
+     登记表在 util/VersionCodenames.java，历代档案见仓库根目录 CODENAMES.md；
+     新增代号 = 这里追加一组 string/color + 登记表加一行，关于页与代号页都不用改。 -->
+
+<resources>
+
+    <!-- 关于页的入口卡片：当前版本登记了代号才显示 -->
+    <string name="about_codename_entry_title">%1$s %2$s %3$s</string>
+    <string name="about_codename_entry_hint">点击查看版本彩蛋</string>
+
+    <!-- 代号页通用文案（各代号共用同一版式） -->
+    <string name="codename_page_label">版本彩蛋</string>
+    <string name="codename_page_back">返回关于</string>
+    <string name="codename_caption">RE-BILITERMINAL · %1$s</string>
+    <string name="codename_footer">Codename %1$03d · %2$s</string>
+
+    <!-- 001 Vinland（文兰） -->
+    <string name="codename_001_title">V I N L A N D</string>
+    <string name="codename_001_name_zh">文兰</string>
+    <string name="codename_001_message">在大海的彼端，\n是尚未抵达的理想之地。</string>
+    <string name="codename_001_inspiration">Vinland Saga（冰海战记）</string>
+
+    <!-- 文兰主题配色：低饱和度深海蓝；代号页只用这一组颜色，不跟随应用主题 -->
+    <color name="codename_001_page">#101820</color>
+    <color name="codename_001_card">#111A21</color>
+    <color name="codename_001_title">#E3EAF0</color>
+    <color name="codename_001_secondary">#A5B8C8</color>
+    <color name="codename_001_message">#D5DEE6</color>
+    <color name="codename_001_divider">#344B5C</color>
+    <color name="codename_001_footer">#8296A8</color>
+    <color name="codename_001_theme">#526F8C</color>
+
+</resources>

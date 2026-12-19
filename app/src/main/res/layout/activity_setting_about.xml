@@ -124,6 +124,44 @@
 
             </LinearLayout>
 
+            <!-- 版本代号彩蛋入口：与上下卡片同一套卡片语言。默认隐藏，当前版本在 VersionCodenames
+                 登记了代号时才由 AboutActivity 填好文案并显示 -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/codename_card"
+                android:layout_marginTop="4dp"
+                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                android:layout_marginHorizontal="1dp"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="3dp">
+
+                    <TextView
+                        android:id="@+id/codename_card_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textSize="12sp"
+                        android:alpha="0.9"
+                        android:gravity="center" />
+
+                    <TextView
+                        android:id="@+id/codename_card_hint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:textSize="11sp"
+                        android:alpha="0.7"
+                        android:gravity="center"
+                        android:text="@string/about_codename_entry_hint" />
+
+                </LinearLayout>
+
+            </com.google.android.material.card.MaterialCardView>
+
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/github_repo_card"
                 android:layout_marginTop="4dp"
