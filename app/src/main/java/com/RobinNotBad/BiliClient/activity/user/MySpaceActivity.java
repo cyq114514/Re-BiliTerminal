@@ -159,6 +159,12 @@ public class MySpaceActivity extends InstanceActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // MenuActivity can keep this page in the stack with REORDER_TO_FRONT.
+        // Re-inflate the appropriate layout when returning after changing the selector.
+        if (columns != 0 && columns != SharedPreferencesUtil.mySpaceColumns()) {
+            recreate();
+            return;
+        }
         applyEntrySections();
         updateTipsHeader();
     }
