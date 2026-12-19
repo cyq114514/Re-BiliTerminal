@@ -4,6 +4,9 @@ on:
     branches: [fix/qookie-159-review-cloud]
 permissions:
   contents: read
+concurrency:
+  group: qookie-review-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest

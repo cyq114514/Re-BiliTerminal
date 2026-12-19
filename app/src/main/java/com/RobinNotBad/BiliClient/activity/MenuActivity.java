@@ -466,6 +466,16 @@ public class MenuActivity extends BaseActivity {
                 v.setScaleX(.5f);
                 v.setScaleY(.5f);
                 v.animate().withLayer().alpha(1f).scaleX(1f).scaleY(1f)
+                        .setListener(new android.animation.AnimatorListenerAdapter() {
+                            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                                // cancel() 也会触发 end；正常中断后恢复可见，快速跳转由退场接管。
+                                v.animate().setListener(null);
+                                if (wheelClosing) return;
+                                v.setAlpha(1f);
+                                v.setScaleX(1f);
+                                v.setScaleY(1f);
+                            }
+                        })
                         .setDuration(duration)
                         .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
                         .start();
