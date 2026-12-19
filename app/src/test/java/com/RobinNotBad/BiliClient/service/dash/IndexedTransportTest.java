@@ -24,6 +24,16 @@ public final class IndexedTransportTest {
         try(IndexedTransport.Reply ignored=c.open(t,0,1)){fail("expected failure");}catch(IOException expected){}
         assertTrue(c.active.isEmpty());
     }
+    @Test public void pooledRetryCannotCoverTlsTimeoutOrInvalidMedia() {
+        assertTrue(IndexedTransport.staleSocket(new java.net.SocketException("closed")));
+        assertTrue(IndexedTransport.staleSocket(new IOException("read",new java.io.EOFException())));
+        assertFalse(IndexedTransport.staleSocket(new java.net.SocketTimeoutException()));
+        javax.net.ssl.SSLHandshakeException tls=new javax.net.ssl.SSLHandshakeException("certificate rejected");
+        tls.initCause(new java.io.EOFException());
+        assertFalse(IndexedTransport.staleSocket(tls));
+        assertFalse(IndexedTransport.staleSocket(new IOException("range unavailable")));
+        assertFalse(IndexedTransport.staleSocket(new IOException("representation changed")));
+    }
     @Test public void validatesVirtualRangeAndRefusesOverflow(){
         assertArrayEquals(new long[]{3,9},IndexedDashCore.bounds("bytes=3-",10));
         assertArrayEquals(new long[]{9,9},IndexedDashCore.bounds("bytes=9-11",10));

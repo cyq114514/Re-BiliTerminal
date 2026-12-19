@@ -98,16 +98,36 @@ final class IndexedTransport implements Closeable {
         final Response response;
         final long first, last, total, id;
         final boolean video;
-        Reply(IndexedTransport o, Call c, Response r, long f, long l, long t, long i, boolean v) {
-            owner=o; call=c; response=r; first=f; last=l; total=t; id=i; video=v;
+        final Scope scope;
+        Reply(IndexedTransport o, Call c, Response r, long f, long l, long t, long i, boolean v,Scope scoped) {
+            scope=scoped; owner=o; call=c; response=r; first=f; last=l; total=t; id=i; video=v;
         }
-        public void close() { try { response.close(); } finally { owner.done(call); } }
+        public void close() {
+            if(scope!=null)scope.clear(call);
+            try { response.close(); } finally { owner.done(call); }
+        }
     }
     static final class Stamp {
         final long id; final int candidate, hop; final boolean video;
+        boolean reused;
         Stamp(long i, int c, int h, boolean v) { id=i; candidate=c; hop=h; video=v; }
     }
     final OkHttpClient client;
+    private final boolean recoverStaleDemand;
+    private OkHttpClient fresh;
+    private synchronized OkHttpClient freshClient(){
+        if(fresh==null)fresh=client.newBuilder().connectionPool(
+                new okhttp3.ConnectionPool(0,1,TimeUnit.SECONDS)).build();
+        return fresh;
+    }
+    static boolean staleSocket(IOException failure){
+        boolean stale=false;
+        for(Throwable t=failure;t!=null;t=t.getCause()){
+            if(t instanceof javax.net.ssl.SSLException || t instanceof java.io.InterruptedIOException)return false;
+            if(t instanceof java.io.EOFException || t instanceof java.net.SocketException)stale=true;
+        }
+        return stale;
+    }
     final Policy policy;
     final IndexedDashCore.Listener listener;
     final AtomicLong ids;
@@ -118,7 +138,10 @@ final class IndexedTransport implements Closeable {
         this(base,policy,listener,new AtomicLong());
     }
     IndexedTransport(OkHttpClient base, Policy policy, IndexedDashCore.Listener listener,AtomicLong sessionIds) {
-        this.policy=policy; this.listener=listener;this.ids=sessionIds;
+        this(base,policy,listener,sessionIds,false);
+    }
+    IndexedTransport(OkHttpClient base,Policy policy,IndexedDashCore.Listener listener,AtomicLong sessionIds,boolean recoverStale){
+        this.policy=policy;this.listener=listener;this.ids=sessionIds;this.recoverStaleDemand=recoverStale;
         client=base.newBuilder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(0,TimeUnit.MILLISECONDS)
                 .connectTimeout(5,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS)
@@ -131,7 +154,7 @@ final class IndexedTransport implements Closeable {
                         public void connectStart(Call c,InetSocketAddress a,Proxy p) {dial=true; tcp=System.nanoTime();}
                         public void secureConnectStart(Call c) { tls=System.nanoTime(); emit("tcp_ms",s,ms(tcp)); }
                         public void secureConnectEnd(Call c,Handshake h) { emit("tls_ms",s,ms(tls)); }
-                        public void connectionAcquired(Call c,Connection cn) { emit("connection_no_dial",s,dial?0:1); }
+                        public void connectionAcquired(Call c,Connection cn) { if(s!=null)s.reused=!dial;emit("connection_no_dial",s,dial?0:1); }
                         public void responseBodyEnd(Call c,long byteCount) {emit("origin_body_bytes",s,byteCount);}
                         public void callFailed(Call c,IOException failure) {emit("call_failed",s,c.isCanceled()?1:0);}
                     };
@@ -172,32 +195,53 @@ final class IndexedTransport implements Closeable {
         for(int i=1;i<e.length()-1;i++) {char c=e.charAt(i);if(c<0x21 || c=='"' || c>0x7e)return null;}
         return e;
     }
-    Reply open(Track track,long first,long last) throws IOException {
+    /** Restricts cancellation to a single speculative range (including its redirects and fallback attempts). */
+    static final class Scope {
+        private Call call;
+        private boolean stopped;
+        synchronized void bind(Call c) throws IOException {
+            if(stopped)throw new IOException("obsolete media request");
+            call=c;
+        }
+        synchronized void clear(Call c){if(call==c)call=null;}
+        synchronized Call invalidate(){stopped=true;return call;}
+        synchronized void cancelIfBound(Call c){if(stopped && call==c)c.cancel();}
+        synchronized boolean stopped(){return stopped;}
+    }
+    Reply open(Track track,long first,long last) throws IOException { return open(track,first,last,null); }
+    Reply open(Track track,long first,long last,Scope scope) throws IOException {
+        return open(track,first,last,scope,recoverStaleDemand);
+    }
+    Reply openBaseline(Track track,long first,long last) throws IOException {
+        return open(track,first,last,null,false);
+    }
+    private Reply open(Track track,long first,long last,Scope scope,boolean recoverStale) throws IOException {
         if(first<0 || (last>=0 && last<first)) throw new IOException("bad range");
         long id=ids.incrementAndGet();
         event("range",track.video,id,first,last,0);
         for(HttpUrl start:track.order()) {
-            if(closed) throw new IOException("closed");
+            if(closed || (scope!=null && scope.stopped())) throw new IOException("closed");
             int ci=track.urls.indexOf(start);
             Lease lease;
             synchronized(track) { lease=track.lease; }
             if(lease!=null && lease.start.equals(start) && System.nanoTime()-lease.until<0 && System.currentTimeMillis()<lease.wallUntil) {
                 try {
-                    Reply r=route(track,start,lease.end,first,last,id,ci,lease);
+                    Reply r=route(track,start,lease.end,first,last,id,ci,lease,scope,recoverStale);
                     event("lease_hit",track.video,id,ci,0,0);return r;
                 } catch(IOException ignored) {
                     synchronized(track) {if(track.lease==lease)track.lease=null;}
                     event("lease_fallback",track.video,id,ci,0,0);
                 }
             }
-            try {return route(track,start,start,first,last,id,ci,null);}
+            try {return route(track,start,start,first,last,id,ci,null,scope,recoverStale);}
             catch(IOException retry) {event("candidate_failed",track.video,id,ci,0,0);}
         }
         throw new IOException("media routes unavailable");
     }
-    private Reply route(Track t,HttpUrl start,HttpUrl url,long first,long last,long id,int ci,Lease leased) throws IOException {
+    private Reply route(Track t,HttpUrl start,HttpUrl url,long first,long last,long id,int ci,Lease leased,Scope scope,boolean recoverStale) throws IOException {
         final Set<HttpUrl> visited=new HashSet<>();
         final String range="bytes="+first+"-"+(last<0?"":Long.toString(last));
+        boolean retried=false,freshNext=false;
         for(int hop=0;hop<=3;hop++) {
             if(!visited.add(url)) throw new IOException("redirect loop");
             Stamp st=new Stamp(id,ci,hop,t.video);
@@ -208,9 +252,10 @@ final class IndexedTransport implements Closeable {
                 if(k.equalsIgnoreCase("Referer") || k.equalsIgnoreCase("User-Agent") || k.equalsIgnoreCase("Origin")
                         || (k.equalsIgnoreCase("Cookie") && policy.trusted(url.host()))) b.header(k,h.getValue());
             }
-            long at=System.nanoTime(); Call call=client.newCall(b.build()); add(call);
+            long at=System.nanoTime();Call call=(freshNext?freshClient():client).newCall(b.build());freshNext=false;add(call);
             Response r=null; boolean transferred=false;
             try {
+                if(scope!=null)scope.bind(call);
                 r=call.execute();
                 event("http",t.video,id,ci,hop,r.code());emit("headers_ms",st,ms(at));
                 if(r.isRedirect()) {
@@ -251,10 +296,20 @@ final class IndexedTransport implements Closeable {
                     long now=System.currentTimeMillis(), limit=Math.min(expiry(start,now),expiry(url,now));
                     if(limit>now) synchronized(t) { t.lease=new Lease(start,url,tag,limit); }
                 }
-                Reply result=new Reply(this,call,r,f,l,n,id,t.video);transferred=true;return result;
+                Reply result=new Reply(this,call,r,f,l,n,id,t.video,scope);transferred=true;return result;
+            } catch(IOException failure) {
+                // A canceled speculative HTTP/1 connection can briefly remain in the pool.
+                // Retry *only* the same idempotent foreground GET, before any response headers
+                // were accepted, on a fresh connection. Never retry HTTP statuses/identity/TLS errors.
+                if(recoverStale && scope==null && !retried && !closed && !call.isCanceled()
+                        && r==null && st.reused && staleSocket(failure)){
+                    retried=true;freshNext=true;visited.remove(url);hop--;
+                    event("stale_socket_retry",t.video,id,ci,st.hop,0);continue;
+                }
+                throw failure;
             } finally {
                 // Reply ownership is transferred only on successful return.
-                if(!transferred) { try { if(r!=null) r.close(); } finally { done(call); } }
+                if(!transferred) { try { if(r!=null) r.close(); } finally { done(call); if(scope!=null)scope.clear(call); } }
             }
         }
         throw new IOException("redirect depth");
