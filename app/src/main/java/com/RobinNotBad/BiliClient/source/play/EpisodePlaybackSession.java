@@ -177,7 +177,11 @@ final class EpisodePlaybackSession {
             if (!current() || !queue.live(t, Stage.RESOLVE, now())) return;
             workers.remove(t);
             if (outcome.media != null) { resolved(t, outcome.media, false); return; }
-            if (outcome.needWebView && !sniffUsed && manager.sniffEnabled() && WebViewSniffer.available()) {
+            if (outcome.needWebView) {
+                // This budget belongs to the selection, never to the provider's health.
+                if (!manager.sniffEnabled()) { failed(t, Failure.WEB_DISABLED); return; }
+                if (sniffUsed) { failed(t, Failure.WEB_BUDGET); return; }
+                if (!WebViewSniffer.available()) { failed(t, Failure.WEB_UNAVAILABLE); return; }
                 sniffUsed = true;
                 final MediaRule rule = src.mediaRule();
                 final String page = outcome.nestedUrls.isEmpty() ? r.ep.pageUrl : outcome.nestedUrls.get(0);
@@ -188,10 +192,20 @@ final class EpisodePlaybackSession {
                             public void onFound(String url) {
                                 if (!current() || !queue.live(t, Stage.RESOLVE, now())) return;
                                 SourceMedia media = MediaResolver.fromUrl(r.source, r.subject, r.ep, url, rule);
-                                if (media == null) failed(t, Failure.NO_MEDIA);
+                                if (media == null) failed(t, Failure.WEB_EMPTY);
                                 else resolved(t, media, false);
                             }
-                            public void onFail(String ignored) { failed(t, Failure.NO_MEDIA); }
+                            public void onFail(WebViewSniffer.Error error) {
+                                switch (error) {
+                                    case DENIED: failed(t, Failure.DENIED); break;
+                                    case RATE_LIMIT: failed(t, Failure.RATE_LIMIT); break;
+                                    case NOT_FOUND: failed(t, Failure.NOT_FOUND); break;
+                                    case NO_MATCH: failed(t, Failure.WEB_EMPTY); break;
+                                    case INVALID_PAGE: failed(t, Failure.UNSUPPORTED); break;
+                                    case LOAD_FAILED: failed(t, Failure.NETWORK); break;
+                                    default: failed(t, Failure.WEB_UNAVAILABLE);
+                                }
+                            }
                         });
                 return;
             }
@@ -199,7 +213,7 @@ final class EpisodePlaybackSession {
         });
     }
     static Failure classify(MediaResolver.Outcome out) {
-        if (out.httpStatus == 401 || out.httpStatus == 403 || out.httpStatus == 407 || out.httpStatus == 451 || out.httpStatus == 468) return Failure.DENIED;
+        if (out.httpStatus == 401 || out.httpStatus == 402 || out.httpStatus == 403 || out.httpStatus == 407 || out.httpStatus == 451 || out.httpStatus == 468) return Failure.DENIED;
         if (out.httpStatus == 429) return Failure.RATE_LIMIT;
         if (out.httpStatus == 404 || out.httpStatus == 410) return Failure.NOT_FOUND;
         if (out.httpStatus >= 400 || out.errorKind == SourceException.Kind.NETWORK) return Failure.NETWORK;
@@ -225,6 +239,7 @@ final class EpisodePlaybackSession {
                         : "rate_limited".equals(e.reason) ? Failure.RATE_LIMIT
                         : "timeout".equals(e.reason) ? Failure.TIMEOUT
                         : "unsupported_media".equals(e.reason) ? Failure.UNSUPPORTED
+                        : "invalid_playlist".equals(e.reason) ? Failure.INVALID_MANIFEST
                         : "not_found".equals(e.reason) ? Failure.NOT_FOUND
                         : "dns".equals(e.reason) || "connect".equals(e.reason) ? Failure.NETWORK
                         : Failure.PREPARATION;
@@ -263,7 +278,7 @@ final class EpisodePlaybackSession {
         if (failure == Failure.DENIED || failure == Failure.RATE_LIMIT) deniedProviders.put(t.target.source.id, failure);
         trace(t, "attempt", failure.name());
         if (exhausted != null) exhausted.add(t.target.channel.id);
-        if (failure == Failure.NOT_FOUND || failure == Failure.NO_MEDIA)
+        if (failure.countsAgainstRoute())
             SourceChannelHealth.get().noteResolveFailure(t.target.channel.id);
         pump();
     }

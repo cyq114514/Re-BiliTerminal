@@ -13,7 +13,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
-import com.RobinNotBad.BiliClient.util.Logu;
 
 import java.io.ByteArrayInputStream;
 import java.util.LinkedHashMap;
@@ -37,12 +36,13 @@ public final class WebViewSniffer {
     private WebViewSniffer() {
     }
 
+    public enum Error { INVALID_PAGE, UNAVAILABLE, LOAD_FAILED, DENIED, RATE_LIMIT, NOT_FOUND, NO_MATCH }
+
     public interface Callback {
         /** 命中：url 已通过规则校验 */
         void onFound(String url);
 
-        /** 失败：reason 是人类可读原因，可直接上屏 */
-        void onFail(String reason);
+        void onFail(Error error);
     }
 
     /**
@@ -74,11 +74,11 @@ public final class WebViewSniffer {
                              final String userAgent, final String cookies,
                              final long timeoutMs, final Callback callback) {
         if (activity == null || pageUrl == null || pageUrl.isEmpty()) {
-            failOnce(callback, "缺少播放页地址");
+            failOnce(callback, Error.INVALID_PAGE);
             return () -> {};
         }
         if (!safeHttps(pageUrl)) {
-            failOnce(callback, "播放页地址不合法");
+            failOnce(callback, Error.INVALID_PAGE);
             return () -> {};
         }
         final Handler handler = new Handler(Looper.getMainLooper());
@@ -86,11 +86,12 @@ public final class WebViewSniffer {
         final WebView[] holder = new WebView[1];
 
         final AtomicBoolean cancelled = new AtomicBoolean();
+        final AtomicBoolean loaded = new AtomicBoolean();
         Runnable timeout = () -> {
             if (!finished.compareAndSet(false, true)) return;
             destroy(holder[0]);
             holder[0] = null;
-            failOnce(callback, "网页解析超时（未在限定时间内发现视频请求）");
+            failOnce(callback, loaded.get() ? Error.NO_MATCH : Error.LOAD_FAILED);
         };
 
         try {
@@ -135,7 +136,7 @@ public final class WebViewSniffer {
                 }
 
                 private WebResourceResponse check(String url, boolean get) {
-                    if (!safeHttps(url)) return new WebResourceResponse("text/plain", null,
+                    if (finished.get() || !safeHttps(url)) return new WebResourceResponse("text/plain", null,
                             new ByteArrayInputStream(new byte[0]));
                     String hit;
                     try {
@@ -164,8 +165,36 @@ public final class WebViewSniffer {
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     //页面加载完不等于流已发出：播放器常在 finished 之后再 XHR，
-                    //所以这里只记日志，真正的失败交给超时
-                    Logu.d("third", "嗅探页面加载完成，等待视频请求");
+                    //记录已加载状态，等到超时再判断是否未命中
+                    if (!finished.get() && safeHttps(url)) loaded.set(true);
+                }
+
+                @Override
+                public void onReceivedError(WebView view, int code, String description, String url) {
+                    abort(Error.LOAD_FAILED);
+                }
+
+                @Override
+                @androidx.annotation.RequiresApi(23)
+                public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                    if (!request.isForMainFrame()) return;
+                    int status = response.getStatusCode();
+                    if (status == 429) abort(Error.RATE_LIMIT);
+                    else if (status == 404 || status == 410) abort(Error.NOT_FOUND);
+                    else if (status == 401 || status == 402 || status == 403 || status == 407
+                            || status == 451 || status == 468) abort(Error.DENIED);
+                    else abort(Error.LOAD_FAILED);
+                }
+
+                private void abort(Error error) {
+                    // Main document only. Never include the failing address or error text.
+                    if (!finished.compareAndSet(false, true)) return;
+                    handler.removeCallbacks(timeout);
+                    handler.post(() -> {
+                        destroy(holder[0]);
+                        holder[0] = null;
+                        if (!cancelled.get()) failOnce(callback, error);
+                    });
                 }
             });
 
@@ -186,7 +215,7 @@ public final class WebViewSniffer {
             if (!finished.compareAndSet(false, true)) return () -> {};
             destroy(holder[0]);
             holder[0] = null;
-            failOnce(callback, "本设备无法使用网页解析（" + t.getClass().getSimpleName() + "）");
+            failOnce(callback, Error.UNAVAILABLE);
         }
         return () -> {
             cancelled.set(true);
@@ -215,7 +244,7 @@ public final class WebViewSniffer {
         }
     }
 
-    private static void failOnce(Callback callback, String reason) {
+    private static void failOnce(Callback callback, Error reason) {
         if (callback != null) callback.onFail(reason);
     }
 }

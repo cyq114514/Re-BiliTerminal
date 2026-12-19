@@ -74,6 +74,7 @@ jobs:
         include:
           - { api: 19, target: default, profile: 'Nexus One', shape: kitkat }
           - { api: 21, target: default, profile: 'Nexus One', shape: lollipop }
+          - { api: 28, target: default, profile: 'Nexus 5', shape: phone }
           - { api: 28, target: android-wear, profile: wearos_small_round, shape: round }
           - { api: 28, target: android-wear, profile: wearos_square, shape: square }
     name: Click manual and auto episodes (${{ matrix.shape }})

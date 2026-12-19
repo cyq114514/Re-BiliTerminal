@@ -9,9 +9,13 @@ adb install -r third-qa-apks/tests.apk
 adb shell input keyevent 82 || true
 lanes=(manual auto denied refresh-manual refresh-auto)
 if [[ -f app/src/androidTest/java/com/RobinNotBad/BiliClient/source/SourceCatalogRestoreDeviceTest.java ]]; then lanes+=(catalog); fi
+if [[ "$api" == 28 ]]; then lanes+=(web); fi
 for lane in "${lanes[@]}"; do
   adb shell am force-stop "$dp"
   adb shell am instrument -w -e episodeFixture "$lane" -e shape "$shape" "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "third-qa-results/$lane.txt"
+  if [[ "$lane" == web && "$shape" != phone ]] && grep -F "PASS WEB-UNAVAILABLE api=28" "third-qa-results/$lane.txt"; then
+    continue
+  fi
   if [[ "$lane" == catalog ]]; then
     grep -F "PASS EPISODE-CATALOG api=$api" "third-qa-results/$lane.txt"
   elif [[ "$lane" == denied ]]; then

@@ -51,6 +51,8 @@ public final class EpisodeFrameAcceptance {
             throw new AssertionError("emulator shape is not "+shape);
         boolean auto="auto".equals(scenario) || "refresh-auto".equals(scenario);
         boolean refresh=scenario.startsWith("refresh-");
+        boolean web="web".equals(scenario);
+        boolean previousSniff=SourceManager.get().sniffEnabled();
         boolean negative="denied".equals(scenario);
         OkHttpClient fake=new OkHttpClient.Builder().addInterceptor(c->response(c.request())).build();
         Field source=SourceHttp.class.getDeclaredField("client");source.setAccessible(true);
@@ -95,6 +97,19 @@ public final class EpisodeFrameAcceptance {
             show.title="Owned Fixture";show.detailUrl=ROOT+"/detail";
             String scope=SourcePreferenceStore.scopeOf(info,show);
             SourcePreferenceStore.setAutoChannel(scope,false);
+            RuntimePageFixture runtime=null;
+            if(web){
+                if(Build.VERSION.SDK_INT!=28)throw new AssertionError("requires API 28 fixture");
+                monitor=inst.addMonitor(PLAYER,null,false);
+                runtime=new RuntimePageFixture(inst,info,show,ROOT,scope);
+                boolean supported=runtime.preflight(monitor);
+                if(!supported){
+                    if("phone".equals(shape))throw new AssertionError("required phone WebView missing");
+                    return "PASS WEB-UNAVAILABLE api=28 optOut=2 cooldown=0";
+                }
+                if(stale.get()!=2 || pages.get()!=2 || originBytes.get()!=0 || playlists.get()!=0)
+                    throw new AssertionError("unexpected refresh count or premature playback");
+            }
             Intent open;
             if(auto){
                 open=new Intent(inst.getTargetContext(),SourceAutoActivity.class);
@@ -106,7 +121,8 @@ public final class EpisodeFrameAcceptance {
             }
             open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);page=inst.startActivitySync(open);
             final Activity visible=page;boolean[] clicked={false};long end=SystemClock.elapsedRealtime()+18000;
-            monitor=inst.addMonitor(PLAYER,null,false);
+            if(web)runtime.attach(visible);
+            else monitor=inst.addMonitor(PLAYER,null,false);
             while(!clicked[0] && SystemClock.elapsedRealtime()<end){
                 inst.runOnMainSync(()->{RecyclerView recycler=visible.findViewById(R.id.recycler);
                     if(recycler==null)return;RecyclerView.ViewHolder row=recycler.findViewHolderForAdapterPosition(0);
@@ -116,6 +132,7 @@ public final class EpisodeFrameAcceptance {
             if(!clicked[0])throw new AssertionError("episode row unavailable; detail requests="+details.get());
             long start=SystemClock.elapsedRealtime();player=inst.waitForMonitorWithTimeout(monitor,24000);
             if(player==null)throw new AssertionError("no player handoff; manifest requests="+playlists.get());
+            if(web)runtime.assertHandoff(monitor);
             end=SystemClock.elapsedRealtime()+20000;
             do{
                 Bitmap image=inst.getUiAutomation().takeScreenshot();boolean green=false;
@@ -144,6 +161,7 @@ public final class EpisodeFrameAcceptance {
             }while(SystemClock.elapsedRealtime()<end);
             throw new AssertionError("no fixture pixels; segmentBytes="+originBytes.get()+" stale="+stale.get()+" pages="+pages.get()+" manifestRequests="+playlists.get());
         }finally{
+            if(web)SourceManager.get().setSniffEnabled(previousSniff);
             if(monitor!=null)inst.removeMonitor(monitor);
             final Activity p=player,entry=page;
             inst.runOnMainSync(()->{if(p!=null)p.finish();if(entry!=null)entry.finish();});
@@ -166,10 +184,21 @@ public final class EpisodeFrameAcceptance {
         String path=r.url().encodedPath();String type="text/plain";byte[] body;int code=200;String contentRange=null;
         if(path.equals("/detail")){
             details.incrementAndGet();type="text/html";
-            String href=scenario.startsWith("refresh-")?"/watch":"/master.m3u8";
+            String href="web".equals(scenario)?"/runtime":scenario.startsWith("refresh-")?"/watch":"/master.m3u8";
             body=("<html><body><a class='episode' href='"+href+"'>第1集</a></body></html>").getBytes("UTF-8");
+        }else if(path.equals("/runtime") || path.equals("/empty") || path.equals("/cancel")){
+            type="text/html";body=RuntimePageFixture.html(path);
+        }else if(path.equals("/forbidden")){
+            code=403;type="text/html";body=new byte[0];
+        }else if(path.equals("/missing404") || path.equals("/missing410")){
+            pages.incrementAndGet();type="text/html";
+            body=("<video src='"+path+".m3u8'></video>").getBytes("UTF-8");
+        }else if(path.equals("/missing404.m3u8") || path.equals("/missing410.m3u8")){
+            code=path.contains("404")?404:410;body=new byte[0];
+        }else if(path.equals("/html.m3u8")){
+            type="text/html";body="<html>no playlist</html>".getBytes("UTF-8");
         }else if(path.equals("/expired.m3u8")){
-            stale.incrementAndGet();code="refresh-auto".equals(scenario)?410:404;body=new byte[0];
+            stale.incrementAndGet();code="refresh-auto".equals(scenario)||"410".equals(r.url().query())?410:404;body=new byte[0];
         }else if(path.equals("/watch")){
             pages.incrementAndGet();type="text/html";
             body=("<base href='/media/'><a href='/old.m3u8'>old</a>"

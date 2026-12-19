@@ -7,6 +7,19 @@ import java.util.Collections;
 import static com.RobinNotBad.BiliClient.source.play.EpisodeAttemptQueue.*;
 
 public class EpisodeAttemptQueueTest {
+    @Test public void skippedWebResolutionNeverPenalizesTheRoute() {
+        for (Failure failure : new Failure[]{Failure.WEB_DISABLED, Failure.WEB_BUDGET, Failure.WEB_UNAVAILABLE}) {
+            EpisodeAttemptQueue<String> queue = new EpisodeAttemptQueue<>(Collections.singletonList("a"), 0, 25);
+            assertTrue(queue.fail(queue.take(0, 1), failure, 1));
+            assertFalse(failure.countsAgainstRoute());
+            assertTrue(queue.explanation().contains("网页解析") || queue.explanation().contains("WebView"));
+            assertFalse(queue.explanation().contains(Failure.NO_MEDIA.label));
+        }
+        assertTrue(Failure.WEB_EMPTY.countsAgainstRoute());
+        assertTrue(Failure.NOT_FOUND.countsAgainstRoute());
+        assertFalse(Failure.DENIED.countsAgainstRoute());
+    }
+
     @Test public void onlyCachedMissingRootsRefreshOnceInOriginalSlot() {
         for (int status : new int[]{404, 410}) {
             EpisodeAttemptQueue<String> q = new EpisodeAttemptQueue<>(Arrays.asList("a","b"), 0, 25);

@@ -19,12 +19,21 @@ final class EpisodeAttemptQueue<T> {
         RATE_LIMIT("站点限制访问频率，请稍后重试"),
         NOT_FOUND("站点没有这集的播放资源"),
         NETWORK("未能连接到来源"),
+        WEB_DISABLED("未找到直链。可在「第三方数据源」开启「网页解析」后重新选集"),
+        WEB_UNAVAILABLE("本机无法使用 WebView，请检查系统组件或换线路"),
+        WEB_BUDGET("本次网页解析次数已用完，请单独选择该线路重试"),
+        WEB_EMPTY("网页解析已运行，但未匹配到视频请求，请换线路"),
+        INVALID_MANIFEST("媒体响应不是有效的播放清单，请换线路"),
         NO_MEDIA("播放页面没有匹配到媒体"),
         PREPARATION("已解析到媒体，但播放准备失败"),
         TIMEOUT("本次选集等待超时"),
         OPEN("未能打开播放器");
         final String label;
         Failure(String label) { this.label = label; }
+
+        boolean countsAgainstRoute() {
+            return this == NOT_FOUND || this == NO_MEDIA || this == WEB_EMPTY;
+        }
     }
 
     static final class Ticket<T> {
