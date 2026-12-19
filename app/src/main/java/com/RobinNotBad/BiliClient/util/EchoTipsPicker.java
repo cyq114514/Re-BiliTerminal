@@ -57,6 +57,88 @@ public final class EchoTipsPicker {
     }
 
     /**
+     * 留白 tips 的轮换挑法（用户反馈「tips 反复就出现那几条」）：在 {@link #pickIndices} 的
+     * 「优先未看过」基础上，再排除 {@code shownIndices} 里最近展示过的下标。
+     *
+     * <p>为什么需要它：egg_seen_count 只在回声洞页手动翻页时才推进，tips 展示不会推进它，
+     * 于是每次进页面 seenCount 不变、随机范围一样，用户总看到那几条。这里由调用方把每次
+     * 展示的下标持久化，传入后优先避开，实现真正轮换。
+     *
+     * <p>挑选优先级：①未看过且未展示过 → ②未看过（①不足）→ ③全部里未展示过 → ④全部兜底。
+     * 同批内不重复；返回的数组即本次选中下标，调用方应并入 shownIndices 持久化。
+     *
+     * @param eggCount     文案总数
+     * @param seenCount    已看过条数（egg_seen_count），夹到 [0, eggCount]
+     * @param shownIndices 最近已展示过的下标（可为 null）
+     * @param random       随机源
+     * @param count        要挑几条
+     */
+    public static int[] pickIndicesRotating(int eggCount, int seenCount, int[] shownIndices,
+                                            Random random, int count) {
+        if (eggCount <= 0 || count <= 0) return new int[0];
+        count = Math.min(count, eggCount);
+        int seen = Math.max(0, Math.min(seenCount, eggCount));
+        java.util.Set<Integer> shown = new java.util.HashSet<>();
+        if (shownIndices != null) {
+            for (int idx : shownIndices) if (idx >= 0 && idx < eggCount) shown.add(idx);
+        }
+
+        //四个候选层，按优先级依次补入 picked，直到 count 条。
+        List<Integer> picked = new ArrayList<>(count);
+        java.util.Set<Integer> used = new java.util.HashSet<>();
+        //①未看过且未展示过
+        addPick(picked, used, buildPool(seen, eggCount, shown), random, count);
+        //②未看过（允许展示过）
+        addPick(picked, used, buildPool(seen, eggCount, null), random, count);
+        //③全部里未展示过
+        addPick(picked, used, buildPool(0, eggCount, shown), random, count);
+        //④全部兜底
+        addPick(picked, used, buildPool(0, eggCount, null), random, count);
+
+        int[] out = new int[picked.size()];
+        for (int i = 0; i < out.length; i++) out[i] = picked.get(i);
+        return out;
+    }
+
+    /** A repeat becomes newest; simply adding to a LinkedHashSet keeps its old position. */
+    public static String updateShownHistory(int[] previous, int[] picked) {
+        java.util.LinkedHashSet<Integer> history = new java.util.LinkedHashSet<>();
+        for (int idx : previous) history.add(idx);
+        for (int idx : picked) {
+            history.remove(idx);
+            history.add(idx);
+        }
+        while (history.size() > 8) history.remove(history.iterator().next());
+        StringBuilder out = new StringBuilder();
+        for (int idx : history) {
+            if (out.length() > 0) out.append(',');
+            out.append(idx);
+        }
+        return out.toString();
+    }
+
+    /** 构造 [from, eggCount) 的有序下标池，可排除 exclude 中的下标；打乱由 addPick 统一做。 */
+    private static List<Integer> buildPool(int from, int eggCount, java.util.Set<Integer> exclude) {
+        List<Integer> pool = new ArrayList<>();
+        for (int i = from; i < eggCount; i++) {
+            if (exclude != null && exclude.contains(i)) continue;
+            pool.add(i);
+        }
+        return pool;
+    }
+
+    /** 从池里补入尚未选中的下标，打乱后取到 count 满。 */
+    private static void addPick(List<Integer> picked, java.util.Set<Integer> used,
+                                List<Integer> pool, Random random, int count) {
+        if (picked.size() >= count || pool.isEmpty()) return;
+        shuffle(pool, random);
+        for (int idx : pool) {
+            if (picked.size() >= count) break;
+            if (used.add(idx)) picked.add(idx);
+        }
+    }
+
+    /**
      * 回声洞文案很长（多段、换行、投稿署名），留白区只画得下一行：取第一段有效文本作摘要。
      * 跳过空行与以 #、* 开头的署名/注释行；正文里换行前的最长一行即摘要。
      *

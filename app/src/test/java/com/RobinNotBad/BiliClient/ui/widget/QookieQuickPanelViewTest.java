@@ -173,4 +173,36 @@ public class QookieQuickPanelViewTest {
         assertEquals("B 分量应保持", 0x99, track & 0xFF);
         assertTrue("轨道 alpha 应明显低于不透明", ((track >>> 24) & 0xFF) < 80);
     }
+
+    @Test
+    public void dismissGestureClassifiesTapScrollAndRightSwipe() {
+        float slop = 10f, right = 60f;
+        //几乎没动 → TAP（点击空白收起）
+        assertEquals(QookieQuickPanelView.DismissGesture.TAP,
+                QookieQuickPanelView.classifyDismissGesture(2f, 3f, slop, right));
+        //纵向滑动 → SCROLL（收起并放行滚动）
+        assertEquals(QookieQuickPanelView.DismissGesture.SCROLL,
+                QookieQuickPanelView.classifyDismissGesture(3f, 40f, slop, right));
+        //左滑 → SCROLL
+        assertEquals(QookieQuickPanelView.DismissGesture.SCROLL,
+                QookieQuickPanelView.classifyDismissGesture(-40f, 2f, slop, right));
+        //右滑且横向占优 → RIGHT_SWIPE（收起并消费，阻止窗口右滑退出）
+        assertEquals(QookieQuickPanelView.DismissGesture.RIGHT_SWIPE,
+                QookieQuickPanelView.classifyDismissGesture(80f, 10f, slop, right));
+        //斜向右下、横向不占优 → 不算右滑，按滑动处理
+        assertEquals(QookieQuickPanelView.DismissGesture.SCROLL,
+                QookieQuickPanelView.classifyDismissGesture(70f, 70f, slop, right));
+    }
+
+    @Test
+    public void gradualRightSwipeStaysPendingUntilThreshold() {
+        for (int dx : new int[]{12, 20, 38, 55}) {
+            assertEquals(QookieQuickPanelView.DismissGesture.NONE,
+                    QookieQuickPanelView.classifyDismissGesture(dx, 3, 10, 60));
+        }
+        assertEquals(QookieQuickPanelView.DismissGesture.RIGHT_SWIPE,
+                QookieQuickPanelView.classifyDismissGesture(65, 4, 10, 60));
+        assertEquals(QookieQuickPanelView.DismissGesture.SCROLL,
+                QookieQuickPanelView.classifyDismissGesture(20, 32, 10, 60));
+    }
 }

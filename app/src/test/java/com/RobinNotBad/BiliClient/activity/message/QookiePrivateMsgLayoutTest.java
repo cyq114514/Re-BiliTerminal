@@ -54,4 +54,20 @@ public class QookiePrivateMsgLayoutTest {
         assertTrue(qookie.findViewById(R.id.send_btn) instanceof BowSendButton);
         assertEquals(View.GONE, qookie.findViewById(R.id.layout_input_box).getVisibility());
     }
+
+    @Test
+    public void qookieInputRowTopAndBottomMarginsAreSymmetric() {
+        Context context = new ContextThemeWrapper(ApplicationProvider.getApplicationContext(),
+                R.style.Theme_BiliClient);
+        View qookie = LayoutInflater.from(context).inflate(R.layout.activity_private_msg_qookie, null);
+        //输入框行与上方功能按钮行的间距（6dp），应与下方弓形发送键的间距（6dp）对称。
+        android.widget.LinearLayout.LayoutParams inputLp =
+                (android.widget.LinearLayout.LayoutParams) qookie.findViewById(R.id.layout_input).getLayoutParams();
+        android.widget.LinearLayout.LayoutParams sendLp =
+                (android.widget.LinearLayout.LayoutParams) qookie.findViewById(R.id.send_btn).getLayoutParams();
+        float density = context.getResources().getDisplayMetrics().density;
+        int expected = Math.round(6 * density);
+        assertEquals("输入行上间距应为 6dp", expected, inputLp.topMargin);
+        assertEquals("发送键上间距应与输入行上间距对称", inputLp.topMargin, sendLp.topMargin);
+    }
 }
