@@ -41,7 +41,7 @@ public final class IndexedDashLifecycleAuditTest {
                             null, null, null),
                     new IndexedDashCore.Track(Collections.singletonList("https://origin.example/audio"), 1000,
                             null, null, null),
-                    10000, 0, null, client, policy, false, 0, 30);
+                    10000, null, client, policy, false, 0, 30);
             Thread.sleep(300);
             core.close();
         }
