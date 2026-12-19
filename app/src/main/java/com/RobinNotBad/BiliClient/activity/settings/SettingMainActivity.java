@@ -1,203 +1,77 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
-import android.annotation.SuppressLint;
 import android.content.Intent;
-import android.os.Build;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.View;
+import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
-import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.activity.EchoCaveActivity;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.settings.login.AccountSwitchActivity;
 import com.RobinNotBad.BiliClient.activity.settings.login.LoginActivity;
 import com.RobinNotBad.BiliClient.activity.settings.login.SpecialLoginActivity;
-import com.RobinNotBad.BiliClient.api.AppInfoApi;
-import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
-import com.google.android.material.card.MaterialCardView;
 
 public class SettingMainActivity extends InstanceActivity {
 
-    //回声洞已读进度持久化在 egg_seen_count，翻页与重置都在 EchoCaveActivity 里
-
-
-    @SuppressLint({"MissingInflatedId", "InflateParams"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-        asyncInflate(R.layout.activity_setting_main, ((layoutView, id) -> {
-            Log.e("debug", "进入设置页");
-
+        asyncInflate(R.layout.activity_setting_main, (layout, id) -> {
             allowRoundEdgeScroll(findViewById(R.id.scrollView));
-            //搜索设置项
-            MaterialCardView searchSetting = findViewById(R.id.searchSetting);
-            if (getScreenProfile().roundUi && searchSetting.getChildCount() > 0) {
-                // The card still owns the full hit target; only the label needs a compact bound.
-                View searchLabel = searchSetting.getChildAt(0);
-                android.view.ViewGroup.MarginLayoutParams params =
-                        (android.view.ViewGroup.MarginLayoutParams) searchLabel.getLayoutParams();
-                params.width = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
-                params.setMarginStart(params.getMarginStart() + Math.round(getScreenProfile().widthPx * 0.07f));
-                searchLabel.setLayoutParams(params);
-            }
-            searchSetting.setOnClickListener(view ->
+            findViewById(R.id.searchSetting).setOnClickListener(v ->
                     startActivity(new Intent(this, SettingSearchActivity.class)));
 
-            //查看登录信息
-            MaterialCardView login_cookie = findViewById(R.id.login_cookie);
-            login_cookie.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, SpecialLoginActivity.class);
-                intent.putExtra("login", false);
-                startActivity(intent);
-            });
-
-            //账号切换
-            MaterialCardView accountSwitch = findViewById(R.id.account_switch);
-            accountSwitch.setOnClickListener(view ->
-                    startActivity(new Intent(this, AccountSwitchActivity.class)));
-
-            //登录
-            MaterialCardView login = findViewById(R.id.login);
-            if (SharedPreferencesUtil.getLong("mid", 0) == 0) {
-                login_cookie.setVisibility(View.GONE);
-                accountSwitch.setVisibility(View.GONE);
-                login.setVisibility(View.VISIBLE);
-                login.setOnClickListener(view -> {
-                    Intent intent = new Intent();
-                    if (Build.VERSION.SDK_INT >= 19)
-                        intent.setClass(this, LoginActivity.class);   //去扫码登录页面
-                    else {
-                        intent.setClass(this, SpecialLoginActivity.class);   //4.4以下系统去特殊登录页面
-                        intent.putExtra("login", true);
-                    }
-                    startActivity(intent);
-                });
+            for (SettingsNavigation.Page page : SettingsNavigation.PAGES) {
+                if (page.card != 0) {
+                    bind(page.card, page.title, page.summary, new Intent(this, page.target));
+                }
             }
+            // 快捷入口直达原分组，播放器长按等其他入口仍能访问完整分组列表。
+            bind(R.id.audioSetting, "音量与音频", "纯音频播放、听歌加载与音效",
+                    GroupedSettingsActivity.groupIntent(this, SettingTerminalPlayerActivity.class, "音量与音频"));
+            bind(R.id.networkSetting, "网络请求", "接口请求重试间隔与次数",
+                    GroupedSettingsActivity.groupIntent(this, SettingLaboratoryActivity.class, "网络请求"));
+            bind(R.id.login, "登录", "扫码或使用其他登录方式", new Intent(this, LoginActivity.class));
+            bind(R.id.account_switch, "账号切换", "管理已保存的账号", new Intent(this, AccountSwitchActivity.class));
+            bind(R.id.login_cookie, "查看登录信息", "仅用于自己的设备登录，请勿截图或分享",
+                    new Intent(this, SpecialLoginActivity.class).putExtra("login", false));
+            bind(R.id.refresh_tutorial, getString(R.string.pagename_tutorial_manager), "查看或重置教程进度",
+                    new Intent(this, TutorialManagerActivity.class));
+            bind(R.id.test, "功能测试", "仅供开发调试", new Intent(this, TestActivity.class));
+            updateVisibility();
 
-            //播放器选择
-            MaterialCardView playerSetting = findViewById(R.id.playerSetting);
-            playerSetting.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, SettingPlayerChooseActivity.class);
-                startActivity(intent);
-            });
-
-
-            //内置播放器设置
-            MaterialCardView clientPlayerSetting = findViewById(R.id.terminalPlayerSetting);
-            clientPlayerSetting.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, SettingTerminalPlayerActivity.class);
-                startActivity(intent);
-            });
-
-            //界面设置
-            MaterialCardView uiSetting = findViewById(R.id.uiSetting);
-            uiSetting.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, SettingUIActivity.class);
-                startActivity(intent);
-            });
-
-            //qookie 主题设置（一级设置项，位于界面设置下方）
-            MaterialCardView qookieThemeSetting = findViewById(R.id.qookieThemeSetting);
-            if (qookieThemeSetting != null) qookieThemeSetting.setOnClickListener(view ->
-                    startActivity(new Intent(this, SettingQookieThemeActivity.class)));
-
-            // 菜单设置
-            MaterialCardView menuSetting = findViewById(R.id.menuSetting);
-            menuSetting.setOnClickListener(view -> startActivity(new Intent(this, SettingMenuActivity.class)));
-
-            //偏好设置
-            MaterialCardView prefSetting = findViewById(R.id.prefSetting);
-            prefSetting.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, SettingPrefActivity.class);
-                startActivity(intent);
-            });
-
-            //评论区设置
-            MaterialCardView repliesSetting = findViewById(R.id.repliesSetting);
-            repliesSetting.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, SettingRepliesActivity.class);
-                startActivity(intent);
-            });
-
-            //评论区设置
-            MaterialCardView infoSetting = findViewById(R.id.infoSetting);
-            infoSetting.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, SettingInfoActivity.class);
-                startActivity(intent);
-            });
-
-            //推荐与搜索
-            findViewById(R.id.recommendSearchSetting).setOnClickListener(view ->
-                    startActivity(new Intent(this, RecommendSearchSettingsActivity.class)));
-
-            //下载与存储
-            findViewById(R.id.downloadStorageSetting).setOnClickListener(view ->
-                    startActivity(new Intent(this, DownloadStorageSettingsActivity.class)));
-
-            //隐私与安全
-            findViewById(R.id.privacySecuritySetting).setOnClickListener(view ->
-                    startActivity(new Intent(this, PrivacySecuritySettingsActivity.class)));
-
-            //设置导入 / 导出（测28）
-            MaterialCardView backupSetting = findViewById(R.id.backupSetting);
-            if (backupSetting != null) backupSetting.setOnClickListener(view ->
-                    startActivity(new Intent(this, SettingBackupActivity.class)));
-
-            //通知与后台
-            findViewById(R.id.notificationBackgroundSetting).setOnClickListener(view ->
-                    startActivity(new Intent(this, NotificationBackgroundSettingsActivity.class)));
-
-            //实验性设置
-            MaterialCardView laboratorySetting = findViewById(R.id.laboratory);
-            //laboratorySetting.setVisibility(View.GONE);
-            laboratorySetting.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, SettingLaboratoryActivity.class);
-                startActivity(intent);
-            });
-
-            //关于
-            MaterialCardView about = findViewById(R.id.about);
-            about.setOnClickListener(view -> {
-                Intent intent = new Intent();
-                intent.setClass(this, AboutActivity.class);
-                startActivity(intent);
-            });
-
-            //回声洞：长按打开翻页页——界面内左右滑动或按钮翻看用户投稿，看完的条不再重复
-            //出现（进度持久化，存已读条数而非下标，防跨版本数组变长错位）；
-            //「重置进度」入口常驻翻页页内，二次确认节奏沿用「清除教程进度」
-            about.setOnLongClickListener(view -> {
+            findViewById(R.id.about).setOnLongClickListener(v -> {
                 startActivity(new Intent(this, EchoCaveActivity.class));
                 return true;
             });
 
-
-
-            findViewById(R.id.refresh_tutorial).setOnClickListener(view ->
-                    startActivity(new Intent(this, TutorialManagerActivity.class)));
-
-            MaterialCardView test = findViewById(R.id.test);    //用于测试
-            test.setVisibility(SharedPreferencesUtil.getBoolean("developer", false) ? View.VISIBLE : View.GONE);
-            test.setOnClickListener(view -> {
-                Intent intent = new Intent(this, TestActivity.class);
-                startActivity(intent);
-            });
-
-            //设置主页是 RotaryScrollView：让内容能滚到屏幕正中（非 RecyclerView，基类覆盖不到）
             ScreenCenterScroll.applyScrollView(findViewById(R.id.scrollView));
             findViewById(R.id.scrollView).requestFocus();
-        }));
+        });
+    }
+
+    private void bind(int id, String title, String summary, Intent intent) {
+        View card = findViewById(id);
+        ((TextView) card.findViewById(R.id.setting_open_name)).setText(title);
+        ((TextView) card.findViewById(R.id.setting_open_desc)).setText(summary);
+        card.setOnClickListener(v -> startActivity(intent));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (findViewById(R.id.searchSetting) != null) updateVisibility();
+    }
+
+    private void updateVisibility() {
+        boolean signedIn = SharedPreferencesUtil.getLong("mid", 0) != 0;
+        findViewById(R.id.login).setVisibility(signedIn ? View.GONE : View.VISIBLE);
+        findViewById(R.id.login_cookie).setVisibility(signedIn ? View.VISIBLE : View.GONE);
+        findViewById(R.id.account_switch).setVisibility(signedIn ? View.VISIBLE : View.GONE);
+        findViewById(R.id.test).setVisibility(SharedPreferencesUtil.getBoolean("developer", false)
+                ? View.VISIBLE : View.GONE);
     }
 }

@@ -19,7 +19,8 @@
             android:layout_height="wrap_content"
             android:layout_alignParentStart="true"
             android:layout_alignParentLeft="true"
-            android:layout_marginVertical="3dp"
+            android:layout_marginTop="3dp"
+            android:layout_marginBottom="3dp"
             android:layout_marginStart="8dp"
             android:layout_toStartOf="@id/timeText"
             android:layout_toLeftOf="@id/timeText"
@@ -33,7 +34,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="8dp"
-            android:layout_marginVertical="3dp"
+            android:layout_marginTop="3dp"
+            android:layout_marginBottom="3dp"
             android:layout_alignParentRight="true"
             android:layout_alignParentEnd="true" />
 
@@ -48,1229 +50,141 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingHorizontal="@dimen/activity_padding_horizontal"
-            android:divider="@drawable/empty"
-            android:showDividers="middle"
-            android:paddingVertical="2dp"
+            android:paddingBottom="@dimen/list_margin_vertical"
             android:orientation="vertical">
 
-            <!-- 设置项搜索：设置已散在 10 个页面、120+ 条目里，记不住在哪页时先搜 -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/searchSetting"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="@dimen/activity_padding_horizontal"
+                android:layout_marginRight="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="2dp">
 
                 <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginHorizontal="8dp"
-                    android:gravity="center_vertical"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:minHeight="48dp"
+                    android:gravity="center"
                     android:text="搜索设置"
-                    android:textAlignment="textStart"
-                    android:textSize="13sp" />
-
-            </com.google.android.material.card.MaterialCardView>
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginStart="4dp"
-                    android:text="账号"
                     android:textSize="14sp"
                     android:textStyle="bold" />
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/login"
+            </com.google.android.material.card.MaterialCardView>
+
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:visibility="gone">
+                android:layout_marginTop="8dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="播放与音频"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginHorizontal="8dp"
-                    android:gravity="center_vertical"
-                    android:text="@string/btn_login_tip"
-                    android:textAlignment="textStart"
-                    android:textSize="13sp"
-                    android:visibility="visible"
-                    app:drawableEndCompat="@drawable/arrow_forward"
-                    tools:ignore="RtlCompat" />
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/login_cookie"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+            <include android:id="@+id/playerSetting" layout="@layout/cell_setting_open" />
 
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+            <include android:id="@+id/terminalPlayerSetting" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/cookie_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
+            <include android:id="@+id/audioSetting" layout="@layout/cell_setting_open" />
 
-                    <TextView
-                        android:id="@+id/cookie_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="查看登录信息"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/cookie_desription"
-                        app:layout_constraintEnd_toStartOf="@+id/cookie_go"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/cookie_desription"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="查看当前账号的登录信息，用于在另外的Re：哔哩终端中特殊登录"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/cookie_go"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toBottomOf="@+id/cookie_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/account_switch"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <ImageView
-                        android:id="@+id/account_switch_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <TextView
-                        android:id="@+id/account_switch_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="账号切换"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/account_switch_desription"
-                        app:layout_constraintEnd_toStartOf="@+id/account_switch_go"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/account_switch_desription"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="管理已保存的账号，快速切换登录"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/account_switch_go"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toBottomOf="@+id/account_switch_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginStart="4dp"
-                    android:text="播放"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/playerSetting"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:visibility="visible">
+                android:layout_marginTop="8dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="外观与交互"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+            <include android:id="@+id/uiSetting" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/playerSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
+            <include android:id="@+id/menuSetting" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/playerSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_player"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
+            <include android:id="@+id/qookieThemeSetting" layout="@layout/cell_setting_open" />
 
-                    <TextView
-                        android:id="@+id/playerSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="选择播放器"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/playerSetting_desc"
-                        app:layout_constraintEnd_toStartOf="@+id/playerSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/playerSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
+            <include android:id="@+id/prefSetting" layout="@layout/cell_setting_open" />
 
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/playerSetting_desc"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="切换播放器、视频清晰度"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/playerSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/playerSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/playerSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/terminalPlayerSetting"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:visibility="visible">
+                android:layout_marginTop="8dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="账号与安全"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+            <include android:id="@+id/login" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/terminalPlayerSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
+            <include android:id="@+id/account_switch" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/terminalPlayerSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_player_settings"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
+            <include android:id="@+id/login_cookie" layout="@layout/cell_setting_open" />
 
-                    <TextView
-                        android:id="@+id/terminalPlayerSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="内置播放器设置"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/terminalPlayerSetting_desc"
-                        app:layout_constraintEnd_toStartOf="@+id/terminalPlayerSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/terminalPlayerSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
+            <include android:id="@+id/privacySecuritySetting" layout="@layout/cell_setting_open" />
 
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/terminalPlayerSetting_desc"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="试试内置播放器的特色功能吧"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/terminalPlayerSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/terminalPlayerSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/terminalPlayerSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginStart="4dp"
-                    android:text="界面与外观"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/uiSetting"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <ImageView
-                        android:id="@+id/uiSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <ImageView
-                        android:id="@+id/uiSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_ui"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/uiSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="界面设置"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/uiSetting_desription"
-                        app:layout_constraintEnd_toStartOf="@+id/uiSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/uiSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/uiSetting_desription"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="界面大小、边距等"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/uiSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/uiSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/uiSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <!-- qookie 主题设置（测试）：从内置播放器设置/界面设置迁出，提升为一级设置项，位于界面设置下方 -->
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/qookieThemeSetting"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <ImageView
-                        android:id="@+id/qookieThemeSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <ImageView
-                        android:id="@+id/qookieThemeSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_qookie_q"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/qookieThemeSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="qookie 主题设置"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/qookieThemeSetting_desc"
-                        app:layout_constraintEnd_toStartOf="@+id/qookieThemeSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/qookieThemeSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/qookieThemeSetting_desc"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="圆屏播放器主题：随心按钮、全局开关等"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/qookieThemeSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/qookieThemeSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/qookieThemeSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/menuSetting"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <ImageView
-                        android:id="@+id/menuSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <ImageView
-                        android:id="@+id/menuSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_menu"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/menuSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="菜单设置"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/menuSetting_desription"
-                        app:layout_constraintEnd_toStartOf="@+id/menuSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/menuSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/menuSetting_desription"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="隐藏菜单内按钮、调整菜单排序"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/menuSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/menuSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/menuSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginStart="4dp"
-                    android:text="内容"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/infoSetting"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:visibility="visible">
+                android:layout_marginTop="8dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="内容与提醒"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+            <include android:id="@+id/recommendSearchSetting" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/infoSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
+            <include android:id="@+id/infoSetting" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/infoSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_settings_videoinfo"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
+            <include android:id="@+id/repliesSetting" layout="@layout/cell_setting_open" />
 
-                    <TextView
-                        android:id="@+id/infoSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="详情页设置"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/infoSetting_desription"
-                        app:layout_constraintEnd_toStartOf="@+id/infoSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/infoSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
+            <include android:id="@+id/notificationBackgroundSetting" layout="@layout/cell_setting_open" />
 
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/infoSetting_desription"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="视频详情页、专栏详情页等相关设置"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/infoSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/infoSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/infoSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/repliesSetting"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:visibility="visible">
+                android:layout_marginTop="8dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="存储与备份"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+            <include android:id="@+id/downloadStorageSetting" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/repliesSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
+            <include android:id="@+id/backupSetting" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/repliesSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_reply"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/repliesSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="评论区设置"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/repliesSetting_desription"
-                        app:layout_constraintEnd_toStartOf="@+id/repliesSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/repliesSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/repliesSetting_desription"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="关于评论区的一些设置选项"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/repliesSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/repliesSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/repliesSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-
-            </com.google.android.material.card.MaterialCardView>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginStart="4dp"
-                    android:text="推荐与搜索"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/recommendSearchSetting"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:visibility="visible">
+                android:layout_marginTop="8dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="网络与诊断"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+            <include android:id="@+id/networkSetting" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/recommendSearchSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
+            <include android:id="@+id/laboratory" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/recommendSearchSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_search"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
+            <include android:id="@+id/test" layout="@layout/cell_setting_open" />
 
-                    <TextView
-                        android:id="@+id/recommendSearchSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="推荐与搜索"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/recommendSearchSetting_desc"
-                        app:layout_constraintEnd_toStartOf="@+id/recommendSearchSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/recommendSearchSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/recommendSearchSetting_desc"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="推荐流数据源、屏蔽规则与搜索页选项"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/recommendSearchSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/recommendSearchSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/recommendSearchSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginStart="4dp"
-                    android:text="下载与存储"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/downloadStorageSetting"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:visibility="visible">
+                android:layout_marginTop="8dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="帮助与关于"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
+            <include android:id="@+id/refresh_tutorial" layout="@layout/cell_setting_open" />
 
-                    <ImageView
-                        android:id="@+id/downloadStorageSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <ImageView
-                        android:id="@+id/downloadStorageSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_download"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/downloadStorageSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="下载与存储"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/downloadStorageSetting_desc"
-                        app:layout_constraintEnd_toStartOf="@+id/downloadStorageSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/downloadStorageSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/downloadStorageSetting_desc"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="缓存路径、图片路径与相册显示"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/downloadStorageSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/downloadStorageSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/downloadStorageSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginStart="4dp"
-                    android:text="隐私与安全"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/privacySecuritySetting"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:visibility="visible">
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <ImageView
-                        android:id="@+id/privacySecuritySetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <ImageView
-                        android:id="@+id/privacySecuritySetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_person"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/privacySecuritySetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="隐私与安全"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/privacySecuritySetting_desc"
-                        app:layout_constraintEnd_toStartOf="@+id/privacySecuritySetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/privacySecuritySetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/privacySecuritySetting_desc"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="不留浏览记录、密码锁与图标伪装"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/privacySecuritySetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/privacySecuritySetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/privacySecuritySetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- 设置导入/导出（测28）：备份/恢复设置，可选附带 Cookie（强烈不建议） -->
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/backupSetting"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:visibility="visible">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:padding="12dp">
-
-                    <ImageView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_settings_videoinfo" />
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginStart="8dp"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="设置导入 / 导出"
-                            android:textSize="14sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="备份或恢复设置，导出可选附带 Cookie"
-                            android:textSize="11sp" />
-                    </LinearLayout>
-
-                    <ImageView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:src="@drawable/arrow_forward" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginStart="4dp"
-                    android:text="通知与后台"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/notificationBackgroundSetting"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:visibility="visible">
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <ImageView
-                        android:id="@+id/notificationBackgroundSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <ImageView
-                        android:id="@+id/notificationBackgroundSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_info"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/notificationBackgroundSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="通知与后台"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/notificationBackgroundSetting_desc"
-                        app:layout_constraintEnd_toStartOf="@+id/notificationBackgroundSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/notificationBackgroundSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/notificationBackgroundSetting_desc"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="动态/消息检查、记住退出页面与后台播放"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/notificationBackgroundSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/notificationBackgroundSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/notificationBackgroundSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginStart="4dp"
-                    android:text="更多"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/prefSetting"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:visibility="visible">
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <ImageView
-                        android:id="@+id/prefSetting_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <ImageView
-                        android:id="@+id/prefSetting_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_creative_center"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/prefSetting_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="偏好设置"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/prefSetting_desription"
-                        app:layout_constraintEnd_toStartOf="@+id/prefSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/prefSetting_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/prefSetting_desription"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="功能开关、视觉与动画选项"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/prefSetting_go"
-                        app:layout_constraintStart_toEndOf="@+id/prefSetting_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/prefSetting_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/laboratory"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <ImageView
-                        android:id="@+id/laboratory_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <ImageView
-                        android:id="@+id/laboratory_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_laboratory"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/laboratory_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="实验室"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/laboratory_desription"
-                        app:layout_constraintEnd_toStartOf="@+id/laboratory_go"
-                        app:layout_constraintStart_toEndOf="@+id/laboratory_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/laboratory_desription"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="不保证能用或者用于开发调试的功能"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/laboratory_go"
-                        app:layout_constraintStart_toEndOf="@+id/laboratory_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/laboratory_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/about"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <androidx.constraintlayout.widget.ConstraintLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content">
-
-                    <ImageView
-                        android:id="@+id/about_go"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="16dp"
-                        android:src="@drawable/arrow_forward"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <ImageView
-                        android:id="@+id/about_icon"
-                        android:layout_width="wrap_content"
-                        android:layout_height="0dp"
-                        android:layout_marginStart="8dp"
-                        android:adjustViewBounds="true"
-                        android:src="@drawable/icon_info"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintHeight_percent="0.4"
-                        app:layout_constraintStart_toStartOf="parent"
-                        app:layout_constraintTop_toTopOf="parent"
-                        app:layout_constraintVertical_bias="0.5" />
-
-                    <TextView
-                        android:id="@+id/about_title"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="10dp"
-                        android:ellipsize="end"
-                        android:lines="1"
-                        android:text="关于"
-                        android:textSize="14sp"
-                        app:layout_constraintBottom_toTopOf="@+id/about_desription"
-                        app:layout_constraintEnd_toStartOf="@+id/about_go"
-                        app:layout_constraintStart_toEndOf="@+id/about_icon"
-                        app:layout_constraintTop_toTopOf="parent" />
-
-                    <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
-                        android:id="@+id/about_desription"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginBottom="10dp"
-                        android:singleLine="true"
-                        android:text="版本号、开发团队、联系方式、开源信息"
-                        android:textSize="11sp"
-                        app:layout_constraintBottom_toBottomOf="parent"
-                        app:layout_constraintEnd_toStartOf="@+id/about_go"
-                        app:layout_constraintStart_toEndOf="@+id/about_icon"
-                        app:layout_constraintTop_toBottomOf="@+id/about_title" />
-
-                </androidx.constraintlayout.widget.ConstraintLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/refresh_tutorial"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginHorizontal="8dp"
-                    android:gravity="center_vertical"
-                    android:text="@string/pagename_tutorial_manager"
-                    android:textAlignment="textStart"
-                    android:textSize="13sp"
-                    tools:ignore="RtlCompat" />
-
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/test"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginHorizontal="8dp"
-                    android:gravity="center_vertical"
-                    android:text="功能测试"
-                    android:textAlignment="textStart"
-                    android:textSize="13sp"
-                    app:drawableEndCompat="@drawable/arrow_forward"
-                    tools:ignore="RtlCompat" />
-
-            </com.google.android.material.card.MaterialCardView>
-
+            <include android:id="@+id/about" layout="@layout/cell_setting_open" />
         </LinearLayout>
     </com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView>
-
 </RelativeLayout>
