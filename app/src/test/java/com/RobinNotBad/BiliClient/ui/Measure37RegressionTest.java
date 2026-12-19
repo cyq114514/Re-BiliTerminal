@@ -154,8 +154,8 @@ public class Measure37RegressionTest {
         assertTrue("SP 应有名称开关常量", sp.contains("QOOKIE_QUICK_LABELS"));
         String backup = readSource("util/SettingsBackupUtil.java");
         assertTrue("备份白名单应含名称开关", backup.contains("qookie_quick_labels"));
-        String setting = readSource("activity/settings/SettingQookiePageActivity.java");
-        assertTrue("设置页应有名称开关项", setting.contains("QOOKIE_QUICK_LABELS"));
+        String setting = readSource("activity/settings/SettingQookieQuickPanelActivity.java");
+        assertTrue("快捷面板设置页应有名称开关项", setting.contains("QOOKIE_QUICK_LABELS"));
     }
 
     @Test
@@ -176,8 +176,8 @@ public class Measure37RegressionTest {
         String backup = readSource("util/SettingsBackupUtil.java");
         assertTrue("备份白名单应含水平偏移", backup.contains("qookie_quick_offset_x"));
         assertTrue("备份白名单应含名称字号", backup.contains("qookie_quick_label_sp"));
-        String setting = readSource("activity/settings/SettingQookiePageActivity.java");
-        assertTrue("设置页应有水平偏移项", setting.contains("QOOKIE_QUICK_OFFSET_X"));
-        assertTrue("设置页应有名称字号项", setting.contains("QOOKIE_QUICK_LABEL_SP"));
+        String setting = readSource("activity/settings/SettingQookieQuickPanelActivity.java");
+        assertTrue("快捷面板设置页应有水平偏移项", setting.contains("QOOKIE_QUICK_OFFSET_X"));
+        assertTrue("快捷面板设置页应有名称字号项", setting.contains("QOOKIE_QUICK_LABEL_SP"));
     }
 }
