@@ -655,7 +655,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 
             itemView.setOnClickListener(v -> {
                 if (strings == null || strings.length == 0) return;
-                final int checked = current;
+                final int checked = currentIndex(SharedPreferencesUtil.getInt(settingSection.id, stored),
+                        values, mapped, strings.length);
                 new AdaptiveDialog.Builder(v.getContext())
                         .setTitle(settingSection.name)
                         .setSingleChoiceItems(strings, checked, (dialog, which) -> {
