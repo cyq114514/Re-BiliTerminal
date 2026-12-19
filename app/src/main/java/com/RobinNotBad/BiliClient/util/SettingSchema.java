@@ -97,6 +97,7 @@ public final class SettingSchema {
         number("dpi", 1f, 0.1, 10);
         for (String key : new String[]{"paddingH_percent", "paddingV_percent",
                 "other_paddingH_percent", "other_paddingV_percent"}) number(key, 0, 0, 30);
+        number(SharedPreferencesUtil.MYSPACE_GRID_COLUMNS, 3, 2, 3);
         number(ThemeManager.KEY_AMBIENT_PLACEMENT, 0, 0, 5);
         number(SharedPreferencesUtil.PLAYER_UI_STYLE, 0, 0, 2);
         number(SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA, 100, 0, 100);

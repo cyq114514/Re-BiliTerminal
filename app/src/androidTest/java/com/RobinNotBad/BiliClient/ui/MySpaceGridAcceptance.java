@@ -1,0 +1,108 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.text.Layout;
+import android.util.Base64;
+import android.util.Base64OutputStream;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import java.io.FileOutputStream;
+
+/** Offline fresh CI emulator only. The target is the real MySpaceActivity, not a fixture view. */
+public final class MySpaceGridAcceptance extends Instrumentation {
+    private int scale;
+    @Override public void onCreate(Bundle args) {
+        scale = Integer.parseInt(args.getString("scale"));
+        androidx.multidex.MultiDex.installInstrumentation(getContext(), getTargetContext());
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            verify();
+            result.putString("stream", "PASS myspace API19 scale=" + scale);
+            finish(Activity.RESULT_OK, result);
+        } catch (Throwable e) {
+            result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(e));
+            finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private void verify() throws Exception {
+        waitForIdleSync();
+        Context target = getTargetContext();
+        require(Build.VERSION.SDK_INT == 19 && ("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE))
+                && "com.RobinNotBad.BiliClient.re.test".equals(target.getPackageName()), "unexpected target");
+        SharedPreferences prefs = target.getSharedPreferences("default", 0);
+        require(prefs.getLong("mid", 0L) == 0L, "requires an empty test account");
+        require(prefs.edit().putBoolean("setup", true).putBoolean("disclaimer_shown", true)
+                .putBoolean("crash_report_enable", false).putBoolean("crash_report_asked", true)
+                .putBoolean("usage_stats_enable", false).putBoolean("update_check_on_start", false)
+                .putBoolean("async_inflate_enable", false).putBoolean("ui_disable_animation", true)
+                .putInt("update_log_seen_code", Integer.MAX_VALUE).putFloat("dpi", scale / 100f)
+                .putBoolean("myspace_round_buttons", true).putInt("myspace_grid_columns", 2)
+                .putBoolean("myspace_show_labels", true).commit(), "cannot set test preferences");
+        final Activity a = startActivitySync(new Intent().setClassName(target,
+                "com.RobinNotBad.BiliClient.activity.user.MySpaceActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        waitForIdleSync();
+        final Throwable[] problem = new Throwable[1];
+        long deadline = SystemClock.uptimeMillis() + 10000;
+        while (a.findViewById(id("follow")) == null && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50);
+        runOnMainSync(new Runnable() {
+            @Override public void run() {
+                try {
+                    require(a.getResources().getDisplayMetrics().densityDpi == 160 * scale / 100, "scale not applied");
+                    ViewGroup first = (ViewGroup) a.findViewById(id("follow")).getParent();
+                    require(first.getChildCount() == 2 && first.getChildAt(1).getId() == id("watchlater"), "not a two-column row");
+                    String[] entries = {"follow","watchlater","favorite","bangumi","history","creative","vip",
+                            "login_record","coin_log","exp_log","edit_sign","blacklist","logout"};
+                    for (String name : entries) {
+                        View card = a.findViewById(id(name));
+                        require(card != null && card.isClickable() && card.getWidth() > 0, "missing action: " + name);
+                        TextView label = (TextView) card.findViewById(id("btn_label"));
+                        Layout text = label.getLayout();
+                        require(text != null && text.getLineEnd(text.getLineCount()-1) == label.length() &&
+                                text.getLineBottom(text.getLineCount()-1) <= label.getHeight(), "truncated label: " + name);
+                        for (int i=0; i<text.getLineCount(); i++)
+                            require(text.getEllipsisCount(i) == 0 && text.getLineWidth(i) <= label.getWidth()+1,
+                                    "cropped label: " + name);
+                        ViewGroup box = (ViewGroup) label.getParent();
+                        View icon = box.getChildAt(0);
+                        require(icon.getWidth() > 0 && icon.getWidth() == icon.getHeight()
+                                && icon.getLeft() >= 0 && icon.getRight() <= box.getWidth(), "clipped icon: " + name);
+                        require(box.getWidth() <= card.getWidth(), "card too narrow: " + name);
+                    }
+                    // First complete row in viewport; screenshot should show actual grid rather than header.
+                    View follow = a.findViewById(id("follow"));
+                    follow.requestRectangleOnScreen(new Rect(0,0,follow.getWidth(),follow.getHeight()), true);
+                } catch (Throwable t) { problem[0] = t; }
+            }
+        });
+        if (problem[0] != null) throw new AssertionError(problem[0]);
+        waitForIdleSync();
+        SystemClock.sleep(200);
+        Bitmap screen = getUiAutomation().takeScreenshot();
+        require(screen != null && screen.getWidth() == 240 && screen.getHeight() == 240, "not a 240x240 framebuffer");
+        try (FileOutputStream f = target.openFileOutput("myspace-grid-" + scale + ".png.b64", 0);
+             Base64OutputStream out = new Base64OutputStream(f, Base64.NO_WRAP)) {
+            require(screen.compress(Bitmap.CompressFormat.PNG, 100, out), "could not encode screenshot");
+        } finally { screen.recycle(); }
+    }
+    private int id(String name) {
+        Context c = getTargetContext();
+        return c.getResources().getIdentifier(name, "id", c.getPackageName());
+    }
+    private static void require(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
+}

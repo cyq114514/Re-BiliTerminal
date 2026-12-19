@@ -1,0 +1,50 @@
+name: My Space grid on Android 4.4
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/src/main/java/**/MySpace*.java'
+      - 'app/src/main/res/layout/activity_myspace*.xml'
+      - 'app/src/androidTest/java/**/MySpaceGridAcceptance.java'
+      - 'scripts/ui/myspace-kitkat.sh'
+      - '.github/workflows/myspace-kitkat.yml'
+permissions:
+  contents: read
+concurrency:
+  group: myspace-grid-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  square:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: bash scripts/ci-prepare-sdk.sh && ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 19
+          arch: x86
+          target: default
+          profile: Nexus One
+          ram-size: 512M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash scripts/ui/myspace-kitkat.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: myspace-api19-square-240
+          path: myspace-evidence/
+          retention-days: 7
