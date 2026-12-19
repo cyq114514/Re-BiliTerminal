@@ -59,10 +59,12 @@
             android:paddingLeft="@dimen/activity_padding_horizontal"
             android:paddingRight="@dimen/activity_padding_horizontal">
 
+            <!-- 内容卡片：内边距、两侧留白与最大宽度由页面按可用宽度设置（见 VersionCodenameActivity） -->
             <LinearLayout
                 android:id="@+id/codename_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
                 android:orientation="vertical"
                 android:padding="8dp">
 
@@ -78,10 +80,10 @@
                     android:id="@+id/codename_illustration"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="16dp"
                     android:importantForAccessibility="no" />
 
-                <!-- 主标题保持单行；极小屏幕上自动缩小字号，避免横向溢出 -->
+                <!-- 主标题保持单行；字距在代码里拉开，极小屏幕上自动缩小字号避免横向溢出 -->
                 <TextView
                     android:id="@+id/codename_title"
                     android:layout_width="match_parent"
@@ -99,7 +101,7 @@
                     android:id="@+id/codename_subtitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="12dp"
                     android:gravity="center"
                     android:textSize="16sp" />
 
@@ -107,15 +109,14 @@
                     android:id="@+id/codename_divider"
                     android:layout_width="match_parent"
                     android:layout_height="@dimen/card_stroke_new"
-                    android:layout_marginTop="12dp" />
+                    android:layout_marginTop="16dp" />
 
                 <TextView
                     android:id="@+id/codename_message"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="16dp"
                     android:gravity="center"
-                    android:lineSpacingExtra="4dp"
                     android:textSize="14sp" />
 
                 <TextView

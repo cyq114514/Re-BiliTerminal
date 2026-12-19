@@ -103,7 +103,9 @@ public class VersionCodenameActivityTest {
     public void bindsVinlandFromRegistry() {
         try (ActivityController<VersionCodenameActivity> controller = launch(1)) {
             Activity page = idle(controller.get());
-            assertEquals("V I N L A N D", text(page, R.id.codename_title));
+            assertEquals("VINLAND", text(page, R.id.codename_title));
+            assertEquals("主标题用字距拉开，而不是在文案里塞空格", 0.18f,
+                    ((TextView) page.findViewById(R.id.codename_title)).getLetterSpacing(), 0f);
             assertEquals("文兰", text(page, R.id.codename_subtitle));
             assertEquals("在大海的彼端，\n是尚未抵达的理想之地。", text(page, R.id.codename_message));
             assertEquals("顶部版本信息读实际版本名", "RE-BILITERMINAL · " + BuildConfig.VERSION_NAME,
@@ -180,6 +182,56 @@ public class VersionCodenameActivityTest {
             assertPageHasHeight(page);
             assertEveryTextIsComplete(page);
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    public void regularWidthUsesTheAirierCardRhythm() {
+        //常规手机宽度：按参考图的留白节奏——卡片内边距 16dp、两侧再让 6dp
+        try (ActivityController<VersionCodenameActivity> controller = launch(1)) {
+            Activity page = idle(controller.get());
+            assertCardInsets(page, 16, 6);
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp-xhdpi")
+    public void wideScreenCapsTheCardAndCentersIt() {
+        //平板/横屏：卡片不超过最大宽度并居中，插画不会跟着无限放大
+        try (ActivityController<VersionCodenameActivity> controller = launch(1)) {
+            Activity page = idle(controller.get());
+            assertCardInsets(page, 16, 6);
+            View card = page.findViewById(R.id.codename_card);
+            assertEquals(dp(page, 336), card.getWidth());
+            ViewGroup column = (ViewGroup) card.getParent();
+            assertEquals("卡片在内容列里水平居中", (column.getWidth() - card.getWidth()) / 2,
+                    card.getLeft());
+            assertTrue("插画跟随卡片宽度", page.findViewById(R.id.codename_illustration).getWidth() <= card.getWidth());
+        }
+    }
+
+    @Test
+    public void compactWidthGivesTheSpaceBackToContent() {
+        //默认配置 192dp 宽（手表，或开了大字号的小屏手机）：留白收紧，宽度让给文字和插画
+        try (ActivityController<VersionCodenameActivity> controller = launch(1)) {
+            Activity page = idle(controller.get());
+            assertCardInsets(page, 8, 0);
+        }
+    }
+
+    @Test
+    public void titleTrackingFallsBackToSpacesWhereLetterSpacingIsUnavailable() {
+        TextView title = new TextView(ApplicationProvider.getApplicationContext());
+        title.setText("VINLAND");
+        VersionCodenameActivity.spreadTitleTracking(title, false);
+        assertEquals("V I N L A N D", title.getText().toString());
+        assertEquals("退回方案不动字号与字距属性", 0f, title.getLetterSpacing(), 0f);
+
+        title = new TextView(ApplicationProvider.getApplicationContext());
+        title.setText("VINLAND");
+        VersionCodenameActivity.spreadTitleTracking(title, true);
+        assertEquals("VINLAND", title.getText().toString());
+        assertEquals(0.18f, title.getLetterSpacing(), 0f);
     }
 
     @Test
@@ -273,6 +325,18 @@ public class VersionCodenameActivityTest {
     }
 
     /** 内容区必须真的有高度：顶栏之下是滚动区，滚动区里是内容列。 */
+    private static void assertCardInsets(Activity page, int paddingDp, int insetDp) {
+        View card = page.findViewById(R.id.codename_card);
+        assertEquals(dp(page, paddingDp), card.getPaddingLeft());
+        assertEquals(dp(page, paddingDp), card.getPaddingRight());
+        assertEquals(dp(page, paddingDp), card.getPaddingTop());
+        assertEquals(dp(page, paddingDp), card.getPaddingBottom());
+        ViewGroup.LayoutParams params = card.getLayoutParams();
+        assertTrue(params instanceof ViewGroup.MarginLayoutParams);
+        assertEquals(dp(page, insetDp), ((ViewGroup.MarginLayoutParams) params).leftMargin);
+        assertEquals(dp(page, insetDp), ((ViewGroup.MarginLayoutParams) params).rightMargin);
+    }
+
     private static void assertPageHasHeight(Activity page) {
         ViewGroup scroll = page.findViewById(R.id.scrollView);
         assertTrue("滚动区被压成了 0 高", scroll.getHeight() > 0);

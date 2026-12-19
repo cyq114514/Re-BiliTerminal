@@ -16,13 +16,16 @@
     <string name="codename_footer">Codename %1$03d · %2$s</string>
 
     <!-- 001 Vinland（文兰） -->
-    <string name="codename_001_title">V I N L A N D</string>
+    <!-- 主标题按普通写法登记，字距由代号页统一拉开：API 21 起用 letterSpacing，更早的系统用空格 -->
+    <string name="codename_001_title">VINLAND</string>
     <string name="codename_001_name_zh">文兰</string>
     <string name="codename_001_message">在大海的彼端，\n是尚未抵达的理想之地。</string>
     <string name="codename_001_inspiration">Vinland Saga（冰海战记）</string>
 
-    <!-- 文兰主题配色：低饱和度深海蓝；代号页只用这一组颜色，不跟随应用主题 -->
-    <color name="codename_001_page">#101820</color>
+    <!-- 文兰主题配色：低饱和度深海蓝；代号页只用这一组颜色，不跟随应用主题。
+         页面底色比推荐值 #101820 再压深几级：卡片 #111A21 与 #101820 只差 1～2 级，实际看不出卡片，
+         参考图里卡片是可见的 -->
+    <color name="codename_001_page">#0C1217</color>
     <color name="codename_001_card">#111A21</color>
     <color name="codename_001_title">#E3EAF0</color>
     <color name="codename_001_secondary">#A5B8C8</color>

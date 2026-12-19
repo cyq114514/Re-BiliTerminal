@@ -28,7 +28,7 @@
 
 ## 新增一个代号
 
-1. [`values/codename.xml`](app/src/main/res/values/codename.xml)：追加一组 `codename_NNN_*` 文案与配色。
+1. [`values/codename.xml`](app/src/main/res/values/codename.xml)：追加一组 `codename_NNN_*` 文案与配色（主标题按普通写法登记，如 `VINLAND`；字距由代号页统一拉开）。
 2. [`VersionCodenames.TABLE`](app/src/main/java/com/RobinNotBad/BiliClient/util/VersionCodenames.java)：加一行（编号、英文代号、版本周期 major.minor、资源 id、插画标识）。
 3. 需要新插画时实现一个 Canvas 自绘 View，并在 `VersionCodenameActivity.createIllustration` 登记标识；沿用现有插画则直接填已有标识。
 4. 在本文件追加档案。

@@ -2,7 +2,9 @@ package com.RobinNotBad.BiliClient.activity.settings;
 
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -36,6 +38,10 @@ public class VersionCodenameActivity extends BaseActivity {
 
     /** 内容淡入时长 */
     private static final int FADE_IN_MS = 180;
+    /** 可用宽度不到这个数（手表、开了大字号的手机）时用紧凑留白，把宽度让给文字和插画 */
+    private static final int COMPACT_WIDTH_DP = 300;
+    /** 主标题字距（em） */
+    private static final float TITLE_LETTER_SPACING = 0.18f;
 
     private View content;
 
@@ -93,8 +99,25 @@ public class VersionCodenameActivity extends BaseActivity {
         GradientDrawable cardBackground = new GradientDrawable();
         cardBackground.setCornerRadius(getResources().getDimension(R.dimen.card_round_new));
         cardBackground.setColor(color(palette.card));
+        //留白：常规屏幕按参考图的节奏（卡片内边距 16dp、两侧再让 6dp）；手表和大字号下可用宽度
+        //变小，收成紧凑版，把宽度让给文字和插画
+        boolean compact = widthDp() < COMPACT_WIDTH_DP;
+        int cardPadding = getResources().getDimensionPixelSize(compact
+                ? R.dimen.codename_card_padding_compact : R.dimen.codename_card_padding);
+        int cardInset = compact ? 0 : getResources().getDimensionPixelSize(R.dimen.codename_card_inset);
         View card = findViewById(R.id.codename_card);
         card.setBackground(cardBackground);
+        card.setPadding(cardPadding, cardPadding, cardPadding, cardPadding);
+        ViewGroup.LayoutParams cardParams = card.getLayoutParams();
+        if (cardParams instanceof ViewGroup.MarginLayoutParams) {
+            //平板与横屏不让卡片（连同插画）无限拉宽，超过最大宽度后居中
+            int columnWidth = getResources().getDisplayMetrics().widthPixels
+                    - 2 * sideInset - 2 * getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+            cardParams.width = Math.min(columnWidth - 2 * cardInset,
+                    getResources().getDimensionPixelSize(R.dimen.codename_card_max_width));
+            ((ViewGroup.MarginLayoutParams) cardParams).setMargins(cardInset, 0, cardInset, 0);
+            card.setLayoutParams(cardParams);
+        }
 
         TextView caption = findViewById(R.id.codename_caption);
         caption.setText(getString(R.string.codename_caption, BuildConfig.VERSION_NAME));
@@ -112,6 +135,7 @@ public class VersionCodenameActivity extends BaseActivity {
         TextView title = findViewById(R.id.codename_title);
         title.setText(codename.titleRes);
         title.setTextColor(color(palette.title));
+        spreadTitleTracking(title, Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP);
 
         TextView subtitle = findViewById(R.id.codename_subtitle);
         subtitle.setText(codename.nameZhRes);
@@ -122,6 +146,9 @@ public class VersionCodenameActivity extends BaseActivity {
         TextView message = findViewById(R.id.codename_message);
         message.setText(codename.messageRes);
         message.setTextColor(color(palette.message));
+        //寄语行距：常规宽度下两句之间留出参考图那种空行感；窄屏上句子自己会折行，收紧行距免得散
+        message.setLineSpacing(0f, getResources().getDimension(compact
+                ? R.dimen.codename_line_gap_compact : R.dimen.codename_line_gap));
 
         TextView footer = findViewById(R.id.codename_footer);
         footer.setText(getString(R.string.codename_footer, codename.number, codename.name));
@@ -129,6 +156,27 @@ public class VersionCodenameActivity extends BaseActivity {
 
         //淡入只作用于滚动内容这一列，顶栏照常出现
         content = card.getParent() instanceof View ? (View) card.getParent() : card;
+    }
+
+    /** 主标题拉开字距；API 21 起用真正的 letterSpacing，更早的系统没有这个属性，退回用空格撑开。 */
+    static void spreadTitleTracking(TextView title, boolean letterSpacingSupported) {
+        if (letterSpacingSupported) {
+            title.setLetterSpacing(TITLE_LETTER_SPACING);
+            return;
+        }
+        CharSequence text = title.getText();
+        StringBuilder spaced = new StringBuilder(text.length() * 2);
+        for (int i = 0; i < text.length(); i++) {
+            if (i > 0) spaced.append(' ');
+            spaced.append(text.charAt(i));
+        }
+        title.setText(spaced);
+    }
+
+    /** 当前界面缩放下的可用宽度（dp）：UI 缩放靠放大 density 实现，所以要用像素除以 density。 */
+    private int widthDp() {
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        return Math.round(metrics.widthPixels / metrics.density);
     }
 
     /** 绘制实现标识 → 插画视图；登记了未知标识时不画插画，其余内容照常展示。 */

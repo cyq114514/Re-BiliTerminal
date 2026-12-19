@@ -39,7 +39,8 @@ public class VinlandSeaView extends View {
     private static final int HULL = 0xFF101820;
     private static final int SAIL = 0xFFD2D6D6;
     private static final int WAVE = 0x3DA5B8C8;
-    private static final int DECK = 0x66A5B8C8;
+    /** 船身下那道反光 */
+    private static final int GLINT = 0x66A5B8C8;
 
     private final Paint sky = new Paint();
     private final Paint sea = new Paint();
@@ -49,7 +50,7 @@ public class VinlandSeaView extends View {
     private final Paint sail = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hull = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mast = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint deck = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint wave = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path farRange = new Path();
     private final Path nearRange = new Path();
@@ -84,56 +85,61 @@ public class VinlandSeaView extends View {
         mast.setStyle(Paint.Style.STROKE);
         mast.setStrokeWidth(3.5f);
         mast.setColor(HULL);
-        deck.setStyle(Paint.Style.STROKE);
-        deck.setStrokeWidth(2f);
-        deck.setColor(DECK);
+        glint.setStyle(Paint.Style.STROKE);
+        glint.setStrokeWidth(2f);
+        glint.setColor(GLINT);
         wave.setStyle(Paint.Style.STROKE);
         wave.setStrokeWidth(2f);
         wave.setColor(WAVE);
         wave.setStrokeCap(Paint.Cap.ROUND);
 
-        //近处的山（左）：两座峰之后落到海平线
-        nearRange.moveTo(0f, 318f);
-        nearRange.lineTo(168f, 245f);
-        nearRange.lineTo(250f, 316f);
-        nearRange.lineTo(335f, 272f);
-        nearRange.lineTo(500f, HORIZON);
+        //左边的山两层：后面一层更淡、更高，从前面的峰谷间露出来；前面的山更近、更暗
+        farRange.moveTo(0f, 300f);
+        farRange.lineTo(150f, 250f);
+        farRange.lineTo(262f, 296f);
+        farRange.lineTo(400f, 262f);
+        farRange.lineTo(580f, HORIZON);
+        farRange.lineTo(0f, HORIZON);
+        farRange.close();
+        nearRange.moveTo(0f, 292f);
+        nearRange.lineTo(103f, 254f);
+        nearRange.lineTo(178f, 318f);
+        nearRange.lineTo(216f, 265f);
+        nearRange.lineTo(300f, 322f);
+        nearRange.lineTo(361f, 282f);
+        nearRange.lineTo(551f, HORIZON);
         nearRange.lineTo(0f, HORIZON);
         nearRange.close();
-        //远处的山（右）：更平缓、被天光洗淡
-        farRange.moveTo(620f, HORIZON);
+        //右边的山只有一层，更平缓、离得更远
+        farRange.moveTo(640f, HORIZON);
         farRange.lineTo(745f, 297f);
         farRange.lineTo(862f, 272f);
         farRange.lineTo(935f, 288f);
         farRange.lineTo(DESIGN_WIDTH, 300f);
         farRange.lineTo(DESIGN_WIDTH, HORIZON);
         farRange.close();
-        //孤帆：船身、桅杆与挂在桅杆左侧的三角帆
-        sailShape.moveTo(500f, 242f);
-        sailShape.lineTo(500f, 386f);
-        sailShape.lineTo(420f, 386f);
+        //孤帆：桅杆在船身偏左，三角帆挂在桅杆右侧，船身落在离海平线不远的海面上
+        sailShape.moveTo(503f, 266f);
+        sailShape.lineTo(503f, 378f);
+        sailShape.lineTo(586f, 378f);
         sailShape.close();
-        hullShape.moveTo(428f, 390f);
-        hullShape.lineTo(572f, 390f);
-        hullShape.quadTo(556f, 404f, 516f, 406f);
-        hullShape.lineTo(484f, 406f);
-        hullShape.quadTo(444f, 404f, 428f, 390f);
+        hullShape.moveTo(436f, 404f);
+        hullShape.lineTo(564f, 404f);
+        hullShape.quadTo(548f, 417f, 506f, 418f);
+        hullShape.lineTo(494f, 418f);
+        hullShape.quadTo(452f, 417f, 436f, 404f);
         hullShape.close();
-        //海浪：几段浅色的短弧线
-        waveLines.moveTo(28f, 374f);
-        waveLines.quadTo(92f, 367f, 162f, 374f);
-        waveLines.moveTo(96f, 400f);
-        waveLines.quadTo(176f, 393f, 262f, 400f);
-        waveLines.moveTo(150f, 428f);
-        waveLines.quadTo(244f, 421f, 346f, 428f);
-        waveLines.moveTo(396f, 448f);
-        waveLines.quadTo(500f, 441f, 596f, 448f);
-        waveLines.moveTo(632f, 384f);
-        waveLines.quadTo(712f, 377f, 792f, 384f);
-        waveLines.moveTo(720f, 414f);
-        waveLines.quadTo(812f, 407f, 906f, 414f);
-        waveLines.moveTo(822f, 444f);
-        waveLines.quadTo(900f, 438f, 972f, 444f);
+        //海浪：几段浅色的短弧线，左侧三道由近及远，右侧两道更低
+        waveLines.moveTo(28f, 362f);
+        waveLines.quadTo(80f, 355f, 132f, 362f);
+        waveLines.moveTo(140f, 374f);
+        waveLines.quadTo(195f, 367f, 250f, 374f);
+        waveLines.moveTo(265f, 392f);
+        waveLines.quadTo(322f, 385f, 378f, 392f);
+        waveLines.moveTo(640f, 430f);
+        waveLines.quadTo(706f, 423f, 772f, 430f);
+        waveLines.moveTo(810f, 452f);
+        waveLines.quadTo(856f, 446f, 902f, 452f);
     }
 
     @Override
@@ -169,15 +175,16 @@ public class VinlandSeaView extends View {
         canvas.clipPath(clip);
         canvas.scale(width / DESIGN_WIDTH, height / DESIGN_HEIGHT);
         canvas.drawRect(0f, 0f, DESIGN_WIDTH, HORIZON, sky);
-        canvas.drawCircle(760f, 150f, 70f, moon);
+        canvas.drawCircle(762f, 146f, 66f, moon);
         canvas.drawPath(farRange, mountainFar);
         canvas.drawPath(nearRange, mountainNear);
         canvas.drawRect(0f, HORIZON, DESIGN_WIDTH, DESIGN_HEIGHT, sea);
         canvas.drawPath(waveLines, wave);
         canvas.drawPath(sailShape, sail);
-        canvas.drawLine(500f, 238f, 500f, 394f, mast);
+        canvas.drawLine(500f, 258f, 500f, 412f, mast);
         canvas.drawPath(hullShape, hull);
-        canvas.drawLine(434f, 389f, 566f, 389f, deck);
+        //船身下的一道反光
+        canvas.drawLine(452f, 425f, 548f, 425f, glint);
         canvas.restore();
     }
 }

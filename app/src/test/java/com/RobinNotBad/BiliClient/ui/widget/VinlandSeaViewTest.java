@@ -65,15 +65,17 @@ public class VinlandSeaViewTest {
         Bitmap bitmap = Bitmap.createBitmap(1000, 500, Bitmap.Config.ARGB_8888);
         view.draw(new Canvas(bitmap));
 
-        assertColor("月亮", 0xFFD5D2BA, bitmap.getPixel(760, 150));
-        assertColor("船帆", 0xFFD2D6D6, bitmap.getPixel(470, 330));
-        assertColor("船身", 0xFF101820, bitmap.getPixel(500, 398));
+        assertColor("月亮", 0xFFD5D2BA, bitmap.getPixel(762, 146));
+        assertColor("船帆挂在桅杆右侧", 0xFFD2D6D6, bitmap.getPixel(520, 300));
+        assertColor("船身", 0xFF101820, bitmap.getPixel(500, 411));
         assertColor("近处的山", 0xFF344B5C, bitmap.getPixel(80, 300));
-        assertColor("远处的山", 0xFF526F8C, bitmap.getPixel(880, 300));
+        assertColor("远处左边的山从近山的峰谷间露出", 0xFF526F8C, bitmap.getPixel(150, 268));
+        assertColor("远处左边的山（第二处）", 0xFF526F8C, bitmap.getPixel(400, 275));
+        assertColor("远处右边的山", 0xFF526F8C, bitmap.getPixel(880, 300));
         assertColor("海面", 0xFF233D50, bitmap.getPixel(60, 480));
-        //渐变两端：顶端与页面同色，海平线上方最亮
+        //渐变两端：顶端与卡片同色系，海平线上方最亮（x=610 这一段没有山）
         assertColor("天空顶端", 0xFF101820, bitmap.getPixel(560, 2));
-        assertColor("海平线上方", 0xFF69869D, bitmap.getPixel(560, 338));
+        assertColor("海平线上方", 0xFF69869D, bitmap.getPixel(610, 338));
         //小圆角：四个角之外基本透明（留出抗锯齿边缘），紧挨圆角的中点基本不透明
         assertTrue("左上角应在圆角外：" + Integer.toHexString(bitmap.getPixel(0, 0)),
                 (bitmap.getPixel(0, 0) >>> 24) <= 0x40);
@@ -90,7 +92,7 @@ public class VinlandSeaViewTest {
         Bitmap bitmap = Bitmap.createBitmap(280, 140, Bitmap.Config.ARGB_8888);
         view.draw(new Canvas(bitmap));
         assertColor("月亮随画面缩放", 0xFFD5D2BA, bitmap.getPixel(213, 42));
-        assertColor("船帆随画面缩放", 0xFFD2D6D6, bitmap.getPixel(132, 92));
+        assertColor("船帆随画面缩放", 0xFFD2D6D6, bitmap.getPixel(151, 98));
         assertColor("海面随画面缩放", 0xFF233D50, bitmap.getPixel(17, 135));
     }
 
