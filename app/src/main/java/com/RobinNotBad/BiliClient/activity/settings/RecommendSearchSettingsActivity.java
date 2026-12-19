@@ -7,6 +7,7 @@ import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.RecommendationLayout;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +24,9 @@ public class RecommendSearchSettingsActivity extends RefreshListActivity {
         final List<SettingSection> sectionList = new ArrayList<>() {
             {
                 add(new SettingSection("title", "首页推荐", "", "", ""));
+                add(new SettingSection("choose_dialog", "推荐页卡片布局", RecommendationLayout.KEY,
+                        "只影响首页推荐，返回推荐页生效。跟随原设置时沿用已有列数和封面样式。",
+                        String.valueOf(RecommendationLayout.FOLLOW), new String[]{"跟随原设置", "单列大卡", "双列卡片"}));
                 add(new SettingSection("switch", "首页使用app端推荐", RecommendApi.KEY_APP_RECOMMEND,
                         "默认使用 app 端推荐（相关性更好）；若观感不符预期，可关闭改用 web 端推荐", "true"));
                 add(new SettingSection("input_string", "推荐请求设备标识", AppBuvid.KEY,

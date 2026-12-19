@@ -25,7 +25,8 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
 
     @Override public void onCreate(Bundle args) {
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
-        if (args != null && "settings".equals(args.getString("suite"))) {
+        if (args != null && ("settings".equals(args.getString("suite"))
+                || "recommend-cards".equals(args.getString("suite")))) {
             settingsArgs = args;
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
@@ -38,6 +39,12 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (settingsArgs != null && "recommend-cards".equals(settingsArgs.getString("suite"))) {
+                new RecommendCardsAcceptance(this).run(settingsArgs);
+                result.putString("stream", "PASS recommendation cards SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (settingsArgs != null) {
                 new SettingsAcceptance(this).run(settingsArgs);
                 result.putString("stream", "PASS settings SDK " + Build.VERSION.SDK_INT);

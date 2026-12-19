@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stack metadata below the image: on a 240 px watch two cards must not compete
+     for a horizontal text row. Explicit margins also work on API 19. -->
+<com.RobinNotBad.BiliClient.ui.widget.WearEdgeCardView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/cardView" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:layout_marginLeft="2dp" android:layout_marginRight="2dp"
+    android:layout_marginTop="@dimen/list_margin_vertical" android:layout_marginBottom="@dimen/list_margin_vertical"
+    app:cardElevation="0dp" app:cardPreventCornerOverlap="false">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical">
+        <FrameLayout android:id="@+id/grid_cover_frame" android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+            <com.RobinNotBad.BiliClient.ui.widget.RatioImageView
+                android:id="@+id/img_cover" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:scaleType="centerCrop"
+                android:src="@mipmap/placeholder" app:coverRatio="1.6"/>
+            <TextView android:id="@+id/text_duration" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_gravity="bottom|end"
+                android:background="@color/scrim_black" android:textColor="@android:color/white"
+                android:singleLine="true" android:ellipsize="end" android:textSize="10sp"
+                android:paddingLeft="2dp" android:paddingRight="2dp" android:visibility="gone"/>
+        </FrameLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:padding="3dp">
+            <TextView android:id="@+id/text_title" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="2"
+                android:textSize="12sp"/>
+            <TextView android:id="@+id/text_upname" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1"
+                android:alpha="0.8" android:textSize="11sp"/>
+            <TextView android:id="@+id/text_viewcount" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1"
+                android:alpha="0.8" android:textSize="11sp"/>
+        </LinearLayout>
+    </LinearLayout>
+</com.RobinNotBad.BiliClient.ui.widget.WearEdgeCardView>

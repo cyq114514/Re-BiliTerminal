@@ -27,6 +27,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
+import com.RobinNotBad.BiliClient.util.RecommendationLayout;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 
@@ -47,14 +48,14 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     /** 搜索结果命中词高亮：只影响标题渲染，其它列表为 null */
     private String highlightKeyword;
     private final boolean recommendationPage;
-    private boolean coverStyle;
+    private int cardType; // 0: original row, 1: existing full cover, 2: compact grid tile
     private int coverTitleSize;
     private int attachedLists;
     private SharedPreferences coverPreferences;
     private final Handler coverHandler = new Handler(Looper.getMainLooper());
     private final Runnable syncCover = this::syncCoverStyle;
     private final SharedPreferences.OnSharedPreferenceChangeListener coverListener = (prefs, key) -> {
-        if (key == null || SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE.equals(key)
+        if (key == null || RecommendationLayout.KEY.equals(key) || SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE.equals(key)
                 || SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND.equals(key)
                 || SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE.equals(key)) {
             // Coalesce preference imports/resets and don't notify during RecyclerView layout.
@@ -117,21 +118,26 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
         this.context = context;
         this.videoCardList = videoCardList;
         this.recommendationPage = recommendationPage;
-        coverStyle = readCoverStyle();
+        cardType = readCardType();
         coverTitleSize = VideoCardHolder.coverTitleSize();
     }
 
-    private boolean readCoverStyle() {
+    private int readCardType() {
+        if (recommendationPage) {
+            int mode = RecommendationLayout.current();
+            if (mode == RecommendationLayout.TWO_COLUMNS) return 2;
+            if (mode == RecommendationLayout.LARGE) return 1;
+        }
         return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false)
                 && (recommendationPage || !SharedPreferencesUtil.getBoolean(
-                        SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false));
+                        SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false)) ? 1 : 0;
     }
 
     private void syncCoverStyle() {
-        boolean newStyle = readCoverStyle();
+        int newType = readCardType();
         int newSize = VideoCardHolder.coverTitleSize();
-        boolean changed = coverStyle != newStyle || (newStyle && coverTitleSize != newSize);
-        coverStyle = newStyle;
+        boolean changed = cardType != newType || (newType == 1 && coverTitleSize != newSize);
+        cardType = newType;
         coverTitleSize = newSize;
         if (changed) notifyDataSetChanged();
     }
@@ -159,7 +165,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
 
     @Override
     public int getItemViewType(int position) {
-        return coverStyle ? 1 : 0;
+        return cardType;
     }
 
     public void setOnLongClickListener(OnItemLongClickListener listener) {
@@ -174,7 +180,7 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
     @NonNull
     @Override
     public VideoCardHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        int layout = viewType == 1 ? R.layout.cell_video_list_cover : R.layout.cell_video_list;
+        int layout = viewType == 2 ? R.layout.cell_recommend_grid : viewType == 1 ? R.layout.cell_video_list_cover : R.layout.cell_video_list;
         View view = LayoutInflater.from(this.context).inflate(layout, parent, false);
         return new VideoCardHolder(view);
     }
