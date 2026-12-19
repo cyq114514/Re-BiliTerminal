@@ -46,6 +46,22 @@ public class PlaybackStartupTest {
         assertEquals(0, timeouts);
     }
 
+    @Test public void nativeResourceFailureCancelsTimeoutWithoutAutomaticRetry() {
+        startup.watch(() -> timeouts++);
+        assertFalse(startup.submitNativePrepare(() -> { throw new OutOfMemoryError(); }));
+        advance(30_000);
+        assertEquals(0, timeouts);
+        assertFalse(startup.takeRetry());
+        startup.reset();
+        assertTrue(startup.submitNativePrepare(() -> {}));
+        assertTrue(startup.takeRetry());
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void nativeIllegalStateStillReachesExistingErrorHandling() {
+        startup.submitNativePrepare(() -> { throw new IllegalStateException(); });
+    }
+
     @Test public void fallbackDoesNotLoopAndNextStartGetsItsOwnBudget() {
         assertTrue(startup.takeRetry());
         startup.watch(() -> timeouts++);
