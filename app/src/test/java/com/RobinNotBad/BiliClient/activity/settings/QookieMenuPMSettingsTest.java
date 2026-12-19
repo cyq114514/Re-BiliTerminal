@@ -27,8 +27,12 @@ public class QookieMenuPMSettingsTest {
     private static Context ctx() { return ApplicationProvider.getApplicationContext(); }
 
     private static boolean hasId(List<SettingSection> s, String id) {
-        for (SettingSection x : s) if (x.id != null && x.id.equals(id)) return true;
-        return false;
+        return firstWithId(s, id) != null;
+    }
+
+    private static SettingSection firstWithId(List<SettingSection> s, String id) {
+        for (SettingSection x : s) if (x.id != null && x.id.equals(id)) return x;
+        return null;
     }
 
     @Test
@@ -48,7 +52,9 @@ public class QookieMenuPMSettingsTest {
         //测33：原「菜单页豁免界面边距」开关已删除——qookie 主题启用时自动豁免边距与 density
         assertFalse("旧菜单边距豁免开关应已移除",
                 hasId(s, SharedPreferencesUtil.QOOKIE_MENU_PADDING_EXEMPT));
-        assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_MENU_STYLE));
+        SettingSection style = firstWithId(s, SharedPreferencesUtil.QOOKIE_MENU_STYLE);
+        assertTrue("菜单样式项应存在", style != null);
+        assertTrue("菜单样式应改为开关式(switch_int)，不再手输数值", "switch_int".equals(style.type));
         //按钮顺序复用已有排序设置页
         assertTrue(hasId(s, com.RobinNotBad.BiliClient.activity.settings.SortSettingActivity.class.getName()));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_MENU_HIDE_CONTENT));

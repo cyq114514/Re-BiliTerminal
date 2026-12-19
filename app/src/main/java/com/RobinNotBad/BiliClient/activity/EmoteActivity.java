@@ -43,8 +43,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 public class EmoteActivity extends BaseActivity {
+
+    //提升为字段：rotaryScrollScope 需要锁定当前表情页的 RecyclerView
+    private ViewPager viewPager;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -53,7 +58,7 @@ public class EmoteActivity extends BaseActivity {
 
         View loading = findViewById(R.id.loading);
         TabLayout tabLayout = findViewById(R.id.tl_tab);
-        ViewPager viewPager = findViewById(R.id.viewPager);
+        viewPager = findViewById(R.id.viewPager);
         //新版美学下纯黑条会压掉氛围层：改透明跟随页面底色（批次6/一致性）
         tabLayout.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         RecyclerView.OnScrollListener onScrollListener = new RecyclerView.OnScrollListener() {
@@ -209,6 +214,9 @@ public class EmoteActivity extends BaseActivity {
 
         final List<EmotePackage> emotes;
         final FragmentHandler handler;
+        //表冠滚动：记录已实例化的页，供 rotaryScrollScope 锁定当前表情网格。
+        //FragmentPagerAdapter 会复用同 tag 实例，instantiateItem 返回的就是实际附加的那个 fragment。
+        private final Map<Integer, Fragment> instantiatedFragments = new HashMap<>();
 
         public PagerAdapter(@NonNull FragmentManager fm, List<EmotePackage> emotes, FragmentHandler handler) {
             super(fm, BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT);
@@ -222,6 +230,26 @@ public class EmoteActivity extends BaseActivity {
             return handler.handleCreateFragment(EmoteFragment.newInstance(emotes.get(position)));
         }
 
+        @NonNull
+        @Override
+        public Object instantiateItem(@NonNull ViewGroup container, int position) {
+            Fragment fragment = (Fragment) super.instantiateItem(container, position);
+            instantiatedFragments.put(position, fragment);
+            return fragment;
+        }
+
+        @Override
+        public void destroyItem(@NonNull ViewGroup container, int position, @NonNull Object object) {
+            instantiatedFragments.remove(position);
+            super.destroyItem(container, position, object);
+        }
+
+        /** 当前已实例化的页；首次布局未完成时为 null，调用方需回退到 loading。 */
+        @Nullable
+        Fragment getFragment(int position) {
+            return instantiatedFragments.get(position);
+        }
+
         @Override
         public int getCount() {
             //兜底：调用方已拦住空面板，这里仍按空安全处理，避免再次把 null 抛给 ViewPager
@@ -231,6 +259,21 @@ public class EmoteActivity extends BaseActivity {
         interface FragmentHandler {
             Fragment handleCreateFragment(EmoteFragment origin);
         }
+    }
+
+    /**
+     * 表冠滚动范围锁定到当前表情页：EmoteActivity 是 ViewPager + 多 fragment，
+     * 若不锁定，基类的 findScrollTarget 会深度优先滚到预加载的离屏页（不是用户正在看的网格）。
+     * 返回当前 fragment 的 view（含其 RecyclerView），未就绪时回退 loading，绝不滚离屏页。
+     */
+    @Nullable
+    @Override
+    protected View rotaryScrollScope() {
+        if (viewPager == null || !(viewPager.getAdapter() instanceof PagerAdapter)) return null;
+        PagerAdapter adapter = (PagerAdapter) viewPager.getAdapter();
+        Fragment active = adapter.getFragment(viewPager.getCurrentItem());
+        View activeView = active == null ? null : active.getView();
+        return activeView != null ? activeView : findViewById(R.id.loading);
     }
 
     public static class EmoteFragment extends Fragment {

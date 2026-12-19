@@ -221,6 +221,11 @@ public class BaseActivity extends AppCompatActivity {
      * 查询失败返回 false：Classic 覆盖层与氛围背景的排除口径都以"明确命中"为准，
      * 失败时维持各自原本的保守行为（覆盖层照加 / 氛围背景不装）。
      */
+    /** qookie 主菜单（轮盘页）：用类名判断，避免基类依赖具体 Activity。 */
+    protected boolean isMenuActivity() {
+        return getClass().getName().endsWith(".MenuActivity");
+    }
+
     private boolean isNoSwipeThemedPage() {
         String key = getClass().getName();
         Boolean cached = noSwipeThemeCache.get(key);
@@ -774,7 +779,9 @@ public class BaseActivity extends AppCompatActivity {
     public boolean dispatchTouchEvent(MotionEvent ev) {
         //测37：右缘左滑快捷面板（qookie 弧形，替换旧 2×2 面板）。只在非沉浸页旁听，
         //GestureDetector 不消费事件，页面原有横滑/返回手势不受影响。
-        if (!isNoSwipeThemedPage()
+        //qookie 主菜单（轮盘页）不再旁听右缘左滑：轮盘自身有翻页/点击手势，
+        //快捷面板若在菜单弹出会与之冲突；按键呼出路径由 showQuickPanel 守卫兜底。
+        if (!isMenuActivity() && !isNoSwipeThemedPage()
                 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false)) {
             if (quickSwipeDetector == null) {
                 quickSwipeDetector = new GestureDetector(this, new QuickSwipeListener());
@@ -815,6 +822,8 @@ public class BaseActivity extends AppCompatActivity {
 
     /** 展示 qookie 弧形快捷面板：懒加载挂到 DecorView 顶层，按配置重建动作。 */
     private void showQuickPanel() {
+        //主菜单（轮盘页）禁止弹出：右缘左滑与按键呼出两条路径都经此守卫兜底。
+        if (isMenuActivity()) return;
         if (isQuickPanelShowing() || isFinishing()) return;
         try {
             ViewGroup decor = (ViewGroup) getWindow().getDecorView();
