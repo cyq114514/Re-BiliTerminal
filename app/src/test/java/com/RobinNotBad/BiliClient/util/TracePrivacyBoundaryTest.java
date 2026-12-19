@@ -23,20 +23,20 @@ public final class TracePrivacyBoundaryTest {
    .addInterceptor(c->new Response.Builder().request(c.request()).code(200).message("OK")
     .header("Content-Type","application/json").protocol(Protocol.HTTP_1_1).body(body).build()).build();
   Logu.w("fixture","unrelated-business-fixture");
-  Request request=new Request.Builder().url("https://api.bilibili.com/private-fixture?keyword=search-fixture")
+  Request request=new Request.Builder().url("https://api.example.invalid/private-fixture?keyword=search-fixture")
     .header("X-Test","header-fixture").post(RequestBody.create(MediaType.parse("text/plain"),"request-fixture")).build();
   try (Response res=client.newCall(request).execute()) {
    assertEquals("Tracing cannot even request the response source",0,sourceAccess.get());
    assertEquals("reply-fixture",res.body().string());
   }
   String snapshot=Logu.ringSnapshot();
-  assertTrue(snapshot,snapshot.contains("status=200") && snapshot.contains("https://api.bilibili.com"));
+  assertTrue(snapshot,snapshot.contains("status=200") && snapshot.contains("https://api.example.invalid"));
   for(String marker:new String[]{"private-fixture","search-fixture","request-fixture","reply-fixture","header-fixture","unrelated-business-fixture"})
    assertFalse("Must never export "+marker,snapshot.contains(marker));
  }
  @Test public void errorsKeepClassButDiscardDetails() throws Exception {
   OkHttpClient c=new OkHttpClient.Builder().addInterceptor(new HttpTraceInterceptor()).addInterceptor(chain->{throw new IOException("diagnostic-fixture");}).build();
-  try {c.newCall(new Request.Builder().url("https://api.bilibili.com/").build()).execute(); fail();}
+  try {c.newCall(new Request.Builder().url("https://api.example.invalid/").build()).execute(); fail();}
   catch(IOException expected) {assertEquals("diagnostic-fixture",expected.getMessage());}
   String s=Logu.ringSnapshot();
   assertTrue(s,s.contains("err=IOException"));assertFalse(s,s.contains("diagnostic-fixture"));
