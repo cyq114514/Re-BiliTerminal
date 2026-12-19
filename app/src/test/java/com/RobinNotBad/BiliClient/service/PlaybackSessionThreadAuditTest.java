@@ -7,37 +7,40 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.junit.Assume;
+import okhttp3.OkHttpClient;
+
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 
 /**
- * 诊断/复现测试（UI 卡死与 ANR 专项审计，2026-12-20）：逐个 DASH 会话创建并关闭
- * {@link DashPlaybackProxy} 后，统计关闭后仍然存活的线程。
+ * 诊断/回归测试（UI 卡死与 ANR 专项审计 2026-12-20）：逐个 DASH 会话创建并关闭
+ * {@link DashPlaybackProxy} 后，验证每个会话独占的 OkHttpClient 连接池随 close 被驱逐、
+ * accept/worker 线程退出。
  *
  * <p>背景：每个 DASH 会话都会新建一个 {@code DashPlaybackProxy}，它持有自己的
- * {@code OkHttpClient}（独立 ConnectionPool）。{@code close()} 关闭监听端口、
- * 取消在途调用并 shutdown 4 个 worker，但 ConnectionPool 的空闲连接和其
- * 「OkHttp ConnectionPool」清理线程不会随 close 释放，要等 OkHttp 的 5 分钟
- * keep-alive 超时才回收。该测试用于量化「连续切换清晰度/分P/反复进入播放页时
- * 短时累积的线程与连接数」。
+ * {@code OkHttpClient}（独立 ConnectionPool）。修复前 {@code close()} 只取消在途调用并
+ * shutdown worker，空闲上游连接（keep-alive 5 分钟）滞留在连接池中无法复用；
+ * 修复后 {@code close()} 调用 {@code connectionPool().evictAll()} 立即关闭它们。
  */
 @RunWith(RobolectricTestRunner.class)
 public class PlaybackSessionThreadAuditTest {
 
     @Test
-    public void dashProxyCloseLeavesClosedSessionConnectionPoolsAlive() throws Exception {
+    public void dashProxyCloseEvictsPerSessionConnectionPoolAndStopsWorkers() throws Exception {
         try (ServerSocket cdn = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))) {
             cdn.setSoTimeout(5000);
             Thread cdnThread = new Thread(() -> serveLoop(cdn), "audit-cdn");
@@ -47,47 +50,43 @@ public class PlaybackSessionThreadAuditTest {
 
             Set<Thread> baseline = Thread.getAllStackTraces().keySet();
             final int sessions = 4;
+            List<DashPlaybackProxy> closed = new ArrayList<>();
             for (int i = 0; i < sessions; i++) {
                 DashPlaybackProxy proxy = new DashPlaybackProxy(base + "/video", base + "/audio", 10000);
                 fetch(proxy.url());
                 fetch(proxy.url().replace("manifest.mpd", "video.mp4"));
+                OkHttpClient client = clientOf(proxy);
+                awaitIdleConnection(client);
+                assertTrue("keep-alive 上游应在关闭前保留空闲连接（否则用例失去意义）",
+                        client.connectionPool().idleConnectionCount() >= 1);
                 proxy.close();
+                assertEquals("close 后本会话连接池不应残留空闲连接",
+                        0, client.connectionPool().idleConnectionCount());
+                assertEquals("close 后本会话连接池不应残留连接",
+                        0, client.connectionPool().connectionCount());
+                closed.add(proxy);
             }
+            assertEquals(sessions, closed.size());
             // accept 线程随 ServerSocket.close 退出；worker 被 shutdownNow；给它们退出时间。
             Thread.sleep(1500);
 
             Map<String, Integer> retained = retainedThreads(baseline);
             System.out.println("DIAG dash-proxy retained threads after close: " + retained);
             assertEquals("close 后 ijk-dash accept 线程必须退出", 0, count(retained, "ijk-dash"));
-            assertTrue("每个已关闭会话的 OkHttp ConnectionPool 清理线程/连接池仍存活（5 分钟 keep-alive）："
-                            + retained,
-                    count(retained, "OkHttp ConnectionPool") >= sessions - 1);
+            // 注：OkHttp 3.12 的 ConnectionPool 清理线程共用静态线程池（60s 空闲超时），
+            // 不计入这里对会话级残留的断言。
         }
     }
 
-    /**
-     * 仅本地手动开启（{@code -DplayerAudit.longWait=true}）：等待超过 OkHttp 5 分钟 keep-alive，
-     * 验证残留的 ConnectionPool 线程最终会自行退出。不计入 CI 时长。
-     */
-    @Test
-    public void dashProxyRetainedPoolsEventuallyDecayAfterKeepAlive() throws Exception {
-        Assume.assumeTrue("set -DplayerAudit.longWait=true to run the 5+ minute decay check",
-                Boolean.getBoolean("playerAudit.longWait"));
-        try (ServerSocket cdn = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))) {
-            cdn.setSoTimeout(5000);
-            Thread cdnThread = new Thread(() -> serveLoop(cdn), "audit-cdn");
-            cdnThread.setDaemon(true);
-            cdnThread.start();
-            String base = "http://127.0.0.1:" + cdn.getLocalPort();
-            Set<Thread> baseline = Thread.getAllStackTraces().keySet();
-            DashPlaybackProxy proxy = new DashPlaybackProxy(base + "/video", base + "/audio", 10000);
-            fetch(proxy.url());
-            fetch(proxy.url().replace("manifest.mpd", "video.mp4"));
-            proxy.close();
-            Thread.sleep(320_000);
-            Map<String, Integer> retained = retainedThreads(baseline);
-            System.out.println("DIAG dash-proxy retained threads after keep-alive: " + retained);
-            assertEquals("5 分钟 keep-alive 后连接池清理线程应退出", 0, count(retained, "OkHttp ConnectionPool"));
+    private static OkHttpClient clientOf(DashPlaybackProxy proxy) throws Exception {
+        Field field = DashPlaybackProxy.class.getDeclaredField("client");
+        field.setAccessible(true);
+        return (OkHttpClient) field.get(proxy);
+    }
+
+    private static void awaitIdleConnection(OkHttpClient client) throws InterruptedException {
+        for (int i = 0; i < 50 && client.connectionPool().idleConnectionCount() == 0; i++) {
+            Thread.sleep(20);
         }
     }
 
