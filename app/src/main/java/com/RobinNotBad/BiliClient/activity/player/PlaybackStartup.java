@@ -25,6 +25,22 @@ final class PlaybackStartup {
         handler.postDelayed(pending, TIMEOUT_MS);
     }
 
+    /**
+     * IJK's JNI throws OutOfMemoryError for native prepare allocation failures,
+     * including when it cannot start a worker. Do not spend more resources on
+     * an automatic retry; the caller retires the failed instance.
+     */
+    boolean submitNativePrepare(Runnable prepare) {
+        try {
+            prepare.run();
+            return true;
+        } catch (OutOfMemoryError nativeResourceFailure) {
+            cancel();
+            retried = true;
+            return false;
+        }
+    }
+
     boolean canRetryEarly() {
         return pending != null && SystemClock.uptimeMillis() - started >= 5_000;
     }
