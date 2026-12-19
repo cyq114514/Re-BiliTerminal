@@ -118,6 +118,11 @@ public class BaseActivity extends AppCompatActivity {
     //不消费事件；面板本体展开时才 addView 到 DecorView 并接收触摸。
     private GestureDetector quickSwipeDetector;
     private QookieQuickPanelView quickPanel;
+    //面板展开时「点空白/非面板区滑动/右滑」收起面板的手势旁听状态（不干扰页面原有滚动）
+    // An outside DOWN stays here until we know the gesture belongs to the underlying list.
+    private MotionEvent panelOutsideDown;
+    private boolean swallowPanelGesture;
+    private boolean panelForwardingScroll;
     private static final int QUICK_SENSITIVITY_DEFAULT = 70;
     static int quickSensitivityDefault() { return QUICK_SENSITIVITY_DEFAULT; }
 
@@ -777,6 +782,14 @@ public class BaseActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (handleQuickPanelDismissGesture(ev)) return true;
+        // The opening detector never saw the held DOWN; do not give it a stray MOVE/UP
+        // which could reopen the panel using the previous fling's DOWN as its origin.
+        if (panelForwardingScroll) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_UP ||
+                    ev.getActionMasked() == MotionEvent.ACTION_CANCEL) panelForwardingScroll = false;
+            return super.dispatchTouchEvent(ev);
+        }
         //测37：右缘左滑快捷面板（qookie 弧形，替换旧 2×2 面板）。只在非沉浸页旁听，
         //GestureDetector 不消费事件，页面原有横滑/返回手势不受影响。
         //qookie 主菜单（轮盘页）不再旁听右缘左滑：轮盘自身有翻页/点击手势，
@@ -789,6 +802,57 @@ public class BaseActivity extends AppCompatActivity {
             quickSwipeDetector.onTouchEvent(ev);
         }
         return super.dispatchTouchEvent(ev);
+    }
+
+    private void resetPanelTouch() {
+        if (panelOutsideDown != null) panelOutsideDown.recycle();
+        panelOutsideDown = null;
+        swallowPanelGesture = false;
+        panelForwardingScroll = false;
+    }
+
+    private boolean handleQuickPanelDismissGesture(MotionEvent ev) {
+        final int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            resetPanelTouch();
+            if (!isQuickPanelShowing() || quickPanel.getParent() == null
+                    || quickPanel.isInInteractiveArea(ev.getX(), ev.getY())) return false;
+            panelOutsideDown = MotionEvent.obtain(ev);
+            return true; // no click or long-press may start underneath the open panel
+        }
+        if (swallowPanelGesture) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) resetPanelTouch();
+            return true;
+        }
+        if (panelOutsideDown == null) return false;
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            if (action == MotionEvent.ACTION_UP) dismissQuickPanel();
+            resetPanelTouch();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_POINTER_DOWN || !isQuickPanelShowing()) {
+            dismissQuickPanel();
+            resetPanelTouch();
+            swallowPanelGesture = true;
+            return true;
+        }
+        if (action != MotionEvent.ACTION_MOVE) return true;
+        QookieQuickPanelView.DismissGesture gesture = QookieQuickPanelView.classifyDismissGesture(
+                ev.getX() - panelOutsideDown.getX(), ev.getY() - panelOutsideDown.getY(),
+                android.view.ViewConfiguration.get(this).getScaledTouchSlop(), ToolsUtil.dp2px(60));
+        if (gesture == QookieQuickPanelView.DismissGesture.TAP ||
+                gesture == QookieQuickPanelView.DismissGesture.NONE) return true;
+        dismissQuickPanel();
+        if (gesture == QookieQuickPanelView.DismissGesture.SCROLL) {
+            // Hand the underlying hierarchy one balanced DOWN/MOVE/.../UP stream.
+            super.dispatchTouchEvent(panelOutsideDown);
+            resetPanelTouch();
+            panelForwardingScroll = true;
+            return false;
+        }
+        resetPanelTouch();
+        swallowPanelGesture = true;
+        return true;
     }
 
     /** 右缘左滑打开面板；面板已展开时右滑由面板自身处理收起，这里只管打开。 */
@@ -1240,6 +1304,8 @@ public class BaseActivity extends AppCompatActivity {
         if (!(this instanceof InstanceActivity)) setTopbarExit();
         setupTitleNavigation();
         setRound();
+        //全局常亮与页面自行申请的窗口常亮独立。
+        applyGlobalKeepScreenOn();
         //每次回到前台都补一次（幂等）：装饰层若被系统摘掉/重建，这里能把它补回去
         installAmbient();
         if (eventBusEnabled() && !eventBusInit) {
@@ -1247,6 +1313,27 @@ public class BaseActivity extends AppCompatActivity {
             eventBusInit = true;
         }
         refreshUiFont();
+    }
+
+    // View keep-screen-on contributions are aggregated by Android. Owning a separate
+    // non-interactive View avoids ever clearing a flag set by downloads/playback/updates.
+    private View globalKeepScreenView;
+
+    private void applyGlobalKeepScreenOn() {
+        boolean keep = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SCREEN_KEEP_ON_ENABLE, false);
+        if (keep && globalKeepScreenView == null && getWindow() != null
+                && getWindow().getDecorView() instanceof ViewGroup) {
+            View marker = new View(this);
+            marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            marker.setKeepScreenOn(true);
+            ((ViewGroup) getWindow().getDecorView()).addView(marker, new ViewGroup.LayoutParams(0, 0));
+            globalKeepScreenView = marker;
+        } else if (!keep && globalKeepScreenView != null) {
+            if (globalKeepScreenView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) globalKeepScreenView.getParent()).removeView(globalKeepScreenView);
+            }
+            globalKeepScreenView = null;
+        }
     }
 
     private boolean fragmentFontHook;
@@ -1290,6 +1377,7 @@ public class BaseActivity extends AppCompatActivity {
 
     @Override
     protected void onStop() {
+        resetPanelTouch();
         pageStarted = false;
         if (castCapsuleHandler != null) castCapsuleHandler.removeCallbacks(castCapsuleRefresh);
         if (audioCapsuleTicker != null) audioCapsuleTicker.stop();

@@ -120,6 +120,8 @@ public class QookieQuickPanelView extends FrameLayout {
     private final List<ImageButton> slotButtons = new ArrayList<>();
     private final List<TextView> slotLabels = new ArrayList<>();
     private View scrollOverlay;
+    /** 最近一次弧槽判定区矩形（局部坐标），供宿主判断触摸是否落在面板交互区内。 */
+    private int hitLeft, hitTop, hitRight, hitBottom;
     private Paint trackPaint;
     private Paint badgePaint;                // 本轮：消息未读角标（红底）
     private Paint badgeTextPaint;            // 本轮：角标数字
@@ -261,6 +263,52 @@ public class QookieQuickPanelView extends FrameLayout {
 
     public boolean isShowing() { return showing; }
 
+    /**
+     * 触摸点（本 View 局部坐标）是否落在面板交互区（弧槽判定窄条内）。
+     * 宿主据此区分「点在面板上」与「点面板外空白」：只有后者才由宿主收起面板，
+     * 避免点按钮/滑弧槽时被宿主抢走手势。
+     */
+    public boolean isInInteractiveArea(float x, float y) {
+        if (!showing) return false;
+        // Host events are in DecorView coordinates; the arc animates using translation and scale.
+        float localX = x - getLeft(), localY = y - getTop();
+        if (!getMatrix().isIdentity()) {
+            android.graphics.Matrix inverse = new android.graphics.Matrix();
+            if (!getMatrix().invert(inverse)) return false;
+            float[] point = {localX, localY};
+            inverse.mapPoints(point);
+            localX = point[0];
+            localY = point[1];
+        }
+        return localX >= hitLeft && localX <= hitRight && localY >= hitTop && localY <= hitBottom;
+    }
+
+    /** 收起手势分类（纯逻辑，供宿主与单测共用）。 */
+    public enum DismissGesture { NONE, TAP, SCROLL, RIGHT_SWIPE }
+
+    /**
+     * 根据一次手势的起止位移分类收起动作：
+     * <ul>
+     *   <li>右滑（dx 超过阈值且横向占优）→ RIGHT_SWIPE：收起面板且消费事件（不触发窗口右滑退出）；</li>
+     *   <li>其它方向滑动（位移超过 slop）→ SCROLL：收起面板且放行事件（页面照常滚动）；</li>
+     *   <li>几乎没移动 → TAP：点击空白收起面板；</li>
+     *   <li>位移很小但非右滑 → NONE。</li>
+     * </ul>
+     *
+     * @param dx          终点 x - 起点 x
+     * @param dy          终点 y - 起点 y
+     * @param slopPx      视作「移动」的最小位移
+     * @param rightSwipePx 视作右滑的最小正向 x 位移
+     */
+    public static DismissGesture classifyDismissGesture(float dx, float dy,
+                                                         float slopPx, float rightSwipePx) {
+        if (dx >= slopPx && dx > Math.abs(dy) * 1.2f) {
+            return dx >= rightSwipePx ? DismissGesture.RIGHT_SWIPE : DismissGesture.NONE;
+        }
+        if (Math.abs(dx) >= slopPx || Math.abs(dy) >= slopPx) return DismissGesture.SCROLL;
+        return DismissGesture.TAP;
+    }
+
     public void show() {
         if (showing) return;
         stopPopAnimator();
@@ -386,6 +434,11 @@ public class QookieQuickPanelView extends FrameLayout {
         int pad = DesignTokens.dp(getContext(), HIT_PAD_DP);
         int minW = DesignTokens.dp(getContext(), HIT_MIN_WIDTH_DP);
         int[] bounds = overlayBounds(getWidth(), getHeight(), radiusPx, buttonPx, offsetPx, pad, minW);
+        //宿主据此判断触摸是否落在面板交互区：点击/滑动面板外的空白应由宿主收起面板。
+        hitLeft = bounds[0];
+        hitTop = bounds[1];
+        hitRight = bounds[2];
+        hitBottom = bounds[3];
         FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) scrollOverlay.getLayoutParams();
         olp.width = bounds[2] - bounds[0];
         olp.height = bounds[3] - bounds[1];

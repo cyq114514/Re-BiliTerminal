@@ -70,6 +70,9 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
             sectionList.add(new SettingSection("switch", "创作中心", "creative_enable", context.getString(R.string.desc_creative_enable),
                     "true"));
             sectionList.add(new SettingSection("switch", "识别链接", "link_enable", context.getString(R.string.desc_link_enable), "true"));
+            //全局保持屏幕常亮：开启后所有页面不自动息屏（手表看长内容/跟直播时有用），默认关。
+            sectionList.add(new SettingSection("switch", "保持屏幕常亮", SharedPreferencesUtil.SCREEN_KEEP_ON_ENABLE,
+                    "开启后所有页面保持屏幕常亮、不自动息屏；会增加耗电，不需要时请关闭。重新进入页面即生效", "false"));
             sectionList.add(new SettingSection("switch", "最近更新的UP主", SharedPreferencesUtil.RECENT_UP_DISPLAY_ENABLE,
                     context.getString(R.string.desc_recent_up_display_enable), "true"));
             sectionList.add(new SettingSection("open", context.getString(R.string.myspace_customize_entries),

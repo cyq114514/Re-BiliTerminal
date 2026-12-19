@@ -22,6 +22,9 @@ public class SettingQookiePrivateMsgActivity extends RefreshListActivity {
     /** 滚动隐藏阈值默认值（dp），与 PrivateMsgActivity 的回退默认一致。 */
     public static final int HIDE_THRESHOLD_DEFAULT = 48;
 
+    /** 新私信「在底部」跟随阈值默认值（dp）：距底部这个距离内来新消息会自动跳到底。 */
+    public static final int FOLLOW_BOTTOM_THRESHOLD_DEFAULT = 60;
+
     public static List<SettingSection> buildSections(Context context) {
         List<SettingSection> list = new ArrayList<>();
         list.add(new SettingSection("title", "私信设置", "", "", ""));
@@ -46,6 +49,12 @@ public class SettingQookiePrivateMsgActivity extends RefreshListActivity {
                 "累计滚动多少 dp 才隐藏发私信键，避免轻微滚动误触发；默认 "
                         + HIDE_THRESHOLD_DEFAULT + "，越大越迟钝",
                 String.valueOf(HIDE_THRESHOLD_DEFAULT)));
+
+        list.add(new SettingSection("input_int", "跳转底部触发阈值",
+                SharedPreferencesUtil.QOOKIE_PM_FOLLOW_BOTTOM_THRESHOLD_DP,
+                "距底部多少 dp 内来新私信会自动跳到底部，避免正中留白导致「明明在底部却不跳」；默认 "
+                        + FOLLOW_BOTTOM_THRESHOLD_DEFAULT + "，设 0 为严格贴底才跳",
+                String.valueOf(FOLLOW_BOTTOM_THRESHOLD_DEFAULT)));
         return list;
     }
 

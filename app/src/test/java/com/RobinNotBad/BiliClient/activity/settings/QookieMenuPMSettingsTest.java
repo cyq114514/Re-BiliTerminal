@@ -74,7 +74,10 @@ public class QookieMenuPMSettingsTest {
                 hasId(s, SharedPreferencesUtil.QOOKIE_PM_PADDING_EXEMPT));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_PM_LONG_PRESS_BOTTOM));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP));
+        assertTrue("应有跳转底部触发阈值设置",
+                hasId(s, SharedPreferencesUtil.QOOKIE_PM_FOLLOW_BOTTOM_THRESHOLD_DP));
         assertEquals(48, SettingQookiePrivateMsgActivity.HIDE_THRESHOLD_DEFAULT);
+        assertEquals(60, SettingQookiePrivateMsgActivity.FOLLOW_BOTTOM_THRESHOLD_DEFAULT);
         // 数值项旁同时显示默认值与当前值（desc 带“默认”）
         for (SettingSection x : s) {
             if (SharedPreferencesUtil.QOOKIE_PM_HIDE_THRESHOLD_DP.equals(x.id))

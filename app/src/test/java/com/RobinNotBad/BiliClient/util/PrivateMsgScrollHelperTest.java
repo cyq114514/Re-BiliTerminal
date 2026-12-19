@@ -52,4 +52,24 @@ public class PrivateMsgScrollHelperTest {
         assertFalse(PrivateMsgScrollHelper.shouldHideComposerOnScroll(0, false));
         assertFalse(PrivateMsgScrollHelper.shouldHideComposerOnScroll(0, true));
     }
+
+    @Test
+    public void nearBottomUsesThreshold() {
+        // 距底部在阈值内算「在底部」（含边界），超出则不算
+        assertTrue(PrivateMsgScrollHelper.isNearBottom(0, 60));
+        assertTrue(PrivateMsgScrollHelper.isNearBottom(60, 60));
+        assertTrue(PrivateMsgScrollHelper.isNearBottom(45, 60));
+        assertFalse(PrivateMsgScrollHelper.isNearBottom(61, 60));
+        // 负距离与负阈值按 0 处理：阈值 0 时只有贴底(true)，否则 false
+        assertTrue(PrivateMsgScrollHelper.isNearBottom(-5, 0));
+        assertFalse(PrivateMsgScrollHelper.isNearBottom(1, -10));
+    }
+    @Test
+    public void followUsesRealDecoratedTailAndNeverEstimatedScrollbarUnits() {
+        assertFalse(PrivateMsgScrollHelper.followTail(true, 10, true, 325, 340, 15, 0));
+        assertTrue(PrivateMsgScrollHelper.followTail(false, 10, true, 325, 340, 15, 0));
+        assertFalse(PrivateMsgScrollHelper.followTail(false, 10, false, 0, 340, 15, 60));
+        assertFalse(PrivateMsgScrollHelper.followTail(false, 10, true, 390, 340, 15, 60));
+        assertTrue(PrivateMsgScrollHelper.followTail(true, 10, true, 385, 340, 15, 60));
+    }
 }
