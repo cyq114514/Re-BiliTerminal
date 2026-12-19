@@ -45,7 +45,27 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
  */
 public final class ScreenCenterScroll {
 
+    /** 最近展示过的 tips 文案下标（逗号分隔），用于轮换去重，避免总出现那几条。 */
+    private static final String KEY_TIPS_SHOWN_INDICES = "echo_tips_shown_indices";
+
     private ScreenCenterScroll() {
+    }
+
+    /** 解析持久化的已展示下标串（纯逻辑，供单测）：容错非法片段、去重、保序。 */
+    static int[] parseShownTipIndices(String csv) {
+        if (csv == null || csv.isEmpty()) return new int[0];
+        java.util.LinkedHashSet<Integer> out = new java.util.LinkedHashSet<>();
+        for (String part : csv.split(",")) {
+            try {
+                String t = part.trim();
+                if (!t.isEmpty()) out.add(Integer.parseInt(t));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        int[] arr = new int[out.size()];
+        int i = 0;
+        for (int v : out) arr[i++] = v;
+        return arr;
     }
 
     /** 屏幕正中滚动开关是否打开：默认开（保留供历史调用/测试使用）。 */
@@ -399,20 +419,43 @@ public final class ScreenCenterScroll {
         Activity host = CenterGapTipsDecoration.activityOf(ctx);
         float density = rv.getResources() != null
                 ? rv.getResources().getDisplayMetrics().density : 1f;
-        //测35：tips 文案取自回声洞，随机轮换、优先未看过的（egg_seen_count 之前算看过）。
+        //测35：tips 文案取自回声洞，优先未看过的（egg_seen_count 之前算看过）。
+        //本轮：egg_seen_count 只在回声洞页手动翻页时才推进，tips 展示从不推进它，
+        //导致每次进页面都在同一批里随机、用户总看到那几条。改为持久化最近展示下标，
+        //挑选时排除它们，实现真正轮换（用户反馈「tips 反复就出现那几条」）。
         String topTip = CenterGapTipsDrawable.DEFAULT_TOP_TIP;
         String bottomTip = CenterGapTipsDrawable.DEFAULT_BOTTOM_TIP;
         try {
             String[] eggs = ctx.getResources().getStringArray(
                     com.RobinNotBad.BiliClient.R.array.eggs);
             int seen = SharedPreferencesUtil.getInt("egg_seen_count", 0);
-            int[] picked = EchoTipsPicker.pickIndices(eggs.length, seen, new java.util.Random(), 2);
+            int[] shown = parseShownTipIndices(
+                    SharedPreferencesUtil.getString(KEY_TIPS_SHOWN_INDICES, ""));
+            int[] picked = EchoTipsPicker.pickIndicesRotating(
+                    eggs.length, seen, shown, new java.util.Random(), 2);
             if (picked.length >= 2) {
                 //弹窗给全文、留白区画首行摘要（Decoration 内部会对超长文本取首行）
                 topTip = eggs[picked[0]];
                 bottomTip = eggs[picked[1]];
             } else if (picked.length == 1) {
                 topTip = eggs[picked[0]];
+            }
+            //本次展示的下标并入历史（只留最近 8 条，足够轮换又不至于把小文案池耗尽）
+            if (picked.length > 0) {
+                java.util.LinkedHashSet<Integer> hist = new java.util.LinkedHashSet<>();
+                for (int idx : shown) hist.add(idx);
+                for (int idx : picked) hist.add(idx);
+                while (hist.size() > 8) {
+                    java.util.Iterator<Integer> it = hist.iterator();
+                    if (it.hasNext()) it.next();
+                    it.remove();
+                }
+                StringBuilder sb = new StringBuilder();
+                for (int idx : hist) {
+                    if (sb.length() > 0) sb.append(',');
+                    sb.append(idx);
+                }
+                SharedPreferencesUtil.putString(KEY_TIPS_SHOWN_INDICES, sb.toString());
             }
         } catch (Throwable ignored) {
             //读不到回声洞文案时保留占位文案，装饰仍可用

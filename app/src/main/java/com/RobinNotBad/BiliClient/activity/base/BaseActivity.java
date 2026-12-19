@@ -118,6 +118,10 @@ public class BaseActivity extends AppCompatActivity {
     //不消费事件；面板本体展开时才 addView 到 DecorView 并接收触摸。
     private GestureDetector quickSwipeDetector;
     private QookieQuickPanelView quickPanel;
+    //面板展开时「点空白/非面板区滑动/右滑」收起面板的手势旁听状态（不干扰页面原有滚动）
+    private float panelDismissDownX = -1f, panelDismissDownY = -1f;
+    private boolean panelDismissTracking;
+    private boolean panelDismissHandled;
     private static final int QUICK_SENSITIVITY_DEFAULT = 70;
     static int quickSensitivityDefault() { return QUICK_SENSITIVITY_DEFAULT; }
 
@@ -788,7 +792,63 @@ public class BaseActivity extends AppCompatActivity {
             }
             quickSwipeDetector.onTouchEvent(ev);
         }
+        //面板展开时的收起手势：点击面板外空白、非面板区滑动、右滑都收起面板。
+        //- 点空白/右滑：消费事件，避免触发底层点击或窗口级右滑退出；
+        //- 非面板区滑动：收起面板但放行事件，页面照常滚动。
+        //面板交互区（按钮/弧槽）内的手势交给面板自身处理，这里不旁听。
+        if (isQuickPanelShowing() && quickPanel.getParent() != null) {
+            if (handleQuickPanelDismissGesture(ev)) return true;
+        }
         return super.dispatchTouchEvent(ev);
+    }
+
+    /**
+     * 旁听面板展开时的触摸，判定「点空白 / 非面板区滑动 / 右滑」并收起面板。
+     *
+     * @return true 表示本事件应被消费（阻止底层点击 / 窗口右滑退出）；false 表示照常分发。
+     */
+    private boolean handleQuickPanelDismissGesture(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        float x = ev.getX();
+        float y = ev.getY();
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                panelDismissTracking = false;
+                panelDismissHandled = false;
+                //触摸落在面板交互区（弧槽/按钮）内 → 交给面板自身，不旁听。
+                if (quickPanel.isInInteractiveArea(x, y)) return false;
+                panelDismissDownX = x;
+                panelDismissDownY = y;
+                panelDismissTracking = true;
+                return false;
+            case MotionEvent.ACTION_MOVE:
+                if (!panelDismissTracking || panelDismissHandled) return false;
+                float dx = x - panelDismissDownX;
+                float dy = y - panelDismissDownY;
+                float slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+                float rightSwipePx = ToolsUtil.dp2px(60);
+                QookieQuickPanelView.DismissGesture gesture =
+                        QookieQuickPanelView.classifyDismissGesture(dx, dy, slop, rightSwipePx);
+                if (gesture == QookieQuickPanelView.DismissGesture.TAP) return false;
+                panelDismissHandled = true;
+                panelDismissTracking = false;
+                dismissQuickPanel();
+                //右滑要消费，阻止窗口级右滑退出；普通滑动放行，让页面照常滚动返回 false。
+                return gesture == QookieQuickPanelView.DismissGesture.RIGHT_SWIPE;
+            case MotionEvent.ACTION_UP:
+                boolean wasTracking = panelDismissTracking;
+                panelDismissTracking = false;
+                if (!wasTracking || panelDismissHandled) return false;
+                panelDismissHandled = true;
+                //未越过 slop 的抬起：点击面板外空白 → 收起面板并消费（不触发底层操作）。
+                dismissQuickPanel();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                panelDismissTracking = false;
+                return false;
+            default:
+                return false;
+        }
     }
 
     /** 右缘左滑打开面板；面板已展开时右滑由面板自身处理收起，这里只管打开。 */
@@ -1240,6 +1300,10 @@ public class BaseActivity extends AppCompatActivity {
         if (!(this instanceof InstanceActivity)) setTopbarExit();
         setupTitleNavigation();
         setRound();
+        //全局保持屏幕常亮（用户可设置）：每个页面进入时按开关补/清窗口 flag。
+        //用 addFlags/clearFlags 幂等；本处先于子类 onStart 里各自特有的常亮逻辑
+        //（下载/锁屏播放等），那些页面若自己需要仍会再 add，不受全局关闭影响。
+        applyGlobalKeepScreenOn();
         //每次回到前台都补一次（幂等）：装饰层若被系统摘掉/重建，这里能把它补回去
         installAmbient();
         if (eventBusEnabled() && !eventBusInit) {
@@ -1247,6 +1311,30 @@ public class BaseActivity extends AppCompatActivity {
             eventBusInit = true;
         }
         refreshUiFont();
+    }
+
+    /** 本页窗口的常亮 flag 是否由「全局开关」加上（用于关闭时只清自己加的，不误清页面自身常亮）。 */
+    private boolean globalKeepApplied;
+
+    /**
+     * 按全局开关给本页窗口加/清常亮 flag。
+     *
+     * <p>只在「全局逻辑自己加过」时才清除——下载列表/更新/锁屏播放等页面会在自己生命周期里
+     * addFlags(FLAG_KEEP_SCREEN_ON)，若无差别 clear 会把它们自己的常亮也清掉（用户反馈下载页
+     * 息屏断流）。全局开时 addFlags 幂等；全局关时仅当本实例之前由全局逻辑加过才 clear。
+     */
+    private void applyGlobalKeepScreenOn() {
+        android.view.Window win = getWindow();
+        if (win == null) return;
+        boolean keep = SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.SCREEN_KEEP_ON_ENABLE, false);
+        if (keep) {
+            win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            globalKeepApplied = true;
+        } else if (globalKeepApplied) {
+            win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            globalKeepApplied = false;
+        }
     }
 
     private boolean fragmentFontHook;

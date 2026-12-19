@@ -314,7 +314,7 @@ public final class SettingsBackupUtil {
             "private_msg_auto_read_enable", "private_msg_legacy_layout",
             "private_msg_unread_badge_enable", "private_msg_warn_enable", "quick_swipe_enable",
             "qookie_pm_compose_enable", "qookie_pm_hide_threshold_dp", "qookie_pm_long_press_bottom",
-            "qookie_pm_padding_exempt",
+            "qookie_pm_follow_bottom_threshold_dp", "qookie_pm_padding_exempt",
             "recent_up_display_enable", "refix_default_mute", "refix_image_disable_swipe",
             "refix_key_binding_enable", "refix_key_binding_map", "refix_key_binding_volume_system",
             "refix_msg_bubble", "global_unread_bubble_enable",
@@ -361,7 +361,7 @@ public final class SettingsBackupUtil {
             "qookie_menu_style", "qookie_menu_double_tap", "qookie_menu_hide_content",
             "qookie_menu_sensitivity", "qookie_pm_long_press_bottom", "qookie_pm_hide_threshold_dp",
             "qookie_cover_card_style", "qookie_cover_only_recommend",
-            "refresh_scroll_button_enable", "screen_center_scroll_enable", "page_echo_tips_enable",
+            "refresh_scroll_button_enable", "screen_center_scroll_enable", "screen_keep_on_enable", "page_echo_tips_enable",
             //上游主线新增、此前白名单漏收的设置键（导出写出但导入被误判非法跳过）
             "download_mp4_resume", "menu_private_dnd", "player_hide_play_button",
             "title_navigation_mode", "update_log_seen_code"

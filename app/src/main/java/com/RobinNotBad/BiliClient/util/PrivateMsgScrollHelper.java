@@ -50,4 +50,21 @@ public final class PrivateMsgScrollHelper {
     public static boolean shouldHideComposerOnScroll(int dy, boolean programmaticScroll) {
         return dy != 0 && !programmaticScroll;
     }
+
+    /**
+     * 新私信到达时是否「在底部」并跟随跳到底部。
+     *
+     * <p>背景（用户反馈「新私信有时不跳底部」）：原实现用 {@code !canScrollVertically(1)}
+     * 严格判断是否已在底部，但私信列表 {@code stackFromEnd=true} 且上下加了正中滚动 padding、
+     * clipToPadding=false，canScrollVertically 语义被 padding 干扰——手指停在底部却仍返回 true，
+     * 于是被判为「不在底部」，只显示「新消息」按钮而不跳转。改为按「距底部还有多少像素」判断，
+     * 可配置阈值（dp→px）内都算在底部，容忍 padding 与一两条消息高度的误差。
+     *
+     * @param distanceToBottomPx 视口内容底缘距列表可滚动底部的像素距离（>=0）
+     * @param thresholdPx        允许视为「在底部」的像素阈值（>=0）
+     */
+    public static boolean isNearBottom(int distanceToBottomPx, int thresholdPx) {
+        int threshold = Math.max(0, thresholdPx);
+        return Math.max(0, distanceToBottomPx) <= threshold;
+    }
 }

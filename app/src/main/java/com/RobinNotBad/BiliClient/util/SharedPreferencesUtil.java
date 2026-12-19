@@ -119,6 +119,8 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_PM_COMPOSE_ENABLE = "qookie_pm_compose_enable";
     public static final String QOOKIE_PM_LONG_PRESS_BOTTOM = "qookie_pm_long_press_bottom";
     public static final String QOOKIE_PM_HIDE_THRESHOLD_DP = "qookie_pm_hide_threshold_dp";
+    /** 新私信「在底部」跟随阈值(dp)：距底部多少 dp 内算作在底部、来新消息时自动跳到底。默认 60。 */
+    public static final String QOOKIE_PM_FOLLOW_BOTTOM_THRESHOLD_DP = "qookie_pm_follow_bottom_threshold_dp";
     public static final String QOOKIE_MENU_ENABLE = "qookie_menu_enable";
     /** qookie 主页菜单豁免「界面边距控制」：开启后菜单页不套 15% 等界面边距。默认关。 */
     public static final String QOOKIE_MENU_PADDING_EXEMPT = "qookie_menu_padding_exempt";
@@ -158,6 +160,8 @@ public class SharedPreferencesUtil {
     /** 列表上下固定内缩(dp)：测32 起不再按屏幕中心动态算 padding，用此值让首尾卡片完整滚入并为 tips 留位。默认 40。 */
     public static final String SCREEN_CENTER_GAP_DP = "screen_center_gap_dp";
     public static final String PAGE_ECHO_TIPS = "page_echo_tips_enable";
+    /** 全局保持屏幕常亮：开启后所有页面窗口都加 FLAG_KEEP_SCREEN_ON。默认关。 */
+    public static final String SCREEN_KEEP_ON_ENABLE = "screen_keep_on_enable";
 
     public static boolean pageEchoTipsEnabled() {
         return getBoolean(PAGE_ECHO_TIPS, false);

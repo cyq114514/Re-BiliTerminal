@@ -121,8 +121,10 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
     }
 
     // ---- 私信链接高亮 + 点击「复制/跳转」（测29）----
+    //本轮补充：B站视频链接/b23.tv 短链/裸 BV 号/av 号也高亮，点击走应用内视频详情。
     private static final java.util.regex.Pattern URL_PATTERN = java.util.regex.Pattern.compile(
-            "(https?://[\\w.-]+(?:\\.\\w[\\w.-]*)+[^\\s]*|www\\.[\\w.-]+\\.[a-zA-Z]{2,}[^\\s]*)");
+            "(https?://[\\w.-]+(?:\\.\\w[\\w.-]*)+[^\\s]*|www\\.[\\w.-]+\\.[a-zA-Z]{2,}[^\\s]*"
+                    + "|b23\\.tv/[0-9A-Za-z]+|BV[0-9A-Za-z]{10}|(?i)av\\d{1,12})");
 
     /** 纯文本路径：先转成 Spannable 加链接，再设置并允许 span 点击。 */
     private void applyTextWithLinks(TextView tv, String text) {
@@ -162,7 +164,7 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         }
     }
 
-    /** 链接点击：弹窗选择「复制」或「跳转」（补全 scheme 后用浏览器打开）。 */
+    /** 链接点击：B站视频链接走应用内详情页，其余弹窗「复制 / 浏览器跳转」。 */
     private static final class LinkClickSpan extends ClickableSpan {
         private final String raw;
         private final Context ctx;
@@ -172,6 +174,14 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         @Override
         public void onClick(View widget) {
             try {
+                //用户反馈：私信里的视频链接/BV号点击应直接跳视频详情页，而非浏览器。
+                com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.Result video =
+                        com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.resolve(raw);
+                if (video != null) {
+                    if (video.isBvid()) TerminalContext.getInstance().enterVideoDetailPage(ctx, video.bvid);
+                    else TerminalContext.getInstance().enterVideoDetailPage(ctx, video.aid);
+                    return;
+                }
                 final String full = raw.startsWith("http") ? raw : "https://" + raw;
                 new AdaptiveDialog.Builder(ctx)
                         .setTitle("链接")

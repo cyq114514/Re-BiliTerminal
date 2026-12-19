@@ -761,7 +761,17 @@ public class PrivateMsgActivity extends BaseActivity {
 
     private void applyRefresh(ArrayList<PrivateMessage> newList, org.json.JSONArray emotes) {
         int oldListSize = list.size();
-        boolean wasAtBottom = !msgView.canScrollVertically(1);
+        //新私信是否跟随跳到底部：原仅用 !canScrollVertically(1) 严格贴底判断，
+        //叠加正中留白 padding + stackFromEnd 后语义失真，出现「明明在底部却不跳」。
+        //改为配置阈值：距底部多少 dp 内都算在底部（阈值 0 时退回严格贴底）。
+        int followDp = SharedPreferencesUtil.getInt(
+                SharedPreferencesUtil.QOOKIE_PM_FOLLOW_BOTTOM_THRESHOLD_DP,
+                SettingQookiePrivateMsgActivity.FOLLOW_BOTTOM_THRESHOLD_DEFAULT);
+        int followPx = Math.max(0, Math.round(followDp * getResources().getDisplayMetrics().density));
+        int distanceToBottomPx = Math.max(0, msgView.computeVerticalScrollRange()
+                - msgView.computeVerticalScrollOffset() - msgView.computeVerticalScrollExtent());
+        boolean wasAtBottom = !msgView.canScrollVertically(1)
+                || PrivateMsgScrollHelper.isNearBottom(distanceToBottomPx, followPx);
         boolean follow = PrivateMsgHistoryGesture.mayFollowRefresh(wasAtBottom,
                 contentEt.hasFocus(), msgView.getScrollState());
         adapter.addEmotes(emotes);
