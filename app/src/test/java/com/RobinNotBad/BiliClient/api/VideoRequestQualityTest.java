@@ -119,11 +119,11 @@ public class VideoRequestQualityTest {
         assertEquals(4567, data.progress);
     }
 
-    @Test public void dashDisabledRefetchUsesEffectiveSingleFileQuality() throws Exception {
+    @Test public void dashOptInDefaultRefetchUsesEffectiveSingleFileQuality() throws Exception {
         SharedPreferences previous = SharedPreferencesUtil.sharedPreferences;
         Context context = ApplicationProvider.getApplicationContext();
         SharedPreferences preferences = context.getSharedPreferences("quality-test", Context.MODE_PRIVATE);
-        preferences.edit().putBoolean(IjkBackend.DASH_KEY, false).commit();
+        assertTrue(preferences.edit().remove(IjkBackend.DASH_KEY).commit());
         SharedPreferencesUtil.sharedPreferences = preferences;
         try {
             assertFalse(IjkBackend.dashEnabled());

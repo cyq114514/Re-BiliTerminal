@@ -28,7 +28,7 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33, application = android.app.Application.class)
 public class DashSettingTest {
-    @Test public void defaultsToIndexedAndKeepsExplicitChoicesWhenRereadingPreferences() {
+    @Test public void defaultsOffAndKeepsExplicitChoicesWhenRereadingPreferences() {
         Context context = ApplicationProvider.getApplicationContext();
         SharedPreferences previous = SharedPreferencesUtil.sharedPreferences;
         String name = "dash-upgrade-test";
@@ -36,14 +36,14 @@ public class DashSettingTest {
             SharedPreferences preferences = context.getSharedPreferences(name, 0);
             assertTrue(preferences.edit().clear().commit());
             SharedPreferencesUtil.sharedPreferences = preferences;
-            assertTrue(IjkBackend.dashEnabled());
-            assertTrue(IjkBackend.useIndexedDash());
+            assertFalse(IjkBackend.dashEnabled());
+            assertFalse(IjkBackend.useIndexedDash());
             assertFalse(preferences.contains(IjkBackend.DASH_KEY));
             assertFalse(preferences.contains(IjkBackend.DASH_ENGINE_KEY));
             for (boolean oldChoice : new boolean[]{true, false}) {
                 assertTrue(preferences.edit().putBoolean("player_dash", oldChoice).commit());
-                assertTrue(IjkBackend.dashEnabled());
-                assertTrue(IjkBackend.useIndexedDash());
+                assertFalse(IjkBackend.dashEnabled());
+                assertFalse(IjkBackend.useIndexedDash());
             }
             assertTrue(preferences.edit().putBoolean("player_dash", true)
                     .putBoolean(IjkBackend.DASH_KEY, true).putInt(IjkBackend.DASH_ENGINE_KEY, 0).commit());
@@ -75,19 +75,19 @@ public class DashSettingTest {
             assertNotNull(engine);
             assertEquals(String.valueOf(IjkBackend.DASH_ENGINE_INDEXED), engine.defaultValue);
             assertEquals("switch", setting.type);
-            assertEquals("true", setting.defaultValue);
+            assertEquals("false", setting.defaultValue);
             assertTrue(setting.name.contains("DASH"));
             assertTrue(setting.desc.contains("番剧"));
             SharedPreferencesUtil.putInt(NetworkPlaybackQuality.DEFAULT, 116);
-            assertTrue(IjkBackend.dashEnabled());
-            assertTrue(SettingQualityActivity.getQnMap().containsValue(116));
+            assertFalse(IjkBackend.dashEnabled());
+            assertFalse(SettingQualityActivity.getQnMap().containsValue(116));
             View row = LayoutInflater.from(new ContextThemeWrapper(context, R.style.Theme_BiliClient))
                     .inflate(R.layout.cell_setting_switch, null, false);
             SettingsAdapter.SwitchHolder holder = new SettingsAdapter.SwitchHolder(row);
             holder.bind(setting);
             CompoundButton toggle = row.findViewById(R.id.setting_switch);
             TextView description = row.findViewById(R.id.setting_switch_desc);
-            assertTrue(toggle.isChecked());
+            assertFalse(toggle.isChecked());
             assertEquals(setting.desc, description.getText().toString());
             for (int dp : new int[]{144, 192, 240, 360, 640}) {
                 int width = Math.round(dp * context.getResources().getDisplayMetrics().density);
@@ -99,6 +99,12 @@ public class DashSettingTest {
                 assertEquals(0, description.getLayout().getEllipsisCount(last));
                 assertEquals(setting.desc.length(), description.getLayout().getLineEnd(last));
             }
+            assertEquals(80, NetworkPlaybackQuality.defaultQuality(null));
+            toggle.performClick();
+            holder.bind(setting);
+            assertTrue(toggle.isChecked());
+            assertTrue(IjkBackend.useIndexedDash());
+            assertTrue(SettingQualityActivity.getQnMap().containsValue(116));
             assertEquals(116, NetworkPlaybackQuality.defaultQuality(null));
             toggle.performClick();
             holder.bind(setting);

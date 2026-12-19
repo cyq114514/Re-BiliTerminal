@@ -150,7 +150,7 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
 
         sectionList.add(new SettingSection("title", "解码与渲染", "", "", ""));
         sectionList.add(new SettingSection("switch", "启用 DASH 播放", IjkBackend.DASH_KEY,
-                "默认开启，供普通视频和番剧使用。遇到播放异常可关闭，改用 MP4。",
+                "默认关闭。手动开启后，普通视频和番剧可使用 DASH；遇到播放异常可关闭，改用 MP4。",
                 String.valueOf(IjkBackend.dashDefault())));
         sectionList.add(new SettingSection("choose_dialog", "DASH 实现", IjkBackend.DASH_ENGINE_KEY,
                 "默认使用新版。仅在启用 DASH 后生效，重新打开视频后应用。",
