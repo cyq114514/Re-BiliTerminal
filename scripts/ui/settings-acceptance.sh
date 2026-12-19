@@ -73,6 +73,7 @@ run_stage() {
     local success=true filename exported
     if ! grep -F "PASS settings SDK $api" "$log" | tee -a "$dest/results.txt"; then
         success=false
+        pages+=(menu-focus-failure)
         # The device starts empty and offline. Only export package/class or power-state markers,
         # never activity extras, UI text, full dumps or user data.
         device shell dumpsys window windows | grep -E 'mCurrentFocus=|mFocusedApp=' | head -2 || true

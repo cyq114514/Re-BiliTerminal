@@ -39,6 +39,38 @@ final class SettingsAcceptance {
     private final Instrumentation runner;
     private final Context target;
     private String prefix;
+    private volatile Activity resumedMenu;
+    private final java.util.ArrayDeque<String> lifecycle = new java.util.ArrayDeque<String>();
+
+    private synchronized void record(String event) {
+        if (lifecycle.size() >= 10) lifecycle.removeFirst();
+        lifecycle.addLast(event);
+    }
+    private synchronized String recent() { return lifecycle.toString(); }
+
+    private void observeMenu() {
+        final android.app.Application application =
+                (android.app.Application) target.getApplicationContext();
+        application.registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity a, Bundle state) { record("create:" + a.getLocalClassName()); }
+            @Override public void onActivityStarted(Activity a) { }
+            @Override public void onActivityResumed(Activity a) {
+                record("resume:" + a.getLocalClassName());
+                if ((BASE + "activity.MenuActivity").equals(a.getClass().getName())) resumedMenu = a;
+            }
+            @Override public void onActivityPaused(Activity a) { record("pause:" + a.getLocalClassName()); }
+            @Override public void onActivityStopped(Activity a) { }
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle state) { }
+            @Override public void onActivityDestroyed(Activity a) { record("destroy:" + a.getLocalClassName()); }
+        });
+        runner.getUiAutomation().setOnAccessibilityEventListener(new android.app.UiAutomation.OnAccessibilityEventListener() {
+            @Override public void onAccessibilityEvent(android.view.accessibility.AccessibilityEvent event) {
+                if (event.getEventType() != android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+                if (target.getPackageName().contentEquals(event.getPackageName() == null ? "" : event.getPackageName()))
+                    record("window:" + event.getClassName()); // Never capture text, extras, or external windows.
+            }
+        });
+    }
 
     SettingsAcceptance(Instrumentation runner) {
         this.runner = runner;
@@ -82,10 +114,12 @@ final class SettingsAcceptance {
         checkDash(prefs, enabled, !before);
         if ("cold".equals(phase)) return;
 
+        observeMenu();
         Activity menu = runner.startActivitySync(new Intent()
                 .setClassName(target, BASE + "activity.MenuActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
-        Activity home = open(menu, menuSettings(menu), "SettingMainActivity");
+        View menuEntry = menuSettings(menu, watch);
+        Activity home = open(resumedMenu == null ? menu : resumedMenu, menuEntry, "SettingMainActivity");
         View scroll = await(home, "scrollView", null);
         check(home.getResources().getDisplayMetrics().densityDpi == (int) (160 * (scale / 100f)),
                 "app density not applied");
@@ -165,7 +199,8 @@ final class SettingsAcceptance {
         Class<?> backend = target.getClassLoader().loadClass(BASE + "util.IjkBackend");
         check(prefs.getInt("player_dash_core", -1) == 1
                 && ((Boolean) backend.getMethod("useIndexedDash").invoke(null)) == prefs.getBoolean(DASH, false),
-                "engine choice or disabled-DASH policy not applied");
+                "engine choice or disabled-DASH policy not applied: stored=" + prefs.getInt("player_dash_core", -1)
+                        + " dash=" + prefs.getBoolean(DASH, false) + " indexed=" + backend.getMethod("useIndexedDash").invoke(null));
         tap(await(player, "setting_open_name", "DASH 实现"));
         Rect original = dialogOption("原版 DASH");
         gesture(original.centerX(), original.centerY(), original.centerY());
@@ -267,8 +302,22 @@ final class SettingsAcceptance {
                     Rect bounds = new Rect();
                     node.getBoundsInScreen(bounds);
                     if (label.contentEquals(node.getText() == null ? "" : node.getText())
-                            && node.isVisibleToUser() && bounds.intersect(clip) && !bounds.isEmpty())
-                        candidate = bounds;
+                            && node.isVisibleToUser() && bounds.intersect(clip)) {
+                        // A legacy node reports its un-clipped center even under the fixed cancel
+                        // button. Intersect its real scrolling ancestors; partial 1px slivers are
+                        // not a touch target. If missing, expose the row and query a fresh tree.
+                        AccessibilityNodeInfo parent = node.getParent();
+                        while (parent != null) {
+                            Rect ancestor = new Rect();
+                            parent.getBoundsInScreen(ancestor);
+                            boolean drawable = !ancestor.isEmpty() && bounds.intersect(ancestor);
+                            AccessibilityNodeInfo next = drawable ? parent.getParent() : null;
+                            parent.recycle();
+                            parent = next;
+                            if (!drawable) { bounds.setEmpty(); break; }
+                        }
+                        if (bounds.width() >= 8 && bounds.height() >= 8) candidate = bounds;
+                    }
                     node.recycle();
                 }
                 if (candidate != null) return candidate;
@@ -321,7 +370,7 @@ final class SettingsAcceptance {
         return opened;
     }
 
-    private View menuSettings(final Activity menu) {
+    private View menuSettings(final Activity initial, boolean watch) throws Exception {
         final View[] entry = new View[1];
         final View[] viewport = new View[1];
         final int grid = target.getResources().getIdentifier("menu_grid", "id", target.getPackageName());
@@ -333,6 +382,7 @@ final class SettingsAcceptance {
             runner.runOnMainSync(new Runnable() {
                 @Override public void run() {
                     viewport[0] = null;
+                    Activity menu = resumedMenu == null ? initial : resumedMenu;
                     if (!menu.hasWindowFocus()) return;
                     View decor = menu.getWindow().getDecorView();
                     entry[0] = find(decor, 0, "设置");
@@ -350,13 +400,47 @@ final class SettingsAcceptance {
         } while (SystemClock.uptimeMillis() < until);
         AccessibilityNodeInfo active = runner.getUiAutomation().getRootInActiveWindow();
         String owner = "unknown";
+        boolean own = false;
         if (active != null) {
             // No UI text or account information in diagnostics.
             owner = String.valueOf(active.getPackageName()) + "/" + active.getClassName();
+            own = target.getPackageName().contentEquals(active.getPackageName() == null ? "" : active.getPackageName());
             active.recycle();
         }
+        Activity menu = resumedMenu == null ? initial : resumedMenu;
+        if (own) capture("menu-focus-failure", watch); // offline fixture, only the target's active window
         throw new AssertionError("settings menu unreachable after " + swipes + " swipes; focus="
-                + menu.hasWindowFocus() + " destroyed=" + menu.isDestroyed() + " active=" + owner);
+                + menu.hasWindowFocus() + " destroyed=" + menu.isDestroyed() + " active=" + owner
+                + " replaced=" + (menu != initial) + " recent=" + recent()
+                + (Build.VERSION.SDK_INT >= 21 ? Focus21.components(runner) : ""));
+    }
+
+    @android.annotation.TargetApi(21)
+    private static final class Focus21 {
+        static String components(Instrumentation runner) {
+            // Capture while the test process owns its windows. A shell dumpsys performed after
+            // Instrumentation.finish() normally points to Wear Home and cannot identify this failure.
+            StringBuilder s = new StringBuilder();
+            java.util.regex.Pattern component = java.util.regex.Pattern.compile(
+                    "([a-zA-Z][a-zA-Z0-9_.]*)/([.a-zA-Z][A-Za-z0-9_.$]*)");
+            String[] cmds = {"dumpsys window windows", "dumpsys activity activities"};
+            for (String cmd : cmds) {
+                try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(
+                        new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                                runner.getUiAutomation().executeShellCommand(cmd)), "UTF-8"))) {
+                    for (String line; (line = in.readLine()) != null;) {
+                        String x = line.trim();
+                        String key = x.startsWith("mCurrentFocus=") ? "focused" :
+                                x.startsWith("mFocusedApp=") ? "focusedApp" :
+                                x.startsWith("mResumedActivity:") || x.startsWith("mResumedActivity=") ? "resumed" : null;
+                        if (key == null || s.length() > 400) continue;
+                        java.util.regex.Matcher m = component.matcher(x);
+                        s.append(" ").append(key).append("=").append(m.find() ? m.group() : "none");
+                    }
+                } catch (Exception ignored) { s.append(" unavailable"); }
+            }
+            return s.toString(); // component names only; never export raw system dumps
+        }
     }
 
     private View await(Activity activity, String resource, String text) {
@@ -473,6 +557,13 @@ final class SettingsAcceptance {
     private void capture(String page, boolean watch) throws Exception {
         runner.waitForIdleSync();
         SystemClock.sleep(250);
+        if ("menu-focus-failure".equals(page)) {
+            AccessibilityNodeInfo root = runner.getUiAutomation().getRootInActiveWindow();
+            if (root == null) return;
+            boolean own = target.getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName());
+            root.recycle();
+            if (!own) return;
+        }
         Bitmap screen = runner.getUiAutomation().takeScreenshot();
         check(screen != null, "no screenshot");
         File directory = new File(target.getFilesDir(), "settings-acceptance");
