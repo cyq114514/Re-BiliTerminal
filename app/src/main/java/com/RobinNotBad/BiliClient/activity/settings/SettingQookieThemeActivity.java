@@ -62,6 +62,8 @@ public class SettingQookieThemeActivity extends RefreshListActivity {
                 "长按发私信回到底部、滚动隐藏阈值等私信页设置", ""));
         list.add(new SettingSection("open", "页面样式", SettingQookiePageActivity.class.getName(),
                 "屏幕正中滚动等页面样式设置", ""));
+        list.add(new SettingSection("open", "快捷面板设置", SettingQookieQuickPanelActivity.class.getName(),
+                "右缘弧形快捷面板的启用、灵敏度、大小、名称与功能自定义", ""));
 
         return list;
     }
