@@ -59,4 +59,30 @@ public class MsgVideoLinkResolverTest {
         assertNotNull("URL 路径里的 BV 应命中",
                 MsgVideoLinkResolver.resolve("https://example.com/video/BV1xx411c7mD?p=2"));
     }
+
+    @Test
+    public void linkColorUsesTertiaryToDifferFromPrimary() {
+        //自己发的气泡是 primary 底，链接若用 primary 会「隐身」；须取三级强调色错开。
+        int primary = 0xFFFE679A;
+        int tertiary = 0xFF8F7BB5;
+        assertEquals(tertiary, MsgVideoLinkResolver.pickLinkColor(primary, tertiary));
+    }
+
+    @Test
+    public void linkColorFallsBackWhenTertiaryEqualsPrimary() {
+        //极端主题下 tertiary 退化到与 primary 同色时，必须兜底成不同色，绝不能隐身。
+        int same = 0xFF123456;
+        int picked = MsgVideoLinkResolver.pickLinkColor(same, same);
+        assertFalse("兜底色不能与主题色相同", picked == same);
+    }
+
+    @Test
+    public void linkColorIgnoresAlphaWhenComparing() {
+        //只比 RGB（忽略 alpha）：RGB 相同即使 alpha 不同也视为同色，仍要兜底，
+        //否则半透明 tertiary 压在 primary 气泡上还是会出现「隐身」。
+        int primary = 0xFF123456;
+        int tertiaryWithAlpha = 0x80123456;
+        int picked = MsgVideoLinkResolver.pickLinkColor(primary, tertiaryWithAlpha);
+        assertFalse("RGB 相同必须兜底，不能被 alpha 骗过", (picked & 0x00FFFFFF) == (primary & 0x00FFFFFF));
+    }
 }

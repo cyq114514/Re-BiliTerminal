@@ -62,4 +62,27 @@ public final class MsgVideoLinkResolver {
         }
         return null;
     }
+
+    /**
+     * 私信链接文字的强调色。
+     *
+     * <p><b>为什么不能直接用主题强调色</b>：自己发送的气泡底色就是
+     * {@code ThemeManager.getPrimary()}，正文用 {@code getOnPrimary()} 反白；若链接也用
+     * primary 上色，在「自己发的消息」里链接文字与气泡底色同色，只剩一条下划线，
+     * 用户反馈为「隐身」。因此链接色必须与主题强调色错开。
+     *
+     * <p>取三级强调色 tertiary（MD3 语义：色相相对 primary 偏移 60°、彩度折半，
+     * 即「与 primary 可区分的第二类强调」）。极端自定义主题下 tertiary 若退化到与
+     * primary 同色，用固定高对比亮青兜底，保证任何主题下链接都可见。
+     *
+     * @param primary  主题强调色（自己气泡底色）
+     * @param tertiary 三级强调色
+     * @return 链接文字色，恒不等于 primary
+     */
+    public static int pickLinkColor(int primary, int tertiary) {
+        if ((primary & 0x00FFFFFF) == (tertiary & 0x00FFFFFF)) {
+            return 0xFF4FC3F7; // 固定亮青兜底，避免与主题色同色而隐身
+        }
+        return tertiary;
+    }
 }
