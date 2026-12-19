@@ -93,7 +93,7 @@ final class CodenameAcceptance {
         check(page.getResources().getDisplayMetrics().densityDpi == (int) (160 * (scale / 100f)),
                 "app density not applied: " + page.getResources().getDisplayMetrics().densityDpi);
 
-        String title = target.getString(id("codename_title"));
+        String title = string("codename_001_title");
         TextView titleView = (TextView) page.findViewById(id("codename_title"));
         String shown = titleView.getText().toString();
         //API 21 起用 letterSpacing，更早的系统退回用空格把字拉开
@@ -103,8 +103,8 @@ final class CodenameAcceptance {
         for (int i = 0; i < PAGE_TEXTS.length; i++) texts[i] = (TextView) page.findViewById(id(PAGE_TEXTS[i]));
         checkTextsComplete(texts);
         check(((TextView) page.findViewById(id("codename_message"))).getText().toString()
-                .equals(target.getString(id("codename_message"))), "message text");
-        int pageColor = target.getResources().getColor(id("codename_001_page"));
+                .equals(string("codename_001_message")), "message text");
+        int pageColor = target.getResources().getColor(resource("codename_001_page", "color"));
         View contentFrame = page.findViewById(android.R.id.content);
         check(contentFrame.getBackground() instanceof ColorDrawable
                 && ((ColorDrawable) contentFrame.getBackground()).getColor() == pageColor,
@@ -178,8 +178,17 @@ final class CodenameAcceptance {
     }
 
     private int id(String name) {
-        int id = target.getResources().getIdentifier(name, "id", target.getPackageName());
-        check(id != 0, "missing resource " + name);
+        return resource(name, "id");
+    }
+
+    private String string(String name) {
+        return target.getString(resource(name, "string"));
+    }
+
+    /** 按资源类型取名：控件 id、字符串、颜色各有各的命名空间，不能用控件 id 去取字符串 */
+    private int resource(String name, String type) {
+        int id = target.getResources().getIdentifier(name, type, target.getPackageName());
+        check(id != 0, "missing " + type + " resource " + name);
         return id;
     }
 
