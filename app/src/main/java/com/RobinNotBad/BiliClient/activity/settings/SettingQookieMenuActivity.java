@@ -16,6 +16,8 @@ import java.util.List;
  *
  * <p>仅在 qookie 主题开启时，主菜单才会用环形布局。本页提供样式切换、按钮顺序、
  * 呼出是否遮盖内容、呼出灵敏度（数值项，题目旁显示默认值与当前值）。
+ * 菜单样式用开关式（开=扇叶式、关=轮盘式），历史 int 值兼容：
+ * 0=轮盘式(gen_wheel)、1=扇叶式(gen_fan)，消费端仍按 int 读取。
  * 交互固定为「仅点击跳转，长按不跳转、长按拖动只显示悬停按钮名」。
  */
 public class SettingQookieMenuActivity extends RefreshListActivity {
@@ -27,10 +29,11 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
         List<SettingSection> list = new ArrayList<>();
         list.add(new SettingSection("title", "菜单样式", "", "", ""));
 
-        //启用总开关：与 MenuActivity 消费的 QOOKIE_MENU_ENABLE 一致，默认关
+        //菜单样式开关：与 MenuActivity 消费的 QOOKIE_MENU_ENABLE 一致，默认关。
+        //需先在主设置页打开 qookie 主题（总许可），非圆屏同样可用；开启后主菜单改用环形轮盘。
         list.add(new SettingSection("switch", "启用 qookie 菜单样式",
                 SharedPreferencesUtil.QOOKIE_MENU_ENABLE,
-                "开启后主菜单在圆屏 + qookie 主题下改用环形轮盘菜单；需同时满足圆屏与 qookie 主题，默认关",
+                "需先在「qookie 主题设置」打开主题总开关；开启后主菜单改用环形轮盘菜单（非圆屏同样可用），默认关",
                 "false"));
 
         list.add(new SettingSection("divider",
@@ -43,10 +46,11 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
                 "开启后在每个按钮下方显示功能名称，名称自动错开不重叠；默认关", "false"));
 
         //测33：原「菜单页豁免界面边距」开关已移除——qookie 主题启用时菜单页自动豁免边距与 density。
-        //样式：0=轮盘式(gen_wheel)、1=扇叶式(gen_fan)，用数值项直接输入 0/1（简洁稳定）
-        list.add(new SettingSection("input_int", "菜单样式",
+        //样式：开关式（switch_int 读写 int，开=1 扇叶式 / 关=0 轮盘式），不再让用户手输数值。
+        //消费端 MenuActivity 仍按 int 读取，历史存过 1 的用户仍正确显示扇叶式。
+        list.add(new SettingSection("switch_int", "扇叶式菜单",
                 SharedPreferencesUtil.QOOKIE_MENU_STYLE,
-                "0 = 轮盘式（图纸 gen_wheel）；1 = 扇叶式（图纸 gen_fan）。默认 0", "0"));
+                "开 = 扇叶式（图纸 gen_fan）；关 = 轮盘式（图纸 gen_wheel）。默认关（轮盘式）", "0"));
 
         //按钮顺序：复用已有主菜单排序设置页（MENU_SORT 同时驱动轮盘按钮排列顺序）
         list.add(new SettingSection("open", "按钮顺序",

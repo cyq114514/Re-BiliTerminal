@@ -24,6 +24,15 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
         //qookie 主题全局开关已移到上一级「qookie 主题设置」页、作者卡片下方（用户要求），
         //本页只保留具体播放器设置项，不再重复该开关。
 
+        //启用开关（本轮）：单独一组，状态由 PLAYER_UI_STYLE 派生（2=启用 qookie 表盘 / 0=新版控制栏），
+        //不设独立 boolean 键，避免双写源不一致；写入走 RoundQookie.setStyle，不碰主题总许可。
+        //必须归属某个 title 分组，否则 GroupedSettingsActivity.groupSettings 会丢弃首 title 前的项。
+        list.add(new SettingSection("title", "启用", "", "", ""));
+        list.add(new SettingSection("switch_player_qookie", "启用 qookie 播放器样式",
+                SharedPreferencesUtil.PLAYER_UI_STYLE,
+                "开启=圆形表盘 HUD，关闭=新版悬浮控制栏；与「内置播放器设置」的控制栏样式三选一联动（同一设置）。改后重进播放页生效",
+                "0"));
+
         //随心按钮：只展示「可选择」的功能，choiceValues 把展示下标映射回历史存储下标
         String[] plusActions = QookieHudView.selectablePlusLabels();
         int[] plusValues = QookieHudView.SELECTABLE_PLUS_VALUES;
@@ -79,10 +88,6 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
                 "0~100，100=完全不透明，0=全透明；改后重进播放页生效", "100"));
         list.add(new SettingSection("switch", "图标颜色随主题色", SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME,
                 "开启=图标用主题色；关闭=白色。改后重进播放页生效", "true"));
-
-        list.add(new SettingSection("switch", "图标颜色随主题色",
-                SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME,
-                "开启后普通图标随主题色；关闭后为白色。开关态仍保留高亮。", "true"));
 
         return list;
     }

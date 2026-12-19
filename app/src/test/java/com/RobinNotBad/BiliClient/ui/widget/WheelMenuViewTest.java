@@ -11,6 +11,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -44,9 +45,57 @@ public class WheelMenuViewTest {
     public void cancelKeyGeometryMatchesBlueprint() {
         assertEquals(56f, WheelMenuView.CANCEL_R, 0f);
         assertEquals(48f, WheelMenuView.CANCEL_INNER_R, 0f);
+        assertEquals("关闭按钮用内圈半径，外圈仅作分割线",
+                WheelMenuView.CANCEL_INNER_R, WheelMenuView.CANCEL_BUTTON_R, 0f);
         assertEquals(27f, WheelMenuView.CANCEL_X, 0f);
         // 图标缩放 1.25 * ICON_SCALE(1.15)
         assertEquals(1.4375f, WheelMenuView.ICON_SCALE, 0.0001f);
+    }
+
+    @Test
+    public void cancelHitAreaExcludesOuterDividerRing() {
+        List<String> clicked = new ArrayList<>();
+        WheelMenuView v = viewWith(440, clicked);
+        float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
+        float c = WheelMenuView.CENTER;
+        // 内圈 48 以内是关闭按钮
+        assertTrue("内圈应命中关闭按钮",
+                v.hitTest(c + 40f * s, c) == -2);
+        // 48~56 之间只是外圈分割线，不是按钮
+        assertEquals("外圈分割线不应命中关闭按钮", -1, v.hitTest(c + 52f * s, c));
+        // 外圈之外、但未靠近圆形按钮也不命中
+        assertEquals("分割线外空白处不应命中", -1, v.hitTest(c + 62f * s, c));
+    }
+
+    @Test
+    public void fanStyleSectorsAreButtonsAcrossWholeWedge() {
+        List<String> clicked = new ArrayList<>();
+        WheelMenuView v = viewWith(440, clicked);
+        v.setStyle(WheelMenuView.STYLE_FAN);
+        assertEquals("扇叶内缘应为中心分割线半径",
+                WheelMenuView.CANCEL_R, WheelMenuView.FAN_INNER_R, 0f);
+        assertEquals("扇叶外缘应与径向分隔线外缘一致",
+                WheelMenuView.R_INNER_LINE, WheelMenuView.FAN_OUTER_R, 0f);
+        float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
+        float c = WheelMenuView.CENTER;
+        double a0 = Math.toRadians(WheelMenuView.START_ANGLE);
+        float cos = (float) Math.cos(a0), sin = (float) Math.sin(a0);
+        // 整片扇形都是按钮：内圈附近（75）与外圈附近（155）都应命中同一项
+        assertEquals(0, v.hitTest(c + 75f * cos * s, c + 75f * sin * s));
+        assertEquals(0, v.hitTest(c + 155f * cos * s, c + 155f * sin * s));
+        // 中心分割线环与外缘之外不命中
+        assertEquals(-1, v.hitTest(c + 52f * cos * s, c + 52f * sin * s));
+        assertEquals(-1, v.hitTest(c + 172f * cos * s, c + 172f * sin * s));
+        // 相邻扇区按角度各归其位
+        double a1 = Math.toRadians(WheelMenuView.START_ANGLE + WheelMenuView.STEP_ANGLE);
+        assertEquals(1, v.hitTest(c + (float) (120f * Math.cos(a1)) * s,
+                c + (float) (120f * Math.sin(a1)) * s));
+        // 点击扇形外缘同样触发该项
+        float px = c + 155f * cos * s, py = c + 155f * sin * s;
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, px, py, 0));
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 50, MotionEvent.ACTION_UP, px, py, 0));
+        assertEquals(1, clicked.size());
+        assertEquals("k0", clicked.get(0));
     }
 
     @Test
@@ -217,7 +266,7 @@ public class WheelMenuViewTest {
         assertFalse(WheelMenuView.isIconHighlighted(-1, -1, -1, "k0", "k0"));
     }
 
-    // —— 右滑关闭菜单：全屏 View 自己识别右滑手势触发 onCancel（MenuActivity 里是 finish）——
+    // —— 关闭统一为中心 X / 返回：右滑不再关闭菜单（用户要求去掉右滑退出）——
     private static WheelMenuView viewWithCancel(int size, final int[] cancelled) {
         WheelMenuView v = new WheelMenuView(org.robolectric.RuntimeEnvironment.getApplication());
         v.layout(0, 0, size, size);
@@ -227,51 +276,42 @@ public class WheelMenuViewTest {
         v.setListener(new WheelMenuView.Listener() {
             @Override public void onItemClick(String key) { }
             @Override public void onCancel() { cancelled[0]++; }
+            @Override public void onSwipeBack() { cancelled[0] += 100; }
         });
         return v;
     }
 
     @Test
-    public void swipeRightClosesMenu() {
+    public void swipeRightDoesNotDismissMenu() {
         int[] cancelled = {0};
         WheelMenuView v = viewWithCancel(440, cancelled);
-        //宽度 440 → 阈值 88px；右滑 150px 且纵向不动，应判定为右滑关闭
+        //右滑 150px 且纵向不动：不再触发任何关闭（中心缩小退出只由中心 X / 返回键发起）
         v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 100, 220, 0));
         v.dispatchTouchEvent(MotionEvent.obtain(0, 100, MotionEvent.ACTION_MOVE, 250, 220, 0));
-        assertTrue("右滑过程应进入关闭判定", v.isSwipeDismissing());
         v.dispatchTouchEvent(MotionEvent.obtain(0, 150, MotionEvent.ACTION_UP, 250, 220, 0));
-        assertEquals("右滑抬起应触发关闭(onCancel)", 1, cancelled[0]);
+        assertEquals("右滑不应关闭菜单", 0, cancelled[0]);
     }
 
     @Test
     public void verticalDragDoesNotDismissMenu() {
         int[] cancelled = {0};
         WheelMenuView v = viewWithCancel(440, cancelled);
-        //纵向滑动（dy 远大于 dx）不得误判为右滑关闭
+        //纵向滑动也不得关闭
         v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 220, 100, 0));
         v.dispatchTouchEvent(MotionEvent.obtain(0, 100, MotionEvent.ACTION_MOVE, 230, 300, 0));
-        assertFalse("纵向滑动不应判定为右滑", v.isSwipeDismissing());
         v.dispatchTouchEvent(MotionEvent.obtain(0, 150, MotionEvent.ACTION_UP, 230, 300, 0));
         assertEquals("纵向滑动不应关闭菜单", 0, cancelled[0]);
     }
 
     @Test
-    public void shortDragBelowThresholdDoesNotDismiss() {
+    public void centerCancelStillClosesMenu() {
+        //去掉右滑后，中心取消键仍是可靠的关闭入口
         int[] cancelled = {0};
         WheelMenuView v = viewWithCancel(440, cancelled);
-        //未达阈值的短距离移动当作普通点击/悬停，不得关闭
-        v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 220, 220, 0));
-        v.dispatchTouchEvent(MotionEvent.obtain(0, 100, MotionEvent.ACTION_MOVE, 250, 220, 0)); // dx=30<88
-        assertFalse("未达阈值的横移不判定右滑", v.isSwipeDismissing());
-        v.dispatchTouchEvent(MotionEvent.obtain(0, 150, MotionEvent.ACTION_UP, 250, 220, 0));
-        //圆心是取消键：短按圆心本就会 onCancel，这里只断言"不是因为右滑"
-        //用非取消键起点重测以排除干扰
-        int[] cancelled2 = {0};
-        WheelMenuView v2 = viewWithCancel(440, cancelled2);
-        v2.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 100, 100, 0));
-        v2.dispatchTouchEvent(MotionEvent.obtain(0, 100, MotionEvent.ACTION_MOVE, 130, 100, 0));
-        v2.dispatchTouchEvent(MotionEvent.obtain(0, 150, MotionEvent.ACTION_UP, 130, 100, 0));
-        assertEquals("短距离移动不触发右滑关闭", 0, cancelled2[0]);
+        float c = WheelMenuView.CENTER;
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, c, c, 0));
+        v.dispatchTouchEvent(MotionEvent.obtain(0, 50, MotionEvent.ACTION_UP, c, c, 0));
+        assertEquals("点中心关闭键应触发关闭", 1, cancelled[0]);
     }
 
     // —— 分页空占位：不画圆、不命中、点了不跳转 ——
@@ -398,5 +438,67 @@ public class WheelMenuViewTest {
         assertTrue("开关应生效", v.isShowLabels());
         v.setShowLabels(false);
         assertFalse("可再次关闭", v.isShowLabels());
+    }
+
+    // —— 本轮：翻页转场 + 关闭键同款绘制 ——
+    @Test
+    public void pageTurnRecordsDirectionAndCompletes() {
+        List<String> clicked = new ArrayList<>();
+        WheelMenuView v = viewWith(440, clicked);
+        assertEquals("初始进度为完成态", 1f, v.getPageTurnProgress(), 0f);
+        v.animatePageTurn(1);
+        assertEquals("下翻方向应记录为 +1", 1, v.getPageTurnDir());
+        v.animatePageTurn(-1);
+        assertEquals("上翻方向应记录为 -1", -1, v.getPageTurnDir());
+        //Robolectric 下动画可推进到终态；推进后重绘不应崩
+        v.invalidate();
+        assertTrue("进度应在 0..1", v.getPageTurnProgress() >= 0f && v.getPageTurnProgress() <= 1f);
+    }
+
+    @Test
+    public void closeIconResourceIsLoadable() {
+        //关闭键图标为独立 drawable，与周围按钮同款矢量风格，必须能加载
+        assertTrue("关闭键图标资源应存在",
+                com.RobinNotBad.BiliClient.R.drawable.icon_qookie_close > 0);
+        android.graphics.drawable.Drawable d = androidx.core.content.ContextCompat.getDrawable(
+                org.robolectric.RuntimeEnvironment.getApplication(),
+                com.RobinNotBad.BiliClient.R.drawable.icon_qookie_close);
+        assertTrue("关闭键图标应可加载", d != null);
+    }
+
+    private static String readSource(String relPath) {
+        String full = "src/main/java/com/RobinNotBad/BiliClient/" + relPath;
+        java.io.File dir = new java.io.File(System.getProperty("user.dir", ".")).getAbsoluteFile();
+        for (int up = 0; up < 6 && dir != null; up++) {
+            java.io.File direct = new java.io.File(dir, full);
+            java.io.File underApp = new java.io.File(dir, "app/" + full);
+            java.io.File found = direct.isFile() ? direct : (underApp.isFile() ? underApp : null);
+            if (found != null) {
+                try {
+                    return new String(java.nio.file.Files.readAllBytes(found.toPath()), StandardCharsets.UTF_8);
+                } catch (Exception e) {
+                    org.junit.Assert.fail("读取源码失败：" + found + " -> " + e);
+                }
+            }
+            dir = dir.getParentFile();
+        }
+        org.junit.Assert.fail("找不到源码文件：" + relPath);
+        return "";
+    }
+
+    @Test
+    public void pageTurnUsesFadeOnlyNoRotation() {
+        //用户反馈翻页"抖动"：根因是整盘绕心旋转 9° + 缩放。现改为纯 alpha 淡入，
+        //故 onDraw 的翻页转场段不得再出现 canvas.rotate / 翻页用的 canvas.scale。
+        String src = readSource("ui/widget/WheelMenuView.java");
+        int from = src.indexOf("boolean pageFading");
+        assertTrue("应存在翻页淡入分支", from > 0);
+        int to = src.indexOf("// 中心关闭键", from);
+        if (to < 0) to = src.indexOf("canvas.drawCircle(ox, cy0, CANCEL_R", from);
+        assertTrue("应能定位翻页转场结束处", to > from);
+        String seg = src.substring(from, to);
+        assertFalse("翻页转场不得再整盘旋转（抖动根因）", seg.contains("canvas.rotate"));
+        assertFalse("翻页转场不得再做整盘缩放（抖动根因）", seg.contains("canvas.scale"));
+        assertTrue("翻页转场应使用 alpha 淡入", seg.contains("saveLayer") && seg.contains("setAlpha"));
     }
 }

@@ -16,26 +16,28 @@ public final class RoundQookie {
         int style = prefs.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE,
                 prefs.getBoolean(SharedPreferencesUtil.PLAYER_UI_LEGACY_CONTROL, false) ? 1 : 0);
         if (style != 0) return false;
-        setStyle(prefs, 2);
+        //圆屏首次识别：写播放器样式 qookie + 打开主题总许可。
+        //写入总许可这个键本身也作为「用户已决策」哨兵，避免下次启动再次弹窗。
+        prefs.edit()
+                .putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 2)
+                .putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true)
+                .apply();
         return true;
     }
 
+    /**
+     * 只设置播放器控制栏样式（0=新版 / 1=旧版 / 2=qookie），不触碰主题总许可位。
+     * 主题总许可由 qookie 主题设置页开关与圆屏首次识别各自负责；播放器样式页切换样式
+     * 只影响播放器本身，避免把已开启的 qookie 菜单/私信/边距豁免连带关掉。
+     */
     public static void setStyle(SharedPreferences prefs, int style) {
-        android.content.SharedPreferences.Editor editor = prefs.edit()
-                .putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, style)
-                .putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, style == 2);
-        if (style == 2) {
-            //开启 qookie 主题时给 qookie 菜单样式与私信样式补默认值（两者原本各自默认关），
-            //否则开了主题却仍是原版菜单/私信，观感割裂。只在用户从未设置过时补默认，
-            //显式关掉过的选择保持关闭，避免每次切主题都覆盖用户决定。
-            if (!prefs.contains(SharedPreferencesUtil.QOOKIE_MENU_ENABLE)) {
-                editor.putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true);
-            }
-            if (!prefs.contains(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE)) {
-                editor.putBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, true);
-            }
-        }
-        editor.apply();
+        prefs.edit().putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, style).apply();
+    }
+
+    /** 总许可只影响本次布局，保留样式偏好供重新开启。 */
+    public static int effectivePlayerStyle(SharedPreferences prefs, int style) {
+        if (style == 2 && !prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false)) return 0;
+        return style;
     }
 
     public static void onRoundDetected(Activity activity) {
@@ -46,7 +48,11 @@ public final class RoundQookie {
                 .setTitle(R.string.round_qookie_title)
                 .setMessage(R.string.round_qookie_intro)
                 .setPositiveButton("知道了", null)
-                .setNegativeButton("恢复默认", (dialog, which) -> setStyle(prefs, 0))
+                //「恢复默认」需同时清掉样式与主题总许可（setStyle 只管样式，不碰许可位）。
+                .setNegativeButton("恢复默认", (dialog, which) -> prefs.edit()
+                        .putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 0)
+                        .putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false)
+                        .apply())
                 .show();
     }
 }

@@ -82,7 +82,7 @@ public class MenuActivity extends BaseActivity {
         android.view.accessibility.AccessibilityManager am =
                 (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
         boolean touchExploration = am != null && am.isTouchExplorationEnabled();
-        return QookieWheelPaging.shouldUseWheel(getScreenProfile().roundUi,
+        return QookieWheelPaging.shouldUseWheel(
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false),
                 touchExploration);
@@ -107,6 +107,7 @@ public class MenuActivity extends BaseActivity {
     private long lastBackPressedAt;
     private int wheelPage;
     private WheelMenuView wheelMenu;
+    private boolean wheelClosing;
     private View standardMenu;
     private List<String> wheelKeys;
 
@@ -161,6 +162,9 @@ public class MenuActivity extends BaseActivity {
     @SuppressLint({"MissingInflatedId", "InflateParams"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // 在窗口创建前决定主题，布局使用同一份无障碍与偏好快照。
+        boolean useWheel = isQookieStyledPage();
+        if (useWheel) setTheme(R.style.Theme_BiliClient_Fullscreen);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_menu);
 
@@ -299,14 +303,7 @@ public class MenuActivity extends BaseActivity {
             }
         }
 
-        // Default to the standard, accessible menu, including for existing Qookie users.
-        AccessibilityManager accessibility =
-                (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
-        boolean touchExploration = accessibility != null && accessibility.isTouchExplorationEnabled();
-        if (QookieWheelPaging.shouldUseWheel(getScreenProfile().roundUi,
-                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
-                SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false),
-                touchExploration)) {
+        if (useWheel) {
             setupWheelMenu(btnList, findViewById(newUi ? R.id.menu_grid : R.id.menu_scroll));
         }
 
@@ -409,17 +406,6 @@ public class MenuActivity extends BaseActivity {
         //qookie 菜单启用时替换掉原来的菜单：轮盘铺满整屏并隐藏标题栏（top），
         //不再是「标题栏 + 下方轮盘」的两段式布局。取消时再还原标题栏。
         parent.addView(wheelMenu, params);
-        //测33：菜单打开加淡入+轻微缩放动画：0.9倍放大到 1，避免生硬铺上来。
-        //本轮低配优化：动画期间提升到硬件层，只合成不重绘；结束即释放，避免低配机每帧重画整屏轮盘。
-        wheelMenu.setAlpha(0f);
-        wheelMenu.setScaleX(0.9f);
-        wheelMenu.setScaleY(0.9f);
-        wheelMenu.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        wheelMenu.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(DesignTokens.duration(180)).setInterpolator(
-                        new android.view.animation.DecelerateInterpolator())
-                .withEndAction(() -> wheelMenu.setLayerType(View.LAYER_TYPE_NONE, null))
-                .start();
         title.setVisibility(View.GONE);
         standardMenu.setVisibility(View.GONE);
         int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
@@ -431,32 +417,100 @@ public class MenuActivity extends BaseActivity {
         applyHighlightPage();
         wheelMenu.setListener(new WheelMenuView.Listener() {
             @Override public void onItemClick(String key) {
+                if (wheelClosing) return;
                 int pages = QookieWheelPaging.pageCount(wheelKeys.size());
                 if ("__next".equals(key)) {
                     wheelPage = QookieWheelPaging.nextPage(wheelPage, pages);
                     bindWheelPage();
+                    wheelMenu.animatePageTurn(1);
                 } else if ("__prev".equals(key)) {
                     wheelPage = QookieWheelPaging.prevPage(wheelPage, pages);
                     bindWheelPage();
-                } else {
+                    wheelMenu.animatePageTurn(-1);
+                } else if (MORE_MENU_KEY.equals(key) || "exit".equals(key)) {
+                    //弹窗类操作不关闭轮盘（对话框盖在轮盘之上）
                     killAndJump(key);
+                } else {
+                    // 先让按压反馈/收起动画播完，再执行跳转，避免点击瞬间页面生硬闪走
+                    dismissWheelThen(() -> killAndJump(key));
                 }
             }
 
             @Override public void onItemLongClick(String key) {
+                if (wheelClosing) return;
                 handleMenuLongClick(key);
             }
 
             @Override public void onSwipeBack() {
+                if (wheelClosing) return;
                 activity.onBackPressed();
             }
 
             @Override public void onCancel() {
                 //测34：中间 X 是「关闭菜单」而非退出应用——只结束菜单页回到来源页，不走 onBackPressed 的双击退出流程。
-                if (!activity.isFinishing()) activity.finish();
+                dismissWheelThen(() -> {
+                    if (!activity.isFinishing()) activity.finish();
+                });
             }
         });
         bindWheelPage();
+        // View 默认围绕布局中心缩放。布局前保持可见，避免尚未测量时留下透明轮盘。
+        int duration = DesignTokens.duration(280);
+        if (duration == 0) return;
+        wheelMenu.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                 int oldL, int oldT, int oldR, int oldB) {
+                v.removeOnLayoutChangeListener(this);
+                if (wheelClosing || isFinishing() || isDestroyed() || r <= l || b <= t) return;
+                v.setAlpha(0f);
+                v.setScaleX(.5f);
+                v.setScaleY(.5f);
+                v.animate().withLayer().alpha(1f).scaleX(1f).scaleY(1f)
+                        .setListener(new android.animation.AnimatorListenerAdapter() {
+                            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                                // cancel() 也会触发 end；正常中断后恢复可见，快速跳转由退场接管。
+                                v.animate().setListener(null);
+                                if (wheelClosing) return;
+                                v.setAlpha(1f);
+                                v.setScaleX(1f);
+                                v.setScaleY(1f);
+                            }
+                        })
+                        .setDuration(duration)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+                        .start();
+            }
+        });
+    }
+
+    /**
+     * 轮盘收起：向屏幕中心缩小 + 淡出（scale 1→0.5、pivot 居中），播完再执行跳转或关闭。
+     * 不再有右滑退出；关闭与跳转统一走这个中心收缩动画。
+     * 仅在 qookie 轮盘模式下生效；普通菜单直接执行原动作。
+     */
+    private void dismissWheelThen(Runnable action) {
+        if (wheelMenu == null) {
+            action.run();
+            return;
+        }
+        if (wheelClosing) return;
+        wheelClosing = true;
+        wheelMenu.animate().cancel();
+        if (DesignTokens.duration(180) == 0 || !wheelMenu.isLaidOut()) {
+            action.run();
+            return;
+        }
+        wheelMenu.animate().withLayer()
+                .alpha(0f)
+                .scaleX(0.5f)
+                .scaleY(0.5f)
+                .setStartDelay(DesignTokens.duration(70))
+                .setDuration(DesignTokens.duration(180))
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
+                .withEndAction(() -> {
+                    if (!isFinishing() && !isDestroyed()) action.run();
+                })
+                .start();
     }
 
     /**
@@ -770,6 +824,15 @@ public class MenuActivity extends BaseActivity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_MENU) finish();
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        //qookie 轮盘：进场/退场都由轮盘自身的中心缩放动画负责，禁用系统窗口转场，
+        //否则关闭菜单、跳转目标页时仍会叠加滑动切入/切出动画（用户反馈"还有"）。
+        //标准菜单（wheelMenu==null）保持系统默认转场不变。
+        if (wheelMenu != null) overridePendingTransition(0, 0);
     }
 }
 

@@ -42,7 +42,6 @@ import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.ForegroundTicker;
 import com.RobinNotBad.BiliClient.util.ClickGuard;
-import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SendGuard;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
@@ -62,10 +61,10 @@ import java.util.TimerTask;
 
 public class PrivateMsgActivity extends BaseActivity {
 
-    /** 测33：本页实际使用 qookie 私信弓形样式时参与「qookie 主题全局豁免」。 */
+    /** 本页实际使用 qookie 私信弓形样式时参与「qookie 主题全局豁免」（非圆屏同样可用）。 */
     @Override
     protected boolean isQookieStyledPage() {
-        return useQookieCompose(ScreenProfile.isRoundLayoutEnabled(this),
+        return useQookieCompose(
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, false));
     }
@@ -140,7 +139,8 @@ public class PrivateMsgActivity extends BaseActivity {
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 Intent data = result.getData();
                 if (result.getResultCode() == RESULT_OK && data != null && data.hasExtra("text")) {
-                    contentEt.append(data.getStringExtra("text"));
+                    //表情插入到光标位置，而不是固定追加到文本末尾
+                    StringUtil.insertAtCursor(contentEt, data.getStringExtra("text"));
                 }
             });
 
@@ -157,9 +157,14 @@ public class PrivateMsgActivity extends BaseActivity {
         else contentEt.setHint(R.string.hint_private_message);
     }
 
-    static boolean useQookieCompose(boolean roundLayout, boolean qookieEnabled,
-                                    boolean composeEnabled) {
-        return roundLayout && qookieEnabled && composeEnabled;
+    /**
+     * 是否使用 qookie 私信弓形输入样式。
+     *
+     * <p>不再要求圆屏：主题总开关（qookieEnabled）作为许可，用户再主动开启私信样式（composeEnabled）
+     * 即可在非圆屏使用。
+     */
+    static boolean useQookieCompose(boolean qookieEnabled, boolean composeEnabled) {
+        return qookieEnabled && composeEnabled;
     }
 
     private boolean canRestoreComposeButton() {
@@ -272,7 +277,7 @@ public class PrivateMsgActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        boolean qookie = useQookieCompose(ScreenProfile.isRoundLayoutEnabled(this),
+        boolean qookie = useQookieCompose(
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, false));
         setContentView(qookie ? R.layout.activity_private_msg_qookie : R.layout.activity_private_msg);

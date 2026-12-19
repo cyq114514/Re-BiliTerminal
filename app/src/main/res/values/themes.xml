@@ -38,7 +38,7 @@
         <item name="colorControlActivated">@color/textwhite</item>
     </style>
 
-    <!-- 全屏、但仍要新版美学观的页面用（当前只有短视频页）。
+    <!-- 全屏、但仍要新版美学观的页面用（短视频页、qookie 菜单页）。菜单页用它替代 Theme.NoSwipe.AppCompat：同样禁右滑，但不会被 BaseActivity 误判成全屏沉浸页而丢掉氛围背景（那会让菜单变纯黑）。
          必须显式关掉窗口级「右划关闭」：继承下来的 windowSwipeToDismiss=true 在手表上
          是系统 dismiss 整个窗口，既不经过 onBackPressed，也就没机会先拉起菜单——
          而菜单已被 MenuActivity.killAndJump() finish 掉，栈里只剩这一页，
