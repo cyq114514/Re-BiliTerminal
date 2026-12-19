@@ -15,7 +15,7 @@ import static org.robolectric.util.ReflectionHelpers.setField;
 
 /** Exercise the real auto-hide/tap-hide callback, without network or native playback. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28)
+@Config(sdk = 33)
 public class PlayerControlsFadeGeometryTest {
     @Test public void hidingParentsMustNotCollapseSpeedRowInEitherStockLayout() {
         for (int layout : new int[]{R.layout.activity_player, R.layout.activity_player_legacy}) {
