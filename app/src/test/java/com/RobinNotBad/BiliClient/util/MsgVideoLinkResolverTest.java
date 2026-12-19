@@ -14,7 +14,7 @@ public class MsgVideoLinkResolverTest {
     @Test
     public void resolvesBvidFromFullUrl() {
         MsgVideoLinkResolver.Result r = MsgVideoLinkResolver.resolve(
-                "https://www.bilibili.com/video/BV1xx411c7mD?p=2");
+                "https://example.com/video/BV1xx411c7mD?p=2");
         assertNotNull(r);
         assertTrue(r.isBvid());
         assertEquals("BV1xx411c7mD", r.bvid);
@@ -55,8 +55,8 @@ public class MsgVideoLinkResolverTest {
         //独立的 av/BV 仍应命中（含中文紧邻、URL 问号后缀）
         assertNotNull("中文紧邻的 av 应命中", MsgVideoLinkResolver.resolve("看这个av170001"));
         assertNotNull("URL 路径里的 av 应命中",
-                MsgVideoLinkResolver.resolve("https://www.bilibili.com/video/av170001?p=2"));
+                MsgVideoLinkResolver.resolve("https://example.com/video/av170001?p=2"));
         assertNotNull("URL 路径里的 BV 应命中",
-                MsgVideoLinkResolver.resolve("https://www.bilibili.com/video/BV1xx411c7mD?p=2"));
+                MsgVideoLinkResolver.resolve("https://example.com/video/BV1xx411c7mD?p=2"));
     }
 }
