@@ -155,9 +155,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_followings" />
@@ -193,9 +193,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_play_12" />
@@ -231,9 +231,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_star" />
@@ -276,9 +276,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_bangumi" />
@@ -314,9 +314,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_history" />
@@ -352,9 +352,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_creative_center" />
@@ -397,9 +397,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_bilimember" />
@@ -435,9 +435,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_login_records" />
@@ -473,9 +473,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_info" />
@@ -518,9 +518,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_info" />
@@ -556,9 +556,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_info" />
@@ -594,9 +594,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_logout" />
@@ -639,9 +639,9 @@
                         android:orientation="vertical"
                         android:paddingVertical="8dp">
 
-                        <ImageView
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
+                        <com.RobinNotBad.BiliClient.ui.widget.MySpaceIconView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
                             android:background="@drawable/background_menu_button"
                             android:padding="11dp"
                             android:src="@drawable/icon_lock" />

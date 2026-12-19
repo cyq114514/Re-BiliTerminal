@@ -506,25 +506,32 @@
                     android:orientation="vertical"
                     android:padding="@dimen/activity_padding_horizontal">
 
-                    <com.google.android.material.switchmaterial.SwitchMaterial
-                        android:id="@+id/switch_myspace_round"
+                    <LinearLayout
+                        android:id="@+id/myspace_layout_choice"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:minHeight="44dp"
-                        android:textSize="14sp"
-                        android:textStyle="bold"
-                        android:singleLine="false"
-                        android:background="@android:color/transparent"
-                        android:text="我的页圆形按钮" />
+                        android:gravity="center_vertical"
+                        android:orientation="vertical"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:background="?attr/selectableItemBackground">
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="6dp"
-                        android:layout_marginTop="1dp"
-                        android:alpha="0.9"
-                        android:text="把「我的」页名片下方的入口改成每行 3 个的圆形图标按钮（不含名片本身），重进我的页生效"
-                        android:textSize="11sp" />
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textSize="14sp"
+                            android:textStyle="bold"
+                            android:text="@string/myspace_layout" />
+
+                        <TextView
+                            android:id="@+id/myspace_layout_desc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="1dp"
+                            android:alpha="0.9"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_myspace_label"

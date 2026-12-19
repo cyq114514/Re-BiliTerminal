@@ -9,4 +9,11 @@
     <string name="myspace_entry_down">向下移动</string>
     <string name="myspace_entry_to_primary">移回主列表</string>
     <string name="myspace_entry_to_more">移到更多</string>
+    <string name="myspace_layout">我的页入口布局</string>
+    <string name="myspace_layout_summary">当前：%1$s。重新进入「我的」后生效。</string>
+    <string-array name="myspace_layout_choices">
+        <item>单列列表</item>
+        <item>双列圆形按钮</item>
+        <item>三列圆形按钮</item>
+    </string-array>
 </resources>
