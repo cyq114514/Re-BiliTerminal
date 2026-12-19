@@ -14,7 +14,7 @@
 
 - Java + XML（**无 Kotlin、无 Compose**）；minSdk 19 / targetSdk 26 / compileSdk 33；AGP 8.10.0、Gradle Wrapper 8.14.3、JDK 17 构建（source/target Java 11）。
 - 环境与命令：`docs/development/environment.md`、`docs/development/commands.md`。
-- **本机构建能力以 `./scripts/check-env.sh` 实跑结果为准**：当前开发机为 macOS（arm64）+ 完整 Android SDK，`:app:assembleDebug` 可直接运行（2026-12-12 实测通过），不需要 aapt2 override；历史上的 ARM64 Linux / PRoot 环境只能做 Debug 且需 `-Pandroid.aapt2FromMavenOverride`（见 `readme.md` 构建章节）。
+- 本地可用轻量模式：Git 和 GitHub CLI（或经实测的等效授权连接）为基础，不要求安装 Android SDK/NDK 或模拟器。已有本地构建条件用 `./scripts/check-env.sh` 核实；没有就交给 Actions。非必要不启动本地模拟器或下载大型镜像。
 - Release（R8 + 资源收缩）、签名、发布、仪器化测试**仍以 GitHub Actions 为准**：本地 `assembleRelease` 不等价于 CI 产物。
 
 ## 3. 目录地图
@@ -64,7 +64,7 @@ scripts/                     只读自检脚本与 CI 辅助脚本（改动前�
 
 - 先理解现有实现再改；最小必要修改，不夹带格式化/重命名/无关重构。
 - 不擅自改变业务行为；不删除用途未确认的代码。
-- 不引入未经评估的依赖，不升级 AGP/Gradle/JDK/SDK/compileSdk。
+- 不引入未经评估的依赖，不擅自更换技术栈（包括用 Rust 重写），不升级 AGP/Gradle/JDK/SDK/compileSdk。
 - **禁止擅自改动**：`applicationId`/namespace、versionCode/versionName、签名配置、`local.properties` 注入方式、Release 资产命名、`update.json` 机制、tag 触发规则。
 - 第三方边界：`ijkplayer-java`、`brotlij` 原样；`DanmakuFlameMaster` 已 fork（改前查 git 历史与上游语义）；`app/libs/*.so` 不可重建，不要"顺手清理"。
 - 用户数据兼容：SP key 的类型与含义、`download.db` 版本/列语义不可随意变更。
@@ -73,9 +73,9 @@ scripts/                     只读自检脚本与 CI 辅助脚本（改动前�
 
 ## 6. 自动验证（未执行不得标 PASS）
 
-**每完成一个独立、完整的修改（提交前）必须自行执行下列适用验证**，不适用的要在汇报里写明原因，不得静默跳过：
+每个修改提交前执行适用的静态检查。编译、JVM 和设备回归可以在 PR 上由 Actions 完成；核对结果前不得宣称通过。
 
-1. **编译与构建**：`./gradlew :app:assembleDebug`（本机可直接跑；PRoot 环境加 aapt2 override）。
+1. **编译与构建**：`./gradlew :app:assembleDebug`（本地具备环境时可运行，否则用 CI；PRoot 环境加 aapt2 override）。
 2. **单元测试与相关功能测试**：`./gradlew :app:testDebugUnitTest --stacktrace`；改动涉及测试体系时再跑 `./scripts/check-tests.sh`。
 3. **静态检查**：`git diff --check` + 人工审 diff；仓库自检 `./scripts/check-repo.sh`、`check-env.sh`、`project-info.sh`、`validate-ci.sh`；改文档加跑 `check-links.sh`。
 4. **UI 布局与兼容性**：改布局/样式时按 `DESIGN.md` 与 `docs/development/ui-testing.md` 检查多形态（圆屏/方屏手表、小屏/标准手机、横竖屏）；本机无模拟器时 UI 冒烟写 `NOT RUN`，不得用 JVM 测试冒充。
@@ -97,10 +97,10 @@ scripts/                     只读自检脚本与 CI 辅助脚本（改动前�
 | 真机回归 | 按模块文档的回归清单 | 本机无设备时 NOT RUN |
 
 未执行写 `NOT RUN`；无法执行写 `BLOCKED` / `PARTIAL` 并说明原因（如无 gh/无设备/无凭据）。
-**验证失败先修，不得提交已知有问题的代码**；也不得用 `continue-on-error`、删除/跳过测试让检查变绿。
+验证失败先修，不得将已知失败标记为可合并；仅在明确授权的隔离分支或草稿中可保留交接检查点。不得用 `continue-on-error`、删除或跳过测试放行。
 
 - **测试/CI 的硬规则（Agent）**：必须等**真实 CI 结果**才能声称「CI 通过」；不得只凭本地编译或本地单测通过就写 CI 通过，不得伪造 Actions 结果、运行链接或日志。
-- 本机没有 `gh`/CI 凭据时：CI 状态写 `NOT RUN` / `BLOCKED`，如实告知用户并请其贴回 Actions 链接与失败日志；**不得假装验证过**。
+- 本机无 `gh` 或授权时，用经授权的 GitHub 连接或接棒 Agent 核查；未推送或未触发记 `NOT RUN`，已触发但无法核实记 `BLOCKED` / `PARTIAL`。
 - 改动尚未推送时：CI 状态一律 `NOT RUN`（本地单元测试 PASS 也不等于 CI PASS）。
 
 ## 7. 自动本地提交
@@ -110,39 +110,15 @@ scripts/                     只读自检脚本与 CI 辅助脚本（改动前�
 - 提交前检查暂存区：`git status` + `git diff --cached`，不得误提交用户已有的无关修改或其他会话/工具产生的文件。
 - 提交信息用 Conventional Commits：`feat:` / `fix:` / `docs:` / `chore:` / `perf:` / `refactor:` / `test:` / `build:` / `ci:`；正文写清**根因与修法**（本仓库惯例）。
 - 禁止空泛信息：`update`、`fix bug`、`changes`、`优化` 之类无法定位目的的标题。
-- 验证未通过不提交；不得为了能提交而跳过或弱化检查。
+- 常规提交先通过适用的本地检查；授权的隔离交接提交需标明失败和后续动作，不得跳过或弱化检查。
 - 已推送的提交不改写（见 §9）；未推送的本地提交可用 `--amend` / rebase 整理，但不得借此吞掉他人的改动。
 
-## 8. 推送与 PR 策略
+## 8. 分支、推送与 PR
 
-本地 commit 默认自动执行；**远程 push 仅在用户要求推送、或任务明确包含推送时执行**。推送前先 `git fetch` 检查远程状态，确认无冲突且符合分支保护规则。
-
-**小型改动：可直接推送到 `main`**（用户要求推送时）：
-
-- 简单 Bug 修复；
-- 局部 UI 调整；
-- 文档更新；
-- 小范围性能优化；
-- 不涉及核心架构的代码清理；
-- 低风险配置修改。
-
-**大型改动：走独立分支 + Pull Request**：
-
-- 新增重要功能；
-- 核心模块重构；
-- 大范围 UI 或交互逻辑变更；
-- 项目架构及目录结构的大规模调整；
-- API、数据结构及重大依赖变更；
-- 可能影响兼容性或稳定性的修改。
-
-大型改动应在**开始实施前**创建独立分支（`feature/*`、`fix/*`、`chore/*`），完成修改、验证与本地提交后推送分支并创建 PR。
-
-PR 必须写明：**修改内容、修改原因、验证结果、潜在风险、兼容性影响**。默认**不得自行合并 PR**（含"CI 绿了就自动合并"），需用户明确授权。
-
-规模按影响范围、风险与复杂度综合判断，不按代码行数机械划线；**无法确定时优先采用 PR**。
-
-- 用户授权推送代码**不等于**授权创建 tag / 发 Release；发版仍走独立授权。
-- 推送后仍要等真实 CI 结果再声明状态；未运行写 `NOT RUN`，失败写 `FAIL` 并附失败 job 与日志位置。
+- 不直接推送开发代码到 `main`。每项新任务从已同步的 `origin/main` 开独立分支；并行 Agent 用不同 worktree。接手沿用远程分支，同一分支只允许一个写入负责人。
+- 本地提交不等于远程授权。仅在任务包含推送或得到授权时推送独立分支、开 PR 或更新草稿；未验证检查点只留在明确隔离的草稿分支，标记不得合并。
+- 一个 PR 一件事，记录真实 CI、待验证项、风险和测试对应的完整 SHA。合并需完成审查、必要 CI 全绿及明确授权，不绕过保护。推送、提 PR 或合并不等于授权打 tag、发版或部署。
+- GitHub 认领、交接和 worktree 方式见 [Agent 交接与轻量开发](docs/development/agent-handoff.md)。
 
 ## 9. Git 安全红线
 
@@ -173,3 +149,5 @@ Agent 应主动完成修改、验证、修复与本地提交，减少不必要�
 ## 12. 文档维护
 
 架构、模块边界、构建配置或重要业务行为变化时，同步更新对应文档；普通 Bug 修复不必改架构文档；不生成重复开发日志；推测不得写成事实。细则见 `docs/development/workflow.md`。文档总索引：`docs/README.md`。
+
+其他客户端若不自动加载本文件，通过实测的客户端配置引用它，不复制规则正文；未验证前，让 Agent 在任务开始时显式读取。
