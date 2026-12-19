@@ -121,22 +121,30 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
     }
 
     // ---- 私信链接高亮 + 点击「复制/跳转」（测29）----
+    //本轮补充：B站视频链接/b23.tv 短链/裸 BV 号/av 号也高亮，点击弹窗确认后再跳转。
+    //审查修复：裸 BV/av 与 MsgVideoLinkResolver 同步加独立成词边界，
+    //避免 nav12345 / sav7788 / xxBV1xx411c7mD 被误高亮以及跳转错误视频。
     private static final java.util.regex.Pattern URL_PATTERN = java.util.regex.Pattern.compile(
-            "(https?://[\\w.-]+(?:\\.\\w[\\w.-]*)+[^\\s]*|www\\.[\\w.-]+\\.[a-zA-Z]{2,}[^\\s]*)");
+            "(https?://[\\w.-]+(?:\\.\\w[\\w.-]*)+[^\\s]*|www\\.[\\w.-]+\\.[a-zA-Z]{2,}[^\\s]*"
+                    + "|b23\\.tv/[0-9A-Za-z]+"
+                    + "|(?<![A-Za-z0-9])BV[0-9A-Za-z]{10}(?![A-Za-z0-9])"
+                    + "|(?<![A-Za-z0-9])(?i:av)\\d{1,12}(?![A-Za-z0-9]))");
 
     /** 纯文本路径：先转成 Spannable 加链接，再设置并允许 span 点击。 */
-    private void applyTextWithLinks(TextView tv, String text) {
+    private void applyTextWithLinks(TextView tv, String text, int bubbleColor) {
         SpannableStringBuilder sb = new SpannableStringBuilder(text);
-        linkifySpannable(sb, context);
+        linkifySpannable(sb, context, bubbleColor);
         tv.setText(sb);
         ensureLinkMovement(tv);
     }
 
     /** 在已有 Spannable（可能含表情 ImageSpan）上叠加链接 span；与表情重叠的区间跳过。 */
-    private void linkifySpannable(SpannableStringBuilder sb, Context ctx) {
+    private void linkifySpannable(SpannableStringBuilder sb, Context ctx, int bubbleColor) {
         if (ctx == null) return;
         java.util.regex.Matcher m = URL_PATTERN.matcher(sb);
-        int linkColor = ThemeManager.getPrimary();
+        //链接色与主题强调色错开：自己发的气泡是 primary 底，链接若也用 primary 会「隐身」。
+        int linkColor = com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.pickLinkColor(
+                bubbleColor, ThemeManager.getTertiary());
         while (m.find()) {
             final int start = m.start(), end = m.end();
             //与表情图片重叠则跳过（避免链接点击吃掉表情长按复制）
@@ -162,7 +170,7 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         }
     }
 
-    /** 链接点击：弹窗选择「复制」或「跳转」（补全 scheme 后用浏览器打开）。 */
+    /** 链接点击：B站视频链接走应用内详情页，其余弹窗「复制 / 浏览器跳转」。 */
     private static final class LinkClickSpan extends ClickableSpan {
         private final String raw;
         private final Context ctx;
@@ -172,15 +180,24 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
         @Override
         public void onClick(View widget) {
             try {
+                //用户反馈：视频链接/BV号点击也要弹窗确认是否跳转（不再直接跳，避免误触离开私信页）；
+                //所有链接弹窗统一带「取消」按钮。
+                final com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.Result video =
+                        com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.resolve(raw);
                 final String full = raw.startsWith("http") ? raw : "https://" + raw;
                 new AdaptiveDialog.Builder(ctx)
-                        .setTitle("链接")
+                        .setTitle(video != null ? "打开视频" : "链接")
                         .setMessage(raw)
                         .setPositiveButton("跳转", (d, w) -> {
                             try {
-                                Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(full));
-                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                ctx.startActivity(intent);
+                                if (video != null) {
+                                    if (video.isBvid()) TerminalContext.getInstance().enterVideoDetailPage(ctx, video.bvid);
+                                    else TerminalContext.getInstance().enterVideoDetailPage(ctx, video.aid);
+                                } else {
+                                    Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(full));
+                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                    ctx.startActivity(intent);
+                                }
                             } catch (Throwable t) {
                                 MsgUtil.showMsg("无法打开链接");
                             }
@@ -189,6 +206,7 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                             StringUtil.copyText(ctx, raw);
                             MsgUtil.showMsg("已复制链接");
                         })
+                        .setNeutralButton("取消", null)
                         .show();
             } catch (Throwable ignored) {
             }
@@ -285,7 +303,8 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                     try {
                         String textContent = msg.content.getString("content");
                         //先渲染带链接的文本（点击链接弹「复制/跳转」）
-                        applyTextWithLinks(holder.textContentTv, textContent);
+                        final int bubbleColor = msg.uid == selfUid ? ThemeManager.getPrimary() : ThemeManager.getSurfaceContainerHigh();
+                        applyTextWithLinks(holder.textContentTv, textContent, bubbleColor);
                         List<PrivateMsgEmotes.Entry> matches = emotes.match(textContent);
                         if (!matches.isEmpty()) {
                             emoteWorker.execute(() -> {
@@ -296,7 +315,7 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                                     // 在最终 UI 回调内验证这一轮绑定，而不是在线程池读取旧下标。
                                     if (holder.bindVersion == bind && ToolsUtil.isHostAlive(context)) {
                                         //表情渲染后仍要给其中的链接加可点击 span
-                                        linkifySpannable(content, context);
+                                        linkifySpannable(content, context, bubbleColor);
                                         holder.textContentTv.setText(content);
                                     }
                                 });

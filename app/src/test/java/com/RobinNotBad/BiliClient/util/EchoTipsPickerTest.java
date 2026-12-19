@@ -74,6 +74,39 @@ public class EchoTipsPickerTest {
         assertTrue("不同种子应轮换出不同结果", a[0] != b[0] || a[1] != b[1]);
     }
 
+    @Test
+    public void rotatingExcludesRecentlyShown() {
+        //全部看过(seen=10)时，排除最近展示的 0/1：结果应避开它们，落在 2..9
+        int[] picked = EchoTipsPicker.pickIndicesRotating(10, 10, new int[]{0, 1}, new Random(7), 2);
+        assertEquals(2, picked.length);
+        for (int idx : picked) {
+            assertTrue("应避开最近展示过的 0/1，实际=" + idx, idx >= 2 && idx < 10);
+        }
+        assertTrue(picked[0] != picked[1]);
+    }
+
+    @Test
+    public void rotatingPrefersUnseenThenAvoidsShown() {
+        //10 条看过 4 条，最近展示过 4/5：优先未看且未展示 → 6..9
+        int[] picked = EchoTipsPicker.pickIndicesRotating(10, 4, new int[]{4, 5, 6}, new Random(9), 2);
+        assertEquals(2, picked.length);
+        for (int idx : picked) assertTrue("应落在 6..9，实际=" + idx, idx >= 6 && idx < 10);
+    }
+
+    @Test
+    public void rotatingFallsBackWhenPoolExhausted() {
+        //只有 3 条、已展示全部：仍能给出 count 条不重复（兜底层生效）
+        int[] picked = EchoTipsPicker.pickIndicesRotating(3, 3, new int[]{0, 1, 2}, new Random(1), 2);
+        assertEquals(2, picked.length);
+        assertEquals(2, new java.util.HashSet<>(toList(picked)).size());
+    }
+
+    @Test
+    public void repeatedTipIsNotImmediatelyEvictedFromHistory() {
+        assertEquals("2,3,4,5,6,7,0,8", EchoTipsPicker.updateShownHistory(
+                new int[]{0,1,2,3,4,5,6,7}, new int[]{0,8}));
+    }
+
     private static java.util.List<Integer> toList(int[] arr) {
         java.util.List<Integer> l = new java.util.ArrayList<>();
         for (int v : arr) l.add(v);
