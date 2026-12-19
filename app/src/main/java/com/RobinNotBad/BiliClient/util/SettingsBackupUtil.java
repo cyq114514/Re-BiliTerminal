@@ -198,6 +198,18 @@ public final class SettingsBackupUtil {
                     continue;
                 }
                 Object v = root.get(key);
+                // Known settings win over stale or conflicting JSON type hints.
+                SettingSchema.Rule rule = SettingSchema.rule(key);
+                if (rule != null) {
+                    Object normalized = rule.normalize(key, v);
+                    if (normalized == null) {
+                        skipped++;
+                        continue;
+                    }
+                    SettingSchema.stage(ed, key, normalized);
+                    count++;
+                    continue;
+                }
                 //优先按导出时记录的真实类型恢复；旧备份没有元数据时用内置关键键表兜底。
                 String tag = types == null ? null : types.optString(key, null);
                 if (tag == null) tag = knownTag(key);
@@ -278,6 +290,7 @@ public final class SettingsBackupUtil {
             "dev_catgirl_apikey", "dev_download_old", "dev_jsonerr_detailed", "dev_logd",
             "dev_logi", "dev_logv", "dev_player_rotate_software", "dev_recyclererr_detailed",
             "dev_test_link", "developer", "diag_readback", "dialog_cancel_on_touch_outside",
+            "myspace_menu_sections", "composer_quick_phrases",
             "disclaimer_shown", "dpi", "dynamic_update_baseline", "dynamic_update_check_enable",
             "dynamic_update_num", "egg_seen_count", "episode_progress_cleared_v6", "fav_notice",
             "fav_single", "first_play", "first_videoinfo", "follow_group_mode",
@@ -388,7 +401,7 @@ public final class SettingsBackupUtil {
     /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。包可见供护栏测试调用。 */
     static boolean isValidKey(String key) {
         if (key == null || CrashReportUtil.isDeviceConsentKey(key)) return false;
-        if (VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
+        if (SettingSchema.rule(key) != null || VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
         for (String p : VALID_KEY_PREFIXES) if (key.startsWith(p)) return true;
         return false;
     }
@@ -436,6 +449,15 @@ public final class SettingsBackupUtil {
                 String key = e.getKey();
                 Object v = e.getValue();
                 if (SNAPSHOT_KEY.equals(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
+                SettingSchema.Rule rule = SettingSchema.rule(key);
+                if (rule != null) {
+                    Object normalized = rule.normalize(key, v);
+                    if (normalized != null && !normalized.equals(v)) {
+                        if (ed == null) ed = sp.edit();
+                        SettingSchema.stage(ed, key, normalized);
+                    }
+                    continue;
+                }
                 String tag = types == null ? null : types.optString(key, null);
                 if (tag == null) tag = knownTag(key);
                 if (tag == null || !(v instanceof Number)) continue;

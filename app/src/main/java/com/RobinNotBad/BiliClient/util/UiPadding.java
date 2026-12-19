@@ -11,12 +11,12 @@ public final class UiPadding {
 
     public static void switchRound(boolean enabled, String horizontal, String vertical) {
         SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
-        if (prefs.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false) == enabled) return;
+        if (SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false) == enabled) return;
         prefs.edit()
-                .putInt(OTHER_H, parse(horizontal, prefs.getInt("paddingH_percent", 0)))
-                .putInt(OTHER_V, parse(vertical, prefs.getInt("paddingV_percent", 0)))
-                .putInt("paddingH_percent", prefs.getInt(OTHER_H, 0))
-                .putInt("paddingV_percent", prefs.getInt(OTHER_V, 0))
+                .putInt(OTHER_H, parse(horizontal, SharedPreferencesUtil.getInt("paddingH_percent", 0)))
+                .putInt(OTHER_V, parse(vertical, SharedPreferencesUtil.getInt("paddingV_percent", 0)))
+                .putInt("paddingH_percent", SharedPreferencesUtil.getInt(OTHER_H, 0))
+                .putInt("paddingV_percent", SharedPreferencesUtil.getInt(OTHER_V, 0))
                 .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, enabled)
                 .apply();
     }
