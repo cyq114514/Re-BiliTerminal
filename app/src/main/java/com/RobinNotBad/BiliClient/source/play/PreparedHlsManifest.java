@@ -20,7 +20,19 @@ final class PreparedHlsManifest {
         final String reason;
         Rejected(String reason) { super(reason); this.reason = reason; }
     }
+    // Fixed counts only; never retain or print a URL, header, playlist line, or key.
+    static final class Summary {
+        int segments, variants, keys, maps, unknownSuffixSegments;
+        boolean range;
+        @Override public String toString() {
+            return "segments=" + segments + " variants=" + variants + " keys=" + keys + " maps=" + maps
+                    + " unknown_suffix_segments=" + unknownSuffixSegments + " range=" + range;
+        }
+    }
     static String convert(String body, String base, Routes routes) throws IOException {
+        return convert(body, base, routes, new Summary());
+    }
+    static String convert(String body, String base, Routes routes, Summary summary) throws IOException {
         if (body == null || body.length() > HlsPayload.MAX_PLAYLIST) throw new Rejected("resource_limit");
         BufferedReader lines = new BufferedReader(new StringReader(body));
         String first = lines.readLine();
@@ -32,11 +44,14 @@ final class PreparedHlsManifest {
         while ((line = lines.readLine()) != null) {
             if (++count > MAX_LINES || line.length() > 16384) throw new Rejected("resource_limit");
             String value = line.trim();
+            if (value.startsWith("#EXT-X-BYTERANGE:") || (value.startsWith("#EXT-X-MAP:")
+                    && value.contains("BYTERANGE="))) summary.range = true;
             if (value.startsWith("#EXT-X-STREAM-INF:")) variant = true;
             if (value.startsWith("#EXT-X-CONTENT-STEERING:") || value.startsWith("#EXT-X-DEFINE:")
                     || value.startsWith("#EXT-X-PART:") || value.startsWith("#EXT-X-PRELOAD-HINT:")
                     || value.startsWith("#EXT-X-RENDITION-REPORT:")) throw new Rejected("unsupported_media");
             if (value.startsWith("#EXT-X-KEY:") || value.startsWith("#EXT-X-SESSION-KEY:")) {
+                summary.keys++;
                 String declaration = value.substring(value.indexOf(':') + 1);
                 if (!declaration.matches("(?i)(?:.*?,)?METHOD=(?:AES-128|NONE)(?:,.*)?") ||
                         (declaration.toUpperCase(Locale.US).contains("KEYFORMAT=") &&
@@ -51,6 +66,8 @@ final class PreparedHlsManifest {
                 else throw new Rejected("unsupported_media");
                 Matcher m = URI.matcher(value);
                 if (!m.find()) throw new Rejected("invalid_playlist");
+                if (kind == Kind.MAP) summary.maps++;
+                if (kind == Kind.PLAYLIST) summary.variants++;
                 String path = m.group(1);
                 int from = m.start(1), to = m.end(1);
                 if (m.find() || ANY_URI.matcher(value.substring(to+1)).find()) throw new Rejected("invalid_playlist");
@@ -58,6 +75,8 @@ final class PreparedHlsManifest {
                 out.append(value, 0, from).append(routes.add(resolve(base, path), kind)).append(value.substring(to));
             } else if (!value.isEmpty() && !value.startsWith("#")) {
                 if (++references > MAX_REFERENCES) throw new Rejected("resource_limit");
+                if (variant) summary.variants++;
+                else summary.segments++;
                 out.append(routes.add(resolve(base, value), variant ? Kind.PLAYLIST : Kind.SEGMENT));
                 playable++; variant = false;
             } else out.append(value);
@@ -77,7 +96,7 @@ final class PreparedHlsManifest {
     static String mediaSuffix(String url) {
         HttpUrl parsed = HttpUrl.parse(url);
         String path = parsed == null ? "" : parsed.encodedPath().toLowerCase(Locale.US);
-        for (String ext : new String[]{".ts",".m4s",".mp4",".m4a",".aac",".mp3",".ac3",".eac3",".cmfv",".cmfa",".fmp4",".webvtt",".vtt"})
+        for (String ext : new String[]{".ts",".mpegts",".mpg",".mpeg",".m4s",".mp4",".m4a",".aac",".mp3",".ac3",".eac3",".cmfv",".cmfa",".fmp4",".webvtt",".vtt"})
             if (path.endsWith(ext)) return ext;
         return "";
     }

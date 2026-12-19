@@ -179,18 +179,21 @@ public final class LocalHlsProxy {
             byte[] bytes=HlsPayload.readSmall(HlsPayload.bounded(r.body(),HlsPayload.MAX_PLAYLIST));
             String body=new String(bytes, StandardCharsets.UTF_8);
             final boolean[] evidence={false};
+            PreparedHlsManifest.Summary summary = new PreparedHlsManifest.Summary();
             String result=PreparedHlsManifest.convert(body,base,(url,kind)->{
                 remaining(until);
                 String suffix=PreparedHlsManifest.mediaSuffix(url);
                 boolean verify=false;
                 if(kind==PreparedHlsManifest.Kind.PLAYLIST) suffix=".m3u8";
                 else if(kind==PreparedHlsManifest.Kind.SEGMENT && suffix.isEmpty()){
+                    summary.unknownSuffixSegments++;
                     // One bounded identification request per manifest, not thousands at startup.
                     if(!evidence[0]){probeTransportStream(url,s,until,true);evidence[0]=true;}
                     suffix=".ts";verify=true;
                 }
                 return local()+"/f/"+s.id+"/"+s.add(url,kind,depth+1,suffix,verify);
-            });
+            },summary);
+            Logu.w(TAG, trace(s,stage) + " result=parsed " + summary);
             return result.getBytes(StandardCharsets.UTF_8);
         }catch(IOException|RuntimeException x){throw failure(x,stage);}
     }
@@ -257,7 +260,7 @@ public final class LocalHlsProxy {
             HlsSessionRegistry.Session session=registry.get(path[2]);
             if(session==null){Logu.w(TAG,"stage=manifest_read code=404");error(out,404);return;}
             if(path[1].equals("p")&&path[3].equals("index.m3u8")){
-                writeManifest(out,session.manifest);Logu.w(TAG,"stage=manifest_read code=200");return;
+                writeManifest(out,session.manifest,session,false);return;
             }
             HlsSessionRegistry.Route route=path[1].equals("f")?session.get(path[3]):null;
             if(route==null){error(out,404);return;}
@@ -283,7 +286,7 @@ public final class LocalHlsProxy {
                 requireSuccess(r,stage);
                 if(playlist){
                     if(r.code()!=200)throw new PreparationException(stage,"invalid_playlist",r.code());
-                    byte[] nested=buildManifest(r,s,route.depth,until,Stage.child_playlist);sent=true;writeManifest(out,nested);return;
+                    byte[] nested=buildManifest(r,s,route.depth,until,Stage.child_playlist);sent=true;writeManifest(out,nested,s,true);return;
                 }
                 stage=Stage.resource_body;
                 ResponseBody b=r.body();long len=b.contentLength();String cr=null;
@@ -313,8 +316,14 @@ public final class LocalHlsProxy {
             }
         }
     }
-    private static void writeManifest(OutputStream out,byte[] data)throws IOException{
+    private static void writeManifest(OutputStream out,byte[] data,HlsSessionRegistry.Session session,
+                                      boolean child)throws IOException{
+        boolean first = (child ? session.firstChildWrite : session.firstRootWrite).compareAndSet(false,true);
+        String context = "session=" + session.episodeSession + " route=" + session.episodeRoute
+                + " stage=manifest_read code=200 type=" + (child ? "child" : "root");
+        if (first) Logu.w(TAG,context + " result=write_start bytes=" + data.length);
         headers(out,200,"application/vnd.apple.mpegurl",data.length,null);out.write(data);out.flush();
+        if (first) Logu.w(TAG,context + " result=sent");
     }
     private static void error(OutputStream out,int code)throws IOException{headers(out,code,"text/plain",0,null);out.flush();}
     private static void headers(OutputStream out,int status,String type,long len,String range)throws IOException{

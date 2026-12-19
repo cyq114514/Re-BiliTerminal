@@ -24,6 +24,8 @@ final class HlsSessionRegistry {
         final Map<String,Route> byId = new HashMap<>();
         final Map<String,String> byKey = new HashMap<>();
         final AtomicBoolean firstResource = new AtomicBoolean();
+        final AtomicBoolean firstRootWrite = new AtomicBoolean();
+        final AtomicBoolean firstChildWrite = new AtomicBoolean();
         private long retainedChars;
         byte[] manifest;
         Session(String origin, Map<String,String> headers) {

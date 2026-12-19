@@ -19,6 +19,23 @@ public final class PreparedHlsManifestTest {
         k.clear();PreparedHlsManifest.convert("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1,\na.m4s\n",BASE,(u,t)->{k.add(t);return "local";});
         assertEquals(Arrays.asList(PreparedHlsManifest.Kind.KEY,PreparedHlsManifest.Kind.MAP,PreparedHlsManifest.Kind.SEGMENT),k);
     }
+    @Test public void legacyMpegSuffixesRequireAPathAndIgnoreQueryAndCase() {
+        for (String ext : new String[]{".mpegts", ".mpg", ".mpeg", ".cmfv", ".cmfa", ".fmp4"}) {
+            assertEquals(ext,PreparedHlsManifest.mediaSuffix(BASE + "/part" + ext.toUpperCase(Locale.US) + "?file=.ts"));
+            assertEquals("",PreparedHlsManifest.mediaSuffix(BASE + "/opaque?file=" + ext));
+        }
+    }
+    @Test public void playlistSummaryReportsStructureWithoutIdentifiers() throws Exception {
+        String fixture = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"64@0\"\n"
+                + "#EXTINF:1,\npart01.MPEGTS?value=privatefixture\n#EXTINF:1,\npart02.mpg\n";
+        PreparedHlsManifest.Summary result = new PreparedHlsManifest.Summary();
+        PreparedHlsManifest.convert(fixture,BASE,(url,kind)->"local",result);
+        assertEquals("segments=2 variants=0 keys=0 maps=1 unknown_suffix_segments=0 range=true",result.toString());
+        assertFalse(result.toString().contains("privatefixture")); assertFalse(result.toString().contains("part01"));
+        result = new PreparedHlsManifest.Summary();
+        PreparedHlsManifest.convert("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nchild.m3u8\n",BASE,(url,kind)->"local",result);
+        assertEquals(1,result.variants);assertEquals(0,result.segments);assertFalse(result.range);
+    }
     @Test public void wrongMarkerEmptyAndUnsupportedCannotBecomePrepared()throws Exception{
         for(String s:new String[]{"<html>#EXTM3U</html>","#EXTM3U\n","#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key\"\na.ts","#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2\n"})
             assertThrows(PreparedHlsManifest.Rejected.class,()->PreparedHlsManifest.convert(s,BASE,(u,k)->"local"));
