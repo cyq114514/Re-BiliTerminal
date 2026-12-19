@@ -102,11 +102,9 @@ jobs:
         if: matrix.api == 28
         timeout-minutes: 6
         run: |
-          export ANDROID_USER_HOME="$RUNNER_TEMP/user" ANDROID_EMULATOR_HOME="$RUNNER_TEMP/user" ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
-          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
-          for key in ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_AVD_HOME; do
-            echo "$key=${!key}" >> "$GITHUB_ENV"
-          done
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager --install emulator 'system-images;android-28;android-wear;x86'
           echo no | avdmanager create avd -n qookie -k 'system-images;android-28;android-wear;x86' -d "${{ matrix.profile }}"
@@ -117,11 +115,15 @@ jobs:
         timeout-minutes: 18
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          adb devices
           "$ANDROID_HOME/emulator/emulator" -avd qookie -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none > emulator.log 2>&1 &
           pid=$!
           trap 'tail -60 emulator.log; kill -KILL "$pid" 2>/dev/null || true' EXIT
-          deadline=$((SECONDS + 360))
-          until timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+          deadline=$((SECONDS + 150))
+          until timeout -k 2 10 adb shell getprop sys.boot_completed | grep -q 1; do
+            adb devices
             kill -0 "$pid"
             test "$SECONDS" -lt "$deadline"
             sleep 4
