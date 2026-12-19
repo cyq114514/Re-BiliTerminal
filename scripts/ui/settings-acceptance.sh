@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Ephemeral GitHub-hosted emulator only. The package must be absent before we begin.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "::error::settings harness failed at line $LINENO (API ${api:-unset}, ${shape:-unset})"' ERR
 api=${1:?API}; shape=${2:?shape}
-case "$api/$shape" in 19/phone|21/phone|28/round|30/square) ;; *) exit 2;; esac
+case "$api/$shape" in 19/legacy-square|21/phone|28/round|30/square) ;; *) exit 2;; esac
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 device() { timeout 150s adb -e "$@"; }
 prop() { device shell getprop "$1" | tr -d '\r'; }
@@ -10,14 +11,20 @@ prop() { device shell getprop "$1" | tr -d '\r'; }
 [[ "$(prop ro.build.version.sdk)" == "$api" ]]
 app=com.RobinNotBad.BiliClient.re.test
 runner="$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest"
-installed=$(device shell pm list packages "$app" | tr -d '\r')
-[[ -z "$installed" ]]
+# Old Dalvik can mix linker diagnostics into the shell stdout. Require a real Android
+# package-manager response and test exact package records, not whether stdout is empty.
+installed=$(device shell pm list packages | tr -d '\r')
+grep -Fxq 'package:android' <<< "$installed"
+if grep -Fxq "package:$app" <<< "$installed" || grep -Fxq "package:$app.test" <<< "$installed"; then
+    echo "target or instrumentation already installed; refusing to modify it" >&2; exit 1
+fi
 dest=settings-evidence
 mkdir "$dest"
 device shell svc wifi disable
 device shell svc data disable
 device shell svc power stayon true
 device shell input keyevent 82
+# The API 19 square is a 240 px legacy phone framebuffer, not a Wear round-screen API.
 if [[ "$shape" != phone ]]; then
     device shell wm size 240x240
 fi
@@ -50,12 +57,21 @@ run_stage() {
         pages=(home)
         if [[ "$scale" == 100 ]]; then pages+=(search player); fi
     elif [[ "$phase" == after ]]; then
-        pages=(home scrolled search player toggled)
+        pages=(home scrolled search player toggled engine-choice)
     fi
+    # The legacy default API21 image can have no mounted shared/external storage. Export
+    # only named offline images from the disposable Debug app; Base64 survives API19 shell CRLF.
+    local success=true filename exported
+    if ! grep -F "PASS settings SDK $api" "$log" | tee -a "$dest/results.txt"; then success=false; fi
     for page in "${pages[@]}"; do
-        device pull "/sdcard/Android/data/$app/files/$phase-$scale-$page.png" "$dest/"
+        filename="$phase-$scale-$page.png"
+        if ! exported=$(device shell run-as "$app" cat "files/settings-acceptance/$filename.b64" | tr -d '\r') || [[ "$exported" != iVBOR* ]]; then
+            if [[ "$success" == true ]]; then echo "missing screenshot: $filename" >&2; return 1; fi
+            continue
+        fi
+        printf '%s' "$exported" | base64 -d > "$dest/$filename"
     done
-    grep -F "PASS settings SDK $api" "$log" | tee -a "$dest/results.txt"
+    [[ "$success" == true ]]
 }
 for scale in 100 150 180; do run_stage before "$scale"; done
 device shell am force-stop "$app"

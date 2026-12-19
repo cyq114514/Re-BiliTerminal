@@ -10,7 +10,11 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.util.Base64;
+import android.util.Base64OutputStream;
 import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,6 +25,7 @@ import android.widget.TextView;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.List;
 
 /** Framework-only runner, including Dalvik. See scripts/ui/settings-acceptance.sh.
  * The same test APK drives two independently built versions of the target app.
@@ -51,7 +56,7 @@ final class SettingsAcceptance {
         prefix = phase + "-" + scale;
         boolean watch = !"phone".equals(args.getString("shape"));
         boolean round = "round".equals(args.getString("shape"));
-        if (watch) {
+        if (watch && !"legacy-square".equals(args.getString("shape"))) {
             check(Build.VERSION.SDK_INT >= 23
                     && target.getResources().getConfiguration().isScreenRound() == round, "Wear shape");
         }
@@ -109,6 +114,7 @@ final class SettingsAcceptance {
                 checkDash(prefs, !enabled, true);
                 check(button.isChecked() != enabled, "unchanged switch");
                 capture("toggled", watch);
+                exerciseEngineChoice(search, prefs, watch);
             }
         }
 
@@ -120,6 +126,94 @@ final class SettingsAcceptance {
             next.putFloat("dpi", scale == 100 ? 1.5f : scale == 150 ? 1.8f : 1f);
         }
         check(next.commit(), "persist before process death");
+    }
+
+    /** Navigate back through the actual search list, open the adaptive dialog, physically pick
+     * both values and verify the consumer, not just the visible label. Only disposable Debug data. */
+    private void exerciseEngineChoice(Activity search, SharedPreferences prefs, boolean watch) throws Exception {
+        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        EditText input = (EditText) await(search, "searchInput", null);
+        runner.runOnMainSync(() -> {
+            input.setText("DASH 实现");
+            input.clearFocus();
+            ((InputMethodManager) search.getSystemService(Context.INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(input.getWindowToken(), 0);
+        });
+        Activity player = open(search, await(search, "resultTitle", "DASH 实现"), "SettingTerminalPlayerActivity");
+        View row = await(player, "setting_open_name", "DASH 实现");
+        tap(row);
+        runner.waitForIdleSync();
+        // The dialog has a separate window from the Activity decor.
+        Rect indexed = dialogOption("新版 DASH（索引分段）");
+        capture("engine-choice", watch);
+        gesture(indexed.centerX(), indexed.centerY(), indexed.centerY());
+        await(player, "setting_open_name", "DASH 实现");
+        Class<?> backend = target.getClassLoader().loadClass(BASE + "util.IjkBackend");
+        check(prefs.getInt("player_dash_core", -1) == 1
+                && ((Boolean) backend.getMethod("useIndexedDash").invoke(null)) == prefs.getBoolean(DASH, false),
+                "engine choice or disabled-DASH policy not applied");
+        tap(await(player, "setting_open_name", "DASH 实现"));
+        Rect original = dialogOption("原版 DASH");
+        gesture(original.centerX(), original.centerY(), original.centerY());
+        await(player, "setting_open_name", "DASH 实现");
+        check(prefs.getInt("player_dash_core", -1) == 0
+                && !(Boolean) backend.getMethod("useIndexedDash").invoke(null), "DASH engine not restored");
+    }
+
+    private Rect dialogOption(String label) {
+        long deadline = SystemClock.uptimeMillis() + 6500;
+        do {
+            SystemClock.sleep(150);
+            AccessibilityNodeInfo root = runner.getUiAutomation().getRootInActiveWindow();
+            if (root == null) continue;
+            try {
+                if (!target.getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName()))
+                    continue;
+                // Reject the background Activity while the Dialog is appearing.
+                if (!hasDialogCancel(root)) continue;
+                Rect clip = new Rect();
+                root.getBoundsInScreen(clip);
+                List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(label);
+                Rect candidate = null;
+                for (AccessibilityNodeInfo node : nodes) {
+                    Rect bounds = new Rect();
+                    node.getBoundsInScreen(bounds);
+                    if (label.contentEquals(node.getText() == null ? "" : node.getText())
+                            && node.isVisibleToUser() && bounds.intersect(clip) && !bounds.isEmpty())
+                        candidate = bounds;
+                    node.recycle();
+                }
+                if (candidate != null) return candidate;
+                scrollChoices(root);
+            } finally {
+                root.recycle();
+            }
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("dialog option not reachable: " + label);
+    }
+
+    private boolean hasDialogCancel(AccessibilityNodeInfo root) {
+        boolean found = false;
+        for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("取消")) {
+            if ("取消".contentEquals(node.getText() == null ? "" : node.getText())) found = true;
+            node.recycle();
+        }
+        return found;
+    }
+
+    private boolean scrollChoices(AccessibilityNodeInfo parent) {
+        if (parent.isScrollable() && parent.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+            return true;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            AccessibilityNodeInfo child = parent.getChild(i);
+            if (child == null) continue;
+            try {
+                if (scrollChoices(child)) return true;
+            } finally {
+                child.recycle();
+            }
+        }
+        return false;
     }
 
     private void checkDash(SharedPreferences prefs, boolean value, boolean explicit) throws Exception {
@@ -214,6 +308,9 @@ final class SettingsAcceptance {
         int touched = scroll.getScrollY();
         check(touched > initial, "swipe did not advance");
         if (Build.VERSION.SDK_INT < 26) return;
+        // Isolate crown movement from both touch fling and bottom-of-page saturation.
+        runner.runOnMainSync(() -> scroll.scrollTo(0, 0));
+        runner.waitForIdleSync();
         MotionEvent.PointerCoords axis = new MotionEvent.PointerCoords();
         axis.setAxisValue(MotionEvent.AXIS_SCROLL, -1f);
         long now = SystemClock.uptimeMillis();
@@ -225,7 +322,13 @@ final class SettingsAcceptance {
                 InputDevice.SOURCE_ROTARY_ENCODER, 0);
         try {
             runner.runOnMainSync(() -> home.dispatchGenericMotionEvent(event));
-            check(scroll.getScrollY() > touched, "rotary event did not advance");
+            long end = SystemClock.uptimeMillis() + 2000;
+            int[] position = {0};
+            do {
+                SystemClock.sleep(40);
+                runner.runOnMainSync(() -> position[0] = scroll.getScrollY());
+            } while (position[0] == 0 && SystemClock.uptimeMillis() < end);
+            check(position[0] > 0, "rotary event did not advance");
         } finally {
             event.recycle();
         }
@@ -236,9 +339,10 @@ final class SettingsAcceptance {
         SystemClock.sleep(250);
         Bitmap screen = runner.getUiAutomation().takeScreenshot();
         check(screen != null, "no screenshot");
-        File directory = target.getExternalFilesDir(null);
-        check(directory != null, "no external storage");
-        try (FileOutputStream out = new FileOutputStream(new File(directory, prefix + "-" + page + ".png"))) {
+        File directory = new File(target.getFilesDir(), "settings-acceptance");
+        check(directory.isDirectory() || directory.mkdir(), "cannot create private screenshot directory");
+        try (FileOutputStream file = new FileOutputStream(new File(directory, prefix + "-" + page + ".png.b64"));
+             Base64OutputStream out = new Base64OutputStream(file, Base64.NO_WRAP)) {
             if (watch) check(screen.getWidth() == 240 && screen.getHeight() == 240, "Wear resolution");
             check(screen.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot encoding");
         } finally {

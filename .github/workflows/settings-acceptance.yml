@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 19, target: default, profile: 'Nexus One', shape: phone, ram: 512M}
+          - {api: 19, target: default, profile: 'Nexus One', shape: legacy-square, ram: 512M}
           - {api: 21, target: default, profile: 'Nexus One', shape: phone, ram: 768M}
           - {api: 28, target: android-wear, profile: wearos_small_round, shape: round, ram: 1536M}
           - {api: 30, target: android-wear, profile: wearos_square, shape: square, ram: 1536M}
@@ -71,6 +71,14 @@ jobs:
           done
           python3 scripts/ui/visual-diff.py --baseline settings-evidence/before \
             --current settings-evidence/after --out settings-evidence/diff
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path('settings-evidence/diff/summary.json').read_text())
+          expected = {'100-home', '150-home', '180-home', '100-search', '100-player'}
+          actual = {item['page'] for item in result['pages'] if item['status'] == 'OK'}
+          assert result.get('pillow') and actual == expected, (actual, expected)
+          PY
       - name: Collect only offline settings screens and stage results
         if: always()
         uses: actions/upload-artifact@v4
