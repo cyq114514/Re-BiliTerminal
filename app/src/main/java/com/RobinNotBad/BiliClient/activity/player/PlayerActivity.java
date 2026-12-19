@@ -64,6 +64,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.player.PlayerLayout;
 import com.RobinNotBad.BiliClient.ui.player.PlayerButtonLayer;
 import com.RobinNotBad.BiliClient.ui.player.PlayerSideButtonSizing;
+import com.RobinNotBad.BiliClient.source.play.LiveHttpsRelay;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
@@ -378,6 +379,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean liveReconnectPending;
     private LiveRouteAttempt liveRouteAttempt;
     private LiveOpenEvidence liveOpenEvidence;
+    private LiveHttpsRelay liveRelay;
     private boolean liveReconnectDeferred;
     private final MidstreamPlaybackWatchdog midstreamWatchdog = new MidstreamPlaybackWatchdog();
     private boolean isBuffering;
@@ -2887,6 +2889,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         awaitingPlaybackSurface = false;
         clearBuffering();
         clearIndexedDashSeekQueue();
+        closeLiveRelay(); // Cancel Java origin/loopback I/O before old IJK waits for release.
         dashCoreEvent("closed", 0, 0, 0);
         dashCoreTrace = null;
         if (indexedDashCore != null) {
@@ -3214,6 +3217,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         mainHandler.postDelayed(textureResumeProbe, 1500);
     }
 
+    private boolean tryLiveJavaRecovery() {
+        if (!isLiveMode || !isOnlineVideo || isThirdPartyPlayback || liveRouteAttempt == null
+                || isFinishing() || liveReconnectPending || liveOpenEvidence == null) return false;
+        String sameRoute = upgradeMediaUrlToHttps(video_url);
+        if (!liveRouteAttempt.claimJava(sameRoute, isPrepared, liveOpenEvidence.sawIoBeforeStatus())) return false;
+        Logu.w("live-java", "state=recovering_same_https_route kind=" + LiveRouteAttempt.mediaKind(sameRoute));
+        reconnectLiveAfterBackground();
+        return true;
+    }
+
+    private void closeLiveRelay() {
+        if (liveRelay != null) {
+            liveRelay.close();
+            liveRelay = null;
+        }
+    }
+
     private boolean tryNextLiveRoute(IMediaPlayer source, boolean nativeOpenFailure) {
         if (liveRouteAttempt == null || source != ijkPlayer || destroyed || isFinishing()
                 || liveReconnectPending) return false;
@@ -3453,7 +3473,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
-                if (!isLiveMode && !isThirdPartyPlayback && (dashAudio != null
+                if (isLiveMode && !isThirdPartyPlayback && liveRouteAttempt != null && liveRouteAttempt.usesJava(playUrl)) {
+                    try {
+                        liveRelay = LiveHttpsRelay.start(playUrl);
+                    } catch (RuntimeException | OutOfMemoryError relayUnavailable) {
+                        throw new IOException("直播安全连接不可用");
+                    }
+                    // The media origin lives only in Java. Native I/O may open only capability
+                    // URLs returned by the loopback relay; never carry upstream login headers.
+                    ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "protocol_whitelist", "http,tcp");
+                    ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "enable_drefs", 0);
+                    ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "use_absolute_path", 0);
+                    boolean flv = "flv".equals(LiveRouteAttempt.mediaKind(playUrl));
+                    ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "format_whitelist",
+                            flv ? "flv,live_flv" : "hls,mpegts,mov");
+                    if (flv) ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "seekable", 0L);
+                    ijkPlayer.setDataSource(liveRelay.url());
+                } else if (!isLiveMode && !isThirdPartyPlayback && (dashAudio != null
                         || (IjkBackend.proxySingleFile() && (epid > 0 || (aid > 0 && cid > 0))))) {
                     final boolean chooseIndexed = dashAudio != null && IjkBackend.useIndexedDash();
                     if (dashAudio != null && SharedPreferencesUtil.getBoolean(DashCoreTrace.KEY_DIAGNOSTICS, false)) {
@@ -3610,7 +3646,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             String EReport = "播放器可能遇到错误！\n错误码：" + what + "\n附加：" + extra;
             //日志里补上地址摘要（不带 query/token）与来源标记，toast 文案保持原样不变
             if (isLiveMode && liveRouteAttempt != null && liveOpenEvidence != null) {
-                Logu.e("live-open", "stage=" + (isPrepared ? "playback" : "open") + " what=" + what
+                Logu.e("live-open", "stage=" + (isPrepared ? "playback" : "open")
+                        + " transport=" + (liveRelay == null ? "native" : "java") + " what=" + what
                         + " extra=" + extra + " " + liveRouteAttempt.routeSummary(upgradeMediaUrlToHttps(video_url))
                         + " " + liveOpenEvidence.summary());
             } else Logu.e("ijk-err", isThirdPartyPlayback ? EReport + " | 来源=第三方"
@@ -3621,7 +3658,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             // Native IJK reports generic source/open failures as MEDIA_ERROR_IJK_PLAYER (-10000).
             // Only before preparation: do not disrupt active playback for a later decoder error.
             if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
-                    && tryNextLiveRoute(iMediaPlayer, true)) return true;
+                    && (tryNextLiveRoute(iMediaPlayer, true) || tryLiveJavaRecovery())) return true;
+            if (isLiveMode && liveRelay != null) closeLiveRelay();
             if (canRefreshSource() && (fixedOnlineQuality > 0
                     || ((dashProxy != null || indexedDashCore != null) && dashAudio != null))) {
                 onSourceFailure(dashAudio == null ? "所选画质播放失败" : "DASH 播放失败");
@@ -6550,6 +6588,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     protected void onDestroy() {
+        closeLiveRelay();
         if (isThirdPartyPlayback && isFinishing()) com.RobinNotBad.BiliClient.source.play.ThirdPartyPlayback.forget(thirdSessionSequence);
         if (isThirdPartyPlayback && isFinishing() && getIntent().hasExtra("third_prepared_hls"))
             com.RobinNotBad.BiliClient.source.play.LocalHlsProxy.get().discard(getIntent().getStringExtra("third_prepared_hls"));

@@ -212,6 +212,10 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
         < "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
     rm -rf -- "$FIXTURE_DIR"
     TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest)
+    if [[ "${GITHUB_HEAD_REF:-}" == fix/live-verified-java-recovery && "$UI_DEVICE_ID" == small-phone ]]; then
+        stage "play live FLV and sliding HLS through verified Java recovery"
+        bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-recovery"
+    fi
 fi
 case "$UI_DEVICE_ID" in
     round-watch|square-watch)
