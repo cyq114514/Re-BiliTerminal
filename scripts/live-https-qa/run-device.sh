@@ -44,7 +44,22 @@ for lane in rsa p521; do
 done
 ca=$(openssl x509 -in "$priv/ca.pem" -outform der | base64 -w0)
 class=com.RobinNotBad.BiliClient.service.dashqa.LiveHttpsFixtureTest
-adb shell am instrument -w -r -e class "$class" -e liveFixtureCa "$ca" \
-  "$test_pkg/androidx.test.runner.AndroidJUnitRunner" > "$out/instrumentation.txt"
-cat "$out/instrumentation.txt"
-grep -q 'OK (1 test)' "$out/instrumentation.txt"
+for port in 18751 18752; do
+  for format in flv hls; do
+    for path in native relay; do
+      log="$out/$port-$format-$path.txt"
+      adb shell am force-stop "$pkg"
+      set +e
+      timeout 36s adb shell am instrument -w -r -e class "$class" -e liveFixtureCa "$ca" \
+        -e liveFixturePort "$port" -e liveFixtureFormat "$format" -e liveFixturePath "$path" \
+        "$test_pkg/androidx.test.runner.AndroidJUnitRunner" > "$log"
+      result=$?
+      set -e
+      cat "$log"
+      test "$result" = 0
+      grep -q 'LIVE_TLS fixture=' "$log"
+      grep -q 'OK (1 test)' "$log"
+      adb shell am force-stop "$pkg"
+    done
+  done
+done
