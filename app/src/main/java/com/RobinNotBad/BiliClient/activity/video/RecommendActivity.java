@@ -69,6 +69,7 @@ public class RecommendActivity extends RefreshMainActivity {
     public void refreshRecommend() {
         Log.e("debug", "刷新");
         setRefreshing(true);
+        page = 1;
         if (firstRefresh) {
             videoCardList = new ArrayList<>();
         } else {

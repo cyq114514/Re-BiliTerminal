@@ -403,7 +403,8 @@ public class UserInfoApi {
         String json = NetWorkUtil.getJson(ConfInfoApi.signWBI(url), NetWorkUtil.webHeaders).toString();
         ApiResponse<UserArticleData> resp = GsonUtil.fromJson(json,
                 new com.google.gson.reflect.TypeToken<ApiResponse<UserArticleData>>(){}.getType());
-        if (resp == null || resp.data == null || resp.data.articles == null || resp.data.articles.isEmpty()) return 1;
+        if (resp == null || !resp.isSuccess() || resp.data == null) return -1;
+        if (resp.data.articles == null || resp.data.articles.isEmpty()) return 1;
         for (ArticleItem item : resp.data.articles) {
             if (item == null) continue;
             ArticleCard card = new ArticleCard();

@@ -1,26 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:orientation="vertical">
 
-    <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
-        android:id="@+id/swipeRefreshLayout"
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="0dp"
+        android:layout_weight="1">
 
-        <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView
-            android:id="@+id/recyclerView"
+        <com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout
+            android:id="@+id/swipeRefreshLayout"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent">
 
-    </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
+            <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView
+                android:id="@+id/recyclerView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
 
-    <!-- 图标同理：drawableTop 只在视图上沿画，撑满高度就会和文字上下分开 -->
+        </com.RobinNotBad.BiliClient.ui.widget.ReSwipeRefreshLayout>
+
+        <!-- 图标同理：drawableTop 只在视图上沿画，撑满高度就会和文字上下分开 -->
+        <TextView
+            android:id="@+id/emptyTip"
+            style="@style/Widget.BiliClient.EmptyTip"
+            android:layout_gravity="center"
+            android:text="啥都木有~"
+            android:visibility="gone" />
+
+    </FrameLayout>
+
     <TextView
-        android:id="@+id/emptyTip"
-        style="@style/Widget.BiliClient.EmptyTip"
-        android:layout_gravity="center"
-        android:text="啥都木有~"
+        android:id="@+id/loadMoreTip"
+        style="@style/Widget.BiliClient.LoadMoreTip"
         android:visibility="gone" />
-</FrameLayout>
+</LinearLayout>

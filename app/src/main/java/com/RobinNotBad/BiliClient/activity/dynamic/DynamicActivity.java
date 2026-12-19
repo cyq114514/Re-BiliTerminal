@@ -250,6 +250,7 @@ public class DynamicActivity extends RefreshMainActivity {
             synchronized (this) {
                 loadGeneration++;
                 offset = 0;
+                page = 1;
                 bottom = false;
             }
             dynamicList.clear();
