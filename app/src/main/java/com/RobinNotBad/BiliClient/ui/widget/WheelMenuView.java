@@ -173,8 +173,6 @@ public class WheelMenuView extends View {
     private final Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pressFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    /** 关闭键选中态填充：主题色，和普通按钮的白色按压区分开。 */
-    private final Paint cancelPressFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeText = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** 扇叶式按钮底：与周边圆形按钮同一套卡片底色/描边。 */
@@ -237,10 +235,6 @@ public class WheelMenuView extends View {
         pressFill.setStyle(Paint.Style.FILL);
         pressFill.setColor(0xFFFFFFFF);
         pressFill.setAlpha(0x45);
-        //关闭键选中填充：主题色（onDraw 中动态取主题色），半透明以便透出按钮底
-        cancelPressFill.setStyle(Paint.Style.FILL);
-        cancelPressFill.setColor(0xFFF25C7C);
-        cancelPressFill.setAlpha(0x66);
         //扇叶式按钮底：与 background_menu_button 的卡片底/描边同色，保证和圆形按钮风格统一
         sectorFill.setStyle(Paint.Style.FILL);
         sectorFill.setColor(0x4D262626);
@@ -399,7 +393,6 @@ public class WheelMenuView extends View {
             badgeFill.setColor(com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getUnreadIndicator());
             //测33：图标高亮色同步主题色
             highlightColor = com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
-            cancelPressFill.setColor(highlightColor);
         } catch (Throwable ignored) { }
         int n = Math.min(items.size(), BUTTON_COUNT);
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
@@ -518,10 +511,8 @@ public class WheelMenuView extends View {
                     Math.round(ox + cancelR), Math.round(cy0 + cancelR));
             buttonBg.draw(canvas);
         }
-        //选中态：主题色填充底 + 主题色图标，明显区别于普通按钮的白色按压
-        if (activePressCancel) {
-            canvas.drawCircle(ox, cy0, cancelR, cancelPressFill);
-        }
+        //选中态：不再用纯色圆覆盖按钮底，改为把关闭图标本身 tint 成主题色（见下方 closeIcon.setColorFilter），
+        //反馈更轻量、不遮挡按钮卡片底。
         //本轮：开启常驻名称后名称已在各按钮下方显示，中心始终画关闭图标，不再显示长按悬停名
         //（用户明确「打开显示名称不会在中间显示名称」）；仅在关闭常驻名称时保留原长按中心名反馈。
         boolean centerShowName = !showLabels && hoverIndex >= 0 && !selectedLabel.isEmpty();

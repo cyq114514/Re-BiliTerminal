@@ -59,13 +59,10 @@ public final class FixtureDecoder {
         int api=Integer.parseInt(args.getString("expectedSdk"));require(api==Build.VERSION.SDK_INT,"apiMismatch");
         String lane=args.getString("coreLane");
         boolean fresh="default".equals(lane);
-        if (fresh) SettingsEntryCheck.requireFreshIndexed(inst);
-        boolean indexed=fresh
-                ? Boolean.TRUE.equals(inst.getTargetContext().getClassLoader()
-                    .loadClass("com.RobinNotBad.BiliClient.util.IjkBackend").getMethod("useIndexedDash").invoke(null))
-                : "indexed".equals(lane)||"indexed302".equals(lane);
+        boolean settingsRoundTrip=fresh||"indexed".equals(lane);
+        boolean optedInIndexed=settingsRoundTrip && SettingsEntryCheck.run(inst);
+        boolean indexed=fresh ? optedInIndexed : "indexed".equals(lane)||"indexed302".equals(lane);
         require(indexed||"old".equals(lane),"invalidLane");
-        if ("indexed".equals(lane)) SettingsEntryCheck.run(inst);
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");
         tls.init(null,new TrustManager[]{tm},null);
         SSLSocketFactory fixtureTLS=new TestTls12(tls.getSocketFactory());
@@ -150,7 +147,7 @@ public final class FixtureDecoder {
                 " prepareMs="+(preparedAt-start)+" startPixelMs="+(px.redMs-start)+" seekPixelMs="+(px.greenMs-seek)+
                 " clockAdvanceMs="+(clock1-clock0)+" videoBufferMs="+vBuf+" audioBufferMs="+aBuf+
                 " rssBeforeKiB="+mem0+" rssAfterKiB="+mem1+" procCpuMs="+(android.os.Process.getElapsedCpuTime()-cpu0)+
-                " defaultsFromPreferences="+fresh+" settingsRoundTrip="+("indexed".equals(lane)?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
+                " defaultsFromPreferences="+fresh+" settingsRoundTrip="+(settingsRoundTrip?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
         }finally{
             if(p!=null)try{p.release();}catch(RuntimeException ignored){}
             if(proxy!=null)try{proxy.close();}catch(IOException ignored){}px.close();client.connectionPool().evictAll();
