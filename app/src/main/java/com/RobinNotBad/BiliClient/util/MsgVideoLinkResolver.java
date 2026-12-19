@@ -19,10 +19,14 @@ import java.util.regex.Pattern;
  */
 public final class MsgVideoLinkResolver {
 
-    /** BVID：BV + 10 位字母数字（B站当前 BV 号固定 12 字符）。 */
-    private static final Pattern P_BVID = Pattern.compile("(BV[0-9A-Za-z]{10})");
-    /** av 号：av + 数字。 */
-    private static final Pattern P_AVID = Pattern.compile("(?i)av(\\d{1,12})");
+    //审查修复：裸 BV/av 必须独立成词，否则 nav12345 / sav7788 / xxBV1xx411c7mD 这类
+    //普通文本会被误判成视频链接高亮并跳转到无关视频。前后用字母数字否定环视夹住，
+    //av 前缀大小写通吃（B站规范小写，但兼容大写输入），避免误伤又不过度收紧。
+    //注意：与 PrivateMsgAdapter.URL_PATTERN 里的 BV/av 分支保持同一套边界，防止「高亮了却点不动」。
+    /** BVID：BV + 10 位字母数字（B站当前 BV 号固定 12 字符），须独立成词。 */
+    private static final Pattern P_BVID = Pattern.compile("(?<![A-Za-z0-9])(BV[0-9A-Za-z]{10})(?![A-Za-z0-9])");
+    /** av 号：av + 数字，须独立成词。 */
+    private static final Pattern P_AVID = Pattern.compile("(?<![A-Za-z0-9])(?i:av)(\\d{1,12})(?![A-Za-z0-9])");
 
     private MsgVideoLinkResolver() { }
 

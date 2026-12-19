@@ -122,9 +122,13 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
 
     // ---- 私信链接高亮 + 点击「复制/跳转」（测29）----
     //本轮补充：B站视频链接/b23.tv 短链/裸 BV 号/av 号也高亮，点击走应用内视频详情。
+    //审查修复：裸 BV/av 与 MsgVideoLinkResolver 同步加独立成词边界，
+    //避免 nav12345 / sav7788 / xxBV1xx411c7mD 被误高亮以及跳转错误视频。
     private static final java.util.regex.Pattern URL_PATTERN = java.util.regex.Pattern.compile(
             "(https?://[\\w.-]+(?:\\.\\w[\\w.-]*)+[^\\s]*|www\\.[\\w.-]+\\.[a-zA-Z]{2,}[^\\s]*"
-                    + "|b23\\.tv/[0-9A-Za-z]+|BV[0-9A-Za-z]{10}|(?i)av\\d{1,12})");
+                    + "|b23\\.tv/[0-9A-Za-z]+"
+                    + "|(?<![A-Za-z0-9])BV[0-9A-Za-z]{10}(?![A-Za-z0-9])"
+                    + "|(?<![A-Za-z0-9])(?i:av)\\d{1,12}(?![A-Za-z0-9]))");
 
     /** 纯文本路径：先转成 Spannable 加链接，再设置并允许 span 点击。 */
     private void applyTextWithLinks(TextView tv, String text) {
