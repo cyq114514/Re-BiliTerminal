@@ -57,8 +57,17 @@ run_stage() {
     if (( api >= 21 )); then device shell input keyevent 224; fi
     if (( api >= 26 )); then device shell wm dismiss-keyguard; fi
     device shell am force-stop "$app"
-    device shell am instrument -w -e suite settings -e phase "$phase" -e scale "$scale" \
-        -e shape "$shape" "$runner" | tr -d '\r' | tee "$log"
+    local code=0
+    if device shell am instrument -w -e suite settings -e phase "$phase" -e scale "$scale" \
+            -e shape "$shape" "$runner" | tr -d '\r' | tee "$log"; then
+        :
+    else
+        code=$?
+        echo "::error::instrumentation transport exited with code $code (phase=$phase scale=$scale)"
+        if [[ -r /sys/fs/cgroup/memory.events ]]; then
+            grep -E '^oom(_kill)? [0-9]+$' /sys/fs/cgroup/memory.events || true
+        fi
+    fi
     # Whitelist each screenshot by name. Never upload the app data directory or logcat.
     local pages=()
     if [[ "$phase" == before ]]; then
@@ -71,7 +80,7 @@ run_stage() {
     # The legacy default API21 image can have no mounted shared/external storage. Export
     # only named offline images from the disposable Debug app; Base64 survives API19 shell CRLF.
     local success=true filename exported
-    if ! grep -F "PASS settings SDK $api" "$log" | tee -a "$dest/results.txt"; then
+    if (( code != 0 )) || ! grep -F "PASS settings SDK $api" "$log" | tee -a "$dest/results.txt"; then
         success=false
         pages+=(menu-focus-failure)
         # The device starts empty and offline. Only export package/class or power-state markers,

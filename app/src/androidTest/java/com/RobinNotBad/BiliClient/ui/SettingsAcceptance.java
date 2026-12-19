@@ -44,7 +44,7 @@ final class SettingsAcceptance {
     private boolean warningRecorded;
     private int clickTargetPx = 12;
     private void status(String message) {
-        Bundle b = new Bundle(); b.putString("stream", "\nSETTINGS " + prefix + " " + message);
+        Bundle b = new Bundle(); b.putString("stream", "\nSETTINGS " + prefix + " " + message + "\n");
         runner.sendStatus(0, b);
     }
     private final java.util.ArrayDeque<String> lifecycle = new java.util.ArrayDeque<String>();
@@ -58,9 +58,11 @@ final class SettingsAcceptance {
     private void observeMenu() {
         final android.app.Application application =
                 (android.app.Application) target.getApplicationContext();
-        if (Build.VERSION.SDK_INT == 28) {
+        if (Build.VERSION.SDK_INT == 19 || Build.VERSION.SDK_INT == 28) {
             android.accessibilityservice.AccessibilityServiceInfo info = runner.getUiAutomation().getServiceInfo();
             info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+            if (Build.VERSION.SDK_INT == 19)
+                info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
             runner.getUiAutomation().setServiceInfo(info);
         }
         application.registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
@@ -308,6 +310,7 @@ final class SettingsAcceptance {
     private Rect dialogOption(String label) {
         long deadline = SystemClock.uptimeMillis() + 8500;
         Rect last = null, largest = new Rect();
+        String geometry = "";
         int settled = 0, pages = 0;
         do {
             SystemClock.sleep(150);
@@ -320,6 +323,25 @@ final class SettingsAcceptance {
                 if (!hasDialogCancel(root)) continue;
                 Rect clip = new Rect();
                 root.getBoundsInScreen(clip);
+                if (Build.VERSION.SDK_INT == 19 && geometry.isEmpty()) {
+                    StringBuilder boxes = new StringBuilder(" root=").append(clip.toShortString());
+                    for (String key : new String[]{"dialog_root", "dialog_card", "dialog_list", "dialog_buttons"}) {
+                        Rect got = new Rect();
+                        for (AccessibilityNodeInfo v : root.findAccessibilityNodeInfosByViewId(
+                                target.getPackageName() + ":id/" + key)) {
+                            v.getBoundsInScreen(got); v.recycle();
+                        }
+                        boxes.append(" ").append(key).append("=").append(got.toShortString());
+                    }
+                    for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText("取消")) {
+                        if ("取消".contentEquals(n.getText()==null ? "" : n.getText())) {
+                            Rect c = new Rect(); n.getBoundsInScreen(c); boxes.append(" cancel=").append(c.toShortString());
+                        }
+                        n.recycle();
+                    }
+                    geometry = boxes.toString();
+                    status("choice geometry" + geometry); // only fixed control bounds; no arbitrary text
+                }
                 for (AccessibilityNodeInfo cancel : root.findAccessibilityNodeInfosByText("取消")) {
                     Rect c = new Rect(); cancel.getBoundsInScreen(c);
                     if ("取消".contentEquals(cancel.getText() == null ? "" : cancel.getText()) && !c.isEmpty())
@@ -367,7 +389,7 @@ final class SettingsAcceptance {
             }
         } while (SystemClock.uptimeMillis() < deadline);
         throw new AssertionError("dialog option not reachable: " + label + " minTouchPx=" + clickTargetPx
-                + " maxVisible=" + largest.toShortString());
+                + " maxVisible=" + largest.toShortString() + geometry);
     }
 
     private boolean hasDialogCancel(AccessibilityNodeInfo root) {
@@ -432,7 +454,7 @@ final class SettingsAcceptance {
             if (!match) return;
             if (!warningRecorded) {
                 warningRecorded = true;
-                status("API28 framework non-SDK warning observed;" + Focus21.hiddenMembers(runner));
+                status("API28 exact AOSP non-SDK warning observed");
                 try { capture("platform-api-warning", true); } catch (Exception ex) { throw new AssertionError(ex); }
             }
             boolean clicked = false;
@@ -502,22 +524,6 @@ final class SettingsAcceptance {
 
     @android.annotation.TargetApi(21)
     private static final class Focus21 {
-        static String hiddenMembers(Instrumentation runner) {
-            // Disposable offline emulator, only this debuggable process. Export at most eight
-            // framework member identifiers, never source lines, arguments, URLs or full logcat.
-            java.util.Set<String> members = new java.util.LinkedHashSet<String>();
-            java.util.regex.Pattern member = java.util.regex.Pattern.compile(
-                    "Accessing hidden (?:method|field) (L(?:android|com/android|dalvik)/[A-Za-z0-9_$/]+;->[A-Za-z0-9_$<>]+)");
-            try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(
-                    new android.os.ParcelFileDescriptor.AutoCloseInputStream(runner.getUiAutomation()
-                            .executeShellCommand("logcat -b main -d --pid=" + android.os.Process.myPid() + " -t 1200")), "UTF-8"))) {
-                for (String line; members.size() < 8 && (line = in.readLine()) != null;) {
-                    java.util.regex.Matcher m = member.matcher(line);
-                    if (m.find()) members.add(m.group(1));
-                }
-            } catch (Exception ignored) { }
-            return "used framework members=" + members;
-        }
         static String components(Instrumentation runner) {
             // Capture while the test process owns its windows. A shell dumpsys performed after
             // Instrumentation.finish() normally points to Wear Home and cannot identify this failure.

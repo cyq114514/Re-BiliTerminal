@@ -7,6 +7,7 @@ import android.content.ContextWrapper;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -29,6 +30,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.radiobutton.MaterialRadioButton;
 
 import java.util.ArrayList;
@@ -389,6 +391,13 @@ public final class AdaptiveDialog {
                 root.setPadding(gap, gap, gap, gap);
                 View column = (View) titleView.getParent();
                 column.setPadding(dp(6), gap, dp(6), gap);
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+                    // API 19/20 的兼容阴影在卡片内部占高度。只在小窗单选上去掉它，
+                    // 给列表让位；保留圆角安全留白、描边和取消按钮原有触控高度。
+                    MaterialCardView card = root.findViewById(R.id.dialog_card);
+                    card.setCardElevation(0f);
+                    card.setMaxCardElevation(0f);
+                }
                 choiceAdapter.useCompactRows(titleView.getVisibility() == View.VISIBLE ? title : null);
                 titleView.setVisibility(View.GONE);
                 root.measure(exactly(maxWidth), unspecified());

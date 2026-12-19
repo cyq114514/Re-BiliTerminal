@@ -105,9 +105,10 @@ jobs:
           set -euo pipefail
           python3 -m pip install --quiet pillow
           mkdir -p settings-evidence/{before,after}
-          for old in settings-evidence/before-*.png; do
-            page=${old#settings-evidence/before-}
-            cp "$old" "settings-evidence/before/$page"
+          # Compare the five required like-for-like screens. Captured platform diagnostics
+          # remain separate evidence; their presence must not invent a new visual baseline.
+          for page in 100-home.png 150-home.png 180-home.png 100-search.png 100-player.png; do
+            cp "settings-evidence/before-$page" "settings-evidence/before/$page"
             cp "settings-evidence/after-$page" "settings-evidence/after/$page"
           done
           python3 scripts/ui/visual-diff.py --baseline settings-evidence/before \
