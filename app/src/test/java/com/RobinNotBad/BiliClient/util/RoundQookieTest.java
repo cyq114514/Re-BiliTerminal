@@ -29,6 +29,18 @@ public class RoundQookieTest {
         prefs.edit().clear().commit();
     }
 
+    @Test public void permissionGatesHudWithoutErasingSelection() {
+        RoundQookie.setStyle(prefs, 2);
+        for (boolean allowed : new boolean[]{true, false, true}) {
+            prefs.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, allowed).apply();
+            int saved = prefs.getInt(SharedPreferencesUtil.PLAYER_UI_STYLE, -1);
+            assertEquals(2, saved);
+            assertEquals(allowed ? 2 : 0, RoundQookie.effectivePlayerStyle(prefs, saved));
+            assertEquals(1, RoundQookie.effectivePlayerStyle(prefs, 1));
+            assertEquals(0, RoundQookie.effectivePlayerStyle(prefs, 0));
+        }
+    }
+
     @Test public void detectedRoundEnablesOnceAndRollbackPersists() {
         prefs.edit().putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, 0).apply();
         assertTrue(RoundQookie.enableIfNeeded(prefs, round));

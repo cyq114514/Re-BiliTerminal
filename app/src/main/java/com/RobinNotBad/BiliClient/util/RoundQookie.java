@@ -34,6 +34,12 @@ public final class RoundQookie {
         prefs.edit().putInt(SharedPreferencesUtil.PLAYER_UI_STYLE, style).apply();
     }
 
+    /** 总许可只影响本次布局，保留样式偏好供重新开启。 */
+    public static int effectivePlayerStyle(SharedPreferences prefs, int style) {
+        if (style == 2 && !prefs.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false)) return 0;
+        return style;
+    }
+
     public static void onRoundDetected(Activity activity) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
