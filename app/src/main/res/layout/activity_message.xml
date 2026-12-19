@@ -55,7 +55,7 @@
 
                 <!-- 2×2 入口卡：回复我的 / @我 / 收到的赞 / 消息设置。
                      四张全宽卡竖排会吃掉手表大半屏；合并成一张卡的 2×2 后高度减半，
-                     每个格子仍有 56dp 触摸区。system 行默认隐藏，保留给后续系统通知入口。 -->
+                     每个格子仍有 56dp 触摸区。官方消息保留为独立一行。 -->
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -262,8 +262,7 @@
                             android:id="@+id/system"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:visibility="gone">
+                            android:orientation="vertical">
 
                             <View
                                 android:layout_width="match_parent"
@@ -294,7 +293,7 @@
                                     android:layout_weight="1"
                                     android:ellipsize="end"
                                     android:lines="1"
-                                    android:text="系统通知"
+                                    android:text="@string/official_notice_preview"
                                     android:textColor="@color/textwhite"
                                     android:textSize="11sp" />
 
