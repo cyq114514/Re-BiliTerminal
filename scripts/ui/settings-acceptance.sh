@@ -79,6 +79,13 @@ run_stage() {
         device shell dumpsys window windows | grep -E 'mCurrentFocus=|mFocusedApp=' | head -2 || true
         device shell dumpsys power | grep -E 'mWakefulness=|Display Power: state=' | head -2 || true
     fi
+    local existing
+    existing=$(device shell run-as "$app" ls "files/settings-acceptance" | tr -d '\r') || existing=
+    for page in platform-api-warning engine-choice-indexed-result engine-choice-original-result; do
+        if grep -Fxq "$phase-$scale-$page.png.b64" <<< "$existing"; then
+            pages+=("$page")
+        fi
+    done
     for page in "${pages[@]}"; do
         filename="$phase-$scale-$page.png"
         if ! exported=$(device shell run-as "$app" cat "files/settings-acceptance/$filename.b64" | tr -d '\r') || [[ "$exported" != iVBOR* ]]; then

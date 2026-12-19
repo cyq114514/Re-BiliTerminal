@@ -40,6 +40,13 @@ final class SettingsAcceptance {
     private final Context target;
     private String prefix;
     private volatile Activity resumedMenu;
+    private boolean acknowledgedApiWarning;
+    private boolean warningRecorded;
+    private int clickTargetPx = 12;
+    private void status(String message) {
+        Bundle b = new Bundle(); b.putString("stream", "\nSETTINGS " + prefix + " " + message);
+        runner.sendStatus(0, b);
+    }
     private final java.util.ArrayDeque<String> lifecycle = new java.util.ArrayDeque<String>();
 
     private synchronized void record(String event) {
@@ -51,6 +58,11 @@ final class SettingsAcceptance {
     private void observeMenu() {
         final android.app.Application application =
                 (android.app.Application) target.getApplicationContext();
+        if (Build.VERSION.SDK_INT == 28) {
+            android.accessibilityservice.AccessibilityServiceInfo info = runner.getUiAutomation().getServiceInfo();
+            info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+            runner.getUiAutomation().setServiceInfo(info);
+        }
         application.registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity a, Bundle state) { record("create:" + a.getLocalClassName()); }
             @Override public void onActivityStarted(Activity a) { }
@@ -187,6 +199,7 @@ final class SettingsAcceptance {
         tap(row);
         runner.waitForIdleSync();
         // The dialog has a separate window from the Activity decor.
+        clickTargetPx = Math.max(12, Math.round(12f * player.getResources().getDisplayMetrics().density));
         Rect indexed = dialogOption("新版 DASH（索引分段）");
         if (Build.VERSION.SDK_INT >= 29) {
             capture("engine-choice-start", watch);
@@ -194,7 +207,13 @@ final class SettingsAcceptance {
             indexed = dialogOption("新版 DASH（索引分段）");
         }
         capture("engine-choice", watch);
+        // The screen capture waits; RecyclerView may have finished a smooth scroll since the
+        // last observation. Never tap a position obtained before a capture/settling interval.
+        indexed = dialogOption("新版 DASH（索引分段）");
+        status("tap indexed at " + indexed.toShortString());
         gesture(indexed.centerX(), indexed.centerY(), indexed.centerY());
+        SystemClock.sleep(450);
+        if (!player.hasWindowFocus()) capture("engine-choice-indexed-result", watch);
         await(player, "setting_open_name", "DASH 实现");
         Class<?> backend = target.getClassLoader().loadClass(BASE + "util.IjkBackend");
         check(prefs.getInt("player_dash_core", -1) == 1
@@ -203,7 +222,10 @@ final class SettingsAcceptance {
                         + " dash=" + prefs.getBoolean(DASH, false) + " indexed=" + backend.getMethod("useIndexedDash").invoke(null));
         tap(await(player, "setting_open_name", "DASH 实现"));
         Rect original = dialogOption("原版 DASH");
+        status("tap original at " + original.toShortString());
         gesture(original.centerX(), original.centerY(), original.centerY());
+        SystemClock.sleep(450);
+        if (!player.hasWindowFocus()) capture("engine-choice-original-result", watch);
         await(player, "setting_open_name", "DASH 实现");
         check(prefs.getInt("player_dash_core", -1) == 0
                 && !(Boolean) backend.getMethod("useIndexedDash").invoke(null), "DASH engine not restored");
@@ -284,7 +306,9 @@ final class SettingsAcceptance {
     }
 
     private Rect dialogOption(String label) {
-        long deadline = SystemClock.uptimeMillis() + 6500;
+        long deadline = SystemClock.uptimeMillis() + 8500;
+        Rect last = null, largest = new Rect();
+        int settled = 0, pages = 0;
         do {
             SystemClock.sleep(150);
             AccessibilityNodeInfo root = runner.getUiAutomation().getRootInActiveWindow();
@@ -296,6 +320,12 @@ final class SettingsAcceptance {
                 if (!hasDialogCancel(root)) continue;
                 Rect clip = new Rect();
                 root.getBoundsInScreen(clip);
+                for (AccessibilityNodeInfo cancel : root.findAccessibilityNodeInfosByText("取消")) {
+                    Rect c = new Rect(); cancel.getBoundsInScreen(c);
+                    if ("取消".contentEquals(cancel.getText() == null ? "" : cancel.getText()) && !c.isEmpty())
+                        clip.bottom = Math.min(clip.bottom, c.top - 2);
+                    cancel.recycle();
+                }
                 List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(label);
                 Rect candidate = null;
                 for (AccessibilityNodeInfo node : nodes) {
@@ -316,17 +346,28 @@ final class SettingsAcceptance {
                             parent = next;
                             if (!drawable) { bounds.setEmpty(); break; }
                         }
-                        if (bounds.width() >= 8 && bounds.height() >= 8) candidate = bounds;
+                        if (bounds.height() > largest.height()) largest.set(bounds);
+                        if (bounds.width() >= clickTargetPx && bounds.height() >= clickTargetPx)
+                            candidate = bounds;
                     }
                     node.recycle();
                 }
-                if (candidate != null) return candidate;
-                scrollChoices(root);
+                if (candidate != null) {
+                    if (candidate.equals(last)) settled++; else { last = new Rect(candidate); settled = 1; }
+                    if (settled >= 3) return candidate;
+                } else {
+                    last = null; settled = 0;
+                    boolean older = "原版 DASH".equals(label);
+                    int action = ((pages++ / 3) % 2 == 0) == older
+                            ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+                    scrollChoices(root, action);
+                }
             } finally {
                 root.recycle();
             }
         } while (SystemClock.uptimeMillis() < deadline);
-        throw new AssertionError("dialog option not reachable: " + label);
+        throw new AssertionError("dialog option not reachable: " + label + " minTouchPx=" + clickTargetPx
+                + " maxVisible=" + largest.toShortString());
     }
 
     private boolean hasDialogCancel(AccessibilityNodeInfo root) {
@@ -339,13 +380,16 @@ final class SettingsAcceptance {
     }
 
     private boolean scrollChoices(AccessibilityNodeInfo parent) {
-        if (parent.isScrollable() && parent.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+        return scrollChoices(parent, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+    }
+    private boolean scrollChoices(AccessibilityNodeInfo parent, int action) {
+        if (parent.isScrollable() && parent.performAction(action))
             return true;
         for (int i = 0; i < parent.getChildCount(); i++) {
             AccessibilityNodeInfo child = parent.getChild(i);
             if (child == null) continue;
             try {
-                if (scrollChoices(child)) return true;
+                if (scrollChoices(child, action)) return true;
             } finally {
                 child.recycle();
             }
@@ -370,6 +414,46 @@ final class SettingsAcceptance {
         return opened;
     }
 
+    // AOSP android-9.0.0_r1 Activity.performStart: Debug-only, once-per-process
+    // non-SDK API warning. Keep platform enforcement and every permission/other modal intact.
+    private void acknowledgeApi28DebugWarning() {
+        if (Build.VERSION.SDK_INT != 28 || acknowledgedApiWarning
+                || (target.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        AccessibilityNodeInfo root = runner.getUiAutomation().getRootInActiveWindow();
+        if (root == null) return;
+        try {
+            if (!target.getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) return;
+            String message = "Detected problems with API compatibility\n(visit g.co/dev/appcompat for more info)";
+            boolean match = false;
+            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("Detected problems with API compatibility")) {
+                match |= message.contentEquals(node.getText() == null ? "" : node.getText());
+                node.recycle();
+            }
+            if (!match) return;
+            if (!warningRecorded) {
+                warningRecorded = true;
+                status("API28 framework non-SDK warning observed;" + Focus21.hiddenMembers(runner));
+                try { capture("platform-api-warning", true); } catch (Exception ex) { throw new AssertionError(ex); }
+            }
+            boolean clicked = false;
+            String ok = target.getString(android.R.string.ok);
+            for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId("android:id/button1")) {
+                boolean label = ok.equalsIgnoreCase(String.valueOf(button.getText()))
+                        || ok.equalsIgnoreCase(String.valueOf(button.getContentDescription()));
+                if (!clicked && label && button.isEnabled() && button.isClickable()) {
+                    clicked = button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                }
+                button.recycle();
+            }
+            if (clicked) {
+                acknowledgedApiWarning = true;
+                status("acknowledged exact AOSP Debug diagnostic, not a runtime permission");
+            } else {
+                scrollChoices(root); // reveal the one AOSP OK; never acknowledge any other dialog
+            }
+        } finally { root.recycle(); }
+    }
+
     private View menuSettings(final Activity initial, boolean watch) throws Exception {
         final View[] entry = new View[1];
         final View[] viewport = new View[1];
@@ -390,6 +474,7 @@ final class SettingsAcceptance {
                 }
             });
             if (entry[0] != null) return entry[0];
+            if (viewport[0] == null) acknowledgeApi28DebugWarning();
             if (viewport[0] != null && swipes < 16) {
                 Rect r = bounds(viewport[0]);
                 int direction = swipes++ < 8 ? 1 : -1;
@@ -417,6 +502,22 @@ final class SettingsAcceptance {
 
     @android.annotation.TargetApi(21)
     private static final class Focus21 {
+        static String hiddenMembers(Instrumentation runner) {
+            // Disposable offline emulator, only this debuggable process. Export at most eight
+            // framework member identifiers, never source lines, arguments, URLs or full logcat.
+            java.util.Set<String> members = new java.util.LinkedHashSet<String>();
+            java.util.regex.Pattern member = java.util.regex.Pattern.compile(
+                    "Accessing hidden (?:method|field) (L(?:android|com/android|dalvik)/[A-Za-z0-9_$/]+;->[A-Za-z0-9_$<>]+)");
+            try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    new android.os.ParcelFileDescriptor.AutoCloseInputStream(runner.getUiAutomation()
+                            .executeShellCommand("logcat -b main -d --pid=" + android.os.Process.myPid() + " -t 1200")), "UTF-8"))) {
+                for (String line; members.size() < 8 && (line = in.readLine()) != null;) {
+                    java.util.regex.Matcher m = member.matcher(line);
+                    if (m.find()) members.add(m.group(1));
+                }
+            } catch (Exception ignored) { }
+            return "used framework members=" + members;
+        }
         static String components(Instrumentation runner) {
             // Capture while the test process owns its windows. A shell dumpsys performed after
             // Instrumentation.finish() normally points to Wear Home and cannot identify this failure.
@@ -450,6 +551,7 @@ final class SettingsAcceptance {
         long end = SystemClock.uptimeMillis() + 20000;
         do {
             SystemClock.sleep(100);
+            if (!activity.hasWindowFocus()) acknowledgeApi28DebugWarning();
             runner.runOnMainSync(new Runnable() {
                 @Override public void run() {
                     if (activity.hasWindowFocus()) result[0] = find(activity.getWindow().getDecorView(), id, text);
