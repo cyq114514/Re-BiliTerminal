@@ -24,6 +24,10 @@ final class LiveOpenEvidence implements IjkMediaPlayer.OnNativeInvokeListener {
         return false; // Observe only. Do not intercept normal IJK handling.
     }
 
+    synchronized boolean sawIoBeforeStatus() {
+        return httpCount > 0 && httpCode == 0 && httpError == -5;
+    }
+
     synchronized String summary() {
         return "elapsedMs=" + elapsedMs()
                 + " tcpEvents=" + tcpCount + " lastTcpErr=" + (tcpCount == 0 ? "na" : tcpError)
