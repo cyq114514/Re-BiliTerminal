@@ -2834,7 +2834,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private final Runnable hidecon = () -> {
         fadeControls(false);
         if (isPrepared && (!isAudioOnlyMode)) {
-            text_speed.setVisibility(View.GONE);
+            // 倍速在左列（自定义布局时在 buttonLayer）内，父层已经负责显隐。
+            // 此处单独 GONE 会在 150ms 淡出中途从三行变两行，连带右列重算尺寸。
             btn_debug.setVisibility(View.GONE);
         }
         //进度/在线人数保持与显示态相同的位置和显隐（圆屏内缩已在 initUI 里设好），
@@ -4077,9 +4078,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         btn_control.setImageResource(playIconRes(true));
         if (isLiveMode) btn_control.setVisibility(View.GONE);
 
-        text_speed.setVisibility(controlsShown ? View.VISIBLE : View.GONE);
-        if (isLiveMode)
-            text_speed.setVisibility(View.GONE);
+        // The parent controls presentation; local visibility describes media availability only.
+        text_speed.setVisibility(isLiveMode || isAudioOnlyMode ? View.GONE : View.VISIBLE);
         text_speed.setOnClickListener(view -> showPlayerPanel(layout_speed));
         layout_speed.setOnClickListener(view -> hidePlayerPanel(layout_speed));
 
