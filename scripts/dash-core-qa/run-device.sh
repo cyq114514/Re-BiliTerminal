@@ -32,6 +32,19 @@ for t in ('video','audio'):
   print(x[t][k])
 PY
 )
+# Real ordinary-UGC PlayerActivity on the pre-Marshmallow native single-file path.
+if [[ "$api" == 19 || "$api" == 21 ]]; then
+    ffmpeg -nostdin -loglevel error -i "$priv/media/video.mp4" -i "$priv/media/audio.mp4" -map 0:v -map 1:a \
+        -c copy -movflags +faststart "$priv/ugc-preview.mp4"
+    # API19/21 adbd cannot allocate a raw (-T) shell; send bytes via the sync
+    # protocol, not a pseudo-terminal that could translate binary payloads.
+    adb push "$priv/ugc-preview.mp4" /data/local/tmp/rebili-ugc-preview-qa.mp4 >/dev/null
+    adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-ugc-preview-qa.mp4 > files/ugc-preview.mp4'"
+    expected_bytes=$(wc -c < "$priv/ugc-preview.mp4")
+    adb shell am instrument -w -e ugcMirrorFixture 1 -e expectedSdk "$api" -e fixtureBytes "$expected_bytes" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/ugc-mirror.txt"
+    grep -F "PASS UGC-MIRROR api=$api " "$out/ugc-mirror.txt"
+fi
 # Diagnostic separate route, not mixed into paired direct measurements. No preexisting account needed.
 lanes=(default old indexed indexed302 p2)
 if [[ "$api" != 19 ]]; then

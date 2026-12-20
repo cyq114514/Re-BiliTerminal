@@ -255,6 +255,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private String video_url, danmaku_url;
     private String dashAudio;
     private java.util.List<String> videoCandidates, audioCandidates;
+    // Per resolved representation, not per IJK instance: decoder retry must not reset this.
+    private final LegacyUgcMirror legacyUgcMirror = new LegacyUgcMirror();
+
 
     private void adoptVideoSource(PlayerData data) {
         video_url = data.videoUrl;
@@ -263,6 +266,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (data.requestedQn > 0) requestedQuality = data.requestedQn;
         dashAudio = data.dashData == null ? null : data.audioUrl;
         videoCandidates = data.videoUrls;
+        bindLegacyUgcMirror();
         audioCandidates = data.audioUrls;
         indexedDash = data.indexedDash;
     }
@@ -878,6 +882,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         audioCandidates = intent.getStringArrayListExtra("audioCandidates");
         dashAudio = IjkBackend.supportsDash() ? intent.getStringExtra("dashAudio") : null;
         indexedDash = DashPlaybackSelection.fromBundle(intent.getBundleExtra(DashPlaybackSelection.EXTRA));
+        bindLegacyUgcMirror();
         danmaku_url = intent.getStringExtra("danmaku");
         String title = intent.getStringExtra("title");
 
@@ -3571,8 +3576,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         ijkPlayer.setDataSource(dashProxy.url());
                     }
                 } else {
-                    ijkPlayer.setDataSource(playUrl, thirdPartyHeaders.isEmpty()
-                            ? PlayerApi.mediaHeadersFor(playUrl) : thirdPartyHeaders);
+                    ijkPlayer.setDataSource(playUrl, !thirdPartyHeaders.isEmpty() ? thirdPartyHeaders
+                            : legacyUgcMirror.isMirror(video_url) ? PlayerApi.anonymousMediaHeaders()
+                            : PlayerApi.mediaHeadersFor(playUrl));
                 }
             } else
                 ijkPlayer.setDataSource(nowurl);
@@ -3700,6 +3706,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             // Only before preparation: do not disrupt active playback for a later decoder error.
             if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
                     && (tryNextLiveRoute(iMediaPlayer, true) || tryLiveJavaRecovery())) return true;
+            if (LiveRouteAttempt.isNativeOpenFailure(what, extra) && tryLegacyUgcMirror()) return true;
             if (isLiveMode && liveRelay != null) closeLiveRelay();
             if (canRefreshSource() && (fixedOnlineQuality > 0
                     || ((dashProxy != null || indexedDashCore != null) && dashAudio != null))) {
@@ -5799,6 +5806,29 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             playerResume();
         }
         autohideReset();
+    }
+
+    private void bindLegacyUgcMirror() {
+        legacyUgcMirror.bind(video_url, dashAudio == null && !IjkBackend.proxySingleFile() ? videoCandidates : null);
+    }
+
+    /** Old IJK reads single-file UGC directly; the newer proxy already tries its own mirrors. */
+    private boolean tryLegacyUgcMirror() {
+        if (isPrepared || isFinishing() || inBackground || IjkBackend.proxySingleFile()
+                || !canRefreshSource() || isBangumi || epid != 0 || isAudioOnlyMode
+                || dashAudio != null || !thirdPartyHeaders.isEmpty()) return false;
+        String next = legacyUgcMirror.take(video_url);
+        if (next == null) return false;
+        video_url = next;
+        Logu.w("ijk-err", "旧系统单文件起播失败，同码流备用地址重试一次");
+        playerError = false;
+        isPlaying = false;
+        retirePlayer();
+        loading_info.setVisibility(View.VISIBLE);
+        anim_loading.start();
+        loading_text0.setText("正在尝试备用线路");
+        startInitialPlayer(danmakuContentGeneration);
+        return true;
     }
 
     private void retryAfterPlayerError() {
