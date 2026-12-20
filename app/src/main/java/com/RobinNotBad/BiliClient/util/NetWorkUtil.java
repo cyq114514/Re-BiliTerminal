@@ -393,6 +393,13 @@ public class NetWorkUtil {
         throw new JSONException("在访问" + url + "时返回数据为空");
     }
 
+    /** GET 纯文本资源（LRC 歌词等），不带登录 Cookie，复用现有重试与 gzip 处理。 */
+    public static String getBodyStringNoCookie(String url) throws IOException {
+        String body = getBodyStringWithDoctypeRetry(url, webHeadersWithoutCookie());
+        if (body == null) throw new IOException("在访问" + url + "时返回数据为空");
+        return body;
+    }
+
     public static JSONObject getJsonPrivacy(String url) throws IOException, JSONException {
         ArrayList<String> headers = new ArrayList<>(webHeaders);
         //按 key 定位 Cookie 项，不依赖固定下标（webHeaders 的第 0/1 项不保证永远是 Cookie）

@@ -204,4 +204,16 @@ public class AudioApiTest {
         List<AudioSong> ignored = new java.util.ArrayList<>();
         assertTrue(ignored.isEmpty());
     }
+
+    @Test
+    public void lyricResponseHandlesNullEmptyAndStringData() throws JSONException {
+        //未登录时歌词接口 data=null，不能当成字符串读，也不能崩
+        assertEquals("", AudioApi.lyricFromResponse(new JSONObject("{\"code\":0,\"data\":null}")));
+        assertEquals("", AudioApi.lyricFromResponse(new JSONObject("{\"code\":0,\"data\":\"\"}")));
+        assertEquals("", AudioApi.lyricFromResponse(new JSONObject("{\"code\":0,\"data\":{}}")));
+        assertEquals("", AudioApi.lyricFromResponse(null));
+        //正常 LRC 文本原样返回
+        String lrc = "[00:01.75]牵丝戏\n[00:03.89]作曲：银临\n";
+        assertEquals(lrc, AudioApi.lyricFromResponse(new JSONObject().put("data", lrc)));
+    }
 }

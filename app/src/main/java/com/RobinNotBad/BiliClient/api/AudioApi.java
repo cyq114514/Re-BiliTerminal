@@ -175,11 +175,34 @@ public class AudioApi {
 
     /**
      * 获取 LRC 歌词文本（无歌词返回空串）。
+     *
+     * <p>实机反馈「歌词疑似拉不到」：{@code /web/song/lyric} 未登录时 data 常为 null，
+     * 而歌曲信息里的 {@code lyric} 字段是官方 CDN 的 .lrc 直链，无需登录即可读取。
+     * 因此先走歌词接口，取不到再回退到 CDN 直链，两条路都失败才返回空串。
      */
     public static String getLyric(long sid) throws IOException, JSONException {
         JSONObject resp = getOk(WEB + "/web/song/lyric?sid=" + sid);
-        if (resp.isNull("data")) return "";
-        return resp.optString("data", "");
+        String lyric = lyricFromResponse(resp);
+        if (!lyric.isEmpty()) return lyric;
+        //回退：歌曲信息里的 lyric 是官方 CDN 的 .lrc 直链
+        try {
+            AudioSong song = getSong(sid);
+            if (song != null && !song.lyricUrl.isEmpty()) {
+                String cdn = com.RobinNotBad.BiliClient.util.NetWorkUtil
+                        .getBodyStringNoCookie(song.lyricUrl);
+                if (cdn != null && !cdn.isEmpty()) return cdn;
+            }
+        } catch (Throwable ignored) {
+            //CDN 也取不到就按「无歌词」处理，不影响播放
+        }
+        return "";
+    }
+
+    /** 从歌词接口响应里安全提取 LRC（data 为 null/空/非字符串都返回空串），纯函数便于单测。 */
+    static String lyricFromResponse(JSONObject resp) {
+        if (resp == null || resp.isNull("data")) return "";
+        Object data = resp.opt("data");
+        return data instanceof String ? (String) data : "";
     }
 
     /**
