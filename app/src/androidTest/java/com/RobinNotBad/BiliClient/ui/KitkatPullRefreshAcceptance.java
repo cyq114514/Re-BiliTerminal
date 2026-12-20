@@ -62,6 +62,11 @@ final class KitkatPullRefreshAcceptance {
                 && ("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE)), "not a disposable API19 emulator");
         scale = Integer.parseInt(args.getString("scale"));
         inst.waitForIdleSync();
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            recordCrash(error);
+            if (previous != null) previous.uncaughtException(thread, error);
+        });
         check(ctx.getSharedPreferences("default", 0).edit()
                 .putBoolean("setup", true).putBoolean("update_check_on_start", false)
                 .putBoolean("crash_report_notice_121", true).putBoolean("crash_report_asked", true)
@@ -153,6 +158,22 @@ final class KitkatPullRefreshAcceptance {
             ((TextView) holder.itemView).setText("row " + pos);
         }
         @Override public int getItemCount() { return 40; }
+    }
+
+    // The target app has its own crash handler, so AndroidRuntime may contain no stack.
+    // On the disposable emulator only log exception types, class/method and source line.
+    static void recordCrash(Throwable error) {
+        for (int depth = 0; error != null && depth < 4; depth++, error = error.getCause()) {
+            String detail = error.getMessage();
+            android.util.Log.e("KitkatPullTrace", error.getClass().getName() +
+                    (error instanceof LinkageError && detail != null &&
+                     detail.matches("[a-zA-Z0-9._/;:$-]+") ? ": " + detail : ""));
+            StackTraceElement[] stack = error.getStackTrace();
+            for (int i = 0; i < Math.min(16, stack.length); i++) {
+                android.util.Log.e("KitkatPullTrace", stack[i].getClassName() + "."
+                        + stack[i].getMethodName() + ":" + stack[i].getLineNumber());
+            }
+        }
     }
 
     private boolean ready() {

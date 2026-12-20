@@ -51,6 +51,7 @@ jobs:
             adb shell am force-stop "$app"
             timeout 115 adb shell am instrument -w -e suite compactRefresh -e scale "$scale" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "evidence/scale-$scale.txt"
             if ! grep -F 'PASS compactRefresh SDK 19' "evidence/scale-$scale.txt"; then
+              adb logcat -d -s 'KitkatPullTrace:E' '*:S' | tail -65
               adb shell dumpsys window windows | grep -m 2 -E 'mCurrentFocus=|mFocusedApp=' || true
               exit 1
             fi
