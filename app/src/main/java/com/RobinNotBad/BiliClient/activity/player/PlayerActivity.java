@@ -257,9 +257,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private java.util.List<String> videoCandidates, audioCandidates;
     // Per resolved representation, not per IJK instance: decoder retry must not reset this.
     private final LegacyUgcMirror legacyUgcMirror = new LegacyUgcMirror();
+    private final NativeSingleFileFallback nativeSingleFileFallback = new NativeSingleFileFallback();
 
 
     private void adoptVideoSource(PlayerData data) {
+        nativeSingleFileFallback.sourceChanged();
         video_url = data.videoUrl;
         actualQuality = data.actualQn;
         currentQuality = actualQuality > 0 ? actualQuality : data.qn;
@@ -3510,6 +3512,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             danmuSocketConnect();
         }
         PlayerSentinel.stage("设置数据源");
+        boolean openedNativeSingleFile = false;
         try {
             if (isImportedVideo) {
                 configureImportedVideo(ijkPlayer, nowurl);
@@ -3519,7 +3522,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
-                if (isLiveMode && !isThirdPartyPlayback && liveRouteAttempt != null && liveRouteAttempt.usesJava(playUrl)) {
+                final boolean retryViaProxy = isNativeSingleFileCandidate()
+                        && nativeSingleFileFallback.consume(playUrl);
+                if (retryViaProxy) {
+                    try {
+                        dashProxy = DashPlaybackProxy.singleFileStartupRetry(playUrl);
+                    } catch (RuntimeException | OutOfMemoryError proxyUnavailable) {
+                        throw new IOException("单文件重试代理不可用", proxyUnavailable);
+                    }
+                    ijkPlayer.setDataSource(dashProxy.url());
+                } else if (isLiveMode && !isThirdPartyPlayback && liveRouteAttempt != null && liveRouteAttempt.usesJava(playUrl)) {
                     final LiveHttpsRelay open;
                     try {
                         open = liveRelayFactory.start(playUrl);
@@ -3587,6 +3599,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     ijkPlayer.setDataSource(playUrl, !thirdPartyHeaders.isEmpty() ? thirdPartyHeaders
                             : legacyUgcMirror.isMirror(video_url) ? PlayerApi.anonymousMediaHeaders()
                             : PlayerApi.mediaHeadersFor(playUrl));
+                    openedNativeSingleFile = isNativeSingleFileCandidate();
                 }
             } else
                 ijkPlayer.setDataSource(nowurl);
@@ -3683,6 +3696,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         });
 
+        final boolean nativeDirectAttempt = openedNativeSingleFile;
         ijkPlayer.setOnErrorListener((iMediaPlayer, what, extra) -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return true;
             clearIndexedDashSeekQueue();
@@ -3715,6 +3729,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
                     && (tryNextLiveRoute(iMediaPlayer, true) || tryLiveJavaRecovery())) return true;
             if (LiveRouteAttempt.isNativeOpenFailure(what, extra) && tryLegacyUgcMirror()) return true;
+            // -10000 is generic. Only a failure before preparation on this actual native
+            // single-file attempt can recover through Java, after eligible native mirrors.
+            if (!isFinishing() && !inBackground && !refreshingSource
+                    && nativeSingleFileFallback.claim(upgradeMediaUrlToHttps(nowurl), nativeDirectAttempt,
+                            isPrepared, LiveRouteAttempt.isNativeOpenFailure(what, extra))) {
+                Logu.i("ijk-load", "单文件起播直连失败，使用 Java 传输重试一次");
+                retryAfterPlayerError();
+                return true;
+            }
             if (isLiveMode && liveRelay != null) closeLiveRelay();
             if (canRefreshSource() && (fixedOnlineQuality > 0
                     || ((dashProxy != null || indexedDashCore != null) && dashAudio != null))) {
@@ -5834,6 +5857,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             playerResume();
         }
         autohideReset();
+    }
+
+    private boolean isNativeSingleFileCandidate() {
+        return canRefreshSource() && !isImportedVideo && !isAudioOnlyMode && !IjkBackend.proxySingleFile()
+                && dashAudio == null && indexedDash == null && thirdPartyHeaders.isEmpty();
     }
 
     private void bindLegacyUgcMirror() {
@@ -9426,6 +9454,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     lastReportedProgressSec = -1;
                     lastReportedProgressMs = -1;
                     startup.reset();
+                    nativeSingleFileFallback.reset();
                     adoptVideoSource(playerData);
                     videoDurationMs = playerData.durationMs;
                     danmaku_url = playerData.danmakuUrl;
@@ -9898,6 +9927,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     final long currentPosition = !isPrepared ? progress_history : video_now;
                     if (!recovery) {
                         startup.reset();
+                        nativeSingleFileFallback.reset();
                         isPrepared = isPlaying = false;
                         retirePlayer();
                     }
@@ -10753,6 +10783,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         cid = playerData.cid;
         currentPageIndex = playerData.currentPageIndex;
+        nativeSingleFileFallback.reset();
         adoptVideoSource(playerData);
         if (pendingInteractionRecovery != null && pendingInteractionRecovery.media == playerData) {
             dashAudio = playerData.audioUrl;

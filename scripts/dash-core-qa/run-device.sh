@@ -44,6 +44,13 @@ if [[ "$api" == 19 || "$api" == 21 ]]; then
     adb shell am instrument -w -e ugcMirrorFixture 1 -e expectedSdk "$api" -e fixtureBytes "$expected_bytes" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/ugc-mirror.txt"
     grep -F "PASS UGC-MIRROR api=$api " "$out/ugc-mirror.txt"
+    for mode in proxy proxy-fails; do
+        adb shell am instrument -w -e ugcMirrorFixture "$mode" -e expectedSdk "$api" -e fixtureBytes "$expected_bytes" \
+            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/native-single-file-$mode.txt"
+        marker=NATIVE-PROXY
+        if [[ "$mode" == proxy-fails ]]; then marker=NATIVE-PROXY-STOP; fi
+        grep -F "PASS $marker api=$api " "$out/native-single-file-$mode.txt"
+    done
 fi
 # Diagnostic separate route, not mixed into paired direct measurements. No preexisting account needed.
 lanes=(default old indexed indexed302 p2)
