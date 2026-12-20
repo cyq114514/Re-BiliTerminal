@@ -75,7 +75,10 @@ public class WheelMenuViewTest {
         assertEquals("扇叶内缘应为中心分割线半径",
                 WheelMenuView.CANCEL_R, WheelMenuView.FAN_INNER_R, 0f);
         assertEquals("扇叶外缘应与径向分隔线外缘一致",
-                WheelMenuView.R_INNER_LINE, WheelMenuView.FAN_OUTER_R, 0f);
+                WheelMenuView.R_INNER_LINE, 167f, 0f);
+        //A1：扇叶外缘扩展到模拟圆屏边界之外（放大 1.25 后溢出屏幕），按钮铺满到边缘
+        assertTrue("扇叶外缘应超出圆屏边界 R_OUT（A1 扩展到屏幕外）",
+                WheelMenuView.FAN_OUTER_R > WheelMenuView.R_OUT);
         float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
         float c = WheelMenuView.CENTER;
         double a0 = Math.toRadians(WheelMenuView.START_ANGLE);
@@ -83,9 +86,10 @@ public class WheelMenuViewTest {
         // 整片扇形都是按钮：内圈附近（75）与外圈附近（155）都应命中同一项
         assertEquals(0, v.hitTest(c + 75f * cos * s, c + 75f * sin * s));
         assertEquals(0, v.hitTest(c + 155f * cos * s, c + 155f * sin * s));
-        // 中心分割线环与外缘之外不命中
+        // 中心分割线环不命中；A1 后外缘扩到 R_OUT 之外，用超过 FAN_OUTER_R 的距离测外缘之外
         assertEquals(-1, v.hitTest(c + 52f * cos * s, c + 52f * sin * s));
-        assertEquals(-1, v.hitTest(c + 172f * cos * s, c + 172f * sin * s));
+        assertEquals(-1, v.hitTest(c + (WheelMenuView.FAN_OUTER_R + 8f) * cos * s,
+                c + (WheelMenuView.FAN_OUTER_R + 8f) * sin * s));
         // 相邻扇区按角度各归其位
         double a1 = Math.toRadians(WheelMenuView.START_ANGLE + WheelMenuView.STEP_ANGLE);
         assertEquals(1, v.hitTest(c + (float) (120f * Math.cos(a1)) * s,
@@ -453,6 +457,166 @@ public class WheelMenuViewTest {
         //Robolectric 下动画可推进到终态；推进后重绘不应崩
         v.invalidate();
         assertTrue("进度应在 0..1", v.getPageTurnProgress() >= 0f && v.getPageTurnProgress() <= 1f);
+    }
+
+    // —— A1：扇叶外缘铺满屏幕 ——
+    @Test
+    public void fanOuterEdgeExtendsBeyondScreen() {
+        // A1：FAN_OUTER_R 必须大于圆屏半径 R_OUT，放大 1.25 后溢出屏幕（180*1.25=225>220）
+        assertTrue("扇叶外缘应超出圆屏边界", WheelMenuView.FAN_OUTER_R > WheelMenuView.R_OUT);
+        assertTrue("放大后扇叶外缘应超出视图半宽",
+                WheelMenuView.FAN_OUTER_R * WheelMenuView.MENU_SCALE_BOOST > 220f);
+    }
+
+    // —— A2：名称字号 / 名称轨道半径自定义 ——
+    @Test
+    public void labelSpClampedToSafeRange() {
+        assertEquals(WheelMenuView.LABEL_SP_MIN, WheelMenuView.clampLabelSp(1f), 0f);
+        assertEquals(WheelMenuView.LABEL_SP_MAX, WheelMenuView.clampLabelSp(99f), 0f);
+        assertEquals(10f, WheelMenuView.clampLabelSp(10f), 0f);
+        assertEquals(WheelMenuView.LABEL_SP_DEFAULT, WheelMenuView.clampLabelSp(Float.NaN), 0f);
+    }
+
+    @Test
+    public void labelRadiusClampedAndApplies() {
+        assertEquals(WheelMenuView.LABEL_RADIUS_MIN, WheelMenuView.clampLabelRadius(1f), 0f);
+        assertEquals(WheelMenuView.LABEL_RADIUS_MAX, WheelMenuView.clampLabelRadius(99f), 0f);
+        assertEquals(12f, WheelMenuView.clampLabelRadius(12f), 0f);
+        WheelMenuView v = viewWith(440, new ArrayList<>());
+        assertEquals(WheelMenuView.LABEL_SP_DEFAULT, v.getLabelSp(), 0f);
+        assertEquals(WheelMenuView.LABEL_RADIUS_DEFAULT, v.getLabelRadius(), 0f);
+        v.setLabelSp(15f);
+        v.setLabelRadius(16f);
+        assertEquals(15f, v.getLabelSp(), 0f);
+        assertEquals(16f, v.getLabelRadius(), 0f);
+        //非法值被夹取后再写入
+        v.setLabelSp(-3f);
+        v.setLabelRadius(100f);
+        assertEquals(WheelMenuView.LABEL_SP_MIN, v.getLabelSp(), 0f);
+        assertEquals(WheelMenuView.LABEL_RADIUS_MAX, v.getLabelRadius(), 0f);
+    }
+
+    @Test
+    public void customLabelRadiusKeepsGeometry() {
+        //自定义轨道外扩后，名称仍不压按钮、不越出屏幕（用极值夹取后的范围验证）
+        for (float gap : new float[]{WheelMenuView.LABEL_RADIUS_MIN, WheelMenuView.LABEL_RADIUS_MAX}) {
+            float[] off = WheelMenuView.labelOffset(0, WheelMenuView.STYLE_WHEEL, gap);
+            float inner = (float) Math.hypot(off[0], off[1]) - WheelMenuView.LABEL_H / 2f;
+            assertTrue("名称不应压中心关闭键", inner > WheelMenuView.CANCEL_R);
+            float corner = (float) Math.hypot(Math.abs(off[0]) + WheelMenuView.LABEL_MAX_W / 2f,
+                    Math.abs(off[1]) + WheelMenuView.LABEL_H / 2f);
+            assertTrue("名称不应越出圆屏", corner < WheelMenuView.R_OUT);
+        }
+    }
+
+    // —— A3：名称低图层，先于按钮绘制 ——
+    @Test
+    public void labelsDrawnBeforeIcons() {
+        // A3：名称单独一趟先画、图标/红点随后覆盖。源码顺序断言：名称绘制循环在图标循环之前。
+        String src = readSource("ui/widget/WheelMenuView.java");
+        int labelPass = src.indexOf("A3：名称单独一趟先画");
+        int iconPass = src.indexOf("图标：沿用原版 drawable");
+        assertTrue("应存在独立的名称绘制趟", labelPass > 0);
+        assertTrue("应存在图标绘制段", iconPass > 0);
+        assertTrue("名称必须在图标之前绘制（低图层）", labelPass < iconPass);
+    }
+
+    // —— A5 修订：表冠「滚动按钮」= 整盘绕中心旋转 ——
+    @Test
+    public void normalizeRotationWrapsBothDirections() {
+        assertEquals(0f, WheelMenuView.normalizeRotation(0f), 0f);
+        assertEquals(45f, WheelMenuView.normalizeRotation(45f), 0f);
+        assertEquals(315f, WheelMenuView.normalizeRotation(-45f), 0f); // -45° → 315°
+        assertEquals(45f, WheelMenuView.normalizeRotation(405f), 0f);  // 405° → 45°
+        assertEquals(0f, WheelMenuView.normalizeRotation(360f), 0f);
+    }
+
+    @Test
+    public void snapRotationAlignsToSlotMultiples() {
+        //自动对齐：任意角度吸附到最近的 45° 整格
+        assertEquals(0f, WheelMenuView.snapRotation(10f), 0f);
+        assertEquals(45f, WheelMenuView.snapRotation(40f), 0f);
+        assertEquals(90f, WheelMenuView.snapRotation(80f), 0f);
+        assertEquals(315f, WheelMenuView.snapRotation(-40f), 0f);  // -40 → 315（最近 -45）
+        assertEquals(0f, WheelMenuView.snapRotation(350f), 0f);    // 350 → 360 → 0
+        //已对齐的角度保持不变
+        assertEquals(135f, WheelMenuView.snapRotation(135f), 0f);
+    }
+
+    @Test
+    public void nextRotationStepsOneSlotEachDirection() {
+        assertEquals(45f, WheelMenuView.nextRotation(0f, 1), 0f);
+        assertEquals(315f, WheelMenuView.nextRotation(0f, -1), 0f);
+        assertEquals(90f, WheelMenuView.nextRotation(45f, 1), 0f);
+        assertEquals(0f, WheelMenuView.nextRotation(45f, -1), 0f);
+        assertEquals(45f, WheelMenuView.nextRotation(45f, 0), 0f); // dir=0 仅归一，45 归一后仍 45
+    }
+
+    @Test
+    public void slotAngleRotatesWithWheel() {
+        // 旋转前：槽位0在 -90°（正上方）
+        assertEquals(-90f, WheelMenuView.slotAngle(0, 0f), 0f);
+        // 整盘顺转 45°：槽位0 到 -45°，槽位1 到 0°（原槽位0的位置）
+        assertEquals(-45f, WheelMenuView.slotAngle(0, 45f), 0f);
+        assertEquals(0f, WheelMenuView.slotAngle(1, 45f), 0f);
+    }
+
+    @Test
+    public void slotFromAngleIsInverseOfSlotAngle() {
+        // 旋转 90° 后，各槽位绘制角度反算回原槽位下标
+        float rotation = 90f;
+        for (int slot = 0; slot < 8; slot++) {
+            float deg = WheelMenuView.slotAngle(slot, rotation);
+            assertEquals("旋转后槽位应能反算回来", slot,
+                    WheelMenuView.slotFromAngle(deg, rotation, 8));
+        }
+        assertEquals(-1, WheelMenuView.slotFromAngle(0f, 0f, 0)); // n<=0 保护
+    }
+
+    /** 临时关闭界面动画，让 crownRoll 的旋转直接落终态以便精确断言；用完恢复 SP 引用。 */
+    private static void withAnimationsDisabled(Runnable body) {
+        var prev = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences;
+        var prefs = org.robolectric.RuntimeEnvironment.getApplication()
+                .getSharedPreferences("wheel_crown_test", android.content.Context.MODE_PRIVATE);
+        prefs.edit().putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION, true).commit();
+        com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = prefs;
+        try {
+            body.run();
+        } finally {
+            com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = prev;
+        }
+    }
+
+    @Test
+    public void crownRollRotatesWholeWheel() {
+        withAnimationsDisabled(() -> {
+            WheelMenuView v = viewWith(440, new ArrayList<>());
+            v.crownRoll(1);
+            assertEquals(WheelMenuView.CROWN_ROLL_STEP, v.getWheelRotation(), 0f);
+            v.crownRoll(1);
+            assertEquals(2f * WheelMenuView.CROWN_ROLL_STEP, v.getWheelRotation(), 0f);
+            v.crownRoll(-1);
+            assertEquals(WheelMenuView.CROWN_ROLL_STEP, v.getWheelRotation(), 0f);
+            assertFalse("dir=0 不应改变旋转角", v.crownRoll(0));
+            assertEquals(WheelMenuView.CROWN_ROLL_STEP, v.getWheelRotation(), 0f);
+        });
+    }
+
+    @Test
+    public void crownRollHitTestFollowsRotation() {
+        withAnimationsDisabled(() -> {
+            WheelMenuView v = viewWith(440, new ArrayList<>());
+            float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
+            float c = WheelMenuView.CENTER;
+            // 旋转 90° 后，槽位0 的按钮移动到原槽位2 的位置；点击该处应命中槽位0
+            v.crownRoll(1);
+            v.crownRoll(1);
+            float deg = WheelMenuView.slotAngle(0, v.getWheelRotation());
+            double a = Math.toRadians(deg);
+            float px = c + (float) (WheelMenuView.BUTTON_RING * Math.cos(a)) * s;
+            float py = c + (float) (WheelMenuView.BUTTON_RING * Math.sin(a)) * s;
+            assertEquals("旋转后点击新位置应命中原按钮", 0, v.hitTest(px, py));
+        });
     }
 
     @Test

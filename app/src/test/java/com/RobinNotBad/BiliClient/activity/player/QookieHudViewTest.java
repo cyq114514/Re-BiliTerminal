@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.activity.player;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -1063,6 +1064,59 @@ public class QookieHudViewTest {
         assertEquals(QookieHudView.slotFadeAlpha(30f), QookieHudView.slotFadeAlpha(-30f), 0.001f);
     }
 
+    @Test
+    public void moreSideLeftAngleMirror() {
+        //右侧 angle 原样返回
+        assertEquals(0f, QookieHudView.mirrorAngleIfLeft(0f, false), 0.001f);
+        assertEquals(38f, QookieHudView.mirrorAngleIfLeft(38f, false), 0.001f);
+        //左侧以竖直轴镜像：0°↔180°，-38°→218°（归一化为 -142°），38°→142°
+        assertEquals(180f, QookieHudView.mirrorAngleIfLeft(0f, true), 0.001f);
+        assertEquals(142f, QookieHudView.mirrorAngleIfLeft(38f, true), 0.001f);
+        assertEquals(-142f, QookieHudView.mirrorAngleIfLeft(-38f, true), 0.001f);
+        //镜像两次回到原角（对合性）
+        for (float a : new float[]{-34.5f, -11.5f, 11.5f, 57.5f}) {
+            assertEquals(a, QookieHudView.mirrorAngleIfLeft(
+                    QookieHudView.mirrorAngleIfLeft(a, true), true), 0.001f);
+        }
+    }
+
+    @Test
+    public void moreSideLeftRectMirrorKeepsVerticalPosition() {
+        //判定矩形左右镜像：以 cx=100 为例，右侧 [120,50,40,20] → 左侧 [40,50,40,20]
+        int[] right = {120, 50, 40, 20};
+        int[] left = QookieHudView.mirrorRectX(right, 100, true);
+        assertArrayEquals(new int[]{40, 50, 40, 20}, left);
+        //false 原样返回（同一引用）
+        assertTrue(QookieHudView.mirrorRectX(right, 100, false) == right);
+        // 左右镜像保留 Y，所以同一方向的滑动不应在左边反过来。
+        for (float angle : new float[]{-38f, -19f, 0f, 19f, 38f}) {
+            assertEquals(Math.sin(Math.toRadians(angle)),
+                    Math.sin(Math.toRadians(QookieHudView.mirrorAngleIfLeft(angle, true))), 0.0001);
+        }
+    }
+
+    @Test
+    public void lockButtonMirrorsToRightWhenMoreListOnLeft() throws Exception {
+        //更多列表移到左侧时，锁定按钮须从 180°（正左）镜像到右侧，避免与左侧列表重叠。
+        //镜像函数本身：180°（正左）→ 0°（正右）。
+        assertEquals(0f, QookieHudView.mirrorAngleIfLeft(180f, true), 0.001f);
+        //源码契约：onLayout 里对 btnLock 应用镜像；setMoreSide 触发 requestLayout。
+        String rel = "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/QookieHudView.java";
+        java.io.File srcFile = new java.io.File(rel);
+        java.io.File dir = new java.io.File(".").getAbsoluteFile();
+        while (!srcFile.exists() && dir.getParentFile() != null) {
+            dir = dir.getParentFile();
+            srcFile = new java.io.File(dir, rel);
+        }
+        assertTrue(srcFile.exists());
+        String src = new String(java.nio.file.Files.readAllBytes(srcFile.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue("onLayout 应对锁定按钮应用左右镜像",
+                src.contains("btn == btnLock && moreSideLeft"));
+        assertTrue("setMoreSide 应触发 requestLayout 让锁定按钮重新布局",
+                src.contains("requestLayout(); //锁定按钮左右镜像需要重新 onLayout"));
+    }
+
     private static java.lang.reflect.Field findField(Class<?> c, String name) {
         for (Class<?> k = c; k != null; k = k.getSuperclass()) {
             try { return k.getDeclaredField(name); } catch (NoSuchFieldException ignored) { }
@@ -1073,5 +1127,15 @@ public class QookieHudViewTest {
     private void assertNotNullRes(int resId) {
         assertTrue(ApplicationProvider.getApplicationContext().getResources() != null);
         assertTrue(resId != 0);
+    }
+
+    @Test
+    public void leftMoreTrackKeepsShortSweepAcrossAngleBoundary() {
+        double left = QookieHudView.moreTrackCenter(true);
+        double right = QookieHudView.moreTrackCenter(false);
+        assertEquals(142d, left - 38d, 0d);
+        assertEquals(218d, left + 38d, 0d);
+        assertEquals(-38d, right - 38d, 0d);
+        assertEquals(38d, right + 38d, 0d);
     }
 }

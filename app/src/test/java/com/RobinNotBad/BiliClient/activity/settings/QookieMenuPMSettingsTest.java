@@ -62,6 +62,17 @@ public class QookieMenuPMSettingsTest {
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_MENU_HIDE_CONTENT));
         assertTrue(hasId(s, SharedPreferencesUtil.QOOKIE_MENU_SENSITIVITY));
         assertEquals(24, SettingQookieMenuActivity.SENSITIVITY_DEFAULT);
+        //A2：名称字号 / 名称轨道半径可自定义
+        SettingSection labelSp = firstWithId(s, SharedPreferencesUtil.QOOKIE_MENU_LABEL_SP);
+        SettingSection labelRadius = firstWithId(s, SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS);
+        assertTrue("应有名称字号设置", labelSp != null && "input_float".equals(labelSp.type));
+        assertTrue("应有名称轨道半径设置", labelRadius != null && "input_float".equals(labelRadius.type));
+        //A5：表冠滚动菜单三模式
+        SettingSection crown = firstWithId(s, SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE);
+        assertTrue("应有表冠滚动菜单设置", crown != null && "choose_dialog".equals(crown.type));
+        assertNotNull("表冠模式应有三选项", crown.extra);
+        org.junit.Assert.assertArrayEquals(new String[]{"关", "滚动按钮", "翻页"}, (String[]) crown.extra);
+        org.junit.Assert.assertArrayEquals(new int[]{0, 1, 2}, crown.choiceValues);
     }
 
     @Test

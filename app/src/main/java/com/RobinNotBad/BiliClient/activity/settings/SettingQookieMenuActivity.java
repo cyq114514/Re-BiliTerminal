@@ -45,6 +45,24 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
                 SharedPreferencesUtil.QOOKIE_MENU_SHOW_LABELS,
                 "开启后在每个按钮下方显示功能名称，名称自动错开不重叠；默认关", "false"));
 
+        //A2：名称字号（sp），过大/过小自动夹取到 6~18
+        list.add(new SettingSection("input_float", "名称字号",
+                SharedPreferencesUtil.QOOKIE_MENU_LABEL_SP,
+                "按钮下方名称的字号(sp)；默认 10，允许 6~18，超出自动夹取", "10"));
+
+        //A2：名称轨道外扩（相对按钮环），过小会压按钮、过大越出屏幕，夹取 8~18
+        list.add(new SettingSection("input_float", "名称轨道半径",
+                SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS,
+                "名称相对按钮环向外延伸的距离，默认 12；允许 8~18，超出自动夹取", "12"));
+
+        //A5：表冠滚动菜单三种模式：关 / 滚动按钮 / 翻页
+        SettingSection crownMode = new SettingSection("choose_dialog", "表冠滚动菜单",
+                SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE,
+                "表冠拨动菜单：关=不响应；滚动按钮=整盘绕中心旋转、按钮跟着转；翻页=切换菜单页。默认关", "0");
+        crownMode.extra = new String[]{"关", "滚动按钮", "翻页"};
+        crownMode.choiceValues = new int[]{0, 1, 2};
+        list.add(crownMode);
+
         //测33：原「菜单页豁免界面边距」开关已移除——qookie 主题启用时菜单页自动豁免边距与 density。
         //样式：开关式（switch_int 读写 int，开=1 扇叶式 / 关=0 轮盘式），不再让用户手输数值。
         //消费端 MenuActivity 仍按 int 读取，历史存过 1 的用户仍正确显示扇叶式。

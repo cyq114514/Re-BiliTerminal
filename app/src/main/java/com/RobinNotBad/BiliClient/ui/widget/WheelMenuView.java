@@ -55,8 +55,11 @@ public class WheelMenuView extends View {
     public static final float FAN_RING = 112f;       // 扇叶图标中径
     /** 扇叶式按钮（每一片扇形）的内半径：从中心分割线外缘起。 */
     public static final float FAN_INNER_R = 56f;
-    /** 扇叶式按钮（每一片扇形）的外半径：与径向分隔线外缘一致。 */
-    public static final float FAN_OUTER_R = 167f;
+    /**
+     * 扇叶式按钮（每一片扇形）的外半径。A1：从图纸的 167 扩展到模拟圆屏边界 R_OUT(175) 之外，
+     * 放大 1.25 后覆盖到视图边缘之外（180*1.25=225 > 220），让扇叶按钮铺满并溢出屏幕边缘。
+     */
+    public static final float FAN_OUTER_R = 180f;
     public static final int BUTTON_COUNT = 8;
     public static final float START_ANGLE = -90f;
     public static final float STEP_ANGLE = 45f;
@@ -87,7 +90,7 @@ public class WheelMenuView extends View {
     static final float LABEL_H = 10f;
     /** 名称最多显示字符数：2 字（总排/短片/必刷/追更等），足够辨识且横向不越界。 */
     static final int LABEL_MAX_CHARS = 2;
-    /** 常驻名称字号(sp)：10sp 比初版 12sp 小，避免小屏溢出。 */
+    /** 常驻名称字号(sp)：10sp 比初版 12sp 小，避免小屏溢出。A2 的 LABEL_SP_DEFAULT 与本值同为 10。 */
     private static final float LABEL_TEXT_SP = 10f;
 
     /** 长按判定阈值：按下超过该时长仍未抬起即进入"悬停浏览"态，不触发跳转。 */
@@ -129,6 +132,11 @@ public class WheelMenuView extends View {
         void onCancel();
         default void onSwipeBack() { onCancel(); }
         default void onItemLongClick(String key) {}
+        /**
+         * 槽位点击：index 是轮盘上的位置（0..7），key 是当前该位置的按钮。
+         * 供排序预览按「位置」重选按钮用；默认空实现，普通菜单消费者无需关心。
+         */
+        default void onSlotClick(int index, String key) {}
     }
 
     private final List<WheelItem> items = new ArrayList<>();
@@ -136,6 +144,13 @@ public class WheelMenuView extends View {
     private int style = STYLE_WHEEL;
 
     private int hoverIndex = -1;      // 当前悬停/选中的按钮，-1=无
+    // —— A5 修订：表冠「滚动按钮」= 整盘绕中心旋转（按钮跟着转，不再只挪高亮）——
+    // wheelRotation 为当前旋转角(度)，绘制/命中/名称都带它；中心关闭键固定在圆心不旋转。
+    private float wheelRotation = 0f;
+    private float wheelRotationTarget;
+    private ValueAnimator rotationAnimator;
+    /** 表冠每拨一格旋转的角度：与槽位夹角一致，按钮正好转到相邻按钮的位置。 */
+    public static final float CROWN_ROLL_STEP = STEP_ANGLE;
     private boolean cancelHover = false;
     private String selectedLabel = "";
 
@@ -325,14 +340,164 @@ public class WheelMenuView extends View {
 
     public boolean isShowLabels() { return showLabels; }
 
+    // —— A2：名称字号 / 名称轨道半径可自定义 ——
+    /** 名称字号默认值(sp)，与图纸一致。 */
+    public static final float LABEL_SP_DEFAULT = 10f;
+    /** 名称轨道外扩默认值(相对按钮环)，与图纸 LABEL_GAP_OUT 一致。 */
+    public static final float LABEL_RADIUS_DEFAULT = 12f;
+    /** 字号可取值上限/下限，防止字号过大压按钮或过小看不清。 */
+    public static final float LABEL_SP_MIN = 6f, LABEL_SP_MAX = 18f;
+    /** 轨道外扩可取值上限/下限，防止名称压到按钮(过小)或越出屏幕(过大)。 */
+    public static final float LABEL_RADIUS_MIN = 8f, LABEL_RADIUS_MAX = 18f;
+
+    private float labelSp = LABEL_SP_DEFAULT;
+    private float labelGapOut = LABEL_RADIUS_DEFAULT;
+
+    /** 把字号夹到安全区间；纯函数供单测。 */
+    static float clampLabelSp(float sp) {
+        if (Float.isNaN(sp)) return LABEL_SP_DEFAULT;
+        return Math.max(LABEL_SP_MIN, Math.min(LABEL_SP_MAX, sp));
+    }
+
+    /** 把名称轨道外扩夹到安全区间；纯函数供单测。 */
+    static float clampLabelRadius(float gap) {
+        if (Float.isNaN(gap)) return LABEL_RADIUS_DEFAULT;
+        return Math.max(LABEL_RADIUS_MIN, Math.min(LABEL_RADIUS_MAX, gap));
+    }
+
+    /** A2：设置名称字号(sp)，内部夹取安全区间。 */
+    public void setLabelSp(float sp) {
+        float clamped = clampLabelSp(sp);
+        if (clamped == labelSp) return;
+        labelSp = clamped;
+        namePaint.setTextSize(labelSp * getResources().getDisplayMetrics().density);
+        invalidate();
+    }
+
+    public float getLabelSp() { return labelSp; }
+
+    /** A2：设置名称轨道相对按钮环的外扩距离(设计域单位)，内部夹取安全区间。 */
+    public void setLabelRadius(float gap) {
+        float clamped = clampLabelRadius(gap);
+        if (clamped == labelGapOut) return;
+        labelGapOut = clamped;
+        invalidate();
+    }
+
+    public float getLabelRadius() { return labelGapOut; }
+
+    // —— A5 修订：表冠「滚动按钮」= 整盘绕中心旋转（按钮跟着转，不再只挪高亮）——
+    /** 把角度归一化到 [0,360)，纯函数供单测。 */
+    static float normalizeRotation(float deg) {
+        float r = deg % 360f;
+        return r < 0f ? r + 360f : r;
+    }
+
+    /** 表冠拨一格的目标角（归一化，纯函数供单测）；dir=0 归一当前角。 */
+    static float nextRotation(float current, int dir) {
+        if (dir == 0) return normalizeRotation(current);
+        return normalizeRotation(current + (dir > 0 ? 1f : -1f) * CROWN_ROLL_STEP);
+    }
+
+    /** 槽位 index 在旋转角 rotation 下的绘制角度（度）；纯函数供单测，绘制/命中共用。 */
+    static float slotAngle(int index, float rotation) {
+        return START_ANGLE + index * STEP_ANGLE + rotation;
+    }
+
+    /** 由屏幕角度反推槽位下标（纯函数供单测）；n<=0 返回 -1。 */
+    static int slotFromAngle(float deg, float rotation, int n) {
+        if (n <= 0) return -1;
+        double rel = ((deg - START_ANGLE - rotation) % 360.0 + 360.0) % 360.0;
+        return (int) Math.round(rel / STEP_ANGLE) % n;
+    }
+
+    /** 当前整盘旋转角(度)，供测试/状态读取。 */
+    public float getWheelRotation() { return wheelRotation; }
+
+    /**
+     * 表冠「滚动按钮」：整盘绕中心旋转一格（按钮位置跟着转），dir>0 顺转、dir<0 倒转。
+     *
+     * <p>关键修复（用户反馈「顺时针永远滚不过去、会跳回来」）：旋转角必须在<b>不归一化</b>的
+     * 连续角上累加和插值。此前每帧都把角度 normalize 到 [0,360)，当连续顺时针从 315° 累加
+     * 跨过 360° 时，目标角被 snapRotation 折回 0°/45°，from=360-ε 而 to=45，ValueAnimator
+     * 于是「反向倒退」一大圈——视觉上就是滚到某点就跳回、永远过不去。现在 wheelRotation
+     * 保留连续值（可为负、可超 360），绘制/命中的 cos/sin 与取模天然处理任意角度。
+     */
+    public boolean crownRoll(int dir) {
+        if (dir == 0) return false;
+        int n = Math.min(items.size(), BUTTON_COUNT);
+        if (n <= 0) return false;
+        //在连续角上 +/− 一整格，绝不经 snapRotation/归一化折返，避免跨 360° 时反向跳回。
+        float from = wheelRotation;
+        float to = wheelRotationTarget += (dir > 0 ? CROWN_ROLL_STEP : -CROWN_ROLL_STEP);
+        cancelCrownAnimation();
+        int dur = DesignTokens.duration(200);
+        if (dur <= 0) {
+            wheelRotation = to;
+            invalidate();
+            return true;
+        }
+        try {
+            rotationAnimator = ValueAnimator.ofFloat(from, to);
+            rotationAnimator.setDuration(dur);
+            rotationAnimator.setInterpolator(new DecelerateInterpolator());
+            rotationAnimator.addUpdateListener(a -> {
+                wheelRotation = (float) a.getAnimatedValue(); //连续角，不归一化
+                invalidate();
+            });
+            rotationAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    if (rotationAnimator != a) return;
+                    rotationAnimator = null;
+                    wheelRotation = to;
+                    invalidate();
+                }
+            });
+            rotationAnimator.start();
+        } catch (RuntimeException ignored) {
+            wheelRotation = to;
+            invalidate();
+        }
+        return true;
+    }
+
+    private void cancelCrownAnimation() {
+        ValueAnimator old = rotationAnimator;
+        rotationAnimator = null;
+        if (old != null) old.cancel();
+    }
+
+    /**
+     * 把任意角度吸附到最近的 STEP_ANGLE 整数倍（纯函数供单测）。
+     *
+     * <p>注意：此函数<b>只供测试/显示归一口径</b>，绝不参与 crownRoll 的动画插值——
+     * 它把 360°→0° 的折返正是「顺时针跳回」的根因。
+     */
+    static float snapRotation(float deg) {
+        float step = Math.round(deg / STEP_ANGLE) * STEP_ANGLE;
+        return normalizeRotation(step);
+    }
+
+    public int getHoverIndex() { return hoverIndex; }
+
     /**
      * 本轮：常驻名称的绘制中心（设计域相对圆心的偏移 [dx,dy]）——沿按钮径向朝外，
      * 落在按钮外缘再往外 LABEL_GAP_OUT 处（不压图标）。纯函数供单测钉死「不压按钮/不重叠/不溢出/不压中心」几何。
      */
     static float[] labelOffset(int index, int style) {
+        return labelOffset(index, style, LABEL_GAP_OUT, 0f);
+    }
+
+    /** A2：可传入自定义轨道外扩的 labelOffset；纯函数供单测钉死几何。 */
+    static float[] labelOffset(int index, int style, float gapOut) {
+        return labelOffset(index, style, gapOut, 0f);
+    }
+
+    /** A5：带整盘旋转角的 labelOffset，名称随按钮一起绕心转。 */
+    static float[] labelOffset(int index, int style, float gapOut, float rotation) {
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
-        double a = Math.toRadians(START_ANGLE + index * STEP_ANGLE);
-        float r = ring + BUTTON_R + LABEL_GAP_OUT;
+        double a = Math.toRadians(slotAngle(index, rotation));
+        float r = ring + BUTTON_R + gapOut;
         return new float[]{(float) (r * Math.cos(a)), (float) (r * Math.sin(a))};
     }
 
@@ -422,7 +587,7 @@ public class WheelMenuView extends View {
             for (int i = 0; i < n; i++) {
                 WheelItem item = items.get(i);
                 if (item.isEmpty()) continue;
-                double a = START_ANGLE + i * STEP_ANGLE;
+                double a = slotAngle(i, wheelRotation);
                 buildSector(ox, cy0, s, a, FAN_INNER_R, FAN_OUTER_R);
                 canvas.drawPath(sectorPath, sectorFill);
                 if (i == activePressIndex) {
@@ -432,19 +597,37 @@ public class WheelMenuView extends View {
                 canvas.drawPath(sectorPath, sectorStroke);
             }
             for (int i = 0; i < BUTTON_COUNT; i++) {
-                double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE + STEP_ANGLE / 2f);
+                double a = Math.toRadians(slotAngle(i, wheelRotation) + STEP_ANGLE / 2f);
                 float ix = ox + (float) (CANCEL_R * Math.cos(a)) * s;
                 float iy = cy0 + (float) (CANCEL_R * Math.sin(a)) * s;
-                float ix2 = ox + (float) (R_INNER_LINE * Math.cos(a)) * s;
-                float iy2 = cy0 + (float) (R_INNER_LINE * Math.sin(a)) * s;
+                //A1：分隔线随扇叶外缘一起延伸到屏幕外，避免扇形已铺满、线却停在 167 处断开
+                float ix2 = ox + (float) (FAN_OUTER_R * Math.cos(a)) * s;
+                float iy2 = cy0 + (float) (FAN_OUTER_R * Math.sin(a)) * s;
                 canvas.drawLine(ix, iy, ix2, iy2, light);
+            }
+        }
+
+        //A3：名称单独一趟先画（低图层），按钮/图标/红点随后覆盖其上——名称绝不盖住按钮与红点。
+        //几何上名称中心在按钮外缘之外，加上先绘制，双重保证不遮挡。字号/轨道取自定义值。
+        if (showLabels) {
+            for (int i = 0; i < n; i++) {
+                WheelItem item = items.get(i);
+                if (item.isEmpty() || item.label.isEmpty()) continue;
+                boolean hi = isIconHighlighted(i, hoverIndex, activePressIndex, highlightedKey, item.key);
+                float[] off = labelOffset(i, style, labelGapOut, wheelRotation);
+                float nx = ox + off[0] * s;
+                float ny = cy0 + off[1] * s;
+                namePaint.setColor(hi ? highlightColor : 0xFFFFFFFF);
+                Paint.FontMetrics nfm = namePaint.getFontMetrics();
+                float nbase = ny - (nfm.ascent + nfm.descent) / 2f;
+                canvas.drawText(clippedLabel(item.label), nx, nbase, namePaint);
             }
         }
 
         for (int i = 0; i < n; i++) {
             WheelItem item = items.get(i);
             if (item.isEmpty()) continue; //空占位只占相位，不画
-            double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
+            double a = Math.toRadians(slotAngle(i, wheelRotation));
             float bx = ox + (float) (ring * Math.cos(a)) * s;
             float by = cy0 + (float) (ring * Math.sin(a)) * s;
             // 按压反馈（用户要求「缩小」而非放大）：被按下的按钮连同图标整体缩小。
@@ -485,17 +668,6 @@ public class WheelMenuView extends View {
                 badgeText.setTextSize((txt.length() > 2 ? 7.5f : (txt.length() > 1 ? 8.5f : 10f)) * density);
                 Paint.FontMetrics bfm = badgeText.getFontMetrics();
                 canvas.drawText(txt, rx, ry - (bfm.ascent + bfm.descent) / 2f, badgeText);
-            }
-            // 本轮：常驻名称——按钮径向外侧、居中显示；几何由 labelOffset 保证不重叠、不压中心。
-            // 仅当有实际名称时绘制（空占位/无标签不画），选中态用主题色强调。
-            if (showLabels && !item.label.isEmpty()) {
-                float[] off = labelOffset(i, style);
-                float nx = ox + off[0] * s;
-                float ny = cy0 + off[1] * s;
-                namePaint.setColor(iconHighlighted ? highlightColor : 0xFFFFFFFF);
-                Paint.FontMetrics nfm = namePaint.getFontMetrics();
-                float nbase = ny - (nfm.ascent + nfm.descent) / 2f;
-                canvas.drawText(clippedLabel(item.label), nx, nbase, namePaint);
             }
         }
         if (pageFading) canvas.restore(); // 结束淡入层合成
@@ -579,9 +751,8 @@ public class WheelMenuView extends View {
             // 扇叶式：整片扇形都是按钮，按角度命中，不再只认圆心附近的圆形区域
             if (dist < FAN_INNER_R * s || dist > FAN_OUTER_R * s) return -1;
             double deg = Math.toDegrees(Math.atan2(dy, dx));
-            double rel = ((deg - START_ANGLE) % 360 + 360) % 360;
-            int idx = (int) Math.round(rel / STEP_ANGLE) % BUTTON_COUNT;
-            if (idx >= n) return -1;
+            int idx = slotFromAngle((float) deg, wheelRotation, BUTTON_COUNT);
+            if (idx < 0 || idx >= n) return -1;
             return items.get(idx).isEmpty() ? -1 : idx;
         }
         float ring = BUTTON_RING;
@@ -589,7 +760,7 @@ public class WheelMenuView extends View {
         float bestD = (BUTTON_R + 6f) * s;
         for (int i = 0; i < n; i++) {
             if (items.get(i).isEmpty()) continue; //空占位不可点
-            double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
+            double a = Math.toRadians(slotAngle(i, wheelRotation));
             float bx = (float) (ring * Math.cos(a)) * s;
             float by = (float) (ring * Math.sin(a)) * s;
             float d = (float) Math.hypot(dx - bx, by - dy);
@@ -660,6 +831,9 @@ public class WheelMenuView extends View {
             pageTurnAnimator = null;
         }
         pageTurnProgress = 1f;
+        cancelCrownAnimation();
+        wheelRotationTarget = 0f;
+        wheelRotation = 0f; // 退出归零，下次进入是初始朝向
         super.onDetachedFromWindow();
     }
 
@@ -741,7 +915,10 @@ public class WheelMenuView extends View {
                 }
                 // 只有"按下与抬起都在同一按钮、且未进入长按"才算点击 → 跳转
                 if (clickedItem) {
-                    if (listener != null) listener.onItemClick(items.get(hit).key);
+                    if (listener != null) {
+                        listener.onItemClick(items.get(hit).key);
+                        listener.onSlotClick(hit, items.get(hit).key); //带位置的点击，供排序预览用
+                    }
                 } else if (clickedCancel) {
                     if (listener != null) listener.onCancel();
                 }

@@ -341,6 +341,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private int lastSourceVideoWidth, lastSourceVideoHeight;
     private int lastAppliedVideoWidth, lastAppliedVideoHeight;
     private int lastAppliedScreenWidth, lastAppliedScreenHeight;
+    //进入视频默认缩放倍率：每个新视频（MPPrepare 重建时重置）只应用一次，
+    //之后用户的手动缩放/复位不受影响，换P/重进重新按设置值应用。
+    private boolean defaultZoomApplied = false;
     //video_now 由 progressTimer 在后台线程写，退出路径（onPause/onStop/onDestroy，主线程）要读它做兜底上报，
     //必须 volatile，否则主线程可能读到 0 或旧值，上报的位置就是错的
     private volatile int video_now;
@@ -2277,6 +2280,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             qookieHud.setMoreConfig(
                     SharedPreferencesUtil.getString(SharedPreferencesUtil.PLAYER_QOOKIE_MORE_ORDER, ""),
                     moreHidden.toString());
+            //「更多」展开列表左右显示（0=右默认 / 1=左，设置页可切）
+            qookieHud.setMoreSide(SharedPreferencesUtil.getInt(
+                    SharedPreferencesUtil.PLAYER_QOOKIE_MORE_SIDE, 0));
             //顶部胶囊操作（默认=返回）+ 背景透明度
             qookieHud.setCapAction(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION, QookieHudView.CAP_EXIT));
@@ -3474,6 +3480,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         seekGuard.reset();
         finishPausedRepaint();
         clearBuffering();
+        //进入视频默认缩放：每个新实例（换P/清晰度/重试）重新应用一次配置倍率
+        defaultZoomApplied = false;
         ijkPlayer.setOnPreparedListener(this);
         //事件门：release 已异步化的旧实例仍可能滞后回调（onCompletion/onError/onInfo），
         // 旧实例的回调按播放器身份过滤。弱网下的真实宽高可能晚于 onPrepared。
@@ -4365,6 +4373,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         video_width = Math.max(1, (int) Math.round(fittedWidth));
         video_height = Math.max(1, (int) Math.round(fittedWidth / aspect));
 
+        // 新实例即使尺寸与上一条相同，也要应用一次默认倍率。
+        applyDefaultZoomOnce();
+
         //尺寸（含屏幕）都没变就不重排：回前台会主动补一次调用，重复设 layoutParams 会闪一下
         if (video_width == lastAppliedVideoWidth && video_height == lastAppliedVideoHeight
                 && screen_width == lastAppliedScreenWidth && screen_height == lastAppliedScreenHeight) {
@@ -4391,6 +4402,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         lastAppliedVideoHeight = video_height;
         lastAppliedScreenWidth = screen_width;
         lastAppliedScreenHeight = screen_height;
+    }
+
+    /** 视频首次尺寸确定后按设置应用一次默认缩放倍率；1.0（默认）时不动画面。 */
+    private void applyDefaultZoomOnce() {
+        if (defaultZoomApplied || layout_video == null) return;
+        float configured = SharedPreferencesUtil.getFloat(
+                SharedPreferencesUtil.PLAYER_DEFAULT_ZOOM, com.RobinNotBad.BiliClient.util.PlayerZoomDefaults.DEFAULT_ZOOM);
+        float zoom = com.RobinNotBad.BiliClient.util.PlayerZoomDefaults.clamp(configured);
+        defaultZoomApplied = true;   //无论是否缩放都标记，避免回前台/重复尺寸回调再次应用
+        if (!SharedPreferencesUtil.getBoolean("player_scale", true)
+                || !com.RobinNotBad.BiliClient.util.PlayerZoomDefaults.shouldApply(configured)) return;
+        layout_video.setScaleX(zoom);
+        layout_video.setScaleY(zoom);
+        layout_video.setTranslationX(0);
+        layout_video.setTranslationY(0);
+        if (scaleGestureListener != null) scaleGestureListener.can_reset = true;
+        Logu.v("player", "应用进入视频默认缩放倍率=" + zoom);
     }
 
     private void progressChange() {
