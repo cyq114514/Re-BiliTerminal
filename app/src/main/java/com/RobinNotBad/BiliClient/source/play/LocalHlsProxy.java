@@ -157,7 +157,7 @@ public final class LocalHlsProxy {
                     b.header(k,v);
             }
             if(range!=null)b.header("Range",range);
-            Call call=client.newCall(b.build());call.timeout().timeout(remaining(until),TimeUnit.MILLISECONDS);
+            Call call=client.newCall(b.build());com.RobinNotBad.BiliClient.source.net.PlaybackRequestScope.bind(call, remaining(until));
             Response r=call.execute();
             int code=r.code();if(!(code==301||code==302||code==303||code==307||code==308))return r;
             String loc=r.header("Location");r.close();
@@ -169,7 +169,7 @@ public final class LocalHlsProxy {
     }
     private static void requireSuccess(Response r,Stage stage) throws PreparationException {
         int code=r.code();
-        if(code==401||code==403||code==407||code==451||code==468)throw new PreparationException(stage,"denied",code);
+        if(code==401||code==402||code==403||code==407||code==451||code==468)throw new PreparationException(stage,"denied",code);
         if(code==429)throw new PreparationException(stage,"rate_limited",code);
         if(code==404||code==410)throw new PreparationException(stage,"not_found",code);
         if(code==416)throw new PreparationException(stage,"range_unsatisfied",code);

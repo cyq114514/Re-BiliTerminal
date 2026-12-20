@@ -35,7 +35,7 @@ public final class SourceManager {
      * <p>从 3 提到 6：绝大多数源是「一条 HTTP + 一次选择器解析」，瓶颈在等网络；
      * 60 个源串行 3 条并发时，只要有 10 来个 8s 超时就够把整页拖到一分钟。
      */
-    public static final int MAX_CONCURRENT = 6;
+    public static final int MAX_CONCURRENT = 4; // Keep two workers reserved for foreground episode selection.
 
     /** 搜索缓存 TTL：同一关键词重复搜索（含 B 站混排重复触发）直接命中，不再打外站 */
     private static final long SEARCH_CACHE_TTL_MS = 5 * 60 * 1000L;
@@ -55,7 +55,13 @@ public final class SourceManager {
     public long catalogGeneration() { return catalogGeneration; }
 
     private volatile long lastPersistAt = 0;
-    private ExecutorService pool;
+    private volatile ExecutorService pool;
+    private static final class PlayWorkers {
+        static final ExecutorService POOL = Executors.newFixedThreadPool(2, r -> {
+            Thread t = new Thread(r, "third-episode"); t.setDaemon(true); return t;
+        });
+    }
+    public ExecutorService playbackPool() { return PlayWorkers.POOL; }
 
     /** 源 + 关键词 → 搜索结果（带时间戳），访问顺序 LRU */
     private final java.util.LinkedHashMap<String, CachedSearch> searchCache =

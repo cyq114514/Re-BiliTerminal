@@ -55,6 +55,7 @@ final class EpisodeAttemptQueue<T> {
         this.deadline = now + budget;
     }
 
+    long remaining(long now, long reserve) { return Math.max(0, deadline - now - reserve); }
     boolean expired(long now) { return now >= deadline; }
     boolean done() { return stopped || (next == plan.size() && active.isEmpty()); }
     int count() { return plan.size(); }

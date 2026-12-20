@@ -37,9 +37,9 @@ public final class SourceAutoPlayback {
         Collections.sort(plan, (l,r) -> {
             int c = Integer.compare(SourceManager.get().penalty(l.source.id), SourceManager.get().penalty(r.source.id));
             if (c != 0) return c;
-            c = Integer.compare(l.source.tier, r.source.tier);
+            c = Long.compare(ThirdPartyPlayback.last(r.channel), ThirdPartyPlayback.last(l.channel));
             if (c != 0) return c;
-            return Long.compare(ThirdPartyPlayback.last(r.channel), ThirdPartyPlayback.last(l.channel));
+            return Integer.compare(l.source.tier, r.source.tier);
         });
         EpisodeAttemptQueue.Failure no = episode == null || episode.targets.isEmpty() ? EpisodeAttemptQueue.Failure.NO_EPISODE
                 : exhausted != null && !exhausted.isEmpty() ? EpisodeAttemptQueue.Failure.NO_ROUTE : EpisodeAttemptQueue.Failure.BLOCKED;
