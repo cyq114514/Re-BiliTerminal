@@ -91,6 +91,13 @@ final class ShortVideoStreamRequests {
         pump();
     }
 
+    /** An exhausted signed response must not satisfy a retry or its cid=0 alias. */
+    void forget(StreamResult exhausted) {
+        if (exhausted == null) return;
+        java.util.Iterator<StreamResult> it = cache.values().iterator();
+        while (it.hasNext()) if (it.next() == exhausted) it.remove();
+    }
+
     void clearPrebuffer() {
         bufferedKey = null;
         buffered = null;

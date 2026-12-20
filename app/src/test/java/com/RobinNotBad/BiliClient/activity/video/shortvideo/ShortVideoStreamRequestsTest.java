@@ -161,6 +161,22 @@ public class ShortVideoStreamRequestsTest {
         assertTrue(f.completions.isEmpty());
     }
 
+    @Test public void exhaustedAliasesAreEvictedWithoutEvictingReplacementOrOtherParts() {
+        Fixture f = new Fixture();
+        Key key = key(1, 0, 16), resolved = key(1, 91, 16), other = key(1, 92, 16);
+        StreamResult[] expired = new StreamResult[1];
+        f.session.requestCurrent(key, value -> expired[0] = value);
+        f.drain();
+        f.session.requestCurrent(other, f.record("other")); f.drain();
+        f.session.forget(expired[0]);
+        f.session.requestCurrent(resolved, f.record("refetched resolved")); f.drain();
+        f.session.forget(expired[0]); // late failure must not remove the replacement
+        f.session.requestCurrent(resolved, f.record("still cached")); f.drain();
+        f.session.requestCurrent(other, f.record("unaffected")); f.drain();
+        f.session.requestCurrent(key, f.record("original unresolved alias evicted")); f.drain();
+        assertEquals(Arrays.asList(key, other, resolved, key), f.calls);
+    }
+
     private static Key key(long aid, long cid, int quality) {
         return new Key(aid, cid, quality);
     }
