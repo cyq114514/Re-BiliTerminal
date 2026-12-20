@@ -34,7 +34,11 @@ public final class MusicDeviceAcceptance {
     static volatile FixturePage opened;
     static final AtomicInteger remaps=new AtomicInteger();
     public static final class FixturePage extends MusicPlayerActivity {
-        @Override protected void onCreate(Bundle b) { super.onCreate(b); opened=this; }
+        @Override protected void onCreate(Bundle b) {
+            super.onCreate(b);
+            opened=this;
+            android.util.Log.i("AU-QA", "AU player started, finishing=" + isFinishing());
+        }
         @Override protected DashPlaybackProxy openMediaProxy(String selected) throws IOException {
             if (!(ISSUED+"first").equals(selected) && !(ISSUED+"second").equals(selected))
                 throw new AssertionError("unexpected resolved AU address");
@@ -54,20 +58,26 @@ public final class MusicDeviceAcceptance {
         final boolean round="round".equals(shape);
         Context ctx=inst.getTargetContext();
         Buffer track=new Buffer();
-        try(FileInputStream stream=new FileInputStream(new File(ctx.getFilesDir(),"au-qa.mp4"))) {
+        try(FileInputStream stream=new FileInputStream(new File(ctx.getFilesDir(),"au-qa.m4a"))) {
             track.readFrom(stream);
         }
-        check(track.size()>0 && track.size()<4*1024*1024,"invalid fixture");
+        check(track.size()>0 && track.size()<4*1024*1024
+                && track.size()==Long.parseLong(args.getString("fixtureBytes")),
+                "invalid or truncated fixture, bytes="+track.size());
         origin=new MockWebServer();opened=null;remaps.set(0);
         AtomicInteger first=new AtomicInteger(),second=new AtomicInteger(),leaks=new AtomicInteger();
+        AtomicInteger songApi=new AtomicInteger(),streamApi=new AtomicInteger(),lyricApi=new AtomicInteger();
         origin.setDispatcher(new okhttp3.mockwebserver.Dispatcher(){
             @Override public MockResponse dispatch(RecordedRequest request){
                 if (request.getHeader("Cookie")!=null || request.getHeader("Authorization")!=null) leaks.incrementAndGet();
                 if ("/first".equals(request.getPath())) {
-                    first.incrementAndGet(); return new MockResponse().setResponseCode(403);
+                    first.incrementAndGet();
+                    android.util.Log.i("AU-QA", "primary requested -> 403");
+                    return new MockResponse().setResponseCode(403);
                 }
                 if (!"/second".equals(request.getPath())) return new MockResponse().setResponseCode(404);
                 second.incrementAndGet();
+                android.util.Log.i("AU-QA", "backup requested; range=" + (request.getHeader("Range") != null));
                 Buffer body=track.clone();long size=body.size(),start=0;
                 String range=request.getHeader("Range");
                 MockResponse r=new MockResponse().setHeader("Accept-Ranges","bytes");
@@ -85,6 +95,9 @@ public final class MusicDeviceAcceptance {
         AtomicReference<OkHttpClient> slot=(AtomicReference<OkHttpClient>)field(NetWorkUtil.class,"INSTANCE").get(null);
         OkHttpClient old=slot.getAndSet(new OkHttpClient.Builder().addInterceptor(chain->{
             String path=chain.request().url().encodedPath();
+            if (path.endsWith("/web/song/info")) songApi.incrementAndGet();
+            if (path.endsWith("/web/url")) streamApi.incrementAndGet();
+            if (path.endsWith("/web/song/lyric")) lyricApi.incrementAndGet();
             String data=path.endsWith("/web/song/info")?"{\"id\":123456,\"title\":\"Fixture song\",\"duration\":8}":
                     path.endsWith("/web/url")?"{\"cdns\":[\""+ISSUED+"first\",\""+ISSUED+"second\"]}":
                     path.endsWith("/web/song/lyric")?"\"[00:00.00]fixture line\"":"null";
@@ -98,7 +111,13 @@ public final class MusicDeviceAcceptance {
                     .putString(ScreenProfile.KEY_MODE,round?"round":"square").commit(),"save shape");
             ctx.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("bilibili://music/detail/123456"))
                     .setClass(ctx,GetIntentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            Field owned=field(MusicPlayerActivity.class,"player"); long clock=0;
+            Field owned=field(MusicPlayerActivity.class,"player");
+            Field candidate=field(MusicPlayerActivity.class,"candidateIndex");
+            Field prepared=field(MusicPlayerActivity.class,"prepared");
+            Field loading=field(MusicPlayerActivity.class,"loading");
+            Field rounded=field(MusicPlayerActivity.class,"roundMode");
+            String[] pageState={"no activity"};
+            long clock=0;
             long until=SystemClock.elapsedRealtime()+24000;
             while (SystemClock.elapsedRealtime()<until && clock<300L) {
                 long[] tick={0};
@@ -106,12 +125,23 @@ public final class MusicDeviceAcceptance {
                     try {
                         if(opened==null)return;
                         IjkMediaPlayer mp=(IjkMediaPlayer)owned.get(opened);
-                        if(mp!=null && mp.isPlaying())tick[0]=mp.getCurrentPosition();
+                        boolean playing=mp!=null && mp.isPlaying();
+                        if(playing)tick[0]=mp.getCurrentPosition();
+                        pageState[0]="round="+rounded.getBoolean(opened)
+                                +" loading="+loading.getBoolean(opened)+" ready="+prepared.getBoolean(opened)
+                                +" candidate="+candidate.getInt(opened)+" native="+(mp!=null)
+                                +" playing="+playing+" closing="+opened.isFinishing();
                     } catch(Exception e){throw new AssertionError(e);}
                 });
                 clock=tick[0]; if(clock<300L)SystemClock.sleep(80);
             }
-            check(clock>=300,"real audio clock did not advance");
+            String observations=" api="+api+" shape="+shape+" page="+pageState[0]
+                    +" song="+songApi.get()+" stream="+streamApi.get()+" lyric="+lyricApi.get()
+                    +" remap="+remaps.get()+" first="+first.get()+" backup="+second.get()
+                    +" leak="+leaks.get()+" clockMs="+clock;
+            android.util.Log.i("AU-QA", observations);
+            check(clock>=300,"real audio clock did not advance:"+observations);
+            check(songApi.get()>0 && streamApi.get()>0 && lyricApi.get()>0,"did not exercise AU API");
             check(first.get()>0 && second.get()>0 && remaps.get()==2 && leaks.get()==0,"AU recovery/anonymous media headers");
             inst.runOnMainSync(()->{
                 FixturePage a=opened; check(a!=null && !a.isFinishing(),"music page not reached");

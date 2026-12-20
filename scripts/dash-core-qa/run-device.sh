@@ -33,12 +33,25 @@ for t in ('video','audio'):
 PY
 )
 # Same offline AU link -> Activity -> IJK pipeline on API 19/21/28, no external accounts or APIs.
-adb push "$priv/media/audio.mp4" /data/local/tmp/rebili-au-qa.mp4 >/dev/null
-adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-au-qa.mp4 > files/au-qa.mp4'"
+# Use an ordinary seekable AAC/M4A (AU CDN shape), not the fragmented/indexed DASH fixture.
+ffmpeg -nostdin -loglevel error -i "$priv/media/audio.mp4" -map 0:a:0 \
+    -c copy -movflags +faststart "$priv/au.m4a"
+adb push "$priv/au.m4a" /data/local/tmp/rebili-au-qa.m4a >/dev/null
+adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-au-qa.m4a > files/au-qa.m4a'"
+au_bytes=$(wc -c < "$priv/au.m4a")
 for shape in square round; do
-    adb shell am instrument -w -e musicFixture "$shape" -e expectedSdk "$api" \
-        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/au-$shape.txt"
-    grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"
+    adb logcat -c
+    if ! adb shell am instrument -w -e musicFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/au-$shape.txt"; then
+        echo "instrumentation command failed ($shape)"
+    fi
+    # Print only scoped logs from this offline session before the emulator is destroyed.
+    adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'IJKMEDIA:V' 'AndroidRuntime:E' \
+        > "$out/au-$shape-logcat.txt"
+    if ! grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"; then
+        tail -100 "$out/au-$shape-logcat.txt"
+        exit 1
+    fi
 done
 # Real ordinary-UGC PlayerActivity on the pre-Marshmallow native single-file path.
 if [[ "$api" == 19 || "$api" == 21 ]]; then
