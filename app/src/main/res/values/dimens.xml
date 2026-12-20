@@ -28,6 +28,16 @@
     <dimen name="menu_button_label_spacing">6dp</dimen>
     <dimen name="topbar_padding_horizontal">12dp</dimen>
 
+    <!-- 版本代号页：内容卡片的内边距与两侧留白（紧凑版用于手表与大字号，见 VersionCodenameActivity） -->
+    <dimen name="codename_card_padding">16dp</dimen>
+    <dimen name="codename_card_padding_compact">8dp</dimen>
+    <dimen name="codename_card_inset">6dp</dimen>
+    <!-- 内容卡片的最大宽度：平板与横屏不让插画跟着无限放大，整块内容居中 -->
+    <dimen name="codename_card_max_width">336dp</dimen>
+    <!-- 寄语行距：常规宽度下两句之间留出空行感；窄屏上句子自己会折行，收紧行距 -->
+    <dimen name="codename_line_gap">12dp</dimen>
+    <dimen name="codename_line_gap_compact">3dp</dimen>
+
     <!-- 自适应弹窗：外圈留给卡片阴影，内圈是标题/正文的边距 -->
     <dimen name="dialog_shadow_padding">8dp</dimen>
     <dimen name="dialog_padding_horizontal">16dp</dimen>

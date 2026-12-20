@@ -83,3 +83,22 @@
 
 头像、私信图片、动态、评论和两处壁纸入口共用 `PickImageUtil`：直接打开应用内图库，不再调用系统选图。不更改字体、备份和本地视频选择。
 内置图库只读 Android 媒体库登记的本机图片，沿用现有存储读取权限，不请求写入、不遍历私有目录、不上传图片。动态/评论沿用各自张数上限；结果仍交回原有预览、确认发送或导入流程。
+
+## 版本代号彩蛋（关于页 → 代号页）
+
+版本代号（Vinland、文兰……）只是纪念彩蛋，不参与版本管理；历代档案见仓库根目录 [CODENAMES.md](../../CODENAMES.md)。
+
+- **入口**：`activity_setting_about.xml` 的 `codename_card`，位于版本名/版本号卡片下方、开源仓库卡片上方，与相邻卡片同一套 `MaterialCardView`；XML 默认 `gone`，`AboutActivity.bindCodenameCard()` 查到代号才显示。
+- **登记表**：`util/VersionCodenames.TABLE`（条目模型 `model/VersionCodename`，文案与配色在 `values/codename.xml`）。按版本名开头的 major.minor 匹配版本周期，同一周期的补丁版本共用一个代号；没有登记、条目残缺或读取异常都只返回 `null`（入口隐藏），不影响关于页其余内容。
+- **预览**：开发者模式（`developer` 开关）下当前版本没有代号时显示最新一条代号，供版本号走到该周期之前提前验收；正式规则不变。
+- **代号页**：`activity/settings/VersionCodenameActivity`，通用版式按代号配置填充；插画按配置里的绘制标识创建（`VinlandSeaView` = `vinland_sea`），未知标识不画插画。页面不铺氛围背景、不叠顶栏渐隐，整窗底色直接铺在内容容器（`android.R.id.content`）上并盖住「界面边距」露出的区域，所以不跟随主题色、壁纸与 Qookie 主题；全局字体、界面缩放与「界面边距」照常生效。
+- **留白与字距**：可用宽度 ≥300dp 时按参考图的节奏——卡片内边距 16dp、两侧再让 6dp、最大宽 336dp（居中），内容不足一屏时卡片在页面里竖直居中；不足 300dp（手表、开了大字号的手机）收成紧凑版：内边距 8dp、不让位、寄语行距收紧。字号只用 `DesignTokens.FONT_*` 现有档位。主标题单行 + auto-size，字距在代码里拉开（API 21 起 `letterSpacing`，API 19/20 退回用空格），所以 `codename_NNN_title` 按普通写法登记即可。
+- **适配**：顶栏沿用 `R.id.top`（圆屏由基类重排，点标题返回）；内容放在 `RotaryScrollView`（表冠滚动走基类路由），圆屏横向收进 `ScreenProfile.contentInsetH`、上下余量走 `allowRoundEdgeScroll`；窄屏上一段文字折成多行、整块可能比视口高，保证的是逐行可滚到眼前。
+- **红线**：不要把代号写进 `versionName`、更新判断或 `update.json`；不要给代号页加常驻动画、网络请求或启动期初始化。
+
+回归清单补充：
+
+- [ ] 关于页入口位置与文案（版本名取实际安装版本）；未登记代号的版本不显示入口。
+- [ ] 点入口进代号页；系统返回 / 点顶栏 / 系统右划关闭（`windowSwipeToDismiss`）都能回到关于页且滚动位置保留。
+- [ ] 圆屏、方屏、1.0 / 1.5 / 1.8 倍界面缩放下文字完整，全部内容都能滚动到达。
+- [ ] 自定义壁纸 / 主题色 / Qookie 主题下代号页配色不变，关于页入口照常跟随主题。

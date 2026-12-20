@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 版本代号彩蛋页：版式固定（顶部小标题 / 插画 / 主标题 / 中文名 / 分隔线 / 寄语 / 底部小字），
+     文案与配色全部来自 util/VersionCodenames 的登记表，由 VersionCodenameActivity 填入。
+     颜色不写在 XML 里：每个代号有自己的主题配色。 -->
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/codename_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- 顶栏沿用全站结构（R.id.top / pageName / timeText）：点标题返回，圆屏由 BaseActivity 重排 -->
+    <RelativeLayout
+        android:id="@+id/top"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_alignParentTop="true">
+
+        <TextView
+            android:id="@+id/pageName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentLeft="true"
+            android:layout_marginVertical="3dp"
+            android:layout_marginStart="8dp"
+            android:layout_toStartOf="@id/timeText"
+            android:layout_toLeftOf="@id/timeText"
+            android:lines="1"
+            android:text="@string/codename_page_back"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            app:drawableStartCompat="@drawable/arrow_back" />
+
+        <com.RobinNotBad.BiliClient.ui.widget.TextClock
+            android:id="@+id/timeText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_alignParentRight="true"
+            android:layout_alignParentEnd="true"
+            android:layout_marginEnd="8dp"
+            android:layout_marginVertical="3dp" />
+
+    </RelativeLayout>
+
+    <!-- 横向内缩由页面按屏幕形态设置（圆屏收到安全列宽）；圆屏上下余量走 allowRoundEdgeScroll -->
+    <!-- fillViewport：内容不足一屏时内容列撑满滚动区，卡片在其中竖直居中（整页像一张海报）；
+         内容超过一屏（手表、大字号）时照常纵向滚动 -->
+    <com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView
+        android:id="@+id/scrollView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_below="@id/top"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:paddingTop="8dp"
+        android:paddingBottom="20dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:paddingLeft="@dimen/activity_padding_horizontal"
+            android:paddingRight="@dimen/activity_padding_horizontal">
+
+            <!-- 内容卡片：内边距、两侧留白与最大宽度由页面按可用宽度设置（见 VersionCodenameActivity） -->
+            <LinearLayout
+                android:id="@+id/codename_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:orientation="vertical"
+                android:padding="8dp">
+
+                <TextView
+                    android:id="@+id/codename_caption"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:textSize="11sp" />
+
+                <!-- 插画容器：页面按登记表的绘制标识往里加 View；标识未知时整块隐藏 -->
+                <FrameLayout
+                    android:id="@+id/codename_illustration"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:importantForAccessibility="no" />
+
+                <!-- 主标题保持单行；字距在代码里拉开，极小屏幕上自动缩小字号避免横向溢出。
+                     下限 8sp 只在「384 圆表开到 1.8 倍缩放」这种内容列只剩约 50dp 的情况下才会用到 -->
+                <TextView
+                    android:id="@+id/codename_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:textSize="24sp"
+                    app:autoSizeMaxTextSize="24sp"
+                    app:autoSizeMinTextSize="8sp"
+                    app:autoSizeStepGranularity="1sp"
+                    app:autoSizeTextType="uniform" />
+
+                <TextView
+                    android:id="@+id/codename_subtitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center"
+                    android:textSize="16sp" />
+
+                <View
+                    android:id="@+id/codename_divider"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/card_stroke_new"
+                    android:layout_marginTop="16dp" />
+
+                <TextView
+                    android:id="@+id/codename_message"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:gravity="center"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/codename_footer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center"
+                    android:textSize="11sp" />
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+    </com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView>
+
+</RelativeLayout>

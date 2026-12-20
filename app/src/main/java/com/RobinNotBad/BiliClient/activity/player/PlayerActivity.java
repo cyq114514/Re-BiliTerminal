@@ -449,6 +449,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean thirdDanmakuTried = false;
     /** 第三方弹幕首次拉取失败后的补拉延迟；只补拉一次，不是定时重试 */
     private static final long THIRD_DANMAKU_RETRY_MS = 10_000L;
+    /** 挂在 layout_control 上的第三方弹幕补拉任务：退出页面必须摘掉，否则 10s 内持有整棵 View 树。 */
+    private volatile Runnable thirdDanmakuRetryRunnable;
 
     //番剧片头/片尾跳过：片段随取流结果经 Intent 进入，档位来自设置项。
     //判定挂在既有的 250ms 进度 tick 上（见 progressChange），不新增定时器、不新增网络请求
@@ -4959,9 +4961,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 if (!retry && !destroyed) {
                     Logu.w("third-danmaku", "首次拉取失败，" + (THIRD_DANMAKU_RETRY_MS / 1000)
                             + "s 后补拉一次");
-                    layout_control.postDelayed(() -> {
+                    Runnable retryTask = () -> {
                         if (!destroyed) fetchThirdPartyDanmaku(true);
-                    }, THIRD_DANMAKU_RETRY_MS);
+                    };
+                    thirdDanmakuRetryRunnable = retryTask;
+                    layout_control.postDelayed(retryTask, THIRD_DANMAKU_RETRY_MS);
                 }
                 return;
             }
@@ -6652,6 +6656,16 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //destroyed 置位（后台回调据此判断页面已死），否则非 finish 销毁路径全部跳过
             //同时取消可能已经注册的回调，确保 Activity 和 View 树可以被回收。
             cancelAllTimers();
+            //弹幕引擎/MediaSession 可能已早于播放器建立（直播/第三方源路径先 streamDanmaku）：
+            //早退也按正常路径的收尾释放，否则非 finish 销毁会永久泄漏 DFM 线程与窗口回调。
+            DanmakuView earlyDanmakuView = findViewById(R.id.sv_danmaku);
+            mDanmakuView = null;
+            mContext = null;
+            if (earlyDanmakuView != null) earlyDanmakuView.releaseForPlaybackEnd();
+            if (hasMediaSession()) {
+                mediaSessionHelper.release();
+                mediaSessionHelper = null;
+            }
             if (eventBusInit) {
                 EventBus.getDefault().unregister(this);
                 eventBusInit = false;
@@ -6764,6 +6778,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         //它走 View 自己的 handler 链，mainHandler.removeCallbacksAndMessages 摘不到，
         //漏了这一条，退出后最多 4 秒还有一条消息持有 Activity 与整棵 View 树
         if (layout_volume != null) layout_volume.removeCallbacks(hideVolumePanel);
+        //第三方弹幕 10s 补拉挂在 layout_control 上：mainHandler.removeCallbacksAndMessages 摘不到
+        if (layout_control != null && thirdDanmakuRetryRunnable != null) {
+            layout_control.removeCallbacks(thirdDanmakuRetryRunnable);
+        }
+        thirdDanmakuRetryRunnable = null;
     }
 
     private void closeLiveDanmaku() {
