@@ -75,7 +75,10 @@ public class WheelMenuViewTest {
         assertEquals("扇叶内缘应为中心分割线半径",
                 WheelMenuView.CANCEL_R, WheelMenuView.FAN_INNER_R, 0f);
         assertEquals("扇叶外缘应与径向分隔线外缘一致",
-                WheelMenuView.R_INNER_LINE, WheelMenuView.FAN_OUTER_R, 0f);
+                WheelMenuView.R_INNER_LINE, 167f, 0f);
+        //A1：扇叶外缘扩展到模拟圆屏边界之外（放大 1.25 后溢出屏幕），按钮铺满到边缘
+        assertTrue("扇叶外缘应超出圆屏边界 R_OUT（A1 扩展到屏幕外）",
+                WheelMenuView.FAN_OUTER_R > WheelMenuView.R_OUT);
         float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
         float c = WheelMenuView.CENTER;
         double a0 = Math.toRadians(WheelMenuView.START_ANGLE);
@@ -83,9 +86,10 @@ public class WheelMenuViewTest {
         // 整片扇形都是按钮：内圈附近（75）与外圈附近（155）都应命中同一项
         assertEquals(0, v.hitTest(c + 75f * cos * s, c + 75f * sin * s));
         assertEquals(0, v.hitTest(c + 155f * cos * s, c + 155f * sin * s));
-        // 中心分割线环与外缘之外不命中
+        // 中心分割线环不命中；A1 后外缘扩到 R_OUT 之外，用超过 FAN_OUTER_R 的距离测外缘之外
         assertEquals(-1, v.hitTest(c + 52f * cos * s, c + 52f * sin * s));
-        assertEquals(-1, v.hitTest(c + 172f * cos * s, c + 172f * sin * s));
+        assertEquals(-1, v.hitTest(c + (WheelMenuView.FAN_OUTER_R + 8f) * cos * s,
+                c + (WheelMenuView.FAN_OUTER_R + 8f) * sin * s));
         // 相邻扇区按角度各归其位
         double a1 = Math.toRadians(WheelMenuView.START_ANGLE + WheelMenuView.STEP_ANGLE);
         assertEquals(1, v.hitTest(c + (float) (120f * Math.cos(a1)) * s,
@@ -453,6 +457,107 @@ public class WheelMenuViewTest {
         //Robolectric 下动画可推进到终态；推进后重绘不应崩
         v.invalidate();
         assertTrue("进度应在 0..1", v.getPageTurnProgress() >= 0f && v.getPageTurnProgress() <= 1f);
+    }
+
+    // —— A1：扇叶外缘铺满屏幕 ——
+    @Test
+    public void fanOuterEdgeExtendsBeyondScreen() {
+        // A1：FAN_OUTER_R 必须大于圆屏半径 R_OUT，放大 1.25 后溢出屏幕（180*1.25=225>220）
+        assertTrue("扇叶外缘应超出圆屏边界", WheelMenuView.FAN_OUTER_R > WheelMenuView.R_OUT);
+        assertTrue("放大后扇叶外缘应超出视图半宽",
+                WheelMenuView.FAN_OUTER_R * WheelMenuView.MENU_SCALE_BOOST > 220f);
+    }
+
+    // —— A2：名称字号 / 名称轨道半径自定义 ——
+    @Test
+    public void labelSpClampedToSafeRange() {
+        assertEquals(WheelMenuView.LABEL_SP_MIN, WheelMenuView.clampLabelSp(1f), 0f);
+        assertEquals(WheelMenuView.LABEL_SP_MAX, WheelMenuView.clampLabelSp(99f), 0f);
+        assertEquals(10f, WheelMenuView.clampLabelSp(10f), 0f);
+        assertEquals(WheelMenuView.LABEL_SP_DEFAULT, WheelMenuView.clampLabelSp(Float.NaN), 0f);
+    }
+
+    @Test
+    public void labelRadiusClampedAndApplies() {
+        assertEquals(WheelMenuView.LABEL_RADIUS_MIN, WheelMenuView.clampLabelRadius(1f), 0f);
+        assertEquals(WheelMenuView.LABEL_RADIUS_MAX, WheelMenuView.clampLabelRadius(99f), 0f);
+        assertEquals(12f, WheelMenuView.clampLabelRadius(12f), 0f);
+        WheelMenuView v = viewWith(440, new ArrayList<>());
+        assertEquals(WheelMenuView.LABEL_SP_DEFAULT, v.getLabelSp(), 0f);
+        assertEquals(WheelMenuView.LABEL_RADIUS_DEFAULT, v.getLabelRadius(), 0f);
+        v.setLabelSp(15f);
+        v.setLabelRadius(16f);
+        assertEquals(15f, v.getLabelSp(), 0f);
+        assertEquals(16f, v.getLabelRadius(), 0f);
+        //非法值被夹取后再写入
+        v.setLabelSp(-3f);
+        v.setLabelRadius(100f);
+        assertEquals(WheelMenuView.LABEL_SP_MIN, v.getLabelSp(), 0f);
+        assertEquals(WheelMenuView.LABEL_RADIUS_MAX, v.getLabelRadius(), 0f);
+    }
+
+    @Test
+    public void customLabelRadiusKeepsGeometry() {
+        //自定义轨道外扩后，名称仍不压按钮、不越出屏幕（用极值夹取后的范围验证）
+        for (float gap : new float[]{WheelMenuView.LABEL_RADIUS_MIN, WheelMenuView.LABEL_RADIUS_MAX}) {
+            float[] off = WheelMenuView.labelOffset(0, WheelMenuView.STYLE_WHEEL, gap);
+            float inner = (float) Math.hypot(off[0], off[1]) - WheelMenuView.LABEL_H / 2f;
+            assertTrue("名称不应压中心关闭键", inner > WheelMenuView.CANCEL_R);
+            float corner = (float) Math.hypot(Math.abs(off[0]) + WheelMenuView.LABEL_MAX_W / 2f,
+                    Math.abs(off[1]) + WheelMenuView.LABEL_H / 2f);
+            assertTrue("名称不应越出圆屏", corner < WheelMenuView.R_OUT);
+        }
+    }
+
+    // —— A3：名称低图层，先于按钮绘制 ——
+    @Test
+    public void labelsDrawnBeforeIcons() {
+        // A3：名称单独一趟先画、图标/红点随后覆盖。源码顺序断言：名称绘制循环在图标循环之前。
+        String src = readSource("ui/widget/WheelMenuView.java");
+        int labelPass = src.indexOf("A3：名称单独一趟先画");
+        int iconPass = src.indexOf("图标：沿用原版 drawable");
+        assertTrue("应存在独立的名称绘制趟", labelPass > 0);
+        assertTrue("应存在图标绘制段", iconPass > 0);
+        assertTrue("名称必须在图标之前绘制（低图层）", labelPass < iconPass);
+    }
+
+    // —— A5：表冠滚动按钮 ——
+    @Test
+    public void crownMoveSelectionSkipsEmptyAndWraps() {
+        WheelMenuView v = viewWith(440, new ArrayList<>());
+        // 8 项全非空：从 -1 起 +1 到 0，再 +1 到 1
+        assertTrue("应移动到首个按钮", v.crownMoveSelection(1));
+        assertEquals(0, v.getHoverIndex());
+        assertTrue("应移动到下一个按钮", v.crownMoveSelection(1));
+        assertEquals(1, v.getHoverIndex());
+        // 反向回绕
+        assertTrue(v.crownMoveSelection(-1));
+        assertEquals(0, v.getHoverIndex());
+        // 从 0 反向回绕到末位 7
+        assertTrue(v.crownMoveSelection(-1));
+        assertEquals(7, v.getHoverIndex());
+    }
+
+    @Test
+    public void crownMoveSelectionBackwardFromNoneWrapsToLast() {
+        WheelMenuView v = viewWith(440, new ArrayList<>());
+        //无选中态向后拨：应回绕到末位 7（不是 6）
+        assertTrue(v.crownMoveSelection(-1));
+        assertEquals(7, v.getHoverIndex());
+    }
+
+    @Test
+    public void crownMoveSelectionSkipsEmptySlots() {
+        WheelMenuView v = viewWith(440, new ArrayList<>());
+        List<WheelMenuView.WheelItem> items = new ArrayList<>();
+        for (int i = 0; i < 8; i++) items.add(new WheelMenuView.WheelItem("k" + i, "按钮" + i, 0));
+        items.set(1, new WheelMenuView.WheelItem("", "", 0));
+        items.set(2, new WheelMenuView.WheelItem("", "", 0));
+        v.setItems(items);
+        v.crownMoveSelection(1); // -> 0
+        assertEquals(0, v.getHoverIndex());
+        v.crownMoveSelection(1); // 跳过 1、2 -> 3
+        assertEquals(3, v.getHoverIndex());
     }
 
     @Test

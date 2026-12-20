@@ -20,6 +20,7 @@ import com.RobinNotBad.BiliClient.activity.MenuActivity;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.adapter.DragAdapter;
+import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
@@ -34,12 +35,14 @@ public class SortSettingActivity extends BaseActivity {
 
     final List<String> data = new ArrayList<>();
     final Map<String, String> displayKeyMap = new HashMap<>();
+    /** A4：拖动排序时的轮盘实时预览。 */
+    private WheelMenuView menuPreview;
 
     @SuppressLint("MissingInflatedId")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_simple_list);
+        setContentView(R.layout.activity_sort_preview);
 
         setPageName("菜单排序");
 
@@ -68,9 +71,18 @@ public class SortSettingActivity extends BaseActivity {
         DragAdapter dragAdapter = new DragAdapter(this, data);
         recyclerView.setAdapter(dragAdapter);
 
-        DragCallBack dragCallBack = new DragCallBack(dragAdapter, data);
+        DragCallBack dragCallBack = new DragCallBack(dragAdapter, data, this::refreshPreview);
         ItemTouchHelper itemTouchHelper = new ItemTouchHelper(dragCallBack);
         itemTouchHelper.attachToRecyclerView(recyclerView);
+
+        //A4：轮盘预览——样式跟随设置，拖动时随数据实时刷新（前 8 项=轮盘第一页）
+        menuPreview = findViewById(R.id.menu_preview);
+        if (menuPreview != null) {
+            int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
+            menuPreview.setStyle(style == 1 ? WheelMenuView.STYLE_FAN : WheelMenuView.STYLE_WHEEL);
+            menuPreview.setShowLabels(true);
+            refreshPreview();
+        }
 
         dragAdapter.setOnItemClickListener(new DragAdapter.OnItemClickListener() {
             @Override
@@ -89,8 +101,26 @@ public class SortSettingActivity extends BaseActivity {
             @Override
             public void onChanged() {
                 save();
+                refreshPreview();
             }
         });
+    }
+
+    /** A4：把当前排序的前 8 项刷进轮盘预览；纯展示，不参与点击跳转。 */
+    private void refreshPreview() {
+        if (menuPreview == null) return;
+        List<WheelMenuView.WheelItem> items = new ArrayList<>();
+        int max = Math.min(data.size(), WheelMenuView.BUTTON_COUNT);
+        for (int i = 0; i < max; i++) {
+            String display = data.get(i);
+            String key = displayKeyMap.get(display);
+            if (key == null) continue;
+            String full = MenuActivity.btnNames.containsKey(key)
+                    ? MenuActivity.btnNames.get(key).first : display;
+            items.add(new WheelMenuView.WheelItem(key, MenuActivity.qookieShortLabel(key, full),
+                    MenuActivity.menuIconRes(key)));
+        }
+        menuPreview.setItems(items);
     }
 
     @Override
@@ -126,10 +156,12 @@ public class SortSettingActivity extends BaseActivity {
 
         final DragAdapter mAdapter;
         final List<String> mData;
+        final Runnable onPreviewChanged;
 
-        public DragCallBack(DragAdapter adapter, List<String> data) {
+        public DragCallBack(DragAdapter adapter, List<String> data, Runnable onPreviewChanged) {
             this.mAdapter = adapter;
             this.mData = data;
+            this.onPreviewChanged = onPreviewChanged;
         }
 
         @Override
@@ -172,6 +204,7 @@ public class SortSettingActivity extends BaseActivity {
             }
             // 刷新布局
             mAdapter.notifyItemMoved(fromPosition, toPosition);
+            if (onPreviewChanged != null) onPreviewChanged.run(); //A4：拖动时实时刷新预览
             return true;
         }
 

@@ -55,8 +55,11 @@ public class WheelMenuView extends View {
     public static final float FAN_RING = 112f;       // 扇叶图标中径
     /** 扇叶式按钮（每一片扇形）的内半径：从中心分割线外缘起。 */
     public static final float FAN_INNER_R = 56f;
-    /** 扇叶式按钮（每一片扇形）的外半径：与径向分隔线外缘一致。 */
-    public static final float FAN_OUTER_R = 167f;
+    /**
+     * 扇叶式按钮（每一片扇形）的外半径。A1：从图纸的 167 扩展到模拟圆屏边界 R_OUT(175) 之外，
+     * 放大 1.25 后覆盖到视图边缘之外（180*1.25=225 > 220），让扇叶按钮铺满并溢出屏幕边缘。
+     */
+    public static final float FAN_OUTER_R = 180f;
     public static final int BUTTON_COUNT = 8;
     public static final float START_ANGLE = -90f;
     public static final float STEP_ANGLE = 45f;
@@ -87,7 +90,7 @@ public class WheelMenuView extends View {
     static final float LABEL_H = 10f;
     /** 名称最多显示字符数：2 字（总排/短片/必刷/追更等），足够辨识且横向不越界。 */
     static final int LABEL_MAX_CHARS = 2;
-    /** 常驻名称字号(sp)：10sp 比初版 12sp 小，避免小屏溢出。 */
+    /** 常驻名称字号(sp)：10sp 比初版 12sp 小，避免小屏溢出。A2 的 LABEL_SP_DEFAULT 与本值同为 10。 */
     private static final float LABEL_TEXT_SP = 10f;
 
     /** 长按判定阈值：按下超过该时长仍未抬起即进入"悬停浏览"态，不触发跳转。 */
@@ -325,14 +328,92 @@ public class WheelMenuView extends View {
 
     public boolean isShowLabels() { return showLabels; }
 
+    // —— A2：名称字号 / 名称轨道半径可自定义 ——
+    /** 名称字号默认值(sp)，与图纸一致。 */
+    public static final float LABEL_SP_DEFAULT = 10f;
+    /** 名称轨道外扩默认值(相对按钮环)，与图纸 LABEL_GAP_OUT 一致。 */
+    public static final float LABEL_RADIUS_DEFAULT = 12f;
+    /** 字号可取值上限/下限，防止字号过大压按钮或过小看不清。 */
+    public static final float LABEL_SP_MIN = 6f, LABEL_SP_MAX = 18f;
+    /** 轨道外扩可取值上限/下限，防止名称压到按钮(过小)或越出屏幕(过大)。 */
+    public static final float LABEL_RADIUS_MIN = 8f, LABEL_RADIUS_MAX = 18f;
+
+    private float labelSp = LABEL_SP_DEFAULT;
+    private float labelGapOut = LABEL_RADIUS_DEFAULT;
+
+    /** 把字号夹到安全区间；纯函数供单测。 */
+    static float clampLabelSp(float sp) {
+        if (Float.isNaN(sp)) return LABEL_SP_DEFAULT;
+        return Math.max(LABEL_SP_MIN, Math.min(LABEL_SP_MAX, sp));
+    }
+
+    /** 把名称轨道外扩夹到安全区间；纯函数供单测。 */
+    static float clampLabelRadius(float gap) {
+        if (Float.isNaN(gap)) return LABEL_RADIUS_DEFAULT;
+        return Math.max(LABEL_RADIUS_MIN, Math.min(LABEL_RADIUS_MAX, gap));
+    }
+
+    /** A2：设置名称字号(sp)，内部夹取安全区间。 */
+    public void setLabelSp(float sp) {
+        float clamped = clampLabelSp(sp);
+        if (clamped == labelSp) return;
+        labelSp = clamped;
+        namePaint.setTextSize(labelSp * getResources().getDisplayMetrics().density);
+        invalidate();
+    }
+
+    public float getLabelSp() { return labelSp; }
+
+    /** A2：设置名称轨道相对按钮环的外扩距离(设计域单位)，内部夹取安全区间。 */
+    public void setLabelRadius(float gap) {
+        float clamped = clampLabelRadius(gap);
+        if (clamped == labelGapOut) return;
+        labelGapOut = clamped;
+        invalidate();
+    }
+
+    public float getLabelRadius() { return labelGapOut; }
+
+    // —— A5：表冠滚动按钮高亮 ——
+    /**
+     * 表冠滚动时把高亮移到下一个/上一个非空按钮（跳过空占位与中心取消键），供翻页模式之外的
+     * 「滚动按钮」模式使用。返回是否真的移动了高亮。
+     */
+    public boolean crownMoveSelection(int dir) {
+        int n = Math.min(items.size(), BUTTON_COUNT);
+        if (n <= 0 || dir == 0) return false;
+        int step = dir > 0 ? 1 : -1;
+        //无选中态时：向前从 -1 起步落到首个按钮，向后从 0 起步回绕到末个按钮（符合直觉）
+        int base = hoverIndex >= 0 ? hoverIndex : (dir > 0 ? -1 : 0);
+        for (int k = 1; k <= n; k++) {
+            int next = base + step * k;
+            // 在 0..n-1 间循环
+            next = ((next % n) + n) % n;
+            if (items.get(next).isEmpty()) continue;
+            hoverIndex = next;
+            selectedLabel = items.get(next).label;
+            cancelHover = false;
+            invalidate();
+            return true;
+        }
+        return false;
+    }
+
+    public int getHoverIndex() { return hoverIndex; }
+
     /**
      * 本轮：常驻名称的绘制中心（设计域相对圆心的偏移 [dx,dy]）——沿按钮径向朝外，
      * 落在按钮外缘再往外 LABEL_GAP_OUT 处（不压图标）。纯函数供单测钉死「不压按钮/不重叠/不溢出/不压中心」几何。
      */
     static float[] labelOffset(int index, int style) {
+        return labelOffset(index, style, LABEL_GAP_OUT);
+    }
+
+    /** A2：可传入自定义轨道外扩的 labelOffset；纯函数供单测钉死几何。 */
+    static float[] labelOffset(int index, int style, float gapOut) {
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
         double a = Math.toRadians(START_ANGLE + index * STEP_ANGLE);
-        float r = ring + BUTTON_R + LABEL_GAP_OUT;
+        float r = ring + BUTTON_R + gapOut;
         return new float[]{(float) (r * Math.cos(a)), (float) (r * Math.sin(a))};
     }
 
@@ -435,9 +516,27 @@ public class WheelMenuView extends View {
                 double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE + STEP_ANGLE / 2f);
                 float ix = ox + (float) (CANCEL_R * Math.cos(a)) * s;
                 float iy = cy0 + (float) (CANCEL_R * Math.sin(a)) * s;
-                float ix2 = ox + (float) (R_INNER_LINE * Math.cos(a)) * s;
-                float iy2 = cy0 + (float) (R_INNER_LINE * Math.sin(a)) * s;
+                //A1：分隔线随扇叶外缘一起延伸到屏幕外，避免扇形已铺满、线却停在 167 处断开
+                float ix2 = ox + (float) (FAN_OUTER_R * Math.cos(a)) * s;
+                float iy2 = cy0 + (float) (FAN_OUTER_R * Math.sin(a)) * s;
                 canvas.drawLine(ix, iy, ix2, iy2, light);
+            }
+        }
+
+        //A3：名称单独一趟先画（低图层），按钮/图标/红点随后覆盖其上——名称绝不盖住按钮与红点。
+        //几何上名称中心在按钮外缘之外，加上先绘制，双重保证不遮挡。字号/轨道取自定义值。
+        if (showLabels) {
+            for (int i = 0; i < n; i++) {
+                WheelItem item = items.get(i);
+                if (item.isEmpty() || item.label.isEmpty()) continue;
+                boolean hi = isIconHighlighted(i, hoverIndex, activePressIndex, highlightedKey, item.key);
+                float[] off = labelOffset(i, style, labelGapOut);
+                float nx = ox + off[0] * s;
+                float ny = cy0 + off[1] * s;
+                namePaint.setColor(hi ? highlightColor : 0xFFFFFFFF);
+                Paint.FontMetrics nfm = namePaint.getFontMetrics();
+                float nbase = ny - (nfm.ascent + nfm.descent) / 2f;
+                canvas.drawText(clippedLabel(item.label), nx, nbase, namePaint);
             }
         }
 
@@ -485,17 +584,6 @@ public class WheelMenuView extends View {
                 badgeText.setTextSize((txt.length() > 2 ? 7.5f : (txt.length() > 1 ? 8.5f : 10f)) * density);
                 Paint.FontMetrics bfm = badgeText.getFontMetrics();
                 canvas.drawText(txt, rx, ry - (bfm.ascent + bfm.descent) / 2f, badgeText);
-            }
-            // 本轮：常驻名称——按钮径向外侧、居中显示；几何由 labelOffset 保证不重叠、不压中心。
-            // 仅当有实际名称时绘制（空占位/无标签不画），选中态用主题色强调。
-            if (showLabels && !item.label.isEmpty()) {
-                float[] off = labelOffset(i, style);
-                float nx = ox + off[0] * s;
-                float ny = cy0 + off[1] * s;
-                namePaint.setColor(iconHighlighted ? highlightColor : 0xFFFFFFFF);
-                Paint.FontMetrics nfm = namePaint.getFontMetrics();
-                float nbase = ny - (nfm.ascent + nfm.descent) / 2f;
-                canvas.drawText(clippedLabel(item.label), nx, nbase, namePaint);
             }
         }
         if (pageFading) canvas.restore(); // 结束淡入层合成

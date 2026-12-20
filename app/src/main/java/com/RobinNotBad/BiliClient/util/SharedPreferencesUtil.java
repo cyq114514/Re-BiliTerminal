@@ -159,6 +159,12 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_QUICK_LABEL_SP = "qookie_quick_label_sp";
     /** 本轮：qookie 环形主菜单在按钮下方显示功能名称（默认关）。 */
     public static final String QOOKIE_MENU_SHOW_LABELS = "qookie_menu_show_labels";
+    /** A2：qookie 菜单按钮下方名称的字号(sp)。默认 10。 */
+    public static final String QOOKIE_MENU_LABEL_SP = "qookie_menu_label_sp";
+    /** A2：qookie 菜单名称所在轨道相对按钮环的外扩距离(dp/设计域)，可为负(内移)。默认 12。 */
+    public static final String QOOKIE_MENU_LABEL_RADIUS = "qookie_menu_label_radius";
+    /** A5：表冠滚动菜单模式：0=关(默认) / 1=滚动按钮(移动高亮) / 2=翻页。 */
+    public static final String QOOKIE_MENU_CROWN_MODE = "qookie_menu_crown_mode";
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
     public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
     public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";
