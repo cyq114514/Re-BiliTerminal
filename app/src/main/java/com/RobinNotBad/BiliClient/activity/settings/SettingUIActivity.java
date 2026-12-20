@@ -439,20 +439,26 @@ public class SettingUIActivity extends BaseActivity {
                             .setNegativeButton("取消", null)
                             .show());
 
-            //我的页圆形按钮（1.4.5-2）：开关 + 名字显示开关，重进我的页生效
-            SwitchMaterial myspaceRound = findViewById(R.id.switch_myspace_round);
+            // Keep the old round/list boolean for backwards compatibility.
+            View myspaceLayout = findViewById(R.id.myspace_layout_choice);
+            TextView myspaceDesc = findViewById(R.id.myspace_layout_desc);
             SwitchMaterial myspaceLabel = findViewById(R.id.switch_myspace_label);
-            if (myspaceRound != null) {
-                myspaceRound.setChecked(SharedPreferencesUtil.getBoolean(
-                        SharedPreferencesUtil.MYSPACE_ROUND_BUTTONS, false));
-                myspaceRound.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MYSPACE_ROUND_BUTTONS, isChecked);
-                    if (myspaceLabel != null) myspaceLabel.setEnabled(isChecked);
-                    MsgUtil.showMsg("已" + (isChecked ? "开启" : "关闭") + "圆形按钮\n重进我的页生效");
-                });
-            }
+            String[] layouts = getResources().getStringArray(R.array.myspace_layout_choices);
+            Runnable showLayout = () -> {
+                int columns = SharedPreferencesUtil.mySpaceColumns();
+                myspaceDesc.setText(getString(R.string.myspace_layout_summary, layouts[columns - 1]));
+                myspaceLabel.setEnabled(columns != 1);
+            };
+            showLayout.run();
+            myspaceLayout.setOnClickListener(v -> new AdaptiveDialog.Builder(this)
+                    .setTitle(R.string.myspace_layout)
+                    .setSingleChoiceItems(layouts, SharedPreferencesUtil.mySpaceColumns() - 1, (dialog, which) -> {
+                        SharedPreferencesUtil.setMySpaceColumns(which + 1);
+                        showLayout.run();
+                        dialog.dismiss();
+                    })
+                    .setNegativeButton("取消", null).show());
             if (myspaceLabel != null) {
-                myspaceLabel.setEnabled(myspaceRound != null && myspaceRound.isChecked());
                 myspaceLabel.setChecked(SharedPreferencesUtil.getBoolean(
                         SharedPreferencesUtil.MYSPACE_SHOW_LABELS, true));
                 myspaceLabel.setOnCheckedChangeListener((buttonView, isChecked) -> {
