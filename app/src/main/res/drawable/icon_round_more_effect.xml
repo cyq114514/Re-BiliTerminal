@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 圆屏「更多」页：听歌音效（均衡器推子） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4,7 L13,7 M18.5,7 L20,7 M4,17 L5.5,17 M10.5,17 L20,17 M15.7,4.7 A2.3,2.3 0 1 0 15.7,9.3 A2.3,2.3 0 1 0 15.7,4.7 Z M8,14.7 A2.3,2.3 0 1 0 8,19.3 A2.3,2.3 0 1 0 8,14.7 Z" />
+</vector>

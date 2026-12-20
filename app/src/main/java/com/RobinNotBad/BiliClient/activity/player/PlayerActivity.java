@@ -8321,20 +8321,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      */
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_SCROLL
-                && event.getSource() == android.view.InputDevice.SOURCE_ROTARY_ENCODER) {
+        if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(event)) {
             if (qookieLocked) return true;
             //qookie 更多菜单展开时：表冠优先滚动右侧更多列表，绝不缩放视频（用户要求）
             if (qookie_layout && qookieHud != null && qookieHud.isMoreOpened()) {
-                float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
+                float axis = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(event);
                 if (axis != 0f && qookieHud.onCrownScroll(axis)) return true;
             }
         }
-        if (event.getAction() == MotionEvent.ACTION_SCROLL
-                && event.getSource() == android.view.InputDevice.SOURCE_ROTARY_ENCODER
+        if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(event)
                 && SharedPreferencesUtil.getBoolean("ui_rotatory_video_zoom", false)
                 && layout_video != null) {
-            float axis = event.getAxisValue(MotionEvent.AXIS_SCROLL);
+            float axis = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(event);
             if (axis != 0f) {
                 //灵敏度可调（用户反馈 2026-11-08）：每格缩放倍数读实验室设置，0 表示没设过 → 沿用原来的 1.08
                 float step = SharedPreferencesUtil.getFloat("ui_rotatory_video_zoom_step", 0f);

@@ -85,10 +85,68 @@ public final class ScreenProfile {
     public static boolean isRoundScreen(Context context) {
         if (context == null) return false;
         try {
-            return isRoundScreen(context.getResources().getConfiguration());
+            if (isRoundScreen(context.getResources().getConfiguration())) return true;
+            //国产圆屏全智能手表（OPPO ColorOS Watch / 老华为 Android Wear / 小米手表 / 小天才等）
+            //部分 ROM 未上报 Configuration.isScreenRound()：按「手表/品牌 + 近似正方形小屏」兜底识别
+            int[] size = physicalScreenSizePx(context);
+            float density = context.getResources().getDisplayMetrics().density;
+            return isLikelyRoundWatch(size[0], size[1], density, isWatchUi(context), brandHints());
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    private static boolean isWatchUi(Context context) {
+        try {
+            if (context.getPackageManager() != null
+                    && context.getPackageManager().hasSystemFeature("android.hardware.type.watch")) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 20) {
+                android.app.UiModeManager um = (android.app.UiModeManager)
+                        context.getSystemService(Context.UI_MODE_SERVICE);
+                if (um != null && um.getCurrentModeType() == Configuration.UI_MODE_TYPE_WATCH) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static String brandHints() {
+        try {
+            return Build.MANUFACTURER + " " + Build.BRAND + " " + Build.MODEL + " "
+                    + Build.DEVICE + " " + Build.PRODUCT;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /**
+     * 纯函数：国产/非 Wear OS 圆屏全智能手表的兜底识别（ROM 没设 isScreenRound 时）。
+     *
+     * <p>条件：屏幕近似正方形（短边/长边 ≥ 0.97）、短边 ≤ 360dp（排除方形手机/平板），
+     * 并且是手表（FEATURE_WATCH / UI_MODE_TYPE_WATCH）或已知品牌（OPPO/一加/realme、
+     * 华为/荣耀、小米/红米、小天才 imoo/XTC/BBK）。
+     *
+     * <p>不匹配的方屏手表（OPPO Watch 2/3/4 402×476、小米手表一代 368×448 等）比例远小于 0.97，
+     * 不会误判成圆屏。
+     */
+    public static boolean isLikelyRoundWatch(int widthPx, int heightPx, float density,
+                                             boolean watchUi, String brandHints) {
+        if (widthPx <= 0 || heightPx <= 0 || density <= 0f) return false;
+        int min = Math.min(widthPx, heightPx);
+        int max = Math.max(widthPx, heightPx);
+        if (min * 100f / max < 97f) return false;
+        if (min / density > 360f) return false;
+        if (watchUi) return true;
+        String b = brandHints == null ? "" : brandHints.toLowerCase(java.util.Locale.ROOT);
+        return b.contains("oppo") || b.contains("oplus") || b.contains("realme") || b.contains("oneplus")
+                || b.contains("huawei") || b.contains("honor")
+                || b.contains("xiaomi") || b.contains("redmi")
+                || b.contains("imoo") || b.contains("xtc") || b.contains("bbk") || b.contains("小天才");
     }
 
     /**
@@ -146,7 +204,7 @@ public final class ScreenProfile {
         //而 resources.displayMetrics 在部分 ROM 上会被 updateConfiguration 重算（见 physicalScreenSizePx）
         int[] size = physicalScreenSizePx(context);
         return of(size[0], size[1], dm.density,
-                isRoundScreen(cfg), mode, enabled);
+                isRoundScreen(context), mode, enabled);
     }
 
     /**

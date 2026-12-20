@@ -451,7 +451,7 @@ public final class AdaptiveDialog {
             window.setLayout(maxWidth, windowHeight);
             // 测量完成后再请求焦点，避免临时 GONE 丢失表冠目标；自定义输入框保持原焦点。
             if (contentVisibility == View.VISIBLE && (listMode || customContainer.getChildCount() == 0)
-                    && SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false)) {
+                    && com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(context)) {
                 content.setFocusableInTouchMode(true);
                 content.requestFocus();
             }

@@ -265,6 +265,14 @@ public class TerminalContext {
         context.startActivity(intent);
     }
 
+    // -------------------------- B 站音乐（音频 au）跳转 --------------------------
+
+    /** 打开音乐播放页（au 链接 / 评论、简介、私信里的音频链接都走这里） */
+    public void enterAudioPage(Context context, long sid) {
+        if (context == null || sid <= 0) return;
+        com.RobinNotBad.BiliClient.activity.music.MusicPlayerActivity.start(context, sid);
+    }
+
     public Result<LiveInfo> fetchLiveInfo(long roomId, boolean saveToCache) {
         Future<LivePlayInfo> livePlayInfoFuture = CenterThreadPool.supplyAsyncWithFuture(() -> LiveApi.getRoomPlayInfo(roomId, 80));
         //利用future的特性让UserInfo在后面慢慢下着，同时开始下载LiveRoom，这里要等待LiveRoom下载完成。

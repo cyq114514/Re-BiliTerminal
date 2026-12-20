@@ -735,6 +735,11 @@
             android:label="热搜"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.music.MusicPlayerActivity"
+            android:exported="false"
+            android:label="正在播放"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.video.RankingActivity"
             android:exported="false"
             android:label="全站排行榜"

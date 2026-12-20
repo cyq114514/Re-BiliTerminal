@@ -72,6 +72,15 @@ public class GetIntentActivity extends Activity {
                     case "article":
                         BiliTerminal.jumpToArticle(this, Long.parseLong(uri.getLastPathSegment()));
                         break;
+                    case "music":
+                        java.util.List<String> segs = uri.getPathSegments();
+                        if (segs.size() >= 2 && "detail".equals(segs.get(0))) {
+                            com.RobinNotBad.BiliClient.util.TerminalContext.getInstance()
+                                    .enterAudioPage(this, Long.parseLong(segs.get(1)));
+                        } else {
+                            MsgUtil.showMsgLong("不支持打开：" + uri);
+                        }
+                        break;
                     default:
                         MsgUtil.showMsgLong("不支持打开：" + host);
                         break;

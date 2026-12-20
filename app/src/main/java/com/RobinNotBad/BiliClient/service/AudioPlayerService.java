@@ -23,10 +23,12 @@ import androidx.core.app.NotificationCompat;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
+import com.RobinNotBad.BiliClient.api.AudioApi;
 import com.RobinNotBad.BiliClient.api.AudioQueueApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.helper.MediaSessionHelper;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
+import com.RobinNotBad.BiliClient.model.AudioStream;
 import com.RobinNotBad.BiliClient.model.DashAudioStream;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.VideoCard;
@@ -755,6 +757,38 @@ public class AudioPlayerService extends Service {
             return;
         }
 
+        //0.5) 收藏夹里的 B 站音频（type="audio"，aid 存的是 auid）：走音乐音频流，不进视频 DASH
+        if ("audio".equals(item.type)) {
+            foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
+                try {
+                    AudioStream stream;
+                    try {
+                        stream = AudioApi.getStream(item.aid);
+                    } catch (Exception webError) {
+                        stream = AudioApi.getStream(item.aid, AudioApi.QUALITY_HIGH);
+                    }
+                    if (scope.isCancelled()) return;
+                    final List<String> urls = new ArrayList<>(stream.cdns);
+                    if (urls.isEmpty()) throw new IllegalStateException("没有可用的音频地址");
+                    diag("音频解析成功 sid=" + item.aid + " 候选=" + urls.size());
+                    mainHandler.post(() -> {
+                        if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                        currentUrls.clear();
+                        currentUrls.addAll(urls);
+                        prepareAndPlay(currentUrls, item, false, 0);
+                    });
+                } catch (Exception e) {
+                    if (scope.isCancelled()) return;
+                    diag("音频解析失败 " + item.title + " sid=" + item.aid + " : " + e);
+                    mainHandler.post(() -> {
+                        if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                        skipAfterFailure(skipped, "无法获取音乐音源");
+                    });
+                }
+            }));
+            return;
+        }
+
         //1) 命中预取（下一首已经解析好，切歌秒开）
         if (prefetchUrls != null && prefetchCid == item.cid
                 && System.currentTimeMillis() - prefetchTime < PREFETCH_TTL_MS) {
@@ -1259,8 +1293,10 @@ public class AudioPlayerService extends Service {
         final int generation = resolvingGeneration;
         foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
             File dir = new File(getCacheDir(), "audio_cache");
-            File file = new File(dir, item.cid + ".m4s");
-            File partial = new File(dir, item.cid + ".part");
+            //音频条目没有 cid（为 0），按 auid 命名，避免多首音乐共用 0.m4s 互相覆盖
+            String cacheKey = item.cid > 0 ? String.valueOf(item.cid) : ("au" + item.aid);
+            File file = new File(dir, cacheKey + ".m4s");
+            File partial = new File(dir, cacheKey + ".part");
             try {
                 if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) {
                     throw new IOException("cannot create audio buffer directory");

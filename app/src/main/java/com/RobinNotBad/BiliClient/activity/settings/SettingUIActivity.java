@@ -190,7 +190,7 @@ public class SettingUIActivity extends BaseActivity {
             //表冠适配（从实验室并入本页）
             SwitchMaterial rotarySwitch = findViewById(R.id.switch_rotary);
             if (rotarySwitch != null) {
-                rotarySwitch.setChecked(SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false));
+                rotarySwitch.setChecked(com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this));
                 rotarySwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
                         SharedPreferencesUtil.putBoolean("ui_rotatory_enable", isChecked));
             }

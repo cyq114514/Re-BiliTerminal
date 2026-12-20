@@ -14,7 +14,12 @@ import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.SpannableString;
+import android.text.SpannableStringBuilder;
+import android.text.style.AbsoluteSizeSpan;
+import android.util.TypedValue;
+import android.view.ViewGroup;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
@@ -38,15 +43,21 @@ import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
+import com.RobinNotBad.BiliClient.api.AudioApi;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
+import com.RobinNotBad.BiliClient.util.music.LrcParser;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
+import com.RobinNotBad.BiliClient.util.RoundMorePage;
+import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
+import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
 import com.RobinNotBad.BiliClient.util.VolumeKeyHelper;
 import com.RobinNotBad.BiliClient.util.audio.AudioEffectPrefs;
 import com.RobinNotBad.BiliClient.util.audio.AudioEqPreset;
 import com.RobinNotBad.BiliClient.util.audio.AudioLoudnessPolicy;
+import com.google.android.material.card.MaterialCardView;
 
 import java.util.List;
 import java.util.Locale;
@@ -83,6 +94,26 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean dragging = false;
+
+    // ---------------------------- 圆屏播放页（仅圆屏适配开启时启用） ----------------------------
+    private boolean roundMode;
+    private int roundPage = 0; // 0 播放页 / 1 歌词页 / 2 更多页
+    /** 第三页「更多」：居中滚轮列表（表冠滚动 / 点按执行 / 右滑返回） */
+    private RoundMorePage roundMorePage;
+    private float[] crownSteps = new float[1];
+    private int roundLyricOffset = 0;
+    private long roundLyricManualUntil = 0L;
+    private String roundLyricKey = "";
+    /** 圆屏歌词状态：0 加载中 / 1 有歌词 / 2 无歌词 */
+    private int roundLyricsState = 0;
+    private ImageView btnVolume, btnMore, tabPlay, tabLyric;
+    private View pagePlay, pageLyric, tabDot;
+    private TextView crownHint;
+    private float swipeDownX, swipeDownY;
+    private boolean swipeTracking = false;
+    /** 本次手势已判定为横滑并消费：后续事件不再分发给按钮/列表行，防滑动时误触发点击 */
+    private boolean swipeConsumed = false;
+    private static final long LYRIC_MANUAL_HOLD_MS = 4000L;
     private Dialog fastLoadTip;
     private String lastCover = "";
 
@@ -223,7 +254,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             finish();
             return;
         }
-        setContentView(R.layout.activity_audio_player);
+        roundMode = getScreenProfile() != null && getScreenProfile().specialPagesRound;
+        setContentView(roundMode ? R.layout.activity_audio_player_round : R.layout.activity_audio_player);
 
         cover = findViewById(R.id.cover);
         coverCard = findViewById(R.id.coverCard);
@@ -235,11 +267,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricLine = findViewById(R.id.lyricLine);
         seekBar = findViewById(R.id.seekBar);
         btnPlay = findViewById(R.id.btnPlay);
-        applyResponsiveLayout();
+        if (!roundMode) applyResponsiveLayout();
 
         //进度条强调色跟随主题：colorControlActivated 是主题属性，自定义主题下 XML 默认色换不了。
         //progressTintList 是 API 21+ 接口，以下保持系统默认渲染
-        if (android.os.Build.VERSION.SDK_INT >= 21) {
+        //圆屏布局用自带白色进度条（round_progress），不要被主题 tint 染色
+        if (!roundMode && android.os.Build.VERSION.SDK_INT >= 21) {
             android.content.res.ColorStateList primary =
                     android.content.res.ColorStateList.valueOf(ThemeManager.getPrimary());
             seekBar.setProgressTintList(primary);
@@ -354,10 +387,16 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 int mode = (AudioQueue.get().getPlayMode() + 1) % 3;
                 AudioQueue.get().setPlayMode(mode);
                 SharedPreferencesUtil.putInt(AudioQueue.KEY_AUDIO_PLAY_MODE, mode);
-                btnPlayMode.setText(AudioQueue.playModeName(mode));
-                MsgUtil.showMsg(AudioQueue.playModeName(mode));
+                if (roundMode) {
+                    updateRoundPlayModeIcon();
+                    RoundPlayerUi.showHint(crownHint, AudioQueue.playModeName(mode));
+                } else {
+                    btnPlayMode.setText(AudioQueue.playModeName(mode));
+                    MsgUtil.showMsg(AudioQueue.playModeName(mode));
+                }
             });
-            btnPlayMode.setText(AudioQueue.playModeName(AudioQueue.get().getPlayMode()));
+            if (roundMode) updateRoundPlayModeIcon();
+            else btnPlayMode.setText(AudioQueue.playModeName(AudioQueue.get().getPlayMode()));
         }
 
         btnAbLoop = findViewById(R.id.btnAbLoop);
@@ -402,6 +441,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             }
         });
 
+        if (roundMode) initRoundUi();
         AudioPlayerService.addListener(this);
         refreshUi();
         handler.postDelayed(refreshRunnable, 1000);
@@ -476,8 +516,14 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                     : start >= 0 ? getString(R.string.audio_ab_set_b, formatTime(start))
                     : getString(R.string.audio_ab_set_a));
         }
-        btnPlay.setImageResource(AudioPlayerService.isPlaying()
-                ? R.drawable.btn_player_pause : R.drawable.btn_player_play);
+        boolean roundPlaying = AudioPlayerService.isPlaying();
+        if (roundMode) {
+            btnPlay.setImageResource(roundPlaying
+                    ? R.drawable.icon_round_pause : R.drawable.icon_round_play);
+        } else {
+            btnPlay.setImageResource(roundPlaying
+                    ? R.drawable.btn_player_pause : R.drawable.btn_player_play);
+        }
         if (lockScreenActive && lockTitle != null) lockTitle.setText(item.title);
         updateCoverPlayingState(AudioPlayerService.isPlaying());
         //定时关闭的剩余时间：refreshUi 每秒跑一次，倒计时靠这里刷新
@@ -664,8 +710,50 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
      */
     private void ensureLyrics(VideoCard item) {
         if (lyricLine == null || item == null) return;
+        //收藏夹里的 B 站音频（type="audio"，aid 是 auid）：没有 cid，按 aid 从音频接口取 LRC 歌词
+        if ("audio".equals(item.type)) {
+            final String key = "a" + item.aid;
+            if (key.equals(lyricKey)) return;
+            lyricKey = key;
+            lyrics = null;
+            lastLyricIndex = -1;
+            lyricWaitTicks = 0;
+            //切到音乐条目时先把上一首视频的字幕清掉，别让它挂在屏幕上
+            hideLyricImmediately();
+            final VideoCard target = item;
+            new Thread(() -> {
+                LyricProvider.Lyrics loaded = new LyricProvider.Lyrics();
+                try {
+                    String lrc = AudioApi.getLyric(target.aid);
+                    if (lrc != null && !lrc.isEmpty()) {
+                        List<LrcParser.Line> parsed = LrcParser.parse(lrc);
+                        for (LrcParser.Line line : parsed) {
+                            LyricProvider.Line out = new LyricProvider.Line();
+                            out.timeMs = line.timeMs;
+                            out.text = line.text;
+                            loaded.lines.add(out);
+                        }
+                        if (!loaded.lines.isEmpty()) loaded.source = "B站歌词";
+                    }
+                } catch (Throwable ignored) {
+                }
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (!key.equals(lyricKey)) return;
+                    applyLyrics(loaded);
+                });
+            }).start();
+            return;
+        }
         //本地缓存条目没有 cid：只要带 media 路径，就能读同目录的 lyrics.json（离线可用）
-        if (item.cid <= 0 && !LyricProvider.hasLocalPath(item)) return;
+        if (item.cid <= 0 && !LyricProvider.hasLocalPath(item)) {
+            final String key = "?" + item.aid;
+            if (!key.equals(lyricKey)) {
+                lyricKey = key;
+                applyLyrics(new LyricProvider.Lyrics());
+            }
+            return;
+        }
         final String key = LyricProvider.keyOf(item);
         if (key.equals(lyricKey)) return;
 
@@ -701,9 +789,36 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         }).start();
     }
 
+    /** 立即隐藏当前歌词（切歌时清掉上一首残留，不经过淡出） */
+    private void hideLyricImmediately() {
+        if (lyricLine == null) return;
+        if (roundMode) {
+            lyrics = null;
+            lastLyricIndex = -1;
+            roundLyricsState = 0;
+            roundLyricOffset = 0;
+            roundLyricManualUntil = 0L;
+            roundLyricKey = "";
+            renderRoundLyrics(AudioPlayerService.getPositionMs());
+            return;
+        }
+        lyricLine.animate().cancel();
+        lyricLine.setText("");
+        lyricLine.setAlpha(0f);
+        lyricLine.setVisibility(View.GONE);
+    }
+
     /** 加载中：淡入一行灰字，避免歌词区突然出现/一片空白 */
     private void showLyricLoading() {
         if (lyricLine == null) return;
+        if (roundMode) {
+            roundLyricsState = 0;
+            roundLyricOffset = 0;
+            roundLyricManualUntil = 0L;
+            roundLyricKey = "";
+            renderRoundLyrics(AudioPlayerService.getPositionMs());
+            return;
+        }
         lyricLine.animate().cancel();
         lyricLine.setText("歌词加载中…");
         lyricLine.setAlpha(0f);
@@ -716,6 +831,14 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (lyricLine == null) return;
         lyrics = loaded;
         lastLyricIndex = -1;
+        if (roundMode) {
+            roundLyricOffset = 0;
+            roundLyricManualUntil = 0L;
+            roundLyricsState = (loaded == null || loaded.isEmpty()) ? 2 : 1;
+            roundLyricKey = "";
+            renderRoundLyrics(AudioPlayerService.getPositionMs());
+            return;
+        }
         lyricLine.animate().cancel();
         if (loaded == null || loaded.isEmpty()) {
             lyricLine.animate().alpha(0f).setDuration(DesignTokens.duration(160)).withEndAction(() -> {
@@ -731,7 +854,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     /** 显示「上一行 / 当前行（高亮）/ 下一行」，当前行不变时不重复 setText */
     private void updateLyric(int positionMs) {
-        if (lyricLine == null || lyrics == null || lyrics.isEmpty()) return;
+        if (lyricLine == null) return;
+        if (roundMode) {
+            updateRoundLyrics(positionMs);
+            return;
+        }
+        if (lyrics == null || lyrics.isEmpty()) return;
         List<LyricProvider.Line> lines = lyrics.lines;
         int index = findLyricLine(lines, positionMs);
         //还没到第一行就显示第一行：整块消失会让歌词区忽隐忽现
@@ -1047,6 +1175,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             exitLockScreen();
             return;
         }
+        if (roundMode && roundPage == 2) {
+            setRoundPage(0);
+            return;
+        }
         super.onBackPressed();
     }
 
@@ -1100,6 +1232,320 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     public boolean onKeyUp(int keyCode, android.view.KeyEvent event) {
         if (volumeKeyHelper != null && volumeKeyHelper.onKeyUp(keyCode, event)) return true;
         return super.onKeyUp(keyCode, event);
+    }
+
+    // ================================================================ 圆屏播放页（播放 / 歌词两页）
+
+    private void initRoundUi() {
+        //圆屏满屏纯黑：内容容器与窗口都铺黑，避免界面边距或窗口背景在表圈边缘露色
+        try {
+            findViewById(android.R.id.content).setBackgroundColor(0xFF000000);
+            getWindow().getDecorView().setBackgroundColor(0xFF000000);
+        } catch (Throwable ignored) {
+        }
+        btnVolume = findViewById(R.id.btnVolume);
+        btnMore = findViewById(R.id.btnMore);
+        tabPlay = findViewById(R.id.tabPlay);
+        tabLyric = findViewById(R.id.tabLyric);
+        tabDot = findViewById(R.id.tabDot);
+        pagePlay = findViewById(R.id.pagePlay);
+        pageLyric = findViewById(R.id.pageLyric);
+        crownHint = findViewById(R.id.crownHint);
+        applyRoundCoverSize();
+        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
+        if (btnMore != null) btnMore.setOnClickListener(v -> showRoundMoreMenu());
+        if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
+        if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
+        View moreRoot = findViewById(R.id.pageMore);
+        if (moreRoot != null) roundMorePage = new RoundMorePage(this, moreRoot);
+        setRoundPage(0);
+    }
+
+    /** 圆屏封面尺寸：短边 28% 的正方形 + 半径圆角（圆形封面） */
+    private void applyRoundCoverSize() {
+        if (coverCard == null) return;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int base = Math.min(dm.widthPixels, dm.heightPixels);
+        float density = dm.density > 0 ? dm.density : 1f;
+        int side = Math.max(Math.round(56 * density), Math.round(base * 0.28f));
+        ViewGroup.LayoutParams lp = coverCard.getLayoutParams();
+        lp.width = side;
+        lp.height = side;
+        coverCard.setLayoutParams(lp);
+        if (coverCard instanceof MaterialCardView) ((MaterialCardView) coverCard).setRadius(side / 2f);
+    }
+
+    private void setRoundPage(int page) {
+        roundPage = page == 2 ? 2 : (page == 1 ? 1 : 0);
+        crownSteps[0] = 0f;
+        if (pagePlay != null) pagePlay.setVisibility(roundPage == 0 ? View.VISIBLE : View.GONE);
+        if (pageLyric != null) pageLyric.setVisibility(roundPage == 1 ? View.VISIBLE : View.GONE);
+        if (roundMorePage != null) {
+            if (roundPage == 2) roundMorePage.show();
+            else roundMorePage.hide();
+        }
+        View tabRow = findViewById(R.id.tabRow);
+        if (tabRow != null) tabRow.setVisibility(roundPage == 2 ? View.GONE : View.VISIBLE);
+        if (tabPlay != null) tabPlay.setAlpha(roundPage == 0 ? 1f : 0.35f);
+        if (tabLyric != null) tabLyric.setAlpha(roundPage == 1 ? 1f : 0.35f);
+        if (tabDot != null) tabDot.setAlpha(1f);
+        if (roundMode && roundPage == 1) updateRoundLyrics(AudioPlayerService.getPositionMs());
+    }
+
+    private void updateRoundPlayModeIcon() {
+        if (btnPlayMode == null) return;
+        int mode = AudioQueue.get().getPlayMode();
+        int res = mode == AudioQueue.MODE_SINGLE_LOOP ? R.drawable.icon_loop_one
+                : (mode == AudioQueue.MODE_RANDOM ? R.drawable.icon_round_shuffle : R.drawable.icon_loop);
+        btnPlayMode.setText("");
+        btnPlayMode.setCompoundDrawablesWithIntrinsicBounds(null, getResources().getDrawable(res), null, null);
+    }
+
+    /** 打开圆屏「更多」页：居中滚轮列表，表冠一格一项，点按居中项执行，右滑回播放页 */
+    private void showRoundMoreMenu() {
+        if (roundMorePage == null) return;
+        final boolean toLyric = roundPage == 0;
+        List<RoundMorePage.Item> items = new java.util.ArrayList<>();
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_lyric,
+                toLyric ? "歌词页" : "播放页",
+                () -> setRoundPage(toLyric ? 1 : 0)));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_queue, "播放队列", () -> {
+            setRoundPage(0);
+            startActivity(new Intent(this, AudioQueueActivity.class));
+        }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_speed, "播放倍速",
+                formatSpeed(AudioPlayerService.getSpeed()), () -> {
+                    setRoundPage(0);
+                    showSpeedDialog();
+                }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_effect, "听歌音效", () -> {
+            setRoundPage(0);
+            startActivity(new Intent(this, AudioEffectActivity.class));
+        }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_timer, "定时关闭", () -> {
+            setRoundPage(0);
+            showSleepTimerDialog();
+        }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_ab, "A-B 复读", () -> {
+            setRoundPage(0);
+            AudioPlayerService.cycleAbLoop();
+        }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_lock, "锁屏模式", () -> {
+            setRoundPage(0);
+            enterLockScreen();
+        }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_export, "导出 MP3", () -> {
+            setRoundPage(0);
+            exportCurrentMp3();
+        }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_stop, "停止并退出", () -> {
+            AudioPlayerService.stopService(this);
+            finish();
+        }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_close, "关闭页面",
+                this::finish));
+        roundMorePage.setItems(items, 0);
+        setRoundPage(2);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        if (roundMode && RotaryScrollHelper.isRotaryScroll(ev)) {
+            handleRoundCrown(ev);
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(ev);
+    }
+
+    /**
+     * 圆屏表冠：第一页调系统媒体音量，第二页滚动歌词。
+     * AXIS_SCROLL 正 = 内容向下（后续歌词）/ 音量增大。
+     */
+    private void handleRoundCrown(MotionEvent ev) {
+        float axis = RotaryScrollHelper.rotaryAxisValue(ev);
+        if (axis == 0f) return;
+        int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, 1f);
+        if (steps == 0 || lockScreenActive) return;
+        if (roundPage == 2) {
+            if (roundMorePage != null) roundMorePage.onCrown(steps);
+            return;
+        }
+        if (roundPage == 1) {
+            scrollRoundLyrics(steps);
+            return;
+        }
+        int dir = steps > 0 ? 1 : -1;
+        int percent = -1;
+        int count = Math.min(Math.abs(steps), 10);
+        for (int i = 0; i < count; i++) percent = RoundPlayerUi.stepVolume(this, dir);
+        if (percent >= 0) RoundPlayerUi.showHint(crownHint, "音量 " + percent + "%");
+    }
+
+    private void scrollRoundLyrics(int steps) {
+        if (lyrics == null || lyrics.isEmpty()) return;
+        int cur = findLyricLine(lyrics.lines, AudioPlayerService.getPositionMs());
+        if (cur < 0) cur = 0;
+        int min = -cur;
+        int max = (lyrics.lines.size() - 1) - cur;
+        int target = Math.max(min, Math.min(max, roundLyricOffset + steps));
+        if (target == roundLyricOffset) return;
+        roundLyricOffset = target;
+        roundLyricManualUntil = SystemClock.uptimeMillis() + LYRIC_MANUAL_HOLD_MS;
+        roundLyricKey = "";
+        renderRoundLyrics(AudioPlayerService.getPositionMs());
+        RoundPlayerUi.showHint(crownHint,
+                roundLyricOffset == 0 ? "跟随歌词"
+                        : (roundLyricOffset > 0 ? "歌词 +" + roundLyricOffset : "歌词 " + roundLyricOffset));
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (roundMode && trackRoundSwipe(ev)) return true;
+        return super.dispatchTouchEvent(ev);
+    }
+
+    /**
+     * 圆屏左右滑动：播放页左滑 → 歌词页，歌词页/更多页右滑 → 回播放页，
+     * 播放页右滑（从左往右）→ 退出播放页（很多品牌全智能手表没有系统返回手势）。
+     * 锁屏模式与进度条拖动不参与；判定为横滑后向子控件补发 CANCEL 并吞掉后续事件，
+     * 避免「更多」页横滑返回时列表行仍收到点击而误执行。
+     *
+     * @return true 表示本事件已被横滑手势消费
+     */
+    private boolean trackRoundSwipe(MotionEvent ev) {
+        if (lockScreenActive) {
+            swipeTracking = false;
+            swipeConsumed = false;
+            return false;
+        }
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                swipeDownX = ev.getRawX();
+                swipeDownY = ev.getRawY();
+                swipeConsumed = false;
+                swipeTracking = seekBar == null || !seekBar.isShown() || !isTouchInView(seekBar, ev);
+                return false;
+            case MotionEvent.ACTION_MOVE:
+                if (!swipeTracking) return false;
+                if (swipeConsumed) return true;
+                if (isRoundSwipe(ev)) {
+                    swipeConsumed = true;
+                    cancelChildGesture(ev);
+                    return true;
+                }
+                return false;
+            case MotionEvent.ACTION_UP:
+                if (!swipeTracking) return false;
+                boolean swipe = swipeConsumed || isRoundSwipe(ev);
+                boolean wasConsumed = swipeConsumed;
+                swipeTracking = false;
+                swipeConsumed = false;
+                if (!swipe) return false;
+                if (!wasConsumed) cancelChildGesture(ev);
+                float dx = ev.getRawX() - swipeDownX;
+                int target = RoundPlayerUi.swipePage(roundPage, dx > 0);
+                if (target == RoundPlayerUi.PAGE_EXIT) finish();
+                else if (target != roundPage) setRoundPage(target);
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                swipeTracking = false;
+                swipeConsumed = false;
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private boolean isRoundSwipe(MotionEvent ev) {
+        float dx = ev.getRawX() - swipeDownX;
+        float dy = ev.getRawY() - swipeDownY;
+        float threshold = 44f * getResources().getDisplayMetrics().density;
+        return Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.5f;
+    }
+
+    /** 给当前按住的子控件补发 CANCEL，清掉按压态，避免抬手仍算点击 */
+    private void cancelChildGesture(MotionEvent ev) {
+        try {
+            MotionEvent cancel = MotionEvent.obtain(ev);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(cancel);
+            cancel.recycle();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isTouchInView(View view, MotionEvent ev) {
+        if (view == null) return false;
+        int[] loc = new int[2];
+        view.getLocationOnScreen(loc);
+        float x = ev.getRawX(), y = ev.getRawY();
+        return x >= loc[0] && x <= loc[0] + view.getWidth()
+                && y >= loc[1] && y <= loc[1] + view.getHeight();
+    }
+
+    /** 圆屏歌词定时刷新：自动跟随时跟随播放进度；手动滚动后 4 秒无操作回到自动跟随 */
+    private void updateRoundLyrics(int positionMs) {
+        if (!roundMode) return;
+        if (lyrics != null && !lyrics.isEmpty() && roundLyricOffset != 0
+                && SystemClock.uptimeMillis() > roundLyricManualUntil) {
+            roundLyricOffset = 0;
+            roundLyricManualUntil = 0L;
+            roundLyricKey = "";
+        }
+        renderRoundLyrics(positionMs);
+    }
+
+    /** 圆屏歌词：7 行窗口（中心行 ±3），中间 3 行正常字号，外侧逐级缩小变淡 */
+    private void renderRoundLyrics(int positionMs) {
+        if (!roundMode || lyricLine == null) return;
+        if (lyrics == null || lyrics.isEmpty()) {
+            String msg = roundLyricsState == 0 ? "歌词加载中…" : "暂无歌词";
+            if (!msg.equals(roundLyricKey)) {
+                roundLyricKey = msg;
+                lyricLine.setVisibility(View.VISIBLE);
+                lyricLine.setAlpha(1f);
+                lyricLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                lyricLine.setTextColor(0xFF777777);
+                lyricLine.setText(msg);
+            }
+            return;
+        }
+        List<LyricProvider.Line> lines = lyrics.lines;
+        int cur = findLyricLine(lines, positionMs);
+        if (cur < 0) cur = 0;
+        int size = lines.size();
+        int center = Math.max(0, Math.min(size - 1, cur + roundLyricOffset));
+        String key = center + "/" + cur + "/" + roundLyricOffset + "/" + size + "/" + lines.get(center).text;
+        if (key.equals(roundLyricKey)) return;
+        roundLyricKey = key;
+
+        float density = getResources().getDisplayMetrics().density > 0
+                ? getResources().getDisplayMetrics().density : 1f;
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        int from = Math.max(0, center - 3);
+        int to = Math.min(size - 1, center + 3);
+        for (int i = from; i <= to; i++) {
+            if (i > from) sb.append('\n');
+            int d = Math.abs(i - center);
+            float sizeSp = d <= 1 ? 15f : (d == 2 ? 12.5f : 10.5f);
+            int color = d == 0 ? 0xFFFFFFFF
+                    : (d == 1 ? 0xFFD6D6D6 : (d == 2 ? 0xFF8C8C8C : 0xFF6E6E6E));
+            int start = sb.length();
+            sb.append(lines.get(i).text);
+            int end = sb.length();
+            if (end > start) {
+                sb.setSpan(new AbsoluteSizeSpan(Math.round(sizeSp * density)), start, end,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if (d == 0) sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), start, end,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        lyricLine.setVisibility(View.VISIBLE);
+        lyricLine.setAlpha(1f);
+        lyricLine.setTextColor(0xFF999999);
+        lyricLine.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.round(15f * density));
+        lyricLine.setText(sb);
     }
 
     private static String formatTime(int ms) {
