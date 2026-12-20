@@ -225,7 +225,7 @@ public final class MediaResolver {
                                      SourceEpisode episode, String mediaUrl, MediaRule rule) {
         SourceMedia media = new SourceMedia();
         media.mediaUrl = mediaUrl;
-        media.mimeType = mimeOf(mediaUrl);
+        media.mimeType = MediaUrls.mimeOf(mediaUrl);
         media.pageUrl = episode.pageUrl;
         media.sourceId = info == null ? "" : info.id;
         media.subjectKey = subject == null ? "" : subject.key();
@@ -250,14 +250,5 @@ public final class MediaResolver {
     static boolean sameHttpsOrigin(String a, String b) {
         String origin = UrlGuard.originOf(a);
         return origin.startsWith("https://") && origin.equals(UrlGuard.originOf(b));
-    }
-
-    private static String mimeOf(String url) {
-        String lower = url == null ? "" : url.toLowerCase(Locale.ROOT);
-        if (lower.contains(".m3u8")) return "application/vnd.apple.mpegurl";
-        if (lower.contains(".mp4")) return "video/mp4";
-        if (lower.contains(".flv")) return "video/x-flv";
-        if (lower.contains(".mkv")) return "video/x-matroska";
-        return "";
     }
 }
