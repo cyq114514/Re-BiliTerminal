@@ -54,6 +54,10 @@ jobs:
             adb shell am force-stop "$app"
             timeout 115 adb shell am instrument -w -e suite compactRefresh -e scale "$scale" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "evidence/scale-$scale.txt"
             if ! grep -F 'PASS compactRefresh SDK 19' "evidence/scale-$scale.txt"; then
+              for state in idle refreshing; do
+                encoded=$(adb shell run-as "$app" cat "files/pull-$scale-$state.png.b64" | tr -d '\r\n') || encoded=
+                if [[ "$encoded" == iVBOR* ]]; then printf '%s' "$encoded" | base64 -d > "evidence/$scale-$state.png"; fi
+              done
               adb logcat -d -s 'KitkatPullTrace:E' '*:S' | tail -65
               adb shell dumpsys window windows | grep -m 2 -E 'mCurrentFocus=|mFocusedApp=' || true
               exit 1

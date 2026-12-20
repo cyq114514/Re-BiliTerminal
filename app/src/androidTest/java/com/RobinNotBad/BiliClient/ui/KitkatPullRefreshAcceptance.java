@@ -279,18 +279,32 @@ final class KitkatPullRefreshAcceptance {
             }
         });
         check(circle.width() > 15 && circle.height() > 15 && box.contains(circle), "missing/clipped indicator " + circle);
-        Bitmap after = screenshot("refreshing");
-        int newlyDark = 0, ring = 0;
-        for (int y = circle.top; y < circle.bottom; y++) for (int x = circle.left; x < circle.right; x++) {
-            int rgb = after.getPixel(x, y);
-            if (rgb == 0xff262626 && before.getPixel(x,y) != rgb) newlyDark++;
-            if (android.graphics.Color.red(rgb) >= 180 && android.graphics.Color.green(rgb) >= 65
-                    && Math.abs(android.graphics.Color.blue(rgb) - android.graphics.Color.green(rgb)) > 12) ring++;
-            else if (rgb == 0xffffffff) ring++;
+        // On AndroidX the arc can legitimately start with zero trim. Require repeated
+        // actual composed frames, not just a drawable, a visible View or one bright pixel.
+        int visibleFrames = 0;
+        for (int frame = 0; frame < 7 && visibleFrames < 2; frame++) {
+            if (frame > 0) SystemClock.sleep(120);
+            Bitmap after = screenshot("refreshing");
+            int newlyDark = 0, ring = 0;
+            double maxContrast = 1;
+            final int disc = 0xff262626;
+            for (int y = circle.top; y < circle.bottom; y++) for (int x = circle.left; x < circle.right; x++) {
+                int rgb = after.getPixel(x, y);
+                if (rgb == disc && before.getPixel(x, y) != rgb) newlyDark++;
+                // Ignore corners, shadows, and the outer disc edge; inside the disc, only the
+                // app's contrasting arc can change a background pixel into a bright one.
+                double radius = Math.hypot(x - circle.exactCenterX(), y - circle.exactCenterY());
+                if (radius > circle.width() * .39f || rgb == before.getPixel(x, y)) continue;
+                double contrast = androidx.core.graphics.ColorUtils.calculateContrast(rgb, disc);
+                maxContrast = Math.max(contrast, maxContrast);
+                if (contrast >= 2.5) ring++;
+            }
+            after.recycle();
+            status("indicatorBounds=" + circle + " frame=" + frame + " changedDiscPixels=" + newlyDark
+                    + " contrastingArcPixels=" + ring + " maxContrast=" + maxContrast);
+            if (newlyDark >= circle.width() && ring >= 4) visibleFrames++;
         }
-        after.recycle();
-        status("indicatorBounds=" + circle + " changedDiscPixels=" + newlyDark + " brightRingPixels=" + ring);
-        check(newlyDark >= circle.width() && ring > 0, "indicator not visible in actual window pixels");
+        check(visibleFrames >= 2, "no sustained visible arc in actual window pixels");
     }
     private Bitmap screenshot(String name) throws Exception {
         Bitmap b = inst.getUiAutomation().takeScreenshot();
