@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/recommend-card-layout.yml'
       - 'app/src/main/res/layout/cell_recommend_grid.xml'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/info/VideoInfoFragment.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RecommendDetailStability.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/util/RecommendationLayout.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RecommendCardsAcceptance.java'
 permissions:

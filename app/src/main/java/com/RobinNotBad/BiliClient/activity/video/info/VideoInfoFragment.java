@@ -202,7 +202,7 @@ public class VideoInfoFragment extends BaseFragment {
         if (getActivity() instanceof VideoInfoActivity) {
             LinearLayout column = rootview.findViewById(R.id.video_detail_column);
             View coverFrame = rootview.findViewById(R.id.video_detail_cover_frame);
-            View title = rootview.findViewById(R.id.text_title);
+            TextView title = rootview.findViewById(R.id.text_title);
             if (column != null && coverFrame != null && title != null) {
                 column.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) ->
                         fitDetailHero(column, coverFrame, title));
@@ -230,7 +230,7 @@ public class VideoInfoFragment extends BaseFragment {
         }));
     }
 
-    private void fitDetailHero(LinearLayout column, View coverFrame, View title) {
+    private void fitDetailHero(LinearLayout column, View coverFrame, TextView title) {
         if (!isAdded()) return;
         int available = column.getWidth() - column.getPaddingLeft() - column.getPaddingRight();
         if (available <= 0) return;
@@ -239,20 +239,40 @@ public class VideoInfoFragment extends BaseFragment {
         int safeWidth = RoundGeometry.contentWidthForBand(profile.widthPx, profile.heightPx, 0.70f);
         if (profile.roundUi && safeWidth > 0) {
             int width = Math.min(available, safeWidth);
-            //兜底：按封面实际顶部位置反解出「封面/时长/标题四角仍在圆内」的最大列宽并收口，
-            //保证 videoDetailPage 圆屏可见性断言成立。分区内缩后顶部不再有 padding 下推，
-            //该收口通常不限制宽度；但若顶栏/边距占用导致封面下移，仍能自动兜住标题不出圆。
-            if (ScreenCenterScroll.shouldInset(requireContext())) {
-                float density = getResources().getDisplayMetrics().density;
-                int tol = Math.round(2 * density);
-                int titleH = title.getHeight() > 0 ? title.getHeight() : Math.round(20 * density);
-                //封面顶部相对屏幕顶端：内缩 padding + 顶栏高度 + 8dp 封面边距，直接量全局坐标最准。
+            View scroll = column.getParent() instanceof View ? (View) column.getParent() : null;
+            if (scroll != null && ScreenCenterScroll.shouldInset(requireContext())) {
+                // Anchor the picture at scroll position zero, not wherever the last layout
+                // happened to put it while scrolling. The image has its own top margin.
                 int[] loc = new int[2];
-                coverFrame.getLocationOnScreen(loc);
-                int coverTop = loc[1];
-                int capped = RoundGeometry.heroWidthForInset(profile.widthPx, profile.heightPx,
-                        coverTop, 1.6f, titleH + Math.round(6 * density), tol);
-                if (capped > 0) width = Math.min(width, capped);
+                coverFrame.getLocationInWindow(loc);
+                int coverTop = loc[1] + scroll.getScrollY() + coverFrame.findViewById(R.id.img_cover).getTop();
+                int tol = Math.round(2 * getResources().getDisplayMetrics().density);
+                int margin = ((LinearLayout.LayoutParams) title.getLayoutParams()).topMargin;
+                android.graphics.Paint.FontMetricsInt fm = title.getPaint().getFontMetricsInt();
+                int firstLine = (title.getIncludeFontPadding() ? fm.bottom - fm.top : fm.descent - fm.ascent)
+                        + title.getCompoundPaddingTop() + title.getCompoundPaddingBottom();
+                int one = RoundGeometry.heroWidthForInset(profile.widthPx, profile.heightPx,
+                        coverTop, 1.6f, margin + firstLine, tol);
+                // On a highly zoomed watch a mathematically fitting sliver is unusable.
+                // Let the content scroll rather than reducing it below four characters.
+                int readable = Math.min(width, (int) Math.ceil(4 * title.getTextSize()));
+                if (one >= readable && one > 0) {
+                    width = Math.min(width, one);
+                    // A long title is scrollable. Reserve a second line when useful, but NEVER
+                    // size the cover from the title's measured height at our previous width.
+                    // Otherwise narrowing wraps more lines until there is no fitting width,
+                    // the fallback widens the column, and the whole layout cycles forever.
+                    CharSequence text = title.getText();
+                    int textSpace = width - title.getCompoundPaddingLeft() - title.getCompoundPaddingRight();
+                    if (android.text.TextUtils.indexOf(text, '\n') >= 0
+                            || android.text.Layout.getDesiredWidth(text, title.getPaint()) > textSpace) {
+                        int two = RoundGeometry.heroWidthForInset(profile.widthPx, profile.heightPx,
+                                coverTop, 1.6f, margin + firstLine + title.getLineHeight(), tol);
+                        // If two lines cannot practically fit, preserve a readable column;
+                        // don't squeeze the title to a few pixels on a high-zoom watch.
+                        if (two >= readable && two > 0) width = Math.min(width, two);
+                    }
+                }
             }
             setDetailHeroWidth(coverFrame, width, Gravity.CENTER_HORIZONTAL);
             setDetailHeroWidth(title, width, Gravity.CENTER_HORIZONTAL);
