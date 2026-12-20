@@ -443,6 +443,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean thirdAutoRetryRequested = false;
     private boolean thirdFirstFrameConfirmed;
     private long thirdSessionSequence;
+    private long nextThirdMetadataCheck;
     /** 第三方弹幕匹配参数（番剧名 + 集号）；为空表示不尝试 */
     private String thirdDanmakuTitle = "";
     private int thirdDanmakuEpisode = 0;
@@ -4431,6 +4432,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         float curr_sec = video_now / 1000f;
                         runOnUiThread(() -> {
                             if (destroyed || player != ijkPlayer || !seekGuard.isSettled(generation)) return;
+                            if (isThirdPartyPlayback && !inBackground && isPlaying && !userPaused
+                                    && !isBuffering && video_all > 0 && (long) position * 5 >= (long) video_all * 4
+                                    && sampledAt >= nextThirdMetadataCheck) {
+                                nextThirdMetadataCheck = sampledAt + 10_000L;
+                                com.RobinNotBad.BiliClient.source.play.NextEpisodeWarmup.progress(
+                                        PlayerActivity.this, thirdSessionSequence, position, video_all);
+                            }
                             seekHoldTargetMs = -1L;
                             if (isBuffering && isPlaying && !userPaused
                                     && (isLiveMode ? position >= bufferingStartPosition + 500L
@@ -6529,6 +6537,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     @Override
     protected void onPause() {
         watchLaterForeground = false;
+        if (isThirdPartyPlayback) com.RobinNotBad.BiliClient.source.play.NextEpisodeWarmup.pause(thirdSessionSequence);
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
@@ -6628,6 +6637,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     @Override
     protected void onDestroy() {
         closeLiveRelay();
+        if (isThirdPartyPlayback) com.RobinNotBad.BiliClient.source.play.NextEpisodeWarmup.exit(thirdSessionSequence);
         if (isThirdPartyPlayback && isFinishing()) com.RobinNotBad.BiliClient.source.play.ThirdPartyPlayback.forget(thirdSessionSequence);
         if (isThirdPartyPlayback && isFinishing() && getIntent().hasExtra("third_prepared_hls"))
             com.RobinNotBad.BiliClient.source.play.LocalHlsProxy.get().discard(getIntent().getStringExtra("third_prepared_hls"));

@@ -136,6 +136,7 @@ public final class SourceHttp {
     private static Response execute(String method, String url, Map<String, String> headers,
                                     String contentType, String body, long timeoutMs)
             throws IOException, SecurityException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         String current = url;
         String currentMethod = method;
         String currentBody = body;
@@ -143,6 +144,9 @@ public final class SourceHttp {
         HttpTrace.Chain traceChain = HttpTrace.newChainIfEnabled();
 
         for (int hop = 0; hop <= 5; hop++) {
+            if (PlaybackRequestScope.metadataOnly() && (hop != 0 || !"GET".equals(currentMethod)
+                    || com.RobinNotBad.BiliClient.source.resolve.MediaUrls.isDirectMedia(current)))
+                throw new IOException("metadata prefetch skipped");
             String rejection = UrlGuard.check(current);
             if (rejection != null) throw new SecurityException(rejection + "（" + UrlGuard.hostOf(current) + "）");
 
@@ -166,8 +170,12 @@ public final class SourceHttp {
 
             okhttp3.Response response = null;
             try {
-                okhttp3.Call call = client().newCall(builder.build());
-                if (timeoutMs > 0) call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS);
+                OkHttpClient transport = client();
+                if (PlaybackRequestScope.metadataOnly()) transport = transport.newBuilder().retryOnConnectionFailure(false).build();
+                okhttp3.Call call = transport.newCall(builder.build());
+                long left = timeoutMs > 0 ? TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()) : 0;
+                if (timeoutMs > 0 && left <= 0) throw new java.io.InterruptedIOException("request timeout");
+                PlaybackRequestScope.bind(call, left);
                 response = call.execute();
                 int code = response.code();
                 if (code >= 300 && code < 400) {
@@ -208,7 +216,13 @@ public final class SourceHttp {
         ResponseBody body = response.body();
         if (body == null) return result;
         long declared = body.contentLength();
-        if (declared > RuleLimits.MAX_PAGE_BYTES)
+        boolean spec = PlaybackRequestScope.metadataOnly();
+        if (spec && (!response.isSuccessful() || body.contentType() == null
+                || !("text/html".equalsIgnoreCase(body.contentType().type() + "/" + body.contentType().subtype())
+                || "application/xhtml+xml".equalsIgnoreCase(body.contentType().type() + "/" + body.contentType().subtype()))))
+            return result;
+        int limit = spec ? 256 * 1024 : RuleLimits.MAX_PAGE_BYTES;
+        if (declared > limit)
             throw new IOException("响应过大 " + declared + " 字节");
 
         InputStream input = body.byteStream();
@@ -219,7 +233,7 @@ public final class SourceHttp {
         int read;
         while ((read = input.read(buffer)) != -1) {
             total += read;
-            if (total > RuleLimits.MAX_PAGE_BYTES)
+            if (total > limit)
                 throw new IOException("响应超过上限 " + RuleLimits.MAX_PAGE_BYTES + " 字节");
             output.write(buffer, 0, read);
         }

@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.source.play;
 
 import android.app.Activity;
 import android.os.Handler;
+import com.RobinNotBad.BiliClient.source.net.PlaybackRequestScope;
 import android.os.Looper;
 import android.os.SystemClock;
 
@@ -48,6 +49,7 @@ final class EpisodePlaybackSession {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final java.util.concurrent.atomic.AtomicLong sequence = new java.util.concurrent.atomic.AtomicLong();
     final long id = sequence.incrementAndGet();
+    private final long selectionStart = now();
     private final Activity activity;
     private final long catalog = SourceManager.get().catalogGeneration();
     private final Sink sink;
@@ -55,13 +57,17 @@ final class EpisodePlaybackSession {
     private final Set<String> exhausted;
     private final EpisodeAttemptQueue<Route> queue;
     private final IdentityHashMap<Ticket<Route>, Future<?>> workers = new IdentityHashMap<>();
+    private final IdentityHashMap<Ticket<Route>, PlaybackRequestScope> scopes = new IdentityHashMap<>();
+    private static final long PREPARE_RESERVE = 3000;
     private volatile boolean closed;
     private final java.util.HashMap<String, Failure> deniedProviders = new java.util.HashMap<>();
+    private final IdentityHashMap<Ticket<Route>, java.util.ArrayDeque<SourceMedia>> alternatives = new IdentityHashMap<>();
+    private int attempts, verifiedCacheHits, warmHits, samePageFallbacks;
     private boolean sniffUsed;
     private Runnable cancelWeb;
-    private int width;
+    private final int width;
     private final Runnable expire = this::timeout;
-    private final Runnable widen = () -> { width = 2; pump(); };
+
 
     private EpisodePlaybackSession(Activity activity, List<Route> routes, boolean auto, boolean resolveOnly,
                                    Set<String> exhausted, Failure unavailable, Sink sink) {
@@ -85,7 +91,7 @@ final class EpisodePlaybackSession {
         EpisodePlaybackSession s = new EpisodePlaybackSession(activity, routes, auto, resolveOnly, exhausted, unavailable, sink);
         owners.put(activity, s);
         main.postDelayed(s.expire, RuleLimits.RESOLVE_TIMEOUT_MS);
-        if (!auto) main.postDelayed(s.widen, 2000);
+        // Do not race the user’s manually selected route. Fall back only after it fails.
         s.pump();
     }
 
@@ -118,11 +124,17 @@ final class EpisodePlaybackSession {
     private void close() {
         if (closed) return;
         closed = true;
+        Logu.w("third-session", "session=" + id + " stage=summary attempts=" + attempts
+                + " verified_hits=" + verifiedCacheHits + " warm_hits=" + warmHits
+                + " declared_fallbacks=" + samePageFallbacks + " web=" + sniffUsed
+                + " elapsed_ms=" + Math.max(0L, now() - selectionStart));
         if (owners.get(activity) == this) owners.remove(activity);
         queue.stop();
-        main.removeCallbacks(widen);
+
         main.removeCallbacks(expire);
         if (cancelWeb != null) { cancelWeb.run(); cancelWeb = null; }
+        for (PlaybackRequestScope s : scopes.values()) s.cancel();
+        scopes.clear();
         for (Future<?> task : workers.values()) task.cancel(true);
         workers.clear();
     }
@@ -140,6 +152,7 @@ final class EpisodePlaybackSession {
                 if (exhausted != null) exhausted.add(job.target.channel.id);
                 continue;
             }
+            attempts++;
             trace(job, "resolve", "start");
             sink.status("正在解析线路 " + (job.index + 1) + "/" + queue.count());
             submit(job, () -> resolve(job, true));
@@ -152,11 +165,15 @@ final class EpisodePlaybackSession {
 
     private void submit(Ticket<Route> t, Runnable work) {
         try {
-            workers.put(t, SourceManager.get().pool().submit(() -> {
+            long budget = queue.remaining(now(), t.stage == Stage.RESOLVE && !resolveOnly ? PREPARE_RESERVE : 0);
+            if (budget == 0) { main.post(() -> failed(t, Failure.TIMEOUT)); return; }
+            PlaybackRequestScope scope = new PlaybackRequestScope(budget, false);
+            scopes.put(t, scope);
+            workers.put(t, SourceManager.get().playbackPool().submit(() -> scope.run(() -> {
                 if (closed || Thread.currentThread().isInterrupted()) return;
                 try { work.run(); }
                 catch (RuntimeException ex) { main.post(() -> failed(t, Failure.PREPARATION)); }
-            }));
+            })));
         } catch (RejectedExecutionException ex) {
             main.post(() -> failed(t, Failure.NETWORK));
         }
@@ -167,8 +184,10 @@ final class EpisodePlaybackSession {
         SourceManager manager = SourceManager.get();
         SourceMedia cached = useCache ? manager.takeMedia(r.source.id, r.ep.pageUrl) : null;
         if (cached != null && !cached.isExpired()) {
-            main.post(() -> resolved(t, cached, true)); return;
+            main.post(() -> { if (!closed) verifiedCacheHits++; resolved(t, cached, true); }); return;
         }
+        SourceMedia warm = useCache ? NextEpisodeWarmup.take(catalog, r) : null;
+        if (warm != null) { main.post(() -> { if (!closed) warmHits++; resolved(t, warm, true); }); return; }
         ThirdPartySource src = manager.newSource(r.source);
         if (src == null) { main.post(() -> failed(t, Failure.UNSUPPORTED)); return; }
         src.setCancelSignal(() -> closed || Thread.currentThread().isInterrupted());
@@ -176,19 +195,24 @@ final class EpisodePlaybackSession {
         main.post(() -> {
             if (!current() || !queue.live(t, Stage.RESOLVE, now())) return;
             workers.remove(t);
-            if (outcome.media != null) { resolved(t, outcome.media, false); return; }
+            if (outcome.media != null) {
+                if (!outcome.alternates.isEmpty()) alternatives.put(t, new java.util.ArrayDeque<>(outcome.alternates));
+                resolved(t, outcome.media, false); return;
+            }
             if (outcome.needWebView) {
                 // This budget belongs to the selection, never to the provider's health.
                 if (!manager.sniffEnabled()) { failed(t, Failure.WEB_DISABLED); return; }
                 if (sniffUsed) { failed(t, Failure.WEB_BUDGET); return; }
                 if (!WebViewSniffer.available()) { failed(t, Failure.WEB_UNAVAILABLE); return; }
+                long webBudget = Math.min(RuleLimits.SNIFF_TIMEOUT_MS, queue.remaining(now(), resolveOnly ? 0 : PREPARE_RESERVE));
+                if (webBudget <= 0) { failed(t, Failure.TIMEOUT); return; }
                 sniffUsed = true;
                 final MediaRule rule = src.mediaRule();
                 final String page = outcome.nestedUrls.isEmpty() ? r.ep.pageUrl : outcome.nestedUrls.get(0);
                 trace(t, "resolve", "webview");
                 cancelWeb = WebViewSniffer.start(activity, page, rule,
                         rule == null ? "" : rule.playPageUserAgent(), "",
-                        RuleLimits.SNIFF_TIMEOUT_MS, new WebViewSniffer.Callback() {
+                        webBudget, new WebViewSniffer.Callback() {
                             public void onFound(String url) {
                                 if (!current() || !queue.live(t, Stage.RESOLVE, now())) return;
                                 SourceMedia media = MediaResolver.fromUrl(r.source, r.subject, r.ep, url, rule);
@@ -229,6 +253,9 @@ final class EpisodePlaybackSession {
         if (cached) trace(t, "cache", "hit");
         trace(t, "resolve", "found");
         if (resolveOnly) { ready(t, media, media.mediaUrl); return; }
+        prepareOne(t, media, cached);
+    }
+    private void prepareOne(Ticket<Route> t, SourceMedia media, boolean cached) {
         trace(t, "prepare", "start");
         submit(t, () -> {
             try {
@@ -249,6 +276,15 @@ final class EpisodePlaybackSession {
                     if (blocked != null) { failed(t, blocked); return; }
                     // takeMedia already removed the stale entry. Do not consume another cached
                     // descriptor or extend the session budget when refreshing this route.
+                    java.util.ArrayDeque<SourceMedia> rest = alternatives.get(t);
+                    if (queue.live(t, Stage.PREPARE, now()) && rest != null && !rest.isEmpty()
+                            && ((why == Failure.NOT_FOUND && e.stage == LocalHlsProxy.Stage.root_http)
+                            || (why == Failure.INVALID_MANIFEST && (e.stage == LocalHlsProxy.Stage.root_body
+                                || e.stage == LocalHlsProxy.Stage.root_playlist)))) {
+                        samePageFallbacks++;
+                        trace(t, "prepare", "declared_fallback");
+                        prepareOne(t, rest.removeFirst(), false); return;
+                    }
                     if (queue.refresh(t, cached, e.stage == LocalHlsProxy.Stage.root_http, e.httpStatus, now())) {
                         trace(t, "cache", "refresh");
                         submit(t, () -> resolve(t, false));
@@ -269,12 +305,13 @@ final class EpisodePlaybackSession {
         workers.remove(t);
         trace(t, "prepare", resolveOnly ? "descriptor" : "ready");
         close(); // no stale resolver, WebView, or UI callback can publish after this point
-        if (!resolveOnly) ThirdPartyPlayback.rememberPending(id, catalog, t.target, media);
+        if (!resolveOnly) ThirdPartyPlayback.rememberPending(id, catalog, t.target, media, selectionStart);
         sink.ready(t.target, media, url, id); // first frame is reported by the player, not here
     }
     private void failed(Ticket<Route> t, Failure failure) {
         if (!current() || !queue.fail(t, failure, now())) return;
         workers.remove(t);
+        scopes.remove(t);
         if (failure == Failure.DENIED || failure == Failure.RATE_LIMIT) deniedProviders.put(t.target.source.id, failure);
         trace(t, "attempt", failure.name());
         if (exhausted != null) exhausted.add(t.target.channel.id);

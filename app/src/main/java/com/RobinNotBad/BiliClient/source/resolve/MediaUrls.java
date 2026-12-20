@@ -21,14 +21,7 @@ public final class MediaUrls {
 
     /** 只有这类地址能进 {@code SourceMedia.mediaUrl}；query 里带 token 不影响判定 */
     public static boolean isDirectMedia(String url) {
-        if (url == null || url.isEmpty()) return false;
-        String path = pathOf(url);
-        while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
-        String lower = path.toLowerCase(Locale.ROOT);
-        for (String extension : MEDIA_EXTENSIONS) {
-            if (lower.endsWith(extension)) return true;
-        }
-        return false;
+        return rank(url) < MEDIA_EXTENSIONS.length;
     }
 
     /** 去掉 query 与 fragment 的 path（不解析 URL，避免引入依赖） */
@@ -43,12 +36,29 @@ public final class MediaUrls {
 
     /** 真直链之间的优先级：HLS 通常才是主线路 */
     public static int rank(String url) {
-        String lower = url == null ? "" : url.toLowerCase(Locale.ROOT);
-        if (lower.contains(".m3u8")) return 0;
-        if (lower.contains(".mp4")) return 1;
-        if (lower.contains(".mkv")) return 2;
-        if (lower.contains(".flv")) return 3;
-        return 4;
+        if (url == null) return MEDIA_EXTENSIONS.length;
+        String path = pathOf(url);
+        int scheme = path.indexOf("://");
+        if (scheme >= 0) {
+            int slash = path.indexOf('/', scheme + 3);
+            if (slash < 0) return MEDIA_EXTENSIONS.length;
+            path = path.substring(slash);
+        }
+        int end = path.length();
+        while (end > 0 && path.charAt(end - 1) == '/') end--;
+        String lower = path.substring(0, end).toLowerCase(Locale.ROOT);
+        for (int i = 0; i < MEDIA_EXTENSIONS.length; i++)
+            if (lower.endsWith(MEDIA_EXTENSIONS[i])) return i;
+        return MEDIA_EXTENSIONS.length;
+    }
+    public static String mimeOf(String url) {
+        switch (rank(url)) {
+            case 0: return "application/vnd.apple.mpegurl";
+            case 1: return "video/mp4";
+            case 2: return "video/x-matroska";
+            case 3: return "video/x-flv";
+            default: return "";
+        }
     }
 
     /**
