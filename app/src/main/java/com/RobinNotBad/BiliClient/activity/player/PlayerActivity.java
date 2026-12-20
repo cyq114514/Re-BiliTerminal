@@ -351,8 +351,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     //video_now 由 progressTimer 在后台线程写，退出路径（onPause/onStop/onDestroy，主线程）要读它做兜底上报，
     //必须 volatile，否则主线程可能读到 0 或旧值，上报的位置就是错的
     private volatile int video_now;
-    //无极调音：0~1 的软件增益，和系统音量是乘算关系（系统音量 100% 时，50% 增益就是半音量）
-    //只在 ijk 侧出手，不碰系统音量——手表上系统音量往往只有 3~15 档，靠它调不出"35%"这种值
+    //调音面板显示的比例（0~1），镜像系统媒体音量；播放器内部固定 100%，不再做软件增益
     private float volumeGain = 1f;
     /** 静音起播（系统音量置零模式）保存的原媒体音量，>=0 表示退出时需要还原；用户一旦主动调音即置 -1 放弃还原 */
     private int savedMediaVolumeForMute = -1;
@@ -1379,32 +1378,24 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         left_control = findViewById(R.id.left_control);
         btn_debug = findViewById(R.id.btn_debug);
 
-        //无极调音：恢复上次的增益，并把 0~100 的滑条初始位置对上
-        volumeGain = Math.max(0f, Math.min(1f, SharedPreferencesUtil.getFloat("player_volume_gain", 100f) / 100f));
+        //播放器内部固定 100%，滑条显示的是系统媒体音量比例
+        volumeGain = com.RobinNotBad.BiliClient.util.VolumeGainPanel.currentGain();
         //静音起播（1.4.5）：详情页「静音播放」/「默认静音」写的一次性标记。
-        //放在恢复增益之后、应用之前，播放器首帧就是静音；用户在播放页拉滑条仍能随时恢复。
+        //软件增益已取消，静音统一用系统媒体音量：记下原音量，退出时还原；用户主动调音则放弃还原。
         //标志随本次播放的 Intent 传进来（PlayerData.muteOnStart），不再读写 SP——
         //SP 方案会在"进分P页后取消"时把标记留到下一次无关播放上
         if (getIntent().getBooleanExtra("mute_on_start", false)) {
-            // 设置页的两档选项按布尔值保存，第一档的软件增益为默认。
-            if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_MUTE_MODE, true)) {
-                try {
-                    android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-                    if (am != null) {
-                        //静音只作用于本次播放：记下原音量，退出时还原；用户主动调音则放弃还原。
-                        //同时同步落盘一份：崩溃/被系统回收/退出时 killProcess 都可能跳过 onDestroy，
-                        //由 MediaVolumeRestorer 在下次启动或退出前兜底还原，避免整机媒体音量停在 0
-                        savedMediaVolumeForMute = am.getStreamVolume(STREAM_MUSIC);
-                        MediaVolumeRestorer.remember(savedMediaVolumeForMute);
-                        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0);
-                    }
-                } catch (Throwable ignored) {
-                    savedMediaVolumeForMute = -1;
-                    volumeGain = 0f;   //改系统音量失败则退回软件增益静音
+            try {
+                android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                if (am != null) {
+                    savedMediaVolumeForMute = am.getStreamVolume(STREAM_MUSIC);
+                    MediaVolumeRestorer.remember(savedMediaVolumeForMute);
+                    am.setStreamVolume(STREAM_MUSIC, 0, 0);
                 }
-            } else {
-                volumeGain = 0f;
+            } catch (Throwable ignored) {
+                savedMediaVolumeForMute = -1;
             }
+            volumeGain = 0f;   //面板初始位置显示 0%
             muteStartHint = true;   //起播后提示「当前静音播放」
         }
         if (seekbar_volume != null) seekbar_volume.setProgress(Math.round(volumeGain * 100));
@@ -3917,7 +3908,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         changeVideoSize();
 
-        //新实例必须重新套一遍软件增益：切清晰度/换P/听视频模式都会走这里重建播放器
+        //新实例固定内部音量 100%：切清晰度/换P/听视频模式都会走这里重建播放器
         applyVolumeGain();
 
         //记住倍速：上个会话手动调过速的话，新实例（含换P/换清晰度重建）自动应用；
@@ -5955,37 +5946,36 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }).start();
     }
 
-    // ---------------------------------------------------------------- 无极调音（软件增益）
+    // ---------------------------------------------------------------- 调音面板（系统媒体音量）
 
     /**
-     * 把 0~1 的软件增益应用到当前播放器。
+     * 播放器内部固定 100%，音量只由系统媒体音量控制。
      *
-     * <p>ijk 的 {@code setVolume} 是采样级线性乘算（原生方法在 libijkplayer.so 里），
-     * 所以能做到 1% 一档、和系统音量档位无关——手表上系统音量常常只有 3~15 档，靠它调不出 35% 这种值。
-     * 上限卡在 1.0：超过 1.0 会削波失真，不做"增益放大"。
-     *
-     * <p>换清晰度/换P/切听视频模式都会重建播放器实例，所以 onPrepared 里要重新调一次。
+     * <p>换清晰度/换P/切听视频模式都会重建播放器实例，所以 onPrepared 里要重新固定一次 1.0。
+     * 这里的 volumeGain 只是系统音量比例的 UI 镜像，不再乘进 ijk 的采样。
      */
     private void applyVolumeGain() {
         if (ijkPlayer != null && ijkPlayer != pausedRepaintPlayer
                 && ijkPlayer != mutedAfterRepaintPauseFailure && ijkPlayer != mutedAfterSurfaceRenderTail) {
             try {
-                ijkPlayer.setVolume(volumeGain, volumeGain);
+                ijkPlayer.setVolume(1f, 1f);
             } catch (Throwable t) {
-                Logu.e("volume", "应用软件音量失败：" + t);
+                Logu.e("volume", "设置播放器内部音量失败：" + t);
             }
         }
         if (text_newvolume != null) text_newvolume.setText(Math.round(volumeGain * 100) + "%");
     }
 
+    /** 把滑条上的比例写回系统媒体音量（软件增益已取消） */
     private void persistVolumeGain() {
-        SharedPreferencesUtil.putFloat("player_volume_gain", volumeGain * 100f);
+        com.RobinNotBad.BiliClient.util.VolumeGainPanel.persist(volumeGain);
     }
 
-    /** 长按底部音量按钮打开无极调音；4 秒无操作自动收起并落盘 */
+    /** 长按底部音量按钮打开调音面板；4 秒无操作自动收起。面板显示的是系统媒体音量 */
     private void showVolumePanel() {
         if (layout_volume == null) return;
         if (layout_speed != null) hidePlayerPanel(layout_speed);
+        volumeGain = com.RobinNotBad.BiliClient.util.VolumeGainPanel.currentGain();
         if (seekbar_volume != null) seekbar_volume.setProgress(Math.round(volumeGain * 100));
         if (text_newvolume != null) text_newvolume.setText(Math.round(volumeGain * 100) + "%");
         showPlayerPanel(layout_volume);
@@ -6011,7 +6001,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         input.setText(String.valueOf(Math.round(volumeGain * 100)));
         new AdaptiveDialog.Builder(this)
                 .setTitle("输入音量")
-                .setMessage("软件增益，0 为静音、100 为原始音量。")
+                .setMessage("系统媒体音量，0 为静音、100 为系统最大音量。")
                 .setView(input)
                 .setPositiveButton("确定", (dialog, which) -> {
                     try {
@@ -7479,10 +7469,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
             @Override
             public void showVolumePanel() {
-                //调音面板调的是软件增益（volumeGain），并不改动系统媒体音量，
-                //所以打开面板**不算**接管系统音量：静音起播留下的待还原记录必须保留，
+                //打开面板本身还不改系统音量：静音起播留下的待还原记录必须保留，
                 //否则用户只是看一眼滑条，退出后系统音量就会永远停在 0。
-                //（此前这里也清 -1，属于过度放弃还原。）
+                //真正拖动滑条时再清标记（见 seekbar_volume 的 onProgressChanged）。
                 //必须显式限定外层类：匿名类里未限定的同名调用会解析到自己，
                 //按住音量键 600ms 后就会无限递归直到 StackOverflow（线上 7 例）。
                 PlayerActivity.this.showVolumePanel();
@@ -7863,7 +7852,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         findViewById(R.id.button_sound_add).setOnClickListener(view -> changeVolume(true));
         findViewById(R.id.button_sound_cut).setOnClickListener(view -> changeVolume(false));
-        //单击 = 系统音量 ±1 档（老习惯不变）；长按 = 打开无极调音面板（0~100% 软件增益）
+        //单击 = 系统音量 ±1 档（老习惯不变）；长按 = 打开系统音量调音面板
         findViewById(R.id.button_sound_add).setOnLongClickListener(view -> {
             showVolumePanel();
             return true;
@@ -8225,6 +8214,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 volumeGain = progress / 100f;
                 applyVolumeGain();
+                if (fromUser) {
+                    //拖动即改系统媒体音量；用户一旦接管，静音起播的待还原记录作废
+                    persistVolumeGain();
+                    savedMediaVolumeForMute = -1;
+                    MediaVolumeRestorer.clear();
+                }
                 //拖动期间持续续期，松手后再留 4 秒方便看数值
                 if (layout_volume != null) {
                     layout_volume.removeCallbacks(hideVolumePanel);
@@ -8263,14 +8258,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        //调音面板打开时，音量键改成 1% 微调（1.4.5，
-        //「无极调音支持通过按键进行微调」；开关在内置播放器设置里）
+        //调音面板打开时，音量键改成系统音量 ±1 档微调（开关在内置播放器设置里）
         if (isVolumePanelVisible()
                 && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
-            float delta = keyCode == KeyEvent.KEYCODE_VOLUME_UP ? 0.01f : -0.01f;
-            volumeGain = Math.max(0f, Math.min(1f, volumeGain + delta));
+            int dir = keyCode == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1;
+            int percent = com.RobinNotBad.BiliClient.util.VolumeGainPanel.stepLevels(dir);
+            if (percent >= 0) volumeGain = percent / 100f;
             applyVolumeGain();
-            persistVolumeGain();
+            savedMediaVolumeForMute = -1;
+            MediaVolumeRestorer.clear();
             if (layout_volume != null) {
                 layout_volume.removeCallbacks(hideVolumePanel);
                 layout_volume.postDelayed(hideVolumePanel, 4000);

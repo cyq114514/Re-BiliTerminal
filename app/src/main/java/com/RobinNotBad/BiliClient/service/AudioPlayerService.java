@@ -339,19 +339,18 @@ public class AudioPlayerService extends Service {
     }
 
     /**
-     * 无极调音：把软件增益立刻套到当前播放实例（面板拖动时调用）。
-     * 下一次 onPrepared 仍会按偏好重新套一遍，所以换歌不会丢。
+     * 兼容旧调用方：播放器内部固定 100%，音量只由系统媒体音量控制。
+     * 保留入口只为不破坏历史代码，传什么值都固定 1.0。
      */
     public static void setGain(Context context, float gain) {
         AudioPlayerService s = sInstance;
         if (s == null) return;
-        float g = Math.max(0f, Math.min(1f, gain));
         IjkMediaPlayer p = s.currentPlayer;
         if (p == null) return;
         try {
-            p.setVolume(g, g);
+            p.setVolume(1f, 1f);
         } catch (Throwable t) {
-            Logu.e(TAG, "套用音量增益失败: " + t);
+            Logu.e(TAG, "设置播放器内部音量失败: " + t);
         }
     }
 
@@ -1123,14 +1122,11 @@ public class AudioPlayerService extends Service {
                     } catch (Throwable ignored) {
                     }
                 }
-                //无极调音：与播放页共用 player_volume_gain（0~100，换算成 0~1 软件增益）。
-                //ijk 的 setVolume 是实例级采样乘算，听歌每次换歌都重建实例，必须每次重套
+                //播放器内部固定 100%：实际音量由系统媒体音量控制，换歌重建实例也必须固定 1.0
                 try {
-                    float gain = Math.max(0f, Math.min(1f,
-                            SharedPreferencesUtil.getFloat("player_volume_gain", 100f) / 100f));
-                    if (gain < 0.999f) mediaPlayer.setVolume(gain, gain);
+                    mediaPlayer.setVolume(1f, 1f);
                 } catch (Throwable t) {
-                    Logu.e(TAG, "套用音量增益失败: " + t);
+                    Logu.e(TAG, "设置播放器内部音量失败: " + t);
                 }
                 //倍速：ijk setSpeed 是实例级属性，换歌重建实例必须每次重套（与音量增益同一口径）。
                 //走 getSpeed() 而非直接读原始 SP，保证越界历史值先夹取，播放档位与按钮/对话框一致。

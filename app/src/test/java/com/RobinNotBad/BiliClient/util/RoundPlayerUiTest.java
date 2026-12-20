@@ -33,9 +33,10 @@ public class RoundPlayerUiTest {
     }
 
     @Test
-    public void nextGainStepsByOnePercentAndClamps() {
-        assertEquals(0.6f, RoundPlayerUi.nextGain(0.5f, 10), 0.0001f);
-        assertEquals(0.4f, RoundPlayerUi.nextGain(0.5f, -10), 0.0001f);
+    public void nextGainStepsByOneSystemLevelAndClamps() {
+        //表冠一格 = 系统媒体音量一档（默认 15 档），不再是软件增益 1%
+        assertEquals(0.6f, RoundPlayerUi.nextGain(0.5f, 1), 0.0001f);
+        assertEquals(0.47f, RoundPlayerUi.nextGain(0.5f, -1), 0.0001f);
         assertEquals(1f, RoundPlayerUi.nextGain(0.99f, 5), 0.0001f);
         assertEquals(0f, RoundPlayerUi.nextGain(0.01f, -5), 0.0001f);
     }

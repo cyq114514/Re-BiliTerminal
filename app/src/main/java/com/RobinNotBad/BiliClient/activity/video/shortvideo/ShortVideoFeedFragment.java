@@ -947,13 +947,9 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         //按视频自身宽高比把画面放进容器（contain，留黑边），
         //此前 TextureView 恒为 match_parent，任何非容器比例的稿件都会被拉伸
         applyVideoAspect(x);
-        //无极调音：与播放页共用 player_volume_gain（0~100 → 0~1 软件增益）。
-        //ijk 的 setVolume 是实例级采样乘算，短视频换条会 dropPlayer 重建实例，
-        //所以每次 prepared 都要重套，否则增益永远只对上一次设置的实例生效
+        //播放器内部固定 100%：音量由系统媒体音量控制，短视频换条重建实例也要固定 1.0
         try {
-            float gain = Math.max(0f, Math.min(1f,
-                    SharedPreferencesUtil.getFloat("player_volume_gain", 100f) / 100f));
-            if (gain < 0.999f) x.setVolume(gain, gain);
+            x.setVolume(1f, 1f);
         } catch (Throwable ignored) {
         }
         if (!userPaused && shellActive) {
@@ -981,11 +977,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         applyVolumeGain(gain);
     }
 
-    /** 把指定的软件增益套到当前短视频实例（音量面板拖动时实时调用） */
+    /** 兼容旧回调：播放器内部固定 100%，音量面板现在改的是系统媒体音量 */
     private void applyVolumeGain(float gain) {
         if (player == null) return;
         try {
-            player.setVolume(VolumeGainPanel.clamp(gain), VolumeGainPanel.clamp(gain));
+            player.setVolume(1f, 1f);
         } catch (Throwable ignored) {
         }
     }
@@ -1576,9 +1572,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 });
                 break;
             case "音量":
-                //用户反馈 2026-11-07：短视频没有调音量的入口。走同一套软件增益
-                //（player_volume_gain），调完立刻套到当前实例，下一条重建实例时也会沿用
-                VolumeGainPanel.show(requireActivity(), gain -> applyVolumeGain(gain));
+                //音量面板统一改系统媒体音量；播放器内部固定 100%
+                VolumeGainPanel.show(requireActivity());
                 break;
             case "分享": {
                 Intent share = new Intent(Intent.ACTION_SEND);

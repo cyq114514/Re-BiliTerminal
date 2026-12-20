@@ -10,13 +10,13 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 
 /**
- * 圆屏播放页表冠调音量的临时浮层（顶部胶囊：「音量 60%」+ 喇叭图标 + 进度条）。
+ * 圆屏播放页表冠调系统音量的临时浮层（顶部胶囊：「音量 60%」+ 喇叭图标 + 进度条）。
  *
  * <p>交互口径来自实机反馈：不是一碰表冠就弹，而是连续转动累计达到一定角度
  * （{@link #REVEAL_THRESHOLD}，按表冠轴值累计）后才出现；出现后持续调整只刷新数值与
  * 进度条，最后一次操作约 3 秒后自动淡出；下次再调需重新累计。
  *
- * <p>只负责显示，不读写音量/增益；数值由调用方（软件增益）传入。
+ * <p>只负责显示系统媒体音量百分比，不读写音量；数值由调用方在调完系统音量后传入。
  */
 public final class RoundVolumeOverlay {
 
@@ -51,25 +51,25 @@ public final class RoundVolumeOverlay {
      * 表冠输入一次：先累计显示角度，达到阈值才出现；返回本次是否已显示浮层。
      *
      * @param axis   本次表冠轴值（AXIS_SCROLL / AXIS_VSCROLL，可正可负）
-     * @param gain   当前软件增益 0~1
+     * @param percent 当前系统媒体音量百分比 0~100
      */
-    public boolean onAxis(float axis, float gain) {
+    public boolean onAxis(float axis, int percent) {
         if (root == null || axis == 0f || Float.isNaN(axis)) return false;
         revealAccum += Math.abs(axis);
         if (!showing && revealAccum < REVEAL_THRESHOLD) return false;
-        show(gain);
+        show(percent);
         return true;
     }
 
-    /** 浮层已显示时刷新数值（例如拖动音量弹窗/按钮）；未显示时不做任何事 */
-    public void updateGain(float gain) {
+    /** 浮层已显示时刷新数值（例如拖动音量弹窗）；未显示时不做任何事 */
+    public void updatePercent(int percent) {
         if (!showing || root == null) return;
-        applyGain(gain);
+        applyPercent(percent);
         scheduleHide();
     }
 
-    private void show(float gain) {
-        applyGain(gain);
+    private void show(int percent) {
+        applyPercent(percent);
         if (!showing) {
             showing = true;
             revealAccum = 0f;
@@ -82,10 +82,10 @@ public final class RoundVolumeOverlay {
         scheduleHide();
     }
 
-    private void applyGain(float gain) {
-        int percent = Math.round(VolumeGainPanel.clamp(gain) * 100f);
-        if (text != null) text.setText("音量 " + percent + "%");
-        if (bar != null) bar.setProgress(percent);
+    private void applyPercent(int percent) {
+        int value = VolumeGainPanel.clampPercent(percent);
+        if (text != null) text.setText("音量 " + value + "%");
+        if (bar != null) bar.setProgress(value);
     }
 
     private void scheduleHide() {

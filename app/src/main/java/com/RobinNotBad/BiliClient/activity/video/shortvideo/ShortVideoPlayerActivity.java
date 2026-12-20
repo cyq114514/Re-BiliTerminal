@@ -79,11 +79,7 @@ public class ShortVideoPlayerActivity extends InstanceActivity {
 
                     @Override
                     public void showVolumePanel() {
-                        com.RobinNotBad.BiliClient.util.VolumeGainPanel.show(
-                                ShortVideoPlayerActivity.this,
-                                gain -> {
-                                    if (feedFragment != null) feedFragment.applyVolumeGainFromPanel(gain);
-                                });
+                        com.RobinNotBad.BiliClient.util.VolumeGainPanel.show(ShortVideoPlayerActivity.this);
                     }
                 });
         feedFragment = new ShortVideoFeedFragment();

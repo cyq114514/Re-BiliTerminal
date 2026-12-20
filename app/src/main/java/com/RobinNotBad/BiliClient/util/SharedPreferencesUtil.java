@@ -260,7 +260,7 @@ public class SharedPreferencesUtil {
     public static final String REFIX_IMAGE_DISABLE_SWIPE = "refix_image_disable_swipe";
     /** 视频详情页默认静音播放（默认关）（内置播放器设置） */
     public static final String REFIX_DEFAULT_MUTE = "refix_default_mute";
-    /** 静音起播的两档设置：true=软件增益，false=系统媒体音量。 */
+    /** 静音起播方式（两档行为已统一为系统媒体音量，保留键兼容历史设置）。 */
     public static final String PLAYER_MUTE_MODE = "player_mute_mode";
     /** 视频详情页「静音播放」入口样式：0 = 默认（与播放并排）/ 1 = 自定义（移到播放按钮下方单独一行）/ 2 = 关闭入口（内置播放器设置） */
     public static final String REFIX_MUTE_ENTRY_STYLE = "refix_mute_entry_style";

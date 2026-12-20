@@ -41,7 +41,7 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
 
         void onMore(ShortVideoItem item, int position);
 
-        /** 音量面板拖动时实时回调（0~1 软件增益） */
+        /** 音量面板拖动时实时回调（0~1 系统媒体音量比例） */
         void onVolumeGain(float gain);
 
         /** 用户开始拖进度条：暂停自动进度刷新，避免和手指抢 */
@@ -257,7 +257,7 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
             android.app.Activity act = ctx instanceof android.app.Activity
                     ? (android.app.Activity) ctx : null;
             if (act == null) return;
-            com.RobinNotBad.BiliClient.util.VolumeGainPanel.show(act, callback::onVolumeGain);
+            com.RobinNotBad.BiliClient.util.VolumeGainPanel.show(act);
         }
 
         public void bind(ShortVideoItem item) {

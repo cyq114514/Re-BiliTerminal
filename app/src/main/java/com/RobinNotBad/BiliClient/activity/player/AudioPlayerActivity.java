@@ -101,9 +101,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private int roundPage = 0; // 0 播放页 / 1 歌词页 / 2 更多页
     /** 第三页「更多」：居中滚轮列表（表冠滚动 / 点按执行 / 右滑返回） */
     private RoundMorePage roundMorePage;
-    /** 表冠调音量的临时浮层与软件增益（0~1，1% 一档） */
+    /** 表冠调系统音量的临时浮层；播放器内部固定 100% */
     private RoundVolumeOverlay volumeOverlay;
-    private float volumeGain = 1f;
     private float[] crownSteps = new float[1];
     private int roundLyricOffset = 0;
     private long roundLyricManualUntil = 0L;
@@ -357,16 +356,14 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (volDown != null) {
             volDown.setOnClickListener(v -> stepSystemVolumeUi(-1));
             volDown.setOnLongClickListener(v -> {
-                VolumeGainPanel.show(AudioPlayerActivity.this,
-                        gain -> AudioPlayerService.setGain(AudioPlayerActivity.this, gain));
+                VolumeGainPanel.show(AudioPlayerActivity.this);
                 return true;
             });
         }
         if (volUp != null) {
             volUp.setOnClickListener(v -> stepSystemVolumeUi(1));
             volUp.setOnLongClickListener(v -> {
-                VolumeGainPanel.show(AudioPlayerActivity.this,
-                        gain -> AudioPlayerService.setGain(AudioPlayerActivity.this, gain));
+                VolumeGainPanel.show(AudioPlayerActivity.this);
                 return true;
             });
         }
@@ -381,8 +378,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
             @Override
             public void showVolumePanel() {
-                VolumeGainPanel.show(AudioPlayerActivity.this,
-                        gain -> AudioPlayerService.setGain(AudioPlayerActivity.this, gain));
+                VolumeGainPanel.show(AudioPlayerActivity.this);
             }
         });
 
@@ -1258,15 +1254,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         pagePlay = findViewById(R.id.pagePlay);
         pageLyric = findViewById(R.id.pageLyric);
         crownHint = findViewById(R.id.crownHint);
-        volumeGain = VolumeGainPanel.currentGain();
         View volumeRoot = findViewById(R.id.volumeOverlay);
         if (volumeRoot != null) volumeOverlay = new RoundVolumeOverlay(this, volumeRoot);
         applyRoundCoverSize();
-        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this, volumeGain,
-                gain -> {
-                    volumeGain = gain;
-                    AudioPlayerService.setGain(this, volumeGain);
-                }));
+        //音量按钮打开系统媒体音量面板；软件内部固定 100%
+        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
         if (btnMore != null) btnMore.setOnClickListener(v -> showRoundMoreMenu());
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
         if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
@@ -1389,17 +1381,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             }
             return;
         }
-        // 第一页：软件增益 1% 一档（与播放页共用 player_volume_gain）
+        // 第一页：表冠一格 = 系统媒体音量一档；播放器内部固定 100%
         int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, RoundPlayerUi.VOLUME_AXIS_PER_STEP);
-        if (steps != 0) {
-            float next = RoundPlayerUi.nextGain(volumeGain, steps);
-            if (next != volumeGain) {
-                volumeGain = next;
-                VolumeGainPanel.persist(volumeGain);
-                AudioPlayerService.setGain(this, volumeGain);
-            }
-        }
-        if (volumeOverlay != null) volumeOverlay.onAxis(axis, volumeGain);
+        int percent = steps == 0 ? VolumeGainPanel.currentPercent() : VolumeGainPanel.stepLevels(steps);
+        if (percent < 0) percent = VolumeGainPanel.currentPercent();
+        if (volumeOverlay != null) volumeOverlay.onAxis(axis, percent);
     }
 
     private void scrollRoundLyrics(int steps) {

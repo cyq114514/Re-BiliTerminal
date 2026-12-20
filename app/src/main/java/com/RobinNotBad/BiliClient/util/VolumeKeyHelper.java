@@ -16,7 +16,7 @@ import android.view.KeyEvent;
  *   <li>{@link KeyEvent#KEYCODE_VOLUME_UP} / {@link KeyEvent#KEYCODE_VOLUME_DOWN} 与
  *       {@link KeyEvent#KEYCODE_DPAD_UP} / {@link KeyEvent#KEYCODE_DPAD_DOWN} 等价；</li>
  *   <li>短按调的是<b>系统音量</b>（保持老习惯，戴耳机/外放都生效）；</li>
- *   <li>按住超过 {@link #LONG_PRESS_MS} 弹无极调音（软件增益 0~100%，1% 一档）。</li>
+ *   <li>按住超过 {@link #LONG_PRESS_MS} 弹系统媒体音量面板（按设备档位）。</li>
  * </ul>
  */
 public final class VolumeKeyHelper {

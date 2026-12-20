@@ -2,11 +2,7 @@ package com.RobinNotBad.BiliClient.util;
 
 import android.app.Activity;
 import android.content.Context;
-import android.media.AudioManager;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
@@ -17,10 +13,8 @@ public final class RoundPlayerUi {
 
     /** 圆屏播放页滑动结果：退出当前播放页（返回上一页） */
     public static final int PAGE_EXIT = -1;
-    /** 表冠累计多少轴值折算成一个音量步进（1.0 = 一格表冠，一格约 4 步 = 4%） */
-    public static final float VOLUME_AXIS_PER_STEP = 0.25f;
-    /** 每个音量步进对应的软件增益（1%） */
-    public static final float GAIN_STEP = 0.01f;
+    /** 表冠累计多少轴值折算成一个音量步进：一格表冠 = 系统媒体音量一档 */
+    public static final float VOLUME_AXIS_PER_STEP = VolumeGainPanel.CROWN_AXIS_PER_STEP;
 
     private RoundPlayerUi() {
     }
@@ -46,19 +40,15 @@ public final class RoundPlayerUi {
     }
 
     /**
-     * 圆屏软件音量：在 0~1 增益上按步进调整并夹取（纯函数，便于单测）。
-     * 系统音量在手表上通常只有十几档甚至三档，改用 ijk 采样级增益可做 1% 步进。
+     * 圆屏系统音量：在 0~1 比例上按"系统档位"步进并夹取（纯函数，便于单测）。
+     * 播放器内部固定 100%，这里算的是系统媒体音量的档位，不是软件增益。
      */
     public static float nextGain(float current, int steps) {
-        float next = current + steps * GAIN_STEP;
-        if (next < 0f) return 0f;
-        if (next > 1f) return 1f;
-        return next;
+        return VolumeGainPanel.nextPercent(Math.round(current * 100f), steps,
+                VolumeGainPanel.DEFAULT_MAX_LEVEL) / 100f;
     }
 
-    /**
-     * 圆屏音量弹窗（软件增益 0~100%，1% 一档）。拖动即时回调，关闭时由 VolumeGainPanel 落盘。
-     */
+    /** 圆屏音量弹窗：系统媒体音量滑条，一格表冠一档，拖动即生效 */
     public static void showVolumeDialog(Activity activity, float gain,
                                         VolumeGainPanel.OnGainChanged callback) {
         if (activity == null || activity.isFinishing()) return;
@@ -66,70 +56,19 @@ public final class RoundPlayerUi {
     }
 
     /**
-     * 系统媒体音量调一档（dir: +1 增 / -1 减）。
+     * 系统媒体音量调档（dir: +1 增 / -1 减）。
      *
      * @return 调整后的百分比；取不到 AudioManager 或异常时返回 -1
      */
     public static int stepVolume(Context context, int dir) {
-        if (context == null || dir == 0) return -1;
-        try {
-            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-            if (am == null) return -1;
-            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            if (max <= 0) return -1;
-            int now = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-            int next = Math.max(0, Math.min(max, now + dir));
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
-            return Math.round(next * 100f / max);
-        } catch (Throwable t) {
-            return -1;
-        }
+        if (dir == 0) return -1;
+        return VolumeGainPanel.stepLevels(dir);
     }
 
     /** 音量弹窗：一条系统媒体音量滑条，拖动即生效 */
     public static void showVolumeDialog(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
-        try {
-            AudioManager am = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
-            if (am == null) return;
-            int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-            int now = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-            float density = activity.getResources().getDisplayMetrics().density;
-            int padH = Math.round(18 * density);
-            int padV = Math.round(8 * density);
-            final SeekBar bar = new SeekBar(activity);
-            bar.setMax(max);
-            bar.setProgress(Math.max(0, Math.min(max, now)));
-            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    if (!fromUser) return;
-                    try {
-                        am.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0);
-                    } catch (Throwable ignored) {
-                    }
-                }
-
-                @Override
-                public void onStartTrackingTouch(SeekBar seekBar) {
-                }
-
-                @Override
-                public void onStopTrackingTouch(SeekBar seekBar) {
-                }
-            });
-            LinearLayout wrap = new LinearLayout(activity);
-            wrap.setOrientation(LinearLayout.VERTICAL);
-            wrap.setPadding(padH, padV, padH, padV);
-            wrap.addView(bar, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            new AdaptiveDialog.Builder(activity)
-                    .setTitle("音量")
-                    .setView(wrap)
-                    .setPositiveButton("好", null)
-                    .show();
-        } catch (Throwable ignored) {
-        }
+        VolumeGainPanel.show(activity);
     }
 
     /**

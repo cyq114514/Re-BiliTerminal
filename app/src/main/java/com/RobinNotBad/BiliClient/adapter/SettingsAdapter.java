@@ -522,7 +522,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                         ((androidx.recyclerview.widget.RecyclerView) itemView.getParent()).scrollToPosition(pos);
                 }
             });
-            //设置页的「软件音量增益」聚焦后也可直接转表冠微调，1% 一档。
+            //设置页的「系统媒体音量」聚焦后可直接转表冠调档，一格一档。
             //BaseActivity 对 EditText 主动让位，事件会落到输入框自身的 listener。
             input.setOnGenericMotionListener((v, event) -> {
                 SettingSection section = bound;
@@ -530,15 +530,15 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 if (!RotaryScrollHelper.isRotaryScroll(event)) return false;
                 float axis = RotaryScrollHelper.rotaryAxisValue(event);
                 int steps = RotaryScrollHelper.takeSteps(crownSteps, axis,
-                        VolumeGainPanel.CROWN_AXIS_PER_PERCENT);
+                        VolumeGainPanel.CROWN_AXIS_PER_STEP);
                 if (steps == 0) return true;
                 int current;
                 try {
                     current = Integer.parseInt(input.getText().toString().trim());
                 } catch (NumberFormatException invalid) {
-                    current = Math.round(VolumeGainPanel.currentGain() * 100f);
+                    current = VolumeGainPanel.currentPercent();
                 }
-                int next = VolumeGainPanel.nextPercent(current, steps);
+                int next = VolumeGainPanel.nextPercent(current, steps, VolumeGainPanel.maxLevel());
                 input.setText(String.valueOf(next));
                 input.setSelection(input.length());
                 return true;
@@ -558,6 +558,15 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                     if (settingSection == null)
                         return;
                     input.setError(null);
+                    if (VolumeGainPanel.KEY.equals(settingSection.id)) {
+                        //音量设置项现在改的是系统媒体音量，不再写软件增益偏好
+                        try {
+                            VolumeGainPanel.applyPercent(Integer.parseInt(editable.toString().trim()));
+                        } catch (NumberFormatException invalid) {
+                            input.setError("请输入 0～100");
+                        }
+                        return;
+                    }
                     if ("input_string".equals(settingSection.type)) {
                         SharedPreferencesUtil.putString(settingSection.id, editable.toString());
                         return;
@@ -601,6 +610,12 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                     input.setText(String.valueOf(intValue));
                     break;
                 case "input_float":
+                    if (VolumeGainPanel.KEY.equals(settingSection.id)) {
+                        //系统媒体音量百分比，跟实体键/表冠/播放页调音实时同步
+                        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+                        input.setText(String.valueOf(VolumeGainPanel.currentPercent()));
+                        break;
+                    }
                     float floatValue = SharedPreferencesUtil.getFloat(settingSection.id,
                             Float.parseFloat(settingSection.defaultValue));
                     // 字幕校准可提前或延后，不能一律使用无符号小数键盘。

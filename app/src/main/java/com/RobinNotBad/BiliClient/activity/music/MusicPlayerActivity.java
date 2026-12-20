@@ -108,9 +108,8 @@ public class MusicPlayerActivity extends BaseActivity {
     private TextView crownHint;
     /** 第三页「更多」：居中滚轮列表（表冠滚动 / 点按执行 / 右滑返回） */
     private RoundMorePage roundMorePage;
-    /** 表冠调音量的临时浮层与软件增益（0~1，1% 一档，避免手表系统音量档位过粗） */
+    /** 表冠调系统媒体音量的临时浮层；播放器内部固定 100% */
     private RoundVolumeOverlay volumeOverlay;
-    private float volumeGain = 1f;
 
     private IjkMediaPlayer player;
     /** 当前候选地址的本机回环代理（绕开 IJK wolfSSL 对部分音频 CDN 的握手失败） */
@@ -231,17 +230,13 @@ public class MusicPlayerActivity extends BaseActivity {
         pagePlay = findViewById(R.id.pagePlay);
         pageLyric = findViewById(R.id.pageLyric);
         crownHint = findViewById(R.id.crownHint);
-        volumeGain = VolumeGainPanel.currentGain();
         View volumeRoot = findViewById(R.id.volumeOverlay);
         if (volumeRoot != null) volumeOverlay = new RoundVolumeOverlay(this, volumeRoot);
 
         applyRoundCoverSize();
 
-        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this, volumeGain,
-                gain -> {
-                    volumeGain = gain;
-                    applyVolumeGain();
-                }));
+        //音量按钮打开系统媒体音量面板；软件内部保持 100%
+        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
         if (btnPlayMode != null) btnPlayMode.setOnClickListener(v -> togglePlayMode());
         if (btnMore != null) btnMore.setOnClickListener(v -> showRoundMoreMenu());
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
@@ -342,25 +337,11 @@ public class MusicPlayerActivity extends BaseActivity {
             }
             return;
         }
-        // 第一页：软件增益 1% 一档（系统音量在手表上只有 16 档左右，做不到无极）
+        // 第一页：表冠一格 = 系统媒体音量一档；播放器内部固定 100%
         int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, RoundPlayerUi.VOLUME_AXIS_PER_STEP);
-        if (steps != 0) {
-            float next = RoundPlayerUi.nextGain(volumeGain, steps);
-            if (next != volumeGain) {
-                volumeGain = next;
-                VolumeGainPanel.persist(volumeGain);
-                applyVolumeGain();
-            }
-        }
-        if (volumeOverlay != null) volumeOverlay.onAxis(axis, volumeGain);
-    }
-
-    private void applyVolumeGain() {
-        if (player == null) return;
-        try {
-            player.setVolume(volumeGain, volumeGain);
-        } catch (Throwable ignored) {
-        }
+        int percent = steps == 0 ? VolumeGainPanel.currentPercent() : VolumeGainPanel.stepLevels(steps);
+        if (percent < 0) percent = VolumeGainPanel.currentPercent();
+        if (volumeOverlay != null) volumeOverlay.onAxis(axis, percent);
     }
 
     private void scrollRoundLyric(int steps) {
@@ -652,8 +633,9 @@ public class MusicPlayerActivity extends BaseActivity {
                 cancelStartupWatchdog();
                 prepared = true;
                 loading = false;
+                //软件内部固定 100%，实际音量由系统媒体音量控制
                 try {
-                    mediaPlayer.setVolume(volumeGain, volumeGain);
+                    mediaPlayer.setVolume(1f, 1f);
                 } catch (Throwable ignored) {
                 }
                 try {
