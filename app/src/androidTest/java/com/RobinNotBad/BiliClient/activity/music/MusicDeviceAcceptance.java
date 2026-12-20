@@ -30,7 +30,7 @@ import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 /** Test APK only: genuine deep link, API parser, Activity UI, candidate recovery, loopback proxy and IJK. */
 public final class MusicDeviceAcceptance {
     private static final String ISSUED="https://au-fixture.bilivideo.com/";
-    static MockWebServer origin;
+    static String originBase;
     static volatile FixturePage opened;
     static final AtomicInteger remaps=new AtomicInteger();
     public static final class FixturePage extends MusicPlayerActivity {
@@ -42,9 +42,16 @@ public final class MusicDeviceAcceptance {
         @Override protected DashPlaybackProxy openMediaProxy(String selected) throws IOException {
             if (!(ISSUED+"first").equals(selected) && !(ISSUED+"second").equals(selected))
                 throw new AssertionError("unexpected resolved AU address");
-            remaps.incrementAndGet();
-            // Only this single destination is replaced, after production code has parsed it.
-            return super.openMediaProxy(origin.url("/"+selected.substring(ISSUED.length())).toString());
+            // MockWebServer.url() reverse-resolves the loopback host; never call it on the UI thread.
+            // Only this destination is replaced, after production code has parsed it.
+            try {
+                DashPlaybackProxy proxy=super.openMediaProxy(originBase+selected.substring(ISSUED.length()));
+                remaps.incrementAndGet();
+                return proxy;
+            } catch (IOException | RuntimeException e) {
+                android.util.Log.e("AU-QA", "failed to create fixture proxy: "+e.getClass().getSimpleName());
+                throw e;
+            }
         }
     }
     private static Field field(Class<?> c,String n) throws Exception {
@@ -64,7 +71,7 @@ public final class MusicDeviceAcceptance {
         check(track.size()>0 && track.size()<4*1024*1024
                 && track.size()==Long.parseLong(args.getString("fixtureBytes")),
                 "invalid or truncated fixture, bytes="+track.size());
-        origin=new MockWebServer();opened=null;remaps.set(0);
+        MockWebServer origin=new MockWebServer();opened=null;remaps.set(0);
         AtomicInteger first=new AtomicInteger(),second=new AtomicInteger(),leaks=new AtomicInteger();
         AtomicInteger songApi=new AtomicInteger(),streamApi=new AtomicInteger(),lyricApi=new AtomicInteger();
         origin.setDispatcher(new okhttp3.mockwebserver.Dispatcher(){
@@ -91,6 +98,7 @@ public final class MusicDeviceAcceptance {
             }
         });
         origin.start(InetAddress.getByName("127.0.0.1"),0);
+        originBase="http://127.0.0.1:"+origin.getPort()+"/";
         @SuppressWarnings("unchecked")
         AtomicReference<OkHttpClient> slot=(AtomicReference<OkHttpClient>)field(NetWorkUtil.class,"INSTANCE").get(null);
         OkHttpClient old=slot.getAndSet(new OkHttpClient.Builder().addInterceptor(chain->{
