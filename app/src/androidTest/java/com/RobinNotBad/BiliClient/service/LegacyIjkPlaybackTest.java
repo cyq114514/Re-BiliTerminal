@@ -30,7 +30,8 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         int code = Activity.RESULT_CANCELED;
         try {
             waitForIdleSync(); // Application.attachBaseContext installs the target's secondary DEX files.
-            if ("1".equals(arguments.getString("indexedFixture")) || arguments.getString("episodeFixture") != null) {
+            if ("1".equals(arguments.getString("indexedFixture")) || arguments.getString("episodeFixture") != null
+                    || arguments.getString("ugcMirrorFixture") != null) {
                 // The target's MultiDexApplication mounts only the target APK. Dalvik also
                 // needs the instrumentation APK's secondary DEX where the pixel probe lives.
                 if (Build.VERSION.SDK_INT < 21) {
@@ -40,6 +41,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
                 }
                 // Resolve only after the test and target DEX files are visible.
                 Class<?> audit = getClass().getClassLoader().loadClass(
+                        arguments.getString("ugcMirrorFixture") != null ? "com.RobinNotBad.BiliClient.activity.player.UgcMirrorDeviceAcceptance" :
                         arguments.getString("episodeFixture") != null ? "com.RobinNotBad.BiliClient.source.play.EpisodeFrameAcceptance" : "com.RobinNotBad.BiliClient.service.dashqa.FixtureDecoder");
                 String evidence = (String) audit.getMethod("run", Instrumentation.class, Bundle.class)
                         .invoke(null, this, arguments);
