@@ -92,13 +92,15 @@ final class KitkatPullRefreshAcceptance {
             });
             check(callbacks.get() == 0, "expected exactly one initial feed GET, got " + (callbacks.get() + 1));
             status("scale=" + scale + " viewport=" + box + " stockDistance=" + stockDistance);
+            // Stay clear of KitKat immersive-mode system-bar reveal areas. All paired
+            // baseline/candidate pulls travel the same 66% of the actual reachable viewport.
             // The offline error/empty case uses the regular (non-nested) touch path.
             Bitmap before = screenshot("idle");
-            pull(.03f, .69f);
+            pull(.20f, .86f);
             awaitCount(1);
             verifyIndicator(before);
             // A second drag while still refreshing must not start a second callback.
-            pull(.03f, .69f);
+            pull(.20f, .86f);
             check(callbacks.get() == 1, "duplicate callback while refreshing");
             before.recycle();
             settle();
@@ -123,7 +125,7 @@ final class KitkatPullRefreshAcceptance {
             point(box.centerX(), box.top + box.height() / 3);
             idle();
             check(taps.get() == 1 && callbacks.get() == 1, "list tap was intercepted");
-            pull(.03f, .90f);
+            pull(.21f, .96f);
             awaitCount(2);
             settle();
 
@@ -134,7 +136,7 @@ final class KitkatPullRefreshAcceptance {
                 refresh.setDistanceToTriggerSync(stockDistance);
             });
             idle();
-            pull(.03f, .69f);
+            pull(.20f, .86f);
             idle();
             int reference = callbacks.get() - 2;
             status("emptyGestureTravel=" + Math.round(box.height() * .66f)
@@ -268,7 +270,16 @@ final class KitkatPullRefreshAcceptance {
     private void input(long down, int action, int x, int y) {
         MotionEvent e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
         e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-        try { inst.sendPointerSync(e); } finally { e.recycle(); }
+        try { inst.sendPointerSync(e); }
+        catch (SecurityException error) {
+            android.view.accessibility.AccessibilityNodeInfo active = inst.getUiAutomation().getRootInActiveWindow();
+            try {
+                String pkg = active == null ? "(none)" : String.valueOf(active.getPackageName());
+                ui(() -> status("rejected input at " + x + "," + y + " action=" + action
+                        + " targetFocus=" + page.hasWindowFocus() + " activePackage=" + pkg));
+            } finally { if (active != null) active.recycle(); }
+            throw error; // Never obtain INJECT_EVENTS permission or inject into another app.
+        } finally { e.recycle(); }
     }
     private void verifyIndicator(Bitmap before) throws Exception {
         final Rect circle = new Rect();
