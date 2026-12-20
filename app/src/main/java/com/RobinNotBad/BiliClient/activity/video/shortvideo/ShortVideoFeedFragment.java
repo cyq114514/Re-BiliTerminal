@@ -148,6 +148,9 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private boolean forceSoftDecode = false;
     /** 首帧是否已经真的画出来了（MEDIA_INFO_VIDEO_RENDERING_START） */
     private boolean firstFrameShown = false;
+    private ShortVideoFeedApi.StreamResult activeStream;
+    private int activeRequestQuality;
+    private boolean mayResolveAgainBeforeFirstFrame;
 
     /** 实验性预缓冲（实验室开关 short_video_prebuffer）：下一条的第二播放器实例，
      * 不挂 Surface 只 prepare；翻页命中则直接换实例，任何异常回落常规起播路径 */
@@ -587,6 +590,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         //状态与提示必须先按"已出画"处理，holder 相关的 UI 才做空判断。
         cancelWatchdog();
         firstFrameShown = true;
+        mayResolveAgainBeforeFirstFrame = false;
         hidePlayHint();
         setStatus("首帧已出 aid=" + (currentItem() == null ? 0 : currentItem().aid));
         ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
@@ -742,15 +746,22 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     private void playCurrent(int position, int quality) {
+        mayResolveAgainBeforeFirstFrame = true;
+        activeRequestQuality = quality;
+        resolveCurrent(position, quality, null, null);
+    }
+
+    private void resolveCurrent(int position, int quality, List<String> exhausted, String failure) {
         final ShortVideoStreamRequests session = streamRequests;
         if (session == null || position < 0 || position >= items.size()) return;
+        activeStream = null;
         ShortVideoItem item = items.get(position);
         ShortVideoStreamRequests.Key key = streamKey(item, quality);
         candidateIndex = 0;
         softDecodeTried = false;
         forceSoftDecode = false;
         firstFrameShown = false;
-        showPlayHint("正在加载…");
+        showPlayHint(exhausted == null ? "正在加载…" : "正在重新获取播放地址…");
         ShortVideoPagerAdapter.Holder holder = holderAt(position);
         if (holder != null) holder.setBuffering(true);
         setStatus("取流中 aid=" + item.aid + " cid=" + item.cid);
@@ -766,8 +777,19 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 MsgUtil.showMsg("获取播放地址失败");
                 return;
             }
+            activeStream = result;
             result.applyTo(item);
-            if (!trySwapPrebuffer(position, key)) startPlayback(item, position);
+            if (exhausted != null) {
+                // A new playurl response can repeat the same expired CDN URLs. Never
+                // spin on those automatically; explicit retry still obtains fresh URLs.
+                if (item.videoUrlList.isEmpty()) item.videoUrlList.add(item.videoUrl);
+                item.videoUrlList.removeAll(exhausted);
+                if (item.videoUrlList.isEmpty()) {
+                    showTerminalPlaybackFailure(failure);
+                    return;
+                }
+            }
+            if (exhausted != null || !trySwapPrebuffer(position, key)) startPlayback(item, position);
         });
     }
 
@@ -1057,9 +1079,9 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         }
         showPlayHint("准备中…");
         setStatus("准备中 aid=" + item.aid + " 候选#" + (candidateIndex + 1)
-                + (forceSoftDecode ? " 软解" : " 硬解") + "\n" + abbreviate(playUrl));
+                + (forceSoftDecode ? " 软解" : " 硬解"));
         Logu.d(TAG, "prepare aid=" + item.aid + " cand=" + candidateIndex
-                + " soft=" + forceSoftDecode + " url=" + abbreviate(playUrl));
+                + " soft=" + forceSoftDecode);
         ShortVideoPagerAdapter.Holder holder = holderAt(position);
         if (holder != null) {
             holder.setBuffering(true);
@@ -1069,7 +1091,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     /**
-     * 这一次起播失败了。按「换线路 → 换软解 → 放弃」三级处理，<b>绝不自动跳下一条</b>。
+     * 这一次起播失败了。按「换线路 → 换软解 → 首帧前重新取流一次」处理，<b>绝不自动跳下一条</b>。
      *
      * <p>v1 是"一失败就自动跳下一条"，而同一条在 prepare 卡死时 native 实例还挂在 connect 上，
      * 下一条 reset() 复用它就会跟着卡住，于是连着几条一起判死——用户看到的是"满屏报错"。
@@ -1117,7 +1139,25 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             }, RETRY_DELAY_MS);
             return;
         }
-        //3) 都试完了：停在当前这条，等用户决定（点提示重试 / 上滑跳过）
+        // A prefetched URL can have expired before the first media byte arrives.
+        // Re-resolve once only, for the same video/part and requested quality. Do
+        // not auto-restart a video that had already produced a frame.
+        if (mayResolveAgainBeforeFirstFrame && activeStream != null && streamRequests != null) {
+            mayResolveAgainBeforeFirstFrame = false;
+            streamRequests.forget(activeStream);
+            List<String> exhausted = new ArrayList<>(item.videoUrlList);
+            if (exhausted.isEmpty()) exhausted.add(item.videoUrl);
+            resolveCurrent(position, activeRequestQuality, exhausted, reason);
+            return;
+        }
+        showTerminalPlaybackFailure(reason);
+    }
+
+    private void showTerminalPlaybackFailure(String reason) {
+        if (streamRequests != null) streamRequests.forget(activeStream);
+        activeStream = null;
+        ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
+        if (holder != null) holder.setBuffering(false);
         playToken++;   //已经换掉实例了，把它的迟到回调一并作废
         showPlayHint(reason + "，点击重试或上滑跳过");
         MsgUtil.showMsg("这条视频播不了，点提示可以重试");
@@ -1157,11 +1197,6 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             }
         };
         handler.postDelayed(watchdog, delayMs);
-    }
-
-    private static String abbreviate(String url) {
-        if (url == null) return "";
-        return url.length() > 90 ? url.substring(0, 90) + "…" : url;
     }
 
     /**
@@ -1688,6 +1723,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         playToken++;
         if (streamRequests != null) streamRequests.close();
         streamRequests = null;
+        activeStream = null;
         cancelWatchdog();
         handler.removeCallbacksAndMessages(null);
         //先摘 Surface 再异步 release：release 可能被卡住的 native 读线程拖住，不能占着 UI 线程；

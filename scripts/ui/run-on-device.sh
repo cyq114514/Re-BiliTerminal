@@ -213,7 +213,7 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     adb shell -T "run-as $PKG sh -c 'cat > files/player-battery-audio-fixture.mp4'" \
         < "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
     rm -rf -- "$FIXTURE_DIR"
-    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest PlayerResourceGrowthDeviceTest)
+    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest PlayerResourceGrowthDeviceTest ShortVideoLoadDeviceTest)
     if [[ "${GITHUB_HEAD_REF:-}" == fix/live-verified-java-recovery && "$UI_DEVICE_ID" == small-phone ]]; then
         stage "play live FLV and sliding HLS through verified Java recovery"
         bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-recovery"
