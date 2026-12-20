@@ -3354,8 +3354,15 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         } else {
             int hardware = hardwareDecodeEnabled() ? 1 : 0;
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", hardware);
-            if (IjkBackend.supportsDash() && dashAudio != null)
+            if (IjkBackend.supportsDash() && dashAudio != null) {
                 ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-hevc", hardware);
+                // IJK 在选择硬解管线前就打开 FFmpeg 解码器。仅限制该实例的视频解码线程。
+                int threads = DashDecoderPolicy.videoThreads(actualQuality, currentQuality, hardware != 0);
+                if (threads > 0) {
+                    ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "threads:v", threads);
+                    Logu.i("ijk-load", "4K DASH 请求硬解，FFmpeg threads:v=" + threads);
+                }
+            }
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
         }
 
