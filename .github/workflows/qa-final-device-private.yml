@@ -51,54 +51,13 @@ jobs:
           rm -f "$tmp/release.jks"
           "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$apk" > "$tmp/signature.txt"
           awk '/^Signer #1 certificate SHA-256 digest:/ { print "Signer SHA-256: " tolower($NF) }' "$tmp/signature.txt"
-          grep -iqE '^Signer #1 certificate SHA-256 digest:[[:space:]]*8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75[[:space:]]*
+          grep -iqE '^Signer #1 certificate SHA-256 digest:[[:space:]]*8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75[[:space:]]*$' "$tmp/signature.txt" || { echo "::error::Official signing certificate did not match"; exit 1; }
           "$bt/aapt" dump badging "$apk" > "$tmp/badging"
           pkg="$(grep '^package: ' "$tmp/badging")"
           printf '%s\n' "$pkg"
           for marker in "name='com.RobinNotBad.BiliClient.re'" "versionCode='20261214'" "versionName='1.5.2'"; do
             [[ "$pkg" == *"$marker"* ]] || { echo "::error::Unexpected package or version"; exit 1; }
           done
-          grep -F "sdkVersion:'19'" "$tmp/badging"
-          grep -F "native-code: 'armeabi-v7a'" "$tmp/badging"
-          cat > "$tmp/recipient.pem" <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIELzCCApegAwIBAgIUE5/3icH9jNpqgTk9Lxl6FmvXJKYwDQYJKoZIhvcNAQEL
-          BQAwJzElMCMGA1UEAwwcUmVCaWxpIHByaXZhdGUgdGVzdCB0cmFuc2ZlcjAeFw0y
-          NjEyMjAwNDU0NDJaFw0yNjEyMjIwNDU0NDJaMCcxJTAjBgNVBAMMHFJlQmlsaSBw
-          cml2YXRlIHRlc3QgdHJhbnNmZXIwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGK
-          AoIBgQCa2cFEhM0jPs1gCrQtl5f51fiykck+IqORvj1h3ThWALUGWbfEccZ6l3rP
-          mPlG4z4WJe+Ma3AA/X4738SzFodzf1N5ivekBcDJ3dQM0xSS4DCXFniOcVLSmj2D
-          OENFmdsgPkG4PfY3s8YYFQyqzmcTiPOtB4rnxSAFLPMMAykHy47TAfNaxb1XDy7w
-          FoEcWzMdbNqRVn+uPPJQLfqT/fLDH1qDskcWKS2NuMmGFub8d5xJCTO68YK72LDx
-          ZThizYBzUV0GBX9eGos2OTLmCQzCb1wrLq/Mxiv3iSW+oQYP1FUr/c0cMFweSRgc
-          jggXGCrnQL0Q6B8vBnNq0eGUiX+jcKw7TGtOCwKUN9cnCK1kfr51IwGE+z2q50cp
-          xxI4DeNogPLeNJZGFnWCSheqjqQulE9jRLCwcdlGJiJkK6lJ15nF4BIuac2nAZGG
-          f79UIUtxPtdd8nhd5QTHy9mchNrXkrf70Bj0NppdGKoh/Hg5QdPoHENegBqfnWrj
-          /uuVxgcCAwEAAaNTMFEwHQYDVR0OBBYEFM+qx7jIOmdQmrAA1X06GVgOaFOXMB8G
-          A1UdIwQYMBaAFM+qx7jIOmdQmrAA1X06GVgOaFOXMA8GA1UdEwEB/wQFMAMBAf8w
-          DQYJKoZIhvcNAQELBQADggGBAEpPvt6KmaYfkJcCIZf8F4eninxyWyZlZ9SM0A1l
-          2BgUbn5yVsfw8rrHWosq1WXJALS5XVFY0nAizz5fhkUOR01YUXE5+SE6/n2spNEl
-          222pWPPclyt+b/MLhcJEGu5SDM/H+5iXvKF+lwhXDqliq85czG57g3ZqzEy/2Xdm
-          bX3wl3ILceINtAkc2U17Kuuwky1CHHsYRVRDj/wZsFn5HqUIVVZ5v+tM4vs6DjkI
-          CEMPVKZWYuD9fl6hBt0ZjTvTSwxZlRqOJeIiXzkjgLllSolv8DgaErXQGNXINhIU
-          6+wcRc8/OoEnPmohdJ6TS5EEa+IKeMUYrvG3ht6m6pKnmQCAchwm6539hvWQKC4D
-          gQsmtXJPI2ZtlzJvJQbS2FsbSKos056RTb9jXDywIqKdoEfAwK27dypi+SpT0a/d
-          HBzx5ku/C5x2PVumq741Cat2GYq0sfV/YyDxDOfT16TklYcwoLAICe3Zm3OQO8eX
-          w1h21iD3KfNsDeP1AHY7neiHcw==
-          -----END CERTIFICATE-----
-          CERT
-          sha256sum "$apk"
-          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -out "$RUNNER_TEMP/final-68d26a8-qa.cms" -outform DER "$tmp/recipient.pem"
-          test -s "$RUNNER_TEMP/final-68d26a8-qa.cms"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: final-68d26a8-private-encrypted
-          path: ${{ runner.temp }}/final-68d26a8-qa.cms
-          retention-days: 1
-          if-no-files-found: error
- "$tmp/signature.txt" || { echo "::error::Official signing certificate did not match"; exit 1; }
-          "$bt/aapt" dump badging "$apk" > "$tmp/badging"
-          grep -F "package: name='com.RobinNotBad.BiliClient.re' versionCode='20261214' versionName='1.5.2'" "$tmp/badging"
           grep -F "sdkVersion:'19'" "$tmp/badging"
           grep -F "native-code: 'armeabi-v7a'" "$tmp/badging"
           cat > "$tmp/recipient.pem" <<'CERT'
