@@ -312,7 +312,10 @@ public final class IndexedDashCore implements Closeable {
                 try {workers.execute(() -> serve(socket));}
                 catch(RejectedExecutionException busy){peers.remove(socket);socket.close();media.event("worker_busy",false,0,0,0,0);}
             }
-        } catch(IOException ignored) {} finally {close();}
+        } catch(IOException ignored) {} finally {
+            close();
+            releaseOnListenerExit();
+        }
     }
     private static String line(InputStream in) throws IOException {
         StringBuilder s=new StringBuilder();
@@ -563,23 +566,24 @@ public final class IndexedDashCore implements Closeable {
         } finally {if(tail!=null) synchronized(tail){if(!tail.done)tail.finish(null);}}
     }
 
-    /** Response.close can drain TLS; cancel in a worker and never close an upstream body on a UI callback. */
+    /** Wake the existing acceptor to clean up I/O; no new thread is needed during an OOM. */
     @Override public void close() {
         if(!closing.compareAndSet(false,true))return;
-        if(parallel!=null)parallel.close();
-        try {
-            new Thread(this::releaseOwnedResources,"indexed-dash-release").start();
-        } catch (Throwable threadFailure) {
-            //线程创建失败（如 pthread_create OOM）：不能因为 closing 已置位就漏掉资源关闭。
-            releaseOwnedResources();
-        }
-    }
-    private void releaseOwnedResources() {
         try{server.close();}catch(IOException ignored){}
-        Socket[] snapshot; synchronized(peers){snapshot=peers.toArray(new Socket[0]);}
-        for(Socket sock:snapshot)try{sock.close();}catch(IOException ignored){}
-        vf.cancel(true);af.cancel(true);index.close();media.close();
-        videoStart.close();audioStart.close();
-        workers.shutdownNow();prep.shutdownNow();
+    }
+
+    /** Runs on the acceptor, never on a UI callback. Do not drain upstream bodies here. */
+    private void releaseOnListenerExit() {
+        synchronized(peers) {
+            for (Socket peer : peers) try{peer.close();}catch(IOException ignored){}
+        }
+        vf.cancel(true);af.cancel(true);
+        try {
+            index.close();media.close();
+            videoStart.close();audioStart.close();
+        } finally {
+            workers.shutdownNow();prep.shutdownNow();
+            if(parallel!=null)parallel.close();
+        }
     }
 }

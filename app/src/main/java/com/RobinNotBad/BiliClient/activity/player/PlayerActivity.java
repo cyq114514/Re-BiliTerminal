@@ -3827,7 +3827,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         ijkPlayer.setScreenOnWhilePlaying(true);
         IjkMediaPlayer preparing = ijkPlayer;
         try {
-            preparing.prepareAsync();
+            if (!startup.submitNativePrepare(preparing::prepareAsync)) {
+                if (isLiveMode) closeLiveDanmaku();
+                showSourceError("播放器资源不足");
+                Logu.e("ijk-load", "native_prepare_resource_failure");
+                return;
+            }
         } catch (IllegalStateException e) {
             if (liveRouteAttempt == null) throw e;
             liveStartupFailed(preparing, "直播初始化失败");

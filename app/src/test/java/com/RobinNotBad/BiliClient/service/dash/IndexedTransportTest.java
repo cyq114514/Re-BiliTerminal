@@ -24,6 +24,26 @@ public final class IndexedTransportTest {
         try(IndexedTransport.Reply ignored=c.open(t,0,1)){fail("expected failure");}catch(IOException expected){}
         assertTrue(c.active.isEmpty());
     }
+    @Test public void closingIndexedCoreWakesExistingListenerAndReleasesWorkers() throws Exception {
+        IndexedDashCore.Track track = new IndexedDashCore.Track(
+                Collections.singletonList("https://mirror.example/movie"), 100000, "", "", "");
+        OkHttpClient fake = new OkHttpClient.Builder()
+                .addInterceptor(chain -> { throw new IOException("offline fixture"); }).build();
+        try (IndexedDashCore core = new IndexedDashCore(track, track, 60000, null, fake, POLICY);
+             java.net.Socket peer = new java.net.Socket("127.0.0.1", core.server.getLocalPort())) {
+            peer.setSoTimeout(5000);
+            core.close();
+            core.close();
+            assertTrue(core.server.isClosed());
+            assertTrue(core.prep.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(core.workers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+            // A queued connection can reset instead of returning EOF when the listener closes.
+            try { assertEquals(-1, peer.getInputStream().read()); }
+            catch (java.net.SocketException reset) { /* also closed */ }
+            assertTrue(core.index.active.isEmpty());
+            assertTrue(core.media.active.isEmpty());
+        }
+    }
     @Test public void pooledRetryCannotCoverTlsTimeoutOrInvalidMedia() {
         assertTrue(IndexedTransport.staleSocket(new java.net.SocketException("closed")));
         assertTrue(IndexedTransport.staleSocket(new IOException("read",new java.io.EOFException())));
