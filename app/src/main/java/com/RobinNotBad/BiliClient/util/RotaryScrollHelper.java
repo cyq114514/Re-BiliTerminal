@@ -172,6 +172,61 @@ public final class RotaryScrollHelper {
         return scrollRange >= 0 && scrollOffset >= scrollRange; // 底部继续下滚 → 上拉加载
     }
 
+    /**
+     * 表冠「过冲累积」判据（用户反馈：到边缘后仍无法触发刷新；改用「滚到边缘后继续拨、
+     * 过冲超过阈值」的手感，与手表的「用力拨到底再触发」一致）。纯函数供单测。
+     *
+     * <p>设计：在边缘时（顶部 dy<0 offset<=0 / 底部 dy>0 offset>=range），把本次表冠的
+     * 绝对滚动量累加进 {@code accumulated}；一旦 {@code accumulated >= threshold} 就触发
+     * 刷新。不在边缘或方向朝内时，调用方应把累积清零（见
+     * {@link #resetOverflowWhenLeavingEdge(int, int, int)}）。
+     *
+     * @param dy 表冠滚动方向像素量
+     * @param scrollOffset 当前滚动位置
+     * @param scrollRange 当前容器还可向下滚动的最大距离
+     * @param refreshCapable 页面是否可刷新
+     * @param accumulated 已累积的过冲量
+     * @param threshold 触发阈值（像素），必须 >0
+     * @return 累积后的过冲量；达到阈值时调用方触发刷新并清零
+     */
+    public static int accumulateEdgeOverflow(int dy, int scrollOffset, int scrollRange,
+                                             boolean refreshCapable, int accumulated, int threshold) {
+        if (!refreshCapable || threshold <= 0 || dy == 0) return accumulated;
+        boolean pastTop = dy < 0 && scrollOffset <= 0;                 // 顶部继续上滚
+        boolean pastBottom = dy > 0 && scrollRange >= 0 && scrollOffset >= scrollRange; // 底部继续下滚
+        if (!pastTop && !pastBottom) return accumulated;
+        return accumulated + Math.abs(dy);
+    }
+
+    /** 过冲量是否达到触发阈值（纯函数）。 */
+    public static boolean overflowReached(int accumulated, int threshold) {
+        return threshold > 0 && accumulated >= threshold;
+    }
+
+    /**
+     * 读取并夹取用户自定义的表冠边缘刷新阈值（纯函数供单测）。
+     * 用户在设置页输入任意整数，越界或 0 一律回落到默认值，避免过小（一拨就刷新）或
+     * 过大（永远触发不了）导致手感异常。
+     *
+     * @param raw 用户原始输入
+     * @return 夹取到 [MIN, MAX] 的阈值；raw<=0 时返回默认值
+     */
+    public static int clampCrownRefreshThreshold(int raw) {
+        if (raw <= 0) return com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_DEFAULT;
+        return Math.max(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_MIN,
+                Math.min(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_MAX, raw));
+    }
+
+    /**
+     * 离开边缘或方向反转时是否应清零过冲累积（纯函数）。
+     * 判据：不在可刷新的边缘继续朝外滚（即 {@link #shouldRefreshAtScrollEdge} 为 false）
+     * 时清零，避免「滚到顶→反向滚一点→再滚回顶」把两次独立过冲累加起来误触发。
+     */
+    public static boolean resetOverflowWhenLeavingEdge(int dy, int scrollOffset,
+                                                       int scrollRange, boolean refreshCapable) {
+        return !shouldRefreshAtScrollEdge(dy, scrollOffset, scrollRange, refreshCapable);
+    }
+
     /** 读取 View 当前的竖直滚动位置（供「滚动前后对比判断是否到边缘」用）。 */
     public static int verticalScrollOffset(View v) {
         if (v == null) return 0;

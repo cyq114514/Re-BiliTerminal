@@ -16,7 +16,7 @@ public final class PlayerLayout {
     };
     public static final String[] NAMES = {"快退", "倍速", "快进", "弹幕", "旋转", "更多",
             "清晰度", "音量减", "播放", "音量加", "分 P"};
-    public static final int[] ICONS = {R.drawable.arrow_back, R.drawable.icon_speed_qookie,
+    public static final int[] ICONS = {R.drawable.ic_arrow_back_centered, R.drawable.icon_speed_qookie,
             R.drawable.arrow_forward, R.drawable.icon_danmaku_toggle, R.drawable.icon_rotate,
             R.drawable.icon_more_square, R.drawable.icon_menu, R.drawable.icon_sound_cut,
             R.drawable.player_icon_play, R.drawable.icon_sound_add, R.drawable.icon_folder};

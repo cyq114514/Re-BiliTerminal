@@ -61,6 +61,27 @@ public class MsgVideoLinkResolverTest {
     }
 
     @Test
+    public void isVideoLinkMatchesResolveSemantics() {
+        //视频链接判定需与 resolve 一致：BV/av/完整视频 URL 命中，普通链接/短链不命中。
+        assertTrue(MsgVideoLinkResolver.isVideoLink("https://example.com/video/BV1xx411c7mD?p=2"));
+        assertTrue(MsgVideoLinkResolver.isVideoLink("BV1GJ411x7h7"));
+        assertTrue(MsgVideoLinkResolver.isVideoLink("av170001"));
+        assertFalse(MsgVideoLinkResolver.isVideoLink("https://example.com/foo"));
+        assertFalse(MsgVideoLinkResolver.isVideoLink("https://b23.tv/abc123")); //短链无法离线解析
+        assertFalse(MsgVideoLinkResolver.isVideoLink("nav12345"));
+        assertFalse(MsgVideoLinkResolver.isVideoLink(null));
+    }
+
+    @Test
+    public void dialogCopyIsStable() {
+        //弹窗文案是用户明确要求，钉死防止回退。
+        assertEquals("请勿相信任何不明链接，避免上当受骗", MsgVideoLinkResolver.WARN_UNKNOWN_LINK);
+        assertEquals("用浏览器打开", MsgVideoLinkResolver.ACTION_OPEN_BROWSER);
+        assertEquals("去看看", MsgVideoLinkResolver.ACTION_GO_WATCH);
+        assertEquals("取消", MsgVideoLinkResolver.ACTION_CANCEL);
+    }
+
+    @Test
     public void linkColorUsesTertiaryToDifferFromPrimary() {
         //自己发的气泡是 primary 底，链接若用 primary 会「隐身」；须取三级强调色错开。
         int primary = 0xFFFE679A;

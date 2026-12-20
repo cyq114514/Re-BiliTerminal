@@ -132,6 +132,11 @@ public class WheelMenuView extends View {
         void onCancel();
         default void onSwipeBack() { onCancel(); }
         default void onItemLongClick(String key) {}
+        /**
+         * 槽位点击：index 是轮盘上的位置（0..7），key 是当前该位置的按钮。
+         * 供排序预览按「位置」重选按钮用；默认空实现，普通菜单消费者无需关心。
+         */
+        default void onSlotClick(int index, String key) {}
     }
 
     private final List<WheelItem> items = new ArrayList<>();
@@ -410,24 +415,27 @@ public class WheelMenuView extends View {
 
     /**
      * 表冠「滚动按钮」：整盘绕中心旋转一格（按钮位置跟着转），dir>0 顺转、dir<0 倒转。
-     * 动画在未归一化的连续角上插值，避免 -45° 被归一化成 315° 导致倒转时正向绕一大圈。
+     *
+     * <p>关键修复（用户反馈「顺时针永远滚不过去、会跳回来」）：旋转角必须在<b>不归一化</b>的
+     * 连续角上累加和插值。此前每帧都把角度 normalize 到 [0,360)，当连续顺时针从 315° 累加
+     * 跨过 360° 时，目标角被 snapRotation 折回 0°/45°，from=360-ε 而 to=45，ValueAnimator
+     * 于是「反向倒退」一大圈——视觉上就是滚到某点就跳回、永远过不去。现在 wheelRotation
+     * 保留连续值（可为负、可超 360），绘制/命中的 cos/sin 与取模天然处理任意角度。
      */
     public boolean crownRoll(int dir) {
         if (dir == 0) return false;
         int n = Math.min(items.size(), BUTTON_COUNT);
         if (n <= 0) return false;
-        //自动对齐：始终以当前已对齐角为基准 + 一整格，绝不从动画中间值累加上去，
-        //避免连续快速拨动把角度累加成非整数倍、最终停在错位角度。
-        float aligned = snapRotation(wheelRotation);
+        //在连续角上 +/− 一整格，绝不经 snapRotation/归一化折返，避免跨 360° 时反向跳回。
         float from = wheelRotation;
-        float to = aligned + (dir > 0 ? CROWN_ROLL_STEP : -CROWN_ROLL_STEP);
+        float to = wheelRotation + (dir > 0 ? CROWN_ROLL_STEP : -CROWN_ROLL_STEP);
         if (rotationAnimator != null) {
             rotationAnimator.cancel();
             rotationAnimator = null;
         }
         int dur = DesignTokens.duration(200);
         if (dur <= 0) {
-            wheelRotation = normalizeRotation(to);
+            wheelRotation = to;
             invalidate();
             return true;
         }
@@ -436,25 +444,29 @@ public class WheelMenuView extends View {
             rotationAnimator.setDuration(dur);
             rotationAnimator.setInterpolator(new DecelerateInterpolator());
             rotationAnimator.addUpdateListener(a -> {
-                wheelRotation = normalizeRotation((float) a.getAnimatedValue());
+                wheelRotation = (float) a.getAnimatedValue(); //连续角，不归一化
                 invalidate();
             });
             rotationAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
                 @Override public void onAnimationEnd(android.animation.Animator a) {
-                    //动画结束吸附到最近的 45° 整格，保证按钮永远对齐槽位
-                    wheelRotation = normalizeRotation(to);
+                    wheelRotation = to; //落在连续整格角，按钮永远对齐槽位
                     invalidate();
                 }
             });
             rotationAnimator.start();
         } catch (RuntimeException ignored) {
-            wheelRotation = normalizeRotation(to);
+            wheelRotation = to;
             invalidate();
         }
         return true;
     }
 
-    /** 把任意角度吸附到最近的 STEP_ANGLE 整数倍（纯函数供单测）。 */
+    /**
+     * 把任意角度吸附到最近的 STEP_ANGLE 整数倍（纯函数供单测）。
+     *
+     * <p>注意：此函数<b>只供测试/显示归一口径</b>，绝不参与 crownRoll 的动画插值——
+     * 它把 360°→0° 的折返正是「顺时针跳回」的根因。
+     */
     static float snapRotation(float deg) {
         float step = Math.round(deg / STEP_ANGLE) * STEP_ANGLE;
         return normalizeRotation(step);
@@ -899,7 +911,10 @@ public class WheelMenuView extends View {
                 }
                 // 只有"按下与抬起都在同一按钮、且未进入长按"才算点击 → 跳转
                 if (clickedItem) {
-                    if (listener != null) listener.onItemClick(items.get(hit).key);
+                    if (listener != null) {
+                        listener.onItemClick(items.get(hit).key);
+                        listener.onSlotClick(hit, items.get(hit).key); //带位置的点击，供排序预览用
+                    }
                 } else if (clickedCancel) {
                     if (listener != null) listener.onCancel();
                 }

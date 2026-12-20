@@ -29,20 +29,31 @@ public class PrivateMsgLinkDialogTest {
     }
 
     @Test
-    public void videoLinkRequiresConfirmDialog() {
-        //视频链接不能再直接 enterVideoDetailPage 后 return（会跳过确认弹窗），
-        //跳转必须放在「跳转」按钮回调里，且标题区分「打开视频」。
+    public void videoLinkShowsTitleAndGoWatch() {
+        //视频链接/BV号：后台取标题 → 弹窗显示标题，动作「取消 / 去看看」。
         String src = readSource(REL);
-        assertTrue("视频链接应有「打开视频」确认标题", src.contains("video != null ? \"打开视频\" : \"链接\""));
-        assertTrue("跳转前需判定视频目标", src.contains("if (video != null) {"));
-        assertTrue("BV 跳转仍在（放在确认回调内）", src.contains(
-                "if (video.isBvid()) TerminalContext.getInstance().enterVideoDetailPage(ctx, video.bvid);"));
+        assertTrue("应联网取视频标题", src.contains("VideoInfoApi.getVideoInfo"));
+        assertTrue("弹窗标题用取到的标题", src.contains(".setTitle(shownTitle)"));
+        assertTrue("标题失败走兜底", src.contains("VIDEO_TITLE_FALLBACK"));
+        assertTrue("视频弹窗「去看看」动作", src.contains("ACTION_GO_WATCH"));
+        assertTrue("BV 跳转仍在（放在去看看回调内）", src.contains(
+                "TerminalContext.getInstance().enterVideoDetailPage(ctx, video.bvid);"));
+    }
+
+    @Test
+    public void unknownLinkWarnsAndOpensBrowser() {
+        //普通链接：显示安全警告，动作「取消 / 用浏览器打开」。
+        String src = readSource(REL);
+        assertTrue("普通链接应有安全警告标题", src.contains("WARN_UNKNOWN_LINK"));
+        assertTrue("用浏览器打开动作", src.contains("ACTION_OPEN_BROWSER"));
+        assertTrue("浏览器打开走 ACTION_VIEW", src.contains("new Intent(Intent.ACTION_VIEW"));
     }
 
     @Test
     public void everyLinkDialogHasCancelButton() {
         String src = readSource(REL);
-        assertTrue("弹窗必须有「取消」按钮", src.contains(".setNeutralButton(\"取消\", null)"));
+        assertTrue("两类弹窗都要有「取消」按钮", src.contains("ACTION_CANCEL, null"));
+        assertTrue("取消按钮出现在视频弹窗", src.contains("setNegativeButton("));
     }
 
     private static String readSource(String relPath) {

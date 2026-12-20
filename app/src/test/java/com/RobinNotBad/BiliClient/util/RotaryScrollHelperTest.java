@@ -61,4 +61,42 @@ public class RotaryScrollHelperTest {
         assertFalse(RotaryScrollHelper.shouldRefreshOnCrownEdge(0, null, true));
     }
 
+    @Test
+    public void accumulatedOverflowTriggersOnlyAfterThreshold() {
+        //用户自定义阈值 100：到顶部(dy<0,offset=0)每次累加 40
+        int t = 100;
+        org.junit.Assert.assertEquals(40,
+                RotaryScrollHelper.accumulateEdgeOverflow(-40, 0, 500, true, 0, t));
+        org.junit.Assert.assertEquals(80,
+                RotaryScrollHelper.accumulateEdgeOverflow(-40, 0, 500, true, 40, t));
+        org.junit.Assert.assertFalse(RotaryScrollHelper.overflowReached(80, t));
+        org.junit.Assert.assertEquals(120,
+                RotaryScrollHelper.accumulateEdgeOverflow(-40, 0, 500, true, 80, t));
+        org.junit.Assert.assertTrue(RotaryScrollHelper.overflowReached(120, t));
+        //不在边缘（offset 居中）不累加
+        org.junit.Assert.assertEquals(50,
+                RotaryScrollHelper.accumulateEdgeOverflow(-40, 200, 500, true, 50, t));
+        //页面不可刷新不累加
+        org.junit.Assert.assertEquals(50,
+                RotaryScrollHelper.accumulateEdgeOverflow(-40, 0, 500, false, 50, t));
+    }
+
+    @Test
+    public void crownRefreshThresholdIsClampedToSafeRange() {
+        int def = SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_DEFAULT;
+        int min = SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_MIN;
+        int max = SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_MAX;
+        //默认/合法值原样返回
+        org.junit.Assert.assertEquals(def, RotaryScrollHelper.clampCrownRefreshThreshold(def));
+        org.junit.Assert.assertEquals(150, RotaryScrollHelper.clampCrownRefreshThreshold(150));
+        org.junit.Assert.assertEquals(min, RotaryScrollHelper.clampCrownRefreshThreshold(min));
+        org.junit.Assert.assertEquals(max, RotaryScrollHelper.clampCrownRefreshThreshold(max));
+        //过小/为负/为 0 回落到默认（避免一拨就刷新）
+        org.junit.Assert.assertEquals(def, RotaryScrollHelper.clampCrownRefreshThreshold(0));
+        org.junit.Assert.assertEquals(def, RotaryScrollHelper.clampCrownRefreshThreshold(-10));
+        //越界夹取到边界
+        org.junit.Assert.assertEquals(min, RotaryScrollHelper.clampCrownRefreshThreshold(1));
+        org.junit.Assert.assertEquals(max, RotaryScrollHelper.clampCrownRefreshThreshold(99999));
+    }
+
 }

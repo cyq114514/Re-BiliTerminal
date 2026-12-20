@@ -63,6 +63,18 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
         crownMode.choiceValues = new int[]{0, 1, 2};
         list.add(crownMode);
 
+        //表冠边缘刷新阈值：到列表顶/底后继续拨、累积像素量超过此值才触发刷新，
+        //避免误触。默认 240（约 4~6 次拨动），越小越灵敏；越界自动夹取到 80~1200。
+        list.add(new SettingSection("input_int", "表冠边缘刷新阈值",
+                SharedPreferencesUtil.QOOKIE_CROWN_REFRESH_THRESHOLD,
+                "滚到列表边缘后继续拨动、累积超过此值才触发刷新（像素）；默认 "
+                        + SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_DEFAULT
+                        + "，越小越灵敏，允许 "
+                        + SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_MIN + "~"
+                        + SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_MAX
+                        + "，越界自动夹取",
+                String.valueOf(SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_DEFAULT)));
+
         //测33：原「菜单页豁免界面边距」开关已移除——qookie 主题启用时菜单页自动豁免边距与 density。
         //样式：开关式（switch_int 读写 int，开=1 扇叶式 / 关=0 轮盘式），不再让用户手输数值。
         //消费端 MenuActivity 仍按 int 读取，历史存过 1 的用户仍正确显示扇叶式。

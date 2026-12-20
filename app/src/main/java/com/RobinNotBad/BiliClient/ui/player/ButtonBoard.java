@@ -22,7 +22,7 @@ public final class ButtonBoard extends View {
         void drop(int index, int other, float x, float y);
     }
 
-    private static final int[] DIAL_ICONS = {R.drawable.arrow_back, R.drawable.icon_plus_qookie,
+    private static final int[] DIAL_ICONS = {R.drawable.ic_arrow_back_centered, R.drawable.icon_plus_qookie,
             R.drawable.icon_more_square, R.drawable.icon_sound_add, R.drawable.player_icon_play,
             R.drawable.icon_sound_cut, R.drawable.icon_plus_qookie, R.drawable.icon_lock};
     private final PlayerLayout defaultGeometry = new PlayerLayout();

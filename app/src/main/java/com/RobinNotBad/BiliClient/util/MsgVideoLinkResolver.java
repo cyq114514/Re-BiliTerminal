@@ -30,6 +30,17 @@ public final class MsgVideoLinkResolver {
 
     private MsgVideoLinkResolver() { }
 
+    /** 普通链接的安全提示文案：不明链接可能是钓鱼/诈骗，弹窗醒目提示。 */
+    public static final String WARN_UNKNOWN_LINK = "请勿相信任何不明链接，避免上当受骗";
+    /** 普通链接弹窗动作：用浏览器打开。 */
+    public static final String ACTION_OPEN_BROWSER = "用浏览器打开";
+    /** 视频链接弹窗动作：跳应用内视频详情。 */
+    public static final String ACTION_GO_WATCH = "去看看";
+    /** 两类弹窗的取消动作。 */
+    public static final String ACTION_CANCEL = "取消";
+    /** 视频标题请求失败时的兜底标题。 */
+    public static final String VIDEO_TITLE_FALLBACK = "视频";
+
     public static final class Result {
         /** 视频 BV 号；null 表示用 aid 跳转。 */
         public final String bvid;
@@ -61,6 +72,17 @@ public final class MsgVideoLinkResolver {
             }
         }
         return null;
+    }
+
+    /**
+     * 是否为可离线识别的视频链接（弹窗走「显示标题 + 去看看」流程）。
+     *
+     * <p>判定等价于 {@link #resolve(String)} 命中：完整的 bilibili 视频 URL、裸 BV/av 号都算；
+     * b23.tv 短链无法离线拿到 BV/av（需要重定向解析），归为普通链接走浏览器打开，
+     * 这样既安全又避免为了显示标题而额外请求网络。纯函数供单测。
+     */
+    public static boolean isVideoLink(String text) {
+        return resolve(text) != null;
     }
 
     /**

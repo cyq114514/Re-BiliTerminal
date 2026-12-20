@@ -1028,7 +1028,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case ACT_JUMP: return R.drawable.icon_jump_time;
             case ACT_INFO: return R.drawable.icon_info;
             case ACT_LOCK: return R.drawable.icon_lock;
-            case ACT_BACK: return R.drawable.arrow_back;
+            case ACT_BACK: return R.drawable.ic_arrow_back_centered; //居中版，避免圆形按钮里偏左
             case ACT_SPEED: return R.drawable.icon_speed_qookie;
             //分P选集图标改用旧版播放器资源 icon_folder（旧版 button_page_selector 用的就是它）
             case ACT_PAGE: return R.drawable.icon_folder;

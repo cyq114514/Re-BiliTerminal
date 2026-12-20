@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="11dp"
+    android:height="11dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 居中版返回箭头：原 arrow_back 的 path 只占 viewport 左半边（x∈[0,11.67]），
+         作为圆形按钮图标会明显偏左。这里将整段 path 沿 x 轴平移 +6.16，
+         使 x∈[6.16,17.83]、中心落到 viewport 中心 12，y 本身已居中。 -->
+    <path
+        android:fillColor="#ebe0e2"
+        android:pathData="M17.83,3.87L16.06,2.1 6.16,12l9.9,9.9 1.77,-1.77L9.7,12z" />
+</vector>
