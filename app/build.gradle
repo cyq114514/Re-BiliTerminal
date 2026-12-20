@@ -269,3 +269,25 @@ tasks.withType(Test).configureEach {
     dependsOn prepareRobolectricJars
     systemProperty 'robolectric.dependency.dir', robolectricJarDir.get().asFile.absolutePath
 }
+
+// ===== 本地构建产物归档 =====
+// 每次 assembleDebug / assembleRelease 后，把 APK 按版本号复制到仓库根 build/ 目录，便于直接取包。
+// 只新增复制任务：不改动 app/build/outputs 下原有产物与命名，不影响 CI 发版脚本。
+// 输出示例：build/ReBiliTerminal-v1.5.2-20261214-debug.apk
+def archiveVersionName = android.defaultConfig.versionName
+def archiveVersionCode = android.defaultConfig.versionCode
+['debug', 'release'].each { variant ->
+    def cap = variant.capitalize()
+    def archiveTask = tasks.register("archive${cap}Apk", Copy) {
+        dependsOn "package${cap}"
+        from(layout.buildDirectory.dir("outputs/apk/${variant}")) {
+            include "*.apk"
+        }
+        into rootProject.layout.buildDirectory
+        rename { "ReBiliTerminal-v${archiveVersionName}-${archiveVersionCode}-${variant}.apk" }
+    }
+    // assembleXxx 由 AGP 在稍后阶段创建，用 matching/configureEach 延迟绑定
+    tasks.matching { it.name == "assemble${cap}" }.configureEach {
+        finalizedBy archiveTask
+    }
+}
