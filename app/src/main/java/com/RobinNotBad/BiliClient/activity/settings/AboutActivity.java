@@ -17,6 +17,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
+import com.RobinNotBad.BiliClient.model.VersionCodename;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
@@ -26,6 +27,7 @@ import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.RobinNotBad.BiliClient.util.UpdateLog;
 import com.RobinNotBad.BiliClient.util.UpdateLogPreview;
+import com.RobinNotBad.BiliClient.util.VersionCodenames;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.request.RequestOptions;
@@ -116,6 +118,9 @@ public class AboutActivity extends BaseActivity {
             } catch (PackageManager.NameNotFoundException e) {
                 e.printStackTrace();
             }
+
+            //版本代号彩蛋入口：当前版本没有登记代号时整张卡隐藏
+            bindCodenameCard();
 
             List<ImageView> developerAvaterViews = new ArrayList<>() {{
                 add(findViewById(R.id.robinAvatar));
@@ -224,12 +229,14 @@ public class AboutActivity extends BaseActivity {
                 if (SharedPreferencesUtil.getBoolean("developer", false)) {
                     MsgUtil.showMsg("已关闭开发者模式！");
                     SharedPreferencesUtil.putBoolean("developer", false);
+                    bindCodenameCard();
                 } else {
                     eggClick_Dev++;
                     if (eggClick_Dev == 7) {
                         SharedPreferencesUtil.putBoolean("developer", true);
                         MsgUtil.showMsg("已启用开发者模式！");
                         eggClick_Dev = 0;
+                        bindCodenameCard();
                     }
                 }
             });
@@ -252,6 +259,35 @@ public class AboutActivity extends BaseActivity {
             MsgUtil.showText(getString(R.string.about_wolfssl_title), license.toString());
         } catch (IOException e) {
             MsgUtil.showMsg(getString(R.string.about_wolfssl_license_unavailable));
+        }
+    }
+
+    /**
+     * 绑定「版本代号」入口卡片：查 VersionCodenames 登记表，当前版本有代号才显示。
+     *
+     * <p>标题里的版本名取实际安装的版本。开发者模式下如果当前版本还没有代号，
+     * 可以预览最新一条代号（版本号还没走到那个周期时用来提前看效果），不改变正式规则。
+     * 任何一步出错都只是把卡片藏起来，不影响关于页其余内容。
+     */
+    private void bindCodenameCard() {
+        MaterialCardView card = findViewById(R.id.codename_card);
+        TextView title = findViewById(R.id.codename_card_title);
+        if (card == null || title == null) return;
+        try {
+            String versionName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            boolean developer = SharedPreferencesUtil.getBoolean("developer", false);
+            VersionCodename codename = VersionCodenames.forVersion(versionName, developer);
+            if (codename == null) {
+                card.setVisibility(View.GONE);
+                return;
+            }
+            title.setText(getString(R.string.about_codename_entry_title,
+                    getString(R.string.app_name), versionName, codename.name));
+            card.setVisibility(View.VISIBLE);
+            card.setOnClickListener(v -> startActivity(new Intent(this, VersionCodenameActivity.class)
+                    .putExtra(VersionCodenameActivity.EXTRA_CODENAME_NUMBER, codename.number)));
+        } catch (Throwable t) {
+            card.setVisibility(View.GONE);
         }
     }
 

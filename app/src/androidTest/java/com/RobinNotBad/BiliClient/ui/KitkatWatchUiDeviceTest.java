@@ -22,12 +22,18 @@ import android.graphics.drawable.Drawable;
 public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private boolean wheelOnly;
     private Bundle settingsArgs;
+    private Bundle recommendCardsArgs;
+    private Bundle codenameArgs;
 
     @Override public void onCreate(Bundle args) {
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
-        if (args != null && ("settings".equals(args.getString("suite"))
-                || "recommend-cards".equals(args.getString("suite")))) {
-            settingsArgs = args;
+        boolean settings = args != null && "settings".equals(args.getString("suite"));
+        boolean codename = args != null && "codename".equals(args.getString("suite"));
+        boolean recommendCards = args != null && "recommend-cards".equals(args.getString("suite"));
+        if (settings) settingsArgs = args;
+        if (codename) codenameArgs = args;
+        if (recommendCards) recommendCardsArgs = args;
+        if (settings || codename || recommendCards) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -39,8 +45,8 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            if (settingsArgs != null && "recommend-cards".equals(settingsArgs.getString("suite"))) {
-                new RecommendCardsAcceptance(this).run(settingsArgs);
+            if (recommendCardsArgs != null) {
+                new RecommendCardsAcceptance(this).run(recommendCardsArgs);
                 result.putString("stream", "PASS recommendation cards SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;
@@ -48,6 +54,12 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
             if (settingsArgs != null) {
                 new SettingsAcceptance(this).run(settingsArgs);
                 result.putString("stream", "PASS settings SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (codenameArgs != null) {
+                new CodenameAcceptance(this).run(codenameArgs);
+                result.putString("stream", "PASS codename SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;
             }

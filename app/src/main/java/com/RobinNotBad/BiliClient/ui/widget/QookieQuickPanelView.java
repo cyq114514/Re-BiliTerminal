@@ -15,6 +15,7 @@ import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -604,6 +605,8 @@ public class QookieQuickPanelView extends FrameLayout {
     /** 沿弧滚动手势：手指向上滑(dy<0) → scroll 增大 → 后续动作跟手进入中央；同时识别右滑收起。 */
     private boolean onArcTouch(MotionEvent event) {
         int a = event.getActionMasked();
+        //用系统 scaledTouchSlop 判定滑动，替代裸像素 12px（高密度屏/界面缩放下轻点易被吞）。
+        final int touchSlop = Math.max(1, ViewConfiguration.get(getContext()).getScaledTouchSlop());
         switch (a) {
             case MotionEvent.ACTION_DOWN:
                 stopSettle();
@@ -616,7 +619,7 @@ public class QookieQuickPanelView extends FrameLayout {
             case MotionEvent.ACTION_MOVE:
                 if (scrollDownY >= 0f) {
                     float dy = event.getRawY() - scrollDownY;
-                    if (!scrollMoved && Math.abs(dy) < 12f) return false;
+                    if (!scrollMoved && Math.abs(dy) < touchSlop) return false;
                     scrollMoved = true;
                     int buttonPx = DesignTokens.dp(getContext(), BASE_BUTTON_DP * sizePercent / 100f);
                     float pxPerSlot = Math.max(1f, buttonPx * 1.1f);

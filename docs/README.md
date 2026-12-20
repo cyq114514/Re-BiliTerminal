@@ -2,7 +2,7 @@
 
 > 用途：仓库内所有文档的入口索引，按「什么时候读」分三级，避免每次全量扫描。
 > 新增文档请同时在本页登记。
-> 根目录入口：[AGENTS.md](../AGENTS.md)（Agent/开发总规范）、[readme.md](../readme.md)（项目介绍/下载/构建）、[DESIGN.md](../DESIGN.md)（界面规范）。
+> 根目录入口：[AGENTS.md](../AGENTS.md)（Agent/开发总规范）、[readme.md](../readme.md)（项目介绍/下载/构建）、[DESIGN.md](../DESIGN.md)（界面规范）、[CODENAMES.md](../CODENAMES.md)（版本代号档案）。
 
 ## 一级 · 每次先读
 
@@ -36,7 +36,8 @@
 | [modules/anime.md](modules/anime.md) | 番剧/追番/索引、PGC 进度、Bangumi 反代、番剧缓存 |
 | [modules/network.md](modules/network.md) | 网络封装、API、Cookie/登录态、WBI、TLS、错误处理 |
 | [modules/download.md](modules/download.md) | 下载/缓存、`download.db`、DASH 合成、音频缓存代理 |
-| [modules/settings.md](modules/settings.md) | 设置项、设置搜索、主题/强调色、SP 持久化 |
+| [modules/settings.md](modules/settings.md) | 设置项、设置搜索、主题/强调色、SP 持久化、关于页的版本代号彩蛋 |
+| [../CODENAMES.md](../CODENAMES.md) | 新增/修改版本代号：历代代号档案、匹配规则与新增步骤（不参与版本管理） |
 | [audit/settings-inventory.md](audit/settings-inventory.md) | 设置重构基线，逐键读写、合法值、备份与兼容决策 |
 | [modules/crash-console.md](modules/crash-console.md) | 改官网崩溃控制台前：`crash_reports` 真实字段清单、筛选/统计口径、不可用能力与索引迁移 |
 
@@ -118,6 +119,7 @@
 | --- | --- |
 | [audit/](audit/) | 21 份一次性审计：`ui-audit-20261105/`（12 份）、`ui-adaptation-audit-20261107/`（2 份）、番剧/第三方源/弹幕/收藏夹/主题等专项 |
 | [audit/piliplus-home-recommendation-audit.md](audit/piliplus-home-recommendation-audit.md) | 首页推荐改造的 79KB 详细审计 |
+| [audit/UI卡死与ANR专项审计-20261220.md](audit/UI卡死与ANR专项审计-20261220.md) | 2026-12-20 UI 卡死/ANR 专项：真机崩溃日志、圆屏布局风暴、Qookie 每 tick 重排/热区、播放器线程累积（Draft PR #181） |
 | [screens/](screens/) | 39 张历史截图（约 24.7MB）。**仅风格参考，不能当当前 UI 的证据**（最新审计自述为「历史遗留」） |
 
 ## 阅读注意

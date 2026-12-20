@@ -79,7 +79,8 @@ public final class SettingSchema {
                 SharedPreferencesUtil.SEARCH_DEFAULT_CONTENT_ENABLE, "search_hot_enable",
                 SharedPreferencesUtil.SHORT_VIDEO_HOME_FEED, "short_video_prebuffer", "splash_wait_requests",
                 SharedPreferencesUtil.DISABLE_ANIMATION, "ui_rotatory_image_zoom", "ui_rotatory_video_zoom");
-        flags(false, IjkBackend.DASH_KEY, SourcePreferenceStore.KEY_SNIFF,
+        flags(SourcePreferenceStore.DEFAULT_SNIFF, SourcePreferenceStore.KEY_SNIFF);
+        flags(false, IjkBackend.DASH_KEY,
                 ScreenProfile.KEY_ROUND_ENABLED, SharedPreferencesUtil.PLAYER_UI_LEGACY_CONTROL,
                 SharedPreferencesUtil.QUICK_SWIPE_ENABLE);
         flags(Build.VERSION.SDK_INT < 26, "player_display");

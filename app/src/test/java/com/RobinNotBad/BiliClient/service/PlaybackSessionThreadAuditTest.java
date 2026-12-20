@@ -1,0 +1,160 @@
+package com.RobinNotBad.BiliClient.service;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import okhttp3.OkHttpClient;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+
+/**
+ * 诊断/回归测试（UI 卡死与 ANR 专项审计 2026-12-20）：逐个 DASH 会话创建并关闭
+ * {@link DashPlaybackProxy} 后，验证每个会话独占的 OkHttpClient 连接池随 close 被驱逐、
+ * accept/worker 线程退出。
+ *
+ * <p>背景：每个 DASH 会话都会新建一个 {@code DashPlaybackProxy}，它持有自己的
+ * {@code OkHttpClient}（独立 ConnectionPool）。修复前 {@code close()} 只取消在途调用并
+ * shutdown worker，空闲上游连接（keep-alive 5 分钟）滞留在连接池中无法复用；
+ * 修复后 {@code close()} 调用 {@code connectionPool().evictAll()} 立即关闭它们。
+ */
+@RunWith(RobolectricTestRunner.class)
+public class PlaybackSessionThreadAuditTest {
+
+    @Test
+    public void dashProxyCloseEvictsPerSessionConnectionPoolAndStopsWorkers() throws Exception {
+        try (ServerSocket cdn = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))) {
+            cdn.setSoTimeout(5000);
+            Thread cdnThread = new Thread(() -> serveLoop(cdn), "audit-cdn");
+            cdnThread.setDaemon(true);
+            cdnThread.start();
+            String base = "http://127.0.0.1:" + cdn.getLocalPort();
+
+            Set<Thread> baseline = Thread.getAllStackTraces().keySet();
+            final int sessions = 4;
+            List<DashPlaybackProxy> closed = new ArrayList<>();
+            for (int i = 0; i < sessions; i++) {
+                DashPlaybackProxy proxy = new DashPlaybackProxy(base + "/video", base + "/audio", 10000);
+                fetch(proxy.url());
+                fetch(proxy.url().replace("manifest.mpd", "video.mp4"));
+                OkHttpClient client = clientOf(proxy);
+                awaitIdleConnection(client);
+                assertTrue("keep-alive 上游应在关闭前保留空闲连接（否则用例失去意义）",
+                        client.connectionPool().idleConnectionCount() >= 1);
+                proxy.close();
+                assertEquals("close 后本会话连接池不应残留空闲连接",
+                        0, client.connectionPool().idleConnectionCount());
+                assertEquals("close 后本会话连接池不应残留连接",
+                        0, client.connectionPool().connectionCount());
+                closed.add(proxy);
+            }
+            assertEquals(sessions, closed.size());
+            // accept 线程随 ServerSocket.close 退出；worker 被 shutdownNow；给它们退出时间。
+            Thread.sleep(1500);
+
+            Map<String, Integer> retained = retainedThreads(baseline);
+            System.out.println("DIAG dash-proxy retained threads after close: " + retained);
+            assertEquals("close 后 ijk-dash accept 线程必须退出", 0, count(retained, "ijk-dash"));
+            // 注：OkHttp 3.12 的 ConnectionPool 清理线程共用静态线程池（60s 空闲超时），
+            // 不计入这里对会话级残留的断言。
+        }
+    }
+
+    private static OkHttpClient clientOf(DashPlaybackProxy proxy) throws Exception {
+        Field field = DashPlaybackProxy.class.getDeclaredField("client");
+        field.setAccessible(true);
+        return (OkHttpClient) field.get(proxy);
+    }
+
+    private static void awaitIdleConnection(OkHttpClient client) throws InterruptedException {
+        for (int i = 0; i < 50 && client.connectionPool().idleConnectionCount() == 0; i++) {
+            Thread.sleep(20);
+        }
+    }
+
+    private static void fetch(String url) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
+        try {
+            connection.getResponseCode();
+            byte[] buf = new byte[1024];
+            while (connection.getInputStream().read(buf) != -1) {
+                // drain
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    /** HTTP/1.1 keep-alive 上游（真实 CDN 的连接会被客户端 OkHttp 连接池保留空闲复用）。 */
+    private static void serveLoop(ServerSocket cdn) {
+        while (!cdn.isClosed()) {
+            try {
+                Socket s = cdn.accept();
+                s.setSoTimeout(5000);
+                Thread conn = new Thread(() -> serveConnection(s), "audit-cdn-conn");
+                conn.setDaemon(true);
+                conn.start();
+            } catch (IOException e) {
+                if (cdn.isClosed()) return;
+            }
+        }
+    }
+
+    private static void serveConnection(Socket s) {
+        try (Socket socket = s) {
+            BufferedReader in = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+            OutputStream out = socket.getOutputStream();
+            String line;
+            while ((line = in.readLine()) != null) {
+                while (line != null && !line.isEmpty()) line = in.readLine();
+                if (line == null) return;
+                out.write(("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd")
+                        .getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+            }
+        } catch (IOException ignored) {
+            // client closed
+        }
+    }
+
+    private static Map<String, Integer> retainedThreads(Set<Thread> baseline) {
+        Map<String, Integer> result = new HashMap<>();
+        for (Thread t : Thread.getAllStackTraces().keySet()) {
+            if (baseline.contains(t) || !t.isAlive()) continue;
+            String name = t.getName();
+            if ("audit-cdn".equals(name) || "audit-cdn-conn".equals(name)) continue;
+            String key = name.replaceAll("#\\d+", "#N").replaceAll("pool-\\d+-", "pool-N-");
+            result.merge(key, 1, Integer::sum);
+        }
+        return result;
+    }
+
+    private static int count(Map<String, Integer> counts, String needle) {
+        int total = 0;
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            if (e.getKey().contains(needle)) total += e.getValue();
+        }
+        return total;
+    }
+}

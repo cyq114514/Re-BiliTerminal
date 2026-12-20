@@ -472,7 +472,7 @@
 |`third_channel_health_v1`|String|""|字符串|—|SourceChannelHealth:139|SourceChannelHealth:189|接受|保留业务状态，勿统一初始化|
 |`third_ep_*`|Int|-1|整型，未见统一限制|—|SourcePreferenceStore:66|SourcePreferenceStore:71|未列|保留业务状态，勿统一初始化|
 |`third_line_*`|String|""|字符串|—|SourcePreferenceStore:41|SourcePreferenceStore:45|未列|保留业务状态，勿统一初始化|
-|`third_sniff_enabled`|Boolean|false|布尔|—|SourceManager:440|SourceManager:444|未列|保留业务状态，勿统一初始化|
+|`third_sniff_enabled`|Boolean|true|布尔|—|SourceManager:440|SourceManager:444|未列|保留业务状态，勿统一初始化|
 |`third_sources_seeded_v1`|Boolean|false|布尔|—|SourceDefaults:47|SettingsBackupUtil:229、SourceDefaults:50,61|接受|保留业务状态，勿统一初始化|
 |`third_sources_v1`|String|""|字符串|—|SourceStore:46|SourceStore:86|接受|保留业务状态，勿统一初始化|
 |`time_center_title`|Boolean|false|布尔|—|BaseActivity:1253、LocalListActivity:218、SettingUIActivity:344、VideoInfoActivity:109|SettingUIActivity:347|接受|保留|
