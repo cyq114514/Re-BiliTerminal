@@ -30,27 +30,35 @@ public final class ThirdPartyPlayback {
     // Local to this process. No URL is put in an Activity result, diagnostics, or persistent preferences.
     private static final LinkedHashMap<Long, Receipt> pending = new LinkedHashMap<>();
     private static final class Receipt {
-        final long catalog;
+        final long catalog, selectionStart;
+        final EpisodePlaybackSession.Route route;
         final String source, page, channel;
         final SourceMedia media;
-        Receipt(long catalog, EpisodePlaybackSession.Route r, SourceMedia media) {
+        Receipt(long catalog, EpisodePlaybackSession.Route r, SourceMedia media, long start) {
+            this.selectionStart = start; this.route = r;
             this.catalog = catalog; this.source = r.source.id; this.page = r.ep.pageUrl;
             this.channel = r.channel.id; this.media = media;
         }
     }
     static synchronized void rememberPending(long session, long catalog, EpisodePlaybackSession.Route route, SourceMedia media) {
+        rememberPending(session, catalog, route, media, 0);
+    }
+    static synchronized void rememberPending(long session, long catalog, EpisodePlaybackSession.Route route, SourceMedia media, long start) {
         if (pending.size() >= 12) pending.remove(pending.keySet().iterator().next());
-        pending.put(session, new Receipt(catalog, route, media));
+        pending.put(session, new Receipt(catalog, route, media, start));
     }
     /** Exactly one rendering event can credit a pending handoff; stale catalog or mismatched ID is ignored. */
     public static synchronized void firstFrame(long session, String channel) {
         Receipt receipt = pending.remove(session);
         com.RobinNotBad.BiliClient.source.SourceManager manager = com.RobinNotBad.BiliClient.source.SourceManager.get();
         if (receipt == null || !receipt.channel.equals(channel) || receipt.catalog != manager.catalogGeneration()) return;
+        NextEpisodeWarmup.rendered(session, receipt.catalog, receipt.route);
         manager.putMediaIfCurrent(receipt.catalog, receipt.source, receipt.page, receipt.media);
-        SourceChannelHealth.get().noteSuccess(channel);
+        long elapsed = receipt.selectionStart == 0 ? 0 : android.os.SystemClock.elapsedRealtime() - receipt.selectionStart;
+        SourceChannelHealth.get().noteSuccess(channel, elapsed);
+        Logu.d("third-session", "stage=render result=first_frame elapsed_ms=" + elapsed);
     }
-    public static synchronized void forget(long session) { pending.remove(session); }
+    public static synchronized void forget(long session) { pending.remove(session); NextEpisodeWarmup.exit(session); }
 
     public static void cancel(Activity owner) { EpisodePlaybackSession.cancel(owner); }
 
@@ -97,7 +105,7 @@ public final class ThirdPartyPlayback {
         });
     }
     static long last(SourceChannel line) {
-        return line == null || line.id == null ? Long.MIN_VALUE : SourceChannelHealth.get().lastSuccess(line.id);
+        return line == null || line.id == null ? Long.MIN_VALUE : SourceChannelHealth.get().playbackScore(line.id);
     }
 
     /** The native client may follow redirects beyond the original origin. It must not retain site credentials. */

@@ -22,6 +22,7 @@ import android.graphics.drawable.Drawable;
 public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private boolean wheelOnly;
     private Bundle settingsArgs;
+    private Bundle recommendCardsArgs;
     private Bundle codenameArgs;
     private Bundle pullArgs;
 
@@ -29,10 +30,12 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
         boolean settings = args != null && "settings".equals(args.getString("suite"));
         boolean codename = args != null && "codename".equals(args.getString("suite"));
+        boolean recommendCards = args != null && "recommend-cards".equals(args.getString("suite"));
         if (settings) settingsArgs = args;
         if (codename) codenameArgs = args;
+        if (recommendCards) recommendCardsArgs = args;
         if (args != null && "compactRefresh".equals(args.getString("suite"))) pullArgs = args;
-        if (settings || codename || pullArgs != null) {
+        if (settings || codename || recommendCards || pullArgs != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -49,6 +52,12 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (recommendCardsArgs != null) {
+                new RecommendCardsAcceptance(this).run(recommendCardsArgs);
+                result.putString("stream", "PASS recommendation cards SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (settingsArgs != null) {
                 new SettingsAcceptance(this).run(settingsArgs);
                 result.putString("stream", "PASS settings SDK " + Build.VERSION.SDK_INT);

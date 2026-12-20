@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+if [[ ${1:-} == prepare ]]; then
+    cfg="${ANDROID_AVD_HOME:?}/recommend-cards.avd/config.ini"
+    [[ -f "$cfg" ]]
+    # wm size changes only the logical viewport; Wear's emulated mask remains centered
+    # on the original physical screen. Keep the profile and set the framebuffer before boot.
+    sed -Ei '/^(hw\.lcd\.(width|height|density)|skin\.(name|path)|showDeviceFrame)[[:space:]]*=/d' "$cfg"
+    printf '%s\n' 'hw.lcd.width=240' 'hw.lcd.height=240' 'hw.lcd.density=160' 'skin.name=240x240' 'skin.path=_no_skin' 'showDeviceFrame=no' >> "$cfg"
+    exit 0
+fi
+api=${1:?}; shape=${2:?}
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+a() { timeout 120s adb -e "$@"; }
+prop() { a shell getprop "$1" | tr -d '\r'; }
+[[ "$(prop ro.kernel.qemu)" == 1 || "$(prop ro.boot.qemu)" == 1 ]]
+[[ "$(prop ro.build.version.sdk)" == "$api" ]]
+app=com.RobinNotBad.BiliClient.re.test
+mkdir -p recommend-evidence
+a shell svc wifi disable
+a shell svc data disable
+a shell svc power stayon true
+a shell settings put system screen_off_timeout 1800000
+if [[ "$shape" == round ]]; then
+    a shell settings put secure doze_always_on 0
+    a shell settings put system ambient_enabled 0
+fi
+size_report=$(a shell wm size | tr -d '\r')
+actual_size=$(printf '%s\n' "$size_report" | sed -n 's/^Physical size: //p')
+printf 'native framebuffer from wm=%s\n' "$actual_size"
+[[ "$actual_size" == 240x240 ]] || { echo "::error::physical screen not 240x240"; exit 1; }
+# Some API 19 images keep the profile's stock physical DPI (independent of pixel mask).
+# Normalize effective density only; never override physical width, height or roundness.
+a shell wm density 160
+density_report=$(a shell wm density | tr -d '\r')
+[[ "$density_report" == *"density: 160"* ]] || { echo "::error::effective DPI not 160"; exit 1; }
+if ((api>=23)); then a shell am get-config | grep -Eq '(^|[-[:space:]])round([-[:space:]]|$)'; fi
+if ((api>=26)); then a shell wm dismiss-keyguard; fi
+a shell input keyevent 82
+a install -t app/build/outputs/apk/debug/app-debug.apk | grep -F Success
+a install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk | grep -F Success
+for scale in 100 150 180; do
+    if ((api >= 21)); then a shell input keyevent 224; fi
+    if ((api >= 26)); then a shell wm dismiss-keyguard; fi
+    a shell am force-stop "$app"
+    a shell am instrument -w -e suite recommend-cards -e scale "$scale" -e shape "$shape" \
+        "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "recommend-evidence/result-$scale.txt"
+    if ! grep -Fq "PASS recommendation cards SDK $api" "recommend-evidence/result-$scale.txt"; then
+        # Only allowlisted app/framework stack locations, no exception messages, URLs, or raw logcat.
+        # A fatal exception from Android's main thread otherwise appears only as "Process crashed".
+        if (( api >= 21 )); then
+            a shell logcat -b crash -d -v raw -s AndroidRuntime:E | tr -d '\r' | awk '
+              /^FATAL EXCEPTION:/ { target=0 }
+              /^Process:/ { target=($2 == "com.RobinNotBad.BiliClient.re.test,") }
+              target && /^(Caused by: )?[[:alnum:]_.$]+(Exception|Error)(:|$)/ {
+                line=$0; sub(/^Caused by: /,"",line); sub(/:.*/,"",line); print "exception=" line
+              }
+              target && /^[[:space:]]*at (com\.RobinNotBad\.BiliClient\.|android\.|androidx\.|java\.)/ {
+                if (match($0, /at [[:alnum:]_.$]+\([[:alnum:]_.$:<> -]+\)/)) print substr($0,RSTART,RLENGTH)
+              }
+            ' | head -100 || true
+        fi
+        exit 1
+    fi
+    for mode in 1 2; do
+        a shell run-as "$app" cat "files/rec-$scale-$mode.png.b64" | tr -d '\r\n' | base64 -d > "recommend-evidence/$scale-$mode.png"
+        test -s "recommend-evidence/$scale-$mode.png"
+    done
+done

@@ -22,6 +22,14 @@ public class DeclaredMediaTest {
         return HtmlVideoScanner.scan(html, PAGE, rule).mediaUrl;
     }
 
+    @Test public void boundedAlternativesExcludeArbitraryLinksAndDuplicates() {
+        HtmlVideoScanner.Result out = HtmlVideoScanner.scan("<a href='/other.m3u8'>link</a>"
+                + "<video src='/main.mp4'><source src='/a.m3u8'><source src='/a.m3u8'>"
+                + "<source src='/b.m3u8'><source src='/c.mp4'><source src='/d.flv'>", PAGE, rule);
+        assertEquals(java.util.Arrays.asList(ROOT+"/a.m3u8",ROOT+"/b.m3u8",ROOT+"/main.mp4"), out.declared);
+        assertEquals(out.declared.get(0), out.mediaUrl);
+    }
+
     @Test public void resolvesBaseAndDecodesAttributesOnlyOnce() {
         assertEquals(ROOT + "/vod/main.m3u8?a=%2B+%26&b=2&amp;c=3", scan(
                 "<base href='../vod/'><video><source src='main.m3u8?a=%2B+%26&#x26;b=2&amp;amp;c=3'></video>"));

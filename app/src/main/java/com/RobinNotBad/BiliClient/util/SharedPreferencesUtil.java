@@ -275,6 +275,22 @@ public class SharedPreferencesUtil {
     public static final String MENU_GRID_COLUMNS = "menu_grid_columns";
     /** 我的页面下方功能按钮改用圆形网格按钮（界面设置，默认关） */
     public static final String MYSPACE_ROUND_BUTTONS = "myspace_round_buttons";
+    /** 列表沿用旧的布尔设置；仅当开启圆形按钮时读取此列数。 */
+    public static final String MYSPACE_GRID_COLUMNS = "myspace_grid_columns";
+
+    public static int mySpaceColumns() {
+        if (!getBoolean(MYSPACE_ROUND_BUTTONS, false)) return 1;
+        return getInt(MYSPACE_GRID_COLUMNS, 3) == 2 ? 2 : 3;
+    }
+
+    public static void setMySpaceColumns(int columns) {
+        if (columns < 1 || columns > 3) throw new IllegalArgumentException("columns");
+        SharedPreferences.Editor editor = sharedPreferences.edit()
+                .putBoolean(MYSPACE_ROUND_BUTTONS, columns != 1);
+        if (columns != 1) editor.putInt(MYSPACE_GRID_COLUMNS, columns);
+        editor.apply();
+    }
+
     /** 我的页面圆形按钮下方是否显示名字（界面设置，默认开） */
     public static final String MYSPACE_SHOW_LABELS = "myspace_show_labels";
     /** 有新消息时在应用内下方弹低遮挡悬浮胶囊（默认开）（通知与后台） */

@@ -27,6 +27,7 @@ import java.util.Locale;
 public class VideoCardHolder extends RecyclerView.ViewHolder {
     public static final int COVER_TITLE_SIZE_DEFAULT = 13;
     private final boolean coverStyle;
+    private final boolean fixedCoverRatio;
 
     public static int clampCoverTitleSize(int size) {
         return Math.max(10, Math.min(size, 24));
@@ -51,6 +52,7 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         progressLine = itemView.findViewById(R.id.progress_line);
         cover = itemView.findViewById(R.id.img_cover);
         coverStyle = itemView.findViewById(R.id.cover_shade) != null;
+        fixedCoverRatio = coverStyle || itemView.findViewById(R.id.grid_cover_frame) != null;
         PressFeedback.install(itemView);
     }
 
@@ -128,7 +130,7 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
                 String coverUrl = GlideUtil.url(videoCard.cover);
                 if (!coverUrl.equals(lastCoverUrl)) {
                     lastCoverUrl = coverUrl;
-                    if (coverStyle) {
+                    if (fixedCoverRatio) {
                         // The cover layout owns the aspect ratio and clips its corners.
                         GlideUtil.request(cover, videoCard.cover, 0, R.mipmap.placeholder);
                     } else {

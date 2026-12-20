@@ -50,6 +50,7 @@ public final class HtmlVideoScanner {
     public static final class Result {
         /** 命中的媒体地址；空表示没找到 */
         public String mediaUrl = "";
+        public final List<String> declared = new ArrayList<>(3);
         /** 命中来源（日志用，不上屏） */
         public String via = "";
         /** 需要继续跟进的嵌套播放页（只在规则开启 enableNestedUrl 时有值） */
@@ -65,21 +66,32 @@ public final class HtmlVideoScanner {
         if (macCms.url != null && !macCms.url.isEmpty()) {
             String normalized = normalize(macCms.url, pageUrl, true);
             String hit = rule.matchVideo(normalized);
-            if (hit != null) {
-                result.mediaUrl = hit;
+            if (hit != null && safeHttps(HttpUrl.parse(hit))) {
+                result.declared.add(hit);
                 result.via = "player_aaaa";
-                return result;
-            }
-            addNested(result, rule, normalized);
+            } else addNested(result, rule, normalized);
         }
 
         // 明确的媒体元素优先于页面上的普通链接。未命中仍按原顺序扫描脚本和嵌套页。
         if (MEDIA_TAG.matcher(html).find()) {
-            String declared = declaredMedia(html, pageUrl, rule);
-            if (!declared.isEmpty()) {
-                result.mediaUrl = declared;
-                result.via = "media_element";
-                return result;
+            declaredMedia(html, pageUrl, rule, result);
+        }
+        if (!result.declared.isEmpty()) {
+            result.mediaUrl = result.declared.get(0);
+            if (result.via.isEmpty()) result.via = "media_element";
+            return result; // Do not add arbitrary links as alternative media.
+        }
+        // Prefer a rule-matched iframe over a generic link, never an arbitrary third-party frame.
+        if (html.toLowerCase(Locale.ROOT).contains("<iframe")) {
+            HttpUrl base = pageUrl == null ? null : HttpUrl.parse(pageUrl);
+            if (safeHttps(base)) {
+                int n = 0;
+                for (Element frame : Jsoup.parse(html).select("iframe[src]")) {
+                    if (++n > 24 || result.nestedUrls.size() >= 6) break;
+                    HttpUrl target = base.resolve(frame.attr("src"));
+                    if (safeHttps(target) && rule.isNestedPage(target.toString()))
+                        addNested(result, rule, target.toString());
+                }
             }
         }
         Set<String> candidates = new LinkedHashSet<>();
@@ -114,10 +126,10 @@ public final class HtmlVideoScanner {
         return result;
     }
 
-    private static String declaredMedia(String html, String pageUrl, MediaRule rule) {
+    private static void declaredMedia(String html, String pageUrl, MediaRule rule, Result result) {
         Document doc = Jsoup.parse(html);
         HttpUrl base = pageUrl == null ? null : HttpUrl.parse(pageUrl);
-        if (!safeHttps(base)) return "";
+        if (!safeHttps(base)) return;
         Element tag = doc.selectFirst("base[href]");
         if (tag != null) {
             HttpUrl candidate = base.resolve(tag.attr("href"));
@@ -125,8 +137,8 @@ public final class HtmlVideoScanner {
                 base = candidate;
             }
         }
-        int checked = 0, bestRank = Integer.MAX_VALUE;
-        String best = "";
+        int checked = 0;
+        int start = result.declared.size();
         for (Element media : doc.select("video[src], source[src]")) {
             if (++checked > MAX_CANDIDATES) break;
             // Jsoup 已按属性语义解码一次。保留查询串里的百分号编码和加号。
@@ -136,13 +148,14 @@ public final class HtmlVideoScanner {
             if (!safeHttps(url)) continue;
             String hit = rule.matchVideo(url.toString());
             if (hit == null || !safeHttps(HttpUrl.parse(hit))) continue;
-            int rank = MediaUrls.rank(hit);
-            if (rank < bestRank) {
-                best = hit;
-                bestRank = rank;
+            if (result.declared.contains(hit)) continue;
+            int at = start, rank = MediaUrls.rank(hit);
+            while (at < result.declared.size() && MediaUrls.rank(result.declared.get(at)) <= rank) at++;
+            if (at < 3) {
+                result.declared.add(at, hit);
+                if (result.declared.size() > 3) result.declared.remove(3);
             }
         }
-        return best;
     }
 
     private static boolean safeHttps(HttpUrl parsed) {

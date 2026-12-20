@@ -97,6 +97,7 @@ public final class SettingSchema {
         number("dpi", 1f, 0.1, 10);
         for (String key : new String[]{"paddingH_percent", "paddingV_percent",
                 "other_paddingH_percent", "other_paddingV_percent"}) number(key, 0, 0, 30);
+        number(SharedPreferencesUtil.MYSPACE_GRID_COLUMNS, 3, 2, 3);
         number(ThemeManager.KEY_AMBIENT_PLACEMENT, 0, 0, 5);
         number(SharedPreferencesUtil.PLAYER_UI_STYLE, 0, 0, 2);
         number(SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA, 100, 0, 100);
@@ -111,6 +112,7 @@ public final class SettingSchema {
         number(NetworkPlaybackQuality.WIFI, -1, -1, Integer.MAX_VALUE);
         number(FixedPlaybackQuality.KEY, 0, 0, 8);
         number(QuickCacheQuality.PREF_KEY, 0, 0, 6);
+        number(RecommendationLayout.KEY, RecommendationLayout.FOLLOW, 0, RecommendationLayout.TWO_COLUMNS);
         number(AudioQueue.KEY_AUDIO_PLAY_MODE, AudioQueue.MODE_LIST_LOOP, 0, AudioQueue.MODE_RANDOM);
         number(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f, 0.25f, 3);
         number("player_volume_gain", 100f, 0, 100);

@@ -40,6 +40,7 @@ public final class MediaResolver {
         public String reason = "";
         /** true 表示「纯 HTTP 这一级确实找不到，需要网页嗅探才有机会」 */
         public boolean needWebView;
+        public final List<SourceMedia> alternates = new java.util.ArrayList<>(2);
         /** 扫到的嵌套播放页，供 WebView 直接加载 */
         public final List<String> nestedUrls = new java.util.ArrayList<>();
     }
@@ -98,9 +99,12 @@ public final class MediaResolver {
         }
         if (scanned.result.mediaUrl != null && !scanned.result.mediaUrl.isEmpty()) {
             outcome.media = build(info, subject, channel, episode, scanned.result.mediaUrl, rule);
+            for (String other : scanned.result.declared)
+                if (!other.equals(scanned.result.mediaUrl)) outcome.alternates.add(build(info, subject, channel, episode, other, rule));
             reportSuccess(outcome.media, "HTML:" + scanned.result.via);
             return outcome;
         }
+        if (com.RobinNotBad.BiliClient.source.net.PlaybackRequestScope.metadataOnly()) return outcome;
         outcome.nestedUrls.addAll(scanned.result.nestedUrls);
 
         //嵌套播放页：只在规则显式开启时跟进，最多一层。
@@ -119,6 +123,8 @@ public final class MediaResolver {
                 }
                 if (inner.result.mediaUrl != null && !inner.result.mediaUrl.isEmpty()) {
                     outcome.media = build(info, subject, channel, episode, inner.result.mediaUrl, rule);
+                    for (String other : inner.result.declared)
+                        if (!other.equals(inner.result.mediaUrl)) outcome.alternates.add(build(info, subject, channel, episode, other, rule));
                     reportSuccess(outcome.media, "嵌套页:" + inner.result.via);
                     return outcome;
                 }
@@ -225,7 +231,7 @@ public final class MediaResolver {
                                      SourceEpisode episode, String mediaUrl, MediaRule rule) {
         SourceMedia media = new SourceMedia();
         media.mediaUrl = mediaUrl;
-        media.mimeType = mimeOf(mediaUrl);
+        media.mimeType = MediaUrls.mimeOf(mediaUrl);
         media.pageUrl = episode.pageUrl;
         media.sourceId = info == null ? "" : info.id;
         media.subjectKey = subject == null ? "" : subject.key();
@@ -250,14 +256,5 @@ public final class MediaResolver {
     static boolean sameHttpsOrigin(String a, String b) {
         String origin = UrlGuard.originOf(a);
         return origin.startsWith("https://") && origin.equals(UrlGuard.originOf(b));
-    }
-
-    private static String mimeOf(String url) {
-        String lower = url == null ? "" : url.toLowerCase(Locale.ROOT);
-        if (lower.contains(".m3u8")) return "application/vnd.apple.mpegurl";
-        if (lower.contains(".mp4")) return "video/mp4";
-        if (lower.contains(".flv")) return "video/x-flv";
-        if (lower.contains(".mkv")) return "video/x-matroska";
-        return "";
     }
 }

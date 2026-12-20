@@ -41,6 +41,7 @@ public final class SourceChannelHealth {
         int resolveFails;
         long blockedUntil;
         long lastSuccess;
+        long firstFrameMs;
     }
 
     /** channel.id 已包含 sourceId + 作品键，跨作品不会串 */
@@ -87,13 +88,16 @@ public final class SourceChannelHealth {
     }
 
     /** 解析成功：清掉屏蔽与失败计数，并记下「上次成功」用于优先排序 */
-    public synchronized void noteSuccess(String channelId) {
+    public void noteSuccess(String channelId) { noteSuccess(channelId, 0); }
+    public synchronized void noteSuccess(String channelId, long startupMs) {
         if (channelId == null || channelId.isEmpty()) return;
         ensureLoaded();
         Record record = recordOf(channelId);
         record.resolveFails = 0;
         record.blockedUntil = 0;
         record.lastSuccess = System.currentTimeMillis();
+        if (startupMs > 0 && startupMs <= 120_000L)
+            record.firstFrameMs = record.firstFrameMs == 0 ? startupMs : (3 * record.firstFrameMs + startupMs) / 4;
         save();
     }
 
@@ -103,6 +107,17 @@ public final class SourceChannelHealth {
         ensureLoaded();
         Record record = records.get(channelId);
         return record == null ? 0 : record.lastSuccess;
+    }
+
+    public synchronized long playbackScore(String channelId) {
+        ensureLoaded();
+        Record r = records.get(channelId);
+        if (r == null || r.lastSuccess <= 0) return 0;
+        long age = System.currentTimeMillis() - r.lastSuccess;
+        if (age < 0 || age > 7 * 24 * 3600000L) return 0;
+        return 1000 - Math.min(350, age / 1800000L)
+                - Math.min(300, (r.firstFrameMs > 0 ? r.firstFrameMs : 10000) / 100L)
+                - Math.min(2, r.resolveFails) * 180;
     }
 
     public synchronized int blockedCount() {
@@ -149,6 +164,7 @@ public final class SourceChannelHealth {
                 record.resolveFails = item.optInt("f", 0);
                 record.blockedUntil = item.optLong("u", 0);
                 record.lastSuccess = item.optLong("s", 0);
+                record.firstFrameMs = Math.max(0, Math.min(120_000L, item.optLong("ms", 0)));
                 records.put(key, record);
             }
         } catch (Exception ignored) {
@@ -184,6 +200,7 @@ public final class SourceChannelHealth {
                 item.put("f", record.resolveFails);
                 item.put("u", record.blockedUntil);
                 item.put("s", record.lastSuccess);
+                item.put("ms", record.firstFrameMs);
                 root.put(entry.getKey(), item);
             }
             SharedPreferencesUtil.putString(KEY, root.toString());

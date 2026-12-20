@@ -237,7 +237,7 @@ public class SettingSearchActivity extends BaseActivity {
         ui(list, "点击弹窗外部关闭", R.id.switch_dialog_outside, "");
         ui(list, "消息页展示模式", R.id.msg_layout_card, "");
         ui(list, "旧版消息页样式", R.id.switch_msg_legacy, "");
-        ui(list, "我的页圆形按钮", R.id.switch_myspace_round, "");
+        ui(list, getString(R.string.myspace_layout), R.id.myspace_layout_choice, "我的页圆形按钮 单列 双列 两列 三列");
         ui(list, "圆形按钮显示名字", R.id.switch_myspace_label, "");
         ui(list, "主菜单列数", R.id.menu_columns_card, "");
         ui(list, "卡片 / 胶囊透明度", R.id.ui_panel_alpha_input, "卡片透明度");

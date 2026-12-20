@@ -155,7 +155,7 @@ public final class WebViewSniffer {
                         });
                     }
                     // 返回 null 会让 WebView 和代理同时下载同一份清单。只终止已命中的直链 GET。
-                    if (get && hit.equals(url) && url.toLowerCase(java.util.Locale.ROOT).contains(".m3u8")) {
+                    if (get && hit.equals(url) && MediaUrls.rank(url) == 0) {
                         return new WebResourceResponse("application/octet-stream", null,
                                 new ByteArrayInputStream(new byte[0]));
                     }
