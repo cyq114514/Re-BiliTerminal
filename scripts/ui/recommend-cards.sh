@@ -46,6 +46,9 @@ a install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk |
 shapes=("$shape")
 if [[ "$shape" == square ]]; then shapes+=(forced-round); fi
 for detail_shape in "${shapes[@]}"; do
+    # Application attaches its density before instrumentation runs. Begin each
+    # shape with a clean 1.0x account-free fixture, not the preceding shape's 1.8x.
+    a shell pm clear "$app" | grep -F Success
     for scale in 100 150 180; do
         if ((api >= 21)); then a shell input keyevent 224; fi
         if ((api >= 26)); then a shell wm dismiss-keyguard; fi
