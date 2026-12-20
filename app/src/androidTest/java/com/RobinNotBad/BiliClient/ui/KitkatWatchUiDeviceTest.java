@@ -46,14 +46,6 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         return super.onException(obj, e);
     }
 
-    @Override public Activity newActivity(ClassLoader loader, String className, android.content.Intent intent)
-            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
-        if (pullArgs != null && "com.RobinNotBad.BiliClient.activity.video.RecommendActivity".equals(className)) {
-            return new KitkatPullRefreshAcceptance.OfflineRecommend();
-        }
-        return super.newActivity(loader, className, intent);
-    }
-
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {

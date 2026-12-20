@@ -27,29 +27,18 @@ import java.io.FileOutputStream;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Offline API19 emulator only. Real recommendation Activity, view tree and input dispatch.
- * A test-only Recommendation Activity subclass substitutes only the fetch operation.
+ * Use the production Activity, gesture callback, fetch code and parser; only the HTTP
+ * transport is an in-memory fixture. Never contact the live service or use an account.
  * Capture actual window pixels, not a detached drawable's background. */
 final class KitkatPullRefreshAcceptance {
     private final Instrumentation inst;
-    // Keep Activity.onCreate, its own setOnRefreshListener registration, view hierarchy,
-    // onTouch/scroll, and indicator intact. Never depend on Bilibili or an external timeout.
-    public static final class OfflineRecommend extends RecommendActivity {
-        final AtomicInteger refreshCalls = new AtomicInteger();
-        private boolean initial = true;
-        @Override public void refreshRecommend() {
-            if (!initial) {
-                refreshCalls.incrementAndGet();
-                setRefreshing(true); // hold the response for pixel/callback assertions
-                return;
-            }
-            initial = false;
-            showEmptyView("offline");
-            setRefreshing(false);
-        }
-    }
-    private OfflineRecommend page;
+    private RecommendActivity page;
     private SwipeRefreshLayout refresh;
-    private AtomicInteger callbacks;
+    // The first request is the initial load; subsequent increments are actual refresh GETs.
+    private final AtomicInteger callbacks = new AtomicInteger(-1);
+    private final java.util.concurrent.Semaphore gate = new java.util.concurrent.Semaphore(0);
+    private java.util.concurrent.atomic.AtomicReference<okhttp3.OkHttpClient> clients;
+    private okhttp3.OkHttpClient originalClient;
     private final AtomicInteger taps = new AtomicInteger();
     private final Rect box = new Rect();
     private int scale;
@@ -67,18 +56,22 @@ final class KitkatPullRefreshAcceptance {
             recordCrash(error);
             if (previous != null) previous.uncaughtException(thread, error);
         });
+        check(ctx.getSharedPreferences("default", 0).getLong("mid", 0L) == 0, "anonymous fixture only");
         check(ctx.getSharedPreferences("default", 0).edit()
+                .putBoolean("disclaimer_shown", true).putBoolean("crash_report_enable", false)
+                .putBoolean("home_app_recommend", true).putBoolean("home_app_recommend_sign", false)
+                .putBoolean("ui_landscape", false)
                 .putBoolean("setup", true).putBoolean("update_check_on_start", false)
                 .putBoolean("crash_report_notice_121", true).putBoolean("crash_report_asked", true)
                 .putBoolean("night_reminder_enable", false).putBoolean("usage_stats_enable", false)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE)
                 .putInt("tutorial_ver_recommend", Integer.MAX_VALUE)
                 .putFloat("dpi", scale / 100f).commit(), "prefs");
-        page = (OfflineRecommend) inst.startActivitySync(new Intent(ctx, RecommendActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        installHttpFixture();
         try {
+            page = (RecommendActivity) inst.startActivitySync(new Intent(ctx, RecommendActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             refresh = page.swipeRefreshLayout;
-            callbacks = page.refreshCalls;
             long timeout = SystemClock.elapsedRealtime() + 45000;
             while (!ready()) {
                 if (SystemClock.elapsedRealtime() >= timeout) {
@@ -95,6 +88,7 @@ final class KitkatPullRefreshAcceptance {
                 page.setOnLoadMoreListener(null);
                 page.showEmptyView("offline");
             });
+            check(callbacks.get() == 0, "expected exactly one initial feed GET, got " + (callbacks.get() + 1));
             status("scale=" + scale + " viewport=" + box + " stockDistance=" + stockDistance);
             // The offline error/empty case uses the regular (non-nested) touch path.
             Bitmap before = screenshot("idle");
@@ -144,7 +138,37 @@ final class KitkatPullRefreshAcceptance {
             status("emptyGestureTravel=" + Math.round(box.height() * .66f)
                     + "px stockCallbacks=" + reference + " compactCallbacks=1 listCallbacks=1");
             if (scale == 180) check(reference == 0, "original threshold did not reproduce at 1.8x");
-        } finally { ui(() -> page.finish()); }
+        } finally {
+            gate.release();
+            if (page != null) ui(() -> page.finish());
+            if (clients != null) clients.set(originalClient);
+            Thread.setDefaultUncaughtExceptionHandler(previous);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void installHttpFixture() throws Exception {
+        java.lang.reflect.Field field = com.RobinNotBad.BiliClient.util.NetWorkUtil.class.getDeclaredField("INSTANCE");
+        field.setAccessible(true);
+        clients = (java.util.concurrent.atomic.AtomicReference<okhttp3.OkHttpClient>) field.get(null);
+        okhttp3.OkHttpClient fixture = new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
+            boolean feed = "/x/v2/feed/index".equals(chain.request().url().encodedPath());
+            if (feed && callbacks.incrementAndGet() > 0) {
+                try {
+                    if (!gate.tryAcquire(15, java.util.concurrent.TimeUnit.SECONDS))
+                        throw new java.io.IOException("offline fixture response not released");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new java.io.InterruptedIOException();
+                }
+            }
+            return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("OK")
+                    .body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse("application/json"),
+                            feed ? "{\"code\":0,\"data\":{\"items\":[]}}" : "{\"code\":0,\"data\":{}}"))
+                    .build();
+        }).build();
+        originalClient = clients.getAndSet(fixture);
     }
 
     private final class Rows extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
@@ -187,7 +211,13 @@ final class KitkatPullRefreshAcceptance {
         if (error[0] != null) throw new AssertionError(error[0]);
     }
     private void idle() { inst.waitForIdleSync(); SystemClock.sleep(450); inst.waitForIdleSync(); }
-    private void settle() { ui(() -> page.setRefreshing(false)); idle(); }
+    private void settle() {
+        gate.release();
+        long limit = SystemClock.elapsedRealtime() + 5000;
+        while (!ready() && SystemClock.elapsedRealtime() < limit) SystemClock.sleep(20);
+        check(ready(), "screen did not stop refreshing after mock HTTP response");
+        idle();
+    }
     private void awaitCount(int value) {
         long deadline = SystemClock.elapsedRealtime() + 4000;
         while (callbacks.get() < value && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20);
