@@ -176,6 +176,8 @@ public class AudioPlayerService extends Service {
     }
 
     private volatile IjkMediaPlayer player;
+    /** 音频 au 条目（cid=0）的本机回环代理：绕开 IJK wolfSSL 握手失败 */
+    private volatile AudioStreamProxy audioStreamProxy;
     /**
      * 播放器生命周期专用单线程：native stop/release 内部要停解码/消息线程并 join，
      * 低端手表上可能秒级阻塞——此前在服务主线程同步调用是退出/切歌 ANR 的直接来源
@@ -1034,6 +1036,17 @@ public class AudioPlayerService extends Service {
         final String source = urls.get(Math.min(index, urls.size() - 1));
         cancelStartupWatchdog();
         releasePlayer();
+        AudioStreamProxy proxy = null;
+        if (!local && "audio".equals(item.type)) {
+            try {
+                proxy = new AudioStreamProxy(source);
+                audioStreamProxy = proxy;
+            } catch (Throwable proxyFailure) {
+                proxy = null;
+                audioStreamProxy = null;
+                diag("音频代理启动失败，回退直连: " + proxyFailure);
+            }
+        }
         diag("prepareAndPlay local=" + local + " index=" + index + "/" + urls.size()
                 + " host=" + urlHost(source) + " src=" + urlTail(source));
         try {
@@ -1234,6 +1247,8 @@ public class AudioPlayerService extends Service {
 
             if (local) {
                 mp.setDataSource(source);
+            } else if (proxy != null) {
+                mp.setDataSource(proxy.url());
             } else {
                 //「快速加载」开启时走本地缓存代理（读穿缓存，拖回已播位置不再回源）；
                 //关闭或代理不可用时回退直连，行为与改造前完全一致
@@ -1814,6 +1829,14 @@ public class AudioPlayerService extends Service {
 
     private void releasePlayer() {
         cancelStartupWatchdog();
+        AudioStreamProxy proxy = audioStreamProxy;
+        audioStreamProxy = null;
+        if (proxy != null) {
+            try {
+                proxy.close();
+            } catch (Throwable ignored) {
+            }
+        }
         //先释放上一实例的音效（绑在旧 audioSessionId 上），新实例 prepared 时会重新创建并套用偏好
         releaseAudioEffects();
         IjkMediaPlayer mp = player;

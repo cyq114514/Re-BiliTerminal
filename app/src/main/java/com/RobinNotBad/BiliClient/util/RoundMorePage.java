@@ -210,7 +210,7 @@ public final class RoundMorePage {
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 Math.round(widthDp * d), Math.round(heightDp * d));
-        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        lp.gravity = Gravity.CENTER;
         row.root.setLayoutParams(lp);
         row.root.setPadding(Math.round(padStartDp * d), 0, Math.round(padEndDp * d), 0);
 

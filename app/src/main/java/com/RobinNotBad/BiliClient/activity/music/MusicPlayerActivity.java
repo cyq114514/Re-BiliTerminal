@@ -25,6 +25,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.api.AudioApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.service.AudioStreamProxy;
 import com.RobinNotBad.BiliClient.model.AudioSong;
 import com.RobinNotBad.BiliClient.model.AudioStream;
 import com.RobinNotBad.BiliClient.model.MusicQueue;
@@ -36,6 +37,8 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.RoundMorePage;
 import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
+import com.RobinNotBad.BiliClient.util.RoundVolumeOverlay;
+import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.music.LrcParser;
 import com.google.android.material.card.MaterialCardView;
@@ -105,8 +108,13 @@ public class MusicPlayerActivity extends BaseActivity {
     private TextView crownHint;
     /** 第三页「更多」：居中滚轮列表（表冠滚动 / 点按执行 / 右滑返回） */
     private RoundMorePage roundMorePage;
+    /** 表冠调音量的临时浮层与软件增益（0~1，1% 一档，避免手表系统音量档位过粗） */
+    private RoundVolumeOverlay volumeOverlay;
+    private float volumeGain = 1f;
 
     private IjkMediaPlayer player;
+    /** 当前候选地址的本机回环代理（绕开 IJK wolfSSL 对部分音频 CDN 的握手失败） */
+    private AudioStreamProxy audioStreamProxy;
     /** 当前歌曲的全部候选 CDN 地址（web/url 的 cdns），首条失败自动换下一条 */
     private final List<String> candidateUrls = new ArrayList<>();
     private int candidateIndex = 0;
@@ -223,10 +231,17 @@ public class MusicPlayerActivity extends BaseActivity {
         pagePlay = findViewById(R.id.pagePlay);
         pageLyric = findViewById(R.id.pageLyric);
         crownHint = findViewById(R.id.crownHint);
+        volumeGain = VolumeGainPanel.currentGain();
+        View volumeRoot = findViewById(R.id.volumeOverlay);
+        if (volumeRoot != null) volumeOverlay = new RoundVolumeOverlay(this, volumeRoot);
 
         applyRoundCoverSize();
 
-        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
+        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this, volumeGain,
+                gain -> {
+                    volumeGain = gain;
+                    applyVolumeGain();
+                }));
         if (btnPlayMode != null) btnPlayMode.setOnClickListener(v -> togglePlayMode());
         if (btnMore != null) btnMore.setOnClickListener(v -> showRoundMoreMenu());
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
@@ -255,6 +270,7 @@ public class MusicPlayerActivity extends BaseActivity {
     private void setRoundPage(int page) {
         roundPage = page == 2 ? 2 : (page == 1 ? 1 : 0);
         crownSteps[0] = 0f;
+        if (volumeOverlay != null) volumeOverlay.dismissNow();
         if (pagePlay != null) pagePlay.setVisibility(roundPage == 0 ? View.VISIBLE : View.GONE);
         if (pageLyric != null) pageLyric.setVisibility(roundPage == 1 ? View.VISIBLE : View.GONE);
         if (roundMorePage != null) {
@@ -266,7 +282,7 @@ public class MusicPlayerActivity extends BaseActivity {
         if (tabPlay != null) tabPlay.setAlpha(roundPage == 0 ? 1f : 0.35f);
         if (tabLyric != null) tabLyric.setAlpha(roundPage == 1 ? 1f : 0.35f);
         if (tabDot != null) tabDot.setAlpha(1f);
-        if (roundMode && roundPage == 1) renderRoundLyric(true);
+        if (roundMode && roundPage == 1) renderRoundLyric(false);
     }
 
     private void togglePlayMode() {
@@ -316,21 +332,35 @@ public class MusicPlayerActivity extends BaseActivity {
     private void handleRoundCrown(MotionEvent ev) {
         float axis = RotaryScrollHelper.rotaryAxisValue(ev);
         if (axis == 0f) return;
-        int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, 1f);
-        if (steps == 0) return;
-        if (roundPage == 2) {
-            if (roundMorePage != null) roundMorePage.onCrown(steps);
+        if (roundPage == 1 || roundPage == 2) {
+            int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, 1f);
+            if (steps == 0) return;
+            if (roundPage == 2) {
+                if (roundMorePage != null) roundMorePage.onCrown(steps);
+            } else {
+                scrollRoundLyric(steps);
+            }
             return;
         }
-        if (roundPage == 1) {
-            scrollRoundLyric(steps);
-            return;
+        // 第一页：软件增益 1% 一档（系统音量在手表上只有 16 档左右，做不到无极）
+        int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, RoundPlayerUi.VOLUME_AXIS_PER_STEP);
+        if (steps != 0) {
+            float next = RoundPlayerUi.nextGain(volumeGain, steps);
+            if (next != volumeGain) {
+                volumeGain = next;
+                VolumeGainPanel.persist(volumeGain);
+                applyVolumeGain();
+            }
         }
-        int dir = steps > 0 ? 1 : -1;
-        int percent = -1;
-        int count = Math.min(Math.abs(steps), 10);
-        for (int i = 0; i < count; i++) percent = RoundPlayerUi.stepVolume(this, dir);
-        if (percent >= 0) RoundPlayerUi.showHint(crownHint, "音量 " + percent + "%");
+        if (volumeOverlay != null) volumeOverlay.onAxis(axis, volumeGain);
+    }
+
+    private void applyVolumeGain() {
+        if (player == null) return;
+        try {
+            player.setVolume(volumeGain, volumeGain);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void scrollRoundLyric(int steps) {
@@ -351,6 +381,8 @@ public class MusicPlayerActivity extends BaseActivity {
     private boolean swipeTracking = false;
     /** 本次手势已判定为横滑并消费：后续事件不再分发给按钮/列表行，防滑动时误触发点击 */
     private boolean swipeConsumed = false;
+    /** 本次手势已经触发翻页/退出（在 MOVE 越过阈值时立刻响应，不等抬手） */
+    private boolean swipeApplied = false;
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
@@ -374,6 +406,7 @@ public class MusicPlayerActivity extends BaseActivity {
                 swipeDownX = ev.getRawX();
                 swipeDownY = ev.getRawY();
                 swipeConsumed = false;
+                swipeApplied = false;
                 swipeTracking = seekBar == null || !seekBar.isShown() || !isTouchInView(seekBar, ev);
                 return false;
             case MotionEvent.ACTION_MOVE:
@@ -382,29 +415,38 @@ public class MusicPlayerActivity extends BaseActivity {
                 if (isRoundSwipe(ev)) {
                     swipeConsumed = true;
                     cancelChildGesture(ev);
+                    applyRoundSwipe(ev);
                     return true;
                 }
                 return false;
             case MotionEvent.ACTION_UP:
                 if (!swipeTracking) return false;
-                boolean swipe = swipeConsumed || isRoundSwipe(ev);
                 boolean wasConsumed = swipeConsumed;
                 swipeTracking = false;
                 swipeConsumed = false;
-                if (!swipe) return false;
-                if (!wasConsumed) cancelChildGesture(ev);
-                float dx = ev.getRawX() - swipeDownX;
-                int target = RoundPlayerUi.swipePage(roundPage, dx > 0);
-                if (target == RoundPlayerUi.PAGE_EXIT) finish();
-                else if (target != roundPage) setRoundPage(target);
+                swipeApplied = false;
+                if (wasConsumed) return true;
+                if (!isRoundSwipe(ev)) return false;
+                cancelChildGesture(ev);
+                applyRoundSwipe(ev);
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 swipeTracking = false;
                 swipeConsumed = false;
+                swipeApplied = false;
                 return false;
             default:
                 return false;
         }
+    }
+
+    private void applyRoundSwipe(MotionEvent ev) {
+        if (swipeApplied) return;
+        swipeApplied = true;
+        float dx = ev.getRawX() - swipeDownX;
+        int target = RoundPlayerUi.swipePage(roundPage, dx > 0);
+        if (target == RoundPlayerUi.PAGE_EXIT) finish();
+        else if (target != roundPage) setRoundPage(target);
     }
 
     private boolean isRoundSwipe(MotionEvent ev) {
@@ -584,11 +626,24 @@ public class MusicPlayerActivity extends BaseActivity {
             // ijk 的 headers 字典不一定覆盖到协议层，UA/Referer 额外写进 format 选项
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "user_agent", NetWorkUtil.USER_AGENT_WEB);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "referer", "https://www.bilibili.com/");
-            //统一用项目媒体请求头（UA/Referer/Origin，B 站 CDN 额外带 Cookie）
-            Map<String, String> headers = new HashMap<>(PlayerApi.mediaHeadersFor(url));
-            if (!headers.containsKey("User-Agent")) headers.put("User-Agent", NetWorkUtil.USER_AGENT_WEB);
-            if (!headers.containsKey("Referer")) headers.put("Referer", "https://www.bilibili.com/");
-            mp.setDataSource(url, headers);
+            // 通过 127.0.0.1 回环代理播放：IJK 的 wolfSSL 对部分音频 CDN 会握手失败
+            // （WolfSSL error -232 → onError(-10000,0)）；代理用项目 OkHttp 回源并透传 Range。
+            String playUrl = url;
+            try {
+                audioStreamProxy = new AudioStreamProxy(url);
+                playUrl = audioStreamProxy.url();
+            } catch (Throwable proxyFailure) {
+                audioStreamProxy = null;
+            }
+            if (playUrl.equals(url)) {
+                //统一用项目媒体请求头（UA/Referer/Origin，B 站 CDN 额外带 Cookie）
+                Map<String, String> headers = new HashMap<>(PlayerApi.mediaHeadersFor(url));
+                if (!headers.containsKey("User-Agent")) headers.put("User-Agent", NetWorkUtil.USER_AGENT_WEB);
+                if (!headers.containsKey("Referer")) headers.put("Referer", "https://www.bilibili.com/");
+                mp.setDataSource(url, headers);
+            } else {
+                mp.setDataSource(playUrl);
+            }
 
             final IjkMediaPlayer thisPlayer = mp;
             mp.setOnPreparedListener(mediaPlayer -> {
@@ -597,6 +652,10 @@ public class MusicPlayerActivity extends BaseActivity {
                 cancelStartupWatchdog();
                 prepared = true;
                 loading = false;
+                try {
+                    mediaPlayer.setVolume(volumeGain, volumeGain);
+                } catch (Throwable ignored) {
+                }
                 try {
                     long duration = mediaPlayer.getDuration();
                     seekBar.setMax((int) Math.max(1, duration));
@@ -886,6 +945,13 @@ public class MusicPlayerActivity extends BaseActivity {
     private void releasePlayer() {
         cancelStartupWatchdog();
         handler.removeCallbacks(ticker);
+        if (audioStreamProxy != null) {
+            try {
+                audioStreamProxy.close();
+            } catch (Throwable ignored) {
+            }
+            audioStreamProxy = null;
+        }
         IjkMediaPlayer mp = player;
         player = null;
         prepared = false;
@@ -927,6 +993,7 @@ public class MusicPlayerActivity extends BaseActivity {
     protected void onDestroy() {
         loadGeneration++;
         handler.removeCallbacks(ticker);
+        if (volumeOverlay != null) volumeOverlay.dismissNow();
         releasePlayer();
         super.onDestroy();
     }

@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.util;
 import android.app.Activity;
 import android.app.Dialog;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -23,6 +24,9 @@ public final class VolumeGainPanel {
     /** 偏好键：与播放页历史版本保持一致，升级后用户原有音量不丢 */
     public static final String KEY = "player_volume_gain";
 
+    /** 表冠每 0.25 轴值换算成 1% 音量，和圆屏播放页保持同一手感 */
+    public static final float CROWN_AXIS_PER_PERCENT = RoundPlayerUi.VOLUME_AXIS_PER_STEP;
+
     public interface OnGainChanged {
         /**
          * @param gain 0~1，已限幅
@@ -37,6 +41,14 @@ public final class VolumeGainPanel {
         if (gain < 0f) return 0f;
         if (gain > 1f) return 1f;
         return gain;
+    }
+
+    /** 百分比步进并夹取到 0~100（纯函数，便于单测） */
+    public static int nextPercent(int current, int steps) {
+        int next = current + steps;
+        if (next < 0) return 0;
+        if (next > 100) return 100;
+        return next;
     }
 
     public static float currentGain() {
@@ -76,6 +88,7 @@ public final class VolumeGainPanel {
         int pad = ToolsUtil.dp2px(16f);
         box.setPadding(pad, ToolsUtil.dp2px(2f), pad, 0);
 
+        final float[] crownSteps = new float[1];
         final TextView value = new TextView(activity);
         value.setGravity(Gravity.CENTER);
         value.setTextSize(20f);
@@ -115,6 +128,24 @@ public final class VolumeGainPanel {
         //没有点「完成」直接返回/取消也要把最后的位置记住
         if (dialog != null) {
             dialog.setOnDismissListener(d -> persist(bar.getProgress() / 100f));
+            //表冠在独立 Dialog 窗口里不会经过 Activity 的全局拦截，给内容根节点单独接上。
+            //0.25 轴值=1%，与圆屏播放页一致；未满一步也消费，避免事件漏到背后页面。
+            View.OnGenericMotionListener crownListener = (v, event) -> {
+                if (!RotaryScrollHelper.isRotaryScroll(event)) return false;
+                float axis = RotaryScrollHelper.rotaryAxisValue(event);
+                int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, CROWN_AXIS_PER_PERCENT);
+                if (steps == 0) return true;
+                int next = nextPercent(bar.getProgress(), steps);
+                bar.setProgress(next);
+                value.setText(next + "%");
+                if (cb != null) cb.onGainChanged(next / 100f);
+                return true;
+            };
+            box.setFocusableInTouchMode(true);
+            box.setFocusable(true);
+            box.setOnGenericMotionListener(crownListener);
+            bar.setOnGenericMotionListener(crownListener);
+            dialog.setOnShowListener(d -> box.requestFocus());
         }
         return dialog;
     }

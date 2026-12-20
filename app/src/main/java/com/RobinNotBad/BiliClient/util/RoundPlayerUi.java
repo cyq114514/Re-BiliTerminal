@@ -17,6 +17,10 @@ public final class RoundPlayerUi {
 
     /** 圆屏播放页滑动结果：退出当前播放页（返回上一页） */
     public static final int PAGE_EXIT = -1;
+    /** 表冠累计多少轴值折算成一个音量步进（1.0 = 一格表冠，一格约 4 步 = 4%） */
+    public static final float VOLUME_AXIS_PER_STEP = 0.25f;
+    /** 每个音量步进对应的软件增益（1%） */
+    public static final float GAIN_STEP = 0.01f;
 
     private RoundPlayerUi() {
     }
@@ -39,6 +43,26 @@ public final class RoundPlayerUi {
         if (currentPage == 2) return leftToRightSwipe ? 0 : 2;
         if (currentPage == 1) return leftToRightSwipe ? 0 : 1;
         return leftToRightSwipe ? PAGE_EXIT : 1;
+    }
+
+    /**
+     * 圆屏软件音量：在 0~1 增益上按步进调整并夹取（纯函数，便于单测）。
+     * 系统音量在手表上通常只有十几档甚至三档，改用 ijk 采样级增益可做 1% 步进。
+     */
+    public static float nextGain(float current, int steps) {
+        float next = current + steps * GAIN_STEP;
+        if (next < 0f) return 0f;
+        if (next > 1f) return 1f;
+        return next;
+    }
+
+    /**
+     * 圆屏音量弹窗（软件增益 0~100%，1% 一档）。拖动即时回调，关闭时由 VolumeGainPanel 落盘。
+     */
+    public static void showVolumeDialog(Activity activity, float gain,
+                                        VolumeGainPanel.OnGainChanged callback) {
+        if (activity == null || activity.isFinishing()) return;
+        VolumeGainPanel.show(activity, "音量", gain, callback);
     }
 
     /**

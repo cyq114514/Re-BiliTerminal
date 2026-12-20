@@ -188,6 +188,9 @@
         <include layout="@layout/view_round_more_page" />
     </FrameLayout>
 
+    <!-- 表冠调音量时临时浮层（转动一定角度才出现，3 秒后自动淡出） -->
+    <include layout="@layout/view_round_volume_overlay" />
+
 
     <!-- 表冠 / 按钮操作轻提示（音量百分比、歌词滚动等），1.2 秒后自动隐藏 -->
     <TextView

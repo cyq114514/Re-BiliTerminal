@@ -31,4 +31,12 @@ public class RoundPlayerUiTest {
         //更多页左滑停留在更多页
         assertEquals(2, RoundPlayerUi.swipePage(2, false));
     }
+
+    @Test
+    public void nextGainStepsByOnePercentAndClamps() {
+        assertEquals(0.6f, RoundPlayerUi.nextGain(0.5f, 10), 0.0001f);
+        assertEquals(0.4f, RoundPlayerUi.nextGain(0.5f, -10), 0.0001f);
+        assertEquals(1f, RoundPlayerUi.nextGain(0.99f, 5), 0.0001f);
+        assertEquals(0f, RoundPlayerUi.nextGain(0.01f, -5), 0.0001f);
+    }
 }
