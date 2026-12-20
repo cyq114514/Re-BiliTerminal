@@ -174,7 +174,8 @@ final class RecommendCardsAcceptance {
             require(shot != null, "round compositor probe unavailable");
             try {
                 require(shot.getWidth() == 240 && shot.getHeight() == 240, "unexpected framebuffer");
-                for (int pos : new int[]{40, 120, 199}) for (int axis = 0; axis < 2; axis++) {
+                boolean fullBuffer = true, centeredDisc = true;
+                for (int pos : new int[]{8, 40, 120, 199, 231}) for (int axis = 0; axis < 2; axis++) {
                     int lo = 240, hi = -1;
                     for (int v = 0; v < 240; v++) {
                         int pixel = axis == 0 ? shot.getPixel(v,pos) : shot.getPixel(pos,v);
@@ -185,11 +186,34 @@ final class RecommendCardsAcceptance {
                         }
                     }
                     int span=hi-lo+1;
-                    require(Math.abs(lo+hi-239)<=12 && (pos==120 ? span>=225 : span>=150 && span<=205),
-                            "round mask axis=" + axis + " line=" + pos + " bounds=" + lo + ":" + hi);
+                    boolean symmetric = Math.abs(lo+hi-239)<=12;
+                    fullBuffer &= lo<=2 && hi>=237;
+                    boolean nearEdge = pos == 8 || pos == 231;
+                    centeredDisc &= symmetric && (pos==120 ? span>=225 : nearEdge ? span>=65 && span<=110 : span>=150 && span<=205);
                 }
+                // Android screenshots are software framebuffers. Some Wear images include a
+                // round mask; others export every pixel and mask only on physical glass. A
+                // misaligned/partially masked image is neither and must still fail.
+                require((fullBuffer || centeredDisc) && feed.getResources().getConfiguration().isScreenRound(),
+                        "non-round device or asymmetric screenshot crop");
+                stage("round framebuffer=" + (centeredDisc ? "centered-disc" : "full unmasked square"));
             } finally { shot.recycle(); }
         } finally { ui(() -> {decor.getOverlay().remove(probe); decor.invalidate();}); }
+    }
+
+    // A 24dp square must fit inside the visible tile AND within 4px of clearance
+    // from the nominal round face. This operates on actual measured screen coordinates
+    // whether or not Android's screenshot carries the final hardware mask.
+    private static boolean roundHitArea(View tile, int scale) {
+        Rect b = new Rect();
+        if (!tile.getGlobalVisibleRect(b)) return false;
+        int side = Math.round(24f*scale/100f);
+        for (int x=b.left; x+side<=b.right; x+=2) for (int y=b.top; y+side<=b.bottom; y+=2) {
+            int dx=Math.max(Math.abs(120-x), Math.abs(120-(x+side)));
+            int dy=Math.max(Math.abs(120-y), Math.abs(120-(y+side)));
+            if (dx*dx + dy*dy <= 116*116) return true;
+        }
+        return false;
     }
 
     private void exercise(Bundle args, int scale, SharedPreferences p) throws Exception {
@@ -292,6 +316,8 @@ final class RecommendCardsAcceptance {
                     View second = rv.getLayoutManager().findViewByPosition(1);
                     require(second != null && first.getTop() == second.getTop() && first.getRight() <= second.getLeft()
                             && first.getLeft() >= 0 && second.getRight() <= rv.getWidth(), "grid bounds");
+                    if ("round".equals(args.getString("shape"))) require(roundHitArea(first, scale) && roundHitArea(second, scale),
+                            "a real 24dp hit area is not available on both round-face tiles");
                     TextView title = first.findViewById(R.id.text_title);
                     View frame = first.findViewById(R.id.grid_cover_frame);
                     Rect t = new Rect(), f = new Rect();
