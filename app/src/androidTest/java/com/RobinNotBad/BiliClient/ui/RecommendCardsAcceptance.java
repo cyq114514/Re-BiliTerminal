@@ -101,6 +101,34 @@ final class RecommendCardsAcceptance {
         return true;
     }
 
+    private java.util.concurrent.atomic.AtomicReference<okhttp3.OkHttpClient> clients;
+    private okhttp3.OkHttpClient previous;
+
+    @SuppressWarnings("unchecked")
+    private void installFeed() throws Exception {
+        // Let the real RecommendApi, callback, adapter, and row binding run. Inject at
+        // transport only: a late real response can otherwise overwrite a manually attached adapter.
+        org.json.JSONArray cards = new org.json.JSONArray();
+        for (int n = 0; n < 12; n++) cards.put(new org.json.JSONObject()
+                .put("title", "推荐视频 " + n + "：这是一条较长的测试标题")
+                .put("card_goto", "av").put("idx", n + 1)
+                .put("args", new org.json.JSONObject().put("aid", n + 1).put("up_name", "作者 " + n))
+                .put("player_args", new org.json.JSONObject().put("duration", 123))
+                .put("cover_left_text_1", "1.6 万观看"));
+        final String body = new org.json.JSONObject().put("code", 0)
+                .put("data", new org.json.JSONObject().put("items", cards)).toString();
+        java.lang.reflect.Field client = com.RobinNotBad.BiliClient.util.NetWorkUtil.class.getDeclaredField("INSTANCE");
+        client.setAccessible(true);
+        clients = (java.util.concurrent.atomic.AtomicReference<okhttp3.OkHttpClient>)client.get(null);
+        okhttp3.OkHttpClient fixture = new okhttp3.OkHttpClient.Builder().addInterceptor(chain ->
+            new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("fixture")
+                .body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse("application/json"),
+                    "/x/v2/feed/index".equals(chain.request().url().encodedPath()) ? body : "{\"code\":0,\"data\":{}}"))
+                .build()).build();
+        previous = clients.getAndSet(fixture);
+    }
+
     void run(Bundle args) throws Exception {
         i.waitForIdleSync();
         require(("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE))
@@ -118,7 +146,17 @@ final class RecommendCardsAcceptance {
                 .putBoolean("night_reminder_enable", false).putBoolean("usage_stats_enable", false)
                 .putBoolean("disclaimer_shown", true).putInt("tutorial_ver_recommend", 999)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).remove(RecommendationLayout.KEY)
+                .putBoolean("home_app_recommend", true).putBoolean("home_app_recommend_sign", false)
                 .putBoolean("ui_landscape", false).putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false).commit(), "seed");
+        installFeed();
+        try {
+            exercise(args, scale, p);
+        } finally {
+            clients.set(previous);
+        }
+    }
+
+    private void exercise(Bundle args, int scale, SharedPreferences p) throws Exception {
         // Match the project's passing round-watch smoke setup: a real launcher activation
         // establishes a visible task before instrumented in-app navigation on Android 11.
         if (Build.VERSION.SDK_INT == 30 && "round".equals(args.getString("shape"))) {
@@ -136,20 +174,19 @@ final class RecommendCardsAcceptance {
         final RecommendActivity feed = (RecommendActivity) i.startActivitySync(new Intent(target, RecommendActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         require(feed.getResources().getDisplayMetrics().densityDpi == (int)(160*(scale / 100f)), "app did not apply UI scale");
-        List<VideoCard> sample = new ArrayList<>();
-        for (int n = 0; n < 12; n++) {
-            VideoCard card = new VideoCard("推荐视频 " + n + "：这是一条较长的测试标题", "作者 " + n, "1.6 万观看", "", n+1, "", "video");
-            card.duration = 123;
-            sample.add(card);
-        }
+        final List<VideoCard> sample = new ArrayList<>(); // unrelated-list style control only
         final VideoCardAdapter[] adapter = new VideoCardAdapter[1];
-        ui(() -> {
-            feed.setOnLoadMoreListener(null);
-            feed.hideEmptyView();
-            feed.setRefreshing(false);
-            adapter[0] = new VideoCardAdapter(feed, sample, true);
-            feed.setAdapter(adapter[0]);
-        });
+        long loadedBy = SystemClock.elapsedRealtime() + 15000;
+        do {
+            ui(() -> {
+                RecyclerView.Adapter<?> current = feed.recyclerView.getAdapter();
+                if (current instanceof VideoCardAdapter && current.getItemCount() == 12)
+                    adapter[0] = (VideoCardAdapter)current;
+            });
+            if (adapter[0] == null) SystemClock.sleep(100);
+        } while (adapter[0] == null && SystemClock.elapsedRealtime() < loadedBy);
+        require(adapter[0] != null, "real feed did not bind 12 fixture items");
+        ui(() -> feed.setOnLoadMoreListener(null));
         for (int mode : new int[]{2, 1, 0}) {
             Instrumentation.ActivityMonitor monitor = i.addMonitor(RecommendSearchSettingsActivity.class.getName(), null, false);
             final RecommendSearchSettingsActivity settings;
@@ -229,8 +266,7 @@ final class RecommendCardsAcceptance {
                 }
             });
             if (mode != 0) {
-                // The real feed makes its normal offline request. Let the resulting transient
-                // Snackbar dismiss itself; don't hide it or clear the production failure state.
+                // Do not capture a foreground Snackbar or an unfocused screen.
                 long until = SystemClock.elapsedRealtime() + 8000;
                 long cleanSince = 0;
                 while (SystemClock.elapsedRealtime() < until) {
