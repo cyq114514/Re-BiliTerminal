@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.ui;
 
+import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -9,7 +10,6 @@ import android.view.TextureView;
 import android.view.View;
 import android.widget.TextView;
 
-import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
@@ -31,11 +31,11 @@ import static org.junit.Assert.*;
 /** Real short-feed screen and native IJK. Only the feed/playurl replies and CDN are fixtures. */
 @RunWith(AndroidJUnit4.class)
 public class ShortVideoLoadDeviceTest {
-    @Test(timeout=65000) public void expiredSourceIsReacquiredThenRenders() throws Exception { run(false); }
-    @Test(timeout=65000) public void repeatedExpiredAddressStopsUntilUserRetries() throws Exception { run(true); }
+    @Test(timeout=65000) public void expiredSourceIsReacquiredThenRenders() throws Exception { run(InstrumentationRegistry.getInstrumentation(), false); }
+    @Test(timeout=65000) public void repeatedExpiredAddressStopsUntilUserRetries() throws Exception { run(InstrumentationRegistry.getInstrumentation(), true); }
 
-    private void run(boolean sameOnRefresh) throws Exception {
-        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    static void run(Instrumentation runner, boolean sameOnRefresh) throws Exception {
+        Context ctx = runner.getTargetContext();
         SharedPreferences prefs = ctx.getSharedPreferences("default", Context.MODE_PRIVATE);
         Map<String, ?> before = prefs.getAll();
         String[] keys = {"short_video_home_feed","short_video_prebuffer","player_codec","short_video_seen_aids","wbi_mixin_key","last_wbi_time"};
@@ -86,9 +86,10 @@ public class ShortVideoLoadDeviceTest {
                         .putString(keys[4], "01234567890123456789012345678901")
                         .putLong(keys[5], System.currentTimeMillis()).commit());
                 Intent intent = new Intent(ctx, ShortVideoPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                try (ActivityScenario<ShortVideoPlayerActivity> scene = ActivityScenario.launch(intent)) {
+                ShortVideoPlayerActivity activity = (ShortVideoPlayerActivity) runner.startActivitySync(intent);
+                try {
                     if (sameOnRefresh) {
-                        assertTrue("identical rejected sources must stop at the real retry UI", await(scene, a -> {
+                        assertTrue("identical rejected sources must stop at the real retry UI", await(runner, activity, a -> {
                             TextView hint = a.findViewById(R.id.textPlayHint);
                             return hint != null && hint.isShown() && hint.getText().toString().contains("上滑跳过");
                         }));
@@ -97,9 +98,9 @@ public class ShortVideoLoadDeviceTest {
                         SystemClock.sleep(600);
                         assertEquals(2, queries.get());
                         assertEquals(rejectedBeforeTap, rejects.get());
-                        scene.onActivity(a -> assertTrue(a.findViewById(R.id.textPlayHint).performClick()));
+                        runner.runOnMainSync(() -> assertTrue(activity.findViewById(R.id.textPlayHint).performClick()));
                     }
-                    assertTrue("replacement MP4 did not render actual colored pixels in short-video TextureView", await(scene, a -> {
+                    assertTrue("replacement MP4 did not render actual colored pixels in short-video TextureView", await(runner, activity, a -> {
                         TextureView output = a.findViewById(R.id.videoTexture);
                         View hint = a.findViewById(R.id.textPlayHint);
                         if (output == null || !output.isAvailable() || hint == null || hint.isShown()) return false;
@@ -117,6 +118,9 @@ public class ShortVideoLoadDeviceTest {
                     assertTrue(rejects.get()>0 && reads.get()>0);
                     assertEquals(sameOnRefresh ? 3 : 2, queries.get());
                     assertFalse("refresh changed part/quality/stream type", wrongRequest.get());
+                } finally {
+                    runner.runOnMainSync(activity::finish);
+                    runner.waitForIdleSync();
                 }
             } finally {
                 process.set(saved);
@@ -134,11 +138,11 @@ public class ShortVideoLoadDeviceTest {
     }
 
     private interface Check { boolean check(ShortVideoPlayerActivity activity); }
-    private static boolean await(ActivityScenario<ShortVideoPlayerActivity> scene, Check check) {
+    private static boolean await(Instrumentation runner, ShortVideoPlayerActivity activity, Check check) {
         long end = SystemClock.elapsedRealtime()+25000;
         AtomicBoolean hit=new AtomicBoolean();
         do {
-            scene.onActivity(a -> hit.set(check.check(a)));
+            runner.runOnMainSync(() -> hit.set(check.check(activity)));
             if (hit.get()) return true;
             SystemClock.sleep(120);
         } while (SystemClock.elapsedRealtime()<end);
