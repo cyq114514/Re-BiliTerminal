@@ -261,7 +261,7 @@ public final class DashTrackCheckpoint {
                     raw.getFD().sync();
                 }
                 if (!active.get()) return Result.CANCELED;
-                if (!metaPending.renameTo(meta)) return Result.FILE_ERROR;
+                if (!FileUtil.replaceFile(metaPending, meta)) return Result.FILE_ERROR;
             } finally {
                 metaPending.delete();
             }
@@ -275,7 +275,7 @@ public final class DashTrackCheckpoint {
             if (copied != Result.OK) return copied;
             if (!active.get()) return Result.CANCELED;
             if (meta.exists() && !meta.delete()) return Result.FILE_ERROR;
-            return fresh.renameTo(part) ? Result.OK : Result.FILE_ERROR;
+            return FileUtil.replaceFile(fresh, part) ? Result.OK : Result.FILE_ERROR;
         } finally {
             fresh.delete();
         }

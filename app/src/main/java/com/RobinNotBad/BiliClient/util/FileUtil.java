@@ -50,6 +50,32 @@ public class FileUtil {
         folder.delete();
     }
 
+    /**
+     * 用同目录临时文件替换已有目标文件，失败时尽量保留旧文件。
+     *
+     * <p>POSIX/Android 的 {@code renameTo} 可直接原子覆盖已有目标（第一路径保持原语义）。
+     * Windows 上 {@code renameTo} 目标已存在会返回 false，测试环境回退为
+     * 「旧文件改名备份 → 新文件改名到位 → 删除备份」；中途失败则还原备份。
+     */
+    public static boolean replaceFile(File source, File target) {
+        if (source == null || target == null) return false;
+        if (source.renameTo(target)) return true;
+        if (!source.exists()) return false;
+        if (target.exists() && !target.isFile()) return false;
+        if (!target.exists()) return false;
+        File parent = target.getAbsoluteFile().getParentFile();
+        if (parent == null) return false;
+        File backup = new File(parent, "." + target.getName() + "."
+                + System.nanoTime() + ".replace-backup");
+        if (!target.renameTo(backup)) return false;
+        if (source.renameTo(target)) {
+            if (!backup.delete()) backup.deleteOnExit();
+            return true;
+        }
+        if (!backup.renameTo(target)) backup.deleteOnExit();
+        return false;
+    }
+
     public static String readString(File file) {
         if (file == null || !file.exists() || !file.canRead() || !file.isFile()) return null;
         try (FileInputStream inputStream = new FileInputStream(file);

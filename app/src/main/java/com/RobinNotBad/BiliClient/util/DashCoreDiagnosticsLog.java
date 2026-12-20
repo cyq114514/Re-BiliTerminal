@@ -54,7 +54,7 @@ public final class DashCoreDiagnosticsLog {
                 stream.write(report.getBytes(StandardCharsets.UTF_8));
             }
             // Same-directory rename: never truncate the last complete report on a failed write.
-            if (!partial.renameTo(target)) throw new IOException("Cannot replace diagnostic report");
+            if (!FileUtil.replaceFile(partial, target)) throw new IOException("Cannot replace diagnostic report");
         } finally {
             if (partial.exists()) partial.delete();
         }

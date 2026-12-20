@@ -64,7 +64,7 @@ public final class CompletedDownload {
             // 与按任务取消共用锁，最后一次检查和原子替换之间不能插入取消。
             synchronized (active) {
                 if (!active.get()) return Result.CANCELED;
-                if (!part.renameTo(target)) return Result.FILE_ERROR;
+                if (!FileUtil.replaceFile(part, target)) return Result.FILE_ERROR;
                 active.onPublished();
                 return Result.OK;
             }

@@ -62,7 +62,7 @@ public final class LegacyDanmakuXml {
             validateXml(temporary, current);
             if (!current.stillCurrent()) return false;
             // Android 同目录 rename 原子替换；不提前删除旧文件。
-            if (!temporary.renameTo(target)) throw new IOException("无法提交旧弹幕文件");
+            if (!FileUtil.replaceFile(temporary, target)) throw new IOException("无法提交旧弹幕文件");
             return true;
         } catch (StaleGeneration e) {
             return false;
