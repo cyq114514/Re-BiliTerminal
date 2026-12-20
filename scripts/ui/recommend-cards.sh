@@ -26,10 +26,15 @@ if [[ "$shape" == round ]]; then
     a shell settings put secure doze_always_on 0
     a shell settings put system ambient_enabled 0
 fi
-actual_size=$(a shell wm size | tr -d '\r')
-[[ "$actual_size" == 'Physical size: 240x240' ]]
-actual_density=$(a shell wm density | tr -d '\r')
-[[ "$actual_density" == 'Physical density: 160' ]]
+size_report=$(a shell wm size | tr -d '\r')
+actual_size=$(printf '%s\n' "$size_report" | sed -n 's/^Physical size: //p')
+printf 'native framebuffer from wm=%s\n' "$actual_size"
+[[ "$actual_size" == 240x240 ]] || { echo "::error::physical screen not 240x240"; exit 1; }
+# Some API 19 images keep the profile's stock physical DPI (independent of pixel mask).
+# Normalize effective density only; never override physical width, height or roundness.
+a shell wm density 160
+density_report=$(a shell wm density | tr -d '\r')
+[[ "$density_report" == *"density: 160"* ]] || { echo "::error::effective DPI not 160"; exit 1; }
 if ((api>=23)); then a shell am get-config | grep -Eq '(^|[-[:space:]])round([-[:space:]]|$)'; fi
 if ((api>=26)); then a shell wm dismiss-keyguard; fi
 a shell input keyevent 82

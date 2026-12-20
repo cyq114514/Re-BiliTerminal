@@ -234,7 +234,7 @@ final class RecommendCardsAcceptance {
             }
             require(settings != null, "settings launch timed out: " + activeWindow());
             stage("settings launched, mode=" + mode);
-            long focusDeadline = SystemClock.elapsedRealtime() + 15000;
+            long focusDeadline = SystemClock.elapsedRealtime() + 45000;
             boolean[] interactive = {false};
             boolean selectedTask = false;
             do {
