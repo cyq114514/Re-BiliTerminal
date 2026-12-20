@@ -2,6 +2,9 @@ name: Private 1.6.1 release-candidate APK
 on:
   push:
     branches: ['qa/v1.6.1-private-candidate-4bbcbec']
+concurrency:
+  group: qa-v161-candidate-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
