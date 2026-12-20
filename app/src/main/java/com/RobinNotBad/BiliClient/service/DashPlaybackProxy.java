@@ -62,7 +62,13 @@ public final class DashPlaybackProxy implements Closeable {
         this.duration = duration;
         server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
         base = "http://127.0.0.1:" + server.getLocalPort() + path;
-        new Thread(this::accept, "ijk-dash").start();
+        try {
+            new Thread(this::accept, "ijk-dash").start();
+        } catch (Throwable threadFailure) {
+            //线程创建失败（如 pthread_create OOM）：构造抛出前关掉已绑定的监听端口，避免 FD 泄漏
+            close();
+            throw threadFailure;
+        }
     }
 
     private static List<HttpUrl> candidates(String primary, List<String> backups) {
@@ -245,6 +251,10 @@ public final class DashPlaybackProxy implements Closeable {
             try { socket.close(); } catch (IOException ignored) {}
         }
         client.dispatcher().cancelAll();
+        //本会话独占的 OkHttpClient：不驱逐连接池的话，空闲的上游连接（默认最多 5 条、
+        //keep-alive 5 分钟）会随连接池一起滞留到超时；连续切源/切清晰度会短时累积 socket/FD。
+        //注意不要触碰 dispatcher.executorService()：同步 execute 不建线程池，惰性 getter 反而会新建。
+        client.connectionPool().evictAll();
         workers.shutdownNow();
     }
 }

@@ -567,13 +567,19 @@ public final class IndexedDashCore implements Closeable {
     @Override public void close() {
         if(!closing.compareAndSet(false,true))return;
         if(parallel!=null)parallel.close();
-        new Thread(() -> {
-            try{server.close();}catch(IOException ignored){}
-            Socket[] snapshot; synchronized(peers){snapshot=peers.toArray(new Socket[0]);}
-            for(Socket sock:snapshot)try{sock.close();}catch(IOException ignored){}
-            vf.cancel(true);af.cancel(true);index.close();media.close();
-            videoStart.close();audioStart.close();
-            workers.shutdownNow();prep.shutdownNow();
-        },"indexed-dash-release").start();
+        try {
+            new Thread(this::releaseOwnedResources,"indexed-dash-release").start();
+        } catch (Throwable threadFailure) {
+            //线程创建失败（如 pthread_create OOM）：不能因为 closing 已置位就漏掉资源关闭。
+            releaseOwnedResources();
+        }
+    }
+    private void releaseOwnedResources() {
+        try{server.close();}catch(IOException ignored){}
+        Socket[] snapshot; synchronized(peers){snapshot=peers.toArray(new Socket[0]);}
+        for(Socket sock:snapshot)try{sock.close();}catch(IOException ignored){}
+        vf.cancel(true);af.cancel(true);index.close();media.close();
+        videoStart.close();audioStart.close();
+        workers.shutdownNow();prep.shutdownNow();
     }
 }

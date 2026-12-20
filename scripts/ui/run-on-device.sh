@@ -173,6 +173,8 @@ else
 fi
 TEST_PREFIX=com.RobinNotBad.BiliClient.ui
 TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest)
+# 版本代号彩蛋（关于页入口 → 代号页）：所有矩阵设备都跑，顺带产出圆屏/方屏/高倍缩放截图
+TEST_CLASSES+=(VersionCodenameDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
 WATCH_VISUAL_AUDIT=false
 if [[ "${GITHUB_ACTIONS:-}" == true &&
@@ -211,7 +213,7 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     adb shell -T "run-as $PKG sh -c 'cat > files/player-battery-audio-fixture.mp4'" \
         < "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
     rm -rf -- "$FIXTURE_DIR"
-    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest)
+    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest PlayerResourceGrowthDeviceTest)
     if [[ "${GITHUB_HEAD_REF:-}" == fix/live-verified-java-recovery && "$UI_DEVICE_ID" == small-phone ]]; then
         stage "play live FLV and sliding HLS through verified Java recovery"
         bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-recovery"
@@ -223,6 +225,11 @@ case "$UI_DEVICE_ID" in
         # 边缘动效尊重系统「移除动画」；保留转场为 0，只恢复属性动画比例。
         adb shell settings put global animator_duration_scale 1
         TEST_CLASSES+=(WearEdgeMotionDeviceTest UserInfoRotaryDeviceTest)
+        if [[ "$UI_DEVICE_ID" == round-watch ]]; then
+            # 圆屏内缩诊断用例只在圆屏有意义；方屏上 assertAssume 会记为 assumption-failed，
+            # 被 make-report 判成"专项未执行"（INFRA_FAILED），故不加入方屏矩阵。
+            TEST_CLASSES+=(RoundInsetLayoutLoopDeviceTest)
+        fi
         if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
             TEST_CLASSES+=(PlayerLayoutEditorDeviceTest)
             if [[ "$UI_DEVICE_ID" == round-watch ]]; then

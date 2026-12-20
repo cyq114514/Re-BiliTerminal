@@ -437,7 +437,7 @@ public final class SourceManager {
 
     /** 记录「网页嗅探」开关（默认关，见方案 D1） */
     public boolean sniffEnabled() {
-        return SharedPreferencesUtil.getBoolean(SourcePreferenceStore.KEY_SNIFF, false);
+        return SharedPreferencesUtil.getBoolean(SourcePreferenceStore.KEY_SNIFF, SourcePreferenceStore.DEFAULT_SNIFF);
     }
 
     public void setSniffEnabled(boolean enabled) {

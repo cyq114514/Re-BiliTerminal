@@ -110,3 +110,31 @@ device shell am force-stop "$app"
 install_apk -r "$apk/debug/app-debug.apk"
 for scale in 100 150 180; do run_stage after "$scale"; done
 run_stage cold 100
+
+# 版本代号彩蛋在旧系统上的验收：复用同一台模拟器与同一个测试 APK（KitkatWatchUiDeviceTest 的
+# codename 套件），一次缩放一个进程。放在最后，设置页各阶段的证据此时已经落盘。
+run_codename() {
+    local scale=$1 log="$RUNNER_TEMP/codename-stage.log"
+    echo "Running codename $scale%" | tee -a "$dest/results.txt"
+    if (( api >= 21 )); then device shell input keyevent 224; fi
+    if (( api >= 26 )); then device shell wm dismiss-keyguard; fi
+    device shell am force-stop "$app"
+    local code=0
+    device shell am instrument -w -e suite codename -e scale "$scale" -e shape "$shape" "$runner" \
+        | tr -d '\r' | tee "$log" || code=$?
+    if (( code != 0 )); then
+        echo "::error::instrumentation transport exited with code $code (suite=codename scale=$scale)"
+    fi
+    local page filename exported
+    for page in about page page-bottom; do
+        filename="codename-$scale-$page.png"
+        if ! exported=$(device shell run-as "$app" cat "files/settings-acceptance/$filename.b64" | tr -d '\r') \
+            || [[ "$exported" != iVBOR* ]]; then
+            echo "missing screenshot: $filename" >&2
+            return 1
+        fi
+        printf '%s' "$exported" | base64 -d > "$dest/$filename"
+    done
+    grep -F "PASS codename SDK $api" "$log" | tee -a "$dest/results.txt"
+}
+for scale in 100 150 180; do run_codename "$scale"; done
