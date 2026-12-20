@@ -530,7 +530,7 @@ final class SettingsAcceptance {
     }
 
     @android.annotation.TargetApi(21)
-    private static final class Focus21 {
+    static final class Focus21 {
         static String components(Instrumentation runner) {
             // Capture while the test process owns its windows. A shell dumpsys performed after
             // Instrumentation.finish() normally points to Wear Home and cannot identify this failure.

@@ -50,7 +50,7 @@ final class RecommendCardsAcceptance {
             }
             root.recycle();
         }
-        return owner;
+        return owner + (Build.VERSION.SDK_INT >= 21 ? SettingsAcceptance.Focus21.components(i) : "");
     }
 
     // Main-thread AssertionError must reach the test runner, not terminate the target process
@@ -82,7 +82,9 @@ final class RecommendCardsAcceptance {
         try {
             if (!"com.google.android.wearable.sysui".contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) return false;
             for (android.view.accessibility.AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("Start")) {
-                if (node.isVisibleToUser() && "Start".contentEquals(node.getText() == null ? "" : node.getText())) wearStart = true;
+                // This is an identity signal, not a click target: Wear may expose the prompt as a
+                // content description. We do not click or dismiss any system window.
+                wearStart = true;
                 node.recycle();
             }
         } finally { root.recycle(); }
@@ -117,6 +119,19 @@ final class RecommendCardsAcceptance {
                 .putBoolean("disclaimer_shown", true).putInt("tutorial_ver_recommend", 999)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).remove(RecommendationLayout.KEY)
                 .putBoolean("ui_landscape", false).putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false).commit(), "seed");
+        // Match the project's passing round-watch smoke setup: a real launcher activation
+        // establishes a visible task before instrumented in-app navigation on Android 11.
+        if (Build.VERSION.SDK_INT == 30 && "round".equals(args.getString("shape"))) {
+            String component = target.getPackageName() + "/com.RobinNotBad.BiliClient.LauncherDefault";
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    new android.os.ParcelFileDescriptor.AutoCloseInputStream(i.getUiAutomation().executeShellCommand(
+                            "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n " + component)), "UTF-8"))) {
+                boolean ok = false;
+                for (String line; (line = reader.readLine()) != null;) if ("Status: ok".equals(line.trim())) ok = true;
+                require(ok, "emulator could not launch our normal home entry");
+            }
+            i.waitForIdleSync();
+        }
         stage("launching feed, scale=" + scale);
         final RecommendActivity feed = (RecommendActivity) i.startActivitySync(new Intent(target, RecommendActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
