@@ -63,14 +63,17 @@ public class PlaybackSessionThreadAuditTest {
                         client.connectionPool().idleConnectionCount() >= 1);
                 proxy.close();
                 // close() now signals the listener rather than running TLS teardown inline.
-                // It must refuse new clients immediately AND release this exact worker pool
-                // within the deadline, not merely disappear from a global thread count.
-                try (Socket unexpected = new Socket()) {
-                    unexpected.connect(new java.net.InetSocketAddress("127.0.0.1",
-                            new URL(proxy.url()).getPort()), 500);
-                    org.junit.Assert.fail("closed loopback listener accepted a new client");
-                } catch (java.net.ConnectException expected) {
-                    // Connection refused, not an arbitrary timeout.
+                // The kernel may finish an already racing TCP handshake as accept wakes.
+                // A client must never get an HTTP response once close() has returned.
+                URL retired = new URL(proxy.url());
+                try (Socket late = new Socket()) {
+                    late.connect(new java.net.InetSocketAddress("127.0.0.1", retired.getPort()), 500);
+                    late.setSoTimeout(1000);
+                    late.getOutputStream().write(("GET " + retired.getPath() + " HTTP/1.1\r\n\r\n")
+                            .getBytes(StandardCharsets.US_ASCII));
+                    assertEquals("retired proxy served a late client", -1, late.getInputStream().read());
+                } catch (java.net.SocketException refusedOrReset) {
+                    // ECONNREFUSED / ECONNRESET are OK. A SocketTimeoutException is not.
                 }
                 Field wf = DashPlaybackProxy.class.getDeclaredField("workers");
                 wf.setAccessible(true);
