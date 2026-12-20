@@ -165,13 +165,6 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_MENU_LABEL_RADIUS = "qookie_menu_label_radius";
     /** A5：表冠滚动菜单模式：0=关(默认) / 1=滚动按钮(移动高亮) / 2=翻页。 */
     public static final String QOOKIE_MENU_CROWN_MODE = "qookie_menu_crown_mode";
-    /** 表冠边缘刷新过冲阈值(像素)：到顶/到底后继续拨、累积超过此值才触发刷新。默认 240。 */
-    public static final String QOOKIE_CROWN_REFRESH_THRESHOLD = "qookie_crown_refresh_threshold";
-    /** 表冠边缘刷新阈值默认值：表冠每次 SCROLL 约几十像素，240 约 4~6 次连续拨动触发。 */
-    public static final int CROWN_REFRESH_THRESHOLD_DEFAULT = 240;
-    /** 表冠边缘刷新阈值允许范围：80(约2次即触发，很灵敏) ~ 1200(约20次，很迟钝)。 */
-    public static final int CROWN_REFRESH_THRESHOLD_MIN = 80;
-    public static final int CROWN_REFRESH_THRESHOLD_MAX = 1200;
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
     public static final String QOOKIE_COVER_ONLY_RECOMMEND = "qookie_cover_only_recommend";
     public static final String QOOKIE_COVER_TITLE_SIZE = "qookie_cover_title_size";

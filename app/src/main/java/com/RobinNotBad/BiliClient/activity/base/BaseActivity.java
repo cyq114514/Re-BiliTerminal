@@ -704,47 +704,6 @@ public class BaseActivity extends AppCompatActivity {
      * <p>播放器 / 看图页自己用表冠缩放画面（{@link #rotaryHandledByPage()}），这两页让它们
      * 自己处理，基类不重复滚动。其余页面统一走这里。
      */
-    /** 表冠边缘刷新的节流时间戳（SystemClock.elapsedRealtime）。 */
-    private long lastCrownEdgeRefreshMs = 0L;
-    private static final long CROWN_EDGE_REFRESH_THROTTLE_MS = 1500L;
-    /** 表冠过冲累积量：到边缘后继续拨，累积超过阈值才触发刷新（像素）。 */
-    private int crownEdgeOverflowPx = 0;
-
-    /**
-     * 读取用户自定义的表冠边缘刷新阈值（设置页可改，默认 240，夹取到 80~1200）。
-     * 每次表冠事件读取一次即可（SP 读内存缓存，开销可忽略），改设置后立即生效无需重启。
-     */
-    private int crownRefreshThreshold() {
-        int raw = SharedPreferencesUtil.getInt(
-                SharedPreferencesUtil.QOOKIE_CROWN_REFRESH_THRESHOLD,
-                SharedPreferencesUtil.CROWN_REFRESH_THRESHOLD_DEFAULT);
-        return com.RobinNotBad.BiliClient.util.RotaryScrollHelper.clampCrownRefreshThreshold(raw);
-    }
-
-    /**
-     * 表冠滚到列表边缘触发刷新：走 KeyActionBinder 统一刷新入口（与手动下拉、联动按键、快捷面板一致），
-     * 带节流防连续触发。调用方已确认是列表页到边缘，这里只负责节流 + 真正执行。
-     */
-    private void maybeRefreshOnCrownEdge() {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (now - lastCrownEdgeRefreshMs < CROWN_EDGE_REFRESH_THROTTLE_MS) return;
-        lastCrownEdgeRefreshMs = now;
-        try {
-            com.RobinNotBad.BiliClient.util.KeyActionBinder.triggerCurrentRefresh(this);
-        } catch (Throwable ignored) {
-            //刷新是增强项，失败不影响页面可用
-        }
-    }
-
-    /** 当前页面是否具备刷新入口（列表基类 / 内嵌 SwipeRefreshLayout）；静态页返回 false。 */
-    private boolean pageRefreshCapable() {
-        if (this instanceof com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity
-                || this instanceof com.RobinNotBad.BiliClient.activity.base.RefreshListActivity) return true;
-        android.view.View decor = getWindow() != null ? getWindow().getDecorView() : null;
-        return com.RobinNotBad.BiliClient.util.KeyActionBinder.findFirst(decor,
-                androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class) != null;
-    }
-
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         boolean isRotary = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev);
@@ -786,51 +745,8 @@ public class BaseActivity extends AppCompatActivity {
                             android.view.ViewConfiguration.get(this), this) * 2 * multiple);
             if (dy == 0) return true;
             View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
-            //表冠滚到可刷新列表边缘后「继续拨、过冲累积超过阈值」才触发刷新（像手表用力
-            //拨到底再回弹）。此前即时判据 users 反馈"仍未生效"，改用累积式：到顶/到底后每次
-            //朝外拨都累加 dy，达阈值触发；一旦离开边缘或方向反转，累积清零。
-            boolean refreshCapable = pageRefreshCapable();
-            int refreshThreshold = crownRefreshThreshold();
-            View edgeTarget = target != null ? target : com.RobinNotBad.BiliClient.util.RotaryScrollHelper
-                    .findScrollTarget(root, -dy); //到顶/到底时目标为空，用反方向目标读 offset
-            int edgeOffset = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollOffset(edgeTarget);
-            int edgeRange = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollRange(edgeTarget);
-            if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.resetOverflowWhenLeavingEdge(
-                    dy, edgeOffset, edgeRange, refreshCapable)) {
-                crownEdgeOverflowPx = 0;
-            } else {
-                crownEdgeOverflowPx = com.RobinNotBad.BiliClient.util.RotaryScrollHelper
-                        .accumulateEdgeOverflow(dy, edgeOffset, edgeRange, refreshCapable,
-                                crownEdgeOverflowPx, refreshThreshold);
-                if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.overflowReached(
-                        crownEdgeOverflowPx, refreshThreshold)) {
-                    crownEdgeOverflowPx = 0;
-                    maybeRefreshOnCrownEdge();
-                    return true;
-                }
-            }
-            //旧判据保留作兜底：当前方向找不到目标、反方向还能滚（列表页到头）。
-            if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.shouldRefreshOnCrownEdge(
-                    dy, target,
-                    com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, -dy) != null)) {
-                crownEdgeOverflowPx = 0;
-                maybeRefreshOnCrownEdge();
-                return true;
-            }
             if (target == null) return true;
-            //大 padding + clipToPadding=false 的列表仍能报告可滚，但表冠实际滚不动；
-            //比较滚动前后 offset，若没动且反方向还能滚，也走累积过冲口径。
-            int before = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollOffset(target);
             com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
-            int after = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollOffset(target);
-            if (before == after && com.RobinNotBad.BiliClient.util.RotaryScrollHelper
-                    .findScrollTarget(root, -dy) != null && refreshCapable) {
-                crownEdgeOverflowPx += Math.abs(dy);
-                if (crownEdgeOverflowPx >= refreshThreshold) {
-                    crownEdgeOverflowPx = 0;
-                    maybeRefreshOnCrownEdge();
-                }
-            }
             return true;
         }
 

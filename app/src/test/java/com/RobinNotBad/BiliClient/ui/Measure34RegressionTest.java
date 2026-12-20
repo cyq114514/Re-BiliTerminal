@@ -174,6 +174,18 @@ public class Measure34RegressionTest {
                 body.contains("appliedHeroWidth"));
         assertTrue("应有数值下限保护，避免英雄区被压成竖线",
                 body.contains("minWidth"));
+        //深度修复（用户反馈抽搐仍未消失）：coverTop 是布局回调里唯一的动态输入，
+        //必须只采样一次并锁定，杜绝实时 getLocationOnScreen 造成的正反馈。
+        assertTrue("封面顶部位置应只采样一次并锁定（heroTopStablePx）",
+                body.contains("heroTopStablePx"));
+        assertTrue("锁定采样应由 <0 守卫，后续回调不再读实时位置",
+                body.contains("if (heroTopStablePx < 0)"));
+        assertTrue("宽度计算应使用锁定值而非实时 getLocationOnScreen 结果",
+                body.contains("heroTopStablePx > 0"));
+        assertTrue("视图重建时应重置收敛状态（appliedHeroWidth=-1）",
+                frag.contains("appliedHeroWidth = -1;"));
+        assertTrue("视图重建时应重置封面顶部锁定值（heroTopStablePx=-1）",
+                frag.contains("heroTopStablePx = -1;"));
     }
 
     @Test
