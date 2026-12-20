@@ -44,6 +44,7 @@ public final class DashPlaybackProxy implements Closeable {
     private final String base;
     private final List<HttpUrl> video, audio;
     private final long duration;
+    private final boolean anonymous;
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final AtomicBoolean closing = new AtomicBoolean();
     private final Set<Peer> peers = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -59,7 +60,18 @@ public final class DashPlaybackProxy implements Closeable {
 
     public DashPlaybackProxy(String video, String audio, long duration,
                              List<String> videos, List<String> audios) throws IOException {
+        this(video, audio, duration, videos, audios, false);
+    }
+
+    /** Retry only the already-selected single file, without carrying an account session. */
+    public static DashPlaybackProxy singleFileStartupRetry(String url) throws IOException {
+        return new DashPlaybackProxy(url, null, 0, null, null, true);
+    }
+
+    private DashPlaybackProxy(String video, String audio, long duration,
+                              List<String> videos, List<String> audios, boolean anonymous) throws IOException {
         this.video = candidates(video, videos);
+        this.anonymous = anonymous;
         this.audio = audio == null ? null : candidates(audio, audios);
         this.duration = duration;
         server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
@@ -192,7 +204,9 @@ public final class DashPlaybackProxy implements Closeable {
                 if (server.isClosed()) return null;
                 Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
                 HttpTrace.tagRequest(request, traceChain, HttpTrace.TYPE_DASH);
-                for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url.toString()).entrySet())
+                java.util.Map<String, String> headers = anonymous ? PlayerApi.anonymousMediaHeaders()
+                        : PlayerApi.mediaHeadersFor(url.toString());
+                for (java.util.Map.Entry<String, String> h : headers.entrySet())
                     request.header(h.getKey(), h.getValue());
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
                 Response response;
