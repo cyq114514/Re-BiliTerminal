@@ -37,6 +37,22 @@ final class RecommendCardsAcceptance {
     RecommendCardsAcceptance(Instrumentation i) { this.i = i; target = i.getTargetContext(); }
     static void require(boolean condition, String reason) { if (!condition) throw new AssertionError(reason); }
 
+    // Fixed component/window information from the disposable AVD only. A post-mortem
+    // dumpsys would show the launcher after instrumentation exits, hiding the cause.
+    private String activeWindow() {
+        android.view.accessibility.AccessibilityNodeInfo root = i.getUiAutomation().getRootInActiveWindow();
+        String owner = "none";
+        if (root != null) {
+            owner = root.getPackageName() + "/" + root.getClassName();
+            for (String text : new String[]{"Detected problems with API compatibility", "This app was built for an older version of Android",
+                    "Allow", "Start", "取消", "推荐页卡片布局", "双列卡片"}) {
+                if (!root.findAccessibilityNodeInfosByText(text).isEmpty()) owner += " [" + text + "]";
+            }
+            root.recycle();
+        }
+        return owner;
+    }
+
     void run(Bundle args) throws Exception {
         i.waitForIdleSync();
         require(("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE))
@@ -73,8 +89,15 @@ final class RecommendCardsAcceptance {
             feed.setAdapter(adapter[0]);
         });
         for (int mode : new int[]{2, 1, 0}) {
-            RecommendSearchSettingsActivity settings = (RecommendSearchSettingsActivity)i.startActivitySync(
-                    new Intent(target, RecommendSearchSettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Instrumentation.ActivityMonitor monitor = i.addMonitor(RecommendSearchSettingsActivity.class.getName(), null, false);
+            final RecommendSearchSettingsActivity settings;
+            try {
+                i.runOnMainSync(() -> feed.startActivity(new Intent(feed, RecommendSearchSettingsActivity.class)));
+                settings = (RecommendSearchSettingsActivity)i.waitForMonitorWithTimeout(monitor, 12000);
+            } finally {
+                i.removeMonitor(monitor);
+            }
+            require(settings != null, "settings launch timed out: " + activeWindow());
             RecyclerView list = settings.recyclerView;
             i.runOnMainSync(() -> ((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(1,0));
             i.waitForIdleSync();
@@ -90,7 +113,8 @@ final class RecommendCardsAcceptance {
                 });
                 if (!opened[0]) SystemClock.sleep(100);
             } while (!opened[0] && SystemClock.elapsedRealtime() < deadline);
-            require(opened[0], "did not open layout chooser; launched activity has focus=" + settings.hasWindowFocus());
+            if (!opened[0]) throw new AssertionError("did not open chooser; settingsFocus=" + settings.hasWindowFocus()
+                    + " destroyed=" + settings.isDestroyed() + " feedFocus=" + feed.hasWindowFocus() + " " + activeWindow());
             new SettingsAcceptance(i).tapVisibleChoice(mode == 2 ? "双列卡片" : mode == 1 ? "单列大卡" : "跟随原设置");
             require(p.getInt(RecommendationLayout.KEY, -1) == mode, "choice not persisted");
             i.runOnMainSync(settings::finish);
