@@ -34,7 +34,8 @@ public final class UgcMirrorDeviceAcceptance {
         must((api==19 || api==21) && api==Integer.parseInt(args.getString("expectedSdk")), "wrong ABI lane");
         Context ctx=inst.getTargetContext();
         File fixture=new File(ctx.getFilesDir(),"ugc-preview.mp4");
-        must(fixture.length()>0 && fixture.length()<1024*1024, "missing bounded fixture");
+        must(fixture.length()>0 && fixture.length()<1024*1024
+                && fixture.length()==Long.parseLong(args.getString("fixtureBytes")), "missing or truncated fixture");
         final Buffer mp4=new Buffer();
         try (FileInputStream in=new FileInputStream(fixture)) { mp4.readFrom(in); }
         MockWebServer server=new MockWebServer();
