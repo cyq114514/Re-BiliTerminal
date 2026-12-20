@@ -172,6 +172,10 @@ public class AboutActivity extends BaseActivity {
             bindMaintainerCard(R.id.ijk_contributor_card, R.id.ijkContributorAvatar,
                     R.id.ijkContributorName, 245882644L);
 
+            findViewById(R.id.yueqianxinxu_card).setOnClickListener(v ->
+                    com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
+                            "https://github.com/yueqianxinxu"));
+
             findViewById(R.id.github_repo_card).setOnClickListener(v ->
                     com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
                             "https://github.com/cyq114514/Re-BiliTerminal"));
