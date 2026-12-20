@@ -67,6 +67,9 @@ for scale in 100 150 180; do
     a shell am instrument -w -e suite recommend-cards -e scale "$scale" -e shape "$shape" \
         "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "recommend-evidence/result-$scale.txt"
     if ! grep -Fq "PASS recommendation cards SDK $api" "recommend-evidence/result-$scale.txt"; then
+        # This is the verified disposable, offline, empty-account AVD. Preserve the actual
+        # compositor image when a system window obscures the recommendation screenshot.
+        a exec-out screencap -p > "recommend-evidence/failed-cards-$shape-$scale.png" || true
         # Only allowlisted app/framework stack locations, no exception messages, URLs, or raw logcat.
         # A fatal exception from Android's main thread otherwise appears only as "Process crashed".
         if (( api >= 21 )); then

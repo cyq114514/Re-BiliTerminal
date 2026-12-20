@@ -345,22 +345,33 @@ final class RecommendCardsAcceptance {
             });
             if (mode != 0) {
                 // Do not capture a foreground Snackbar or an unfocused screen.
-                long until = SystemClock.elapsedRealtime() + 8000;
+                long until = SystemClock.elapsedRealtime() + 24000;
+                boolean selectedFeedTask = false;
+                final boolean[] focusAndSnack = new boolean[2];
                 long cleanSince = 0;
                 while (SystemClock.elapsedRealtime() < until) {
                     boolean[] clean = {false};
                     ui(() -> {
                         View snack = feed.findViewById(com.google.android.material.R.id.snackbar_text);
-                        clean[0] = feed.hasWindowFocus() && (snack == null || !snack.isShown());
+                        focusAndSnack[0] = feed.hasWindowFocus();
+                        focusAndSnack[1] = snack != null && snack.isShown();
+                        clean[0] = focusAndSnack[0] && !focusAndSnack[1];
                     });
                     if (clean[0]) {
                         if (cleanSince == 0) cleanSince = SystemClock.elapsedRealtime();
                         if (SystemClock.elapsedRealtime() - cleanSince >= 500) break;
-                    } else cleanSince = 0;
+                    } else {
+                        cleanSince = 0;
+                        // Returning from settings can put the Wear onboarding task in front
+                        // a second time. Select only our own task, once, as at settings launch.
+                        if (!focusAndSnack[0] && !selectedFeedTask && Build.VERSION.SDK_INT == 30)
+                            selectedFeedTask = foregroundFromWearStart(feed);
+                    }
                     SystemClock.sleep(100);
                 }
                 require(cleanSince != 0 && SystemClock.elapsedRealtime() - cleanSince >= 500,
-                        "feed still obscured; not a valid layout screenshot");
+                        "feed still obscured; focus=" + focusAndSnack[0] + " snackbar=" + focusAndSnack[1]
+                                + " destroyed=" + feed.isDestroyed() + " " + activeWindow());
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
                 i.waitForIdleSync(); SystemClock.sleep(150);
                 Bitmap shot = i.getUiAutomation().takeScreenshot();

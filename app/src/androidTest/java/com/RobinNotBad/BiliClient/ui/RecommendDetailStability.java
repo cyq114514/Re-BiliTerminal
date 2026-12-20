@@ -130,6 +130,8 @@ final class RecommendDetailStability {
             View col = activity.findViewById(R.id.video_detail_column);
             layout[0] = title.getLayout() != null && title.getLineCount() > 0
                     && title.getLayout().getLineEnd(title.getLineCount()-1) == length
+                    && widths[59] >= Math.min(col.getWidth() - col.getPaddingLeft() - col.getPaddingRight(),
+                            (int) Math.ceil(4 * title.getTextSize()))
                     && (ScreenProfile.isRoundUi(activity)
                     || widths[59] == col.getWidth() - col.getPaddingLeft() - col.getPaddingRight());
         });
