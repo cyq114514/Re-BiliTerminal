@@ -355,7 +355,11 @@ final class RecommendCardsAcceptance {
                 } finally { shot.recycle(); }
             }
         }
-        ui(feed::finish);
+        try {
+            new RecommendDetailStability(i).check(feed);
+        } finally {
+            ui(feed::finish);
+        }
     }
 
 }
