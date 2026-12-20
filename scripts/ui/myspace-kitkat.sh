@@ -13,8 +13,9 @@ adb_e shell svc wifi disable
 adb_e shell svc data disable
 adb_e shell input keyevent 82
 adb_e shell svc power stayon true
-adb_e shell wm size 240x240
-adb_e shell wm density 160
+# The framebuffer must itself be square: wm size on a tall AVD can letterbox UI screenshots.
+adb_e shell wm size | tr -d '\r' | grep -Fx 'Physical size: 240x240'
+adb_e shell wm density | tr -d '\r' | grep -Fx 'Physical density: 160'
 sleep 3
 adb_e install -t app/build/outputs/apk/debug/app-debug.apk | grep Success
 adb_e install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk | grep Success

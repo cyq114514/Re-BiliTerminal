@@ -38,9 +38,14 @@ jobs:
           arch: x86
           target: default
           profile: Nexus One
+          avd-name: myspace-square
+          pre-emulator-launch-script: |
+            test -f "$ANDROID_AVD_HOME/myspace-square.avd/config.ini"
+            sed -i -E '/^(hw\.lcd\.(width|height|density)|skin\.(name|path))[[:space:]]*=/d' "$ANDROID_AVD_HOME/myspace-square.avd/config.ini"
+            printf '%s\n' 'hw.lcd.width=240' 'hw.lcd.height=240' 'hw.lcd.density=160' 'skin.name=240x240' 'skin.path=_no_skin' >> "$ANDROID_AVD_HOME/myspace-square.avd/config.ini"
           ram-size: 512M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash scripts/ui/myspace-kitkat.sh
       - uses: actions/upload-artifact@v4
         if: always()

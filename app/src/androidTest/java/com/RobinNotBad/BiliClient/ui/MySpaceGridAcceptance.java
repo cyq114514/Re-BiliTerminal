@@ -92,7 +92,37 @@ public final class MySpaceGridAcceptance extends Instrumentation {
         });
         if (problem[0] != null) throw new AssertionError(problem[0]);
         waitForIdleSync();
-        SystemClock.sleep(200);
+        // Anonymous offline user info fails normally. Don't archive its transient snackbar
+        // across the actual labels, or the screenshot proves less than the layout checks.
+        long settleUntil = SystemClock.uptimeMillis() + 15000, cleanSince = -1;
+        while (SystemClock.uptimeMillis() < settleUntil) {
+            final boolean[] clean = new boolean[1];
+            runOnMainSync(new Runnable() {
+                @Override public void run() {
+                    TextView user = a.findViewById(id("userName"));
+                    View snack = a.findViewById(com.google.android.material.R.id.snackbar_text);
+                    clean[0] = user != null && user.isClickable()
+                            && (snack == null || !snack.isShown());
+                }
+            });
+            long now = SystemClock.uptimeMillis();
+            if (!clean[0]) cleanSince = -1;
+            else if (cleanSince < 0) cleanSince = now;
+            else if (now - cleanSince >= 800) break;
+            SystemClock.sleep(100);
+        }
+        require(cleanSince >= 0 && SystemClock.uptimeMillis() - cleanSince >= 800, "offline message did not settle");
+        runOnMainSync(new Runnable() {
+            @Override public void run() {
+                ViewGroup scroll = a.findViewById(id("scrollView"));
+                View first = a.findViewById(id("follow"));
+                Rect bounds = new Rect(0, 0, first.getWidth(), first.getHeight());
+                scroll.offsetDescendantRectToMyCoords(first, bounds);
+                scroll.scrollTo(0, Math.max(0, bounds.top - scroll.getPaddingTop()));
+            }
+        });
+        waitForIdleSync();
+        SystemClock.sleep(250);
         Bitmap screen = getUiAutomation().takeScreenshot();
         require(screen != null && screen.getWidth() == 240 && screen.getHeight() == 240, "not a 240x240 framebuffer");
         try (FileOutputStream f = target.openFileOutput("myspace-grid-" + scale + ".png.b64", 0);
