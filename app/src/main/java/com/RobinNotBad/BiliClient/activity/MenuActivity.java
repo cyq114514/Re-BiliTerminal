@@ -79,8 +79,12 @@ public class MenuActivity extends BaseActivity {
     /** 测33：本页实际使用 qookie 环形菜单时参与「qookie 主题全局豁免」。 */
     @Override
     protected boolean isQookieStyledPage() {
+        return shouldUseQookieWheel(this);
+    }
+
+    public static boolean shouldUseQookieWheel(android.content.Context context) {
         android.view.accessibility.AccessibilityManager am =
-                (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+                (android.view.accessibility.AccessibilityManager) context.getSystemService(ACCESSIBILITY_SERVICE);
         boolean touchExploration = am != null && am.isTouchExplorationEnabled();
         return QookieWheelPaging.shouldUseWheel(
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
@@ -89,6 +93,25 @@ public class MenuActivity extends BaseActivity {
     }
 
     private static final String MORE_MENU_KEY = "__hidden_menu";
+
+    // —— A5：表冠滚动菜单三种模式 ——
+    public static final int CROWN_MODE_OFF = 0;      // 关
+    public static final int CROWN_MODE_BUTTONS = 1;  // 滚动按钮
+    public static final int CROWN_MODE_PAGE = 2;     // 翻页
+    private static final long CROWN_BUTTON_THROTTLE_MS = 90L;
+    private static final long CROWN_PAGE_THROTTLE_MS = 420L;
+
+    /** 归一化表冠模式：非法值回落到「关」。纯函数供单测。 */
+    public static int normalizeCrownMode(int mode) {
+        return (mode == CROWN_MODE_BUTTONS || mode == CROWN_MODE_PAGE) ? mode : CROWN_MODE_OFF;
+    }
+
+    /** 表冠轴向 → 方向：axis<0(列表向下)为 +1(下翻/下一按钮)，axis>0 为 -1；0 不动。纯函数供单测。 */
+    public static int crownAxisDir(float axis) {
+        if (axis < 0f) return 1;
+        if (axis > 0f) return -1;
+        return 0;
+    }
     private final List<String> hiddenMenuKeys = new ArrayList<>();
 
     private String from;
@@ -107,6 +130,8 @@ public class MenuActivity extends BaseActivity {
     private long lastBackPressedAt;
     private int wheelPage;
     private WheelMenuView wheelMenu;
+    /** A5：表冠滚动菜单的节流时间戳，避免一次物理拨动连翻多页/连跳多按钮。 */
+    private long lastWheelCrownMs = 0L;
     private boolean wheelClosing;
     private View standardMenu;
     private List<String> wheelKeys;
@@ -394,6 +419,44 @@ public class MenuActivity extends BaseActivity {
         }
     }
 
+    /**
+     * A5：qookie 轮盘菜单的表冠滚动。轮盘铺满全屏、底层列表已隐藏，基类表冠滚动在这里没有目标，
+     * 故轮盘显示时独占表冠事件：按用户设定模式「关 / 滚动按钮 / 翻页」处理，带节流防连跳。
+     * 非表冠事件、非轮盘态仍交回基类，保持各页面原有表冠行为不变。
+     */
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent ev) {
+        if (wheelMenu != null && !wheelClosing
+                && com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)) {
+            int mode = normalizeCrownMode(SharedPreferencesUtil.getInt(
+                    SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE, CROWN_MODE_OFF));
+            if (mode != CROWN_MODE_OFF) {
+                int dir = crownAxisDir(ev.getAxisValue(android.view.MotionEvent.AXIS_SCROLL));
+                if (dir != 0) {
+                    long now = SystemClock.uptimeMillis();
+                    long throttle = mode == CROWN_MODE_PAGE ? CROWN_PAGE_THROTTLE_MS : CROWN_BUTTON_THROTTLE_MS;
+                    if (now - lastWheelCrownMs >= throttle) {
+                        lastWheelCrownMs = now;
+                        if (mode == CROWN_MODE_BUTTONS) {
+                            wheelMenu.crownRoll(dir);
+                        } else {
+                            int total = wheelKeys == null ? 0 : wheelKeys.size();
+                            int pages = QookieWheelPaging.pageCount(total);
+                            if (pages > 1) {
+                                wheelPage = dir > 0 ? QookieWheelPaging.nextPage(wheelPage, pages)
+                                        : QookieWheelPaging.prevPage(wheelPage, pages);
+                                bindWheelPage();
+                                wheelMenu.animatePageTurn(dir);
+                            }
+                        }
+                    }
+                    return true; // 独占消费，避免事件落到隐藏的底层列表
+                }
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev);
+    }
+
     private void setupWheelMenu(List<String> keys, View standard) {
         MenuActivity activity = this;
         View title = findViewById(R.id.top);
@@ -413,6 +476,11 @@ public class MenuActivity extends BaseActivity {
         //本轮：qookie 主菜单按钮下方常驻显示名称（默认关）
         wheelMenu.setShowLabels(SharedPreferencesUtil.getBoolean(
                 SharedPreferencesUtil.QOOKIE_MENU_SHOW_LABELS, false));
+        //A2：名称字号 / 名称轨道外扩（自定义值经 WheelMenuView 夹取安全区间）
+        wheelMenu.setLabelSp(SharedPreferencesUtil.getFloat(
+                SharedPreferencesUtil.QOOKIE_MENU_LABEL_SP, WheelMenuView.LABEL_SP_DEFAULT));
+        wheelMenu.setLabelRadius(SharedPreferencesUtil.getFloat(
+                SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS, WheelMenuView.LABEL_RADIUS_DEFAULT));
         //当前页面（from）对应按钮高亮：若该页不在第一页，自动翻到它所在页
         applyHighlightPage();
         wheelMenu.setListener(new WheelMenuView.Listener() {

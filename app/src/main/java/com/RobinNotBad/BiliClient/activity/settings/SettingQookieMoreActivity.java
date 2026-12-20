@@ -47,6 +47,10 @@ public class SettingQookieMoreActivity extends RefreshListActivity {
         }
 
         list.add(new SettingSection("divider", "", "", "", ""));
+        list.add(new SettingSection("choose_dialog", "展开列表显示位置",
+                SharedPreferencesUtil.PLAYER_QOOKIE_MORE_SIDE,
+                "展开「更多」时列表出现在屏幕左侧还是右侧（默认右侧）", "0",
+                new String[]{"右侧", "左侧"}));
         list.add(new SettingSection("open", "调整按钮顺序",
                 QookieMoreSortActivity.class.getName(),
                 "拖动调整「更多」菜单里各功能的先后顺序", ""));

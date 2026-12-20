@@ -166,6 +166,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     private QookieActions actions;
     private boolean moreOpened = false;
+    /** 「更多」展开弧显示在左侧还是右侧：false=右（默认，历史行为），true=左。 */
+    private boolean moreSideLeft = false;
     /** 左侧「进度快进/快退」面板是否展开（与右侧 more 对称，仅 2 个按钮、不滚动）。 */
     private boolean seekPanelOpened = false;
     /** 展开左侧进度面板时是否盖住锁定按钮（锁头在 180°，两按钮在其两侧 ±17°）。 */
@@ -248,6 +250,27 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int bottom = (int) (cy + rOut * Math.sin(hi));
         return new int[]{left, top, Math.max(1, right - left), Math.max(1, bottom - top)};
     }
+    /**
+     * 角度左右镜像（纯函数，供单测钉死）：右侧角度 a 关于竖直轴翻转到左侧 = 180° - a。
+     * 例：0°（正右）→180°（正左）；-38°→218°；38°→142°。归一化到 [-180,180] 便于比较。
+     */
+    static float mirrorAngleIfLeft(float angleDeg, boolean left) {
+        if (!left) return angleDeg;
+        float mirrored = 180f - angleDeg;
+        while (mirrored > 180f) mirrored -= 360f;
+        while (mirrored < -180f) mirrored += 360f;
+        return mirrored;
+    }
+
+    /**
+     * 判定矩形左右镜像（纯函数）：把右侧展开区的 [left,top,w,h] 以圆心 cx 翻到左侧。
+     * 镜像后 left' = 2*cx - (left + width)，宽度不变。传 sideLeft=false 时原样返回。
+     */
+    static int[] mirrorRectX(int[] rect, int cx, boolean sideLeft) {
+        if (!sideLeft || rect == null || rect.length < 4) return rect;
+        return new int[]{2 * cx - (rect[0] + rect[2]), rect[1], rect[2], rect[3]};
+    }
+
     private ImageButton[] moreSlots;
     //左侧进度面板：与右侧弧槽镜像的 2 个按钮（快进/快退 n 秒），只有两项、不滚动。
     //测32：移到锁定按钮（180°）两侧 ±17°，展开时盖住锁头——即 163°/-163°（等价于 197°）。
@@ -905,6 +928,20 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         refreshMoreSlots();
     }
 
+    /**
+     * 「更多」展开列表显示在左侧还是右侧。0=右（默认历史行为），1=左。
+     * 影响展开弧的会计角度/判定区/描边；列表移到左侧时锁定按钮也镜像到右侧，
+     * 避免与左侧展开列表重叠；左侧进度面板不变。
+     */
+    public void setMoreSide(int side) {
+        this.moreSideLeft = side == 1;
+        refreshMoreSlots();
+        requestLayout(); //锁定按钮左右镜像需要重新 onLayout
+        invalidate();
+    }
+
+    public boolean isMoreSideLeft() { return moreSideLeft; }
+
     /** 「更多」菜单配置：顺序串（逗号分隔 id）+ 隐藏串（逗号分隔 id）。空=默认。 */
     public void setMoreConfig(String order, String hidden) {
         this.moreOrder = order == null ? "" : order.trim();
@@ -992,7 +1029,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             case ACT_JUMP: return R.drawable.icon_jump_time;
             case ACT_INFO: return R.drawable.icon_info;
             case ACT_LOCK: return R.drawable.icon_lock;
-            case ACT_BACK: return R.drawable.arrow_back;
+            case ACT_BACK: return R.drawable.ic_arrow_back_centered; //居中版，避免圆形按钮里偏左
             case ACT_SPEED: return R.drawable.icon_speed_qookie;
             //分P选集图标改用旧版播放器资源 icon_folder（旧版 button_page_selector 用的就是它）
             case ACT_PAGE: return R.drawable.icon_folder;
@@ -1181,7 +1218,10 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             if (btn == null) continue;
             //锁定按钮：与其它按钮同尺寸(d)，锁头图标靠 padding 收缩显示，
             //此前 30*scale 偏小+背景滤镜问题导致"就剩一个小点"
-            placeOnOrbit(btn, buttonAngles[i], d, d);
+            float angle = buttonAngles[i];
+            //更多列表在左侧时，锁定按钮从左侧 180° 镜像到右侧 0°，避免与左侧展开列表重叠。
+            if (btn == btnLock && moreSideLeft) angle = mirrorAngleIfLeft(angle, true);
+            placeOnOrbit(btn, angle, d, d);
         }
         // 用轴对齐触控矩形、最外侧仍可见的角度计算安全上限；预留 1px 给坐标取整。
         // 固定键在 ±38°，相邻槽等距，因此只要保证竖向分离就不会截走对方的触摸。
@@ -1195,10 +1235,14 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //按反馈恢复：「更多」列表按钮与主圆周按钮完全同尺寸（d=btnR*2），内边距也一致 dp(6)。
             //此前测29 用 slotRadius*2 把展开按钮缩到约主按钮一半，用户明确要求改回同尺寸。
             slot.setPadding(dp(6), dp(6), dp(6), dp(6));
-            placeOnOrbit(slot, slotAngles[i], d, d);
+            //更多列表左右显示：左侧时把槽位角度以竖直轴镜像（0°↔180°）。
+            float displayAngle = mirrorAngleIfLeft(slotAngles[i], moreSideLeft);
+            placeOnOrbit(slot, displayAngle, d, d);
             if (slotBoundIdx[i] != Integer.MIN_VALUE) {
                 // 固定键绘制在槽位之上。中心被遮住的槽位不能保留为可见、却点到固定键。
                 // 只按中心判断：边缘相交但中心仍可达的槽位保持可点，靠近遮挡时渐隐。
+                // 渐隐用原始右侧语义角度 slotAngles[i]（中心 0°）：左右镜像是等距变换，
+                // 距展开中心的角差不变，故左右两侧渐隐完全一致，无需按 side 换算。
                 float alpha = slotFadeAlpha(slotAngles[i]) * moreSlotCenterClearance(slot);
                 slot.setAlpha(alpha);
                 slot.setVisibility(alpha <= 0.01f ? View.INVISIBLE : View.VISIBLE);
@@ -1214,6 +1258,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         // 判定矩形见 scrollOverlayRect()（纯函数、单测钉住）；按钮之间仍无缝可滚，
         // 但右侧大块空白不再被判定为「更多」滚动区。它是最底层子 View，不挡按钮点击。
         int[] ov = scrollOverlayRect(cx, cy, orbitR, slotRadius);
+        //更多列表移到左侧时，滚动判定矩形也以圆心翻到左侧。
+        ov = mirrorRectX(ov, cx, moreSideLeft);
         placeRect(scrollOverlay, ov[0], ov[1], ov[2], ov[3]);
         // 顶部胶囊时间/电量：水平对齐（同一 topY + 相同基线偏移），字号统一
         int topY = cy - orbitR;
@@ -1291,9 +1337,17 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         float scale = radius / DR;
         drawArcCap(canvas, cx, cy, orbitR, DCAP * scale, -116, -64, arcFillPaint, true);
         //展开轨道描边必须同时满足「已展开 且 未锁定」：只判 moreOpened 会在锁屏后留下弧边。
+        //更多列表左右显示：左侧时把弧段以竖直轴镜像（-38~38 → 142~218）。
         if (moreOpened && !isLocked) {
-            drawArcCap(canvas, cx, cy, orbitR, btnR * 2f, -38, 38, arcStrokePaint, false);
+            double center = moreTrackCenter(moreSideLeft);
+            drawArcCap(canvas, cx, cy, orbitR, btnR * 2f,
+                    center - 38, center + 38, arcStrokePaint, false);
         }
+    }
+
+    // Keep the endpoints on a single unwrapped sweep: 142° to 218°, not −142° to 142°.
+    static double moreTrackCenter(boolean left) {
+        return left ? 180d : 0d;
     }
 
     private static void drawArcCap(Canvas c, int cx, int cy, float rMid, float thick,
@@ -1377,7 +1431,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     /** 表冠（旋转编码器）滚动更多展开区：一格对应一个槽位；返回 true 表示已消费。 */
     public boolean onCrownScroll(float axisValue) {
         if (!moreOpened || isLocked || getVisibility() != VISIBLE) return false;
-        //AXIS_SCROLL 正值/负值对应上下；把一格映射成约一个槽位的滚动量
+        // 镜像只改变 X，不改变纵向位置或表冠滚动方向。
         setScrollOffset(moreScroll - axisValue);
         call(host -> host.qookieScrollActive(true));
         removeCallbacks(crownIdle);

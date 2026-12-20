@@ -97,6 +97,9 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 "开启后，双击会优先还原视频缩放与位置，再进行播放/暂停切换", "true"));
         sectionList.add(new SettingSection("switch", "视频可缩放", "player_scale",
                 context.getString(R.string.desc_scale), "true"));
+        sectionList.add(new SettingSection("input_float", "进入视频默认缩放倍率",
+                SharedPreferencesUtil.PLAYER_DEFAULT_ZOOM,
+                "1.0~5.0，默认 1.0=不缩放；进入视频时按此倍率放大画面，之后可手动缩放/复位，换P或重进重新生效", "1.0"));
         sectionList.add(new SettingSection("switch", "缩放到头震动提示", "player_zoom_boundary_haptic",
                 "双指捏合达到放大或缩小上限时，轻震一次；遵循系统触觉反馈设置", "false"));
         sectionList.add(new SettingSection("switch", "缩放时可移动", "player_doublemove",
