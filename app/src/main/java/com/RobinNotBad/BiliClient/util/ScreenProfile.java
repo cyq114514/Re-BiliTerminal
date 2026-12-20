@@ -141,7 +141,12 @@ public final class ScreenProfile {
         int max = Math.max(widthPx, heightPx);
         if (min * 100f / max < 97f) return false;
         if (min / density > 360f) return false;
-        if (watchUi) return true;
+        //必须有品牌佐证，不能只凭「手表 UI + 近正方形」就判圆屏：
+        //标准 Wear OS 方屏手表（wearos_square 360×360，FEATURE_WATCH）同样满足这两个条件，
+        //若 watchUi 单独命中会把方屏误判成圆屏，边缘卡片按圆屏 10% 缩放，方屏视觉回归。
+        //真正的 Wear OS 圆屏由 configuration.isScreenRound() 直接识别，走不到这里的兜底；
+        //本兜底只服务「ROM 没上报 isScreenRound 且品牌明确」的国产圆屏全智能手表。
+        //watchUi 仅作诊断信息保留，不作为独立判据。
         String b = brandHints == null ? "" : brandHints.toLowerCase(java.util.Locale.ROOT);
         return b.contains("oppo") || b.contains("oplus") || b.contains("realme") || b.contains("oneplus")
                 || b.contains("huawei") || b.contains("honor")

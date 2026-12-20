@@ -20,8 +20,8 @@ public class RoundWatchDetectTest {
         assertTrue(ScreenProfile.isLikelyRoundWatch(466, 466, 2f, false, "Xiaomi Watch"));
         // 小天才（imoo/XTC）
         assertTrue(ScreenProfile.isLikelyRoundWatch(400, 400, 2f, false, "XTC imoo Z9"));
-        // 任意声明为手表 UI 的近正方形小屏
-        assertTrue(ScreenProfile.isLikelyRoundWatch(454, 454, 2f, true, ""));
+        // 圆屏全智能手表即便 ROM 没上报 UI_MODE_WATCH，只要品牌命中仍识别
+        assertTrue(ScreenProfile.isLikelyRoundWatch(454, 454, 2f, false, "OPPO OWW251"));
     }
 
     @Test
@@ -31,6 +31,9 @@ public class RoundWatchDetectTest {
         assertFalse(ScreenProfile.isLikelyRoundWatch(378, 496, 2f, false, "OPPO OWW221"));
         // 小米手表一代方屏（368×448）
         assertFalse(ScreenProfile.isLikelyRoundWatch(368, 448, 2f, false, "Xiaomi MI Watch"));
+        // 标准 Wear OS 方屏手表（wearos_square 360×360 + FEATURE_WATCH）：不能只凭手表 UI + 正方形误判成圆屏，
+        // 否则边缘卡片按圆屏 10% 缩放，方屏视觉回归（CI 方屏 UI 冒烟实测失败）
+        assertFalse(ScreenProfile.isLikelyRoundWatch(360, 360, 2f, true, "sdk_gwear_x86 generic_x86"));
         // 非手表品牌的正方形屏幕（手机/平板）
         assertFalse(ScreenProfile.isLikelyRoundWatch(1080, 1080, 3f, false, "samsung SM-G991"));
         // 未识别品牌且非手表 UI：不猜
