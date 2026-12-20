@@ -53,6 +53,22 @@ final class RecommendCardsAcceptance {
         return owner;
     }
 
+    // Main-thread AssertionError must reach the test runner, not terminate the target process
+    // and replace the failing condition with an uninformative "Process crashed".
+    private void ui(Runnable check) {
+        final Throwable[] error = {null};
+        i.runOnMainSync(() -> {
+            try { check.run(); } catch (Throwable t) { error[0] = t; }
+        });
+        if (error[0] != null) throw new AssertionError("recommendation fixture UI", error[0]);
+    }
+
+    private void stage(String msg) {
+        Bundle status = new Bundle();
+        status.putString("stream", "\nrecommendation fixture: " + msg + "\n");
+        i.sendStatus(0, status);
+    }
+
     void run(Bundle args) throws Exception {
         i.waitForIdleSync();
         require(("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE))
@@ -71,6 +87,7 @@ final class RecommendCardsAcceptance {
                 .putBoolean("disclaimer_shown", true).putInt("tutorial_ver_recommend", 999)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).remove(RecommendationLayout.KEY)
                 .putBoolean("ui_landscape", false).putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false).commit(), "seed");
+        stage("launching feed, scale=" + scale);
         final RecommendActivity feed = (RecommendActivity) i.startActivitySync(new Intent(target, RecommendActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         require(feed.getResources().getDisplayMetrics().densityDpi == (int)(160*(scale / 100f)), "app did not apply UI scale");
@@ -81,7 +98,7 @@ final class RecommendCardsAcceptance {
             sample.add(card);
         }
         final VideoCardAdapter[] adapter = new VideoCardAdapter[1];
-        i.runOnMainSync(() -> {
+        ui(() -> {
             feed.setOnLoadMoreListener(null);
             feed.hideEmptyView();
             feed.setRefreshing(false);
@@ -92,19 +109,28 @@ final class RecommendCardsAcceptance {
             Instrumentation.ActivityMonitor monitor = i.addMonitor(RecommendSearchSettingsActivity.class.getName(), null, false);
             final RecommendSearchSettingsActivity settings;
             try {
-                i.runOnMainSync(() -> feed.startActivity(new Intent(feed, RecommendSearchSettingsActivity.class)));
+                ui(() -> feed.startActivity(new Intent(feed, RecommendSearchSettingsActivity.class)));
                 settings = (RecommendSearchSettingsActivity)i.waitForMonitorWithTimeout(monitor, 12000);
             } finally {
                 i.removeMonitor(monitor);
             }
             require(settings != null, "settings launch timed out: " + activeWindow());
+            stage("settings launched, mode=" + mode);
+            long focusDeadline = SystemClock.elapsedRealtime() + 15000;
+            boolean[] interactive = {false};
+            do {
+                ui(() -> interactive[0] = settings.hasWindowFocus() && settings.recyclerView != null
+                        && settings.recyclerView.isLaidOut() && settings.recyclerView.getLayoutManager() != null);
+                if (!interactive[0]) SystemClock.sleep(100);
+            } while (!interactive[0] && SystemClock.elapsedRealtime() < focusDeadline);
+            require(interactive[0], "settings is not interactive; destroyed=" + settings.isDestroyed() + " " + activeWindow());
             RecyclerView list = settings.recyclerView;
-            i.runOnMainSync(() -> ((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(1,0));
+            ui(() -> ((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(1,0));
             i.waitForIdleSync();
             long deadline = SystemClock.elapsedRealtime() + 8000;
             boolean[] opened = {false};
             do {
-                i.runOnMainSync(() -> {
+                ui(() -> {
                     RecyclerView.ViewHolder vh = list.findViewHolderForAdapterPosition(1);
                     if (vh == null || !settings.hasWindowFocus()) return;
                     TextView name = vh.itemView.findViewById(R.id.setting_open_name);
@@ -115,12 +141,14 @@ final class RecommendCardsAcceptance {
             } while (!opened[0] && SystemClock.elapsedRealtime() < deadline);
             if (!opened[0]) throw new AssertionError("did not open chooser; settingsFocus=" + settings.hasWindowFocus()
                     + " destroyed=" + settings.isDestroyed() + " feedFocus=" + feed.hasWindowFocus() + " " + activeWindow());
+            stage("tapping mode=" + mode);
             new SettingsAcceptance(i).tapVisibleChoice(mode == 2 ? "双列卡片" : mode == 1 ? "单列大卡" : "跟随原设置");
             require(p.getInt(RecommendationLayout.KEY, -1) == mode, "choice not persisted");
-            i.runOnMainSync(settings::finish);
+            ui(settings::finish);
             i.waitForIdleSync();
+            stage("return to feed, mode=" + mode);
             SystemClock.sleep(300);
-            i.runOnMainSync(() -> {
+            ui(() -> {
                 feed.hideEmptyView();
                 feed.setRefreshing(false);
                 RecyclerView rv = feed.recyclerView;
@@ -134,7 +162,7 @@ final class RecommendCardsAcceptance {
             });
             i.waitForIdleSync();
             SystemClock.sleep(250);
-            i.runOnMainSync(() -> {
+            ui(() -> {
                 RecyclerView rv = feed.recyclerView;
                 View first = rv.getLayoutManager().findViewByPosition(0);
                 require(first != null && first.getWidth() > 0, "no visible card");
@@ -158,7 +186,7 @@ final class RecommendCardsAcceptance {
                 long cleanSince = 0;
                 while (SystemClock.elapsedRealtime() < until) {
                     boolean[] clean = {false};
-                    i.runOnMainSync(() -> {
+                    ui(() -> {
                         View snack = feed.findViewById(com.google.android.material.R.id.snackbar_text);
                         clean[0] = feed.hasWindowFocus() && (snack == null || !snack.isShown());
                     });
@@ -178,7 +206,7 @@ final class RecommendCardsAcceptance {
                 } finally { shot.recycle(); }
             }
         }
-        i.runOnMainSync(feed::finish);
+        ui(feed::finish);
     }
 
 }
