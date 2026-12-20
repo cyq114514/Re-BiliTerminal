@@ -609,6 +609,10 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             AtomicReference<Rect> tap = new AtomicReference<>();
             int[] expandedWidth = new int[1];
             scenario.onActivity(activity -> {
+                // Wear's stock IME opens a first-use PermissionsActivity after the
+                // editor takes focus. Use hardware-key injection in this test window
+                // without letting the system IME take over; keep the real tap handler.
+                activity.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
                 View header = activity.findViewById(R.id.search_header);
                 View row = activity.findViewById(R.id.searchbar);
                 activity.findViewById(R.id.history_recyclerview).setVisibility(View.GONE);
