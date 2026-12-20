@@ -521,43 +521,90 @@ public class WheelMenuViewTest {
         assertTrue("名称必须在图标之前绘制（低图层）", labelPass < iconPass);
     }
 
-    // —— A5：表冠滚动按钮 ——
+    // —— A5 修订：表冠「滚动按钮」= 整盘绕中心旋转 ——
     @Test
-    public void crownMoveSelectionSkipsEmptyAndWraps() {
-        WheelMenuView v = viewWith(440, new ArrayList<>());
-        // 8 项全非空：从 -1 起 +1 到 0，再 +1 到 1
-        assertTrue("应移动到首个按钮", v.crownMoveSelection(1));
-        assertEquals(0, v.getHoverIndex());
-        assertTrue("应移动到下一个按钮", v.crownMoveSelection(1));
-        assertEquals(1, v.getHoverIndex());
-        // 反向回绕
-        assertTrue(v.crownMoveSelection(-1));
-        assertEquals(0, v.getHoverIndex());
-        // 从 0 反向回绕到末位 7
-        assertTrue(v.crownMoveSelection(-1));
-        assertEquals(7, v.getHoverIndex());
+    public void normalizeRotationWrapsBothDirections() {
+        assertEquals(0f, WheelMenuView.normalizeRotation(0f), 0f);
+        assertEquals(45f, WheelMenuView.normalizeRotation(45f), 0f);
+        assertEquals(315f, WheelMenuView.normalizeRotation(-45f), 0f); // -45° → 315°
+        assertEquals(45f, WheelMenuView.normalizeRotation(405f), 0f);  // 405° → 45°
+        assertEquals(0f, WheelMenuView.normalizeRotation(360f), 0f);
     }
 
     @Test
-    public void crownMoveSelectionBackwardFromNoneWrapsToLast() {
-        WheelMenuView v = viewWith(440, new ArrayList<>());
-        //无选中态向后拨：应回绕到末位 7（不是 6）
-        assertTrue(v.crownMoveSelection(-1));
-        assertEquals(7, v.getHoverIndex());
+    public void nextRotationStepsOneSlotEachDirection() {
+        assertEquals(45f, WheelMenuView.nextRotation(0f, 1), 0f);
+        assertEquals(315f, WheelMenuView.nextRotation(0f, -1), 0f);
+        assertEquals(90f, WheelMenuView.nextRotation(45f, 1), 0f);
+        assertEquals(0f, WheelMenuView.nextRotation(45f, -1), 0f);
+        assertEquals(45f, WheelMenuView.nextRotation(45f, 0), 0f); // dir=0 仅归一，45 归一后仍 45
     }
 
     @Test
-    public void crownMoveSelectionSkipsEmptySlots() {
-        WheelMenuView v = viewWith(440, new ArrayList<>());
-        List<WheelMenuView.WheelItem> items = new ArrayList<>();
-        for (int i = 0; i < 8; i++) items.add(new WheelMenuView.WheelItem("k" + i, "按钮" + i, 0));
-        items.set(1, new WheelMenuView.WheelItem("", "", 0));
-        items.set(2, new WheelMenuView.WheelItem("", "", 0));
-        v.setItems(items);
-        v.crownMoveSelection(1); // -> 0
-        assertEquals(0, v.getHoverIndex());
-        v.crownMoveSelection(1); // 跳过 1、2 -> 3
-        assertEquals(3, v.getHoverIndex());
+    public void slotAngleRotatesWithWheel() {
+        // 旋转前：槽位0在 -90°（正上方）
+        assertEquals(-90f, WheelMenuView.slotAngle(0, 0f), 0f);
+        // 整盘顺转 45°：槽位0 到 -45°，槽位1 到 0°（原槽位0的位置）
+        assertEquals(-45f, WheelMenuView.slotAngle(0, 45f), 0f);
+        assertEquals(0f, WheelMenuView.slotAngle(1, 45f), 0f);
+    }
+
+    @Test
+    public void slotFromAngleIsInverseOfSlotAngle() {
+        // 旋转 90° 后，各槽位绘制角度反算回原槽位下标
+        float rotation = 90f;
+        for (int slot = 0; slot < 8; slot++) {
+            float deg = WheelMenuView.slotAngle(slot, rotation);
+            assertEquals("旋转后槽位应能反算回来", slot,
+                    WheelMenuView.slotFromAngle(deg, rotation, 8));
+        }
+        assertEquals(-1, WheelMenuView.slotFromAngle(0f, 0f, 0)); // n<=0 保护
+    }
+
+    /** 临时关闭界面动画，让 crownRoll 的旋转直接落终态以便精确断言；用完恢复 SP 引用。 */
+    private static void withAnimationsDisabled(Runnable body) {
+        var prev = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences;
+        var prefs = org.robolectric.RuntimeEnvironment.getApplication()
+                .getSharedPreferences("wheel_crown_test", android.content.Context.MODE_PRIVATE);
+        prefs.edit().putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION, true).commit();
+        com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = prefs;
+        try {
+            body.run();
+        } finally {
+            com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = prev;
+        }
+    }
+
+    @Test
+    public void crownRollRotatesWholeWheel() {
+        withAnimationsDisabled(() -> {
+            WheelMenuView v = viewWith(440, new ArrayList<>());
+            v.crownRoll(1);
+            assertEquals(WheelMenuView.CROWN_ROLL_STEP, v.getWheelRotation(), 0f);
+            v.crownRoll(1);
+            assertEquals(2f * WheelMenuView.CROWN_ROLL_STEP, v.getWheelRotation(), 0f);
+            v.crownRoll(-1);
+            assertEquals(WheelMenuView.CROWN_ROLL_STEP, v.getWheelRotation(), 0f);
+            assertFalse("dir=0 不应改变旋转角", v.crownRoll(0));
+            assertEquals(WheelMenuView.CROWN_ROLL_STEP, v.getWheelRotation(), 0f);
+        });
+    }
+
+    @Test
+    public void crownRollHitTestFollowsRotation() {
+        withAnimationsDisabled(() -> {
+            WheelMenuView v = viewWith(440, new ArrayList<>());
+            float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
+            float c = WheelMenuView.CENTER;
+            // 旋转 90° 后，槽位0 的按钮移动到原槽位2 的位置；点击该处应命中槽位0
+            v.crownRoll(1);
+            v.crownRoll(1);
+            float deg = WheelMenuView.slotAngle(0, v.getWheelRotation());
+            double a = Math.toRadians(deg);
+            float px = c + (float) (WheelMenuView.BUTTON_RING * Math.cos(a)) * s;
+            float py = c + (float) (WheelMenuView.BUTTON_RING * Math.sin(a)) * s;
+            assertEquals("旋转后点击新位置应命中原按钮", 0, v.hitTest(px, py));
+        });
     }
 
     @Test

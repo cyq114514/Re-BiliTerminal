@@ -434,7 +434,7 @@ public class MenuActivity extends BaseActivity {
                     if (now - lastWheelCrownMs >= throttle) {
                         lastWheelCrownMs = now;
                         if (mode == CROWN_MODE_BUTTONS) {
-                            wheelMenu.crownMoveSelection(dir);
+                            wheelMenu.crownRoll(dir);
                         } else {
                             int total = wheelKeys == null ? 0 : wheelKeys.size();
                             int pages = QookieWheelPaging.pageCount(total);

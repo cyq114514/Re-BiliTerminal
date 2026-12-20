@@ -139,6 +139,12 @@ public class WheelMenuView extends View {
     private int style = STYLE_WHEEL;
 
     private int hoverIndex = -1;      // 当前悬停/选中的按钮，-1=无
+    // —— A5 修订：表冠「滚动按钮」= 整盘绕中心旋转（按钮跟着转，不再只挪高亮）——
+    // wheelRotation 为当前旋转角(度)，绘制/命中/名称都带它；中心关闭键固定在圆心不旋转。
+    private float wheelRotation = 0f;
+    private ValueAnimator rotationAnimator;
+    /** 表冠每拨一格旋转的角度：与槽位夹角一致，按钮正好转到相邻按钮的位置。 */
+    public static final float CROWN_ROLL_STEP = STEP_ANGLE;
     private boolean cancelHover = false;
     private String selectedLabel = "";
 
@@ -374,29 +380,68 @@ public class WheelMenuView extends View {
 
     public float getLabelRadius() { return labelGapOut; }
 
-    // —— A5：表冠滚动按钮高亮 ——
+    // —— A5 修订：表冠「滚动按钮」= 整盘绕中心旋转（按钮跟着转，不再只挪高亮）——
+    /** 把角度归一化到 [0,360)，纯函数供单测。 */
+    static float normalizeRotation(float deg) {
+        float r = deg % 360f;
+        return r < 0f ? r + 360f : r;
+    }
+
+    /** 表冠拨一格的目标角（归一化，纯函数供单测）；dir=0 归一当前角。 */
+    static float nextRotation(float current, int dir) {
+        if (dir == 0) return normalizeRotation(current);
+        return normalizeRotation(current + (dir > 0 ? 1f : -1f) * CROWN_ROLL_STEP);
+    }
+
+    /** 槽位 index 在旋转角 rotation 下的绘制角度（度）；纯函数供单测，绘制/命中共用。 */
+    static float slotAngle(int index, float rotation) {
+        return START_ANGLE + index * STEP_ANGLE + rotation;
+    }
+
+    /** 由屏幕角度反推槽位下标（纯函数供单测）；n<=0 返回 -1。 */
+    static int slotFromAngle(float deg, float rotation, int n) {
+        if (n <= 0) return -1;
+        double rel = ((deg - START_ANGLE - rotation) % 360.0 + 360.0) % 360.0;
+        return (int) Math.round(rel / STEP_ANGLE) % n;
+    }
+
+    /** 当前整盘旋转角(度)，供测试/状态读取。 */
+    public float getWheelRotation() { return wheelRotation; }
+
     /**
-     * 表冠滚动时把高亮移到下一个/上一个非空按钮（跳过空占位与中心取消键），供翻页模式之外的
-     * 「滚动按钮」模式使用。返回是否真的移动了高亮。
+     * 表冠「滚动按钮」：整盘绕中心旋转一格（按钮位置跟着转），dir>0 顺转、dir<0 倒转。
+     * 动画在未归一化的连续角上插值，避免 -45° 被归一化成 315° 导致倒转时正向绕一大圈。
      */
-    public boolean crownMoveSelection(int dir) {
+    public boolean crownRoll(int dir) {
+        if (dir == 0) return false;
         int n = Math.min(items.size(), BUTTON_COUNT);
-        if (n <= 0 || dir == 0) return false;
-        int step = dir > 0 ? 1 : -1;
-        //无选中态时：向前从 -1 起步落到首个按钮，向后从 0 起步回绕到末个按钮（符合直觉）
-        int base = hoverIndex >= 0 ? hoverIndex : (dir > 0 ? -1 : 0);
-        for (int k = 1; k <= n; k++) {
-            int next = base + step * k;
-            // 在 0..n-1 间循环
-            next = ((next % n) + n) % n;
-            if (items.get(next).isEmpty()) continue;
-            hoverIndex = next;
-            selectedLabel = items.get(next).label;
-            cancelHover = false;
+        if (n <= 0) return false;
+        float from = wheelRotation;
+        float to = from + (dir > 0 ? CROWN_ROLL_STEP : -CROWN_ROLL_STEP);
+        if (rotationAnimator != null) {
+            rotationAnimator.cancel();
+            rotationAnimator = null;
+        }
+        int dur = DesignTokens.duration(200);
+        if (dur <= 0) {
+            wheelRotation = normalizeRotation(to);
             invalidate();
             return true;
         }
-        return false;
+        try {
+            rotationAnimator = ValueAnimator.ofFloat(from, to);
+            rotationAnimator.setDuration(dur);
+            rotationAnimator.setInterpolator(new DecelerateInterpolator());
+            rotationAnimator.addUpdateListener(a -> {
+                wheelRotation = normalizeRotation((float) a.getAnimatedValue());
+                invalidate();
+            });
+            rotationAnimator.start();
+        } catch (RuntimeException ignored) {
+            wheelRotation = normalizeRotation(to);
+            invalidate();
+        }
+        return true;
     }
 
     public int getHoverIndex() { return hoverIndex; }
@@ -406,13 +451,18 @@ public class WheelMenuView extends View {
      * 落在按钮外缘再往外 LABEL_GAP_OUT 处（不压图标）。纯函数供单测钉死「不压按钮/不重叠/不溢出/不压中心」几何。
      */
     static float[] labelOffset(int index, int style) {
-        return labelOffset(index, style, LABEL_GAP_OUT);
+        return labelOffset(index, style, LABEL_GAP_OUT, 0f);
     }
 
     /** A2：可传入自定义轨道外扩的 labelOffset；纯函数供单测钉死几何。 */
     static float[] labelOffset(int index, int style, float gapOut) {
+        return labelOffset(index, style, gapOut, 0f);
+    }
+
+    /** A5：带整盘旋转角的 labelOffset，名称随按钮一起绕心转。 */
+    static float[] labelOffset(int index, int style, float gapOut, float rotation) {
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
-        double a = Math.toRadians(START_ANGLE + index * STEP_ANGLE);
+        double a = Math.toRadians(slotAngle(index, rotation));
         float r = ring + BUTTON_R + gapOut;
         return new float[]{(float) (r * Math.cos(a)), (float) (r * Math.sin(a))};
     }
@@ -503,7 +553,7 @@ public class WheelMenuView extends View {
             for (int i = 0; i < n; i++) {
                 WheelItem item = items.get(i);
                 if (item.isEmpty()) continue;
-                double a = START_ANGLE + i * STEP_ANGLE;
+                double a = slotAngle(i, wheelRotation);
                 buildSector(ox, cy0, s, a, FAN_INNER_R, FAN_OUTER_R);
                 canvas.drawPath(sectorPath, sectorFill);
                 if (i == activePressIndex) {
@@ -513,7 +563,7 @@ public class WheelMenuView extends View {
                 canvas.drawPath(sectorPath, sectorStroke);
             }
             for (int i = 0; i < BUTTON_COUNT; i++) {
-                double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE + STEP_ANGLE / 2f);
+                double a = Math.toRadians(slotAngle(i, wheelRotation) + STEP_ANGLE / 2f);
                 float ix = ox + (float) (CANCEL_R * Math.cos(a)) * s;
                 float iy = cy0 + (float) (CANCEL_R * Math.sin(a)) * s;
                 //A1：分隔线随扇叶外缘一起延伸到屏幕外，避免扇形已铺满、线却停在 167 处断开
@@ -530,7 +580,7 @@ public class WheelMenuView extends View {
                 WheelItem item = items.get(i);
                 if (item.isEmpty() || item.label.isEmpty()) continue;
                 boolean hi = isIconHighlighted(i, hoverIndex, activePressIndex, highlightedKey, item.key);
-                float[] off = labelOffset(i, style, labelGapOut);
+                float[] off = labelOffset(i, style, labelGapOut, wheelRotation);
                 float nx = ox + off[0] * s;
                 float ny = cy0 + off[1] * s;
                 namePaint.setColor(hi ? highlightColor : 0xFFFFFFFF);
@@ -543,7 +593,7 @@ public class WheelMenuView extends View {
         for (int i = 0; i < n; i++) {
             WheelItem item = items.get(i);
             if (item.isEmpty()) continue; //空占位只占相位，不画
-            double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
+            double a = Math.toRadians(slotAngle(i, wheelRotation));
             float bx = ox + (float) (ring * Math.cos(a)) * s;
             float by = cy0 + (float) (ring * Math.sin(a)) * s;
             // 按压反馈（用户要求「缩小」而非放大）：被按下的按钮连同图标整体缩小。
@@ -667,9 +717,8 @@ public class WheelMenuView extends View {
             // 扇叶式：整片扇形都是按钮，按角度命中，不再只认圆心附近的圆形区域
             if (dist < FAN_INNER_R * s || dist > FAN_OUTER_R * s) return -1;
             double deg = Math.toDegrees(Math.atan2(dy, dx));
-            double rel = ((deg - START_ANGLE) % 360 + 360) % 360;
-            int idx = (int) Math.round(rel / STEP_ANGLE) % BUTTON_COUNT;
-            if (idx >= n) return -1;
+            int idx = slotFromAngle((float) deg, wheelRotation, BUTTON_COUNT);
+            if (idx < 0 || idx >= n) return -1;
             return items.get(idx).isEmpty() ? -1 : idx;
         }
         float ring = BUTTON_RING;
@@ -677,7 +726,7 @@ public class WheelMenuView extends View {
         float bestD = (BUTTON_R + 6f) * s;
         for (int i = 0; i < n; i++) {
             if (items.get(i).isEmpty()) continue; //空占位不可点
-            double a = Math.toRadians(START_ANGLE + i * STEP_ANGLE);
+            double a = Math.toRadians(slotAngle(i, wheelRotation));
             float bx = (float) (ring * Math.cos(a)) * s;
             float by = (float) (ring * Math.sin(a)) * s;
             float d = (float) Math.hypot(dx - bx, by - dy);
@@ -748,6 +797,11 @@ public class WheelMenuView extends View {
             pageTurnAnimator = null;
         }
         pageTurnProgress = 1f;
+        if (rotationAnimator != null) {
+            rotationAnimator.cancel();
+            rotationAnimator = null;
+        }
+        wheelRotation = 0f; // 退出归零，下次进入是初始朝向
         super.onDetachedFromWindow();
     }
 

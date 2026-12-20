@@ -58,7 +58,7 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
         //A5：表冠滚动菜单三种模式：关 / 滚动按钮 / 翻页
         SettingSection crownMode = new SettingSection("choose_dialog", "表冠滚动菜单",
                 SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE,
-                "表冠拨动菜单：关=不响应；滚动按钮=移动高亮选项；翻页=切换菜单页。默认关", "0");
+                "表冠拨动菜单：关=不响应；滚动按钮=整盘绕中心旋转、按钮跟着转；翻页=切换菜单页。默认关", "0");
         crownMode.extra = new String[]{"关", "滚动按钮", "翻页"};
         crownMode.choiceValues = new int[]{0, 1, 2};
         list.add(crownMode);
