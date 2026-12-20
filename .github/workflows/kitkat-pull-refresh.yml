@@ -42,8 +42,11 @@ jobs:
           adb shell settings put system screen_off_timeout 1800000
           adb shell settings put secure immersive_mode_confirmations confirmed
           adb shell input keyevent 82
-          adb shell wm size 240x240
-          adb shell wm density 160
+          # Boot the AVD at the fixture geometry instead of resizing the running API19
+          # Contacts/Launcher processes; only override if the legacy image ignores a flag.
+          adb shell wm size | grep -F '240x240' || adb shell wm size 240x240
+          adb shell wm density | grep -E ': 160' || adb shell wm density 160
+          adb shell input keyevent 82
           app=com.RobinNotBad.BiliClient.re.test
           adb install -t app/build/outputs/apk/debug/app-debug.apk | grep Success
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk | grep Success
@@ -70,7 +73,7 @@ jobs:
           ram-size: 768M
           emulator-boot-timeout: 720
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash "$RUNNER_TEMP/check-pull.sh"
       - uses: actions/upload-artifact@v4
         if: always()

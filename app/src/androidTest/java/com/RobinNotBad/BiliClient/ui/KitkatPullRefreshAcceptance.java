@@ -73,7 +73,9 @@ final class KitkatPullRefreshAcceptance {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             refresh = page.swipeRefreshLayout;
             long timeout = SystemClock.elapsedRealtime() + 45000;
+            boolean dismissedAcore = false;
             while (!ready()) {
+                if (!dismissedAcore) dismissedAcore = dismissUnrelatedEmulatorDialog();
                 if (SystemClock.elapsedRealtime() >= timeout) {
                     ui(() -> status("focus=" + page.hasWindowFocus() + " height=" + refresh.getHeight()
                             + " refreshing=" + refresh.isRefreshing() + " enabled=" + refresh.isEnabled()));
@@ -198,6 +200,31 @@ final class KitkatPullRefreshAcceptance {
                         + stack[i].getMethodName() + ":" + stack[i].getLineNumber());
             }
         }
+    }
+
+    // AOSP API19 can surface a Contacts Provider crash dialog on a new, empty emulator
+    // when density/size changes. It steals focus from every app (including this test).
+    // Never dismiss target-app errors or an unidentified window, and do not loop on crashes.
+    private boolean dismissUnrelatedEmulatorDialog() {
+        android.view.accessibility.AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            if (!"android".contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) return false;
+            java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes =
+                    root.findAccessibilityNodeInfosByText("android.process.acore");
+            boolean systemProcess = !nodes.isEmpty();
+            for (android.view.accessibility.AccessibilityNodeInfo n : nodes) n.recycle();
+            if (!systemProcess) return false;
+            nodes = root.findAccessibilityNodeInfosByText("OK");
+            boolean clicked = false;
+            for (android.view.accessibility.AccessibilityNodeInfo n : nodes) {
+                if (!clicked && n.isClickable() && n.getText() != null && "OK".equals(n.getText().toString()))
+                    clicked = n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+                n.recycle();
+            }
+            if (clicked) status("dismissed unrelated AOSP android.process.acore startup dialog");
+            return clicked;
+        } finally { root.recycle(); }
     }
 
     private boolean ready() {
