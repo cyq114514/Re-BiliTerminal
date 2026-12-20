@@ -247,6 +247,23 @@ final class RecommendCardsAcceptance {
         } while (adapter[0] == null && SystemClock.elapsedRealtime() < loadedBy);
         require(adapter[0] != null, "real feed did not bind 12 fixture items");
         ui(() -> feed.setOnLoadMoreListener(null));
+        // Check the real feed → detail navigation before changing card presentation.
+        // A fresh Wear emulator can resume our activity behind the system onboarding task.
+        long interactiveBy = SystemClock.uptimeMillis() + 18000;
+        while (!feed.hasWindowFocus() && SystemClock.uptimeMillis() < interactiveBy) {
+            if (Build.VERSION.SDK_INT == 30) foregroundFromWearStart(feed);
+            SystemClock.sleep(150);
+        }
+        require(feed.hasWindowFocus(), "feed not foreground for detail: " + activeWindow());
+        boolean hadInset = p.contains("screen_center_scroll_enable");
+        boolean inset = p.getBoolean("screen_center_scroll_enable", false);
+        try { new RecommendDetailStability(i).check(feed); }
+        finally {
+            SharedPreferences.Editor restore = p.edit();
+            if (hadInset) restore.putBoolean("screen_center_scroll_enable", inset);
+            else restore.remove("screen_center_scroll_enable");
+            require(restore.commit(), "restore feed inset after detail");
+        }
         for (int mode : new int[]{2, 1, 0}) {
             Instrumentation.ActivityMonitor monitor = i.addMonitor(RecommendSearchSettingsActivity.class.getName(), null, false);
             final RecommendSearchSettingsActivity settings;
@@ -340,11 +357,15 @@ final class RecommendCardsAcceptance {
                     if (clean[0]) {
                         if (cleanSince == 0) cleanSince = SystemClock.elapsedRealtime();
                         if (SystemClock.elapsedRealtime() - cleanSince >= 500) break;
-                    } else cleanSince = 0;
+                    } else {
+                        cleanSince = 0;
+                        if (!feed.hasWindowFocus() && Build.VERSION.SDK_INT == 30)
+                            foregroundFromWearStart(feed);
+                    }
                     SystemClock.sleep(100);
                 }
                 require(cleanSince != 0 && SystemClock.elapsedRealtime() - cleanSince >= 500,
-                        "feed still obscured; not a valid layout screenshot");
+                        "feed still obscured; not a valid layout screenshot: " + activeWindow());
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
                 i.waitForIdleSync(); SystemClock.sleep(150);
                 Bitmap shot = i.getUiAutomation().takeScreenshot();
@@ -355,11 +376,7 @@ final class RecommendCardsAcceptance {
                 } finally { shot.recycle(); }
             }
         }
-        try {
-            new RecommendDetailStability(i).check(feed);
-        } finally {
-            ui(feed::finish);
-        }
+        ui(feed::finish);
     }
 
 }
