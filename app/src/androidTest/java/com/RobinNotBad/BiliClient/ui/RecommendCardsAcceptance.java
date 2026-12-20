@@ -69,6 +69,36 @@ final class RecommendCardsAcceptance {
         i.sendStatus(0, status);
     }
 
+    // Cold Wear AVDs can leave the onboarding/launcher window foreground even after
+    // ActivityMonitor observed the app's onResume. Select only our already-existing
+    // task, as from Recents; never tap through onboarding or a permission prompt.
+    @android.annotation.TargetApi(30)
+    private boolean foregroundFromWearStart(android.app.Activity own) throws java.io.IOException {
+        if (Build.VERSION.SDK_INT != 30 || own.isDestroyed() || own.isFinishing()
+                || !target.getPackageName().equals(own.getPackageName()) || own.getTaskId() < 0) return false;
+        android.view.accessibility.AccessibilityNodeInfo root = i.getUiAutomation().getRootInActiveWindow();
+        if (root == null) return false;
+        boolean wearStart = false;
+        try {
+            if (!"com.google.android.wearable.sysui".contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) return false;
+            for (android.view.accessibility.AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("Start")) {
+                if (node.isVisibleToUser() && "Start".contentEquals(node.getText() == null ? "" : node.getText())) wearStart = true;
+                node.recycle();
+            }
+        } finally { root.recycle(); }
+        if (!wearStart) return false;
+        // AOSP 11 ActivityManagerShellCommand.runTaskFocus selects this task ID.
+        int task = own.getTaskId();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new android.os.ParcelFileDescriptor.AutoCloseInputStream(i.getUiAutomation()
+                        .executeShellCommand("am task focus " + task)), "UTF-8"))) {
+            require(("Setting focus to task " + task).equals(reader.readLine()), "could not select our own emulator task");
+            while (reader.readLine() != null) { /* wait for shell to close */ }
+        }
+        stage("selected app task from foreground Wear Start");
+        return true;
+    }
+
     void run(Bundle args) throws Exception {
         i.waitForIdleSync();
         require(("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE))
@@ -118,10 +148,14 @@ final class RecommendCardsAcceptance {
             stage("settings launched, mode=" + mode);
             long focusDeadline = SystemClock.elapsedRealtime() + 15000;
             boolean[] interactive = {false};
+            boolean selectedTask = false;
             do {
                 ui(() -> interactive[0] = settings.hasWindowFocus() && settings.recyclerView != null
                         && settings.recyclerView.isLaidOut() && settings.recyclerView.getLayoutManager() != null);
-                if (!interactive[0]) SystemClock.sleep(100);
+                if (!interactive[0]) {
+                    if (!selectedTask && Build.VERSION.SDK_INT == 30) selectedTask = foregroundFromWearStart(settings);
+                    SystemClock.sleep(100);
+                }
             } while (!interactive[0] && SystemClock.elapsedRealtime() < focusDeadline);
             require(interactive[0], "settings is not interactive; destroyed=" + settings.isDestroyed() + " " + activeWindow());
             RecyclerView list = settings.recyclerView;
