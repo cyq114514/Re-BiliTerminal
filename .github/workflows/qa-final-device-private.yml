@@ -50,8 +50,7 @@ jobs:
           unset KEY_PASSWORD ALIAS_NAME ALIAS_PASSWORD
           rm -f "$tmp/release.jks"
           "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$apk" > "$tmp/signature.txt"
-          awk '/^Signer #1 certificate SHA-256 digest:/ { print "Signer SHA-256: " tolower($NF) }' "$tmp/signature.txt"
-          grep -iqE '^Signer #1 certificate SHA-256 digest:[[:space:]]*8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75[[:space:]]*$' "$tmp/signature.txt" || { echo "::error::Official signing certificate did not match"; exit 1; }
+          awk -v expected='8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75' '/[Ss]igner.*certificate SHA-256 digest:/ { digest=tolower($NF); print "Signer SHA-256: " digest; ++found; if (digest != expected) bad=1 } END { exit (!found || bad) }' "$tmp/signature.txt" || { echo "::error::Official signing certificate did not match"; exit 1; }
           "$bt/aapt" dump badging "$apk" > "$tmp/badging"
           pkg="$(grep '^package: ' "$tmp/badging")"
           printf '%s\n' "$pkg"
