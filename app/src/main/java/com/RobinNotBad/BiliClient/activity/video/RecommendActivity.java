@@ -4,6 +4,12 @@ import android.annotation.SuppressLint;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Log;
+import android.view.View;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
+import com.RobinNotBad.BiliClient.util.RecommendationLayout;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity;
@@ -28,6 +34,26 @@ public class RecommendActivity extends RefreshMainActivity {
     private List<VideoCard> videoCardList;
     private VideoCardAdapter videoCardAdapter;
     private boolean firstRefresh = true;
+    private int layoutMode;
+
+    @Override
+    public RecyclerView.LayoutManager getLayoutManager() {
+        layoutMode = RecommendationLayout.current();
+        if (layoutMode == RecommendationLayout.TWO_COLUMNS) return new CustomGridManager(this, 2);
+        if (layoutMode == RecommendationLayout.LARGE) return new CustomLinearManager(this);
+        return super.getLayoutManager();
+    }
+
+    private void applyRecommendationLayout() {
+        if (layoutMode == RecommendationLayout.current()) return;
+        LinearLayoutManager previous = (LinearLayoutManager) recyclerView.getLayoutManager();
+        int position = previous.findFirstVisibleItemPosition();
+        View anchor = position == RecyclerView.NO_POSITION ? null : previous.findViewByPosition(position);
+        int offset = anchor == null ? 0 : previous.getDecoratedTop(anchor) - recyclerView.getPaddingTop();
+        LinearLayoutManager next = (LinearLayoutManager) getLayoutManager();
+        recyclerView.setLayoutManager(next);
+        if (position != RecyclerView.NO_POSITION) next.scrollToPositionWithOffset(position, offset);
+    }
 
     /**
      * 客户端兜底去重：服务端换批（fresh_idx/idx 游标）已经能保证"相邻两页不重复"，
@@ -36,6 +62,8 @@ public class RecommendActivity extends RefreshMainActivity {
      */
     private final Set<Long> seenAids = new HashSet<>();
     private final Set<String> seenBvids = new HashSet<>();
+    /** 请求代际：刷新/重进页面时自增，旧请求（含错误回调）迟到一律丢弃；也保证 seen 集合只在主线程读写。 */
+    private volatile int requestGeneration = 0;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -59,6 +87,7 @@ public class RecommendActivity extends RefreshMainActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        applyRecommendationLayout();
         //封面卡片样式由 VideoCardAdapter 的实时 SP 监听自动刷新，无需在 onResume 手动同步
         //自动检查更新：推荐页是新版默认首页，回到这里时触发
         //（UpdateManager 内部读开关、6h 节流、失败重试；不在这里直接发请求）
@@ -69,6 +98,8 @@ public class RecommendActivity extends RefreshMainActivity {
     public void refreshRecommend() {
         Log.e("debug", "刷新");
         setRefreshing(true);
+        page = 1;
+        requestGeneration++;
         if (firstRefresh) {
             videoCardList = new ArrayList<>();
         } else {
@@ -86,14 +117,27 @@ public class RecommendActivity extends RefreshMainActivity {
 
     private void addRecommend(int page) {
         Log.e("debug", "加载下一页 page=" + page);
+        final int generation = requestGeneration;
         CenterThreadPool.run(() -> {
+            List<VideoCard> list = new ArrayList<>();
+            int count;
             try {
-                List<VideoCard> list = new ArrayList<>();
-                int count = RecommendApi.getRecommend(list, page);
-
-                //去重后再上屏（只比较身份字段，不影响卡片内容）
-                List<VideoCard> filtered = new ArrayList<>(list.size());
-                for (VideoCard card : list) {
+                count = RecommendApi.getRecommend(list, page);
+            } catch (Exception e) {
+                if (generation != requestGeneration) return;   //旧刷新/旧页的失败不再干扰当前列表
+                loadFail(e);
+                if (page <= 1) showEmptyView("推荐加载失败，下拉重试");
+                return;
+            }
+            final int received = count;
+            final List<VideoCard> fetched = list;
+            runOnUiThread(() -> {
+                //刷新/退页后的迟到响应一律丢弃，避免旧页插到新列表前面或重复触发上屏
+                if (generation != requestGeneration || isFinishing() || isDestroyed()) return;
+                //去重后再上屏（只比较身份字段，不影响卡片内容）。
+                //seen 集合只在主线程读写：refreshRecommend 的清空与这里的 add 同线程，消除 HashSet 并发竞争。
+                List<VideoCard> filtered = new ArrayList<>(fetched.size());
+                for (VideoCard card : fetched) {
                     if (card == null) continue;
                     if (card.aid > 0) {
                         if (!seenAids.add(card.aid)) continue;
@@ -102,41 +146,33 @@ public class RecommendActivity extends RefreshMainActivity {
                     }
                     filtered.add(card);
                 }
-                Log.e("debug", "推荐返回 " + count + " 条，去重后 " + filtered.size() + " 条");
-
-                final boolean emptyPage = filtered.isEmpty();
-
-                runOnUiThread(() -> {
-                    if (filtered.isEmpty()) {
-                        //整页都被去重/接口没数据：到底了，别再无限触发加载
-                        setBottom(true);
-                        if (page <= 1) {
-                            //空态上屏而非只 toast：emptyTip 此前从未接线，用户看到的是纯空白（X-44）
-                            showEmptyView("暂无推荐内容\n下拉刷新重试");
-                        }
-                        //空态与收转圈同帧完成，避免"转圈停了却还没内容"的空窗
-                        setRefreshing(false);
-                        return;
+                Log.e("debug", "推荐返回 " + received + " 条，去重后 " + filtered.size() + " 条");
+                if (filtered.isEmpty()) {
+                    //整页都被去重/接口没数据：到底了，别再无限触发加载
+                    setBottom(true);
+                    if (page <= 1) {
+                        //空态上屏而非只 toast：emptyTip 此前从未接线，用户看到的是纯空白（X-44）
+                        showEmptyView("暂无推荐内容\n下拉刷新重试");
                     }
-                    hideEmptyView();
-                    int start = videoCardList.size();
-                    videoCardList.addAll(filtered);
-                    if (firstRefresh) {
-                        firstRefresh = false;
-                        videoCardAdapter = new VideoCardAdapter(this, videoCardList, true);
-                        setAdapter(videoCardAdapter);
-                    } else if (videoCardAdapter != null) {
-                        videoCardAdapter.notifyItemRangeInserted(start, filtered.size());
-                    }
-                    //转圈必须等列表真正上屏后再收：此前 setRefreshing(false) 在 runOnUiThread 之前调用，
-                    //转圈先停、卡片后到，首屏/下拉都表现为"加载中一闪就没、然后空一下才出内容"
-                    //（2026-11-29 反馈：进推荐页顿一下、加载中不出现）。多等一帧让首屏布局完成。
-                    recyclerView.post(() -> setRefreshing(false));
-                });
-            } catch (Exception e) {
-                loadFail(e);
-                if (page <= 1) showEmptyView("推荐加载失败，下拉重试");
-            }
+                    //空态与收转圈同帧完成，避免"转圈停了却还没内容"的空窗
+                    setRefreshing(false);
+                    return;
+                }
+                hideEmptyView();
+                int start = videoCardList.size();
+                videoCardList.addAll(filtered);
+                if (firstRefresh) {
+                    firstRefresh = false;
+                    videoCardAdapter = new VideoCardAdapter(this, videoCardList, true);
+                    setAdapter(videoCardAdapter);
+                } else if (videoCardAdapter != null) {
+                    videoCardAdapter.notifyItemRangeInserted(start, filtered.size());
+                }
+                //转圈必须等列表真正上屏后再收：此前 setRefreshing(false) 在 runOnUiThread 之前调用，
+                //转圈先停、卡片后到，首屏/下拉都表现为"加载中一闪就没、然后空一下才出内容"
+                //（2026-11-29 反馈：进推荐页顿一下、加载中不出现）。多等一帧让首屏布局完成。
+                recyclerView.post(() -> setRefreshing(false));
+            });
         });
     }
 }

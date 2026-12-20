@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.service;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.util.HttpTrace;
+import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import java.io.BufferedInputStream;
@@ -45,7 +47,9 @@ public final class DashPlaybackProxy implements Closeable {
     private final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
             .followRedirects(false).followSslRedirects(false)
-            .dns(new NetWorkUtil.Inet4Selector()).build();
+            .dns(new NetWorkUtil.Inet4Selector())
+            .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH))
+            .build();
 
     public DashPlaybackProxy(String video, String audio, long duration) throws IOException {
         this(video, audio, duration, null, null);
@@ -58,7 +62,13 @@ public final class DashPlaybackProxy implements Closeable {
         this.duration = duration;
         server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
         base = "http://127.0.0.1:" + server.getLocalPort() + path;
-        new Thread(this::accept, "ijk-dash").start();
+        try {
+            new Thread(this::accept, "ijk-dash").start();
+        } catch (Throwable threadFailure) {
+            //线程创建失败（如 pthread_create OOM）：构造抛出前关掉已绑定的监听端口，避免 FD 泄漏
+            close();
+            throw threadFailure;
+        }
     }
 
     private static List<HttpUrl> candidates(String primary, List<String> backups) {
@@ -158,11 +168,13 @@ public final class DashPlaybackProxy implements Closeable {
         long start = System.nanoTime();
         AtomicBoolean connected = urls == video ? videoConnected : audioConnected;
         String track = urls == video ? "video" : "audio";
+        HttpTrace.Chain traceChain = HttpTrace.newChainIfEnabled();
         for (int i = 0; i < urls.size(); i++) {
             HttpUrl url = urls.get(i);
             for (int hop = 0; hop <= 3; hop++) {
                 if (server.isClosed()) return null;
                 Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
+                HttpTrace.tagRequest(request, traceChain, HttpTrace.TYPE_DASH);
                 for (java.util.Map.Entry<String, String> h : PlayerApi.mediaHeadersFor(url.toString()).entrySet())
                     request.header(h.getKey(), h.getValue());
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
@@ -239,6 +251,10 @@ public final class DashPlaybackProxy implements Closeable {
             try { socket.close(); } catch (IOException ignored) {}
         }
         client.dispatcher().cancelAll();
+        //本会话独占的 OkHttpClient：不驱逐连接池的话，空闲的上游连接（默认最多 5 条、
+        //keep-alive 5 分钟）会随连接池一起滞留到超时；连续切源/切清晰度会短时累积 socket/FD。
+        //注意不要触碰 dispatcher.executorService()：同步 execute 不建线程池，惰性 getter 反而会新建。
+        client.connectionPool().evictAll();
         workers.shutdownNow();
     }
 }

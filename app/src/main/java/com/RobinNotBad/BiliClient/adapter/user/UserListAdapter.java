@@ -47,6 +47,11 @@ public class UserListAdapter extends RecyclerView.Adapter<UserListAdapter.Holder
     }
 
     private OnUserPickListener onUserPickListener;
+    private CharSequence rowHint;
+
+    public void setRowHint(CharSequence hint) {
+        rowHint = hint;
+    }
 
     public void setOnUserPickListener(OnUserPickListener listener) {
         this.onUserPickListener = listener;
@@ -79,7 +84,7 @@ public class UserListAdapter extends RecyclerView.Adapter<UserListAdapter.Holder
         } else {
             holder.name.setTextColor(holder.defaultNameColor);
         }
-        holder.desc.setText(user.sign);
+        holder.desc.setText(rowHint != null ? rowHint : user.sign);
 
         //互关徽章：Holder 复用必须每次重置显隐，非互关项不能残留上一条的徽章。
         //UpListAdapter（详情页联合投稿列表）复用本 Holder 但 cell_up_list 没有 userBadge，

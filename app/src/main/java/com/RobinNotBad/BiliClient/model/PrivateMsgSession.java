@@ -8,6 +8,7 @@ import org.json.JSONObject;
 public class PrivateMsgSession {
     public long talkerUid = 0;
     public int unread = 0;
+    public int systemMsgType = 0;
     public int contentType = 0;
     public JSONObject content;
     // 从 account_info 解析的用户名和头像（PiliPlus 风格：直接从 API 取而不二次请求）

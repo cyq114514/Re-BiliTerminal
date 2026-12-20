@@ -15,6 +15,7 @@ import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -269,7 +270,18 @@ public class QookieQuickPanelView extends FrameLayout {
      * 避免点按钮/滑弧槽时被宿主抢走手势。
      */
     public boolean isInInteractiveArea(float x, float y) {
-        return showing && x >= hitLeft && x <= hitRight && y >= hitTop && y <= hitBottom;
+        if (!showing) return false;
+        // Host events are in DecorView coordinates; the arc animates using translation and scale.
+        float localX = x - getLeft(), localY = y - getTop();
+        if (!getMatrix().isIdentity()) {
+            android.graphics.Matrix inverse = new android.graphics.Matrix();
+            if (!getMatrix().invert(inverse)) return false;
+            float[] point = {localX, localY};
+            inverse.mapPoints(point);
+            localX = point[0];
+            localY = point[1];
+        }
+        return localX >= hitLeft && localX <= hitRight && localY >= hitTop && localY <= hitBottom;
     }
 
     /** 收起手势分类（纯逻辑，供宿主与单测共用）。 */
@@ -291,21 +303,11 @@ public class QookieQuickPanelView extends FrameLayout {
      */
     public static DismissGesture classifyDismissGesture(float dx, float dy,
                                                          float slopPx, float rightSwipePx) {
-        if (dx >= rightSwipePx && dx > Math.abs(dy) * 1.2f) return DismissGesture.RIGHT_SWIPE;
+        if (dx >= slopPx && dx > Math.abs(dy) * 1.2f) {
+            return dx >= rightSwipePx ? DismissGesture.RIGHT_SWIPE : DismissGesture.NONE;
+        }
         if (Math.abs(dx) >= slopPx || Math.abs(dy) >= slopPx) return DismissGesture.SCROLL;
         return DismissGesture.TAP;
-    }
-
-    /**
-     * 收起手势若被宿主消费（不再下发给底层），是否必须先向底层补发 ACTION_CANCEL。
-     * <p>
-     * 面板展开时 DOWN 被放行给底层 View，底层会进入 pressed 态并 post 一个长按计时器；
-     * 若随后宿主消费了这次手势（TAP/RIGHT_SWIPE），底层收不到 UP，长按计时器不会被
-     * 取消，500ms 后会误触发 onLongClick（用户反馈「点空白不触发点击，却触发长按」）。
-     * 因此凡是被消费的收起手势都要补 CANCEL；SCROLL 是放行、底层自己处理，无需补。
-     */
-    public static boolean shouldCancelUnderlyingOnDismiss(DismissGesture gesture) {
-        return gesture == DismissGesture.TAP || gesture == DismissGesture.RIGHT_SWIPE;
     }
 
     public void show() {
@@ -603,6 +605,8 @@ public class QookieQuickPanelView extends FrameLayout {
     /** 沿弧滚动手势：手指向上滑(dy<0) → scroll 增大 → 后续动作跟手进入中央；同时识别右滑收起。 */
     private boolean onArcTouch(MotionEvent event) {
         int a = event.getActionMasked();
+        //用系统 scaledTouchSlop 判定滑动，替代裸像素 12px（高密度屏/界面缩放下轻点易被吞）。
+        final int touchSlop = Math.max(1, ViewConfiguration.get(getContext()).getScaledTouchSlop());
         switch (a) {
             case MotionEvent.ACTION_DOWN:
                 stopSettle();
@@ -615,7 +619,7 @@ public class QookieQuickPanelView extends FrameLayout {
             case MotionEvent.ACTION_MOVE:
                 if (scrollDownY >= 0f) {
                     float dy = event.getRawY() - scrollDownY;
-                    if (!scrollMoved && Math.abs(dy) < 12f) return false;
+                    if (!scrollMoved && Math.abs(dy) < touchSlop) return false;
                     scrollMoved = true;
                     int buttonPx = DesignTokens.dp(getContext(), BASE_BUTTON_DP * sizePercent / 100f);
                     float pxPerSlot = Math.max(1f, buttonPx * 1.1f);

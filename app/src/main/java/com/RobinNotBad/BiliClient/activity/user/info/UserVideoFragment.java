@@ -229,8 +229,13 @@ public class UserVideoFragment extends RefreshListFragment {
                 int result = UserInfoApi.getUserVideos(mid, 1, requestKeyword, requestOrder, list);
                 runOnUiThread(() -> {
                     if (generation != loadGeneration || !isAdded() || getContext() == null) return;
-                    setRefreshing(false);
                     page = 1;
+                    if (result < 0) {
+                        markLoadFailed(1);
+                        if (videoList.isEmpty()) showEmptyView("加载失败，请下拉重试");
+                        return;
+                    }
+                    setRefreshing(false);
                     videoList.clear();
                     videoList.addAll(list);
                     bottom = (result == 1);
@@ -270,17 +275,17 @@ public class UserVideoFragment extends RefreshListFragment {
                 int result = UserInfoApi.getUserVideos(mid, requestPage, requestKeyword, requestOrder, list);
                 if (generation != loadGeneration) return;   //关键词/排序已变，这批是过期数据，丢掉
                 if (result == -1) {
-                    //翻页失败：与基类 loadFail 同口径回退页码，滑一下重试同一页，不会跳过这一页
+                    //翻页失败：恢复页码并显示底部重试条（点击重试同一页，不会跳过这一页）
                     runOnUiThread(() -> {
-                        if (generation == loadGeneration) page--;
-                        setRefreshing(false);
+                        if (generation == loadGeneration) markLoadFailed(requestPage);
                     });
                     return;
                 }
                 if (list.isEmpty()) {
                     //这一页空 = 到底了。不置 bottom 的话滚到底会反复请求同一个空页
                     runOnUiThread(() -> {
-                        if (generation == loadGeneration) bottom = true;
+                        if (generation != loadGeneration) return;
+                        setBottom(true);
                         setRefreshing(false);
                     });
                     return;
@@ -296,7 +301,9 @@ public class UserVideoFragment extends RefreshListFragment {
                 });
             } catch (Exception e) {
                 if (generation != loadGeneration) return;
-                runOnUiThread(() -> loadFail(e));
+                runOnUiThread(() -> {
+                    if (generation == loadGeneration && isAdded()) loadFail(e);
+                });
             }
         });
     }

@@ -149,6 +149,13 @@ public class SourceAutoActivity extends InstanceActivity {
     }
 
     @Override
+    protected void onStop() {
+        ThirdPartyPlayback.cancel(this);
+        resolving = false;
+        super.onStop();
+    }
+
+    @Override
     protected void onPause() {
         pageResumed = false;
         super.onPause();
@@ -169,6 +176,7 @@ public class SourceAutoActivity extends InstanceActivity {
     @Override
     protected void onDestroy() {
         cancelled.set(true);
+        ThirdPartyPlayback.cancel(this);
         super.onDestroy();
     }
 
@@ -279,7 +287,7 @@ public class SourceAutoActivity extends InstanceActivity {
             if (!cancelled.get()) {
                 if (ok) probeSuccess.incrementAndGet();
                 if (error != null)
-                    Logu.w("auto-source", candidate.info.displayName() + " 探测失败：" + error);
+                    Logu.w("auto-source", "stage=channels result=failed");
                 final int addedFinal = added;
                 final int done = probeDone.incrementAndGet();
                 CenterThreadPool.runOnUiThread(() -> onProbeResult(addedFinal, done));
@@ -314,10 +322,6 @@ public class SourceAutoActivity extends InstanceActivity {
     // ---------------------------------------------------------------- 播放/缓存
 
     private void play(AutoEpisode episode, boolean resetExhausted) {
-        if (resolving) {
-            MsgUtil.showMsg("正在解析，请稍候");
-            return;
-        }
         if (episode == null || episode.targets.isEmpty()) {
             MsgUtil.showMsg("这一集没有可用的源");
             return;
@@ -339,14 +343,14 @@ public class SourceAutoActivity extends InstanceActivity {
             @Override
             public void onStarted() {
                 resolving = false;
-                if (!isFinishing()) statusText.setText("已开始播放");
+                if (!isFinishing()) statusText.setText("已交给播放器");
             }
 
             @Override
             public void onFailed(String reason) {
                 resolving = false;
                 if (isFinishing() || isDestroyed()) return;
-                statusText.setText("没有可用的源和线路");
+                statusText.setText("本次播放未能开始");
                 new AdaptiveDialog.Builder(SourceAutoActivity.this)
                         .setTitle("自动选源失败")
                         .setMessage(reason)

@@ -195,21 +195,14 @@ public class QookieQuickPanelViewTest {
     }
 
     @Test
-    public void consumedDismissGesturesMustCancelUnderlyingPress() {
-        //本轮修复：消费手势（TAP/RIGHT_SWIPE）前必须补发 CANCEL，
-        //否则底层 View 因 DOWN 放行而残留长按计时器，误触发 onLongClick。
-        assertTrue("点空白消费手势需补 CANCEL",
-                QookieQuickPanelView.shouldCancelUnderlyingOnDismiss(
-                        QookieQuickPanelView.DismissGesture.TAP));
-        assertTrue("右滑消费手势需补 CANCEL",
-                QookieQuickPanelView.shouldCancelUnderlyingOnDismiss(
-                        QookieQuickPanelView.DismissGesture.RIGHT_SWIPE));
-        //SCROLL 是放行、底层自己处理，不补 CANCEL（否则会打断页面滚动）。
-        org.junit.Assert.assertFalse("滑动放行手势不补 CANCEL",
-                QookieQuickPanelView.shouldCancelUnderlyingOnDismiss(
-                        QookieQuickPanelView.DismissGesture.SCROLL));
-        org.junit.Assert.assertFalse("NONE 不补 CANCEL",
-                QookieQuickPanelView.shouldCancelUnderlyingOnDismiss(
-                        QookieQuickPanelView.DismissGesture.NONE));
+    public void gradualRightSwipeStaysPendingUntilThreshold() {
+        for (int dx : new int[]{12, 20, 38, 55}) {
+            assertEquals(QookieQuickPanelView.DismissGesture.NONE,
+                    QookieQuickPanelView.classifyDismissGesture(dx, 3, 10, 60));
+        }
+        assertEquals(QookieQuickPanelView.DismissGesture.RIGHT_SWIPE,
+                QookieQuickPanelView.classifyDismissGesture(65, 4, 10, 60));
+        assertEquals(QookieQuickPanelView.DismissGesture.SCROLL,
+                QookieQuickPanelView.classifyDismissGesture(20, 32, 10, 60));
     }
 }

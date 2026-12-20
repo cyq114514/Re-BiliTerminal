@@ -43,6 +43,65 @@ public class VideoRequestQualityTest {
                 + "],audio:[{id:30280,codecs:'mp4a.40.2',baseUrl:'https://example.org/audio.m4s'}]}}}");
     }
 
+    private static JSONObject trialDash() throws JSONException {
+        JSONObject value = dash("{id:64,codecid:7,codecs:'avc1.640028',baseUrl:'https://example.org/trial.m4s'}");
+        value.getJSONObject("data").put("accept_description", new org.json.JSONArray().put("试看"));
+        return value;
+    }
+
+    @Test public void legacyAutoTrialUsesOrdinarySingleFileRequest() throws Exception {
+        for (int sdk : new int[]{19, 21, 22}) {
+            PlayerData data = data(80);
+            java.util.List<String> calls = new ArrayList<>();
+            PlayerApi.fetchOnlineUgc(data, 0, false, true, sdk, url -> {
+                calls.add(url);
+                return url.contains("&fnval=4048") ? trialDash() : mp4(64);
+            });
+            assertEquals(2, calls.size());
+            assertTrue(calls.get(0).contains("&fnval=4048"));
+            assertTrue(calls.get(1).contains("&fnval=1&"));
+            assertEquals("https://example.org/file.mp4", data.videoUrl);
+            assertNull(data.dashData);
+            assertNull(data.indexedDash);
+            assertTrue(data.audioUrls.isEmpty());
+        }
+    }
+
+    @Test public void legacyPlaybackWithDashDisabledOnlyMakesTheExistingSingleFileRequest() throws Exception {
+        PlayerData data = data(80);
+        ArrayList<String> calls = new ArrayList<>();
+        PlayerApi.fetchOnlineUgc(data, 0, false, false, 19, url -> {
+            calls.add(url);
+            return mp4(64);
+        });
+        assertEquals(1, calls.size());
+        assertTrue(calls.get(0).contains("&fnval=1&"));
+        assertEquals("https://example.org/file.mp4", data.videoUrl);
+        assertNull(data.dashData);
+    }
+
+    @Test public void previewRuleDoesNotChangeModernExactOrUnmarkedPlayback() {
+        PlayerApi.PlayUrlData response = new PlayerApi.PlayUrlData();
+        response.accept_description = java.util.Arrays.asList(null, "1080P", "试看说明");
+        assertFalse(PlayerApi.preferSingleFileForLegacyPreview(response, 0, 21));
+        response.accept_description = java.util.Collections.singletonList("试看");
+        assertFalse(PlayerApi.preferSingleFileForLegacyPreview(response, 0, 23));
+        assertFalse(PlayerApi.preferSingleFileForLegacyPreview(response, 80, 21));
+    }
+
+    @Test public void legacyTrialStillRejectsAnOfficialDeniedSingleFileResponse() throws Exception {
+        PlayerData data = data(80);
+        final int[] calls = {0};
+        assertThrows(JSONException.class, () -> PlayerApi.fetchOnlineUgc(data, 0, false, true, 21, url -> {
+            calls[0]++;
+            return url.contains("&fnval=4048") ? trialDash() : new JSONObject("{code:-403}");
+        }));
+        assertEquals(2, calls[0]);
+        assertNull(data.dashData);
+        assertNull(data.indexedDash);
+        assertTrue(data.audioUrls.isEmpty());
+    }
+
     @Test public void mp4ResumeRequiresOneOriginalSegmentAndConfirmedQuality() throws Exception {
         PlayerData d = data(80);
         JSONObject response = mp4(80);
@@ -119,11 +178,11 @@ public class VideoRequestQualityTest {
         assertEquals(4567, data.progress);
     }
 
-    @Test public void dashDisabledRefetchUsesEffectiveSingleFileQuality() throws Exception {
+    @Test public void dashOptInDefaultRefetchUsesEffectiveSingleFileQuality() throws Exception {
         SharedPreferences previous = SharedPreferencesUtil.sharedPreferences;
         Context context = ApplicationProvider.getApplicationContext();
         SharedPreferences preferences = context.getSharedPreferences("quality-test", Context.MODE_PRIVATE);
-        preferences.edit().putBoolean(IjkBackend.DASH_KEY, false).commit();
+        assertTrue(preferences.edit().remove(IjkBackend.DASH_KEY).commit());
         SharedPreferencesUtil.sharedPreferences = preferences;
         try {
             assertFalse(IjkBackend.dashEnabled());

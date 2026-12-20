@@ -442,20 +442,8 @@ public final class ScreenCenterScroll {
             }
             //本次展示的下标并入历史（只留最近 8 条，足够轮换又不至于把小文案池耗尽）
             if (picked.length > 0) {
-                java.util.LinkedHashSet<Integer> hist = new java.util.LinkedHashSet<>();
-                for (int idx : shown) hist.add(idx);
-                for (int idx : picked) hist.add(idx);
-                while (hist.size() > 8) {
-                    java.util.Iterator<Integer> it = hist.iterator();
-                    if (it.hasNext()) it.next();
-                    it.remove();
-                }
-                StringBuilder sb = new StringBuilder();
-                for (int idx : hist) {
-                    if (sb.length() > 0) sb.append(',');
-                    sb.append(idx);
-                }
-                SharedPreferencesUtil.putString(KEY_TIPS_SHOWN_INDICES, sb.toString());
+                SharedPreferencesUtil.putString(KEY_TIPS_SHOWN_INDICES,
+                        EchoTipsPicker.updateShownHistory(shown, picked));
             }
         } catch (Throwable ignored) {
             //读不到回声洞文案时保留占位文案，装饰仍可用

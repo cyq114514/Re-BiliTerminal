@@ -150,7 +150,8 @@ jobs:
 
       # Gradle 的退出码决定 job 成败：测试失败/编译失败都会让本 job 红。
       # 不加 continue-on-error，避免把核心测试失败伪装成通过。
-      - name: 执行 JVM 单元测试
+      # 含 LegacyApiGuardTest / LegacyApiGuardSelfTest / DependencyCompatGuardTest（minSdk 19 兼容性守卫）
+      - name: 执行 JVM 单元测试（含 API19 兼容性守卫）
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       # 报告步骤始终执行：即使 Gradle 失败也要把「哪些用例失败/为什么」放进日志与 Summary。

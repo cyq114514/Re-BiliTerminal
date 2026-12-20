@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.adapter;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -23,10 +24,13 @@ import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.DashCoreTrace;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.RoundQookie;
+import com.RobinNotBad.BiliClient.util.SettingSchema;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.google.android.material.radiobutton.MaterialRadioButton;
@@ -81,9 +85,71 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         this.list = list;
     }
 
+    // 允许预设暂未启用的功能，依赖变化时只刷新关联行，不重绑正在编辑的输入框。
+    private static String visibilityKey(String id) {
+        if (SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_LEFT.equals(id)) return SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_LEFT_ENABLE;
+        if (SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP.equals(id)) return SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_TOP_ENABLE;
+        if (SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM.equals(id)) return SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_BOTTOM_ENABLE;
+        if (SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT.equals(id)) return SharedPreferencesUtil.PLAYER_QOOKIE_PLUS_RIGHT_ENABLE;
+        return null;
+    }
+
+    private static String description(SettingSection item) {
+        String text = item.desc == null ? "" : item.desc;
+        if (IjkBackend.DASH_ENGINE_KEY.equals(item.id) && !IjkBackend.dashEnabled())
+            return "DASH 已关闭，可预先选择实现。";
+        if (DashCoreTrace.KEY_PARALLEL.equals(item.id) && !IjkBackend.useIndexedDash())
+            return "当前未使用新版 DASH，开关暂不生效。\n" + text;
+        String key = visibilityKey(item.id);
+        if (key != null && !SharedPreferencesUtil.getBoolean(key, true))
+            return "按钮已隐藏，重新显示后生效。";
+        return text;
+    }
+
+    private Runnable stopObserving;
+    private final SharedPreferences.OnSharedPreferenceChangeListener dependencyListener =
+            (preferences, key) -> refreshDependents(key);
+
+    private void refreshDependents(String key) {
+        if (key == null) return;
+        for (int i = 0; i < getItemCount(); i++) {
+            String id = list.get(i).id;
+            if ((IjkBackend.DASH_KEY.equals(key) && IjkBackend.DASH_ENGINE_KEY.equals(id))
+                    || (DashCoreTrace.KEY_PARALLEL.equals(id)
+                    && (IjkBackend.DASH_KEY.equals(key) || IjkBackend.DASH_ENGINE_KEY.equals(key)))
+                    || key.equals(visibilityKey(id))) {
+                notifyItemChanged(i, key);
+            }
+        }
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        for (int i = 0; i < getItemCount(); i++) {
+            String id = list.get(i).id;
+            if (IjkBackend.DASH_ENGINE_KEY.equals(id) || DashCoreTrace.KEY_PARALLEL.equals(id)
+                    || visibilityKey(id) != null) {
+                stopObserving = SharedPreferencesUtil.observe(dependencyListener);
+                break;
+            }
+        }
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        if (stopObserving != null) stopObserving.run();
+        stopObserving = null;
+        super.onDetachedFromRecyclerView(recyclerView);
+    }
+
     @Override
     public int getItemViewType(int position) {
-        return typeMap.get(list.get(position).type);
+        SettingSection item = list.get(position);
+        // 早期 qookie 子页把生效条件写进分隔行标题，空分隔行仍只画线。
+        if ("divider".equals(item.type) && item.name != null && !item.name.isEmpty())
+            return typeMap.get("text");
+        return typeMap.get(item.type);
     }
 
     @NonNull
@@ -177,20 +243,21 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
     public static class SwitchHolder extends RecyclerView.ViewHolder {
         final TextView desc;
         final SwitchMaterial switchMaterial;
+        private SettingSection bound;
 
         public SwitchHolder(@NonNull View itemView) {
             super(itemView);
             desc = itemView.findViewById(R.id.setting_switch_desc);
             switchMaterial = itemView.findViewById(R.id.setting_switch);
+            itemView.setOnClickListener(v -> switchMaterial.performClick());
+            itemView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         public void bind(SettingSection settingSection) {
-            if (settingSection.desc == null || settingSection.desc.isEmpty())
-                desc.setVisibility(View.GONE);
-            else {
-                desc.setText(settingSection.desc);
-                desc.setVisibility(View.VISIBLE);
-            }
+            bound = settingSection;
+            String subtitle = description(settingSection);
+            desc.setText(subtitle);
+            desc.setVisibility(subtitle.isEmpty() ? View.GONE : View.VISIBLE);
             switchMaterial.setText(settingSection.name);
             final String[] warn = warnMessages(settingSection);
             final boolean intSwitch = "switch_int".equals(settingSection.type);
@@ -281,7 +348,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                                 Boolean.parseBoolean(settingSection.defaultValue));
                         //取消（或返回/点外部关闭）时数据没变，按数据重新渲染一遍把开关拨回去；
                         //走 bind 而不是直接 setChecked，是为了避免重复维护"摘监听→拨回→装监听"这套顺序
-                        if (stored != target) bind(settingSection);
+                        if (bound == settingSection && stored != target) bind(settingSection);
                     })
                     .show();
         }
@@ -320,8 +387,13 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             //放在早退之前：extra 异常（null/空）时也要清干净，否则同样会留下残留按钮。
             clearDynamicOptions();
 
+            chocola.setOnCheckedChangeListener(null);
+            vanilla.setOnCheckedChangeListener(null);
             String[] strings = (String[]) settingSection.extra;
-            if (strings == null || strings.length == 0) return;
+            ViewGroup group = (ViewGroup) chocola.getParent();
+            boolean available = strings != null && strings.length >= 2;
+            group.setVisibility(available ? View.VISIBLE : View.GONE);
+            if (!available) return;
 
             if (strings.length > 2) {
                 bindMulti(settingSection, strings);
@@ -335,15 +407,16 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 
             boolean value = SharedPreferencesUtil.getBoolean(settingSection.id,
                     Boolean.parseBoolean(settingSection.defaultValue));
-            chocola.setOnCheckedChangeListener(null);
-            vanilla.setOnCheckedChangeListener(null);
             chocola.setChecked(value);
             vanilla.setChecked(!value);
 
-            chocola.setOnCheckedChangeListener(
-                    (buttonView, isChecked) -> SharedPreferencesUtil.putBoolean(settingSection.id, isChecked)); // 有些选项的true和false不能改了，所以交换
-            vanilla.setOnCheckedChangeListener(
-                    (buttonView, isChecked) -> SharedPreferencesUtil.putBoolean(settingSection.id, !isChecked));
+            // RadioGroup 会同时取消旧选项，只有新选中的按钮写一次。
+            chocola.setOnCheckedChangeListener((button, checked) -> {
+                if (checked) SharedPreferencesUtil.putBoolean(settingSection.id, true);
+            });
+            vanilla.setOnCheckedChangeListener((button, checked) -> {
+                if (checked) SharedPreferencesUtil.putBoolean(settingSection.id, false);
+            });
         }
 
         /**
@@ -376,30 +449,12 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             //可选：展示文本(strings)与真实存储值(choiceValues)一一对应。用于「随心按钮功能」这类
             //「只有部分功能可供选择、但存储下标必须保持历史值不变」的场景。为 null 时保持
             //历史行为：展示下标即存储值。
-            final int[] values = settingSection.choiceValues;
-            final boolean mapped = values != null && values.length == strings.length;
+            final int[] values = choiceValues(settingSection, strings);
 
-            int defaultValue;
-            try {
-                defaultValue = Integer.parseInt(settingSection.defaultValue);
-            } catch (NumberFormatException e) {
-                defaultValue = 0;
-            }
+            int defaultValue = SwitchHolder.safeParseInt(settingSection.defaultValue);
             int stored = SharedPreferencesUtil.getInt(settingSection.id, defaultValue);
-            //存储值 -> 展示下标
-            int current;
-            if (mapped) {
-                current = 0;
-                for (int i = 0; i < values.length; i++) {
-                    if (values[i] == stored) { current = i; break; }
-                }
-            } else {
-                current = stored;
-                if (current < 0 || current >= strings.length) current = 0;
-            }
+            int current = choiceIndex(stored, defaultValue, values, strings.length);
 
-            chocola.setOnCheckedChangeListener(null);
-            vanilla.setOnCheckedChangeListener(null);
             chocola.setText(strings[0]);
             vanilla.setText(strings[1]);
             chocola.setChecked(current == 0);
@@ -418,7 +473,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 //会出现"新加的项和原来的 chocola/vanilla 同时选中"，返回重进重新 bind 才恢复。
                 btn.setId(View.generateViewId());
                 btn.setText(strings[i]);
-                btn.setTextColor(desc.getCurrentTextColor());
+                btn.setTextColor(chocola.getTextColors());
                 btn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, chocola.getTextSize());
                 btn.setChecked(i == current);
                 final int index = i;
@@ -439,7 +494,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 
         /** 展示下标 -> 实际存储值（无映射时下标即值）。 */
         private static int valueAt(int[] values, int index) {
-            return values != null && index < values.length ? values[index] : index;
+            return values != null ? values[index] : index;
         }
     }
 
@@ -478,20 +533,27 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                     SettingSection settingSection = bound;
                     if (settingSection == null)
                         return;
+                    input.setError(null);
+                    if ("input_string".equals(settingSection.type)) {
+                        SharedPreferencesUtil.putString(settingSection.id, editable.toString());
+                        return;
+                    }
                     try {
-                        switch (settingSection.type) {
-                            case "input_int":
-                                SharedPreferencesUtil.putInt(settingSection.id,
-                                        Integer.parseInt(editable.toString()));
-                                break;
-                            case "input_float":
-                                SharedPreferencesUtil.putFloat(settingSection.id,
-                                        Float.parseFloat(editable.toString()));
-                                break;
-                            default:
-                                SharedPreferencesUtil.putString(settingSection.id, editable.toString());
+                        Number value;
+                        if ("input_int".equals(settingSection.type)) {
+                            value = Integer.valueOf(editable.toString());
+                        } else {
+                            value = Float.valueOf(editable.toString());
                         }
-                    } catch (Exception ignored) {
+                        if (!SettingSchema.accepts(settingSection.id, value)) {
+                            input.setError("超出范围，未保存");
+                        } else if (value instanceof Integer) {
+                            SharedPreferencesUtil.putInt(settingSection.id, value.intValue());
+                        } else {
+                            SharedPreferencesUtil.putFloat(settingSection.id, value.floatValue());
+                        }
+                    } catch (NumberFormatException invalid) {
+                        input.setError("请输入有效数字，未保存");
                     }
                 }
             });
@@ -506,6 +568,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             }
             name.setText(settingSection.name);
             bound = null;
+            input.setError(null);
             switch (settingSection.type) {
                 case "input_int":
                     int intValue = SharedPreferencesUtil.getInt(settingSection.id,
@@ -516,7 +579,10 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 case "input_float":
                     float floatValue = SharedPreferencesUtil.getFloat(settingSection.id,
                             Float.parseFloat(settingSection.defaultValue));
-                    input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                    // 字幕校准可提前或延后，不能一律使用无符号小数键盘。
+                    int signed = SettingSchema.accepts(settingSection.id, -1f)
+                            ? InputType.TYPE_NUMBER_FLAG_SIGNED : 0;
+                    input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | signed);
                     input.setText(String.valueOf(floatValue));
                     break;
                 default:
@@ -548,6 +614,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         final TextView desc;
         final ImageView avatar;
 
+        private long boundMid;
+
         public OpenHolder(@NonNull View itemView) {
             super(itemView);
             name = itemView.findViewById(R.id.setting_open_name);
@@ -565,7 +633,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 return;
             }
             avatar.setImageResource(R.mipmap.akari);
-            WeakReference<ImageView> ref = new WeakReference<>(avatar);
+            WeakReference<OpenHolder> ref = new WeakReference<>(this);
             CenterThreadPool.run(() -> {
                 String url = "";
                 try {
@@ -576,17 +644,20 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                     //离线/未登录时保留占位头像，不影响卡片其余部分
                 }
                 if (url.isEmpty()) return;
-                AVATAR_CACHE.put(mid, url);
+                OpenHolder holder = ref.get();
+                if (holder == null) return;
                 final String finalUrl = url;
-                avatar.post(() -> {
-                    ImageView view = ref.get();
-                    if (view != null) GlideUtil.requestRound(view, finalUrl, R.mipmap.akari);
+                holder.avatar.post(() -> {
+                    // 缓存只在主线程访问。网络回调晚于复用时不覆盖新行。
+                    AVATAR_CACHE.put(mid, finalUrl);
+                    if (holder.boundMid == mid) GlideUtil.requestRound(holder.avatar, finalUrl, R.mipmap.akari);
                 });
             });
         }
 
         public void bind(SettingSection settingSection) {
             name.setText(settingSection.name);
+            boundMid = settingSection.avatarMid;
             if (avatar != null) {
                 if (settingSection.avatarMid > 0) bindAvatar(settingSection.avatarMid);
                 else avatar.setVisibility(View.GONE);
@@ -626,6 +697,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         final TextView desc;
         final ImageView avatar;
 
+        private SettingSection bound;
+
         public ChooseDialogHolder(@NonNull View itemView) {
             super(itemView);
             name = itemView.findViewById(R.id.setting_open_name);
@@ -634,57 +707,55 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         }
 
         public void bind(final SettingSection settingSection) {
+            bound = settingSection;
             name.setText(settingSection.name);
             if (avatar != null) avatar.setVisibility(View.GONE);
             final String[] strings = (String[]) settingSection.extra;
-            final int[] values = settingSection.choiceValues;
-            final boolean mapped = values != null && values.length == (strings == null ? 0 : strings.length);
-
-            int defaultValue;
-            try { defaultValue = Integer.parseInt(settingSection.defaultValue); }
-            catch (NumberFormatException e) { defaultValue = 0; }
-            int stored = SharedPreferencesUtil.getInt(settingSection.id, defaultValue);
-            int current = currentIndex(stored, values, mapped, strings == null ? 0 : strings.length);
-
-            String descText = settingSection.desc == null ? "" : settingSection.desc;
-            if (strings != null && strings.length > 0 && current >= 0 && current < strings.length) {
-                descText = (descText.isEmpty() ? "" : descText + "\n") + "当前：" + strings[current];
+            final int[] values = choiceValues(settingSection, strings);
+            final int fallback = SwitchHolder.safeParseInt(settingSection.defaultValue);
+            String subtitle = description(settingSection);
+            if (strings == null || strings.length == 0) {
+                itemView.setOnClickListener(null);
+                itemView.setClickable(false);
+                desc.setText(subtitle);
+                desc.setVisibility(subtitle.isEmpty() ? View.GONE : View.VISIBLE);
+                return;
             }
-            desc.setText(descText);
+            int stored = SharedPreferencesUtil.getInt(settingSection.id, fallback);
+            int current = choiceIndex(stored, fallback, values, strings.length);
+            desc.setText("当前：" + strings[current] + (subtitle.isEmpty() ? "" : "\n" + subtitle));
             desc.setVisibility(View.VISIBLE);
 
             itemView.setOnClickListener(v -> {
-                if (strings == null || strings.length == 0) return;
-                final int checked = currentIndex(SharedPreferencesUtil.getInt(settingSection.id, stored),
-                        values, mapped, strings.length);
+                int checked = choiceIndex(SharedPreferencesUtil.getInt(settingSection.id, fallback),
+                        fallback, values, strings.length);
                 new AdaptiveDialog.Builder(v.getContext())
                         .setTitle(settingSection.name)
                         .setSingleChoiceItems(strings, checked, (dialog, which) -> {
-                            int value = mapped ? values[which] : which;
-                            if (SharedPreferencesUtil.PLAYER_UI_STYLE.equals(settingSection.id)) {
-                                com.RobinNotBad.BiliClient.util.RoundQookie.setStyle(
-                                        SharedPreferencesUtil.getSharedPreferences(), value);
-                            } else {
-                                SharedPreferencesUtil.putInt(settingSection.id, value);
-                            }
+                            ChooseHolder.saveChoice(settingSection.id, ChooseHolder.valueAt(values, which));
                             dialog.dismiss();
-                            //刷新当前值显示
-                            String d = settingSection.desc == null ? "" : settingSection.desc;
-                            desc.setText((d.isEmpty() ? "" : d + "\n") + "当前：" + strings[which]);
+                            if (bound == settingSection) bind(settingSection);
                         })
                         .setNegativeButton("取消", null)
                         .show();
             });
         }
+    }
 
-        private static int currentIndex(int stored, int[] values, boolean mapped, int size) {
-            if (size <= 0) return 0;
-            if (mapped) {
-                for (int i = 0; i < values.length; i++) if (values[i] == stored) return i;
-                return 0;
-            }
-            return (stored >= 0 && stored < size) ? stored : 0;
+    private static int[] choiceValues(SettingSection item, String[] labels) {
+        int[] values = item.choiceValues;
+        return labels != null && values != null && values.length == labels.length ? values : null;
+    }
+
+    // 未识别的历史值按本项声明的默认值展示；仅打开页面不回写。
+    private static int choiceIndex(int stored, int fallback, int[] values, int size) {
+        int defaultIndex = 0;
+        for (int i = 0; i < size; i++) {
+            int value = ChooseHolder.valueAt(values, i);
+            if (value == stored) return i;
+            if (value == fallback) defaultIndex = i;
         }
+        return defaultIndex;
     }
 
     /** 纯文本说明行：展示 {@link SettingSection#desc}，无点击、无数据读写。 */
@@ -697,7 +768,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         }
 
         public void bind(SettingSection settingSection) {
-            text.setText(settingSection.desc == null ? "" : settingSection.desc);
+            text.setText(settingSection.desc == null || settingSection.desc.isEmpty()
+                    ? settingSection.name : settingSection.desc);
         }
     }
 

@@ -223,7 +223,6 @@
 
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/system"
-                        android:visibility="gone"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent">
 
@@ -263,7 +262,7 @@
                                 android:layout_marginStart="8dp"
                                 android:ellipsize="end"
                                 android:lines="1"
-                                android:text="系统通知"
+                                android:text="@string/official_notice_preview"
                                 android:textColor="@color/textwhite"
                                 android:textSize="12sp"
                                 app:layout_constraintBottom_toBottomOf="@id/system_icon"

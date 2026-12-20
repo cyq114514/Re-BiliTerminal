@@ -39,6 +39,7 @@ import com.RobinNotBad.BiliClient.api.VideoInfoApi;
 import com.RobinNotBad.BiliClient.listener.OnItemClickListener;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.Reply;
+import com.RobinNotBad.BiliClient.model.ReplyReaction;
 import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
@@ -48,6 +49,7 @@ import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.ReplyTimestampLinker;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
@@ -61,6 +63,7 @@ import org.json.JSONException;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 
 //评论Adapter
 //2023-07-22
@@ -104,6 +107,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
     public int sort;
     public final int replyType;
     OnItemClickListener listener;
+    private final HashSet<Long> pendingReactionIds = new HashSet<>();
 
     public ReplyAdapter(Context context, ArrayList<Reply> replyList, long oid, long root, int type, int sort,
                         long up_mid) {
@@ -236,8 +240,11 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
 
             ReplyHolder replyHolder = (ReplyHolder) holder;
             Reply reply = replyList.get(realPosition);
-            if (reply == null || reply.sender == null)
+            replyHolder.boundReply = reply;
+            if (reply == null || reply.sender == null) {
+                replyHolder.boundReply = null;
                 return;
+            }
 
             if (!GlideUtil.url(reply.sender.avatar).equals(replyHolder.lastAvatarUrl)) {
                 replyHolder.lastAvatarUrl = GlideUtil.url(reply.sender.avatar);
@@ -325,17 +332,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             }
             replyHolder.message.setOnTouchListener(StringUtil.CLICKABLE_SPAN_TOUCH_LISTENER);
 
-            replyHolder.likeCount.setText(toWan(reply.likeCount));
-
-            if (reply.liked) {
-                replyHolder.likeCount.setTextColor(ThemeManager.getPrimary());
-                replyHolder.likeCount.setCompoundDrawablesWithIntrinsicBounds(
-                        getLikeIcon(context, true), null, null, null);
-            } else {
-                replyHolder.likeCount.setTextColor(Color.rgb(0xff, 0xff, 0xff));
-                replyHolder.likeCount.setCompoundDrawablesWithIntrinsicBounds(
-                        getLikeIcon(context, false), null, null, null);
-            }
+            renderReaction(replyHolder, reply);
 
             if (reply.childCount != 0 && !(realPosition == 0 && isDetail)) {
                 replyHolder.childReplyCard.setVisibility(View.VISIBLE);
@@ -454,51 +451,9 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 context.startActivity(intent);
             });
 
-            replyHolder.likeCount.setOnClickListener(view -> CenterThreadPool.run(() -> {
-                if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) {
-                    ((Activity) context).runOnUiThread(() -> MsgUtil.showMsg("还没有登录喵~"));
-                    return;
-                }
-                if (!reply.liked) {
-                    try {
-                        if (ReplyApi.likeReply(oid, reply.rpid, replyType, true) == 0) {
-                            reply.liked = true;
-                            ((Activity) context).runOnUiThread(() -> {
-                                MsgUtil.showMsg("点赞成功");
-                                replyHolder.likeCount.setText(toWan(++reply.likeCount));
-                                replyHolder.likeCount.setTextColor(ThemeManager.getPrimary());
-                                replyHolder.likeCount.setCompoundDrawablesWithIntrinsicBounds(
-                                        getLikeIcon(context, true), null, null,
-                                        null);
-                            });
-                        } else
-                            ((Activity) context).runOnUiThread(() -> MsgUtil.showMsg("点赞失败"));
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    } catch (JSONException e) {
-                        e.printStackTrace();
-                    }
-                } else {
-                    try {
-                        if (ReplyApi.likeReply(oid, reply.rpid, replyType, false) == 0) {
-                            reply.liked = false;
-                            ((Activity) context).runOnUiThread(() -> {
-                                MsgUtil.showMsg("取消成功");
-                                replyHolder.likeCount.setText(toWan(--reply.likeCount));
-                                replyHolder.likeCount.setTextColor(Color.rgb(0xff, 0xff, 0xff));
-                                replyHolder.likeCount.setCompoundDrawablesWithIntrinsicBounds(
-                                        getLikeIcon(context, false), null, null,
-                                        null);
-                            });
-                        } else
-                            ((Activity) context).runOnUiThread(() -> MsgUtil.showMsg("取消失败"));
-                    } catch (IOException e) {
-                        e.printStackTrace();
-                    } catch (JSONException e) {
-                        e.printStackTrace();
-                    }
-                }
-            }));
+            replyHolder.likeCount.setOnClickListener(view -> submitReaction(replyHolder, reply, ReplyReaction.LIKE));
+            replyHolder.dislikeBtn.setOnClickListener(supportsDislike()
+                    ? view -> submitReaction(replyHolder, reply, ReplyReaction.DISLIKE) : null);
 
             // 删除按钮
             if (isManager || reply.sender.mid == SharedPreferencesUtil.getLong("mid", 0)) {
@@ -573,9 +528,82 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 replyHolder.item_reply_top.setVisibility(View.GONE);
                 replyHolder.replyBtn.setVisibility(View.GONE);
             } else {
-                replyHolder.dislikeBtn.setVisibility(View.VISIBLE);
+                replyHolder.dislikeBtn.setVisibility(supportsDislike() ? View.VISIBLE : View.GONE);
                 replyHolder.replyBtn.setVisibility(View.VISIBLE);
             }
+        }
+    }
+
+    private boolean supportsDislike() {
+        return replyType == ReplyApi.REPLY_TYPE_VIDEO && oid > 0;
+    }
+
+    private void renderReaction(ReplyHolder holder, Reply reply) {
+        boolean pending = pendingReactionIds.contains(reply.rpid);
+        holder.likeCount.setEnabled(!pending);
+        holder.dislikeBtn.setEnabled(!pending && supportsDislike());
+        holder.likeCount.setText(toWan(reply.likeCount));
+        holder.likeCount.setTextColor(reply.liked ? ThemeManager.getPrimary() : Color.WHITE);
+        holder.likeCount.setCompoundDrawablesWithIntrinsicBounds(
+                getLikeIcon(context, reply.liked), null, null, null);
+        holder.dislikeBtn.setSelected(reply.disliked);
+        holder.dislikeBtn.setContentDescription(reply.disliked ? "取消点踩" : "点踩");
+        if (reply.disliked) holder.dislikeBtn.setColorFilter(ThemeManager.getPrimary());
+        else holder.dislikeBtn.clearColorFilter();
+    }
+
+    /** Both the visible buttons and the long-press menu use the same guarded action. */
+    private void submitReaction(ReplyHolder holder, Reply reply, ReplyReaction button) {
+        if (holder.boundReply != reply || !(context instanceof Activity) || oid <= 0 || reply.rpid <= 0
+                || (button == ReplyReaction.DISLIKE && !supportsDislike())) return;
+        Activity activity = (Activity) context;
+        long mid = NetWorkUtil.getLoginMid();
+        long generation = NetWorkUtil.getAccountGeneration();
+        if (!NetWorkUtil.isCurrentReadAccount(mid, generation)) {
+            MsgUtil.showMsg("还没有登录喵~");
+            return;
+        }
+        long rpid = reply.rpid;
+        if (!pendingReactionIds.add(rpid)) return;
+        int action = ReplyReaction.fromFlags(reply.liked, reply.disliked).actionFor(button);
+        String label = (action == 0 ? "取消" : "") + (button == ReplyReaction.DISLIKE ? "点踩" : "点赞");
+        renderReaction(holder, reply);
+        CenterThreadPool.run(() -> {
+            int code;
+            try {
+                code = ReplyApi.reactToReply(oid, rpid, replyType, button, action, mid, generation);
+            } catch (IOException | JSONException | IllegalArgumentException ignored) {
+                code = -1;
+            }
+            final int result = code;
+            activity.runOnUiThread(() -> {
+                if (activity.isFinishing() || activity.isDestroyed()) {
+                    pendingReactionIds.remove(rpid);
+                    return;
+                }
+                boolean sameAccount = NetWorkUtil.isCurrentReadAccount(mid, generation);
+                onReactionResult(rpid, button, action, result == 0, sameAccount);
+                if (sameAccount) MsgUtil.showMsg(label + (result == 0 ? "成功" : "失败"));
+            });
+        });
+    }
+
+    // A refresh can replace Reply objects while the request is in flight. Resolve by ID on the UI thread.
+    void onReactionResult(long rpid, ReplyReaction button, int action, boolean success, boolean sameAccount) {
+        pendingReactionIds.remove(rpid);
+        for (int index = 0; index < replyList.size(); index++) {
+            Reply row = replyList.get(index);
+            if (row == null || row.rpid != rpid) continue;
+            if (success && sameAccount) {
+                ReplyReaction before = ReplyReaction.fromFlags(row.liked, row.disliked);
+                ReplyReaction after = before.afterSuccess(button, action);
+                // If the refresh already saw the result, before == after and the count is unchanged.
+                row.likeCount = before.likeCountAfter(after, row.likeCount);
+                row.liked = after == ReplyReaction.LIKE;
+                row.disliked = after == ReplyReaction.DISLIKE;
+            }
+            notifyItemChanged(isDetail && index == 0 ? 0 : index + 1);
+            return;
         }
     }
 
@@ -583,7 +611,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
      * 长按评论弹出的操作菜单（「长按评论弹操作菜单」开关开启时使用）。
      *
      * <p>删除/置顶走各自的确认对话框后再调用经过验证的执行逻辑
-     * （点赞直接 performClick 复用 onBind 挂好的监听器，含未登录提示与折叠计数；
+     * （赞/踩复用同一个请求和界面状态更新入口；
      * 删除复用 {@link #performDeleteReply}，置顶复用 {@link #setReplyTop}），
      * 避免复制一份逻辑产生行为漂移。菜单在用户运行时点击时才弹，此时 onBind 已执行完。
      *
@@ -595,6 +623,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
         actions.add("复制");
         actions.add("回复");
         actions.add(reply.liked ? "取消点赞" : "点赞");
+        if (supportsDislike()) actions.add(reply.disliked ? "取消点踩" : "点踩");
         final boolean canDelete = isManager || reply.sender.mid == SharedPreferencesUtil.getLong("mid", 0);
         if (canDelete) actions.add("删除");
         final boolean canTop = isManager && reply.parent == 0;
@@ -613,7 +642,9 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                     } else if (action.equals("回复")) {
                         holder.replyBtn.performClick();
                     } else if (action.equals("点赞") || action.equals("取消点赞")) {
-                        holder.likeCount.performClick();
+                        submitReaction(holder, reply, ReplyReaction.LIKE);
+                    } else if (action.equals("点踩") || action.equals("取消点踩")) {
+                        submitReaction(holder, reply, ReplyReaction.DISLIKE);
                     } else if (action.equals("删除")) {
                         //必须先弹确认框，确认后才删。此前连调两次 performLongClick 去命中
                         //「二次长按」窗口，等于点一次菜单就删，绕过了防误触。置顶按钮本来就带
@@ -786,6 +817,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
     public static class ReplyHolder extends RecyclerView.ViewHolder {
         final ImageView replyAvatar;
         final ImageView dislikeBtn;
+        Reply boundReply;
         final LinearLayout childReplies;
         final TextView message;
         final TextView userName;

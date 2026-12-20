@@ -1,0 +1,144 @@
+package com.RobinNotBad.BiliClient.adapter;
+
+import android.app.Activity;
+import android.app.Application;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.ContextThemeWrapper;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.TextView;
+
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.model.SettingSection;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TestName;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowDialog;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33, application = Application.class)
+public class SettingsControlsTest {
+    @Rule public final TestName name = new TestName();
+    private Activity activity;
+    private Context context;
+    private SharedPreferences previous;
+    private SharedPreferences prefs;
+
+    @Before public void setUp() {
+        previous = SharedPreferencesUtil.sharedPreferences;
+        activity = Robolectric.buildActivity(Activity.class).setup().get();
+        context = new ContextThemeWrapper(activity, R.style.Theme_BiliClient);
+        prefs = activity.getSharedPreferences("controls_" + name.getMethodName(), Context.MODE_PRIVATE);
+        SharedPreferencesUtil.sharedPreferences = prefs;
+    }
+
+    @After public void tearDown() {
+        activity.finish();
+        SharedPreferencesUtil.sharedPreferences = previous;
+    }
+
+    @Test public void invalidEditRetainsLastValidNumberAndRecyclingClearsError() {
+        View row = LayoutInflater.from(context).inflate(R.layout.cell_setting_input, null);
+        SettingsAdapter.InputHolder holder = new SettingsAdapter.InputHolder(row);
+        String key = SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA;
+        holder.bind(new SettingSection("input_int", "透明度", key, "", "100"));
+        EditText edit = row.findViewById(R.id.setting_input_edittext);
+        assertFalse("绑定不应写入默认值", prefs.contains(key));
+        edit.setText("0");
+        assertEquals(0, prefs.getInt(key, -1));
+        for (String bad : new String[]{"101", "-1", "", "99999999999999"}) {
+            edit.setText(bad);
+            assertNotNull("非法输入应提示 " + bad, edit.getError());
+            assertEquals("非法输入应保留原值 " + bad, 0, prefs.getInt(key, -1));
+        }
+        holder.bind(new SettingSection("input_int", "秒数", "player_doubletap_seek_seconds", "", "10"));
+        assertNull(edit.getError());
+        assertFalse(prefs.contains("player_doubletap_seek_seconds"));
+        assertEquals(0, prefs.getInt(key, -1));
+    }
+
+    @Test public void subtitleAllowsSignedDecimalAndOpacityRejectsOutOfRangeValues() {
+        View row = LayoutInflater.from(context).inflate(R.layout.cell_setting_input, null);
+        SettingsAdapter.InputHolder holder = new SettingsAdapter.InputHolder(row);
+        holder.bind(new SettingSection("input_float", "字幕校准", "player_subtitle_delta", "", "0.3"));
+        EditText edit = row.findViewById(R.id.setting_input_edittext);
+        assertTrue((edit.getInputType() & InputType.TYPE_NUMBER_FLAG_SIGNED) != 0);
+        edit.setText("-0.25");
+        assertEquals(-0.25f, prefs.getFloat("player_subtitle_delta", 0f), 0f);
+        holder.bind(new SettingSection("input_float", "透明度", "player_danmaku_transparency", "", "0.5"));
+        assertEquals(0, edit.getInputType() & InputType.TYPE_NUMBER_FLAG_SIGNED);
+        edit.setText("1.5");
+        assertNotNull(edit.getError());
+        assertFalse(prefs.contains("player_danmaku_transparency"));
+    }
+
+    @Test public void dashRebindsOnlyDependentRowAndStopsAfterDetach() {
+        SettingSection dash = new SettingSection("switch", "DASH", IjkBackend.DASH_KEY, "", "false");
+        SettingSection engine = new SettingSection("choose_dialog", "实现", IjkBackend.DASH_ENGINE_KEY,
+                "下次播放生效", "1", new String[]{"原版", "新版"});
+        SettingsAdapter adapter = new SettingsAdapter(context, Arrays.asList(dash, engine));
+        RecyclerView list = new RecyclerView(context);
+        list.setAdapter(adapter);
+        ArrayList<Integer> changes = new ArrayList<>();
+        adapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
+            @Override public void onItemRangeChanged(int start, int count, Object payload) {
+                for (int i = 0; i < count; i++) changes.add(start + i);
+            }
+        });
+        View row = LayoutInflater.from(context).inflate(R.layout.cell_setting_open, null);
+        SettingsAdapter.ChooseDialogHolder holder = new SettingsAdapter.ChooseDialogHolder(row);
+        TextView description = row.findViewById(R.id.setting_open_desc);
+        holder.bind(engine);
+        assertTrue(description.getText().toString().contains("已关闭"));
+        SharedPreferencesUtil.putBoolean(dash.id, true);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(Collections.singletonList(1), changes);
+        holder.bind(engine);
+        assertTrue(description.getText().toString().contains("下次播放生效"));
+        assertFalse(prefs.contains(engine.id));
+        list.setAdapter(null);
+        SharedPreferencesUtil.putBoolean(dash.id, false);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("解绑后不得继续通知旧页面", Collections.singletonList(1), changes);
+    }
+
+    @Test public void canceledWarningCannotRebindAnotherSwitch() {
+        View row = LayoutInflater.from(context).inflate(R.layout.cell_setting_switch, null);
+        SettingsAdapter.SwitchHolder holder = new SettingsAdapter.SwitchHolder(row);
+        holder.bind(new SettingSection("switch_warn", "甲", "warn_a", "", "false",
+                new String[]{"开启？", "关闭？"}));
+        row.performClick();
+        assertFalse(prefs.contains("warn_a"));
+        holder.bind(new SettingSection("switch", "乙", "plain_b", "", "false"));
+        ShadowDialog.getLatestDialog().cancel();
+        shadowOf(Looper.getMainLooper()).idle();
+        CompoundButton toggle = row.findViewById(R.id.setting_switch);
+        assertEquals("乙", toggle.getText().toString());
+        toggle.performClick();
+        assertTrue(prefs.getBoolean("plain_b", false));
+        assertFalse(prefs.contains("warn_a"));
+    }
+}

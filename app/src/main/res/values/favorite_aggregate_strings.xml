@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="favorite_aggregate_title">全部收藏</string>
+    <string name="favorite_aggregate_scope">浏览范围</string>
+    <string name="favorite_aggregate_partial">部分结果</string>
+    <string name="favorite_aggregate_status">当前显示 %1$d 条，扫描范围 %2$d 个收藏夹，最近一轮有 %3$d 个读取失败。</string>
+    <string name="favorite_aggregate_bounds">每次重新打开最多浏览前 %1$d 个自建收藏夹，每夹最多 %2$d 页，显示不超过 %3$d 条去重视频。只按已读取的收藏时间排序，不包括图文、音频和合集。</string>
+    <string name="favorite_aggregate_require_account">请使用同一登录账号重新进入</string>
+    <string name="favorite_aggregate_unavailable">视频已失效</string>
+    <string name="favorite_aggregate_untitled">未命名视频</string>
+    <string name="favorite_aggregate_empty">已读取的收藏夹没有可显示的视频</string>
+    <string name="favorite_aggregate_failed">部分收藏夹读取失败，可以重试</string>
+    <string name="favorite_aggregate_loading">加载中</string>
+    <string name="favorite_aggregate_retry">重试</string>
+    <string name="favorite_aggregate_more">继续加载</string>
+</resources>

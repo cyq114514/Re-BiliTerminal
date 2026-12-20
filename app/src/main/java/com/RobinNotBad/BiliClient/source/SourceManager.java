@@ -35,7 +35,7 @@ public final class SourceManager {
      * <p>从 3 提到 6：绝大多数源是「一条 HTTP + 一次选择器解析」，瓶颈在等网络；
      * 60 个源串行 3 条并发时，只要有 10 来个 8s 超时就够把整页拖到一分钟。
      */
-    public static final int MAX_CONCURRENT = 6;
+    public static final int MAX_CONCURRENT = 4; // Keep two workers reserved for foreground episode selection.
 
     /** 搜索缓存 TTL：同一关键词重复搜索（含 B 站混排重复触发）直接命中，不再打外站 */
     private static final long SEARCH_CACHE_TTL_MS = 5 * 60 * 1000L;
@@ -51,8 +51,17 @@ public final class SourceManager {
      */
     private static final long FAIL_BLOCK_MS = 10 * 60 * 1000L;
     private final Map<String, Long> blockedUntil = new HashMap<>();
+    private volatile long catalogGeneration;
+    public long catalogGeneration() { return catalogGeneration; }
+
     private volatile long lastPersistAt = 0;
-    private ExecutorService pool;
+    private volatile ExecutorService pool;
+    private static final class PlayWorkers {
+        static final ExecutorService POOL = Executors.newFixedThreadPool(2, r -> {
+            Thread t = new Thread(r, "third-episode"); t.setDaemon(true); return t;
+        });
+    }
+    public ExecutorService playbackPool() { return PlayWorkers.POOL; }
 
     /** 源 + 关键词 → 搜索结果（带时间戳），访问顺序 LRU */
     private final java.util.LinkedHashMap<String, CachedSearch> searchCache =
@@ -153,8 +162,7 @@ public final class SourceManager {
             //构造时没有抛异常只说明结构可读；真正的可用性由第一次请求决定
             return source;
         } catch (Throwable t) {
-            noteFailure(info.id, t.getClass().getSimpleName()
-                    + (t.getMessage() == null ? "" : "：" + t.getMessage()));
+            // Invalid local config is not a transport failure, nor a reason to quarantine a provider.
             return null;
         }
     }
@@ -267,6 +275,11 @@ public final class SourceManager {
         }
     }
 
+    public synchronized void putSearchIfCurrent(long generation, String sourceId, String keyword,
+                         List<com.RobinNotBad.BiliClient.source.model.SourceSubject> subjects) {
+        if (generation == catalogGeneration) putSearch(sourceId, keyword, subjects);
+    }
+
     public void putSearch(String sourceId, String keyword,
                           List<com.RobinNotBad.BiliClient.source.model.SourceSubject> subjects) {
         String key = cacheKey(sourceId, keyword);
@@ -354,6 +367,23 @@ public final class SourceManager {
         }
     }
 
+    /** Consume a previously rendered descriptor once: failure must not keep recycling an expired URL. */
+    public com.RobinNotBad.BiliClient.source.model.SourceMedia takeMedia(String sourceId, String episodeKey) {
+        String key = cacheKey(sourceId, episodeKey);
+        if (key == null) return null;
+        synchronized (mediaCache) {
+            CachedMedia cached = mediaCache.remove(key);
+            if (cached == null || System.currentTimeMillis() - cached.at > 3 * 60 * 1000L
+                    || cached.media.isExpired()) return null;
+            return cached.media;
+        }
+    }
+
+    public synchronized void putMediaIfCurrent(long generation, String sourceId, String episodeKey,
+            com.RobinNotBad.BiliClient.source.model.SourceMedia media) {
+        if (generation == catalogGeneration) putMedia(sourceId, episodeKey, media);
+    }
+
     public void putMedia(String sourceId, String episodeKey,
                          com.RobinNotBad.BiliClient.source.model.SourceMedia media) {
         String key = cacheKey(sourceId, episodeKey);
@@ -361,6 +391,14 @@ public final class SourceManager {
         synchronized (mediaCache) {
             mediaCache.put(key, new CachedMedia(media));
         }
+    }
+
+    /** Reused IDs in an imported catalog must not point to an old site's channels or media. */
+    public synchronized void resetCatalogState() {
+        catalogGeneration++;
+        synchronized (health) { health.clear(); }
+        synchronized (blockedUntil) { blockedUntil.clear(); }
+        clearSearchCache();
     }
 
     /** 删除/停用源后调用：避免继续命中旧结果（搜索、线路、播放地址一起清） */
@@ -405,7 +443,7 @@ public final class SourceManager {
 
     /** 记录「网页嗅探」开关（默认关，见方案 D1） */
     public boolean sniffEnabled() {
-        return SharedPreferencesUtil.getBoolean(SourcePreferenceStore.KEY_SNIFF, false);
+        return SharedPreferencesUtil.getBoolean(SourcePreferenceStore.KEY_SNIFF, SourcePreferenceStore.DEFAULT_SNIFF);
     }
 
     public void setSniffEnabled(boolean enabled) {

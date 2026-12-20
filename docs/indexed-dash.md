@@ -1,6 +1,6 @@
 # 内置播放器：可选的索引式 DASH
 
-DASH 和新版索引分段实现默认开启；已明确关闭 DASH 或选用原版的设置保留。可在「设置 → 内置播放器设置 → 解码与渲染」关闭 DASH 以改用 MP4，或把「DASH 实现」切回原版，重新打开视频后生效。「记录 DASH 诊断」独立且默认关闭；显式开启后会保存固定事件名和数值，不写 URL、请求头、Cookie、账号或媒体标识。单文件在本机最多保留 8 次会话、256 KiB，用户可主动分享，不会自动上传。
+DASH 默认关闭，未设置过的用户使用 MP4；已有手动保存的开关和实现选择保留。可在「设置 → 内置播放器设置 → 解码与渲染」手动开启 DASH，未另选实现时使用新版索引分段。可在「DASH 实现」切回原版，重新打开视频后生效。「记录 DASH 诊断」独立且默认关闭；显式开启后会保存固定事件名和数值，不写 URL、请求头、Cookie、账号或媒体标识。单文件在本机最多保留 8 次会话、256 KiB，用户可主动分享，不会自动上传。
 
 ## 起播预取
 
@@ -38,3 +38,7 @@ Use the same start/seek position, decoder, device and network. Report cold and
 warm first target frame, request count, 302s, request-stage timing, startup bytes,
 memory and CPU, and keep failed trials. Distinguish live-service, emulator, and
 host fixtures. Do not cite the host fixture as phone or watch performance.
+
+### 可选的并行字节预读取
+
+DASH 仍默认关闭；启用 DASH 时优先使用索引式实现。Android 5.0 及以上可另外手动打开「音视频并行请求与预读取（实验性）」，重新打开视频生效。关闭时（或 Android 4.4）继续沿用主线既有的两路起播响应预热；开启后改用有界、可增量消费的两路预读取，不同时运行两套预热，也不会修改 MP4 或原版 DASH。用户主动跳转时停止进一步预读取、保留已被播放器消费的响应，并用串行提交机制确保只处理最新位置。诊断默认关闭，可用原有导出入口做对照；此开关不保证所有设备、片源或网络均有收益。

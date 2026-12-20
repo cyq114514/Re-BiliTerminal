@@ -141,7 +141,7 @@ public class DynamicActivity extends RefreshMainActivity {
                                 //B站 detail 接口对新发动态有同步延迟，此时回查常抛「数据解析错误」。
                                 //这里若 MsgUtil.err(e) 会让用户误以为发送失败（用户反馈「发完动态提示解析失败」），
                                 //故静默降级——列表下次刷新自然会带出这条动态，不打扰用户。
-                                Log.d("DynamicActivity", "新发动态回查详情失败，静默忽略 dynId=" + dynId + " : " + e);
+                                Log.d("DynamicActivity", "新发动态回查详情失败：" + e.getClass().getSimpleName());
                             }
                         });
                     } else {
@@ -254,6 +254,7 @@ public class DynamicActivity extends RefreshMainActivity {
             synchronized (this) {
                 loadGeneration++;
                 offset = 0;
+                page = 1;
                 bottom = false;
             }
             dynamicList.clear();

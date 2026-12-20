@@ -130,20 +130,20 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                     + "|(?<![A-Za-z0-9])(?i:av)\\d{1,12}(?![A-Za-z0-9]))");
 
     /** 纯文本路径：先转成 Spannable 加链接，再设置并允许 span 点击。 */
-    private void applyTextWithLinks(TextView tv, String text) {
+    private void applyTextWithLinks(TextView tv, String text, int bubbleColor) {
         SpannableStringBuilder sb = new SpannableStringBuilder(text);
-        linkifySpannable(sb, context);
+        linkifySpannable(sb, context, bubbleColor);
         tv.setText(sb);
         ensureLinkMovement(tv);
     }
 
     /** 在已有 Spannable（可能含表情 ImageSpan）上叠加链接 span；与表情重叠的区间跳过。 */
-    private void linkifySpannable(SpannableStringBuilder sb, Context ctx) {
+    private void linkifySpannable(SpannableStringBuilder sb, Context ctx, int bubbleColor) {
         if (ctx == null) return;
         java.util.regex.Matcher m = URL_PATTERN.matcher(sb);
         //链接色与主题强调色错开：自己发的气泡是 primary 底，链接若也用 primary 会「隐身」。
         int linkColor = com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.pickLinkColor(
-                ThemeManager.getPrimary(), ThemeManager.getTertiary());
+                bubbleColor, ThemeManager.getTertiary());
         while (m.find()) {
             final int start = m.start(), end = m.end();
             //与表情图片重叠则跳过（避免链接点击吃掉表情长按复制）
@@ -352,7 +352,8 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                     try {
                         String textContent = msg.content.getString("content");
                         //先渲染带链接的文本（点击链接弹「复制/跳转」）
-                        applyTextWithLinks(holder.textContentTv, textContent);
+                        final int bubbleColor = msg.uid == selfUid ? ThemeManager.getPrimary() : ThemeManager.getSurfaceContainerHigh();
+                        applyTextWithLinks(holder.textContentTv, textContent, bubbleColor);
                         List<PrivateMsgEmotes.Entry> matches = emotes.match(textContent);
                         if (!matches.isEmpty()) {
                             emoteWorker.execute(() -> {
@@ -363,7 +364,7 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
                                     // 在最终 UI 回调内验证这一轮绑定，而不是在线程池读取旧下标。
                                     if (holder.bindVersion == bind && ToolsUtil.isHostAlive(context)) {
                                         //表情渲染后仍要给其中的链接加可点击 span
-                                        linkifySpannable(content, context);
+                                        linkifySpannable(content, context, bubbleColor);
                                         holder.textContentTv.setText(content);
                                     }
                                 });

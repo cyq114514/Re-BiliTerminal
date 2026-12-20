@@ -2,12 +2,12 @@
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginHorizontal="@dimen/activity_padding_horizontal"
-    android:layout_marginVertical="@dimen/list_margin_vertical">
+    android:layout_marginLeft="@dimen/activity_padding_horizontal"
+    android:layout_marginRight="@dimen/activity_padding_horizontal"
+    android:layout_marginTop="@dimen/list_margin_vertical">
 
     <LinearLayout
-        android:paddingHorizontal="6dp"
-        android:paddingVertical="7dp"
+        android:padding="@dimen/activity_padding_horizontal"
         android:orientation="vertical"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
@@ -16,7 +16,7 @@
             android:id="@+id/setting_choose_name"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="单选类设置项"
+            android:textStyle="bold"
             android:textSize="14sp" />
 
         <RadioGroup
@@ -28,7 +28,6 @@
                 android:id="@+id/setting_choose_chocola"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="巧克力"
                 android:textColor="@color/textwhite"
                 android:textSize="12sp" />
 
@@ -36,7 +35,6 @@
                 android:id="@+id/setting_choose_vanilla"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="香草"
                 android:textColor="@color/textwhite"
                 android:textSize="12sp" />
         </RadioGroup>
@@ -47,7 +45,6 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:alpha="0.9"
-            android:text="虽然但是，Robin只喜欢纳西妲嘿嘿嘿"
             android:textSize="11sp" />
 
     </LinearLayout>

@@ -101,6 +101,12 @@ public class EchoTipsPickerTest {
         assertEquals(2, new java.util.HashSet<>(toList(picked)).size());
     }
 
+    @Test
+    public void repeatedTipIsNotImmediatelyEvictedFromHistory() {
+        assertEquals("2,3,4,5,6,7,0,8", EchoTipsPicker.updateShownHistory(
+                new int[]{0,1,2,3,4,5,6,7}, new int[]{0,8}));
+    }
+
     private static java.util.List<Integer> toList(int[] arr) {
         java.util.List<Integer> l = new java.util.ArrayList<>();
         for (int v : arr) l.add(v);

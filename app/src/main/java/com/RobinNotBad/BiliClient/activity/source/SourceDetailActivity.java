@@ -144,6 +144,13 @@ public class SourceDetailActivity extends InstanceActivity {
     }
 
     @Override
+    protected void onStop() {
+        ThirdPartyPlayback.cancel(this);
+        resolving = false;
+        super.onStop();
+    }
+
+    @Override
     protected void onPause() {
         pageResumed = false;
         super.onPause();
@@ -375,11 +382,13 @@ public class SourceDetailActivity extends InstanceActivity {
         }
     }
 
+    @Override
+    protected void onDestroy() {
+        ThirdPartyPlayback.cancel(this);
+        super.onDestroy();
+    }
+
     private void playEpisode(SourceEpisode episode, int startProgressMs) {
-        if (resolving) {
-            MsgUtil.showMsg("正在解析，请稍候");
-            return;
-        }
         resolving = true;
         lastPlayedEpisode = episode;
         statusText.setText(getString(R.string.source_detail_resolving, episode.display()));
@@ -396,7 +405,7 @@ public class SourceDetailActivity extends InstanceActivity {
                     public void onStarted() {
                         resolving = false;
                         if (isFinishing()) return;
-                        statusText.setText(R.string.source_detail_started);
+                        statusText.setText("已交给播放器");
                     }
 
                     @Override

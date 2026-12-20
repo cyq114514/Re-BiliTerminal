@@ -44,6 +44,7 @@ public class Reply implements Serializable {
     public boolean upLiked;
     public boolean upReplied;
     public boolean liked;
+    public boolean disliked;
     public int childCount;
     public boolean isDynamic;
     public ArrayList<Reply> childMsgList = new ArrayList<>();
@@ -101,7 +102,9 @@ public class Reply implements Serializable {
         if (isTop) StringUtil.setTopSpan(messageSpannable);
 
         this.likeCount = replyJson.optInt("like", 0);
-        this.liked = replyJson.optInt("action", 0) == 1;
+        ReplyReaction reaction = ReplyReaction.fromServerAction(replyJson.optInt("action", 0));
+        this.liked = reaction == ReplyReaction.LIKE;
+        this.disliked = reaction == ReplyReaction.DISLIKE;
 
         if (content.has("emote") && !content.isNull("emote")) {
             ArrayList<Emote> emoteList = new ArrayList<>();

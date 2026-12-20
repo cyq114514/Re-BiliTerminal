@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.source.net;
 
 import com.RobinNotBad.BiliClient.source.rule.RuleLimits;
+import com.RobinNotBad.BiliClient.util.HttpTrace;
+import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
@@ -97,6 +99,8 @@ public final class SourceHttp {
                         .readTimeout(RuleLimits.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         .writeTimeout(RuleLimits.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         .dns(new NetWorkUtil.Inet4Selector())
+                        //追踪开关关闭时只多一次布尔判断；开启后按 THIRD_PARTY 类型记录脱敏日志（不读 body）
+                        .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_THIRD_PARTY))
                         .build();
             }
             return client;
@@ -132,16 +136,23 @@ public final class SourceHttp {
     private static Response execute(String method, String url, Map<String, String> headers,
                                     String contentType, String body, long timeoutMs)
             throws IOException, SecurityException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         String current = url;
         String currentMethod = method;
         String currentBody = body;
+        boolean includeProviderHeaders = true;
+        HttpTrace.Chain traceChain = HttpTrace.newChainIfEnabled();
 
         for (int hop = 0; hop <= 5; hop++) {
+            if (PlaybackRequestScope.metadataOnly() && (hop != 0 || !"GET".equals(currentMethod)
+                    || com.RobinNotBad.BiliClient.source.resolve.MediaUrls.isDirectMedia(current)))
+                throw new IOException("metadata prefetch skipped");
             String rejection = UrlGuard.check(current);
             if (rejection != null) throw new SecurityException(rejection + "（" + UrlGuard.hostOf(current) + "）");
 
             Request.Builder builder = new Request.Builder().url(current);
-            Map<String, String> merged = defaultHeaders(headers);
+            HttpTrace.tagRequest(builder, traceChain, HttpTrace.TYPE_THIRD_PARTY);
+            Map<String, String> merged = defaultHeaders(includeProviderHeaders ? headers : null);
             for (Map.Entry<String, String> entry : merged.entrySet()) {
                 if (entry.getValue() == null) continue;
                 builder.header(entry.getKey(), entry.getValue());
@@ -159,8 +170,12 @@ public final class SourceHttp {
 
             okhttp3.Response response = null;
             try {
-                okhttp3.Call call = client().newCall(builder.build());
-                if (timeoutMs > 0) call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS);
+                OkHttpClient transport = client();
+                if (PlaybackRequestScope.metadataOnly()) transport = transport.newBuilder().retryOnConnectionFailure(false).build();
+                okhttp3.Call call = transport.newCall(builder.build());
+                long left = timeoutMs > 0 ? TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()) : 0;
+                if (timeoutMs > 0 && left <= 0) throw new java.io.InterruptedIOException("request timeout");
+                PlaybackRequestScope.bind(call, left);
                 response = call.execute();
                 int code = response.code();
                 if (code >= 300 && code < 400) {
@@ -173,7 +188,13 @@ public final class SourceHttp {
                         currentMethod = "GET";
                         currentBody = null;
                     }
-                    Logu.d("third", "重定向 " + code + " → " + UrlGuard.hostOf(next));
+                    if (!UrlGuard.originOf(current).equals(UrlGuard.originOf(next))) {
+                        // Never replay rule credentials or POST payloads to another origin, even if a later hop returns.
+                        if (!next.regionMatches(true, 0, "https://", 0, 8) || "POST".equals(currentMethod))
+                            throw new IOException("重定向目标不受信任");
+                        includeProviderHeaders = false;
+                    }
+                    Logu.d("third", "重定向 HTTP " + code);
                     current = next;
                     continue;
                 }
@@ -195,7 +216,13 @@ public final class SourceHttp {
         ResponseBody body = response.body();
         if (body == null) return result;
         long declared = body.contentLength();
-        if (declared > RuleLimits.MAX_PAGE_BYTES)
+        boolean spec = PlaybackRequestScope.metadataOnly();
+        if (spec && (!response.isSuccessful() || body.contentType() == null
+                || !("text/html".equalsIgnoreCase(body.contentType().type() + "/" + body.contentType().subtype())
+                || "application/xhtml+xml".equalsIgnoreCase(body.contentType().type() + "/" + body.contentType().subtype()))))
+            return result;
+        int limit = spec ? 256 * 1024 : RuleLimits.MAX_PAGE_BYTES;
+        if (declared > limit)
             throw new IOException("响应过大 " + declared + " 字节");
 
         InputStream input = body.byteStream();
@@ -206,7 +233,7 @@ public final class SourceHttp {
         int read;
         while ((read = input.read(buffer)) != -1) {
             total += read;
-            if (total > RuleLimits.MAX_PAGE_BYTES)
+            if (total > limit)
                 throw new IOException("响应超过上限 " + RuleLimits.MAX_PAGE_BYTES + " 字节");
             output.write(buffer, 0, read);
         }

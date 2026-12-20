@@ -93,6 +93,162 @@ public class PlayerResumeDeviceTest {
         editor.commit();
     }
 
+    /** Exercise the built-in live intent, real -10000 callbacks, retirement and IJK rendering.
+     * Only the test's loopback allowlist is injected; the release trust gate stays unchanged. */
+    @Test(timeout = 60000) public void twoRejectedFlvMirrorsFallBackToRenderedHls() throws Exception {
+        okhttp3.mockwebserver.MockWebServer server = new okhttp3.mockwebserver.MockWebServer();
+        CountDownLatch releaseFirst = new CountDownLatch(1), firstGet = new CountDownLatch(1);
+        AtomicInteger first = new AtomicInteger(), second = new AtomicInteger(), playlist = new AtomicInteger(), ts = new AtomicInteger();
+        File segment = new File(context.getFilesDir(), "live-route.ts");
+        assertTrue("missing generated segment", segment.length() > 0);
+        try {
+            server.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+                @Override public okhttp3.mockwebserver.MockResponse dispatch(okhttp3.mockwebserver.RecordedRequest req)
+                        throws InterruptedException {
+                    okhttp3.mockwebserver.MockResponse reply = new okhttp3.mockwebserver.MockResponse();
+                    if ("/a.flv".equals(req.getPath())) {
+                        first.incrementAndGet(); firstGet.countDown();
+                        if (!releaseFirst.await(10, TimeUnit.SECONDS)) return reply.setResponseCode(503);
+                        return reply.setResponseCode(403);
+                    }
+                    if ("/b.flv".equals(req.getPath())) { second.incrementAndGet(); return reply.setResponseCode(403); }
+                    if ("/index.m3u8".equals(req.getPath())) {
+                        playlist.incrementAndGet();
+                        return reply.setHeader("Content-Type", "application/vnd.apple.mpegurl")
+                                .setBody("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n"
+                                        + "#EXTINF:6.0,\n/video.ts\n#EXT-X-ENDLIST\n");
+                    }
+                    if ("/video.ts".equals(req.getPath())) {
+                        ts.incrementAndGet();
+                        try (FileInputStream in = new FileInputStream(segment)) {
+                            okio.Buffer data = new okio.Buffer(); data.readFrom(in);
+                            return reply.setHeader("Content-Type", "video/mp2t").setBody(data);
+                        } catch (IOException e) { return reply.setResponseCode(500); }
+                    }
+                    return reply.setResponseCode(404);
+                }
+            });
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0);
+            java.util.ArrayList<String> routes = new java.util.ArrayList<>();
+            for (String path : new String[]{"/a.flv", "/b.flv", "/index.m3u8"}) routes.add(server.url(path).toString());
+            PlayerData data = new PlayerData(PlayerData.TYPE_LIVE);
+            data.videoUrl = routes.get(0); data.videoUrls = routes; data.title = "离线直播备用线路";
+            Intent launch = com.RobinNotBad.BiliClient.api.PlayerApi.jumpToPlayer(data, true);
+            try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(launch)) {
+                assertTrue("selected FLV did not open", firstGet.await(10, TimeUnit.SECONDS));
+                player.onActivity(activity -> {
+                    try {
+                        // Real user input cannot whitelist local HTTP. First assert production rejected it.
+                        Field target = field("liveRouteAttempt");
+                        Object policy = target.get(activity);
+                        Method choose = policy.getClass().getDeclaredMethod("takeAlternate", String.class,
+                                boolean.class, boolean.class, long.class);
+                        choose.setAccessible(true);
+                        assertTrue(choose.invoke(policy, routes.get(0), false, true, 10L) == null);
+                        java.lang.reflect.Constructor<?> ctor = policy.getClass().getDeclaredConstructor(java.util.List.class);
+                        ctor.setAccessible(true);
+                        target.set(activity, ctor.newInstance(routes));
+                    } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+                });
+                releaseFirst.countDown();
+                awaitPlayerState(player, "HLS did not render frames after two native source errors", activity ->
+                        field("hasRenderedVideo").getBoolean(activity) && field("textureFrameSerial").getLong(activity) >= 2
+                        && routes.get(2).equals(field("video_url").get(activity)));
+                assertTrue(first.get() > 0 && second.get() > 0 && playlist.get() > 0 && ts.get() > 0);
+            }
+        } finally { releaseFirst.countDown(); server.shutdown(); }
+    }
+
+    /** Decoded offline video, real fade end action, and geometry sampled on animation frames. */
+    @Test(timeout = 65000) public void sideControlsKeepTheirGeometryUntilFadeCompletes() throws Exception {
+        String styleKey = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.PLAYER_UI_STYLE;
+        String qookieKey = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE;
+        java.util.Map<String, ?> saved = prefs.getAll();
+        try {
+            for (int style = 0; style < 3; style++) {
+                final int layout = style;
+                assertTrue(prefs.edit().putInt(styleKey, style).putBoolean(qookieKey, style == 2).commit());
+                try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
+                    awaitFrames(player, 0, 0);
+                    player.onActivity(activity -> invokeControl(activity, "showcon"));
+                    Thread.sleep(265);
+                    CountDownLatch done = new CountDownLatch(1);
+                    AtomicReference<Throwable> failure = new AtomicReference<>();
+                    player.onActivity(activity -> {
+                        try {
+                            View speed = activity.findViewById(R.id.text_speed);
+                            View right = activity.findViewById(R.id.right_control);
+                            View watchHud = (View) field("qookieHud").get(activity);
+                            assertEquals(layout == 1, field("legacy_control_layout").getBoolean(activity));
+                            assertEquals(layout == 2, field("qookie_layout").getBoolean(activity));
+                            View target = layout == 2 ? watchHud : right;
+                            View rot = activity.findViewById(R.id.rotate_btn);
+                            assertNotNull("Missing selected HUD", target);
+                            assertEquals(View.VISIBLE, target.getVisibility());
+                            if (layout != 2) assertTrue("No rotation button geometry", rot.getWidth() > 0);
+                            final int width = rot.getWidth(), height = rot.getHeight();
+                            final long start = SystemClock.uptimeMillis();
+                            final boolean expectAnimation = android.animation.ValueAnimator.areAnimatorsEnabled();
+                            final boolean[] faded = {false};
+                            ((Runnable) field("hidecon").get(activity)).run();
+                            assertEquals("A VOD speed row must not be removed by hiding its parent",
+                                    View.VISIBLE, speed.getVisibility());
+                            android.view.Choreographer.getInstance().postFrameCallback(
+                                    new android.view.Choreographer.FrameCallback() {
+                                @Override public void doFrame(long frameTimeNanos) {
+                                    try {
+                                        if (target.getVisibility() == View.GONE) {
+                                            assertTrue("The HUD did not enter its fade", !expectAnimation || faded[0]);
+                                            assertFalse(rot.isShown());
+                                            done.countDown();
+                                            return;
+                                        }
+                                        if (target.getAlpha() > 0f && target.getAlpha() < 1f) faded[0] = true;
+                                        if (layout != 2) {
+                                            assertEquals("Rotation button width changed during fade", width, rot.getWidth());
+                                            assertEquals("Rotation button height changed during fade", height, rot.getHeight());
+                                        }
+                                        assertTrue("The HUD did not disappear", SystemClock.uptimeMillis() - start < 2500);
+                                        android.view.Choreographer.getInstance().postFrameCallback(this);
+                                    } catch (Throwable err) {
+                                        failure.set(err);
+                                        done.countDown();
+                                    }
+                                }
+                            });
+                        } catch (Throwable err) {
+                            failure.set(err);
+                            done.countDown();
+                        }
+                    });
+                    assertTrue("Timed out waiting for control fade", done.await(4, TimeUnit.SECONDS));
+                    if (failure.get() != null) throw new AssertionError("style=" + style, failure.get());
+                    player.onActivity(activity -> {
+                        invokeControl(activity, "showcon");
+                        assertEquals(View.VISIBLE, activity.findViewById(R.id.text_speed).getVisibility());
+                    });
+                }
+            }
+        } finally {
+            SharedPreferences.Editor restore = prefs.edit();
+            if (saved.containsKey(styleKey)) restore.putInt(styleKey, (Integer) saved.get(styleKey));
+            else restore.remove(styleKey);
+            if (saved.containsKey(qookieKey)) restore.putBoolean(qookieKey, (Boolean) saved.get(qookieKey));
+            else restore.remove(qookieKey);
+            restore.commit();
+        }
+    }
+
+    private static void invokeControl(PlayerActivity activity, String name) {
+        try {
+            Method method = PlayerActivity.class.getDeclaredMethod(name);
+            method.setAccessible(true);
+            method.invoke(activity);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
     @Test public void textureDrawsNewFramesAfterBackgroundAndManualPauseStaysPaused() {
         try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
             State started = awaitFrames(player, 0, 0);

@@ -62,6 +62,12 @@ import okhttp3.ResponseBody;
 public class NetWorkUtil {
     private static final AtomicReference<OkHttpClient> INSTANCE = new AtomicReference<>();
 
+    /**
+     * HTTP 请求追踪总开关（默认关闭）。由设置项 {@code dev_http_trace} 控制，
+     * 关闭时拦截器只做一次布尔判断，不分配对象、不读响应体、不改变任何请求行为。
+     */
+    public static volatile boolean HTTP_TRACE = false;
+
     public static void withCallScope(NetworkCallScope scope, Runnable work) {
         try (NetworkCallScope.Binding ignored = scope.bind()) {
             work.run();
@@ -89,6 +95,13 @@ public class NetWorkUtil {
                     //而项目承诺"POST（点赞/投币/发评论/发弹幕）不重试"——弱网下服务端可能已执行成功
                     //但响应丢失，自动重发等于重复执行。幂等 GET 的重试由应用层 executeWithDoctypeRetry 负责
                     .retryOnConnectionFailure(false)
+                    //最外层追踪拦截器：关闭时直接放行；开启时记录方法/脱敏URL/状态码/耗时/重定向/摘要
+                    .addInterceptor(new HttpTraceInterceptor())
+                    .eventListenerFactory(call -> {
+                        if (!HTTP_TRACE) return okhttp3.EventListener.NONE;
+                        HttpTrace.Attempt attempt = call.request().tag(HttpTrace.Attempt.class);
+                        return attempt == null ? okhttp3.EventListener.NONE : new HttpTraceEventListener(attempt);
+                    })
                     .addInterceptor(chain -> {
                         //手动跟跳必须在拦截器内循环：followRedirects(false) 时网络层把每个 302
                         //原样交回，chain.proceed 不会重入本拦截器，靠 request tag 累计跳数数不清
@@ -96,13 +109,20 @@ public class NetWorkUtil {
                         //安全边界不变：目标必须在 B 站域名白名单内且为 https 才携带请求头跟随，
                         //否则原样返回（绝不把带 Cookie 的请求转发给任意域名，也绝不跟跳到明文 http）
                         Request request = chain.request();
+                        HttpTrace.Attempt traceAttempt = request.tag(HttpTrace.Attempt.class);
+                        if (traceAttempt != null) traceAttempt.redirectCoverage = true;
+                        boolean accountRead = request.tag(AccountReadRequest.class) != null;
+                        if (accountRead) requireAccountReadHop(request, request.url());
                         int hops = 0;
                         Response response = chain.proceed(request);
                         // 带资源校验符的续传请求只允许直达原始地址，不把 If-Range 转给另一资源。
                         while (response.isRedirect() && request.header("If-Range") == null
                                 && request.tag(ExplicitWebSession.class) == null) {
                             String location = response.header("Location");
-                            if (location == null) break;
+                            if (location == null) {
+                                if (traceAttempt != null) traceAttempt.addRedirect(response.code(), null, false, null);
+                                break;
+                            }
 
                             //相对路径 Location 的 getScheme()/getHost() 为 null，必须判空后再比较，
                             //否则 NPE 会从拦截器直接炸掉整个请求
@@ -119,18 +139,31 @@ public class NetWorkUtil {
                             if (request.url().host().equals("b23.tv") && !isSslRedirect
                                     && request.tag(RedirectHandler.class) != null) {
                                 //带 handler 的调用方（短链解析）只要位置不要跟随
+                                if (traceAttempt != null) traceAttempt.addRedirect(response.code(), location, false, null);
                                 request.tag(RedirectHandler.class).handleRedirect(location);
                                 break;
                             }
 
                             //resolve 同时兼容绝对与相对 Location（HttpUrl.parse 只认绝对地址）
                             HttpUrl target = request.url().resolve(location);
-                            if (target == null || !target.isHttps() || !isBilibiliHost(target.host())) break;
-                            if (hops >= 5) break;   //防恶意循环重定向打爆调用栈
+                            if ((!accountRead && (target == null || !target.isHttps() || !isBilibiliHost(target.host()))) || hops >= 5) {
+                                if (traceAttempt != null) traceAttempt.addRedirect(response.code(), location, false, null);
+                                break;
+                            }
                             hops++;
-                            Request follow = request.newBuilder().url(target).build();
+                            Request follow;
                             Response next;
                             try {
+                                // 私有列表不能复用普通媒体的重定向白名单；每跳只准原 API origin。
+                                if (accountRead) {
+                                    try { requireAccountReadHop(request, target); }
+                                    catch (AccountReadRejected denied) {
+                                        if (traceAttempt != null) traceAttempt.addRedirect(response.code(), location, false, null);
+                                        throw denied;
+                                    }
+                                }
+                                if (traceAttempt != null) traceAttempt.addRedirect(response.code(), location, true, target.toString());
+                                follow = request.newBuilder().url(target).build();
                                 next = chain.proceed(follow);
                             } catch (IOException e) {
                                 response.close();   //跟跳失败也不能泄漏当前响应的连接
@@ -139,6 +172,10 @@ public class NetWorkUtil {
                             response.close();       //跟跳前必须关掉上一跳的响应体
                             request = follow;
                             response = next;
+                        }
+                        if (traceAttempt != null && response.isRedirect() && (request.header("If-Range") != null
+                                || request.tag(ExplicitWebSession.class) != null)) {
+                            traceAttempt.addRedirect(response.code(), response.header("Location"), false, null);
                         }
                         return response;
                     })
@@ -287,6 +324,69 @@ public class NetWorkUtil {
         throw new JSONException("在访问" + url + "时返回数据为空");
     }
 
+    /**
+     * GET for account-owned lists. Bind the Cookie and request generation in the
+     * account-switch lock, then release it before the network operation.
+     */
+    public static JSONObject getJsonForReadAccount(String url, long mid, long generation, int maxTries)
+            throws IOException, JSONException {
+        JSONObject result = readJsonForAccount(buildReadAccountRequest(url, mid, generation), generation, maxTries);
+        if (!isCurrentReadAccount(mid, generation)) throw new IOException("会话已变更");
+        return result;
+    }
+
+    static JSONObject readJsonForAccount(Request request, long generation, int maxTries)
+            throws IOException, JSONException {
+        if (generation != accountGeneration) throw new IOException("会话已变更");
+        String body = getBodyStringWithDoctypeRetry(request, maxTries, true);
+        if (body == null || generation != accountGeneration) throw new IOException("会话已变更或返回为空");
+        return new JSONObject(body);
+    }
+
+    public static synchronized boolean isCurrentReadAccount(long mid, long generation) {
+        String cookie = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
+        return mid > 0 && generation == accountGeneration
+                && Long.toString(mid).equals(getInfoFromCookie("DedeUserID", cookie))
+                && !getInfoFromCookie("SESSDATA", cookie).isEmpty();
+    }
+
+    static final String ACCOUNT_READ_API_HOST = "api.bilibili.com";
+
+    static boolean isReadAccountOrigin(HttpUrl target) {
+        return target != null && target.isHttps() && ACCOUNT_READ_API_HOST.equals(target.host())
+                && target.port() == 443;
+    }
+
+    private enum AccountReadRequest { INSTANCE }
+
+    private static final class AccountReadRejected extends IOException {
+        AccountReadRejected() { super("只读请求的来源或账号已变更"); }
+    }
+
+    private static void requireAccountReadHop(Request request, HttpUrl target) throws AccountReadRejected {
+        Long generation = request.tag(Long.class);
+        if (generation == null || generation != accountGeneration || !isReadAccountOrigin(target)) {
+            throw new AccountReadRejected();
+        }
+    }
+
+    static Request.Builder markReadAccount(Request.Builder request, long generation) {
+        return request.tag(Long.class, generation).tag(AccountReadRequest.class, AccountReadRequest.INSTANCE);
+    }
+
+    static synchronized Request buildReadAccountRequest(String url, long mid, long generation) throws IOException {
+        HttpUrl target = HttpUrl.parse(url);
+        if (!isReadAccountOrigin(target) || !isCurrentReadAccount(mid, generation)) {
+            throw new IOException("无效的只读请求或会话已变更");
+        }
+        String cookie = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
+        Request.Builder request = markReadAccount(new Request.Builder().url(target).get(), generation)
+                .header("Cookie", cookie);
+        ArrayList<String> headers = webHeadersWithoutCookie();
+        for (int i = 0; i < headers.size(); i += 2) request.addHeader(headers.get(i), headers.get(i + 1));
+        return request.build();
+    }
+
     public static JSONObject getJsonNoCookie(String url) throws IOException, JSONException {
         String bodyString = getBodyStringWithDoctypeRetry(url, webHeadersWithoutCookie());
         if (bodyString != null) return new JSONObject(bodyString);
@@ -329,21 +429,23 @@ public class NetWorkUtil {
 
     /** Media has its own bounded retry policy; do not repeat a large GET as an API request. */
     public static Response getMediaOnce(String url, ArrayList<String> headers) throws IOException {
-        // Preserve the same scoped client, cookie generation and redirect policy;
-        // do not log signed media URLs or peek into long response bodies.
+        // Preserve the same scoped client, cookie generation and redirect policy.
+        // 追踪开关开启时也只记录脱敏 URL/状态/耗时（VIDEO_FETCH 类型），绝不 peek 媒体响应体。
         Request.Builder request = new Request.Builder().url(url).get().tag(Long.class, accountGeneration);
         for (int i = 0; i < headers.size(); i += 2)
             request.addHeader(headers.get(i), headers.get(i + 1));
-        return NetworkCallScope.scopedCall(getOkHttpInstance(), request.build()).execute();
+        HttpTrace.tagRequest(request, HttpTrace.TYPE_VIDEO);
+        return NetworkCallScope.scopedCall(getOkHttpInstance(), HttpTrace.wrapAttempt(request.build(), 1)).execute();
     }
 
     private static Request buildGetRequest(String url, ArrayList<String> headers, RedirectHandler redirectHandler) {
         //URL 里可能带 csrf/wbi 等敏感 query，与 body 一样脱敏后再进日志
-        Logu.d("get-url", maskSensitiveData(url));
+        if (Logu.LOGD_ENABLED) Logu.d("get-url", HttpTrace.origin(url));
         Request.Builder requestBuilder = new Request.Builder().url(url).get();
         for (int i = 0; i < headers.size(); i += 2)
             requestBuilder.addHeader(headers.get(i), headers.get(i + 1));
         if (redirectHandler != null) requestBuilder.tag(RedirectHandler.class, redirectHandler);
+        if (HTTP_TRACE) HttpTrace.tagRequest(requestBuilder, HttpTrace.classifyUrl(url));
         return requestBuilder
                 //记录发出时的账号代际，切号后到达的旧账号响应不再回写 Cookie（见 saveCookiesFromResponse）
                 .tag(Long.class, accountGeneration)
@@ -352,8 +454,7 @@ public class NetWorkUtil {
 
     public static Response post(String url, String data, List<String> headers, String contentType) throws IOException {
         //URL 同样可能带 csrf 等敏感 query（多个接口把 csrf 拼在 query 里），一并脱敏
-        Logu.d("post-url", maskSensitiveData(url));
-        Logu.d("post-data", maskSensitiveData(data));
+        if (Logu.LOGD_ENABLED) Logu.d("post-url", HttpTrace.origin(url));
         OkHttpClient client = getOkHttpInstance();
         RequestBody body = RequestBody.create(MediaType.parse(contentType + "; charset=utf-8"), data);
         Request.Builder requestBuilder = new Request.Builder().url(url).post(body);
@@ -363,6 +464,7 @@ public class NetWorkUtil {
             if (key.equalsIgnoreCase("Content-Type")) val = contentType;
             requestBuilder.addHeader(key, val);
         }
+        if (HTTP_TRACE) HttpTrace.tagRequest(requestBuilder, HttpTrace.classifyUrl(url));
         Request request = requestBuilder
                 //记录发出时的账号代际，切号后到达的旧账号响应不再回写 Cookie（见 saveCookiesFromResponse）
                 .tag(Long.class, accountGeneration)
@@ -412,7 +514,8 @@ public class NetWorkUtil {
 
             try {
                 if (NetworkCallScope.cancellingScope()) throw new IOException("请求已取消");
-                latestResponse = NetworkCallScope.scopedCall(client, request).execute();
+                Request attemptRequest = HttpTrace.wrapAttempt(request, attempt);
+                latestResponse = NetworkCallScope.scopedCall(client, attemptRequest).execute();
                 if (!isDoctypeResponse(latestResponse)) {
                     return latestResponse;
                 }
@@ -445,23 +548,32 @@ public class NetWorkUtil {
     }
 
     private static String getBodyStringWithDoctypeRetry(String url, ArrayList<String> headers, int maxRetryTimes) throws IOException {
+        return getBodyStringWithDoctypeRetry(buildGetRequest(url, headers, null), maxRetryTimes, false);
+    }
+
+    private static String getBodyStringWithDoctypeRetry(Request request, int maxRetryTimes, boolean accountBound) throws IOException {
         int maxTimes = maxRetryTimes > 0 ? maxRetryTimes
                 : Math.max(1, SharedPreferencesUtil.getInt(SharedPreferencesUtil.API_RETRY_MAX_TIMES, 5));
         float intervalSeconds = SharedPreferencesUtil.getFloat(SharedPreferencesUtil.API_RETRY_INTERVAL_SECONDS, 0.1f);
         long intervalMillis = Math.max(0L, (long) (intervalSeconds * 1000));
 
         OkHttpClient client = getOkHttpInstance();
-        Request request = buildGetRequest(url, headers, null);
         String latestBodyString = null;
         for (int attempt = 0; attempt < maxTimes; attempt++) {
+            Long generation = request.tag(Long.class);
+            if (accountBound && (generation == null || generation != accountGeneration)) {
+                throw new IOException("会话已变更");
+            }
             Response response = null;
             IOException callFailure = null;
             try {
                 // 这里直接执行一次 HTTP 调用；不能再走内部自带重试的 get()。
                 if (NetworkCallScope.cancellingScope()) throw new IOException("请求已取消");
-                response = NetworkCallScope.scopedCall(client, request).execute();
+                Request attemptRequest = HttpTrace.wrapAttempt(request, attempt + 1);
+                response = NetworkCallScope.scopedCall(client, attemptRequest).execute();
             } catch (IOException e) {
-                if (attempt == maxTimes - 1 || NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted()) throw e;
+                if (e instanceof AccountReadRejected || attempt == maxTimes - 1
+                        || NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted()) throw e;
                 callFailure = e;
             }
 
@@ -586,13 +698,10 @@ public class NetWorkUtil {
         return getLoginMid() != 0;
     }
 
-    /**POST body 日志脱敏：凭据类参数（表单 key=value 与 JSON "key":"..." 两种形态）一律打码。*/
-    private static final Pattern SENSITIVE_PARAM_PATTERN = Pattern.compile(
-            "(?i)(csrf|refresh_token|access_key|password|username|tel|sessdata|token|auth_code)(\\s*(?:=|\":\")\\s*)[^&\"]*");
-
+    /**POST/URL body 日志脱敏：统一委托给 LogSanitizer（单一真相，覆盖查询串/Cookie/JSON/编码形态）。*/
     public static String maskSensitiveData(String data) {
         if (data == null) return null;
-        return SENSITIVE_PARAM_PATTERN.matcher(data).replaceAll("$1$2***");
+        return LogSanitizer.sanitize(data);
     }
 
     /**
@@ -644,6 +753,7 @@ public class NetWorkUtil {
         if (!cookies.isEmpty()) request.header("Cookie", cookies);
         if (form != null) request.post(RequestBody.create(
                 MediaType.parse("application/x-www-form-urlencoded; charset=utf-8"), form));
+        HttpTrace.tagRequest(request, HttpTrace.TYPE_API);
         return executeWithDoctypeRetry(getOkHttpInstance(), request.build(), form == null);
     }
 

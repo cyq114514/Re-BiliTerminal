@@ -72,21 +72,22 @@ public final class SettingsEntryCheck {
         return false;
     }
 
-    static void requireFreshIndexed(Instrumentation inst) throws Exception {
+    static void requireFreshOff(Instrumentation inst) throws Exception {
         ClassLoader loader = inst.getTargetContext().getClassLoader();
         Class<?> helper = loader.loadClass("com.RobinNotBad.BiliClient.util.IjkBackend");
         SharedPreferences prefs = (SharedPreferences) loader
                 .loadClass("com.RobinNotBad.BiliClient.util.SharedPreferencesUtil")
                 .getMethod("getSharedPreferences").invoke(null);
         if (prefs.contains("player_dash_manual_v2") || prefs.contains("player_dash_core")
+                || prefs.getBoolean("player_dash_parallel_prefetch", false)
                 || prefs.getBoolean("player_dash_core_diagnostics", false)
-                || !Boolean.TRUE.equals(helper.getMethod("dashEnabled").invoke(null))
-                || !Boolean.TRUE.equals(helper.getMethod("useIndexedDash").invoke(null))) {
-            throw new AssertionError("Expected fresh settings to resolve to indexed DASH without enabling diagnostics");
+                || !Boolean.FALSE.equals(helper.getMethod("dashEnabled").invoke(null))
+                || !Boolean.FALSE.equals(helper.getMethod("useIndexedDash").invoke(null))) {
+            throw new AssertionError("Expected fresh settings to leave DASH and diagnostics off");
         }
     }
 
-    static void run(Instrumentation inst) throws Exception {
+    static boolean run(Instrumentation inst) throws Exception {
         Context ctx = inst.getTargetContext();
         ClassLoader loader = ctx.getClassLoader();
         Class<?> prefs = loader.loadClass("com.RobinNotBad.BiliClient.util.SharedPreferencesUtil");
@@ -94,7 +95,7 @@ public final class SettingsEntryCheck {
         Method dash = backend.getMethod("dashEnabled");
         Method indexed = backend.getMethod("useIndexedDash");
         SharedPreferences stored = (SharedPreferences) prefs.getMethod("getSharedPreferences").invoke(null);
-        requireFreshIndexed(inst);
+        requireFreshOff(inst);
         // This test-only install explicitly declines the unrelated first-run crash prompt;
         // do not allow an optional network upload or let a modal obscure the setting under test.
         String reportKey = (String) prefs.getField("CRASH_REPORT_ENABLE").get(null);
@@ -104,8 +105,13 @@ public final class SettingsEntryCheck {
         Activity activity = inst.startActivitySync(open);
         try {
             inst.waitForIdleSync();
-            if (!dashSwitch(inst, activity, true, false)) throw new AssertionError("DASH switch does not initially show on");
-            requireFreshIndexed(inst); // Binding the screen may not persist defaults over existing settings.
+            if (!dashSwitch(inst, activity, false, false)) throw new AssertionError("DASH switch does not initially show off");
+            requireFreshOff(inst); // Binding the screen may not persist defaults over existing settings.
+            if (!dashSwitch(inst, activity, false, true) || !dashSwitch(inst, activity, true, false)
+                    || !stored.getBoolean("player_dash_manual_v2", false) || stored.contains("player_dash_core")
+                    || !(Boolean) dash.invoke(null) || !(Boolean) indexed.invoke(null))
+                throw new AssertionError("Manual opt-in did not select the default indexed engine");
+            boolean optedInIndexed = (Boolean) indexed.invoke(null);
             if (!dashSwitch(inst, activity, true, true) || !dashSwitch(inst, activity, false, false)
                     || !stored.contains("player_dash_manual_v2")
                     || (Boolean) dash.invoke(null) || (Boolean) indexed.invoke(null))
@@ -120,6 +126,7 @@ public final class SettingsEntryCheck {
                     || stored.getInt("player_dash_core", -1) != 1 || !(Boolean) indexed.invoke(null)
                     || stored.getBoolean("player_dash_core_diagnostics", false))
                 throw new AssertionError("Indexed selection was not restored or enabled diagnostics");
+            return optedInIndexed;
         } finally {
             inst.runOnMainSync(activity::finish);
             stored.edit().remove("player_dash_manual_v2").remove("player_dash_core").commit();

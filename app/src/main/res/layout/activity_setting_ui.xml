@@ -49,16 +49,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingHorizontal="@dimen/activity_padding_horizontal"
+            android:paddingLeft="@dimen/activity_padding_horizontal"
+            android:paddingRight="@dimen/activity_padding_horizontal"
             android:paddingBottom="6dp">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/reset"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="恢复默认" />
-
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/preview"
@@ -66,6 +59,15 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:text="查看预览" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:paddingStart="@dimen/activity_padding_horizontal"
+                android:text="主题与配色"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/theme_color"
@@ -85,18 +87,22 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_new_ui"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="新版美学设计" />
 
@@ -116,18 +122,22 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_bangumi_recommend"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="番剧页显示推荐" />
 
@@ -143,21 +153,34 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:paddingStart="@dimen/activity_padding_horizontal"
+                android:text="屏幕与操作"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_round"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="圆屏适配" />
 
@@ -178,18 +201,22 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_rotary"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="启用表冠适配" />
 
@@ -199,7 +226,7 @@
                         android:layout_marginHorizontal="6dp"
                         android:layout_marginTop="1dp"
                         android:alpha="0.9"
-                        android:text="开启后才能用表冠滚动列表/页面；滚动灵敏度填 0 表示用默认值"
+                        android:text="需要手动适配时开启。灵敏度范围 0–20，0 表示默认。重新打开页面生效。"
                         android:textSize="11sp" />
 
                     <LinearLayout
@@ -213,12 +240,14 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
+                            android:labelFor="@id/rotary_recycler_input"
                             android:text="列表灵敏度"
                             android:textSize="13sp" />
 
                         <EditText
                             android:id="@+id/rotary_recycler_input"
-                            android:layout_width="80dp"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
                             android:layout_height="wrap_content"
                             android:inputType="numberDecimal"
                             android:textSize="13sp" />
@@ -234,12 +263,14 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
+                            android:labelFor="@id/rotary_scroll_input"
                             android:text="页面灵敏度"
                             android:textSize="13sp" />
 
                         <EditText
                             android:id="@+id/rotary_scroll_input"
-                            android:layout_width="80dp"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
                             android:layout_height="wrap_content"
                             android:inputType="numberDecimal"
                             android:textSize="13sp" />
@@ -252,18 +283,22 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_landscape"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="横屏模式" />
 
@@ -284,18 +319,22 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_titlebar_fade"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="顶栏渐隐黑" />
 
@@ -317,18 +356,22 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_time_center"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="时间居中" />
 
@@ -347,18 +390,22 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_dialog_outside"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="点击弹窗外部关闭" />
 
@@ -373,12 +420,21 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:paddingStart="@dimen/activity_padding_horizontal"
+                android:text="页面布局"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
             <!-- 消息页展示模式（1.4.5）：14 大列表 / 22 小列表 / 41 小图标 -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/msg_layout_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="@dimen/list_margin_vertical"
                 android:clickable="true"
                 android:foreground="?attr/selectableItemBackground">
 
@@ -386,7 +442,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:layout_width="match_parent"
@@ -408,18 +464,22 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_msg_legacy"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="旧版消息页样式" />
 
@@ -438,35 +498,50 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
-                    <com.google.android.material.switchmaterial.SwitchMaterial
-                        android:id="@+id/switch_myspace_round"
+                    <LinearLayout
+                        android:id="@+id/myspace_layout_choice"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:background="@android:color/transparent"
-                        android:text="我的页圆形按钮" />
+                        android:minHeight="44dp"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:background="?attr/selectableItemBackground">
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="6dp"
-                        android:layout_marginTop="1dp"
-                        android:alpha="0.9"
-                        android:text="把「我的」页名片下方的入口改成每行 3 个的圆形图标按钮（不含名片本身），重进我的页生效"
-                        android:textSize="11sp" />
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textSize="14sp"
+                            android:textStyle="bold"
+                            android:text="@string/myspace_layout" />
+
+                        <TextView
+                            android:id="@+id/myspace_layout_desc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="1dp"
+                            android:alpha="0.9"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_myspace_label"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="圆形按钮显示名字" />
 
@@ -486,7 +561,7 @@
                 android:id="@+id/menu_columns_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="@dimen/list_margin_vertical"
                 android:clickable="true"
                 android:foreground="?attr/selectableItemBackground">
 
@@ -494,7 +569,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:layout_width="match_parent"
@@ -515,6 +590,15 @@
 
 
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:paddingStart="@dimen/activity_padding_horizontal"
+                android:text="字体与壁纸"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -524,8 +608,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:id="@+id/ui_font_state"
@@ -551,18 +634,22 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="10dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_bg_image"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:minHeight="44dp"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:singleLine="false"
                         android:background="@android:color/transparent"
                         android:text="自定义背景底图" />
 
@@ -605,12 +692,13 @@
                         <EditText
                             android:id="@+id/bg_image_dim"
                             style="@style/Widget.BiliClient.InlinePercentInput"
-                            android:layout_width="50dp"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
                             android:layout_height="wrap_content"
                             android:minHeight="40dp" />
 
                         <TextView
-                            android:layout_width="20dp"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:gravity="end|center_vertical"
                             android:text="@string/percent"
@@ -646,17 +734,25 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:paddingStart="@dimen/activity_padding_horizontal"
+                android:text="大小与边距"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -696,7 +792,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginHorizontal="2dp"
-                        android:text="@string/desc_setting_ui"
+                        android:text="可调范围为 0.25–5 倍。过大或过小可能导致无法操作。请小幅调整并查看预览，打开新页面生效。"
                         android:textSize="11sp" />
 
                 </LinearLayout>
@@ -705,14 +801,13 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="@dimen/list_margin_vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="match_parent"
+                    android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="4dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -721,7 +816,7 @@
 
                     <androidx.constraintlayout.widget.ConstraintLayout
                         android:layout_width="match_parent"
-                        android:layout_height="match_parent"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:focusable="true"
                         android:focusableInTouchMode="true"
@@ -765,7 +860,7 @@
 
                     <androidx.constraintlayout.widget.ConstraintLayout
                         android:layout_width="match_parent"
-                        android:layout_height="match_parent"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:focusable="true"
                         android:focusableInTouchMode="true"
@@ -834,8 +929,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -878,6 +972,15 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:paddingStart="@dimen/activity_padding_horizontal"
+                android:text="卡片与动画"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -887,8 +990,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -924,8 +1026,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_cover_card"
@@ -990,8 +1091,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/switch_liquid_glass"
@@ -1019,8 +1119,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -1056,8 +1155,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -1093,8 +1191,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="4dp">
+                    android:padding="@dimen/activity_padding_horizontal">
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -1169,6 +1266,14 @@
 
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/reset"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="恢复默认界面设置" />
+
 
         </LinearLayout>
     </com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView>

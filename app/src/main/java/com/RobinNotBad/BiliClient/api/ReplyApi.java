@@ -8,6 +8,7 @@ import androidx.annotation.NonNull;
 import com.RobinNotBad.BiliClient.model.ApiResponse;
 import com.RobinNotBad.BiliClient.model.ContentType;
 import com.RobinNotBad.BiliClient.model.Reply;
+import com.RobinNotBad.BiliClient.model.ReplyReaction;
 import com.RobinNotBad.BiliClient.util.GsonUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
@@ -25,7 +26,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.FormBody;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 public class ReplyApi {
@@ -496,6 +502,73 @@ public class ReplyApi {
         String url = "https://api.bilibili.com/x/v2/reply/action";
         String arg = "oid=" + oid + "&type=" + type + "&rpid=" + root + "&action=" + (action ? "1" : "0") + "&jsonp=jsonp&csrf=" + NetWorkUtil.getLoginCsrf();
         return new JSONObject(Objects.requireNonNull(NetWorkUtil.post(url, arg, NetWorkUtil.webHeaders).body()).string()).optInt("code", -1);
+    }
+
+    private static final class ReactionAttempt {
+        final long mid, generation;
+        final AtomicBoolean sent = new AtomicBoolean();
+
+        ReactionAttempt(long mid, long generation) {
+            this.mid = mid;
+            this.generation = generation;
+        }
+    }
+
+    private static final class ReactionClient {
+        static final OkHttpClient INSTANCE = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .addNetworkInterceptor(chain -> {
+                    Request request = chain.request();
+                    ReactionAttempt attempt = request.tag(ReactionAttempt.class);
+                    // Also reject OkHttp follow-ups (e.g. HTTP 503 with Retry-After: 0).
+                    if (attempt == null || !NetWorkUtil.isCurrentReadAccount(attempt.mid, attempt.generation)
+                            || !attempt.sent.compareAndSet(false, true)) {
+                        throw new IOException("评论操作已取消或账号已变更");
+                    }
+                    return chain.proceed(request);
+                }).build();
+    }
+
+    static FormBody reactionForm(long oid, long rpid, int type, int action, String csrf) {
+        if (oid <= 0 || rpid <= 0 || type <= 0 || (action != 0 && action != 1) || csrf.isEmpty())
+            throw new IllegalArgumentException("无效的评论操作");
+        return new FormBody.Builder()
+                .add("oid", Long.toString(oid)).add("rpid", Long.toString(rpid))
+                .add("type", Integer.toString(type)).add("action", Integer.toString(action))
+                .add("csrf", csrf).build();
+    }
+
+    public static int reactToReply(long oid, long rpid, int type, ReplyReaction button, int action,
+                                   long mid, long generation) throws IOException, JSONException {
+        if (button == ReplyReaction.DISLIKE && type != REPLY_TYPE_VIDEO)
+            throw new IOException("此评论区未启用点踩");
+        Request request;
+        synchronized (NetWorkUtil.class) {
+            if (!NetWorkUtil.isCurrentReadAccount(mid, generation))
+                throw new IOException("评论操作的账号已变更");
+            String cookie = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
+            String csrf = NetWorkUtil.getInfoFromCookie("bili_jct", cookie);
+            if (csrf.isEmpty()) throw new IOException("登录状态已失效");
+            Request.Builder builder = new Request.Builder()
+                    .url("https://api.bilibili.com" + button.endpointPath())
+                    .header("Cookie", cookie)
+                    .tag(ReactionAttempt.class, new ReactionAttempt(mid, generation))
+                    .post(reactionForm(oid, rpid, type, action, csrf));
+            ArrayList<String> headers = NetWorkUtil.webHeadersWithoutCookie();
+            for (int i = 0; i < headers.size(); i += 2) {
+                if (!"Content-Type".equalsIgnoreCase(headers.get(i))) {
+                    builder.addHeader(headers.get(i), headers.get(i + 1));
+                }
+            }
+            request = builder.build();
+        }
+        try (Response response = ReactionClient.INSTANCE.newCall(request).execute()) {
+            ResponseBody body = response.body();
+            if (!response.isSuccessful() || body == null) throw new IOException("评论操作请求失败");
+            return new JSONObject(body.string()).optInt("code", -1);
+        }
     }
 
     public static int deleteReply(long oid, long rpid, int type) throws IOException, JSONException {

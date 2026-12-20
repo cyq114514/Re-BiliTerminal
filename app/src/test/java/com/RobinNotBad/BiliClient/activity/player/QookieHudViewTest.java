@@ -773,7 +773,7 @@ public class QookieHudViewTest {
         String src = new String(java.nio.file.Files.readAllBytes(srcFile.toPath()),
                 java.nio.charset.StandardCharsets.UTF_8);
         int from = src.indexOf("private void attachScrollGesture");
-        int to = src.indexOf("private static final float TOUCH_SLOP", from);
+        int to = src.indexOf("private void setScrollOffset", from);
         String body = src.substring(from, to);
         assertTrue("滚动手势应使用 getRawY()（绝对坐标），避免按钮移动造成坐标漂移抖动",
                 body.contains("getRawY()"));

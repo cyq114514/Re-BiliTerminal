@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.model;
 
+import com.RobinNotBad.BiliClient.util.SettingSchema;
+
 public class SettingSection {
     public final String type;
     public final String id;
@@ -17,7 +19,7 @@ public class SettingSection {
         this.id = key;
         this.name = name;
         this.desc = desc;
-        this.defaultValue = defaultValue;
+        this.defaultValue = SettingSchema.defaultText(key, defaultValue);
     }
 
     public SettingSection(String type, String name, String key, String desc, String defaultValue, Object extra) {
@@ -25,7 +27,7 @@ public class SettingSection {
         this.id = key;
         this.name = name;
         this.desc = desc;
-        this.defaultValue = defaultValue;
+        this.defaultValue = SettingSchema.defaultText(key, defaultValue);
         this.extra = extra;
     }
 }

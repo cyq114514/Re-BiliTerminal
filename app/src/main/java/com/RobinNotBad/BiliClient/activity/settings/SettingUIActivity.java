@@ -28,11 +28,13 @@ import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.SettingSchema;
 import com.RobinNotBad.BiliClient.util.UiPadding;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
 public class SettingUIActivity extends BaseActivity {
+    static final String EXTRA_ANCHOR = "settings_ui_anchor";
 
     private EditText uiScaleInput, uiPaddingH, uiPaddingV, density_input;
     private EditText panelAlphaInput;
@@ -225,7 +227,8 @@ public class SettingUIActivity extends BaseActivity {
                     defaultEdgeFade, WearEdgeCards.MAX_FADE);
             edgeMotion.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.LIST_EDGE_MOTION, false));
             String searchTitle = getIntent().getStringExtra(SettingSearchActivity.EXTRA_SCROLL_TITLE);
-            if (savedInstanceState == null && edgeSettings.getVisibility() == View.VISIBLE
+            if (savedInstanceState == null && !getIntent().hasExtra(EXTRA_ANCHOR)
+                    && edgeSettings.getVisibility() == View.VISIBLE
                     && searchTitle != null && searchTitle.startsWith(getString(R.string.list_edge_motion_title))) {
                 edgeMotion.post(() -> edgeMotion.requestRectangleOnScreen(
                         new android.graphics.Rect(0, 0, edgeMotion.getWidth(), edgeMotion.getHeight()), true));
@@ -253,8 +256,13 @@ public class SettingUIActivity extends BaseActivity {
             coverOnlyRecommend.setChecked(SharedPreferencesUtil.getBoolean(
                     SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, false));
             coverTitleSizeInput.setText(String.valueOf(VideoCardHolder.coverTitleSize()));
-            coverCard.setOnCheckedChangeListener((button, checked) ->
-                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, checked));
+            coverOnlyRecommend.setEnabled(coverCard.isChecked());
+            coverTitleSizeInput.setEnabled(coverCard.isChecked());
+            coverCard.setOnCheckedChangeListener((button, checked) -> {
+                SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, checked);
+                coverOnlyRecommend.setEnabled(checked);
+                coverTitleSizeInput.setEnabled(checked);
+            });
             coverOnlyRecommend.setOnCheckedChangeListener((button, checked) ->
                     SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.QOOKIE_COVER_ONLY_RECOMMEND, checked));
 
@@ -367,6 +375,10 @@ public class SettingUIActivity extends BaseActivity {
             final TextView msgLayoutDesc = findViewById(R.id.msg_layout_desc);
             Runnable refreshMsgLayoutDesc = () -> {
                 if (msgLayoutDesc == null) return;
+                if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, false)) {
+                    msgLayoutDesc.setText("关闭下方的旧版消息页样式后可调整");
+                    return;
+                }
                 int mode = SharedPreferencesUtil.getInt(SharedPreferencesUtil.REFIX_MSG_LAYOUT_MODE, 0);
                 if (mode < 0 || mode > 2) mode = 0;
                 msgLayoutDesc.setText("当前：" + msgLayoutLabels[mode] + "\n14 大列表 / 22 小列表 / 41 小图标，适配小屏与圆屏；重进消息页生效");
@@ -392,8 +404,11 @@ public class SettingUIActivity extends BaseActivity {
             if (msgLegacy != null) {
                 msgLegacy.setChecked(SharedPreferencesUtil.getBoolean(
                         SharedPreferencesUtil.MSG_UI_LEGACY, false));
+                if (msgLayoutCard != null) msgLayoutCard.setEnabled(!msgLegacy.isChecked());
                 msgLegacy.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    if (msgLayoutCard != null) msgLayoutCard.setEnabled(!isChecked);
                     SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MSG_UI_LEGACY, isChecked);
+                    refreshMsgLayoutDesc.run();
                     MsgUtil.showMsg(isChecked ? "已切回旧版消息页样式\n重进消息页生效"
                             : "已恢复新版消息页样式\n重进消息页生效");
                 });
@@ -424,17 +439,25 @@ public class SettingUIActivity extends BaseActivity {
                             .setNegativeButton("取消", null)
                             .show());
 
-            //我的页圆形按钮（1.4.5-2）：开关 + 名字显示开关，重进我的页生效
-            SwitchMaterial myspaceRound = findViewById(R.id.switch_myspace_round);
-            if (myspaceRound != null) {
-                myspaceRound.setChecked(SharedPreferencesUtil.getBoolean(
-                        SharedPreferencesUtil.MYSPACE_ROUND_BUTTONS, false));
-                myspaceRound.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.MYSPACE_ROUND_BUTTONS, isChecked);
-                    MsgUtil.showMsg("已" + (isChecked ? "开启" : "关闭") + "圆形按钮\n重进我的页生效");
-                });
-            }
+            // Keep the old round/list boolean for backwards compatibility.
+            View myspaceLayout = findViewById(R.id.myspace_layout_choice);
+            TextView myspaceDesc = findViewById(R.id.myspace_layout_desc);
             SwitchMaterial myspaceLabel = findViewById(R.id.switch_myspace_label);
+            String[] layouts = getResources().getStringArray(R.array.myspace_layout_choices);
+            Runnable showLayout = () -> {
+                int columns = SharedPreferencesUtil.mySpaceColumns();
+                myspaceDesc.setText(getString(R.string.myspace_layout_summary, layouts[columns - 1]));
+                myspaceLabel.setEnabled(columns != 1);
+            };
+            showLayout.run();
+            myspaceLayout.setOnClickListener(v -> new AdaptiveDialog.Builder(this)
+                    .setTitle(R.string.myspace_layout)
+                    .setSingleChoiceItems(layouts, SharedPreferencesUtil.mySpaceColumns() - 1, (dialog, which) -> {
+                        SharedPreferencesUtil.setMySpaceColumns(which + 1);
+                        showLayout.run();
+                        dialog.dismiss();
+                    })
+                    .setNegativeButton("取消", null).show());
             if (myspaceLabel != null) {
                 myspaceLabel.setChecked(SharedPreferencesUtil.getBoolean(
                         SharedPreferencesUtil.MYSPACE_SHOW_LABELS, true));
@@ -532,7 +555,8 @@ public class SettingUIActivity extends BaseActivity {
                             .setPositiveButton("恢复", (dialog, which) -> {
                                 UiPadding.reset();
                                 SharedPreferencesUtil.putFloat("dpi", 1.0f);
-                                SharedPreferencesUtil.putInt("density", -1);
+                                BiliTerminal.DPI_FORCE_CHANGE = true;
+                                SharedPreferencesUtil.removeValue("density");
                                 SharedPreferencesUtil.putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO);
                                 updateRoundModeDesc(findViewById(R.id.switch_round_desc));
                                 uiScaleInput.setText("1.0");
@@ -584,6 +608,30 @@ public class SettingUIActivity extends BaseActivity {
             scrollView.setFocusable(true);
             scrollView.setFocusableInTouchMode(true);
             scrollView.requestFocus();
+            if (savedInstanceState == null) {
+                int anchor = getIntent().getIntExtra(EXTRA_ANCHOR, View.NO_ID);
+                if (anchor != View.NO_ID) revealSetting((android.widget.ScrollView) scrollView, anchor);
+            }
+        });
+    }
+
+    // 在布局完成后滚入中央，避免圆屏上下边缘裁字。不要抢输入框焦点或弹出键盘。
+    private static void revealSetting(android.widget.ScrollView scroll, int anchor) {
+        View target = scroll.findViewById(anchor);
+        if (target == null) return;
+        target.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View view, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                view.removeOnLayoutChangeListener(this);
+                view.post(() -> {
+                    if (!view.isShown()) return;
+                    android.graphics.Rect bounds = new android.graphics.Rect();
+                    view.getDrawingRect(bounds);
+                    scroll.offsetDescendantRectToMyCoords(view, bounds);
+                    scroll.scrollTo(0, bounds.centerY() - scroll.getHeight() / 2);
+                });
+            }
         });
     }
 
@@ -643,7 +691,7 @@ public class SettingUIActivity extends BaseActivity {
     @Override
     protected void onPause() {
         // 返回上一页时，onDestroy 晚于上一页的 onStart。
-        if (uiPaddingH != null && uiPaddingV != null) savePadding();
+        if (uiScaleInput != null) save();
         saveCoverTitleSize();
         super.onPause();
     }
@@ -663,125 +711,57 @@ public class SettingUIActivity extends BaseActivity {
             SharedPreferencesUtil.putInt(SharedPreferencesUtil.QOOKIE_COVER_TITLE_SIZE, size);
     }
 
-    private void savePadding() {
-        if (!uiPaddingH.getText().toString().isEmpty()) {
-            try {
-                int paddingH = Integer.parseInt(uiPaddingH.getText().toString());
-                if (paddingH >= 0 && paddingH <= 30) SharedPreferencesUtil.putInt("paddingH_percent", paddingH);
-                Logu.i("paddingH", uiPaddingH.getText().toString());
-            } catch (NumberFormatException e) {
-                Logu.i("paddingH", "非法输入已忽略：" + uiPaddingH.getText().toString());
+    // 同时供预览和 onPause 使用。打开再退出不应把缺省值固化到用户文件。
+    private static void saveInt(EditText field, String key, int fallback) {
+        try {
+            int value = Integer.parseInt(field.getText().toString().trim());
+            if (SettingSchema.accepts(key, value) && value != SharedPreferencesUtil.getInt(key, fallback)) {
+                SharedPreferencesUtil.putInt(key, value);
             }
+        } catch (NumberFormatException ignored) {
+            Logu.i(key, "无效整数，保留原值");
         }
+    }
 
-        if (!uiPaddingV.getText().toString().isEmpty()) {
-            try {
-                int paddingV = Integer.parseInt(uiPaddingV.getText().toString());
-                if (paddingV >= 0 && paddingV <= 30) SharedPreferencesUtil.putInt("paddingV_percent", paddingV);
-                Logu.i("paddingV", uiPaddingV.getText().toString());
-            } catch (NumberFormatException e) {
-                Logu.i("paddingV", "非法输入已忽略：" + uiPaddingV.getText().toString());
+    private static void saveFloat(EditText field, String key, float fallback) {
+        try {
+            float value = Float.parseFloat(field.getText().toString().trim());
+            // 首次设置的历史范围更大，编辑器仅接受 0.25 到 5 倍。
+            if ("dpi".equals(key) && (value < 0.25f || value > 5f)) return;
+            if (SettingSchema.accepts(key, value) && value != SharedPreferencesUtil.getFloat(key, fallback)) {
+                SharedPreferencesUtil.putFloat(key, value);
+                if ("dpi".equals(key)) BiliTerminal.DPI_FORCE_CHANGE = true;
             }
+        } catch (NumberFormatException ignored) {
+            Logu.i(key, "无效小数，保留原值");
         }
     }
 
     private void save() {
-        //三处数字输入都要防解析崩溃：numberDecimal 键盘仍可输入 "." / "1.2.3"，
-        //且 save() 在 onDestroy 也会触发，输入非法值后直接退出页面同样会崩
-        if (!uiScaleInput.getText().toString().isEmpty()) {
-            try {
-                float dpiScale = Float.parseFloat(uiScaleInput.getText().toString());
-                if (dpiScale >= 0.25F && dpiScale <= 5.0F) {
-                    SharedPreferencesUtil.putFloat("dpi", dpiScale);
-                    BiliTerminal.DPI_FORCE_CHANGE = true;
-                }
-                Logu.i("dpi", uiScaleInput.getText().toString());
-            } catch (NumberFormatException e) {
-                Logu.i("dpi", "非法输入已忽略：" + uiScaleInput.getText().toString());
-            }
+        saveFloat(uiScaleInput, "dpi", 1f);
+        saveInt(uiPaddingH, "paddingH_percent", 0);
+        saveInt(uiPaddingV, "paddingV_percent", 0);
+        try {
+            int density = Integer.parseInt(density_input.getText().toString().trim());
+            int previous = SharedPreferencesUtil.getInt("density", -1);
+            if (density == -1 && previous >= 72) SharedPreferencesUtil.removeValue("density");
+            else if (density >= 72 && density != previous) SharedPreferencesUtil.putInt("density", density);
+        } catch (NumberFormatException ignored) {
+            Logu.i("density", "无效密度，保留原值");
         }
-
-        savePadding();
-
-        if (!density_input.getText().toString().isEmpty()) {
-            try {
-                int density = Integer.parseInt(density_input.getText().toString());
-                if (density == -1) SharedPreferencesUtil.removeValue("density");
-                else if (density >= 72) SharedPreferencesUtil.putInt("density", density);
-            } catch (Throwable ignored) {
-            }
+        try {
+            int dim = Integer.parseInt(bgDimInput.getText().toString().trim());
+            dim = Math.max(0, Math.min(100, dim));
+            if (dim != BackgroundManager.getDim()) SharedPreferencesUtil.putInt(BackgroundManager.KEY_DIM, dim);
+        } catch (NumberFormatException ignored) {
+            Logu.i("bg_dim", "无效暗度，保留原值");
         }
-
-        //暗度夹到 0-100：与上面几个输入项同一套宽容口径，越界不报错只是不保存
-        if (bgDimInput != null && !bgDimInput.getText().toString().isEmpty()) {
-            try {
-                int dim = Integer.parseInt(bgDimInput.getText().toString());
-                SharedPreferencesUtil.putInt(BackgroundManager.KEY_DIM, Math.max(0, Math.min(100, dim)));
-            } catch (NumberFormatException e) {
-                Logu.i("bg_dim", "非法输入已忽略：" + bgDimInput.getText().toString());
-            }
-        }
-
-        //卡片/胶囊透明度：0 = 当前效果，100 = 完全透明；越界不保存
-        if (panelAlphaInput != null && !panelAlphaInput.getText().toString().isEmpty()) {
-            try {
-                int alpha = Integer.parseInt(panelAlphaInput.getText().toString());
-                if (alpha >= 0 && alpha <= 100) {
-                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_PANEL_ALPHA, alpha);
-                }
-            } catch (NumberFormatException e) {
-                Logu.i("ui_alpha", "非法输入已忽略：" + panelAlphaInput.getText().toString());
-            }
-        }
-
-        //表冠灵敏度：允许 0（走默认值），非法/越界输入忽略
-        if (rotaryRecyclerInput != null && !rotaryRecyclerInput.getText().toString().isEmpty()) {
-            try {
-                float v = Float.parseFloat(rotaryRecyclerInput.getText().toString());
-                if (v >= 0f && v <= 20f) SharedPreferencesUtil.putFloat("ui_rotatory_recycler", v);
-            } catch (NumberFormatException e) {
-                Logu.i("rotary", "非法输入已忽略：" + rotaryRecyclerInput.getText().toString());
-            }
-        }
-        if (rotaryScrollInput != null && !rotaryScrollInput.getText().toString().isEmpty()) {
-            try {
-                float v = Float.parseFloat(rotaryScrollInput.getText().toString());
-                if (v >= 0f && v <= 20f) SharedPreferencesUtil.putFloat("ui_rotatory_scroll", v);
-            } catch (NumberFormatException e) {
-                Logu.i("rotary", "非法输入已忽略：" + rotaryScrollInput.getText().toString());
-            }
-        }
-        //卡片外观三项：与上面同一套宽容口径，越界不保存
-        if (cardRadiusInput != null && !cardRadiusInput.getText().toString().isEmpty()) {
-            try {
-                int radius = Integer.parseInt(cardRadiusInput.getText().toString());
-                if (radius >= 0 && radius <= 24) {
-                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_RADIUS, radius);
-                }
-            } catch (NumberFormatException e) {
-                Logu.i("ui_card_radius", "非法输入已忽略：" + cardRadiusInput.getText().toString());
-            }
-        }
-        if (cardStrokeInput != null && !cardStrokeInput.getText().toString().isEmpty()) {
-            try {
-                int stroke = Integer.parseInt(cardStrokeInput.getText().toString());
-                if (stroke >= 0 && stroke <= 100) {
-                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_CARD_STROKE, stroke);
-                }
-            } catch (NumberFormatException e) {
-                Logu.i("ui_card_stroke", "非法输入已忽略：" + cardStrokeInput.getText().toString());
-            }
-        }
-        if (animScaleInput != null && !animScaleInput.getText().toString().isEmpty()) {
-            try {
-                int scale = Integer.parseInt(animScaleInput.getText().toString());
-                if (scale >= 50 && scale <= 150) {
-                    SharedPreferencesUtil.putInt(SharedPreferencesUtil.UI_ANIM_SCALE, scale);
-                }
-            } catch (NumberFormatException e) {
-                Logu.i("ui_anim_scale", "非法输入已忽略：" + animScaleInput.getText().toString());
-            }
-        }
+        saveInt(panelAlphaInput, SharedPreferencesUtil.UI_PANEL_ALPHA, 0);
+        saveFloat(rotaryRecyclerInput, "ui_rotatory_recycler", 0f);
+        saveFloat(rotaryScrollInput, "ui_rotatory_scroll", 0f);
+        saveInt(cardRadiusInput, SharedPreferencesUtil.UI_CARD_RADIUS, 10);
+        saveInt(cardStrokeInput, SharedPreferencesUtil.UI_CARD_STROKE, 100);
+        saveInt(animScaleInput, SharedPreferencesUtil.UI_ANIM_SCALE, 100);
     }
 
     /** 刷新背景设置的状态文案：让用户能区分"没启用"和"启用了但还没选图" */
@@ -806,9 +786,4 @@ public class SettingUIActivity extends BaseActivity {
         bgImageState.setText(text);
     }
 
-    @Override
-    protected void onDestroy() {
-        if (uiScaleInput != null) save();
-        super.onDestroy();
-    }
 }

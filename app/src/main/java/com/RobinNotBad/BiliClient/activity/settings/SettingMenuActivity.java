@@ -19,11 +19,14 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class SettingMenuActivity extends BaseActivity {
     private LinearLayout enabledItems;
     private LinearLayout disabledItems;
+    private final Map<String, SwitchMaterial> toggles = new HashMap<>();
 
     @SuppressLint("InflateParams")
     @Override
@@ -110,6 +113,18 @@ public class SettingMenuActivity extends BaseActivity {
                 .show();
     }
 
+    // 排序或移动分区时保留控件，避免每次点击重新构造所有 Material 开关。
+    private SwitchMaterial menuToggle(String key) {
+        SwitchMaterial toggle = toggles.get(key);
+        if (toggle == null) {
+            toggle = new SwitchMaterial(this);
+            toggle.setMinHeight(Math.round(44 * getResources().getDisplayMetrics().density));
+            toggle.setSingleLine(false);
+            toggles.put(key, toggle);
+        }
+        return toggle;
+    }
+
     private void renderSections() {
         enabledItems.removeAllViews();
         disabledItems.removeAllViews();
@@ -119,9 +134,8 @@ public class SettingMenuActivity extends BaseActivity {
         for (String key : ordered) {
             String label = MenuActivity.btnNames.get(key).first;
             boolean checked = MenuVisibility.enabled(key);
-            SwitchMaterial toggle = new SwitchMaterial(this);
-            int minHeight = Math.round(38 * getResources().getDisplayMetrics().density);
-            toggle.setMinHeight(minHeight);
+            SwitchMaterial toggle = menuToggle(key);
+            toggle.setOnCheckedChangeListener(null);
             toggle.setText(MenuVisibility.fixed(key) ? getString(R.string.menu_sections_fixed, label) : label);
             toggle.setEnabled(!MenuVisibility.fixed(key));
             toggle.setChecked(checked);

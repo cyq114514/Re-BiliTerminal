@@ -768,10 +768,19 @@ public class PrivateMsgActivity extends BaseActivity {
                 SharedPreferencesUtil.QOOKIE_PM_FOLLOW_BOTTOM_THRESHOLD_DP,
                 SettingQookiePrivateMsgActivity.FOLLOW_BOTTOM_THRESHOLD_DEFAULT);
         int followPx = Math.max(0, Math.round(followDp * getResources().getDisplayMetrics().density));
-        int distanceToBottomPx = Math.max(0, msgView.computeVerticalScrollRange()
-                - msgView.computeVerticalScrollOffset() - msgView.computeVerticalScrollExtent());
-        boolean wasAtBottom = !msgView.canScrollVertically(1)
-                || PrivateMsgScrollHelper.isNearBottom(distanceToBottomPx, followPx);
+        // Scrollbar positions are estimates for mixed-height messages, not remaining pixels.
+        // Never treat range=offset=extent=0 (unlaid-out/animating list) as evidence of proximity.
+        RecyclerView.LayoutManager lm = msgView.getLayoutManager();
+        View tail = lm == null || oldListSize == 0 ? null : lm.findViewByPosition(oldListSize - 1);
+        int bottom = 0;
+        if (tail != null) {
+            bottom = lm.getDecoratedBottom(tail);
+            if (tail.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams) {
+                bottom += ((android.view.ViewGroup.MarginLayoutParams) tail.getLayoutParams()).bottomMargin;
+            }
+        }
+        boolean wasAtBottom = PrivateMsgScrollHelper.followTail(msgView.canScrollVertically(1),
+                oldListSize, tail != null, bottom, msgView.getHeight(), msgView.getPaddingBottom(), followPx);
         boolean follow = PrivateMsgHistoryGesture.mayFollowRefresh(wasAtBottom,
                 contentEt.hasFocus(), msgView.getScrollState());
         adapter.addEmotes(emotes);

@@ -75,6 +75,101 @@ public class NetWorkUtilRetryBudgetTest {
     }
 
     @Test
+    public void scopedFavoriteReadRejectsStaleSnapshotAndAbortsRetry() {
+        long generation = NetWorkUtil.getAccountGeneration();
+        String cookie = "test-account=offline-fixture";
+        Request fixture = new Request.Builder().url(URL).get()
+                .header("Cookie", cookie).tag(Long.class, generation).build();
+        use((request, call) -> {
+            assertEquals("GET", request.method());
+            assertEquals(cookie, request.header("Cookie"));
+            assertEquals(Long.valueOf(generation), request.tag(Long.class));
+            NetWorkUtil.bumpAccountGeneration();
+            return response(request, 200, "text/html", HTML);
+        });
+        assertThrows(IOException.class, () -> NetWorkUtil.readJsonForAccount(fixture, generation, 2));
+        assertEquals(1, calls.get());
+        assertThrows(IOException.class, () -> NetWorkUtil.readJsonForAccount(fixture, generation, 2));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    public void scopedFavoriteOriginRequiresExactHostStandardPortAndHttps() {
+        okhttp3.HttpUrl accepted = new okhttp3.HttpUrl.Builder().scheme("https")
+                .host(NetWorkUtil.ACCOUNT_READ_API_HOST).addPathSegment("fixture").build();
+        assertTrue(NetWorkUtil.isReadAccountOrigin(accepted));
+        assertTrue(!NetWorkUtil.isReadAccountOrigin(accepted.newBuilder().scheme("http").port(80).build()));
+        assertTrue(!NetWorkUtil.isReadAccountOrigin(accepted.newBuilder().port(444).build()));
+        assertTrue(!NetWorkUtil.isReadAccountOrigin(accepted.newBuilder().host("example.invalid").build()));
+        assertTrue(!NetWorkUtil.isReadAccountOrigin(accepted.newBuilder()
+                .host(NetWorkUtil.ACCOUNT_READ_API_HOST + ".example.invalid").build()));
+        assertTrue(!NetWorkUtil.isReadAccountOrigin(null));
+        // The valid origin is checked as a value only; an anonymous request is never built or sent.
+        assertThrows(IOException.class, () -> NetWorkUtil.buildReadAccountRequest(accepted.toString(), 11,
+                NetWorkUtil.getAccountGeneration()));
+    }
+
+    @Test
+    public void accountReadRedirectCannotTransferCookieOffOriginOrWrongPort() {
+        okhttp3.HttpUrl origin = accountReadFixtureOrigin();
+        String allowedSibling = NetWorkUtil.ACCOUNT_READ_API_HOST.replaceFirst("^api", "www");
+        verifyAccountRedirect(origin.newBuilder().host(allowedSibling).build().toString(), false);
+        verifyAccountRedirect(origin.newBuilder().port(444).build().toString(), false);
+        verifyAccountRedirect(origin.newBuilder().scheme("http").port(80).build().toString(), false);
+    }
+
+    @Test
+    public void accountReadRedirectAllowsSameOriginButNotAfterAccountSwitch() throws Exception {
+        long generation = NetWorkUtil.getAccountGeneration();
+        useActualRedirects((request, call) -> {
+            assertEquals("test-account=offline", request.header("Cookie"));
+            if (call == 1) return redirect(request, "/offline-next");
+            assertEquals("/offline-next", request.url().encodedPath());
+            return response(request, 200, "application/json", JSON);
+        });
+        assertTrue(NetWorkUtil.readJsonForAccount(accountRedirectRequest(generation), generation, 2)
+                .getBoolean("ok"));
+        assertEquals(2, calls.get());
+
+        verifyAccountRedirect("/offline-next", true);
+    }
+
+    private void verifyAccountRedirect(String location, boolean switchAccount) {
+        long generation = NetWorkUtil.getAccountGeneration();
+        calls.set(0);
+        useActualRedirects((request, call) -> {
+            assertEquals("No second request may reach the fixture", 1, call);
+            if (switchAccount) NetWorkUtil.bumpAccountGeneration();
+            return redirect(request, location);
+        });
+        assertThrows(IOException.class,
+                () -> NetWorkUtil.readJsonForAccount(accountRedirectRequest(generation), generation, 2));
+        assertEquals(1, calls.get());
+    }
+
+    private static okhttp3.HttpUrl accountReadFixtureOrigin() {
+        // Construct first-party origin only as a URL value: the terminal interceptor returns every response.
+        return new okhttp3.HttpUrl.Builder().scheme("https").host(NetWorkUtil.ACCOUNT_READ_API_HOST)
+                .addPathSegment("offline-origin").build();
+    }
+
+    private static Request accountRedirectRequest(long generation) {
+        return NetWorkUtil.markReadAccount(new Request.Builder().url(accountReadFixtureOrigin()).get()
+                .header("Cookie", "test-account=offline"), generation).build();
+    }
+
+    private void useActualRedirects(Fixture fixture) {
+        instance.set(null);
+        instance.set(NetWorkUtil.getOkHttpInstance().newBuilder()
+                .addInterceptor(chain -> fixture.handle(chain.request(), calls.incrementAndGet()))
+                .build());
+    }
+
+    private static Response redirect(Request request, String location) {
+        return response(request, 302, "text/plain", "").newBuilder().header("Location", location).build();
+    }
+
+    @Test
     public void defaultBudgetCountsEachHtmlResponseOnlyOnce() {
         use((request, call) -> response(request, 200, "text/html", HTML));
         assertThrows(JSONException.class, () -> NetWorkUtil.getJson(URL));

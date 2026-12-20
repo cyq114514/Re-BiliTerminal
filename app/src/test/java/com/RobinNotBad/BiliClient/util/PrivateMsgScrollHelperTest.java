@@ -64,4 +64,12 @@ public class PrivateMsgScrollHelperTest {
         assertTrue(PrivateMsgScrollHelper.isNearBottom(-5, 0));
         assertFalse(PrivateMsgScrollHelper.isNearBottom(1, -10));
     }
+    @Test
+    public void followUsesRealDecoratedTailAndNeverEstimatedScrollbarUnits() {
+        assertFalse(PrivateMsgScrollHelper.followTail(true, 10, true, 325, 340, 15, 0));
+        assertTrue(PrivateMsgScrollHelper.followTail(false, 10, true, 325, 340, 15, 0));
+        assertFalse(PrivateMsgScrollHelper.followTail(false, 10, false, 0, 340, 15, 60));
+        assertFalse(PrivateMsgScrollHelper.followTail(false, 10, true, 390, 340, 15, 60));
+        assertTrue(PrivateMsgScrollHelper.followTail(true, 10, true, 385, 340, 15, 60));
+    }
 }

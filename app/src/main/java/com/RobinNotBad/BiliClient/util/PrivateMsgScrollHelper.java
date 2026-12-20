@@ -51,6 +51,13 @@ public final class PrivateMsgScrollHelper {
         return dy != 0 && !programmaticScroll;
     }
 
+    /** The scrollbar range is estimated from visible rows; only a laid-out tail can give a pixel gap. */
+    public static boolean followTail(boolean canScrollDown, int count, boolean hasTail,
+                                     int tailBottom, int height, int bottomPadding, int thresholdPx) {
+        if (thresholdPx <= 0 || count == 0) return !canScrollDown;
+        return hasTail && height > 0 && isNearBottom(tailBottom - (height - bottomPadding), thresholdPx);
+    }
+
     /**
      * 新私信到达时是否「在底部」并跟随跳到底部。
      *

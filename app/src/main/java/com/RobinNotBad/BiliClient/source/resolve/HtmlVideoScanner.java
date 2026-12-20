@@ -2,6 +2,12 @@ package com.RobinNotBad.BiliClient.source.resolve;
 
 import com.RobinNotBad.BiliClient.source.net.UrlGuard;
 
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+
+import okhttp3.HttpUrl;
+
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -28,8 +34,7 @@ public final class HtmlVideoScanner {
 
     private static final Pattern ATTR = Pattern.compile(
             "(?i)(?:src|data-src|data-video|data-url|data-play|data-original|href)\\s*=\\s*[\"']([^\"']{1,2048})[\"']");
-    private static final Pattern DECLARED_MEDIA = Pattern.compile(
-            "(?is)<(?:video|source)\\b[^>]{0,4096}?\\s+src\\s*=\\s*[\"']([^\"']{1,2048})[\"']");
+    private static final Pattern MEDIA_TAG = Pattern.compile("(?i)<(?:video|source)\\b");
     private static final Pattern SCRIPT = Pattern.compile(
             "(?i)(?:url|source|src|file|video|play|m3u8|mp4|hls)\\s*[:=]\\s*[\"']([^\"']{1,2048})[\"']");
     //必须有一个捕获组：collect() 统一取 group(1)，没有组时 matcher.group(1) 会抛
@@ -45,6 +50,7 @@ public final class HtmlVideoScanner {
     public static final class Result {
         /** 命中的媒体地址；空表示没找到 */
         public String mediaUrl = "";
+        public final List<String> declared = new ArrayList<>(3);
         /** 命中来源（日志用，不上屏） */
         public String via = "";
         /** 需要继续跟进的嵌套播放页（只在规则开启 enableNestedUrl 时有值） */
@@ -60,16 +66,34 @@ public final class HtmlVideoScanner {
         if (macCms.url != null && !macCms.url.isEmpty()) {
             String normalized = normalize(macCms.url, pageUrl, true);
             String hit = rule.matchVideo(normalized);
-            if (hit != null) {
-                result.mediaUrl = hit;
+            if (hit != null && safeHttps(HttpUrl.parse(hit))) {
+                result.declared.add(hit);
                 result.via = "player_aaaa";
-                return result;
-            }
-            addNested(result, rule, normalized);
+            } else addNested(result, rule, normalized);
         }
 
-        Set<String> declaredMedia = new LinkedHashSet<>();
-        collect(DECLARED_MEDIA, html, declaredMedia);
+        // 明确的媒体元素优先于页面上的普通链接。未命中仍按原顺序扫描脚本和嵌套页。
+        if (MEDIA_TAG.matcher(html).find()) {
+            declaredMedia(html, pageUrl, rule, result);
+        }
+        if (!result.declared.isEmpty()) {
+            result.mediaUrl = result.declared.get(0);
+            if (result.via.isEmpty()) result.via = "media_element";
+            return result; // Do not add arbitrary links as alternative media.
+        }
+        // Prefer a rule-matched iframe over a generic link, never an arbitrary third-party frame.
+        if (html.toLowerCase(Locale.ROOT).contains("<iframe")) {
+            HttpUrl base = pageUrl == null ? null : HttpUrl.parse(pageUrl);
+            if (safeHttps(base)) {
+                int n = 0;
+                for (Element frame : Jsoup.parse(html).select("iframe[src]")) {
+                    if (++n > 24 || result.nestedUrls.size() >= 6) break;
+                    HttpUrl target = base.resolve(frame.attr("src"));
+                    if (safeHttps(target) && rule.isNestedPage(target.toString()))
+                        addNested(result, rule, target.toString());
+                }
+            }
+        }
         Set<String> candidates = new LinkedHashSet<>();
         collect(ATTR, html, candidates);
         collect(SCRIPT, html, candidates);
@@ -82,7 +106,7 @@ public final class HtmlVideoScanner {
         int checked = 0;
         for (String raw : candidates) {
             if (++checked > MAX_CANDIDATES) break;
-            String normalized = normalize(raw, pageUrl, declaredMedia.contains(raw));
+            String normalized = normalize(raw, pageUrl);
             if (normalized.isEmpty()) continue;
             String hit = rule.matchVideo(normalized);
             if (hit != null) {
@@ -100,6 +124,43 @@ public final class HtmlVideoScanner {
             result.via = "html";
         }
         return result;
+    }
+
+    private static void declaredMedia(String html, String pageUrl, MediaRule rule, Result result) {
+        Document doc = Jsoup.parse(html);
+        HttpUrl base = pageUrl == null ? null : HttpUrl.parse(pageUrl);
+        if (!safeHttps(base)) return;
+        Element tag = doc.selectFirst("base[href]");
+        if (tag != null) {
+            HttpUrl candidate = base.resolve(tag.attr("href"));
+            if (safeHttps(candidate) && candidate.host().equals(base.host()) && candidate.port() == base.port()) {
+                base = candidate;
+            }
+        }
+        int checked = 0;
+        int start = result.declared.size();
+        for (Element media : doc.select("video[src], source[src]")) {
+            if (++checked > MAX_CANDIDATES) break;
+            // Jsoup 已按属性语义解码一次。保留查询串里的百分号编码和加号。
+            String src = media.attr("src").trim();
+            if (src.isEmpty() || src.length() > 2048 || !MediaUrls.isDirectMedia(src)) continue;
+            HttpUrl url = base.resolve(src);
+            if (!safeHttps(url)) continue;
+            String hit = rule.matchVideo(url.toString());
+            if (hit == null || !safeHttps(HttpUrl.parse(hit))) continue;
+            if (result.declared.contains(hit)) continue;
+            int at = start, rank = MediaUrls.rank(hit);
+            while (at < result.declared.size() && MediaUrls.rank(result.declared.get(at)) <= rank) at++;
+            if (at < 3) {
+                result.declared.add(at, hit);
+                if (result.declared.size() > 3) result.declared.remove(3);
+            }
+        }
+    }
+
+    private static boolean safeHttps(HttpUrl parsed) {
+        return parsed != null && parsed.isHttps() && parsed.username().isEmpty()
+                && parsed.password().isEmpty() && UrlGuard.isAllowed(parsed.toString());
     }
 
     private static void collect(Pattern pattern, String html, Set<String> out) {

@@ -796,9 +796,14 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     /** 在列表可见范围内沿屏幕中线拖动（圆屏不碰圆角），不改焦点、布局或滚动位置。 */
     private void swipeFavoriteListUntil(ActivityScenario<Activity> scenario, boolean toTop) {
         int stable = 0;
-        for (int attempt = 0; attempt < 14; attempt++) {
+        int swipes = 0;
+        long deadline = SystemClock.uptimeMillis() + 40000;
+        int fineDrag = Math.max(1, Math.round(context.getResources().getDisplayMetrics().density * 38));
+        while (SystemClock.uptimeMillis() < deadline) {
             AtomicBoolean reached = new AtomicBoolean();
+            AtomicBoolean settled = new AtomicBoolean();
             Rect bounds = new Rect();
+            int[] returnDrag = {fineDrag};
             scenario.onActivity(activity -> {
                 RecyclerView list = activity.findViewById(R.id.recyclerView);
                 View search = activity.findViewById(R.id.favoriteSearchButton);
@@ -806,15 +811,19 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 int first = favoriteLayout(activity).findFirstVisibleItemPosition();
                 boolean searchingForTop = first == 0 && shown && !list.canScrollVertically(-1);
                 boolean pastHeader = first > 0 && !shown;
-                boolean settled = list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE
-                        && !list.isComputingLayout() && !list.isLayoutRequested() && !list.isAnimating();
-                reached.set(settled && (toTop ? searchingForTop : pastHeader));
+                settled.set(list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE
+                        && !list.isComputingLayout() && !list.isLayoutRequested() && !list.isAnimating());
+                reached.set(settled.get() && (toTop ? searchingForTop : pastHeader));
                 View header = favoriteLayout(activity).findViewByPosition(0);
                 android.util.Log.i("FavoriteGesture", "top=" + toTop + " first=" + first
-                        + " shown=" + shown + " settled=" + settled + " padding=" + list.getPaddingTop()
+                        + " shown=" + shown + " settled=" + settled.get() + " padding=" + list.getPaddingTop()
                         + " header=" + (header == null ? "none" : header.getTop())
                         + " canUp=" + list.canScrollVertically(-1));
                 assertTrue("列表应在屏幕内可触摸", list.getGlobalVisibleRect(bounds));
+                if (toTop) {
+                    int hiddenHeader = header == null ? -1 : list.getPaddingTop() - header.getTop();
+                    returnDrag[0] = favoriteReturnDrag(bounds.height(), fineDrag, first, hiddenHeader);
+                }
             });
             if (reached.get()) {
                 if (++stable == 3) return;
@@ -822,18 +831,34 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 continue;
             }
             stable = 0;
+            // Wait for layout without spending the physical swipe budget.
+            if (!settled.get()) {
+                SystemClock.sleep(125);
+                continue;
+            }
+            if (swipes >= 32) break;
             int x = bounds.centerX();
             // 方屏上长距离下拉会越过列表起点进入下拉刷新，释放后表头仍偏移数像素。
-            // 回顶用从列表中部开始的短划，交给列表自身的惯性滚动到边界。
+            // 远离表头时按视口回滑；接近起点后保持短划，避免进入下拉刷新。
             int upper = toTop ? bounds.centerY() : bounds.top + bounds.height() / 5;
-            int drag = Math.round(context.getResources().getDisplayMetrics().density * 38);
-            int lower = toTop ? Math.min(bounds.bottom - 2, upper + drag)
+            int lower = toTop ? Math.min(bounds.bottom - 2, upper + returnDrag[0])
                     : bounds.bottom - bounds.height() / 6;
+            int steps = toTop ? Math.max(8, Math.round(8f * (lower - upper) / fineDrag)) : 55;
             assertTrue("触摸滑动应被系统注入", device.swipe(x, toTop ? upper : lower,
-                    x, toTop ? lower : upper, toTop ? 8 : 55));
+                    x, toTop ? lower : upper, steps));
+            swipes++;
             device.waitForIdle(1000);
         }
-        throw new AssertionError(toTop ? "真实下滑未稳定到达收藏列表顶部" : "真实上滑未稳定滚出表头");
+        capture("favorite-video-header-FAILED");
+        throw new AssertionError((toTop ? "真实下滑未稳定到达收藏列表顶部" : "真实上滑未稳定滚出表头")
+                + "（已执行 " + swipes + " 次触摸手势）");
+    }
+
+    private static int favoriteReturnDrag(int viewportHeight, int fineDrag, int first, int hiddenHeader) {
+        if (hiddenHeader < 0 && first > 0) {
+            return Math.max(fineDrag, Math.min(viewportHeight / 6, fineDrag * 2));
+        }
+        return Math.max(fineDrag, Math.min(viewportHeight / 5, hiddenHeader / 2));
     }
 
     private LinearLayoutManager favoriteLayout(Activity activity) {

@@ -100,6 +100,23 @@ public final class EchoTipsPicker {
         return out;
     }
 
+    /** A repeat becomes newest; simply adding to a LinkedHashSet keeps its old position. */
+    public static String updateShownHistory(int[] previous, int[] picked) {
+        java.util.LinkedHashSet<Integer> history = new java.util.LinkedHashSet<>();
+        for (int idx : previous) history.add(idx);
+        for (int idx : picked) {
+            history.remove(idx);
+            history.add(idx);
+        }
+        while (history.size() > 8) history.remove(history.iterator().next());
+        StringBuilder out = new StringBuilder();
+        for (int idx : history) {
+            if (out.length() > 0) out.append(',');
+            out.append(idx);
+        }
+        return out.toString();
+    }
+
     /** 构造 [from, eggCount) 的有序下标池，可排除 exclude 中的下标；打乱由 addPick 统一做。 */
     private static List<Integer> buildPool(int from, int eggCount, java.util.Set<Integer> exclude) {
         List<Integer> pool = new ArrayList<>();

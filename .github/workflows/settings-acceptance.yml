@@ -1,0 +1,134 @@
+name: Settings upgrade and watch UI
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/settings-reglass]
+permissions:
+  contents: read
+concurrency:
+  group: settings-acceptance-v2-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  settings:
+    runs-on: ubuntu-latest
+    name: Settings API ${{ matrix.api }} ${{ matrix.shape }}
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 19, target: default, profile: 'Nexus One', shape: legacy-square, ram: 512M}
+          - {api: 21, target: default, profile: 'Nexus One', shape: phone, ram: 768M}
+          - {api: 28, target: android-wear, profile: wearos_small_round, shape: round, ram: 1536M}
+          - {api: 30, target: android-wear, profile: wearos_square, shape: square, ram: 1536M}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+          path: settings-baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build both Debug versions on the same disposable runner
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          test ! -e settings-baseline/local.properties
+          bash scripts/ci-prepare-sdk.sh
+          (cd settings-baseline && ./gradlew :app:assembleDebug)
+          ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # API 28 Wear has left the action's unbounded 'adb emu kill' running after
+      # a finished assertion. Use the repository's qookie-159 isolated-AVD pattern;
+      # only terminate the child emulator started here, keeping the test's exit status.
+      - name: Boot and exercise bounded Android 9 Wear AVD
+        if: matrix.api == 28
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/settings-avd"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager --install emulator 'system-images;android-28;android-wear;x86'
+          echo no | avdmanager create avd -n settings-round -k 'system-images;android-28;android-wear;x86' -d wearos_small_round
+          test -s "$ANDROID_AVD_HOME/settings-round.ini"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd settings-round -port 5556 -memory 1536 -cores 2 \
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot \
+            -camera-back none -camera-front none > "$RUNNER_TEMP/settings-round-emulator.log" 2>&1 &
+          pid=$!
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            kill -TERM "$pid" 2>/dev/null || true
+            for i in {1..12}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+            kill -KILL "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            exit "$status"
+          }
+          trap cleanup EXIT
+          deadline=$((SECONDS + 240))
+          until timeout -k 2 8 adb -s emulator-5556 shell getprop sys.boot_completed | grep -q 1; do
+            kill -0 "$pid"
+            (( SECONDS < deadline ))
+            sleep 2
+          done
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            timeout -k 2 8 adb -s emulator-5556 shell settings put global "$setting" 0
+          done
+          timeout -k 15 700 bash scripts/ui/settings-acceptance.sh 28 round
+      - uses: reactivecircus/android-emulator-runner@v2
+        if: matrix.api != 28
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          profile: ${{ matrix.profile }}
+          ram-size: ${{ matrix.ram }}
+          arch: x86
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
+          script: bash scripts/ui/settings-acceptance.sh ${{ matrix.api }} ${{ matrix.shape }}
+      - name: Compare matching screenshots (review the original PNGs for clipping)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow
+          mkdir -p settings-evidence/{before,after}
+          # Compare the five required like-for-like screens. Captured platform diagnostics
+          # remain separate evidence; their presence must not invent a new visual baseline.
+          for page in 100-home.png 150-home.png 180-home.png 100-search.png 100-player.png; do
+            cp "settings-evidence/before-$page" "settings-evidence/before/$page"
+            cp "settings-evidence/after-$page" "settings-evidence/after/$page"
+          done
+          python3 scripts/ui/visual-diff.py --baseline settings-evidence/before \
+            --current settings-evidence/after --out settings-evidence/diff
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path('settings-evidence/diff/summary.json').read_text())
+          expected = {'100-home', '150-home', '180-home', '100-search', '100-player'}
+          actual = {item['page'] for item in result['pages'] if item['status'] == 'OK'}
+          assert result.get('pillow') and actual == expected, (actual, expected)
+          PY
+      - name: Collect only offline settings screens and stage results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-${{ matrix.api }}-${{ matrix.shape }}
+          path: |
+            settings-evidence/*.png
+            settings-evidence/results.txt
+            settings-evidence/diff/
+          if-no-files-found: warn
+          retention-days: 7

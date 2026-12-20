@@ -33,9 +33,19 @@ for t in ('video','audio'):
 PY
 )
 # Diagnostic separate route, not mixed into paired direct measurements. No preexisting account needed.
-for lane in default old indexed indexed302; do
+lanes=(default old indexed indexed302 p2)
+if [[ "$api" != 19 ]]; then
+    # Two independent repetitions: source and IJK are recreated; the fixture requires
+    # actual pixels after the last rapid-seek target, not just a native acknowledgement.
+    lanes+=(p2rapid p2rapid)
+fi
+run=0
+for lane in "${lanes[@]}"; do
+    run=$((run + 1))
+    evidence="$out/$lane.txt"
+    if [[ "$lane" == p2rapid ]]; then evidence="$out/$lane-$run.txt"; fi
     adb shell am instrument -w -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
         -e vi "${spec[0]}" -e vx "${spec[1]}" -e ai "${spec[2]}" -e ax "${spec[3]}" \
-        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/$lane.txt"
-    grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$out/$lane.txt"
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"
+    grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$evidence"
 done

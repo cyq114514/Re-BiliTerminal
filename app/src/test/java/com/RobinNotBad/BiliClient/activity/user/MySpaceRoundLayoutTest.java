@@ -35,7 +35,7 @@ import java.util.regex.Pattern;
 /**
  * 「我的」圆形按钮版的布局回归（2026-12-05 复审 P1：Release 构建被 lint 阻断）。
  *
- * <p>12 张卡片里的名字标签都叫 {@code @id/btn_label}，这是刻意的——卡片容器 id 唯一，
+ * <p>13 张卡片里的名字标签都叫 {@code @id/btn_label}，这是刻意的——卡片容器 id 唯一，
  * 标签只在各自卡片子树内按 {@code card.findViewById} 取，从不在整页按 id 查找。
  * 但 Lint 只看「同一 id 声明多次」就报 {@code DuplicateIds}，{@code lintVitalRelease}
  * 会把 {@code assembleRelease} 判失败，而 CI 的 test-apk / release 两个 job 都跑它。
@@ -50,12 +50,12 @@ import java.util.regex.Pattern;
 public class MySpaceRoundLayoutTest {
 
     /** 圆形入口卡片数量（与 MySpaceActivity.applyRoundLabelVisibility 的数组一致） */
-    private static final int LABEL_COUNT = 12;
+    private static final int LABEL_COUNT = 13;
 
-    /** 12 个入口卡片的容器 id，与布局完全对应 */
+    /** 13 个入口卡片的容器 id，与布局完全对应 */
     private static final int[] CARD_IDS = {
             R.id.follow, R.id.watchlater, R.id.favorite, R.id.bangumi,
-            R.id.history, R.id.creative, R.id.vip, R.id.login_record,
+            R.id.history, R.id.blacklist, R.id.creative, R.id.vip, R.id.login_record,
             R.id.coin_log, R.id.exp_log, R.id.edit_sign, R.id.logout
     };
 
@@ -154,6 +154,6 @@ public class MySpaceRoundLayoutTest {
             assertFalse("入口名字重复：" + text + "（复制粘贴改漏了" + "）", names.contains(text));
             names.add(text);
         }
-        assertEquals("12 个入口的名字应各不相同", LABEL_COUNT, names.size());
+        assertEquals("13 个入口的名字应各不相同", LABEL_COUNT, names.size());
     }
 }

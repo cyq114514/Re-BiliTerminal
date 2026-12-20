@@ -178,6 +178,7 @@
             android:label="选择"
             android:screenOrientation="locked" />
         <activity android:name=".activity.settings.DashCoreExportActivity" android:exported="false" />
+        <activity android:name=".activity.settings.LogExportActivity" android:exported="false" />
         <activity
             android:name=".activity.player.PlayerActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
@@ -204,6 +205,11 @@
             android:name=".activity.player.AudioQueueActivity"
             android:exported="false"
             android:label="播放队列"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.player.AudioEffectActivity"
+            android:exported="false"
+            android:label="音效"
             android:screenOrientation="locked" />
         <service
             android:name=".service.AudioPlayerService"
@@ -429,6 +435,11 @@
             android:label="特殊登录"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.user.BlacklistActivity"
+            android:exported="false"
+            android:label="@string/blacklist_title"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.user.FollowUsersActivity"
             android:exported="false"
             android:label="关注"
@@ -551,6 +562,11 @@
             android:label="收藏夹列表"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.user.favorite.FavoriteAggregateActivity"
+            android:exported="false"
+            android:label="@string/favorite_aggregate_title"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.user.favorite.FavoriteFolderEditActivity"
             android:exported="false"
             android:label="编辑收藏夹"
@@ -640,6 +656,12 @@
             android:name=".activity.settings.AboutActivity"
             android:exported="false"
             android:label="关于"
+            android:screenOrientation="locked" />
+        <!-- 版本代号彩蛋页：只从关于页的入口卡片进入，不导出 -->
+        <activity
+            android:name=".activity.settings.VersionCodenameActivity"
+            android:exported="false"
+            android:label="@string/codename_page_label"
             android:screenOrientation="locked" />
         <activity
             android:name=".activity.settings.SupportSnapshotActivity"
@@ -802,6 +824,11 @@
             android:label="私信"
             android:screenOrientation="locked"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".activity.user.favorite.SubscriptionBrowseActivity"
+            android:exported="false"
+            android:label="@string/subscription_title"
+            android:screenOrientation="locked" />
         <activity
             android:name=".activity.user.favorite.FavouriteOpusListActivity"
             android:exported="false"

@@ -16,6 +16,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.TextView;
@@ -324,6 +325,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private boolean userSeeking = false;
     /** 缓存总时长文本（从 setProgressText 的 "当前/总" 中提取），供拖动落点复用同一格式。 */
     private String seekTotalText = "00:00";
+    /** 播放 tick 去重：每 250ms 推送同一组值时不再 setText/requestLayout/重建 drawable。 */
+    private Boolean lastPlaying = null;
+    private String lastProgressText = null;
+    private String lastOnlineText = null;
+    private boolean lastOnlineVisible = false;
+    private String lastBatteryText = null;
 
     private int plusTopAction = DEFAULT_PLUS_ACTION;
     private int plusBottomAction = DEFAULT_PLUS_ACTION_BOTTOM;
@@ -511,7 +518,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                 //仅在用户拖动时刷新：下方文字实时显示手指落点（"落点时间/总时长"），
                 //不再等松手才跳。播放 tick 触发的 fromUser=false 不处理，避免抖动。
                 if (fromUser) {
-                    textProgress.setText(StringUtil.toTime(p / 1000) + "/" + seekTotalText);
+                    String dragText = StringUtil.toTime(p / 1000) + "/" + seekTotalText;
+                    lastProgressText = dragText;   //同步去重缓存，松手后 tick 才不会把落点文字误判为"相同"而跳过刷新
+                    textProgress.setText(dragText);
                     requestLayout();
                 }
             }
@@ -1113,6 +1122,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
      * - DOWN 返回 false 放行轻点点击；真正滑动才返回 true 吞掉点击。
      */
     private void attachScrollGesture(View target) {
+        //按系统 scaledTouchSlop（随密度/界面缩放变化）判定滑动，避免高密度屏上轻点抖动被误判成滚动而吞掉点击。
+        final int touchSlop = Math.max(1, ViewConfiguration.get(getContext()).getScaledTouchSlop());
         target.setOnTouchListener((v, event) -> {
             if (!moreOpened) return false;
             int a = event.getActionMasked();
@@ -1125,7 +1136,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                 case MotionEvent.ACTION_MOVE:
                     if (scrollDownY < 0f) { scrollDownY = event.getRawY(); return false; }
                     float dy = event.getRawY() - scrollDownY;
-                    if (!scrollMoved && Math.abs(dy) < TOUCH_SLOP) return false;
+                    if (!scrollMoved && Math.abs(dy) < touchSlop) return false;
                     if (!scrollMoved) {
                         scrollMoved = true;
                         // 一旦确认为滚动，清掉可能残留的按压缩放，防止缩放动画与滚动叠加抖动
@@ -1155,8 +1166,6 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             return false;
         });
     }
-    private static final float TOUCH_SLOP = 6f;
-
     private void setScrollOffset(float value) {
         moreScroll = Math.min(moreScrollMax(), Math.max(0f, value));
         refreshMoreSlots();
@@ -1282,8 +1291,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         //否则 capR<capL 宽度被钳成 1px，点胶囊空白处不生效、只有点文字才触发。
         int capL = (int) (cx + orbitR * Math.cos(Math.toRadians(-116))) - capThick / 2;
         int capR = (int) (cx + orbitR * Math.cos(Math.toRadians(-64))) + capThick / 2;
-        int capT = (int) (cy + orbitR * Math.sin(Math.toRadians(-90))) - capThick;
-        int capB = (int) (cy + orbitR * Math.sin(Math.toRadians(-90))) + capThick;
+        //热区高度只跟随可见弧带的实际厚度（DCAP*scale），不再向上下各多扩一倍——
+        //否则点胶囊上下方的空白也会触发 capAction（默认=退出播放页）。
+        int capCenterY = (int) (cy + orbitR * Math.sin(Math.toRadians(-90)));
+        int capT = capCenterY - capThick / 2;
+        int capB = capCenterY + capThick / 2;
         placeRect(capHitArea, capL, capT, Math.max(1, capR - capL), Math.max(1, capB - capT));
         // 进度条 + 时间码 + 人数
         int barW = (int) (DBAR * 2 * scale);
@@ -1493,7 +1505,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         onlineShown = shown;
         textOnline.setVisibility(!isLocked && shown ? View.VISIBLE : View.GONE);
     }
-    public void setBattery(String s) { textBattery.setText(s); requestLayout(); }
+    public void setBattery(String s) {
+        if (s != null && s.equals(lastBatteryText)) return;
+        lastBatteryText = s;
+        textBattery.setText(s);
+        requestLayout();
+    }
     public void setProgressText(String s) {
         if (s == null) return;
         //缓存分母（总时长）：拖动时用它把落点拼成"落点/总时长"。
@@ -1502,14 +1519,21 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         if (slash >= 0 && slash < s.length() - 1) seekTotalText = s.substring(slash + 1);
         //拖动中播放 tick 仍会推送当前播放位置：此时不能覆盖手指落点文字
         if (userSeeking) return;
+        if (s.equals(lastProgressText)) return;   //播放 tick 每 250ms 重复同一进度时不重排
+        lastProgressText = s;
         textProgress.setText(s);
         requestLayout();
     }
     public void setOnline(String s) {
-        textOnline.setText(s);
         //人数是所有更新路径（初始化/播放tick/定时拉取）的汇聚点：每次刷新都按
         //「显示实时人数」开关与锁定态校正可见性，确保关闭开关后任何路径都无法把人数显示出来。
-        textOnline.setVisibility(!isLocked && onlineShown ? View.VISIBLE : View.GONE);
+        boolean visible = !isLocked && onlineShown;
+        if (s.equals(lastOnlineText) && visible == lastOnlineVisible
+                && textOnline.getVisibility() == (visible ? View.VISIBLE : View.GONE)) return;
+        lastOnlineText = s;
+        lastOnlineVisible = visible;
+        textOnline.setText(s);
+        textOnline.setVisibility(visible ? View.VISIBLE : View.GONE);
         requestLayout();
     }
 
@@ -1524,6 +1548,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public void clearHighEnergyData() { seekBar.clearHighEnergyData(); }
 
     public void setPlaying(boolean playing) {
+        if (lastPlaying != null && lastPlaying == playing) return;   //同一播放态不重复换图标/背景
+        lastPlaying = playing;
         //新版播放器样式：新版深色 glyph player_icon_pause/play，强调色圆底 player_play_bg
         btnPlay.setImageResource(playing ? R.drawable.player_icon_pause : R.drawable.player_icon_play);
         applyButtonVisual(btnPlay, ACT_PLAY);

@@ -177,6 +177,13 @@ public final class SettingsBackupUtil {
             if (sp == null) return -1;
             JSONObject types = root.optJSONObject(TYPES_KEY);
             SharedPreferences.Editor ed = sp.edit();
+            final boolean hasCatalog = root.has("third_sources_v1");
+            if (hasCatalog) {
+                Object catalog = root.get("third_sources_v1");
+                if (!(catalog instanceof String) || !com.RobinNotBad.BiliClient.source.SourceStore.canRestoreCatalog((String) catalog))
+                    return -1; // Never replace a working catalog with a mistyped/corrupt one.
+                if (root.has("third_sources_seeded_v1") && !(root.get("third_sources_seeded_v1") instanceof Boolean)) return -1;
+            }
             java.util.Iterator<String> keys = root.keys();
             int count = 0;
             int skipped = 0;
@@ -191,6 +198,18 @@ public final class SettingsBackupUtil {
                     continue;
                 }
                 Object v = root.get(key);
+                // Known settings win over stale or conflicting JSON type hints.
+                SettingSchema.Rule rule = SettingSchema.rule(key);
+                if (rule != null) {
+                    Object normalized = rule.normalize(key, v);
+                    if (normalized == null) {
+                        skipped++;
+                        continue;
+                    }
+                    SettingSchema.stage(ed, key, normalized);
+                    count++;
+                    continue;
+                }
                 //优先按导出时记录的真实类型恢复；旧备份没有元数据时用内置关键键表兜底。
                 String tag = types == null ? null : types.optString(key, null);
                 if (tag == null) tag = knownTag(key);
@@ -219,14 +238,19 @@ public final class SettingsBackupUtil {
             //保存类型快照供启动自愈；旧备份没有元数据则清掉过期快照
             if (types != null) ed.putString(SNAPSHOT_KEY, types.toString());
             else ed.remove(SNAPSHOT_KEY);
+            if (hasCatalog && !root.has("third_sources_seeded_v1")) ed.putBoolean("third_sources_seeded_v1", true);
             ed.apply();
+            if (hasCatalog) {
+                com.RobinNotBad.BiliClient.source.SourceStore.invalidateCache();
+                com.RobinNotBad.BiliClient.source.SourceManager.get().resetCatalogState();
+            }
             if (skippedOut != null && skippedOut.length > 0) skippedOut[0] = skipped;
             Logu.d("设置导入", "已导入 " + count + " 项（含类型元数据 "
                     + (types == null ? "无" : "有") + "），跳过无对应项 " + skipped
                     + (skippedKeys.isEmpty() ? "" : "：" + skippedKeys));
             return count;
         } catch (Throwable t) {
-            Logu.e("导入设置失败", String.valueOf(t));
+            Logu.e("导入设置失败", t.getClass().getSimpleName());
             return -1;
         }
     }
@@ -256,7 +280,8 @@ public final class SettingsBackupUtil {
     private static final java.util.Set<String> VALID_EXACT_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
             "_uuid", "api_retry_interval_seconds", "api_retry_max_times", "app_version_last",
             "async_inflate_enable", "audio_fast_load", "audio_fast_load_asked", "audio_lyric_netease_enable",
-            "audio_playback_speed", "auto_refresh_on_enter", "avatar", "b_lsid", "b_nut",
+            "audio_playback_speed", "audio_eq_enabled", "audio_eq_preset", "audio_eq_custom_bands",
+            "audio_loudness_boost", "auto_refresh_on_enter", "avatar", "b_lsid", "b_nut",
             "back_disable", "bangumi_show_recommend", "battery_low_alert_enable",
             "battery_low_threshold", "bgm_base_mode", "bgm_image_proxy", "bili_ticket",
             "bili_ticket_expires", "buvid3", "buvid4", "buvid_fp", "cookies", "copy_enable",
@@ -265,6 +290,7 @@ public final class SettingsBackupUtil {
             "dev_catgirl_apikey", "dev_download_old", "dev_jsonerr_detailed", "dev_logd",
             "dev_logi", "dev_logv", "dev_player_rotate_software", "dev_recyclererr_detailed",
             "dev_test_link", "developer", "diag_readback", "dialog_cancel_on_touch_outside",
+            "myspace_menu_sections", "composer_quick_phrases",
             "disclaimer_shown", "dpi", "dynamic_update_baseline", "dynamic_update_check_enable",
             "dynamic_update_num", "egg_seen_count", "episode_progress_cleared_v6", "fav_notice",
             "fav_single", "first_play", "first_videoinfo", "follow_group_mode",
@@ -378,7 +404,7 @@ public final class SettingsBackupUtil {
     /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。包可见供护栏测试调用。 */
     static boolean isValidKey(String key) {
         if (key == null || CrashReportUtil.isDeviceConsentKey(key)) return false;
-        if (VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
+        if (SettingSchema.rule(key) != null || VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
         for (String p : VALID_KEY_PREFIXES) if (key.startsWith(p)) return true;
         return false;
     }
@@ -426,6 +452,15 @@ public final class SettingsBackupUtil {
                 String key = e.getKey();
                 Object v = e.getValue();
                 if (SNAPSHOT_KEY.equals(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
+                SettingSchema.Rule rule = SettingSchema.rule(key);
+                if (rule != null) {
+                    Object normalized = rule.normalize(key, v);
+                    if (normalized != null && !normalized.equals(v)) {
+                        if (ed == null) ed = sp.edit();
+                        SettingSchema.stage(ed, key, normalized);
+                    }
+                    continue;
+                }
                 String tag = types == null ? null : types.optString(key, null);
                 if (tag == null) tag = knownTag(key);
                 if (tag == null || !(v instanceof Number)) continue;

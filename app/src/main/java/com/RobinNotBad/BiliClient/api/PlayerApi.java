@@ -396,12 +396,23 @@ public class PlayerApi {
             getBangumi(data, IjkBackend.dashEnabled(), true, NetWorkUtil::getJson);
             return;
         }
+        fetchOnlineUgc(data, exactQuality, allowUncheckedDecoder, IjkBackend.dashEnabled(),
+                android.os.Build.VERSION.SDK_INT, PlayerApi::fetchVideoPlayUrl);
+    }
+
+    static void fetchOnlineUgc(PlayerData data, int exactQuality, boolean allowUncheckedDecoder,
+                               boolean dashEnabled, int sdk, VideoRequest request)
+            throws IOException, JSONException {
         if (data.dashData != null) clearDash(data);
-        if (prepareVideoDash(data, IjkBackend.dashEnabled())) {
+        if (prepareVideoDash(data, dashEnabled)) {
             try {
-                getVideoDash(data, 4048, true);
+                PlayUrlData response = getVideoDash(data, 4048, true, false, request);
                 if (data.dashData == null) return; // getVideoDash already obtained durl
-                if (selectOnlineDashTracks(data, exactQuality, allowUncheckedDecoder)) return;
+                if (!preferSingleFileForLegacyPreview(response, exactQuality, sdk)) {
+                    if (selectOnlineDashTracks(data, exactQuality, allowUncheckedDecoder)) return;
+                } else {
+                    Logu.i("player", "旧安卓：服务端标记为试看，使用单文件播放");
+                }
             } catch (PlaybackQualityUnavailable unavailable) {
                 throw unavailable;
             } catch (IOException | JSONException | RuntimeException unavailable) {
@@ -413,7 +424,16 @@ public class PlayerApi {
                 data.qn = data.requestedQn = exactQuality;
             }
         }
-        getVideo(data, false);
+        getVideo(data, false, request);
+    }
+
+    static boolean preferSingleFileForLegacyPreview(PlayUrlData response, int exactQuality, int sdk) {
+        if (sdk > android.os.Build.VERSION_CODES.LOLLIPOP_MR1 || exactQuality > 0
+                || response == null || response.accept_description == null) return false;
+        for (String description : response.accept_description) {
+            if (description != null && "试看".equals(description.trim())) return true;
+        }
+        return false;
     }
 
     static boolean prepareVideoDash(PlayerData data, boolean enabled) {
@@ -586,8 +606,8 @@ public class PlayerApi {
         return data.qn > 0 && data.actualQn == data.qn && !data.videoUrls.isEmpty();
     }
 
-    private static void getVideoDash(PlayerData playerData, int fnval, boolean fourK,
-                                     boolean exactDownloadQuality, VideoRequest request) throws IOException, JSONException {
+    private static PlayUrlData getVideoDash(PlayerData playerData, int fnval, boolean fourK,
+                                            boolean exactDownloadQuality, VideoRequest request) throws IOException, JSONException {
         if (exactDownloadQuality) {
             // Never allow a reused request to supply a previous candidate for this exact-quality check.
             clearDash(playerData);
@@ -606,7 +626,7 @@ public class PlayerApi {
             if (exactDownloadQuality) {
                 if (!selectExactDownloadVideo(playerData)) {
                     getExactSingleFileForDownload(playerData, request);
-                    return;
+                    return data;
                 }
             } else {
                 DashVideoStream vs = playerData.dashData.getVideoStream(playerData.qn);
@@ -624,7 +644,7 @@ public class PlayerApi {
                 // The queued DASH job promises playable audio+video; only a verified muxed
                 // single file may replace the pair when the manifest has no usable audio.
                 getExactSingleFileForDownload(playerData, request);
-                return;
+                return data;
             }
             //解析层曾经"静默成功"：dash 字段在、但流全空（Gson 字段名对不上），
             //调用方拿到 null 只会提示"没有可用的音频流"，把解析 bug 伪装成内容问题
@@ -633,7 +653,7 @@ public class PlayerApi {
         } else {
             if (exactDownloadQuality) getExactSingleFileForDownload(playerData, request);
             else loadVideo(playerData, true, request);
-            return;
+            return data;
         }
 
         //last_play_cid/last_play_time 是 aid 级"上次播放"数据：进度只属于 last_play_cid 那一P。
@@ -650,6 +670,7 @@ public class PlayerApi {
             for (int i = 0; i < qnValueList.length; i++) qnValueList[i] = data.accept_quality.get(i);
             playerData.qnStrList = qnStrList; playerData.qnValueList = qnValueList;
         }
+        return data;
     }
 
     private static void getExactSingleFileForDownload(PlayerData data, VideoRequest request)

@@ -6,9 +6,11 @@ import android.os.Bundle;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.util.DashCoreTrace;
+import com.RobinNotBad.BiliClient.activity.player.AudioEffectActivity;
 import com.RobinNotBad.BiliClient.activity.player.PlayerSubtitlePreference;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
+import com.RobinNotBad.BiliClient.service.dash.IndexedDashCore;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.FixedPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.SegmentSkipController;
@@ -136,6 +138,9 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                         + "最多占用 80MB 本地空间，超出后自动清理最久没听的；关掉后不占用空间，但加载变慢",
                 "true"));
 
+        sectionList.add(new SettingSection("open", "听歌音效", AudioEffectActivity.class.getName(),
+                "均衡器预设/自定义五段增益、响度增强（100%/125%/150%）；只影响收藏夹听歌，"
+                        + "设备不支持系统音效时自动降级为原声/100%，不影响播放", ""));
         sectionList.add(new SettingSection("switch", "网易云歌词兜底", SharedPreferencesUtil.AUDIO_LYRIC_NETEASE,
                 "只在找不到 B 站字幕时把从标题提取的歌曲关键词发送给网易云音乐查询歌词。"
                         + "关闭后不再发起新的网易云查询，仍可使用已保存的歌词。",
@@ -153,12 +158,19 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
 
         sectionList.add(new SettingSection("title", "解码与渲染", "", "", ""));
         sectionList.add(new SettingSection("switch", "启用 DASH 播放", IjkBackend.DASH_KEY,
-                "默认开启，供普通视频和番剧使用。遇到播放异常可关闭，改用 MP4。",
+                "默认关闭。手动开启后，普通视频和番剧可使用 DASH；遇到播放异常可关闭，改用 MP4。",
                 String.valueOf(IjkBackend.dashDefault())));
         sectionList.add(new SettingSection("choose_dialog", "DASH 实现", IjkBackend.DASH_ENGINE_KEY,
                 "默认使用新版。仅在启用 DASH 后生效，重新打开视频后应用。",
                 String.valueOf(IjkBackend.DASH_ENGINE_DEFAULT),
                 new String[]{"原版 DASH", "新版 DASH（索引分段）"}));
+        if (IndexedDashCore.isParallelSupported(Build.VERSION.SDK_INT)) {
+            sectionList.add(new SettingSection("switch", "音视频并行请求与预读取（实验性）", DashCoreTrace.KEY_PARALLEL,
+                    "仅新版 DASH 有效。起播和历史续播会同时读取一小段音视频；手动跳转沿用原有读取方式。重新打开视频生效。", "false"));
+        } else {
+            sectionList.add(new SettingSection("text", "音视频并行请求与预读取", "",
+                    "音视频并行请求与预读取：Android 4.4 暂不支持，仍可使用新版 DASH 播放。", ""));
+        }
         sectionList.add(new SettingSection("switch", "记录 DASH 诊断", DashCoreTrace.KEY_DIAGNOSTICS,
                 "默认关闭。开启后，下次播放起会在本机记录请求状态、缓冲和首帧耗时，不包含播放地址或账号信息。", "false"));
         sectionList.add(new SettingSection("open", "导出 DASH 诊断", DashCoreExportActivity.class.getName(),

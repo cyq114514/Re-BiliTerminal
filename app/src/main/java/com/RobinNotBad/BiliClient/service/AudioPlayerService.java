@@ -39,6 +39,11 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.audio.AudioEffectPrefs;
+import com.RobinNotBad.BiliClient.util.audio.AudioEqController;
+import com.RobinNotBad.BiliClient.util.audio.AudioEqPreset;
+import com.RobinNotBad.BiliClient.util.audio.AudioLoudnessController;
+import com.RobinNotBad.BiliClient.util.audio.AudioLoudnessPolicy;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -140,6 +145,18 @@ public class AudioPlayerService extends Service {
      * 外部拿不到（用户反馈 2026-11-07：听歌页也要能长按调出无极调音）
      */
     private volatile IjkMediaPlayer currentPlayer;
+    /** 当前播放实例的音频会话 id（onPrepared 时取得；0=未就绪/已释放）。 */
+    private volatile int currentAudioSessionId = 0;
+    /** 听歌音效控制器：整个服务生命周期复用，切歌/释放时销毁重绑。 */
+    private final AudioEqController eqController = new AudioEqController();
+    private final AudioLoudnessController loudnessController = new AudioLoudnessController();
+
+    /** 设备音效支持状态（供音效页展示；未知=未尝试，OK=已应用，UNAVAILABLE=设备不支持已降级）。 */
+    public static final int SUPPORT_UNKNOWN = 0;
+    public static final int SUPPORT_OK = 1;
+    public static final int SUPPORT_UNAVAILABLE = -1;
+    private static volatile int eqSupportState = SUPPORT_UNKNOWN;
+    private static volatile int loudnessSupportState = SUPPORT_UNKNOWN;
     //支持多个 UI 同时监听（全屏页 + 队列页）
     private static final List<Listener> sListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
     /**
@@ -332,6 +349,38 @@ public class AudioPlayerService extends Service {
         } catch (Throwable t) {
             Logu.e(TAG, "套用音量增益失败: " + t);
         }
+    }
+
+    public static int getEqSupportState() {
+        return eqSupportState;
+    }
+
+    public static int getLoudnessSupportState() {
+        return loudnessSupportState;
+    }
+
+    /**
+     * 音效设置变更后立刻套到当前播放实例（音效页点击时调用）。
+     * 解析中/无播放器时不操作：下一次 onPrepared 会按最新偏好自动套用；
+     * 设备不支持时控制器内部安全降级并更新支持状态，不影响播放。
+     */
+    public static void refreshAudioEffects() {
+        AudioPlayerService s = sInstance;
+        if (s == null || s.destroyed || s.mainHandler == null) return;
+        s.mainHandler.post(() -> {
+            if (s.destroyed) return;
+            IjkMediaPlayer mp = s.player;
+            if (mp == null) return;
+            int sessionId = s.currentAudioSessionId;
+            if (sessionId <= 0) {
+                try {
+                    sessionId = mp.getAudioSessionId();
+                    s.currentAudioSessionId = sessionId;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (sessionId > 0) s.applyAudioEffects(sessionId);
+        });
     }
 
     /**
@@ -1044,6 +1093,15 @@ public class AudioPlayerService extends Service {
                 } catch (Throwable t) {
                     Logu.e(TAG, "套用倍速失败: " + t);
                 }
+                //听歌音效：均衡器/响度增强绑定到本实例的音频会话，放在 start 前应用避免起播音量跳变。
+                //切歌/重建播放器都会重新走这里，按持久化偏好恢复；不支持时控制器内部静默降级。
+                try {
+                    int sessionId = mediaPlayer.getAudioSessionId();
+                    currentAudioSessionId = sessionId;
+                    applyAudioEffects(sessionId);
+                } catch (Throwable t) {
+                    Logu.e(TAG, "套用听歌音效失败: " + t);
+                }
                 try {
                     mediaPlayer.start();
                 } catch (Throwable t) {
@@ -1680,8 +1738,48 @@ public class AudioPlayerService extends Service {
         }
     }
 
+    private void applyAudioEffects(int sessionId) {
+        boolean eqEnabled = AudioEffectPrefs.isEqEnabled();
+        AudioEqPreset preset = AudioEffectPrefs.getPreset();
+        int[] custom = AudioEffectPrefs.getCustomBands();
+        boolean eqApplied = eqController.attach(sessionId, eqEnabled, preset, custom);
+        if (sessionId > 0 && eqEnabled && preset != AudioEqPreset.ORIGINAL) {
+            eqSupportState = eqApplied ? SUPPORT_OK : SUPPORT_UNAVAILABLE;
+        }
+        int boostMb = AudioLoudnessPolicy.boostMillibels(AudioEffectPrefs.getLoudnessBoostPercent());
+        boolean loudApplied = loudnessController.attach(sessionId, boostMb);
+        if (sessionId > 0 && boostMb > 0) {
+            loudnessSupportState = loudApplied ? SUPPORT_OK : SUPPORT_UNAVAILABLE;
+        }
+    }
+
+    /** 少数设备 onPrepared 时 audioSessionId 仍是 0：进度轮询里补一次获取并应用，避免音效永远不生效。 */
+    private void retryAudioEffectAttachIfNeeded() {
+        if (currentAudioSessionId > 0 || !prepared) return;
+        IjkMediaPlayer mp = player;
+        if (mp == null) return;
+        try {
+            int sessionId = mp.getAudioSessionId();
+            if (sessionId > 0) {
+                currentAudioSessionId = sessionId;
+                applyAudioEffects(sessionId);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseAudioEffects() {
+        currentAudioSessionId = 0;
+        eqSupportState = SUPPORT_UNKNOWN;
+        loudnessSupportState = SUPPORT_UNKNOWN;
+        eqController.release();
+        loudnessController.release();
+    }
+
     private void releasePlayer() {
         cancelStartupWatchdog();
+        //先释放上一实例的音效（绑在旧 audioSessionId 上），新实例 prepared 时会重新创建并套用偏好
+        releaseAudioEffects();
         IjkMediaPlayer mp = player;
         player = null;
         prepared = false;
@@ -1852,6 +1950,7 @@ public class AudioPlayerService extends Service {
                 //通知降频到 2 秒，避免每秒重建通知导致通知栏/锁屏卡顿
                 mainHandler.post(() -> {
                     if (destroyed) return;
+                    retryAudioEffectAttachIfNeeded();
                     refreshNotification();
                     updateMediaSession();
                     notifyState();

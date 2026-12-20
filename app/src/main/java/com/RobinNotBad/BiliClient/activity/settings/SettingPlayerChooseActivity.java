@@ -116,8 +116,7 @@ public class SettingPlayerChooseActivity extends BaseActivity {
                 return;
             }
         }
-        //存的值不在档位表里时，回退成跟随全局，避免界面显示空白
-        SharedPreferencesUtil.putInt(key, -1);
+        // Display fallback only. Opening settings must never overwrite a stored preference.
         label.setText("跟随全局");
     }
 

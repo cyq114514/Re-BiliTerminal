@@ -42,7 +42,7 @@ public class MySpaceActivity extends InstanceActivity {
 
     private ImageView userAvatar;
     private TextView userName, userFans, userExp;
-    private MaterialCardView myInfo, follow, watchLater, favorite, bangumi, history, creative, vip, loginRecord, coinLog, expLog, editSign, logout;
+    private MaterialCardView myInfo, follow, watchLater, favorite, bangumi, history, blacklist, creative, vip, loginRecord, coinLog, expLog, editSign, logout;
 
     private final Map<String, MaterialCardView> entryCards = new LinkedHashMap<>();
     private final Map<MaterialCardView, ViewGroup> originalParents = new LinkedHashMap<>();
@@ -51,6 +51,7 @@ public class MySpaceActivity extends InstanceActivity {
     private final List<View> addedViews = new ArrayList<>();
     private LinearLayout entriesRoot;
     private String appliedSections = "";
+    private int columns;
 
     private boolean confirmLogout = false;
     private UserInfo currentUserInfo;
@@ -62,7 +63,8 @@ public class MySpaceActivity extends InstanceActivity {
         super.onCreate(savedInstanceState);
 
         //界面设置「我的页圆形按钮」：开启时用圆形网格版布局（所有 id 一致，下方逻辑无需改）。
-        int layoutId = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MYSPACE_ROUND_BUTTONS, false)
+        columns = SharedPreferencesUtil.mySpaceColumns();
+        int layoutId = columns != 1
                 ? R.layout.activity_myspace_round : R.layout.activity_myspace;
         asyncInflate(layoutId, (layoutView, resId) -> {
             Log.e("debug", "进入个人页");
@@ -78,6 +80,7 @@ public class MySpaceActivity extends InstanceActivity {
             favorite = findViewById(R.id.favorite);
             bangumi = findViewById(R.id.bangumi);
             history = findViewById(R.id.history);
+            blacklist = findViewById(R.id.blacklist);
             creative = findViewById(R.id.creative);
             vip = findViewById(R.id.vip);
             loginRecord = findViewById(R.id.login_record);
@@ -110,6 +113,8 @@ public class MySpaceActivity extends InstanceActivity {
             favorite.setOnClickListener(view -> startActivity(new Intent(MySpaceActivity.this, FavoriteFolderListActivity.class)));
             bangumi.setOnClickListener(view -> startActivity(new Intent(MySpaceActivity.this, FollowingBangumisActivity.class)));
             history.setOnClickListener(view -> startActivity(new Intent(MySpaceActivity.this, HistoryActivity.class)));
+
+            blacklist.setOnClickListener(view -> startActivity(new Intent(this, BlacklistActivity.class)));
 
             creative.setOnClickListener(view -> startActivity(new Intent(MySpaceActivity.this, CreativeCenterActivity.class)));
             if (!SharedPreferencesUtil.getBoolean("creative_enable", true))
@@ -154,13 +159,19 @@ public class MySpaceActivity extends InstanceActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // MenuActivity can keep this page in the stack with REORDER_TO_FRONT.
+        // Re-inflate the appropriate layout when returning after changing the selector.
+        if (columns != 0 && columns != SharedPreferencesUtil.mySpaceColumns()) {
+            recreate();
+            return;
+        }
         applyEntrySections();
         updateTipsHeader();
     }
 
     private void initEntrySections() {
         MaterialCardView[] cards = {follow, watchLater, favorite, bangumi, history, creative,
-                vip, loginRecord, coinLog, expLog, editSign};
+                vip, loginRecord, coinLog, expLog, editSign, blacklist};
         if (!(myInfo.getParent() instanceof LinearLayout)) return;
         entriesRoot = (LinearLayout) myInfo.getParent();
         for (int i = 0; i < cards.length; i++) {
@@ -169,6 +180,20 @@ public class MySpaceActivity extends InstanceActivity {
             rememberEntryParent(card);
         }
         rememberEntryParent(logout);
+        // Use the original inflated cards, preserving click listeners, visibility and IDs.
+        // Existing list/three-column defaults stay in XML. Repack only the new two-column mode.
+        if (columns == 2) {
+            appliedSections = null;
+            for (LinearLayout row : roundRows) row.setVisibility(View.GONE);
+            for (MaterialCardView card : originalParents.keySet()) {
+                TextView label = card.findViewById(R.id.btn_label);
+                card.setContentDescription(label.getText());
+                label.setSingleLine(false);
+                label.setHorizontallyScrolling(false);
+                label.setEllipsize(null);
+                label.setFocusable(false);
+            }
+        }
     }
 
     private void rememberEntryParent(MaterialCardView card) {
@@ -192,7 +217,7 @@ public class MySpaceActivity extends InstanceActivity {
         addedViews.clear();
         for (MaterialCardView card : originalParents.keySet()) detach(card);
 
-        if (saved.isEmpty()) {
+        if (saved.isEmpty() && columns != 2) {
             for (Map.Entry<MaterialCardView, ViewGroup> entry : originalParents.entrySet()) {
                 MaterialCardView card = entry.getKey();
                 entry.getValue().addView(card, originalParams.get(card));
@@ -203,11 +228,17 @@ public class MySpaceActivity extends InstanceActivity {
 
         MySpaceSections sections = MySpaceSections.decode(saved);
         int placed = 0;
+        LinearLayout pair = null;
         for (String key : sections.primary) {
             MaterialCardView card = entryCards.get(key);
             if (card == null || card.getVisibility() == View.GONE) continue;
-            ViewGroup parent = roundRows.isEmpty() ? entriesRoot : roundRows.get(placed / 3);
-            parent.addView(card, originalParams.get(card));
+            if (columns == 2) {
+                if (placed % 2 == 0) pair = addPairRow();
+                pair.addView(card, originalParams.get(card));
+            } else {
+                ViewGroup parent = roundRows.isEmpty() ? entriesRoot : roundRows.get(placed / 3);
+                parent.addView(card, originalParams.get(card));
+            }
             placed++;
         }
         for (LinearLayout row : roundRows)
@@ -230,10 +261,19 @@ public class MySpaceActivity extends InstanceActivity {
         } else {
             LinearLayout logoutRow = new LinearLayout(this);
             logoutRow.setGravity(Gravity.CENTER_HORIZONTAL);
-            logoutRow.setWeightSum(3f);
+            logoutRow.setWeightSum(columns);
             logoutRow.addView(logout, originalParams.get(logout));
             addTrailingView(logoutRow);
         }
+    }
+
+    private LinearLayout addPairRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_HORIZONTAL);
+        row.setWeightSum(2f);
+        addTrailingView(row);
+        return row;
     }
 
     private void addTrailingView(View view) {
@@ -293,7 +333,7 @@ public class MySpaceActivity extends InstanceActivity {
     /** 圆形按钮版：按界面设置控制每个按钮下方名字是否显示；长名字由 MarqueeTextView 滚动。 */
     private void applyRoundLabelVisibility() {
         boolean show = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MYSPACE_SHOW_LABELS, true);
-        MaterialCardView[] cards = {follow, watchLater, favorite, bangumi, history, creative,
+        MaterialCardView[] cards = {follow, watchLater, favorite, bangumi, history, blacklist, creative,
                 vip, loginRecord, coinLog, expLog, editSign, logout};
         for (MaterialCardView card : cards) {
             if (card == null) continue;
