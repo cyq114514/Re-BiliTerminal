@@ -51,6 +51,9 @@ android {
                 : (project.hasProperty('kitkatIjkTest')
                    ? "com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest"
                    : "androidx.test.runner.AndroidJUnitRunner")
+        if (project.hasProperty('mySpaceGridTest')) {
+            testInstrumentationRunner "com.RobinNotBad.BiliClient.ui.MySpaceGridAcceptance"
+        }
 
         // NDK 27 不再提供 API 19 的 sysroot：LAME 只用基础 libc，用 21 编即可（minSdk 仍 19）
         externalNativeBuild {
