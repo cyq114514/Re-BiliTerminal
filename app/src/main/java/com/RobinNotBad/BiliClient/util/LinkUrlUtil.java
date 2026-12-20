@@ -36,7 +36,49 @@ public class LinkUrlUtil {
     public static final Pattern CV_PATTERN = Pattern.compile("cv\\d{1,10}");
     public static final Pattern UID_PATTERN = Pattern.compile("^(?i)uid\\d+$");
 
+    /** 音频区单曲链接：https://www.bilibili.com/audio/au12023（www/m/裸域均可）；歌单 am 不再处理 */
+    private static final Pattern AUDIO_PATH_PATTERN = Pattern.compile("/audio/(au)(\\d+)");
+    /** App 深链：bilibili://music/detail/<auid> */
+    private static final Pattern MUSIC_SCHEME_PATTERN = Pattern.compile("^bilibili://music/detail/(\\d+)");
+
+    /**
+     * 识别并处理音乐链接（au 单曲），命中返回 true。
+     * 评论、简介、私信、动态里点链接最终都走 {@link #handleWebURL}，这里统一收口。
+     */
+    public static boolean handleAudioLink(Context context, String rawText) {
+        if (context == null || rawText == null) return false;
+        String text = rawText.trim();
+        if (text.isEmpty()) return false;
+        try {
+            Matcher scheme = MUSIC_SCHEME_PATTERN.matcher(text);
+            if (scheme.find()) {
+                long id = Long.parseLong(scheme.group(1));
+                TerminalContext.getInstance().enterAudioPage(context, id);
+                return true;
+            }
+            String normalized = text;
+            if (normalized.startsWith("//")) normalized = "https:" + normalized;
+            else if (!normalized.contains("://")) normalized = "https://" + normalized;
+            URL url = new URL(normalized);
+            String host = url.getHost();
+            if (host == null) return false;
+            host = host.toLowerCase(java.util.Locale.US);
+            if (!(host.equals("bilibili.com") || host.endsWith(".bilibili.com"))) return false;
+            String path = url.getPath();
+            if (path == null) return false;
+            Matcher m = AUDIO_PATH_PATTERN.matcher(path);
+            if (!m.find()) return false;
+            long id = Long.parseLong(m.group(2));
+            TerminalContext.getInstance().enterAudioPage(context, id);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static void handleWebURL(Context context, String text) {
+        if (text == null) return;
+        if (handleAudioLink(context, text)) return;
         try {
             //无协议前缀的链接统一按 https 补全：解析出的 b23.tv 短链随后会带着登录 Cookie 请求，走明文没有必要
             text = (text.startsWith("http://") || text.startsWith("https://") ? text : (text.startsWith("//") ? "https:" + text : "https://" + text));
@@ -128,6 +170,18 @@ public class LinkUrlUtil {
     }
 
     public static void handleId(Context context, String text) {
+        if (text != null) {
+            String trimmed = text.trim();
+            try {
+                Matcher audioId = Pattern.compile("(?i)^au(\\d+)$").matcher(trimmed);
+                if (audioId.find()) {
+                    long id = Long.parseLong(audioId.group(1));
+                    TerminalContext.getInstance().enterAudioPage(context, id);
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+        }
         Pair<String, Integer> parse = parseId(text);
         if (parse != null) {
             String val = parse.first;

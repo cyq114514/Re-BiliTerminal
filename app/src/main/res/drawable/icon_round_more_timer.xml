@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 圆屏「更多」页：定时关闭（时钟） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,6.5 A7,7 0 1 0 12,20.5 A7,7 0 1 0 12,6.5 Z M12,9.5 L12,13.5 L14.4,15.5 M9.5,2.5 L14.5,2.5" />
+</vector>

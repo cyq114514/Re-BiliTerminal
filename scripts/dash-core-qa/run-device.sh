@@ -32,6 +32,14 @@ for t in ('video','audio'):
   print(x[t][k])
 PY
 )
+# Same offline AU link -> Activity -> IJK pipeline on API 19/21/28, no external accounts or APIs.
+adb push "$priv/media/audio.mp4" /data/local/tmp/rebili-au-qa.mp4 >/dev/null
+adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-au-qa.mp4 > files/au-qa.mp4'"
+for shape in square round; do
+    adb shell am instrument -w -e musicFixture "$shape" -e expectedSdk "$api" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/au-$shape.txt"
+    grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"
+done
 # Real ordinary-UGC PlayerActivity on the pre-Marshmallow native single-file path.
 if [[ "$api" == 19 || "$api" == 21 ]]; then
     ffmpeg -nostdin -loglevel error -i "$priv/media/video.mp4" -i "$priv/media/audio.mp4" -map 0:v -map 1:a \

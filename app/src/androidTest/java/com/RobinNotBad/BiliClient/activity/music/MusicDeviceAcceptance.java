@@ -1,0 +1,137 @@
+package com.RobinNotBad.BiliClient.activity.music;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.GetIntentActivity;
+import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.net.InetAddress;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import okhttp3.*;
+import okhttp3.mockwebserver.*;
+import okio.Buffer;
+import tv.danmaku.ijk.media.player.IjkMediaPlayer;
+
+/** Test APK only: genuine deep link, API parser, Activity UI, candidate recovery, loopback proxy and IJK. */
+public final class MusicDeviceAcceptance {
+    private static final String ISSUED="https://au-fixture.bilivideo.com/";
+    static MockWebServer origin;
+    static volatile FixturePage opened;
+    static final AtomicInteger remaps=new AtomicInteger();
+    public static final class FixturePage extends MusicPlayerActivity {
+        @Override protected void onCreate(Bundle b) { super.onCreate(b); opened=this; }
+        @Override protected DashPlaybackProxy openMediaProxy(String selected) throws IOException {
+            if (!(ISSUED+"first").equals(selected) && !(ISSUED+"second").equals(selected))
+                throw new AssertionError("unexpected resolved AU address");
+            remaps.incrementAndGet();
+            // Only this single destination is replaced, after production code has parsed it.
+            return super.openMediaProxy(origin.url("/"+selected.substring(ISSUED.length())).toString());
+        }
+    }
+    private static Field field(Class<?> c,String n) throws Exception {
+        Field f=c.getDeclaredField(n); f.setAccessible(true); return f;
+    }
+    private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
+
+    public static String run(Instrumentation inst,Bundle args) throws Exception {
+        int api=Build.VERSION.SDK_INT;String shape=args.getString("musicFixture");
+        check(api==Integer.parseInt(args.getString("expectedSdk")),"wrong API");
+        final boolean round="round".equals(shape);
+        Context ctx=inst.getTargetContext();
+        Buffer track=new Buffer();
+        try(FileInputStream stream=new FileInputStream(new File(ctx.getFilesDir(),"au-qa.mp4"))) {
+            track.readFrom(stream);
+        }
+        check(track.size()>0 && track.size()<4*1024*1024,"invalid fixture");
+        origin=new MockWebServer();opened=null;remaps.set(0);
+        AtomicInteger first=new AtomicInteger(),second=new AtomicInteger(),leaks=new AtomicInteger();
+        origin.setDispatcher(new okhttp3.mockwebserver.Dispatcher(){
+            @Override public MockResponse dispatch(RecordedRequest request){
+                if (request.getHeader("Cookie")!=null || request.getHeader("Authorization")!=null) leaks.incrementAndGet();
+                if ("/first".equals(request.getPath())) {
+                    first.incrementAndGet(); return new MockResponse().setResponseCode(403);
+                }
+                if (!"/second".equals(request.getPath())) return new MockResponse().setResponseCode(404);
+                second.incrementAndGet();
+                Buffer body=track.clone();long size=body.size(),start=0;
+                String range=request.getHeader("Range");
+                MockResponse r=new MockResponse().setHeader("Accept-Ranges","bytes");
+                if(range!=null && range.matches("bytes=[0-9]+-[0-9]*")) {
+                    start=Long.parseLong(range.substring(6,range.indexOf('-')));
+                    if(start>=size) return new MockResponse().setResponseCode(416);
+                    try {body.skip(start);} catch(java.io.EOFException e){throw new AssertionError(e);}
+                    r.setResponseCode(206).setHeader("Content-Range","bytes "+start+"-"+(size-1)+"/"+size);
+                }
+                return r.setHeader("Content-Type","audio/mp4").setBody(body);
+            }
+        });
+        origin.start(InetAddress.getByName("127.0.0.1"),0);
+        @SuppressWarnings("unchecked")
+        AtomicReference<OkHttpClient> slot=(AtomicReference<OkHttpClient>)field(NetWorkUtil.class,"INSTANCE").get(null);
+        OkHttpClient old=slot.getAndSet(new OkHttpClient.Builder().addInterceptor(chain->{
+            String path=chain.request().url().encodedPath();
+            String data=path.endsWith("/web/song/info")?"{\"id\":123456,\"title\":\"Fixture song\",\"duration\":8}":
+                    path.endsWith("/web/url")?"{\"cdns\":[\""+ISSUED+"first\",\""+ISSUED+"second\"]}":
+                    path.endsWith("/web/song/lyric")?"\"[00:00.00]fixture line\"":"null";
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
+                    .message("offline").body(ResponseBody.create(MediaType.parse("application/json"),"{\"code\":0,\"data\":"+data+"}")).build();
+        }).build());
+        SharedPreferences prefs=ctx.getSharedPreferences("default",Context.MODE_PRIVATE);
+        java.util.Map<String,?> prior=prefs.getAll();
+        try {
+            check(prefs.edit().putBoolean(ScreenProfile.KEY_ROUND_ENABLED,round)
+                    .putString(ScreenProfile.KEY_MODE,round?"round":"square").commit(),"save shape");
+            ctx.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("bilibili://music/detail/123456"))
+                    .setClass(ctx,GetIntentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Field owned=field(MusicPlayerActivity.class,"player"); long clock=0;
+            long until=SystemClock.elapsedRealtime()+24000;
+            while (SystemClock.elapsedRealtime()<until && clock<300L) {
+                long[] tick={0};
+                inst.runOnMainSync(()->{
+                    try {
+                        if(opened==null)return;
+                        IjkMediaPlayer mp=(IjkMediaPlayer)owned.get(opened);
+                        if(mp!=null && mp.isPlaying())tick[0]=mp.getCurrentPosition();
+                    } catch(Exception e){throw new AssertionError(e);}
+                });
+                clock=tick[0]; if(clock<300L)SystemClock.sleep(80);
+            }
+            check(clock>=300,"real audio clock did not advance");
+            check(first.get()>0 && second.get()>0 && remaps.get()==2 && leaks.get()==0,"AU recovery/anonymous media headers");
+            inst.runOnMainSync(()->{
+                FixturePage a=opened; check(a!=null && !a.isFinishing(),"music page not reached");
+                if(round){
+                    View lyrics=a.findViewById(R.id.tabLyric), more=a.findViewById(R.id.btnMore);
+                    check(lyrics!=null && lyrics.performClick() && a.findViewById(R.id.pageLyric).isShown(),"round lyrics");
+                    check(a.findViewById(R.id.tabPlay).performClick(),"go back to play");
+                    check(more.performClick() && a.findViewById(R.id.pageMore).isShown(),"round more");
+                    a.onBackPressed(); check(a.findViewById(R.id.pagePlay).isShown() && !a.isFinishing(),"more -> play");
+                }else check(a.findViewById(R.id.btnPlay) instanceof android.widget.TextView,"square controls");
+            });
+            return String.format(Locale.ROOT,"PASS AU api=%d shape=%s first=403 fallback=true clockMs=%d credentials=0",api,shape,clock);
+        } finally {
+            if(opened!=null)inst.runOnMainSync(()->opened.finish());
+            inst.waitForIdleSync();slot.set(old);origin.shutdown();
+            SharedPreferences.Editor e=prefs.edit();
+            for(String key:new String[]{ScreenProfile.KEY_ROUND_ENABLED,ScreenProfile.KEY_MODE}){
+                Object v=prior.get(key);if(v instanceof Boolean)e.putBoolean(key,(Boolean)v);
+                else if(v instanceof String)e.putString(key,(String)v);else e.remove(key);
+            } e.commit();
+        }
+    }
+}

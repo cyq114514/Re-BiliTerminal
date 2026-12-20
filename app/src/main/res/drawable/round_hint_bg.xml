@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 圆屏播放页轻提示浮层背景（半透明深色圆角条） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#CC1A1A1A" />
+    <corners android:radius="14dp" />
+</shape>
