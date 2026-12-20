@@ -358,6 +358,7 @@ public final class SettingsBackupUtil {
             //第四遍补漏（测52）：qookie 系列 + 滚动类设置键，导出会写出但导入此前被误判非法跳过，
             //导致恢复备份后这些项全部回默认。含一次性状态 qookie_round_prompt_shown（换机迁移也应一并恢复）。
             "player_qookie_icon_follow_theme", "qookie_round_prompt_shown",
+            "player_qookie_more_side", "player_default_zoom",
             "qookie_menu_style", "qookie_menu_double_tap", "qookie_menu_hide_content",
             "qookie_menu_sensitivity", "qookie_pm_long_press_bottom", "qookie_pm_hide_threshold_dp",
             "qookie_cover_card_style", "qookie_cover_only_recommend",

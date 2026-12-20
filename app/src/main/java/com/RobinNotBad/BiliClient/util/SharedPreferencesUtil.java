@@ -111,6 +111,16 @@ public class SharedPreferencesUtil {
     /** qookie「更多」菜单被隐藏的功能 id 串（逗号分隔）；与顺序串配合实现"开关显示哪些按钮"。 */
     public static final String PLAYER_QOOKIE_MORE_HIDDEN = "player_qookie_more_hidden";
     /**
+     * qookie「更多」菜单展开弧显示在屏幕哪一侧：0=右（默认，历史行为），1=左。
+     * 左侧展开弧是整个右侧弧槽的角度镜像（含渐隐、判定矩形、展开轨道描边）。
+     */
+    public static final String PLAYER_QOOKIE_MORE_SIDE = "player_qookie_more_side";
+    /**
+     * 进入视频时的默认缩放倍率（1.0~5.0，默认 1.0=不缩放）。仅首次就绪时应用一次，
+     * 之后用户的手动缩放/复位不受影响；换P/重进重新按此值应用。
+     */
+    public static final String PLAYER_DEFAULT_ZOOM = "player_default_zoom";
+    /**
      * qookie 主题全局开关（qookie 主题设置页）：仅作"允许使用 qookie 样式"的总许可，任何设备均可开启。
      * 开启本开关不会默认打开菜单/私信/播放器等任何具体样式——那些由各自设置页单独控制（默认关）；
      * 非圆屏在打开本许可并主动开启某样式后，同样可以使用该 qookie 样式。

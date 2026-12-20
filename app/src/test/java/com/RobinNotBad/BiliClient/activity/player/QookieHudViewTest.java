@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.activity.player;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -1061,6 +1062,35 @@ public class QookieHudViewTest {
         assertEquals(0f, QookieHudView.slotFadeAlpha(38f), 0.001f);
         //对称性：上下两侧渐隐一致
         assertEquals(QookieHudView.slotFadeAlpha(30f), QookieHudView.slotFadeAlpha(-30f), 0.001f);
+    }
+
+    @Test
+    public void moreSideLeftAngleMirror() {
+        //右侧 angle 原样返回
+        assertEquals(0f, QookieHudView.mirrorAngleIfLeft(0f, false), 0.001f);
+        assertEquals(38f, QookieHudView.mirrorAngleIfLeft(38f, false), 0.001f);
+        //左侧以竖直轴镜像：0°↔180°，-38°→218°（归一化为 -142°），38°→142°
+        assertEquals(180f, QookieHudView.mirrorAngleIfLeft(0f, true), 0.001f);
+        assertEquals(142f, QookieHudView.mirrorAngleIfLeft(38f, true), 0.001f);
+        assertEquals(-142f, QookieHudView.mirrorAngleIfLeft(-38f, true), 0.001f);
+        //镜像两次回到原角（对合性）
+        for (float a : new float[]{-34.5f, -11.5f, 11.5f, 57.5f}) {
+            assertEquals(a, QookieHudView.mirrorAngleIfLeft(
+                    QookieHudView.mirrorAngleIfLeft(a, true), true), 0.001f);
+        }
+    }
+
+    @Test
+    public void moreSideLeftRectAndScrollMirror() {
+        //判定矩形左右镜像：以 cx=100 为例，右侧 [120,50,40,20] → 左侧 [40,50,40,20]
+        int[] right = {120, 50, 40, 20};
+        int[] left = QookieHudView.mirrorRectX(right, 100, true);
+        assertArrayEquals(new int[]{40, 50, 40, 20}, left);
+        //false 原样返回（同一引用）
+        assertTrue(QookieHudView.mirrorRectX(right, 100, false) == right);
+        //滚动方向：右侧原样，左侧取反
+        assertEquals(2f, QookieHudView.scrollDeltaForSide(2f, false), 0.001f);
+        assertEquals(-2f, QookieHudView.scrollDeltaForSide(2f, true), 0.001f);
     }
 
     private static java.lang.reflect.Field findField(Class<?> c, String name) {

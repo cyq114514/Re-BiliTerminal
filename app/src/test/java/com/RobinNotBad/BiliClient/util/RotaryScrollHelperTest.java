@@ -28,4 +28,16 @@ public class RotaryScrollHelperTest {
         assertFalse(RotaryScrollHelper.shouldConsumeRotaryAlone(true, true, true, true));
     }
 
+    @Test
+    public void refreshOnCrownEdgeOnlyForFullListAtEdge() {
+        //当前方向滚不动（无目标）+ 反方向还能滚（是列表页到头）→ 刷新
+        assertTrue(RotaryScrollHelper.shouldRefreshOnCrownEdge(1, null, true));
+        assertTrue(RotaryScrollHelper.shouldRefreshOnCrownEdge(-1, null, true));
+        //反方向也不能滚：静态页（如设置页），不刷新
+        assertFalse(RotaryScrollHelper.shouldRefreshOnCrownEdge(1, null, false));
+        assertFalse(RotaryScrollHelper.shouldRefreshOnCrownEdge(-1, null, false));
+        //dy=0：无有效滚动，不刷新
+        assertFalse(RotaryScrollHelper.shouldRefreshOnCrownEdge(0, null, true));
+    }
+
 }

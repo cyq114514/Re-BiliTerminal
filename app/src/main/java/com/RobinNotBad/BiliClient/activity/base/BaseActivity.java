@@ -703,6 +703,25 @@ public class BaseActivity extends AppCompatActivity {
      * <p>播放器 / 看图页自己用表冠缩放画面（{@link #rotaryHandledByPage()}），这两页让它们
      * 自己处理，基类不重复滚动。其余页面统一走这里。
      */
+    /** 表冠边缘刷新的节流时间戳（SystemClock.elapsedRealtime）。 */
+    private long lastCrownEdgeRefreshMs = 0L;
+    private static final long CROWN_EDGE_REFRESH_THROTTLE_MS = 1500L;
+
+    /**
+     * 表冠滚到列表边缘触发刷新：走 KeyActionBinder 统一刷新入口（与手动下拉、联动按键、快捷面板一致），
+     * 带节流防连续触发。调用方已确认是列表页到边缘，这里只负责节流 + 真正执行。
+     */
+    private void maybeRefreshOnCrownEdge() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastCrownEdgeRefreshMs < CROWN_EDGE_REFRESH_THROTTLE_MS) return;
+        lastCrownEdgeRefreshMs = now;
+        try {
+            com.RobinNotBad.BiliClient.util.KeyActionBinder.triggerCurrentRefresh(this);
+        } catch (Throwable ignored) {
+            //刷新是增强项，失败不影响页面可用
+        }
+    }
+
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         boolean isRotary = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev);
@@ -744,8 +763,24 @@ public class BaseActivity extends AppCompatActivity {
                             android.view.ViewConfiguration.get(this), this) * 2 * multiple);
             if (dy == 0) return true;
             View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
+            //表冠滚到可刷新列表的边缘也触发刷新（像手动上拉/下拉一样），
+            //不再要求用户手动滑到底。判据：当前方向滚不动（无目标）但反方向还能滚（是列表页）。
+            if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.shouldRefreshOnCrownEdge(
+                    dy, target,
+                    com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, -dy) != null)) {
+                maybeRefreshOnCrownEdge();
+                return true;
+            }
             if (target == null) return true;
+            //大 padding + clipToPadding=false 的列表仍能报告可滚，但表冠实际滚不动；
+            //比较滚动前后 offset，若没动且反方向还能滚，也判定到边缘并触发刷新。
+            int before = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollOffset(target);
             com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
+            int after = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollOffset(target);
+            if (before == after && com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                    .findScrollTarget(root, -dy) != null) {
+                maybeRefreshOnCrownEdge();
+            }
             return true;
         }
 

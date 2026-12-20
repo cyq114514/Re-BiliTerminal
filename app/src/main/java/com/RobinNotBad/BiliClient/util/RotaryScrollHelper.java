@@ -139,4 +139,26 @@ public final class RotaryScrollHelper {
             ((AbsListView) target).scrollBy(0, dy);
         }
     }
+
+    /**
+     * 表冠滚到列表边缘时是否触发刷新（纯函数，供单测钉死语义）。
+     *
+     * <p>触发条件：表冠沿 dy 方向「滚不动了」——当前方向没有可继续滚动的目标
+     * (currentTarget == null)，但反方向仍能滚 (oppositeCanScroll == true)，
+     * 说明这是一个内容已满、只是到了头的列表页，而不是设置页那种根本没有列表的静态页。
+     * 此时应像手指下拉/上拉一样触发页面刷新。
+     */
+    public static boolean shouldRefreshOnCrownEdge(int dy, View currentTarget, boolean oppositeCanScroll) {
+        return dy != 0 && currentTarget == null && oppositeCanScroll;
+    }
+
+    /** 读取 View 当前的竖直滚动位置（供「滚动前后对比判断是否到边缘」用）。 */
+    public static int verticalScrollOffset(View v) {
+        if (v == null) return 0;
+        if (v instanceof RecyclerView) return ((RecyclerView) v).computeVerticalScrollOffset();
+        if (v instanceof ScrollView) return ((ScrollView) v).getScrollY();
+        if (v instanceof NestedScrollView) return ((NestedScrollView) v).getScrollY();
+        if (v instanceof AbsListView) return ((AbsListView) v).getScrollY();
+        return 0;
+    }
 }
