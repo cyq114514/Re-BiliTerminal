@@ -24,6 +24,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private Bundle settingsArgs;
     private Bundle recommendCardsArgs;
     private Bundle codenameArgs;
+    private Bundle pullArgs;
 
     @Override public void onCreate(Bundle args) {
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
@@ -33,7 +34,8 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         if (settings) settingsArgs = args;
         if (codename) codenameArgs = args;
         if (recommendCards) recommendCardsArgs = args;
-        if (settings || codename || recommendCards) {
+        if (args != null && "compactRefresh".equals(args.getString("suite"))) pullArgs = args;
+        if (settings || codename || recommendCards || pullArgs != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -42,6 +44,11 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         }
         start();
     }
+    @Override public boolean onException(Object obj, Throwable e) {
+        if (pullArgs != null) KitkatPullRefreshAcceptance.recordCrash(e);
+        return super.onException(obj, e);
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
@@ -60,6 +67,12 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
             if (codenameArgs != null) {
                 new CodenameAcceptance(this).run(codenameArgs);
                 result.putString("stream", "PASS codename SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (pullArgs != null) {
+                new KitkatPullRefreshAcceptance(this).run(pullArgs);
+                result.putString("stream", "PASS compactRefresh SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;
             }
