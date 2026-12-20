@@ -79,8 +79,12 @@ public class MenuActivity extends BaseActivity {
     /** 测33：本页实际使用 qookie 环形菜单时参与「qookie 主题全局豁免」。 */
     @Override
     protected boolean isQookieStyledPage() {
+        return shouldUseQookieWheel(this);
+    }
+
+    public static boolean shouldUseQookieWheel(android.content.Context context) {
         android.view.accessibility.AccessibilityManager am =
-                (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+                (android.view.accessibility.AccessibilityManager) context.getSystemService(ACCESSIBILITY_SERVICE);
         boolean touchExploration = am != null && am.isTouchExplorationEnabled();
         return QookieWheelPaging.shouldUseWheel(
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),

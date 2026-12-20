@@ -81,7 +81,7 @@ public class SortSettingActivity extends BaseActivity {
 
         //A4：轮盘预览——样式跟随设置，拖动时随数据实时刷新（前 8 项=轮盘第一页）
         menuPreview = findViewById(R.id.menu_preview);
-        if (menuPreview != null) {
+        if (menuPreview != null && MenuActivity.shouldUseQookieWheel(this)) {
             int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
             menuPreview.setStyle(style == 1 ? WheelMenuView.STYLE_FAN : WheelMenuView.STYLE_WHEEL);
             menuPreview.setShowLabels(true);
@@ -92,7 +92,10 @@ public class SortSettingActivity extends BaseActivity {
                     showSlotChooser(index);
                 }
             });
+            menuPreview.setVisibility(android.view.View.VISIBLE);
             refreshPreview();
+        } else {
+            menuPreview = null;
         }
 
         dragAdapter.setOnItemClickListener(new DragAdapter.OnItemClickListener() {
