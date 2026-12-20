@@ -1,0 +1,98 @@
+name: Private 1.6.1 release-candidate APK
+on:
+  push:
+    branches: ['qa/v1.6.1-private-candidate-4bbcbec']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4bbcbec8fe8cd58c343634b8b8bdb43c6ffe09b2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Build unsigned Release from pinned release-candidate commit without account or service credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          test "$(git rev-parse HEAD)" = 4bbcbec8fe8cd58c343634b8b8bdb43c6ffe09b2
+          ./scripts/ci-prepare-sdk.sh
+          test ! -e local.properties
+          ./gradlew :app:assembleRelease --stacktrace
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/release/app-release-unsigned.apk armeabi-v7a
+      - name: Sign and encrypt APK without exporting signing material
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KEYSTORE_B64" && test -n "$KEY_PASSWORD" && test -n "$ALIAS_NAME" && test -n "$ALIAS_PASSWORD"
+          tmp="$(mktemp -d "$RUNNER_TEMP/private-main.XXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$tmp/release.jks"
+          unset KEYSTORE_B64
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          apk="$tmp/Re-BiliTerminal-v1.6.1-rc-4bbcbec-release.apk"
+          "$bt/apksigner" sign --min-sdk-version 19 --v1-signing-enabled true --v2-signing-enabled true --ks "$tmp/release.jks" --ks-key-alias "$ALIAS_NAME" --ks-pass env:KEY_PASSWORD --key-pass env:ALIAS_PASSWORD --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          unset KEY_PASSWORD ALIAS_NAME ALIAS_PASSWORD
+          rm -f "$tmp/release.jks"
+          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$apk" > "$tmp/signature.txt"
+          awk -v expected='8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75' '/[Ss]igner.*certificate SHA-256 digest:/ { digest=tolower($NF); print "Signer SHA-256: " digest; ++found; if (digest != expected) bad=1 } END { exit (!found || bad) }' "$tmp/signature.txt" || { echo "::error::Official signing certificate did not match"; exit 1; }
+          "$bt/aapt" dump badging "$apk" > "$tmp/badging"
+          pkg="$(grep '^package: ' "$tmp/badging")"
+          printf '%s\n' "$pkg"
+          for marker in "name='com.RobinNotBad.BiliClient.re'" "versionCode='20261221'" "versionName='1.6.1'"; do
+            [[ "$pkg" == *"$marker"* ]] || { echo "::error::Unexpected package or version"; exit 1; }
+          done
+          grep -F "sdkVersion:'19'" "$tmp/badging"
+          grep -F "native-code: 'armeabi-v7a'" "$tmp/badging"
+          cat > "$tmp/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIETzCCAregAwIBAgIURfDo7xTc9JVheuAzc9QwaJpev30wDQYJKoZIhvcNAQEL
+          BQAwNzE1MDMGA1UEAwwsUmUtQmlsaVRlcm1pbmFsIDEuNi4xIHByaXZhdGUgdGVz
+          dCByZWNpcGllbnQwHhcNMjYxMjIwMDk0MjM1WhcNMjYxMjIyMDk0MjM1WjA3MTUw
+          MwYDVQQDDCxSZS1CaWxpVGVybWluYWwgMS42LjEgcHJpdmF0ZSB0ZXN0IHJlY2lw
+          aWVudDCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAOJjIdJPoCsfK32r
+          ZY2GQUQVC5490QgICTmlHbzu1vCs9Sb/KRh9abrdKT5+vAX2N4S8tdypFWLgS4zS
+          /4KLvNq4/C3QMZE8Wi4kggNj2/rtfH3PpY/GQcsGpzzTnI9QS1FYijUtEjc4u7uO
+          It38np2chXIx/2pEJHXWywSjWIJ9JLd3zLAS9oQ+rBZiIKPni6L9uzHKdq/x+22o
+          mkUaIIYmA26wSCzfuf3NSLZHztzY2m7qu9VVHDNgb+JVEVipzdGnFNOwiCVbn0Oz
+          RfUx6xOVMIk4qeTgtHLgSpUiL0AnZHkpBKkR0krU1uJ7SeqtEvnirDIGb/q48b/z
+          QTyRi+DKP91/zeQPoGm1Y5eBh0+5H35G/qBRIWB9dkHhov+Y7AnIELB/R2pXo36J
+          jAEglbVb8Mfu8qzM/uhgjG47yIT1n8MjMqse7lCIdv/Mm8eCyTKmzGq6awLNje3p
+          empJD9Qy0e5u+Pe5agDe1HZuj4CU8Ab9chWslm5CDgCMZn985QIDAQABo1MwUTAd
+          BgNVHQ4EFgQUQompeLxEJsPRoLnsu1ok9WFw6W0wHwYDVR0jBBgwFoAUQompeLxE
+          JsPRoLnsu1ok9WFw6W0wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+          AYEAIXLXy+GcGJ4zCUojdE9tHLNI6tWQYFw9sik/CY4VQVspMhwsbnlc5KlkZtNg
+          TFbdbLVkl1ybOr0kjxJJGJkeKRbbwZMgcvJRGiXV+ES5Zxrl/zT4QNr1HEm7KSsS
+          YlXVBeQue+7QJgqGGwA4wJuLs9THPtcAbq7dWy0yjTYwEMrrP5U7nwh+InRA4N+c
+          cAauQIUTiZ9YkD5JwliBdQUCvgJVKD8EbFdRLKVyiSeGBfIoD9O2ywOpzz05HKvt
+          4Squ4gP6jyh4qbcYDiGbL8DW9FAT31cTorpwp5JMn9Fz4PmxEGNz5hipcTf7+InQ
+          3JGTnTg2r1PaGrBmf3ifeGphcduFwNuJ8UCw1UMDYnjP9syDPU24ZB3IFY2a3fUI
+          SVusN644+igDX/Pt49KYWD9e9To7UNgPRP4hc+FBF/+GR7a3C/KYHE1ZZaFRd4iu
+          CzE55cn3GWHwHeYi5SEDYdvdjOWWdk0YYix5GTO9aksyGmyKjE6rs2pt5KwW2PQm
+          UqKn
+          -----END CERTIFICATE-----
+          CERT
+          sha256sum "$apk"
+          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -out "$RUNNER_TEMP/v1.6.1-4bbcbec-qa.cms" -outform DER "$tmp/recipient.pem"
+          test -s "$RUNNER_TEMP/v1.6.1-4bbcbec-qa.cms"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v1.6.1-4bbcbec-private-encrypted
+          path: ${{ runner.temp }}/v1.6.1-4bbcbec-qa.cms
+          retention-days: 1
+          if-no-files-found: error
