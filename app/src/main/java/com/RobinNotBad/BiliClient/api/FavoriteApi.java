@@ -348,22 +348,45 @@ public class FavoriteApi {
         if (resp.data.medias == null) return 1;
 
         for (V3Media item : resp.data.medias) {
-            if (item == null) continue;
-            //收藏夹里可能混有视频合集(21)/音频等，卡片链路只认普通视频，跳过避免点进去空白
-            if (item.type != 2) continue;
-
-            String upName = item.upper != null ? item.upper.name : "";
-            int play = item.cnt_info != null ? item.cnt_info.play : 0;
-            //attr != 0 表示稿件已失效（删除/私有）：仍然展示，但不再显示"xx观看"这种误导文案
-            String viewText = item.attr != 0 ? "已失效" : StringUtil.toWan(play) + "观看";
-            VideoCard card = new VideoCard(item.title, upName, viewText, item.cover,
-                    item.id, item.bvid == null ? "" : item.bvid);
-            if (item.ugc != null) card.cid = item.ugc.first_cid;
-            card.duration = item.duration;
-            card.invalid = item.attr != 0;
-            videoList.add(card);
+            appendMedia(item, videoList);
         }
         return resp.data.has_more ? 0 : 1;
+    }
+
+    /** v3 收藏内容资源类型：视频稿件 */
+    public static final int RESOURCE_TYPE_VIDEO = 2;
+    /** v3 收藏内容资源类型：音频（au） */
+    public static final int RESOURCE_TYPE_AUDIO = 12;
+
+    /**
+     * 把一条 v3 收藏内容转成列表卡片。
+     *
+     * <p>支持普通视频(2)与音频(12，id 为 auid)；视频合集(21)等卡片链路不支持的仍跳过。
+     * 音频卡片的 type 标成 {@code "audio"}，点击由 {@code VideoCardAdapter} 交给音乐播放器；
+     * 收藏夹的「听全部（纯音频）」/下载全部仍按视频处理，由 {@code AudioQueueApi} 过滤掉音频卡片。
+     */
+    static void appendMedia(V3Media item, List<VideoCard> videoList) {
+        if (item == null || videoList == null) return;
+        if (item.type != RESOURCE_TYPE_VIDEO && item.type != RESOURCE_TYPE_AUDIO) return;
+        boolean audio = item.type == RESOURCE_TYPE_AUDIO;
+        String upName = item.upper != null ? item.upper.name : "";
+        int play = item.cnt_info != null ? item.cnt_info.play : 0;
+        //attr != 0 表示稿件已失效（删除/私有）：仍然展示，但不再显示"xx观看"这种误导文案
+        String viewText = item.attr != 0 ? "已失效"
+                : (audio ? (play > 0 ? StringUtil.toWan(play) + "播放" : "音乐")
+                         : StringUtil.toWan(play) + "观看");
+        VideoCard card = new VideoCard(item.title, upName, viewText, item.cover,
+                item.id, audio ? "" : (item.bvid == null ? "" : item.bvid), audio ? "audio" : "video");
+        if (!audio && item.ugc != null) card.cid = item.ugc.first_cid;
+        card.duration = audio ? normalizeAudioDuration(item.duration) : item.duration;
+        card.invalid = item.attr != 0;
+        videoList.add(card);
+    }
+
+    /** 收藏夹音频条目 duration：接口一般给秒；个别返回毫秒（>24h）时折算成秒 */
+    static int normalizeAudioDuration(int duration) {
+        if (duration > 24 * 3600) return duration / 1000;
+        return Math.max(duration, 0);
     }
 
     /** 兼容老调用方（只有 fid）：内部换算成 media_id。 */
@@ -484,10 +507,19 @@ public class FavoriteApi {
         return GsonUtil.fromJson(Objects.requireNonNull(NetWorkUtil.post(FAV_RESOURCE_BATCH_DEAL, data, NetWorkUtil.webHeaders).body()).string(), ApiResponse.class).code;
     }
 
-    /** 从指定收藏夹取消收藏（v3 batch-deal）。 */
+    /** 从指定收藏夹取消收藏视频稿件（v3 batch-deal，resources 固定 id:2）。 */
     public static int deleteFavorite(long aid, long mediaId) throws IOException, JSONException {
+        return deleteFavorite(aid, RESOURCE_TYPE_VIDEO, mediaId);
+    }
+
+    /**
+     * 从指定收藏夹取消收藏（v3 batch-deal）。
+     *
+     * @param resourceType 2=视频稿件，12=音频（auid）；传错类型服务端不会删掉对应内容
+     */
+    public static int deleteFavorite(long id, int resourceType, long mediaId) throws IOException, JSONException {
         String data = new NetWorkUtil.FormData()
-                .put("resources", aid + ":2")
+                .put("resources", id + ":" + resourceType)
                 .put("add_media_ids", "")
                 .put("del_media_ids", mediaId)
                 .put("csrf", NetWorkUtil.getLoginCsrf())

@@ -85,10 +85,42 @@ public final class ScreenProfile {
     public static boolean isRoundScreen(Context context) {
         if (context == null) return false;
         try {
-            return isRoundScreen(context.getResources().getConfiguration());
+            if (isRoundScreen(context.getResources().getConfiguration())) return true;
+            // Some known round watches omit Configuration.isScreenRound(). A square viewport alone is not evidence.
+            int[] size = physicalScreenSizePx(context);
+            float density = context.getResources().getDisplayMetrics().density;
+            return isLikelyRoundWatch(size[0], size[1], density, brandHints());
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    private static String brandHints() {
+        try {
+            return Build.MANUFACTURER + " " + Build.BRAND + " " + Build.MODEL + " "
+                    + Build.DEVICE + " " + Build.PRODUCT;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /**
+     * 纯函数：国产/非 Wear OS 圆屏全智能手表的兜底识别（ROM 没设 isScreenRound 时）。
+     *
+     * Only match a known round model and plausible dimensions. Unknown square watches stay square.
+     */
+    public static boolean isLikelyRoundWatch(int widthPx, int heightPx, float density,
+                                             String brandHints) {
+        if (widthPx <= 0 || heightPx <= 0 || density <= 0f) return false;
+        int min = Math.min(widthPx, heightPx);
+        int max = Math.max(widthPx, heightPx);
+        if (min * 100f / max < 97f) return false;
+        if (min / density > 360f) return false;
+        String b = brandHints == null ? "" : brandHints.toLowerCase(java.util.Locale.ROOT);
+        for (String token : b.split("[^a-z0-9-]+")) {
+            if (token.equals("oww251") || token.equals("leo-bx9")) return true;
+        }
+        return false;
     }
 
     /**
@@ -146,7 +178,7 @@ public final class ScreenProfile {
         //而 resources.displayMetrics 在部分 ROM 上会被 updateConfiguration 重算（见 physicalScreenSizePx）
         int[] size = physicalScreenSizePx(context);
         return of(size[0], size[1], dm.density,
-                isRoundScreen(cfg), mode, enabled);
+                isRoundScreen(context), mode, enabled);
     }
 
     /**

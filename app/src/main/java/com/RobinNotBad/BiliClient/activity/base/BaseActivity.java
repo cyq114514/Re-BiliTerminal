@@ -168,7 +168,7 @@ public class BaseActivity extends AppCompatActivity {
         //屏幕形态：全类只在这里判定一次（含 API 版本保护），后续一律读快照，不再各页各拍一个百分比。
         //roundUi（几何按圆处理）与 roundPref（特殊页按圆屏摆）是两个口径，具体含义见 ScreenProfile。
         screenProfile = ScreenProfile.of(scrW, scrH, metrics.density,
-                ScreenProfile.isRoundScreen(getResources().getConfiguration()),
+                ScreenProfile.isRoundScreen(this),
                 ScreenProfile.parseMode(SharedPreferencesUtil.getString(
                         ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO)),
                 SharedPreferencesUtil.getBoolean(ScreenProfile.KEY_ROUND_ENABLED, false));
@@ -704,11 +704,16 @@ public class BaseActivity extends AppCompatActivity {
      * <p>播放器 / 看图页自己用表冠缩放画面（{@link #rotaryHandledByPage()}），这两页让它们
      * 自己处理，基类不重复滚动。其余页面统一走这里。
      */
+    /** 表冠未满 1 像素的余量（跨事件累积，避免小 axis 值事件被 Math.round 吞掉） */
+    private float rotaryRemainderPx = 0f;
+
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         boolean isRotary = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev);
-        boolean sdkOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O;
-        boolean enabled = SharedPreferencesUtil.getBoolean("ui_rotatory_enable", false);
+        if (!isRotary) rotaryRemainderPx = 0f;
+        //表冠判定/轴常量均已编译期内联、API 19+ 安全：不再卡 API 26（老华为 Android Wear 2.0 等也能用）
+        boolean sdkOk = true;
+        boolean enabled = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this);
         boolean pageHandles = rotaryHandledByPage();
 
         //上游 #129（profile 表冠滚动）：分页容器可能保留可见状态的离屏子页。先锁定当前页
@@ -725,7 +730,7 @@ public class BaseActivity extends AppCompatActivity {
         //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
         //约束——用户已主动呼出面板）。面板滚到头返回 false，事件继续走下面的页面滚动。
         if (isRotary && sdkOk && isQuickPanelShowing()) {
-            float axisPanel = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+            float axisPanel = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(ev);
             if (axisPanel != 0f && quickPanel.onCrownScroll(axisPanel)) return true;
         }
 
@@ -739,13 +744,16 @@ public class BaseActivity extends AppCompatActivity {
             float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
             if (multiple <= 0f) multiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
             if (multiple <= 0f) multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
-            float axis = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
-            int dy = Math.round(-axis
-                    * androidx.core.view.ViewConfigurationCompat.getScaledVerticalScrollFactor(
-                            android.view.ViewConfiguration.get(this), this) * 2 * multiple);
+            float total = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryDeltaPx(ev, this, multiple)
+                    + rotaryRemainderPx;
+            int dy = Math.round(total);
+            rotaryRemainderPx = total - dy; //余量留到下一次，小轴值事件不丢步
             if (dy == 0) return true;
             View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
-            if (target == null) return true;
+            if (target == null) {
+                rotaryRemainderPx = 0f;
+                return true;
+            }
             com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
             return true;
         }

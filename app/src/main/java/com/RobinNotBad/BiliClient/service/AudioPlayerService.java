@@ -23,10 +23,12 @@ import androidx.core.app.NotificationCompat;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
+import com.RobinNotBad.BiliClient.api.AudioApi;
 import com.RobinNotBad.BiliClient.api.AudioQueueApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.helper.MediaSessionHelper;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
+import com.RobinNotBad.BiliClient.model.AudioStream;
 import com.RobinNotBad.BiliClient.model.DashAudioStream;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.VideoCard;
@@ -174,6 +176,8 @@ public class AudioPlayerService extends Service {
     }
 
     private volatile IjkMediaPlayer player;
+    /** 音频 au 条目（cid=0）的本机回环代理：绕开 IJK wolfSSL 握手失败 */
+    private volatile DashPlaybackProxy audioStreamProxy;
     /**
      * 播放器生命周期专用单线程：native stop/release 内部要停解码/消息线程并 join，
      * 低端手表上可能秒级阻塞——此前在服务主线程同步调用是退出/切歌 ANR 的直接来源
@@ -755,6 +759,38 @@ public class AudioPlayerService extends Service {
             return;
         }
 
+        //0.5) 收藏夹里的 B 站音频（type="audio"，aid 存的是 auid）：走音乐音频流，不进视频 DASH
+        if ("audio".equals(item.type)) {
+            foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
+                try {
+                    AudioStream stream;
+                    try {
+                        stream = AudioApi.getStream(item.aid);
+                    } catch (Exception webError) {
+                        stream = AudioApi.getStream(item.aid, AudioApi.QUALITY_HIGH);
+                    }
+                    if (scope.isCancelled()) return;
+                    final List<String> urls = new ArrayList<>(stream.cdns);
+                    if (urls.isEmpty()) throw new IllegalStateException("没有可用的音频地址");
+                    diag("音频解析成功 sid=" + item.aid + " 候选=" + urls.size());
+                    mainHandler.post(() -> {
+                        if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                        currentUrls.clear();
+                        currentUrls.addAll(urls);
+                        prepareAndPlay(currentUrls, item, false, 0);
+                    });
+                } catch (Exception e) {
+                    if (scope.isCancelled()) return;
+                    diag("音频解析失败 " + item.title + " sid=" + item.aid + " : " + e);
+                    mainHandler.post(() -> {
+                        if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                        skipAfterFailure(skipped, "无法获取音乐音源");
+                    });
+                }
+            }));
+            return;
+        }
+
         //1) 命中预取（下一首已经解析好，切歌秒开）
         if (prefetchUrls != null && prefetchCid == item.cid
                 && System.currentTimeMillis() - prefetchTime < PREFETCH_TTL_MS) {
@@ -1000,6 +1036,17 @@ public class AudioPlayerService extends Service {
         final String source = urls.get(Math.min(index, urls.size() - 1));
         cancelStartupWatchdog();
         releasePlayer();
+        DashPlaybackProxy proxy = null;
+        if (!local && "audio".equals(item.type)) {
+            try {
+                proxy = DashPlaybackProxy.singleFileStartupRetry(source);
+                audioStreamProxy = proxy;
+            } catch (Throwable proxyFailure) {
+                proxy = null;
+                audioStreamProxy = null;
+                diag("音频代理启动失败: " + proxyFailure.getClass().getSimpleName());
+            }
+        }
         diag("prepareAndPlay local=" + local + " index=" + index + "/" + urls.size()
                 + " host=" + urlHost(source) + " src=" + urlTail(source));
         try {
@@ -1187,7 +1234,7 @@ public class AudioPlayerService extends Service {
                         markUrlFailed(source);   //记进本进程黑名单，10 分钟内不再优先
                         MsgUtil.showMsg("当前线路失败，切换下一个");
                         prepareAndPlay(urls, item, false, index + 1);
-                    } else if (!local && !triedDownload) {
+                    } else if (!local && !"audio".equals(item.type) && !triedDownload) {
                         triedDownload = true;
                         MsgUtil.showMsg("直连失败，改为缓冲后播放");
                         downloadAndPlay(source, item);
@@ -1200,6 +1247,9 @@ public class AudioPlayerService extends Service {
 
             if (local) {
                 mp.setDataSource(source);
+            } else if ("audio".equals(item.type)) {
+                if (proxy == null) throw new IOException("音频代理不可用");
+                mp.setDataSource(proxy.url());
             } else {
                 //「快速加载」开启时走本地缓存代理（读穿缓存，拖回已播位置不再回源）；
                 //关闭或代理不可用时回退直连，行为与改造前完全一致
@@ -1228,7 +1278,7 @@ public class AudioPlayerService extends Service {
                     markUrlFailed(source);   //确认这条地址在限定时间内出不来数据，下次不再优先
                     MsgUtil.showMsg("当前线路加载超时，切换下一个");
                     prepareAndPlay(urls, item, false, index + 1);
-                } else if (!local && !triedDownload) {
+                } else if (!local && !"audio".equals(item.type) && !triedDownload) {
                     triedDownload = true;
                     MsgUtil.showMsg("直连超时，改为缓冲后播放");
                     downloadAndPlay(source, item);
@@ -1244,7 +1294,7 @@ public class AudioPlayerService extends Service {
             diag("创建播放器失败: " + t);
             if (!local && index + 1 < urls.size()) {
                 prepareAndPlay(urls, item, false, index + 1);
-            } else if (!local && !triedDownload) {
+            } else if (!local && !"audio".equals(item.type) && !triedDownload) {
                 triedDownload = true;
                 downloadAndPlay(source, item);
             } else {
@@ -1259,8 +1309,10 @@ public class AudioPlayerService extends Service {
         final int generation = resolvingGeneration;
         foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
             File dir = new File(getCacheDir(), "audio_cache");
-            File file = new File(dir, item.cid + ".m4s");
-            File partial = new File(dir, item.cid + ".part");
+            //音频条目没有 cid（为 0），按 auid 命名，避免多首音乐共用 0.m4s 互相覆盖
+            String cacheKey = item.cid > 0 ? String.valueOf(item.cid) : ("au" + item.aid);
+            File file = new File(dir, cacheKey + ".m4s");
+            File partial = new File(dir, cacheKey + ".part");
             try {
                 if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) {
                     throw new IOException("cannot create audio buffer directory");
@@ -1778,6 +1830,14 @@ public class AudioPlayerService extends Service {
 
     private void releasePlayer() {
         cancelStartupWatchdog();
+        DashPlaybackProxy proxy = audioStreamProxy;
+        audioStreamProxy = null;
+        if (proxy != null) {
+            try {
+                proxy.close();
+            } catch (Throwable ignored) {
+            }
+        }
         //先释放上一实例的音效（绑在旧 audioSessionId 上），新实例 prepared 时会重新创建并套用偏好
         releaseAudioEffects();
         IjkMediaPlayer mp = player;
@@ -1789,6 +1849,12 @@ public class AudioPlayerService extends Service {
         //只摘引用，native stop/release 交给 AUDIO_OPS：主线程不再等待解码线程 join。
         //旧实例与新实例可能短暂重叠，所有回调都用 thisPlayer/player 守卫（见 prepareAndPlay），
         //不会把旧实例的完成/错误推给新歌；听歌没有 Surface 单实例约束。
+        retireNativePlayer(mp);
+    }
+
+    /** Serial native teardown shared by the queue service and the single-song page. */
+    public static void retireNativePlayer(IjkMediaPlayer mp) {
+        if (mp == null) return;
         AUDIO_OPS.execute(() -> {
             try {
                 mp.stop();

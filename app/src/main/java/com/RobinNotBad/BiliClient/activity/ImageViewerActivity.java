@@ -54,12 +54,11 @@ public class ImageViewerActivity extends BaseActivity {
      */
     @Override
     public boolean onGenericMotionEvent(android.view.MotionEvent event) {
-        if (event.getAction() == android.view.MotionEvent.ACTION_SCROLL
-                && event.getSource() == android.view.InputDevice.SOURCE_ROTARY_ENCODER
+        if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(event)
                 && com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getBoolean("ui_rotatory_image_zoom", false)) {
             PhotoView pv = viewPager != null ? photoViews.get(viewPager.getCurrentItem()) : null;
             if (pv != null) {
-                float axis = event.getAxisValue(android.view.MotionEvent.AXIS_SCROLL);
+                float axis = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(event);
                 if (axis != 0f) {
                     //灵敏度可调（用户反馈 2026-11-08）：0 表示没设过 → 沿用原来的 1.15
                     float step = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil

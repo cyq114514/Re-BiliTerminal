@@ -25,7 +25,8 @@ public class AudioQueueApi {
 
     /**
      * 拉取收藏夹某一页的可播放条目。
-     * 过滤：非视频类型（FavoriteApi 已过滤）、已失效稿件（attr!=0）、缺少 aid 的脏数据。
+     * 过滤：不支持的合集类型（FavoriteApi 已过滤）、已失效稿件（attr!=0）、缺少 aid 的脏数据；
+     * 普通视频与音频（type="audio"）都保留，播放/下载各自按 cid/type 分流。
      */
     public static Page loadPage(long mediaId, int page, String order) throws Exception {
         ArrayList<VideoCard> pageList = new ArrayList<>();
@@ -35,6 +36,7 @@ public class AudioQueueApi {
         for (VideoCard card : pageList) {
             if (card == null || card.aid <= 0) continue;
             if (card.invalid) continue;
+            //视频与音频（"audio"，aid=auid）都进队列：AudioPlayerService 按 type 分流取流
             result.items.add(card);
         }
         //hasMore：0=还有下一页，1=到底（接口返回值语义）。

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 圆屏「更多」页：锁屏模式（挂锁） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M7,10.5 L17,10.5 A2,2 0 0 1 19,12.5 L19,18.5 A2,2 0 0 1 17,20.5 L7,20.5 A2,2 0 0 1 5,18.5 L5,12.5 A2,2 0 0 1 7,10.5 Z M8,10.5 L8,8 A4,4 0 0 1 16,8 L16,10.5" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,14.4 A1.1,1.1 0 1 0 12,16.6 A1.1,1.1 0 1 0 12,14.4 Z" />
+</vector>
