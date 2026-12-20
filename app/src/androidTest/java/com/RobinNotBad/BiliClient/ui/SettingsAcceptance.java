@@ -307,6 +307,13 @@ final class SettingsAcceptance {
         }
     }
 
+    // Reuse the same onscreen target and real touch path in other compact-screen fixtures.
+    void tapVisibleChoice(String label) {
+        Rect targetRect = dialogOption(label);
+        gesture(targetRect.centerX(), targetRect.centerY(), targetRect.centerY());
+        runner.waitForIdleSync();
+    }
+
     private Rect dialogOption(String label) {
         long deadline = SystemClock.uptimeMillis() + 8500;
         Rect last = null, largest = new Rect();
@@ -523,7 +530,7 @@ final class SettingsAcceptance {
     }
 
     @android.annotation.TargetApi(21)
-    private static final class Focus21 {
+    static final class Focus21 {
         static String components(Instrumentation runner) {
             // Capture while the test process owns its windows. A shell dumpsys performed after
             // Instrumentation.finish() normally points to Wear Home and cannot identify this failure.

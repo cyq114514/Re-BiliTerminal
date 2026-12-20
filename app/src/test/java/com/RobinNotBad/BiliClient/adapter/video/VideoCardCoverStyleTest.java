@@ -43,6 +43,7 @@ public class VideoCardCoverStyleTest {
     @After
     public void resetPreferences() {
         ApplicationProvider.getApplicationContext();
+        SharedPreferencesUtil.removeValue(com.RobinNotBad.BiliClient.util.RecommendationLayout.KEY);
         SharedPreferencesUtil.removeValue(STYLE);
         SharedPreferencesUtil.removeValue(ONLY_RECOMMEND);
         SharedPreferencesUtil.removeValue(TITLE_SIZE);
@@ -65,6 +66,33 @@ public class VideoCardCoverStyleTest {
 
     private static VideoCardAdapter adapter(Context context, boolean isRecommendationPage) {
         return new VideoCardAdapter(context, Collections.singletonList(CARD), isRecommendationPage);
+    }
+
+    @Test
+    public void layoutOverridesOnlyRecommendationsAndInvalidChoicePreservesLegacyStyle() {
+        String key = com.RobinNotBad.BiliClient.util.RecommendationLayout.KEY;
+        Context ctx = context();
+        RecyclerView list = cardList(ctx);
+        SharedPreferencesUtil.putInt(key, 2);
+        VideoCardAdapter rec = adapter(ctx, true);
+        list.setAdapter(rec);
+        flushPreferences();
+        assertEquals(2, rec.getItemViewType(0));
+        VideoCardHolder tile = rec.onCreateViewHolder(list, 2);
+        rec.onBindViewHolder(tile, 0);
+        assertNotNull(tile.itemView.findViewById(R.id.grid_cover_frame));
+        assertEquals(0, adapter(ctx, false).getItemViewType(0));
+        SharedPreferencesUtil.putInt(key, 1);
+        flushPreferences();
+        assertEquals(1, rec.getItemViewType(0));
+        SharedPreferencesUtil.sharedPreferences.edit().putInt(key, 87).commit();
+        flushPreferences();
+        assertEquals(0, rec.getItemViewType(0));
+        SharedPreferencesUtil.putBoolean(STYLE, true);
+        flushPreferences();
+        assertEquals(1, rec.getItemViewType(0));
+        assertEquals(87, SharedPreferencesUtil.sharedPreferences.getInt(key, -1));
+        list.setAdapter(null);
     }
 
     @Test
