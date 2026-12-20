@@ -26,6 +26,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -44,7 +45,8 @@ public final class DashPlaybackProxy implements Closeable {
     private final List<HttpUrl> video, audio;
     private final long duration;
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
-    private final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final AtomicBoolean closing = new AtomicBoolean();
+    private final Set<Peer> peers = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
             .followRedirects(false).followSslRedirects(false)
             .dns(new NetWorkUtil.Inet4Selector())
@@ -67,6 +69,7 @@ public final class DashPlaybackProxy implements Closeable {
         } catch (Throwable threadFailure) {
             //线程创建失败（如 pthread_create OOM）：构造抛出前关掉已绑定的监听端口，避免 FD 泄漏
             close();
+            workers.shutdown(); // The accept thread never started; there are no peers or upstream calls.
             throw threadFailure;
         }
     }
@@ -90,28 +93,39 @@ public final class DashPlaybackProxy implements Closeable {
         return base + (audio == null ? "video.mp4" : "manifest.mpd");
     }
 
+    // The listener is the only producer. Retain the synchronous OkHttp call until the
+    // response body is closed: Dispatcher no longer tracks it after execute() returns.
+    private final class Peer implements Runnable {
+        final Socket socket;
+        volatile Call upstream;
+
+        Peer(Socket socket) { this.socket = socket; }
+
+        @Override public void run() { serve(this); }
+    }
+
     private void accept() {
         try {
-            while (!server.isClosed()) {
+            while (!closing.get()) {
                 Socket socket = server.accept();
-                if (sockets.size() >= 8) {
+                if (closing.get() || peers.size() >= 8) {
                     socket.close();
                     continue;
                 }
-                sockets.add(socket);
-                if (server.isClosed()) {
-                    socket.close();
-                    break;
-                }
-                workers.execute(() -> serve(socket));
+                Peer peer = new Peer(socket);
+                peers.add(peer);
+                workers.execute(peer);
             }
         } catch (IOException | java.util.concurrent.RejectedExecutionException stopped) {
+            // close() normally wakes accept() with a SocketException.
+        } finally {
             close();
+            releaseOnListenerExit();
         }
     }
 
-    private void serve(Socket socket) {
-        try (Socket peer = socket) {
+    private void serve(Peer request) {
+        try (Socket peer = request.socket) {
             peer.setSoTimeout(5000);
             InputStream in = new BufferedInputStream(peer.getInputStream());
             OutputStream out = peer.getOutputStream();
@@ -130,14 +144,17 @@ public final class DashPlaybackProxy implements Closeable {
                         + bytes.length + "\r\nConnection: close\r\n\r\n");
                 out.write(bytes);
             } else if ("video.mp4".equals(resource)) {
-                forward(video, range, out);
+                forward(request, video, range, out);
             } else if ("audio.m4a".equals(resource) && audio != null) {
-                forward(audio, range, out);
+                forward(request, audio, range, out);
             }
         } catch (IOException ignored) {
             // IJK closes the old range request on seek or release.
         } finally {
-            sockets.remove(socket);
+            request.upstream = null;
+            peers.remove(request);
+            // A response racing shutdown may return its connection after the listener's eviction.
+            if (closing.get()) client.connectionPool().evictAll();
         }
     }
 
@@ -164,7 +181,7 @@ public final class DashPlaybackProxy implements Closeable {
         }
     }
 
-    private Response open(List<HttpUrl> urls, String range) {
+    private Response open(Peer peer, List<HttpUrl> urls, String range) {
         long start = System.nanoTime();
         AtomicBoolean connected = urls == video ? videoConnected : audioConnected;
         String track = urls == video ? "video" : "audio";
@@ -180,7 +197,12 @@ public final class DashPlaybackProxy implements Closeable {
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
                 Response response;
                 try {
-                    response = client.newCall(request.build()).execute();
+                    Call call = client.newCall(request.build());
+                    // Publish before checking closing: shutdown will either see the call or
+                    // this worker will see the close and never enter execute().
+                    peer.upstream = call;
+                    if (closing.get()) return null;
+                    response = call.execute();
                 } catch (IOException e) {
                     if (!server.isClosed()) Logu.w("ijk-proxy", track + " #" + i + " " + e.getClass().getSimpleName());
                     break;
@@ -208,8 +230,8 @@ public final class DashPlaybackProxy implements Closeable {
         return null;
     }
 
-    private void forward(List<HttpUrl> urls, String range, OutputStream out) throws IOException {
-        try (Response response = open(urls, range)) {
+    private void forward(Peer peer, List<HttpUrl> urls, String range, OutputStream out) throws IOException {
+        try (Response response = open(peer, urls, range)) {
             if (response == null) {
                 write(out, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
                 return;
@@ -245,16 +267,23 @@ public final class DashPlaybackProxy implements Closeable {
                 + url + "</BaseURL></Representation></AdaptationSet>";
     }
 
+    /** May run on the UI thread. Only wake the existing listener; never close TLS here. */
     @Override public void close() {
+        if (!closing.compareAndSet(false, true)) return;
         try { server.close(); } catch (IOException ignored) {}
-        for (Socket socket : sockets) {
-            try { socket.close(); } catch (IOException ignored) {}
+    }
+
+    private void releaseOnListenerExit() {
+        try {
+            for (Peer peer : peers) {
+                try { peer.socket.close(); } catch (IOException ignored) {}
+                Call call = peer.upstream;
+                if (call != null) call.cancel();
+            }
+        } finally {
+            workers.shutdownNow();
+            peers.clear(); // queued peers have no worker finally block
+            client.connectionPool().evictAll();
         }
-        client.dispatcher().cancelAll();
-        //本会话独占的 OkHttpClient：不驱逐连接池的话，空闲的上游连接（默认最多 5 条、
-        //keep-alive 5 分钟）会随连接池一起滞留到超时；连续切源/切清晰度会短时累积 socket/FD。
-        //注意不要触碰 dispatcher.executorService()：同步 execute 不建线程池，惰性 getter 反而会新建。
-        client.connectionPool().evictAll();
-        workers.shutdownNow();
     }
 }

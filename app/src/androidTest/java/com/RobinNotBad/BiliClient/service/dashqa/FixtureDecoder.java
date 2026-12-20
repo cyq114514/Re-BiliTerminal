@@ -278,6 +278,7 @@ public final class FixtureDecoder {
             if (route != null) inst.runOnMainSync(route::close);
             p.release();
             p=null;
+            if ("old".equals(lane)) LegacyProxyExitCheck.run(inst, client, prefix);
             if (p2Requested) {
                 proxy.close();proxy.close();
                 requireLoopbackClosed(loop);
@@ -291,6 +292,7 @@ public final class FixtureDecoder {
                 " p2Requested="+p2Requested+" p2Active="+p2Active+" p2Fallbacks="+p2Fallbacks.get()+
                 " p2VideoHits="+p2Served.get(0)+" p2AudioHits="+p2Served.get(1)+
                 " p2NativeSeeks="+(route==null?0:route.sends.get())+" p2WarmFixture="+p2Active+
+                " legacyOwnerExit="+("old".equals(lane)?"finish,replace,nativeError":"not-run")+
                 " loopbackClosed="+(p2Requested?"verified":"not-checked")+
                 " defaultsFromPreferences="+fresh+" settingsRoundTrip="+(settingsRoundTrip?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
         }finally{
