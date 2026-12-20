@@ -550,7 +550,13 @@ public class SearchActivity extends InstanceActivity {
             int[] decorLocation = new int[2];
             searchBar.getLocationInWindow(rowLocation);
             decor.getLocationInWindow(decorLocation);
-            int rowTop = rowLocation[1] - decorLocation[1];
+            //扣除头部收起/展开动画的 translationY：getLocationInWindow 含父容器平移，
+            //收起动画上推头部会让 rowTop 偏小→圆屏 inset 偏大→搜索栏被挤窄；展开后
+            //translationY 归零却不再触发 layout，窄状态残留、输入框点不到。还原到
+            //展开终态的布局位置，inset 便与动画进度无关、宽度恒定。
+            float headerTranslationY = searchHeader != null
+                    ? searchHeader.getTranslationY() : searchBar.getTranslationY();
+            int rowTop = Math.round(rowLocation[1] - decorLocation[1] - headerTranslationY);
             double radius = Math.min(width, height) / 2d;
             double farthestY = Math.max(Math.abs(rowTop - height / 2d),
                     Math.abs(rowTop + searchBar.getHeight() - height / 2d));
@@ -972,24 +978,34 @@ public class SearchActivity extends InstanceActivity {
         if (force) {
             if (dy > 0 && searchBarVisible) animateHeader(false);
             else if (dy < 0 && !searchBarVisible) animateHeader(true);
-        } else if (dy != 0) {
-            //A1：只有手指拖动阶段参与方向累计。fling 阶段 dy 仍会持续回调，
-            //快速甩到边界时反号会把头部弹回来（2026-11-22 反馈"快速滑动顶部栏突然显现"）
+            requestFragmentFocus();
+            return;
+        }
+
+        //列表已到顶：无条件弹出搜索栏。用户要求"到顶必定弹出"，不再依赖
+        //滑动方向累计——方向检测在慢拖/惯性/表冠下都不可靠，到顶是确定状态。
+        //到顶时直接返回，避免随后向下滚的方向累计又把它收起。
+        if (!searchBarVisible && isCurrentListAtTop()) {
+            animateHeader(true);
+            requestFragmentFocus();
+            return;
+        }
+
+        if (dy != 0) {
+            //方向累计只负责"向下滚收起"；弹出已由上方的到顶检测负责。
+            //仅 DRAGGING 阶段参与：fling 阶段 dy 仍持续回调，快速甩动会误触发收起。
             if (recyclerScrollState != RecyclerView.SCROLL_STATE_DRAGGING) {
                 scrollAccum = 0;
-            } else {
-                //方向累计器：同向累加、反向清零。跨过阈值且方向确实要翻转显隐才动，
-                //同向的重复越阈不重置（继续累计无害，反向第一帧自然清零）。
-                //一次手势只允许一次翻转：跨过阈值时若本次手势已翻过，就不再翻（等下次手势）
-                if (scrollAccum != 0 && (scrollAccum > 0) != (dy > 0)) scrollAccum = dy;
-                else scrollAccum += dy;
-                if (Math.abs(scrollAccum) >= ToolsUtil.dp2px(HEADER_TOGGLE_ACCUM_DP)) {
-                    boolean show = scrollAccum < 0;
-                    if (show != searchBarVisible && !headerToggleUsed) {
-                        headerToggleUsed = true;
-                        animateHeader(show);
-                    }
+            } else if (dy > 0) {
+                scrollAccum += dy;
+                if (scrollAccum >= ToolsUtil.dp2px(HEADER_TOGGLE_ACCUM_DP)
+                        && searchBarVisible && !headerToggleUsed) {
+                    headerToggleUsed = true;
+                    animateHeader(false);
                 }
+            } else {
+                //向上滚：清零向下累计，是否弹出交给到顶检测
+                scrollAccum = 0;
             }
         }
 
@@ -1038,6 +1054,15 @@ public class SearchActivity extends InstanceActivity {
     /** 头部当前是否展开（给 SearchFragment 的下拉判定用） */
     public boolean isSearchBarVisible() {
         return searchBarVisible;
+    }
+
+    /** 当前结果列表是否已滚到顶部（无法继续上滚）：到顶即弹出搜索栏的判据。 */
+    private boolean isCurrentListAtTop() {
+        if (vpfAdapter == null || viewPager == null) return false;
+        SearchFragment fragment = (SearchFragment) vpfAdapter.getFragment(viewPager.getCurrentItem());
+        if (fragment == null || fragment.getView() == null) return false;
+        View rv = fragment.getView().findViewById(R.id.recyclerView);
+        return rv instanceof RecyclerView && !rv.canScrollVertically(-1);
     }
 
     /**
