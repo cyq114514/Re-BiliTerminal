@@ -31,6 +31,7 @@ import com.RobinNotBad.BiliClient.util.AnimationUtils;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
@@ -265,8 +266,8 @@ public class LiveInfoActivity extends BaseActivity {
             hostList.add(episode);
         }
         hostAdapter.setData(hostList);
-        selectedHost = 0;
-        hostAdapter.setSelectedItemIndex(0);
+        selectedHost = LiveRoutes.defaultIndex(liveRoutes, NetWorkUtil::isBilibiliHost);
+        hostAdapter.setSelectedItemIndex(selectedHost);
     }
 
     @Override

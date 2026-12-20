@@ -49,6 +49,24 @@ public final class LiveRoutes {
         return new ArrayList<>(result);
     }
 
+    public interface TrustedHost {
+        boolean contains(String host);
+    }
+
+    /** Prefer the first trusted HTTPS backup; keep the original order and displayed route numbers. */
+    public static int defaultIndex(List<String> routes, TrustedHost trustedHost) {
+        for (int i = 1; i < routes.size(); i++) {
+            String candidate = routes.get(i);
+            if (candidate == null || candidate.equals(routes.get(0))) continue;
+            try {
+                URI route = new URI(candidate);
+                if ("https".equalsIgnoreCase(route.getScheme()) && http(route)
+                        && route.getRawFragment() == null && trustedHost.contains(route.getHost())) return i;
+            } catch (URISyntaxException ignored) { }
+        }
+        return 0;
+    }
+
     /** The explicitly selected URL is always first; other choices follow in server order. */
     public static ArrayList<String> selectedFirst(List<String> routes, int selected) {
         ArrayList<String> ordered = new ArrayList<>(routes.size());

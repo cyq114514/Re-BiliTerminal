@@ -84,6 +84,29 @@ public class LiveRoutesTest {
         assertTrue(LiveRoutes.from(null).isEmpty());
     }
 
+    @Test public void trustedBackupStartsFirstAndOriginalRemainsFallback() {
+        String main = "https://a.bilivideo.com/live.flv?sig=z%2F8";
+        String backup = "https://b.bilivideo.com/live.flv?sig=2%2Bx";
+        String other = "https://c.bilivideo.com/live.m3u8";
+        java.util.List<String> routes = Arrays.asList(main, backup, other);
+        assertEquals(1, LiveRoutes.defaultIndex(routes, host -> host.endsWith(".bilivideo.com")));
+        assertEquals(Arrays.asList(backup, main, other), LiveRoutes.selectedFirst(routes, 1));
+        assertEquals(Arrays.asList(main, backup, other), LiveRoutes.selectedFirst(routes, 0));
+    }
+
+    @Test public void skipsDuplicateMalformedCleartextAndUntrustedBackups() {
+        String main = "https://a.bilivideo.com/live.flv";
+        java.util.List<String> routes = Arrays.asList(main, main, null, "???",
+                "http://b.bilivideo.com/live.flv", "https://b.bilivideo.com.other.example/live.flv",
+                "https://b.bilivideo.com/live.flv#frag", "https://user@b.bilivideo.com/live.flv",
+                "https://b.bilivideo.com/live.flv");
+        LiveRoutes.TrustedHost trusted = host -> host.endsWith(".bilivideo.com");
+        assertEquals(8, LiveRoutes.defaultIndex(routes, trusted));
+        assertEquals(0, LiveRoutes.defaultIndex(routes.subList(0, 8), trusted));
+        assertEquals(0, LiveRoutes.defaultIndex(Collections.singletonList(main), trusted));
+        assertEquals(0, LiveRoutes.defaultIndex(Collections.emptyList(), trusted));
+    }
+
     @Test public void explicitRouteComesFirstWithoutChangingSourceOrder() {
         assertEquals(Arrays.asList("C", "A", "B"), LiveRoutes.selectedFirst(Arrays.asList("A", "B", "C"), 2));
         assertTrue(LiveRoutes.selectedFirst(Collections.singletonList("A"), 1).isEmpty());
