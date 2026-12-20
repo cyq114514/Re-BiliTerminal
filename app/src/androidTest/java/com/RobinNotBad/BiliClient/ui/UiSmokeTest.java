@@ -79,6 +79,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -123,6 +124,7 @@ public class UiSmokeTest {
                 .putBoolean("crash_report_asked", true)
                 .putBoolean("crash_report_notice_121", true)
                 .putBoolean("tutorial_pager_SearchActivity", false)
+                .putBoolean("search_suggestions_enable", false)
                 .putBoolean("tutorial_pager_VideoInfoActivity", false)
                 .putBoolean("tutorial_pager_BangumiActivity", false)
                 .putBoolean("usage_stats_enable", false)
@@ -593,6 +595,83 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     @Test(timeout = 180000)
     public void searchPage() {
         smokePage("search", new Intent(context, SearchActivity.class), false);
+    }
+
+    @Test(timeout = 30000)
+    public void searchHeaderKeepsInputReachableAfterTranslatedLayout() throws Exception {
+        java.lang.reflect.Method fit = SearchActivity.class.getDeclaredMethod("fitRoundSearchRow");
+        fit.setAccessible(true);
+        try (ActivityScenario<SearchActivity> scenario = ActivityScenario.launch(SearchActivity.class)) {
+            assertRootVisible("search-header-reopen", scenario, 8000);
+            assertTrue("Search input did not finish inflating", device.wait(Until.hasObject(
+                    By.res(context.getPackageName(), "keywordInput")), 8000));
+            device.waitForIdle(1500);
+            AtomicReference<Rect> tap = new AtomicReference<>();
+            int[] expandedWidth = new int[1];
+            scenario.onActivity(activity -> {
+                View header = activity.findViewById(R.id.search_header);
+                View row = activity.findViewById(R.id.searchbar);
+                activity.findViewById(R.id.history_recyclerview).setVisibility(View.GONE);
+                activity.findViewById(R.id.clear_history).setVisibility(View.GONE);
+                activity.findViewById(R.id.suggestions_recyclerview).setVisibility(View.GONE);
+                assertTrue("Search row not laid out", row.getWidth() > 0 && row.getHeight() > 0);
+                ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) row.getLayoutParams();
+                int expandedInset = margins.leftMargin;
+                expandedWidth[0] = row.getWidth();
+                // Force the layout callback at the most vulnerable phase. Waiting for a
+                // real animation frame to coincide with a relayout makes this test flaky.
+                header.setTranslationY(-header.getHeight());
+                try {
+                    fit.invoke(activity);
+                    assertEquals("Mid-animation layout overwrote the expanded circle inset",
+                            expandedInset, margins.leftMargin);
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError(e);
+                } finally {
+                    header.setTranslationY(0);
+                }
+                activity.onScrolled(256, true);
+            });
+            awaitSearchHeader(scenario, View.GONE);
+            scenario.onActivity(SearchActivity::showHeaderOnPull);
+            awaitSearchHeader(scenario, View.VISIBLE);
+            scenario.onActivity(activity -> {
+                View row = activity.findViewById(R.id.searchbar);
+                View input = activity.findViewById(R.id.keywordInput);
+                assertEquals("Search row should keep its expanded width", expandedWidth[0], row.getWidth());
+                int[] location = new int[2];
+                input.getLocationOnScreen(location);
+                View submit = activity.findViewById(R.id.search);
+                int editableWidth = input.getWidth() - submit.getWidth();
+                assertTrue("Submit overlay covers the editable area", editableWidth > 0);
+                int x = location[0] + (input.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+                        ? submit.getWidth() : 0);
+                tap.set(new Rect(x, location[1], x + editableWidth, location[1] + input.getHeight()));
+            });
+            Rect editable = tap.get();
+            assertTrue("Could not tap the search input", device.click(editable.centerX(), editable.centerY()));
+            assertTrue("Search input did not take focus after expansion", device.wait(Until.hasObject(
+                    By.res(context.getPackageName(), "keywordInput").focused(true)), 3000));
+            assertTrue("Could not inject a printable key", device.pressKeyCode(android.view.KeyEvent.KEYCODE_A));
+            assertTrue("The focused input did not receive the key", device.wait(Until.hasObject(
+                    By.res(context.getPackageName(), "keywordInput").text(java.util.regex.Pattern.compile("(?i)a"))), 3000));
+        }
+    }
+
+    private void awaitSearchHeader(ActivityScenario<SearchActivity> scenario, int visibility) {
+        long deadline = SystemClock.elapsedRealtime() + 5000L;
+        AtomicBoolean settled = new AtomicBoolean();
+        do {
+            scenario.onActivity(activity -> {
+                View header = activity.findViewById(R.id.search_header);
+                settled.set(header.getVisibility() == visibility
+                        && (visibility == View.GONE || (Math.abs(header.getTranslationY()) < .01f
+                        && !header.isLayoutRequested())));
+            });
+            if (settled.get()) return;
+            SystemClock.sleep(50L);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        assertTrue("Search header did not settle at visibility " + visibility, settled.get());
     }
 
     @Test(timeout = 180000)
