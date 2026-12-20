@@ -246,15 +246,39 @@ public final class DashPlaybackProxy implements Closeable {
     }
 
     @Override public void close() {
+        //本地回环监听端口与已接入 socket 必须同步关闭：防止退出后端口/FD 滞留，也防止
+        //accept 线程继续接受新连接。它们是 127.0.0.1 的普通 socket，close 不写数据，
+        //不触发 StrictMode 的主线程网络检测（崩溃栈指向的是上游 HTTPS 的 ConscryptEngineSocket）。
         try { server.close(); } catch (IOException ignored) {}
         for (Socket socket : sockets) {
             try { socket.close(); } catch (IOException ignored) {}
         }
-        client.dispatcher().cancelAll();
-        //本会话独占的 OkHttpClient：不驱逐连接池的话，空闲的上游连接（默认最多 5 条、
-        //keep-alive 5 分钟）会随连接池一起滞留到超时；连续切源/切清晰度会短时累积 socket/FD。
-        //注意不要触碰 dispatcher.executorService()：同步 execute 不建线程池，惰性 getter 反而会新建。
-        client.connectionPool().evictAll();
         workers.shutdownNow();
+        //上游 OkHttp 的 cancelAll/evictAll 会同步关闭 keep-alive 的 HTTPS 连接，
+        //Conscrypt 在 close 时写 TLS close_notify 属于网络 I/O；若在主线程执行会触发
+        //NetworkOnMainThreadException（播放器退出 retirePlayer 时实测崩溃）。
+        //因此把网络清理放到独立后台线程；用 latch 有限等待其完成，保证 close() 返回时
+        //连接池已释放（会话级 FD/连接不滞留）。等待本身不是网络 I/O，主线程执行安全。
+        final java.util.concurrent.CountDownLatch cleaned =
+                new java.util.concurrent.CountDownLatch(1);
+        Thread cleaner = new Thread(() -> {
+            try {
+                try { client.dispatcher().cancelAll(); } catch (Throwable ignored) {}
+                //本会话独占的 OkHttpClient：不驱逐连接池的话，空闲的上游连接（默认最多 5 条、
+                //keep-alive 5 分钟）会随连接池一起滞留到超时；连续切源/切清晰度会短时累积 socket/FD。
+                //注意不要触碰 dispatcher.executorService()：同步 execute 不建线程池，惰性 getter 反而会新建。
+                try { client.connectionPool().evictAll(); } catch (Throwable ignored) {}
+            } finally {
+                cleaned.countDown();
+            }
+        }, "ijk-dash-close");
+        cleaner.setDaemon(true);
+        cleaner.start();
+        try {
+            //正常毫秒级完成；1s 超时兜底，避免网络栈异常卡住退出流程。
+            cleaned.await(1, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }
