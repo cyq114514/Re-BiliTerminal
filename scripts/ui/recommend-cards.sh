@@ -1,5 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+if [[ ${1:-} == prepare ]]; then
+    cfg="${ANDROID_AVD_HOME:?}/recommend-cards.avd/config.ini"
+    [[ -f "$cfg" ]]
+    # wm size changes only the logical viewport; Wear's emulated mask remains centered
+    # on the original physical screen. Keep the profile and set the framebuffer before boot.
+    sed -Ei '/^(hw\.lcd\.(width|height|density)|skin\.(name|path)|showDeviceFrame)[[:space:]]*=/d' "$cfg"
+    printf '%s\n' 'hw.lcd.width=240' 'hw.lcd.height=240' 'hw.lcd.density=160' 'skin.name=240x240' 'skin.path=_no_skin' 'showDeviceFrame=no' >> "$cfg"
+    exit 0
+fi
 api=${1:?}; shape=${2:?}
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 a() { timeout 120s adb -e "$@"; }
@@ -16,8 +26,10 @@ if [[ "$shape" == round ]]; then
     a shell settings put secure doze_always_on 0
     a shell settings put system ambient_enabled 0
 fi
-a shell wm size 240x240
-a shell wm density 160
+actual_size=$(a shell wm size | tr -d '\r')
+[[ "$actual_size" == 'Physical size: 240x240' ]]
+actual_density=$(a shell wm density | tr -d '\r')
+[[ "$actual_density" == 'Physical density: 160' ]]
 if ((api>=23)); then a shell am get-config | grep -Eq '(^|[-[:space:]])round([-[:space:]]|$)'; fi
 if ((api>=26)); then a shell wm dismiss-keyguard; fi
 a shell input keyevent 82

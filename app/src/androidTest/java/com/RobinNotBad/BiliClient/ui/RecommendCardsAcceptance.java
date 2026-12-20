@@ -156,6 +156,42 @@ final class RecommendCardsAcceptance {
         }
     }
 
+    // Calibrate the emulator compositor separately from screenshots of the real cards.
+    // Paint a temporary bright disc backdrop into the decor overlay, never into evidence PNGs.
+    private void checkRoundMask(RecommendActivity feed) {
+        android.graphics.drawable.ColorDrawable probe = new android.graphics.drawable.ColorDrawable(0xff19d76b);
+        View decor = feed.getWindow().getDecorView();
+        try {
+            ui(() -> {
+                require(decor.getWidth() == 240 && decor.getHeight() == 240, "unexpected round decor");
+                probe.setBounds(0, 0, 240, 240);
+                decor.getOverlay().add(probe);
+                decor.invalidate();
+            });
+            i.waitForIdleSync();
+            SystemClock.sleep(300);
+            Bitmap shot = i.getUiAutomation().takeScreenshot();
+            require(shot != null, "round compositor probe unavailable");
+            try {
+                require(shot.getWidth() == 240 && shot.getHeight() == 240, "unexpected framebuffer");
+                for (int pos : new int[]{40, 120, 199}) for (int axis = 0; axis < 2; axis++) {
+                    int lo = 240, hi = -1;
+                    for (int v = 0; v < 240; v++) {
+                        int pixel = axis == 0 ? shot.getPixel(v,pos) : shot.getPixel(pos,v);
+                        if (Math.abs(android.graphics.Color.red(pixel)-25) < 10
+                                && Math.abs(android.graphics.Color.green(pixel)-215) < 10
+                                && Math.abs(android.graphics.Color.blue(pixel)-107) < 10) {
+                            lo=Math.min(lo,v); hi=Math.max(hi,v);
+                        }
+                    }
+                    int span=hi-lo+1;
+                    require(Math.abs(lo+hi-239)<=12 && (pos==120 ? span>=225 : span>=150 && span<=205),
+                            "round mask axis=" + axis + " line=" + pos + " bounds=" + lo + ":" + hi);
+                }
+            } finally { shot.recycle(); }
+        } finally { ui(() -> {decor.getOverlay().remove(probe); decor.invalidate();}); }
+    }
+
     private void exercise(Bundle args, int scale, SharedPreferences p) throws Exception {
         // Match the project's passing round-watch smoke setup: a real launcher activation
         // establishes a visible task before instrumented in-app navigation on Android 11.
@@ -283,6 +319,8 @@ final class RecommendCardsAcceptance {
                 }
                 require(cleanSince != 0 && SystemClock.elapsedRealtime() - cleanSince >= 500,
                         "feed still obscured; not a valid layout screenshot");
+                if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
+                i.waitForIdleSync(); SystemClock.sleep(150);
                 Bitmap shot = i.getUiAutomation().takeScreenshot();
                 require(shot != null && shot.getWidth() == 240 && shot.getHeight() == 240, "expected 240px screen");
                 File file = new File(target.getFilesDir(), "rec-" + scale + "-" + mode + ".png.b64");
