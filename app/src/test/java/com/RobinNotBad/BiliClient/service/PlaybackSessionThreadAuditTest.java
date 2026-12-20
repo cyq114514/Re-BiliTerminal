@@ -19,6 +19,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.OkHttpClient;
 
@@ -34,7 +36,7 @@ import org.robolectric.RobolectricTestRunner;
  * <p>背景：每个 DASH 会话都会新建一个 {@code DashPlaybackProxy}，它持有自己的
  * {@code OkHttpClient}（独立 ConnectionPool）。修复前 {@code close()} 只取消在途调用并
  * shutdown worker，空闲上游连接（keep-alive 5 分钟）滞留在连接池中无法复用；
- * 修复后 {@code close()} 调用 {@code connectionPool().evictAll()} 立即关闭它们。
+ * 回收由现有 accept 线程执行，避免在播放器退出的主线程上运行 TLS shutdown。
  */
 @RunWith(RobolectricTestRunner.class)
 public class PlaybackSessionThreadAuditTest {
@@ -60,6 +62,20 @@ public class PlaybackSessionThreadAuditTest {
                 assertTrue("keep-alive 上游应在关闭前保留空闲连接（否则用例失去意义）",
                         client.connectionPool().idleConnectionCount() >= 1);
                 proxy.close();
+                // close() now signals the listener rather than running TLS teardown inline.
+                // It must refuse new clients immediately AND release this exact worker pool
+                // within the deadline, not merely disappear from a global thread count.
+                try (Socket unexpected = new Socket()) {
+                    unexpected.connect(new java.net.InetSocketAddress("127.0.0.1",
+                            new URL(proxy.url()).getPort()), 500);
+                    org.junit.Assert.fail("closed loopback listener accepted a new client");
+                } catch (java.net.ConnectException expected) {
+                    // Connection refused, not an arbitrary timeout.
+                }
+                Field wf = DashPlaybackProxy.class.getDeclaredField("workers");
+                wf.setAccessible(true);
+                assertTrue("proxy workers did not terminate", ((ExecutorService) wf.get(proxy))
+                        .awaitTermination(2, TimeUnit.SECONDS));
                 assertEquals("close 后本会话连接池不应残留空闲连接",
                         0, client.connectionPool().idleConnectionCount());
                 assertEquals("close 后本会话连接池不应残留连接",

@@ -281,9 +281,12 @@ public final class DashPlaybackProxy implements Closeable {
                 if (call != null) call.cancel();
             }
         } finally {
-            workers.shutdownNow();
             peers.clear(); // queued peers have no worker finally block
-            client.connectionPool().evictAll();
+            try {
+                client.connectionPool().evictAll();
+            } finally {
+                workers.shutdownNow();
+            }
         }
     }
 }
