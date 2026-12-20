@@ -40,6 +40,23 @@ if ((api>=26)); then a shell wm dismiss-keyguard; fi
 a shell input keyevent 82
 a install -t app/build/outputs/apk/debug/app-debug.apk | grep -F Success
 a install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk | grep -F Success
+# Measure the actual recommendation → detail transition independently of card screenshots.
+# The legacy AVD additionally exercises the user-facing forced round setting at the same
+# dimensions as its square control; it is not a physical round-display test.
+shapes=("$shape")
+if [[ "$shape" == square ]]; then shapes+=(forced-round); fi
+for detail_shape in "${shapes[@]}"; do
+    for scale in 100 150 180; do
+        if ((api >= 21)); then a shell input keyevent 224; fi
+        if ((api >= 26)); then a shell wm dismiss-keyguard; fi
+        a shell am force-stop "$app"
+        a shell am instrument -w -e suite recommend-cards -e detailOnly yes -e scale "$scale" -e shape "$detail_shape" \
+            "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "recommend-evidence/detail-$detail_shape-$scale.txt"
+        grep -Fq "PASS recommendation cards SDK $api" "recommend-evidence/detail-$detail_shape-$scale.txt"
+    done
+done
+# Restore the untouched layout acceptance test's clean install state after the focused test.
+a shell pm clear "$app" | grep -F Success
 for scale in 100 150 180; do
     if ((api >= 21)); then a shell input keyevent 224; fi
     if ((api >= 26)); then a shell wm dismiss-keyguard; fi

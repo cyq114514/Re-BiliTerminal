@@ -41,7 +41,7 @@ final class RecommendDetailStability {
     }
 
     @SuppressWarnings("unchecked")
-    void check(RecommendActivity feed) throws Exception {
+    void check(RecommendActivity feed, boolean round) throws Exception {
         feed.getSharedPreferences("default", Context.MODE_PRIVATE).edit()
                 .putBoolean("screen_center_scroll_enable", true)
                 .putInt("tutorial_ver_video", 999).putBoolean("tutorial_pager_VideoInfoActivity", false)
@@ -81,6 +81,7 @@ final class RecommendDetailStability {
         } finally { i.removeMonitor(monitor); }
         require(detail != null, "recommendation did not open video detail");
         try {
+            require(ScreenProfile.isRoundUi(detail) == round, "detail screen did not apply the requested shape");
             TextView[] label = {null};
             long until = SystemClock.uptimeMillis() + 10000;
             do {

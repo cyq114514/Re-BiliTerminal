@@ -148,6 +148,13 @@ final class RecommendCardsAcceptance {
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).remove(RecommendationLayout.KEY)
                 .putBoolean("home_app_recommend", true).putBoolean("home_app_recommend_sign", false)
                 .putBoolean("ui_landscape", false).putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false).commit(), "seed");
+        boolean detailOnly = "yes".equals(args.getString("detailOnly"));
+        if (detailOnly) {
+            boolean round = !"square".equals(args.getString("shape"));
+            require(p.edit().putBoolean("player_ui_round", round)
+                    .putString("round_ui_mode", "forced-round".equals(args.getString("shape")) ? "round" : "auto")
+                    .commit(), "detail screen mode");
+        }
         installFeed();
         try {
             exercise(args, scale, p);
@@ -247,22 +254,14 @@ final class RecommendCardsAcceptance {
         } while (adapter[0] == null && SystemClock.elapsedRealtime() < loadedBy);
         require(adapter[0] != null, "real feed did not bind 12 fixture items");
         ui(() -> feed.setOnLoadMoreListener(null));
-        // Check the real feed → detail navigation before changing card presentation.
-        // A fresh Wear emulator can resume our activity behind the system onboarding task.
-        long interactiveBy = SystemClock.uptimeMillis() + 18000;
-        while (!feed.hasWindowFocus() && SystemClock.uptimeMillis() < interactiveBy) {
-            if (Build.VERSION.SDK_INT == 30) foregroundFromWearStart(feed);
-            SystemClock.sleep(150);
-        }
-        require(feed.hasWindowFocus(), "feed not foreground for detail: " + activeWindow());
-        boolean hadInset = p.contains("screen_center_scroll_enable");
-        boolean inset = p.getBoolean("screen_center_scroll_enable", false);
-        try { new RecommendDetailStability(i).check(feed); }
-        finally {
-            SharedPreferences.Editor restore = p.edit();
-            if (hadInset) restore.putBoolean("screen_center_scroll_enable", inset);
-            else restore.remove("screen_center_scroll_enable");
-            require(restore.commit(), "restore feed inset after detail");
+        if ("yes".equals(args.getString("detailOnly"))) {
+            try {
+                if (!feed.hasWindowFocus() && Build.VERSION.SDK_INT == 30) foregroundFromWearStart(feed);
+                // This geometry check needs a real attached/resumed Activity and actual layout,
+                // not a screenshot. System watch onboarding can retain input focus temporarily.
+                new RecommendDetailStability(i).check(feed, !"square".equals(args.getString("shape")));
+            } finally { ui(feed::finish); }
+            return;
         }
         for (int mode : new int[]{2, 1, 0}) {
             Instrumentation.ActivityMonitor monitor = i.addMonitor(RecommendSearchSettingsActivity.class.getName(), null, false);
@@ -357,15 +356,11 @@ final class RecommendCardsAcceptance {
                     if (clean[0]) {
                         if (cleanSince == 0) cleanSince = SystemClock.elapsedRealtime();
                         if (SystemClock.elapsedRealtime() - cleanSince >= 500) break;
-                    } else {
-                        cleanSince = 0;
-                        if (!feed.hasWindowFocus() && Build.VERSION.SDK_INT == 30)
-                            foregroundFromWearStart(feed);
-                    }
+                    } else cleanSince = 0;
                     SystemClock.sleep(100);
                 }
                 require(cleanSince != 0 && SystemClock.elapsedRealtime() - cleanSince >= 500,
-                        "feed still obscured; not a valid layout screenshot: " + activeWindow());
+                        "feed still obscured; not a valid layout screenshot");
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
                 i.waitForIdleSync(); SystemClock.sleep(150);
                 Bitmap shot = i.getUiAutomation().takeScreenshot();
