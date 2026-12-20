@@ -532,6 +532,18 @@ public class WheelMenuViewTest {
     }
 
     @Test
+    public void snapRotationAlignsToSlotMultiples() {
+        //自动对齐：任意角度吸附到最近的 45° 整格
+        assertEquals(0f, WheelMenuView.snapRotation(10f), 0f);
+        assertEquals(45f, WheelMenuView.snapRotation(40f), 0f);
+        assertEquals(90f, WheelMenuView.snapRotation(80f), 0f);
+        assertEquals(315f, WheelMenuView.snapRotation(-40f), 0f);  // -40 → 315（最近 -45）
+        assertEquals(0f, WheelMenuView.snapRotation(350f), 0f);    // 350 → 360 → 0
+        //已对齐的角度保持不变
+        assertEquals(135f, WheelMenuView.snapRotation(135f), 0f);
+    }
+
+    @Test
     public void nextRotationStepsOneSlotEachDirection() {
         assertEquals(45f, WheelMenuView.nextRotation(0f, 1), 0f);
         assertEquals(315f, WheelMenuView.nextRotation(0f, -1), 0f);

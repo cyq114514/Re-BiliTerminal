@@ -1093,6 +1093,28 @@ public class QookieHudViewTest {
         assertEquals(-2f, QookieHudView.scrollDeltaForSide(2f, true), 0.001f);
     }
 
+    @Test
+    public void lockButtonMirrorsToRightWhenMoreListOnLeft() throws Exception {
+        //更多列表移到左侧时，锁定按钮须从 180°（正左）镜像到右侧，避免与左侧列表重叠。
+        //镜像函数本身：180°（正左）→ 0°（正右）。
+        assertEquals(0f, QookieHudView.mirrorAngleIfLeft(180f, true), 0.001f);
+        //源码契约：onLayout 里对 btnLock 应用镜像；setMoreSide 触发 requestLayout。
+        String rel = "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/QookieHudView.java";
+        java.io.File srcFile = new java.io.File(rel);
+        java.io.File dir = new java.io.File(".").getAbsoluteFile();
+        while (!srcFile.exists() && dir.getParentFile() != null) {
+            dir = dir.getParentFile();
+            srcFile = new java.io.File(dir, rel);
+        }
+        assertTrue(srcFile.exists());
+        String src = new String(java.nio.file.Files.readAllBytes(srcFile.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue("onLayout 应对锁定按钮应用左右镜像",
+                src.contains("btn == btnLock && moreSideLeft"));
+        assertTrue("setMoreSide 应触发 requestLayout 让锁定按钮重新布局",
+                src.contains("requestLayout(); //锁定按钮左右镜像需要重新 onLayout"));
+    }
+
     private static java.lang.reflect.Field findField(Class<?> c, String name) {
         for (Class<?> k = c; k != null; k = k.getSuperclass()) {
             try { return k.getDeclaredField(name); } catch (NoSuchFieldException ignored) { }

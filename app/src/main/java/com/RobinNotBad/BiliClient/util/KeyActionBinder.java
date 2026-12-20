@@ -458,7 +458,7 @@ public final class KeyActionBinder {
     }
 
     @SafeVarargs
-    private static <T extends android.view.View> android.view.View findFirst(
+    public static <T extends android.view.View> android.view.View findFirst(
             android.view.View root, Class<? extends android.view.View>... types) {
         if (root == null) return null;
         for (Class<? extends android.view.View> type : types) {

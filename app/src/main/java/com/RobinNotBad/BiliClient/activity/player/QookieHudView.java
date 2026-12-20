@@ -929,11 +929,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     /**
      * 「更多」展开列表显示在左侧还是右侧。0=右（默认历史行为），1=左。
-     * 只影响展开弧的会计角度/判定区/描边；圆周固定按钮、左侧进度面板不变。
+     * 影响展开弧的会计角度/判定区/描边；列表移到左侧时锁定按钮也镜像到右侧，
+     * 避免与左侧展开列表重叠；左侧进度面板不变。
      */
     public void setMoreSide(int side) {
         this.moreSideLeft = side == 1;
         refreshMoreSlots();
+        requestLayout(); //锁定按钮左右镜像需要重新 onLayout
         invalidate();
     }
 
@@ -1217,7 +1219,10 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             if (btn == null) continue;
             //锁定按钮：与其它按钮同尺寸(d)，锁头图标靠 padding 收缩显示，
             //此前 30*scale 偏小+背景滤镜问题导致"就剩一个小点"
-            placeOnOrbit(btn, buttonAngles[i], d, d);
+            float angle = buttonAngles[i];
+            //更多列表在左侧时，锁定按钮从左侧 180° 镜像到右侧 0°，避免与左侧展开列表重叠。
+            if (btn == btnLock && moreSideLeft) angle = mirrorAngleIfLeft(angle, true);
+            placeOnOrbit(btn, angle, d, d);
         }
         // 用轴对齐触控矩形、最外侧仍可见的角度计算安全上限；预留 1px 给坐标取整。
         // 固定键在 ±38°，相邻槽等距，因此只要保证竖向分离就不会截走对方的触摸。

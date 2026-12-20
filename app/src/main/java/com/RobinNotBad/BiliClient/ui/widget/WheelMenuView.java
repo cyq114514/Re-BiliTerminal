@@ -416,8 +416,11 @@ public class WheelMenuView extends View {
         if (dir == 0) return false;
         int n = Math.min(items.size(), BUTTON_COUNT);
         if (n <= 0) return false;
+        //自动对齐：始终以当前已对齐角为基准 + 一整格，绝不从动画中间值累加上去，
+        //避免连续快速拨动把角度累加成非整数倍、最终停在错位角度。
+        float aligned = snapRotation(wheelRotation);
         float from = wheelRotation;
-        float to = from + (dir > 0 ? CROWN_ROLL_STEP : -CROWN_ROLL_STEP);
+        float to = aligned + (dir > 0 ? CROWN_ROLL_STEP : -CROWN_ROLL_STEP);
         if (rotationAnimator != null) {
             rotationAnimator.cancel();
             rotationAnimator = null;
@@ -436,12 +439,25 @@ public class WheelMenuView extends View {
                 wheelRotation = normalizeRotation((float) a.getAnimatedValue());
                 invalidate();
             });
+            rotationAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    //动画结束吸附到最近的 45° 整格，保证按钮永远对齐槽位
+                    wheelRotation = normalizeRotation(to);
+                    invalidate();
+                }
+            });
             rotationAnimator.start();
         } catch (RuntimeException ignored) {
             wheelRotation = normalizeRotation(to);
             invalidate();
         }
         return true;
+    }
+
+    /** 把任意角度吸附到最近的 STEP_ANGLE 整数倍（纯函数供单测）。 */
+    static float snapRotation(float deg) {
+        float step = Math.round(deg / STEP_ANGLE) * STEP_ANGLE;
+        return normalizeRotation(step);
     }
 
     public int getHoverIndex() { return hoverIndex; }

@@ -152,6 +152,26 @@ public final class RotaryScrollHelper {
         return dy != 0 && currentTarget == null && oppositeCanScroll;
     }
 
+    /**
+     * 表冠边缘刷新的稳健判据（纯函数，供单测）：表冠沿 dy 方向"越过边缘"时是否应触发刷新。
+     *
+     * <p>相对于 {@link #shouldRefreshOnCrownEdge(int, View, boolean)} 依赖"当前方向找不到可滚容器"
+     * 的间接推断，这里直接用滚动位置判断，避免 SwipeRefreshLayout 报告可滚、overscroll 几像素等
+     * 导致旧判据失效（用户反馈"表冠边缘还是无法触发刷新"）。
+     *
+     * @param dy 表冠滚动方向（正=向下看后面，负=向上看前面）；0 不触发
+     * @param scrollOffset 当前滚动容器的竖直偏移；0=顶部
+     * @param scrollRange 当前容器还可向下滚动的最大距离
+     * @param refreshCapable 当前页面是否具备刷新入口（列表基类 / SwipeRefreshLayout）
+     * @return 向上越过顶部（dy<0 且 offset<=0）或向下越过底部（dy>0 且 offset>=range）时触发
+     */
+    public static boolean shouldRefreshAtScrollEdge(int dy, int scrollOffset,
+                                                    int scrollRange, boolean refreshCapable) {
+        if (dy == 0 || !refreshCapable) return false;
+        if (dy < 0) return scrollOffset <= 0;              // 顶部继续上滚 → 下拉刷新
+        return scrollRange >= 0 && scrollOffset >= scrollRange; // 底部继续下滚 → 上拉加载
+    }
+
     /** 读取 View 当前的竖直滚动位置（供「滚动前后对比判断是否到边缘」用）。 */
     public static int verticalScrollOffset(View v) {
         if (v == null) return 0;
@@ -159,6 +179,24 @@ public final class RotaryScrollHelper {
         if (v instanceof ScrollView) return ((ScrollView) v).getScrollY();
         if (v instanceof NestedScrollView) return ((NestedScrollView) v).getScrollY();
         if (v instanceof AbsListView) return ((AbsListView) v).getScrollY();
+        return 0;
+    }
+
+    /** 当前容器还可向下滚动的最大距离（computeVerticalScrollRange - extent - offset）。 */
+    public static int verticalScrollRange(View v) {
+        if (v == null) return 0;
+        if (v instanceof RecyclerView) {
+            RecyclerView rv = (RecyclerView) v;
+            return Math.max(0, rv.computeVerticalScrollRange()
+                    - rv.computeVerticalScrollExtent() - rv.computeVerticalScrollOffset());
+        }
+        if (v instanceof NestedScrollView) {
+            NestedScrollView nsv = (NestedScrollView) v;
+            int range = nsv.computeVerticalScrollRange();
+            return Math.max(0, range - nsv.getHeight() - nsv.getScrollY());
+        }
+        //ScrollView / AbsListView 的 computeVerticalScrollRange() 是 protected，无法外部读取；
+        //这些场景由旧判据（findScrollTarget null 推断）兜底，这里返回 0 表示「无底部余量」。
         return 0;
     }
 }

@@ -29,6 +29,27 @@ public class RotaryScrollHelperTest {
     }
 
     @Test
+    public void refreshAtScrollEdgeUsesOffsetAndRange() {
+        //顶部继续上滚（dy<0 且 offset<=0）→ 下拉刷新
+        assertTrue(RotaryScrollHelper.shouldRefreshAtScrollEdge(-1, 0, 500, true));
+        assertTrue(RotaryScrollHelper.shouldRefreshAtScrollEdge(-1, -3, 500, true)); //overscroll 负值
+        //底部继续下滚（dy>0 且 offset>=range）→ 上拉加载
+        assertTrue(RotaryScrollHelper.shouldRefreshAtScrollEdge(1, 500, 500, true));
+        assertTrue(RotaryScrollHelper.shouldRefreshAtScrollEdge(1, 502, 500, true));
+        //中间位置不触发
+        assertFalse(RotaryScrollHelper.shouldRefreshAtScrollEdge(-1, 200, 500, true));
+        assertFalse(RotaryScrollHelper.shouldRefreshAtScrollEdge(1, 200, 500, true));
+        //dy=0 不触发
+        assertFalse(RotaryScrollHelper.shouldRefreshAtScrollEdge(0, 0, 500, true));
+        //页面无刷新入口（静态页）不触发，即便到边缘
+        assertFalse(RotaryScrollHelper.shouldRefreshAtScrollEdge(-1, 0, 500, false));
+        assertFalse(RotaryScrollHelper.shouldRefreshAtScrollEdge(1, 500, 500, false));
+        //内容不满一屏（range=0，顶部=底部）：上滚/下滚都应触发
+        assertTrue(RotaryScrollHelper.shouldRefreshAtScrollEdge(-1, 0, 0, true));
+        assertTrue(RotaryScrollHelper.shouldRefreshAtScrollEdge(1, 0, 0, true));
+    }
+
+    @Test
     public void refreshOnCrownEdgeOnlyForFullListAtEdge() {
         //当前方向滚不动（无目标）+ 反方向还能滚（是列表页到头）→ 刷新
         assertTrue(RotaryScrollHelper.shouldRefreshOnCrownEdge(1, null, true));

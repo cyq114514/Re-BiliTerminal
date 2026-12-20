@@ -230,6 +230,15 @@ public class VideoInfoFragment extends BaseFragment {
         }));
     }
 
+    /**
+     * 英雄区（封面/标题）已经应用的目标宽度。用于打断布局反馈循环：
+     * 本方法挂在 column 的 OnLayoutChangeListener 上，setLayoutParams 会再次触发布局回调；
+     * 若每次都依据「当前实测尺寸」重算，标题越窄→越高→titleBlock 越大→算出的宽度更窄，
+     * 形成正反馈，最终把封面/标题压到极窄并反复抽搐（用户截图反馈）。
+     * 因此：①标题块高度用与宽度无关的固定估算；②新宽度未显著变化就不再 setLayoutParams。
+     */
+    private int appliedHeroWidth = -1;
+
     private void fitDetailHero(LinearLayout column, View coverFrame, View title) {
         if (!isAdded()) return;
         int available = column.getWidth() - column.getPaddingLeft() - column.getPaddingRight();
@@ -237,29 +246,40 @@ public class VideoInfoFragment extends BaseFragment {
         ScreenProfile.Profile profile = ScreenProfile.current(requireContext());
         // Keep the 1.6:1 cover and its bottom-corner duration in a wide central band of the circle.
         int safeWidth = RoundGeometry.contentWidthForBand(profile.widthPx, profile.heightPx, 0.70f);
+        int width;
+        int gravity;
         if (profile.roundUi && safeWidth > 0) {
-            int width = Math.min(available, safeWidth);
+            width = Math.min(available, safeWidth);
             //兜底：按封面实际顶部位置反解出「封面/时长/标题四角仍在圆内」的最大列宽并收口，
             //保证 videoDetailPage 圆屏可见性断言成立。分区内缩后顶部不再有 padding 下推，
             //该收口通常不限制宽度；但若顶栏/边距占用导致封面下移，仍能自动兜住标题不出圆。
             if (ScreenCenterScroll.shouldInset(requireContext())) {
                 float density = getResources().getDisplayMetrics().density;
                 int tol = Math.round(2 * density);
-                int titleH = title.getHeight() > 0 ? title.getHeight() : Math.round(20 * density);
-                //封面顶部相对屏幕顶端：内缩 padding + 顶栏高度 + 8dp 封面边距，直接量全局坐标最准。
+                //关键修复：标题块高度用固定估算（6dp 上边距 + 2 行标题 ≈ 2*16sp），
+                //绝不读标题控件的当前实测高度——后者是当前宽度的函数，读它会产生正反馈振荡。
+                int titleBlock = Math.round(6 * density) + Math.round(32 * density);
                 int[] loc = new int[2];
                 coverFrame.getLocationOnScreen(loc);
                 int coverTop = loc[1];
                 int capped = RoundGeometry.heroWidthForInset(profile.widthPx, profile.heightPx,
-                        coverTop, 1.6f, titleH + Math.round(6 * density), tol);
+                        coverTop, 1.6f, titleBlock, tol);
                 if (capped > 0) width = Math.min(width, capped);
             }
-            setDetailHeroWidth(coverFrame, width, Gravity.CENTER_HORIZONTAL);
-            setDetailHeroWidth(title, width, Gravity.CENTER_HORIZONTAL);
+            //数值下限保护：几何兜底异常时也不能把英雄区压成一条竖线。
+            int minWidth = Math.round(120 * getResources().getDisplayMetrics().density);
+            if (width < minWidth) width = Math.min(minWidth, available);
+            gravity = Gravity.CENTER_HORIZONTAL;
         } else {
-            setDetailHeroWidth(coverFrame, ViewGroup.LayoutParams.MATCH_PARENT, -1);
-            setDetailHeroWidth(title, ViewGroup.LayoutParams.MATCH_PARENT, -1);
+            width = ViewGroup.LayoutParams.MATCH_PARENT;
+            gravity = -1;
         }
+        //防抖：宽度未显著变化（<2px）时跳过，避免布局回调互相触发导致抽搐。
+        if (appliedHeroWidth >= 0 && Math.abs(width - appliedHeroWidth) < 2
+                && gravity == Gravity.CENTER_HORIZONTAL) return;
+        appliedHeroWidth = width;
+        setDetailHeroWidth(coverFrame, width, gravity);
+        setDetailHeroWidth(title, width, gravity);
     }
 
     private static void setDetailHeroWidth(View view, int width, int gravity) {

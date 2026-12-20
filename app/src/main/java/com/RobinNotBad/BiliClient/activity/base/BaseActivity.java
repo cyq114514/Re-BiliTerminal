@@ -722,6 +722,15 @@ public class BaseActivity extends AppCompatActivity {
         }
     }
 
+    /** 当前页面是否具备刷新入口（列表基类 / 内嵌 SwipeRefreshLayout）；静态页返回 false。 */
+    private boolean pageRefreshCapable() {
+        if (this instanceof com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity
+                || this instanceof com.RobinNotBad.BiliClient.activity.base.RefreshListActivity) return true;
+        android.view.View decor = getWindow() != null ? getWindow().getDecorView() : null;
+        return com.RobinNotBad.BiliClient.util.KeyActionBinder.findFirst(decor,
+                androidx.swiperefreshlayout.widget.SwipeRefreshLayout.class) != null;
+    }
+
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         boolean isRotary = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev);
@@ -763,8 +772,22 @@ public class BaseActivity extends AppCompatActivity {
                             android.view.ViewConfiguration.get(this), this) * 2 * multiple);
             if (dy == 0) return true;
             View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
-            //表冠滚到可刷新列表的边缘也触发刷新（像手动上拉/下拉一样），
-            //不再要求用户手动滑到底。判据：当前方向滚不动（无目标）但反方向还能滚（是列表页）。
+            //表冠滚到可刷新列表的边缘也触发刷新（像手动上拉/下拉一样）。
+            //稳健判据：直接读当前滚动容器的 offset/range，判断表冠是否正"越过"顶部/底部；
+            //此前仅依赖"当前方向找不到可滚容器"的间接推断，在 SwipeRefreshLayout / overscroll
+            //场景失效（用户反馈"边缘还是无法触发刷新"）。
+            boolean refreshCapable = pageRefreshCapable();
+            View edgeTarget = target != null ? target : com.RobinNotBad.BiliClient.util.RotaryScrollHelper
+                    .findScrollTarget(root, -dy); //到顶/到底时目标为空，用反方向目标读 offset
+            if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.shouldRefreshAtScrollEdge(
+                    dy,
+                    com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollOffset(edgeTarget),
+                    com.RobinNotBad.BiliClient.util.RotaryScrollHelper.verticalScrollRange(edgeTarget),
+                    refreshCapable)) {
+                maybeRefreshOnCrownEdge();
+                return true;
+            }
+            //旧判据保留作兜底：当前方向找不到目标、反方向还能滚（列表页到头）。
             if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.shouldRefreshOnCrownEdge(
                     dy, target,
                     com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, -dy) != null)) {
