@@ -1604,12 +1604,16 @@ public class BaseActivity extends AppCompatActivity {
         }
     }
 
+    /** Only a caller with its own synchronous fallback chain should opt in during launch. */
+    protected boolean rethrowMissingResultHandler() { return false; }
+
     @Override
     public void startActivityForResult(Intent intent, int requestCode) {
         try {
             super.startActivityForResult(intent, requestCode);
             applyNoTransition();
         } catch (ActivityNotFoundException e) {
+            if (rethrowMissingResultHandler()) throw e;
             handleActivityNotFound(intent);
         }
     }
@@ -1620,6 +1624,7 @@ public class BaseActivity extends AppCompatActivity {
             super.startActivityForResult(intent, requestCode, options);
             applyNoTransition();
         } catch (ActivityNotFoundException e) {
+            if (rethrowMissingResultHandler()) throw e;
             handleActivityNotFound(intent);
         }
     }

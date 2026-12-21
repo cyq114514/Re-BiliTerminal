@@ -2,7 +2,6 @@ package com.RobinNotBad.BiliClient.ui;
 
 import android.app.Activity;
 import android.app.Instrumentation;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Rect;
@@ -44,7 +43,10 @@ public final class WatchVideoPickerRunner extends Instrumentation {
                     return;
                 }
                 if (Intent.ACTION_OPEN_DOCUMENT.equals(action)) throw new SecurityException("fixture: denied picker");
-                throw new ActivityNotFoundException("fixture: absent picker");
+                // Use a real, package-scoped implicit launch with no handler so Android
+                // throws *below* BaseActivity. Its global catch must not swallow this failure.
+                super.startActivityForResult(new Intent(intent).setPackage(getPackageName()), request, options);
+                return;
             }
             super.startActivityForResult(intent, request, options);
         }

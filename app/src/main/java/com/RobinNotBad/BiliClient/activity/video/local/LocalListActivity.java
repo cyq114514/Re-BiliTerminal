@@ -38,7 +38,6 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.DownloadDestination;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
-import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.audio.AudioExportManager;
 
@@ -82,14 +81,9 @@ public class LocalListActivity extends InstanceActivity {
 
     //本地视频播放（2026-11-15 反馈：内置播放器播放本地视频）：SAF 选任意视频文件，
     //解析真实路径后走 TYPE_LOCAL 播放链，与缓存视频同一套内置播放器；不落缓存列表
-    private final ActivityResultLauncher<String> pickVideoLauncher =
-            registerForActivityResult(new ActivityResultContracts.GetContent(), this::playPickedVideo);
+    private boolean launchingExternalVideoPicker;
 
-    /**
-     * 降级入口：GetContent 在无 DocumentsUI 的精简 ROM 上会同步抛 ActivityNotFoundException
-     * （线上 Z8A/8.1 一条）。这里用 StartActivityForResult 接 ACTION_OPEN_DOCUMENT /
-     * MediaStore.ACTION_PICK 的回退结果，同一个 playPickedVideo 处理 uri。
-     */
+    // All three contracts return their selected URI as Intent.getData(); keep cancellation final.
     private final ActivityResultLauncher<Intent> fallbackVideoLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
@@ -119,8 +113,8 @@ public class LocalListActivity extends InstanceActivity {
         View localVideoBtn = findViewById(R.id.local_video_btn);
         localVideoBtn.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
         localVideoBtn.setOnClickListener(v -> {
-            //先走统一安全入口；无处理者时继续降级，而不是让 ActivityNotFoundException 杀掉进程
-            if (PickImageUtil.launchSafe(pickVideoLauncher, "video/*")) return;
+            if (tryExternalVideoPicker(new Intent(Intent.ACTION_GET_CONTENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"))) return;
             Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("video/*");
@@ -177,13 +171,21 @@ public class LocalListActivity extends InstanceActivity {
     }
 
     private boolean tryExternalVideoPicker(Intent intent) {
-        // Try the actual launch. Some OEM handlers disappear or reject the request after resolution.
+        // The shared BaseActivity normally consumes ActivityNotFoundException. Let this
+        // caller handle it *only* for this synchronous launch; cancellation is not fallback.
+        launchingExternalVideoPicker = true;
         try {
             fallbackVideoLauncher.launch(intent);
             return true;
         } catch (ActivityNotFoundException | SecurityException unavailable) {
             return false;
+        } finally {
+            launchingExternalVideoPicker = false;
         }
+    }
+
+    @Override protected boolean rethrowMissingResultHandler() {
+        return launchingExternalVideoPicker;
     }
 
     @Override
