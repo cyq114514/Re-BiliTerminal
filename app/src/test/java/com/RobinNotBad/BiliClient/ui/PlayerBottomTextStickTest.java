@@ -186,26 +186,26 @@ public class PlayerBottomTextStickTest {
             View anchor = PlayerBottomTextPolicy.stickAnchor(
                     root.findViewById(R.id.bottom_text_bar), root.findViewById(R.id.text_progress));
             assertNotNull(anchor);
-            assertRoundLabelsInsideMask(SIZE, SIZE, bottomInRoot(anchor), SIZE / 8, SIZE * 7 / 8, 4);
+            assertRoundLabelsInsideMask(SIZE, SIZE, bottomInRoot(anchor), insetPx(), SIZE / 8, SIZE * 7 / 8, 4);
         }
     }
 
     @Test
     public void tightRoundWatchCanRequireRaisingTheExistingAnchor() {
         assertTrue(PlayerBottomTextPolicy.roundStickDelta(240, 240, 216, 6, 21, 219, 4) < 0);
-        assertRoundLabelsInsideMask(240, 240, 216, 21, 219, 4);
-        assertRoundLabelsInsideMask(240, 220, 190, 42, 198, 4);
+        assertRoundLabelsInsideMask(240, 240, 216, 6, 21, 219, 4);
+        assertRoundLabelsInsideMask(240, 220, 190, 6, 42, 198, 4);
     }
 
-    private void assertRoundLabelsInsideMask(int width, int height, int anchor,
+    private static void assertRoundLabelsInsideMask(int width, int height, int anchor, int inset,
                                              int left, int right, int guard) {
         float delta = PlayerBottomTextPolicy.roundStickDelta(
-                width, height, anchor, insetPx(), left, right, guard);
+                width, height, anchor, inset, left, right, guard);
         float bottom = anchor + delta;
         double dx = Math.max(Math.abs(left - width / 2.0), Math.abs(right - width / 2.0));
         assertTrue("text slots must fit the circular mask",
                 Math.hypot(dx, bottom - height / 2.0) <= Math.min(width, height) / 2.0 - guard);
-        assertTrue("text stays above the rectangular footer", bottom < height - insetPx());
+        assertTrue("text stays above the rectangular footer", bottom < height - inset);
     }
 
     /** 未完成布局（容器高/锚点底边为 0）不能算出位移，避免首帧把文字推飞 */
