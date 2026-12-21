@@ -2627,30 +2627,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
 
-        //底部时间/在线人数与 CC 字幕一起贴着屏幕底走：
-        //1.3.9 以前底栏是 wrap_content，收起时内部控件 GONE 后高度塌缩，文字自然落到底部；
-        //1.4.0 换肤改用 INVISIBLE 保留整卡高度（防止锚点失效），文字就停在卡片上沿。
-        //锚点与平移口径统一收在 PlayerBottomTextPolicy：
-        //旧版（1.3.9 XML）没有 bottom_text_bar，锚点回退到进度文字，否则 delta 恒为 0
-        //——那正是旧样式下文字卡在画面中间的原因（与 clampSeekColumnHeight 的回退同一口径）。
-        //1.4.2 口径：圆屏同样贴底（1.4.3 曾为圆屏禁用贴底，随圆屏回退一并撤销）。
-        //translationY 不参与锚点计算：锚点与被锚的 View 必须各自平移同一距离。
-        View bottomTextAnchor = PlayerBottomTextPolicy.stickAnchor(bottom_text_bar, text_progress);
-        float textDelta = show || keepsRoundLiveTimeAboveControls() ? 0f : PlayerBottomTextPolicy.stickDelta(
-                layout_control != null ? layout_control.getHeight() : 0,
-                bottomTextAnchor != null ? bottomTextAnchor.getBottom() : 0,
-                ToolsUtil.dp2px(6f), screen_round);
-        if (PlayerBottomTextPolicy.movesItemsIndividually(bottom_text_bar)) {
-            //旧版：进度/在线人数是控制根的直接子 View，没有容器能带着它们一起走
-            moveBottomText(text_progress, textDelta);
-            moveBottomText(text_online, textDelta);
-        } else {
-            //新版：整条文字条容器一起走，进度/人数都装在它里面
-            moveBottomText(bottom_text_bar, textDelta);
-        }
-        //qookie 模式：字幕已改为独立贴底，锚点 bottom_text_bar 被 GONE，
-        //这里的 textDelta 基于失效锚点会算出错误大值，跳过平移以免字幕被推走。
-        if (!qookie_layout) moveBottomText(text_subtitle, textDelta);
+        positionBottomText(show, true);
 
         //互动视频「显示/隐藏选项」开关：控制栏显示(showcon)与隐藏(hidecon)两条路径都经过
         //fadeControls，只要有互动题就保持按钮可见。按钮加在 root_layout 而非 control_layout，
@@ -2659,6 +2636,42 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (questionShown && interactionToggleBtn != null) {
             interactionToggleBtn.setVisibility(View.VISIBLE);
         }
+    }
+
+    private boolean needsRoundBottomTextClearance() {
+        return screen_round && !isLiveMode && !qookie_layout;
+    }
+
+    private void positionBottomText(boolean show, boolean animate) {
+        // Controls are INVISIBLE (not GONE) on collapse; preserve their un-translated anchor.
+        View anchor = PlayerBottomTextPolicy.stickAnchor(bottom_text_bar, text_progress);
+        int height = layout_control != null ? layout_control.getHeight() : 0;
+        int anchorBottom = anchor != null ? anchor.getBottom() : 0;
+        int inset = ToolsUtil.dp2px(6f);
+        float delta = 0f;
+        if (!show && !keepsRoundLiveTimeAboveControls()) {
+            if (needsRoundBottomTextClearance() && layout_control != null) {
+                // Both TextViews fill the same row. The widest span is bounded by the
+                // left progress padding and right viewer padding (including when viewers are hidden).
+                int rowLeft = bottom_text_bar != null ? bottom_text_bar.getLeft() : 0;
+                int rowRight = bottom_text_bar != null ? bottom_text_bar.getRight()
+                        : layout_control.getWidth();
+                int left = rowLeft + text_progress.getTotalPaddingLeft();
+                int right = rowRight - text_online.getTotalPaddingRight();
+                delta = PlayerBottomTextPolicy.roundStickDelta(layout_control.getWidth(), height,
+                        anchorBottom, inset, left, right, ToolsUtil.dp2px(4f));
+            } else {
+                delta = PlayerBottomTextPolicy.stickDelta(height, anchorBottom, inset);
+            }
+        }
+        if (PlayerBottomTextPolicy.movesItemsIndividually(bottom_text_bar)) {
+            moveBottomText(text_progress, delta, animate);
+            moveBottomText(text_online, delta, animate);
+        } else {
+            moveBottomText(bottom_text_bar, delta, animate);
+        }
+        // Qookie subtitles have an independent anchor and never follow the hidden stock bar.
+        if (!qookie_layout) moveBottomText(text_subtitle, delta, animate);
     }
 
     private boolean keepsRoundLiveTimeAboveControls() {
@@ -2687,10 +2700,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     /** 底部文字条 / CC 字幕的贴底平移：0 = 回到控制栏上方，与卡片淡出同一时长 */
-    private void moveBottomText(View view, float delta) {
+    private void moveBottomText(View view, float delta, boolean animate) {
         if (view == null) return;
         view.animate().cancel();
-        view.animate().translationY(delta).setDuration(CONTROL_FADE_MS);
+        if (animate) view.animate().translationY(delta).setDuration(CONTROL_FADE_MS);
+        else view.setTranslationY(delta);
     }
 
     static boolean shouldHidePlaybackButton(boolean preference, boolean live, boolean error) {
@@ -7567,6 +7581,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         clampQuickMenuWidth();
 
         if (screen_round) {
+            if (needsRoundBottomTextClearance()) {
+                // Anchor positions are only reliable after measurement, including on rotation.
+                layout_control.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+                    if (!controlsShown && needsRoundBottomTextClearance()) positionBottomText(false, false);
+                });
+            }
             int padding = (int) (screen_width * 0.03);
 
             LinearLayout.LayoutParams progressParams = (LinearLayout.LayoutParams) seekbar_progress.getLayoutParams();

@@ -47,11 +47,25 @@ public final class PlayerBottomTextPolicy {
      *   <li>锚点已在目标位置以下（差值为负），不能把文字往上拽。</li>
      * </ul>
      *
-     * <p>1.4.2 口径：圆屏与方屏一样贴底。1.4.3 曾为圆屏单独返回 0（避免圆弧裁字），
-     * 随圆屏回退一并撤销；{@code round} 参数保留以免调用方改签名，目前不参与计算。
+     * <p>方屏、直播和原有 Qookie HUD 使用这套矩形口径。
      */
-    public static float stickDelta(int containerHeight, int anchorBottom, int bottomInsetPx, boolean round) {
+    public static float stickDelta(int containerHeight, int anchorBottom, int bottomInsetPx) {
         if (containerHeight <= 0 || anchorBottom <= 0) return 0f;
         return Math.max(0f, containerHeight - anchorBottom - bottomInsetPx);
+    }
+
+    /**
+     * Largest bottom coordinate that keeps both text slots inside the round mask.
+     * Left and right are the outer edges of the slots, including any shadow allowance.
+     * Unlike square, the text can have to rise above its shown position to be safe.
+     */
+    public static float roundStickDelta(int width, int height, int anchorBottom, int bottomInset,
+                                         int left, int right, int edgeGuard) {
+        if (width <= 0 || height <= 0 || anchorBottom <= 0) return 0f;
+        double centerX = width / 2.0;
+        double radius = Math.max(0, Math.min(width, height) / 2.0 - edgeGuard);
+        double dx = Math.max(Math.abs(left - centerX), Math.abs(right - centerX));
+        double safeBottom = height / 2.0 + Math.sqrt(Math.max(0, radius * radius - dx * dx));
+        return (float) Math.min(height - bottomInset, Math.floor(safeBottom)) - anchorBottom;
     }
 }

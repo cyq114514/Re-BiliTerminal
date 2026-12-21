@@ -34,7 +34,7 @@ import org.robolectric.annotation.LooperMode;
  * <p>三件事必须一起成立，缺一件那个 bug 就回来：
  * 1）{@code bottom_control} 收起后仍是 INVISIBLE 保高（锚点不失效、文字不靠塌缩落底）；
  * 2）旧版锚点回退到 {@code text_progress}（{@link PlayerBottomTextPolicy#stickAnchor}）；
- * 3）按实测布局算出的 delta 能把文字推到屏幕底上方 6dp。
+ * 3）方屏继续贴底 6dp，圆屏留在圆弧内。
  *
  * <p><b>覆盖边界</b>：{@code PlayerActivity} 本身要跑网络/ijk 初始化，JVM 里起不来，
  * 所以这里覆盖的是 {@code fadeControls} 调用的同一组策略函数 + 真实布局的实测几何；
@@ -99,7 +99,7 @@ public class PlayerBottomTextStickTest {
         View container = root.findViewById(R.id.control_layout);
         assertNotNull("两套布局都必须有 control_layout（贴底位移的容器高从这里取）", container);
         return PlayerBottomTextPolicy.stickDelta(
-                container.getHeight(), bottomInRoot(anchor), insetPx(), false);
+                container.getHeight(), bottomInRoot(anchor), insetPx());
     }
 
     /**
@@ -178,41 +178,43 @@ public class PlayerBottomTextStickTest {
                 target, Math.round(bottomInRoot(progress) + delta), 1);
     }
 
-    /** 1.4.2 口径：圆屏与方屏一样贴底（1.4.3 曾为圆屏单独禁用，随圆屏回退撤销） */
     @Test
-    public void roundScreenAlsoSticksLike142() {
-        inflate(R.layout.activity_player_legacy);
-        hideBottomControl();
-        View legacyAnchor = PlayerBottomTextPolicy.stickAnchor(
-                root.findViewById(R.id.bottom_text_bar), root.findViewById(R.id.text_progress));
-        float legacyDelta = deltaFor(legacyAnchor, true);
-        assertTrue("圆屏旧版也必须产生贴底位移", legacyDelta > 0f);
-        assertEquals("圆屏旧版贴底后必须落到底边上方 6dp",
-                SIZE - insetPx(), Math.round(bottomInRoot(legacyAnchor) + legacyDelta), 1);
-
-        inflate(R.layout.activity_player);
-        hideBottomControl();
-        View currentAnchor = PlayerBottomTextPolicy.stickAnchor(
-                root.findViewById(R.id.bottom_text_bar), root.findViewById(R.id.text_progress));
-        float currentDelta = deltaFor(currentAnchor, true);
-        assertTrue("圆屏新版同样贴底", currentDelta > 0f);
-        assertEquals("圆屏新版贴底位置与方屏一致",
-                SIZE - insetPx(), Math.round(bottomInRoot(currentAnchor) + currentDelta), 1);
+    public void roundScreenKeepsBothLayoutsInsideTheLowerArc() {
+        for (int layout : new int[] {R.layout.activity_player_legacy, R.layout.activity_player}) {
+            inflate(layout);
+            hideBottomControl();
+            View anchor = PlayerBottomTextPolicy.stickAnchor(
+                    root.findViewById(R.id.bottom_text_bar), root.findViewById(R.id.text_progress));
+            assertNotNull(anchor);
+            assertRoundLabelsInsideMask(SIZE, SIZE, bottomInRoot(anchor), insetPx(), SIZE / 8, SIZE * 7 / 8, 4);
+        }
     }
 
-    private float deltaFor(View anchor, boolean round) {
-        View container = root.findViewById(R.id.control_layout);
-        return PlayerBottomTextPolicy.stickDelta(
-                container.getHeight(), bottomInRoot(anchor), insetPx(), round);
+    @Test
+    public void tightRoundWatchCanRequireRaisingTheExistingAnchor() {
+        assertTrue(PlayerBottomTextPolicy.roundStickDelta(240, 240, 216, 6, 21, 219, 4) < 0);
+        assertRoundLabelsInsideMask(240, 240, 216, 6, 21, 219, 4);
+        assertRoundLabelsInsideMask(240, 220, 190, 6, 42, 198, 4);
+    }
+
+    private static void assertRoundLabelsInsideMask(int width, int height, int anchor, int inset,
+                                             int left, int right, int guard) {
+        float delta = PlayerBottomTextPolicy.roundStickDelta(
+                width, height, anchor, inset, left, right, guard);
+        float bottom = anchor + delta;
+        double dx = Math.max(Math.abs(left - width / 2.0), Math.abs(right - width / 2.0));
+        assertTrue("text slots must fit the circular mask",
+                Math.hypot(dx, bottom - height / 2.0) <= Math.min(width, height) / 2.0 - guard);
+        assertTrue("text stays above the rectangular footer", bottom < height - inset);
     }
 
     /** 未完成布局（容器高/锚点底边为 0）不能算出位移，避免首帧把文字推飞 */
     @Test
     public void unmeasuredLayoutProducesNoShift() {
         int inset = 18; // 只验证两个 0 分支，与密度无关
-        assertEquals(0f, PlayerBottomTextPolicy.stickDelta(0, 900, inset, false), 0f);
-        assertEquals(0f, PlayerBottomTextPolicy.stickDelta(SIZE, 0, inset, false), 0f);
+        assertEquals(0f, PlayerBottomTextPolicy.stickDelta(0, 900, inset), 0f);
+        assertEquals(0f, PlayerBottomTextPolicy.stickDelta(SIZE, 0, inset), 0f);
         // 锚点已经比目标位更低时不能把文字往上拽
-        assertEquals(0f, PlayerBottomTextPolicy.stickDelta(SIZE, SIZE, inset, false), 0f);
+        assertEquals(0f, PlayerBottomTextPolicy.stickDelta(SIZE, SIZE, inset), 0f);
     }
 }
