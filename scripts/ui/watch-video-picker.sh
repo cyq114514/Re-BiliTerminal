@@ -16,7 +16,16 @@ elif [[ $shape == round ]]; then
     a shell am get-config | grep -Eq '(^|[-[:space:]])round([-[:space:]]|$)'
 else exit 1; fi
 a shell settings put system screen_off_timeout 1800000
-a shell mkdir -p /sdcard/Movies
+# KitKat/Lollipop's Nexus One profile has no default SD image. Wait for vold to mount
+# the dedicated disposable card; android-19 adb does not relay remote exit status.
+storage=0
+for _ in {1..35}; do
+    if a shell 'mkdir -p /sdcard/Movies && touch /sdcard/Movies/.repicker-ready && echo RE_PICKER_STORAGE_READY' 2>/dev/null | grep -Fq RE_PICKER_STORAGE_READY; then
+        storage=1; break
+    fi
+    sleep 2
+done
+[[ $storage == 1 ]] || { echo 'Synthetic public media volume not mounted'; exit 1; }
 a push "$RUNNER_TEMP/RePicker-fixture.mp4" /sdcard/Movies/RePicker-fixture.mp4
 flag=()
 if (( api >= 23 )); then flag+=(-g); fi

@@ -58,6 +58,7 @@ jobs:
           target: ${{ matrix.target }}
           profile: ${{ matrix.profile }}
           arch: x86
+          sdcard-path-or-size: 256M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash scripts/ui/watch-video-picker.sh ${{ matrix.api }} ${{ matrix.shape }}
