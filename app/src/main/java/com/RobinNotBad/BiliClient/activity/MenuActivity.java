@@ -431,7 +431,7 @@ public class MenuActivity extends BaseActivity {
             int mode = normalizeCrownMode(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE, CROWN_MODE_OFF));
             if (mode != CROWN_MODE_OFF) {
-                int dir = crownAxisDir(ev.getAxisValue(android.view.MotionEvent.AXIS_SCROLL));
+                int dir = crownAxisDir(com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(ev));
                 if (dir != 0) {
                     long now = SystemClock.uptimeMillis();
                     long throttle = mode == CROWN_MODE_PAGE ? CROWN_PAGE_THROTTLE_MS : CROWN_BUTTON_THROTTLE_MS;

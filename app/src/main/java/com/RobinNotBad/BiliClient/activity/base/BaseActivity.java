@@ -720,11 +720,16 @@ public class BaseActivity extends AppCompatActivity {
         //scope，避免焦点控件或整棵视图树搜索先把事件交给别的页；正在编辑时仍按系统方式分发。
         //无 scope 时回退到整棵视图树，作为下面 findScrollTarget 的搜索根。
         View root = rotaryScrollScope();
-        if (root != null && root.findFocus() instanceof android.widget.EditText) {
-            return super.dispatchGenericMotionEvent(ev);
-        }
         if (root == null) {
             root = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
+        }
+        // Only inspect editor focus for crown events. Keep single-line input on Android's path.
+        // TextView.isSingleLine() is not public before API 29; getMaxLines() is available on API 19.
+        View focused = isRotary && root != null ? root.findFocus() : null;
+        android.widget.EditText editor = focused instanceof android.widget.EditText
+                ? (android.widget.EditText) focused : null;
+        if (editor != null && editor.getMaxLines() == 1) {
+            return super.dispatchGenericMotionEvent(ev);
         }
 
         //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
@@ -741,15 +746,15 @@ public class BaseActivity extends AppCompatActivity {
         //搜索根用上面锁定的 scope（有则只滚当前页，避免误滚离屏子页）。
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper
                 .shouldConsumeRotaryAlone(isRotary, sdkOk, enabled, pageHandles)) {
-            float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
-            if (multiple <= 0f) multiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
-            if (multiple <= 0f) multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
+            float multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.userScrollMultiplier();
             float total = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryDeltaPx(ev, this, multiple)
                     + rotaryRemainderPx;
             int dy = Math.round(total);
             rotaryRemainderPx = total - dy; //余量留到下一次，小轴值事件不丢步
             if (dy == 0) return true;
-            View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
+            View target = editor != null
+                    ? com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findEditorScrollTarget(root, editor, dy)
+                    : com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
             if (target == null) {
                 rotaryRemainderPx = 0f;
                 return true;

@@ -199,12 +199,11 @@ public final class RoundSystemVolume {
                 })
                 .show();
         //表冠在独立 Dialog 窗口不经过 Activity 的全局拦截，给内容根节点单独接上。
-        //一格 = 一档系统音量；未满一步也消费，避免事件漏到背后页面。
-        final float[] crownSteps = new float[1];
+        //与播放页使用同一档位及节流规则；各自累积，避免切换时继承余量。
+        final RoundPlayerUi.CrownSteps crownSteps = new RoundPlayerUi.CrownSteps();
         View.OnGenericMotionListener crownListener = (v, event) -> {
             if (!RotaryScrollHelper.isRotaryScroll(event) || !RotaryScrollHelper.isRotaryEnabled(activity)) return false;
-            float axis = RotaryScrollHelper.rotaryAxisValue(event);
-            int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, CROWN_AXIS_PER_STEP);
+            int steps = RoundPlayerUi.takeCrownSteps(crownSteps, event, RoundPlayerUi.CrownTarget.VOLUME);
             if (steps == 0) return true;
             int applied = stepLevels(steps);
             if (applied >= 0) {

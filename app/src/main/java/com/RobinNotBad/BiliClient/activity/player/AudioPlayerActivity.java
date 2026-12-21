@@ -103,7 +103,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private RoundMorePage roundMorePage;
     /** 表冠调系统音量的临时浮层；播放器内部固定 100% */
     private RoundVolumeOverlay volumeOverlay;
-    private float[] crownSteps = new float[1];
+    private final RoundPlayerUi.CrownSteps crownSteps = new RoundPlayerUi.CrownSteps();
     private int roundLyricOffset = 0;
     private long roundLyricManualUntil = 0L;
     private String roundLyricKey = "";
@@ -1283,7 +1283,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     private void setRoundPage(int page) {
         roundPage = page == 2 ? 2 : (page == 1 ? 1 : 0);
-        crownSteps[0] = 0f;
+        crownSteps.reset();
         if (volumeOverlay != null) volumeOverlay.dismissNow();
         if (pagePlay != null) pagePlay.setVisibility(roundPage == 0 ? View.VISIBLE : View.GONE);
         if (pageLyric != null) pageLyric.setVisibility(roundPage == 1 ? View.VISIBLE : View.GONE);
@@ -1369,10 +1369,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
      * AXIS_SCROLL 正 = 内容向下（后续歌词）/ 音量增大。
      */
     private void handleRoundCrown(MotionEvent ev) {
-        float axis = RotaryScrollHelper.rotaryAxisValue(ev);
-        if (axis == 0f || lockScreenActive) return;
+        if (RotaryScrollHelper.rotaryAxisValue(ev) == 0f || lockScreenActive) return;
         if (roundPage == 1 || roundPage == 2) {
-            int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, 1f);
+            int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RoundPlayerUi.CrownTarget.LIST);
             if (steps == 0) return;
             if (roundPage == 2) {
                 if (roundMorePage != null) roundMorePage.onCrown(steps);
@@ -1381,11 +1380,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             }
             return;
         }
-        // 第一页：表冠一格 = 系统媒体音量一档；播放器内部固定 100%
-        int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, RoundPlayerUi.VOLUME_AXIS_PER_STEP);
-        int percent = steps == 0 ? com.RobinNotBad.BiliClient.util.RoundSystemVolume.currentPercent() : com.RobinNotBad.BiliClient.util.RoundSystemVolume.stepLevels(steps);
+        int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RoundPlayerUi.CrownTarget.VOLUME);
+        if (steps == 0) return;
+        int percent = com.RobinNotBad.BiliClient.util.RoundSystemVolume.stepLevels(steps);
         if (percent < 0) percent = com.RobinNotBad.BiliClient.util.RoundSystemVolume.currentPercent();
-        if (volumeOverlay != null) volumeOverlay.onAxis(axis, percent);
+        if (volumeOverlay != null) volumeOverlay.onSteps(steps, percent);
     }
 
     private void scrollRoundLyrics(int steps) {
@@ -1407,7 +1406,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (roundMode && trackRoundSwipe(ev)) return true;
+        if (roundMode) {
+            if (trackRoundSwipe(ev)) return true;
+            if (roundPage == 2 && roundMorePage != null && roundMorePage.onTouchEvent(ev)) return true;
+        }
         return super.dispatchTouchEvent(ev);
     }
 
@@ -1477,8 +1479,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private boolean isRoundSwipe(MotionEvent ev) {
         float dx = ev.getRawX() - swipeDownX;
         float dy = ev.getRawY() - swipeDownY;
-        float threshold = 44f * getResources().getDisplayMetrics().density;
-        return Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.5f;
+        boolean verticalClaimed = roundPage == 2 && roundMorePage != null
+                && roundMorePage.isTouchDragging();
+        return RoundPlayerUi.isPageSwipe(dx, dy, getResources().getDisplayMetrics().density,
+                verticalClaimed);
     }
 
     /** 给当前按住的子控件补发 CANCEL，清掉按压态，避免抬手仍算点击 */

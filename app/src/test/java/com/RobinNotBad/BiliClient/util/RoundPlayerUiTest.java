@@ -33,6 +33,48 @@ public class RoundPlayerUiTest {
     }
 
     @Test
+    public void standardCrownKeepsOneDetentAndRetainsFractionalMotion() {
+        RoundPlayerUi.CrownSteps steps = new RoundPlayerUi.CrownSteps();
+        assertEquals(1, steps.take(1f, 1f, false, 0, RoundPlayerUi.CrownTarget.LIST));
+        assertEquals(-1, steps.take(-1f, 1f, false, 1, RoundPlayerUi.CrownTarget.LIST));
+        assertEquals(1, steps.take(1f, 1f, false, 2, RoundPlayerUi.CrownTarget.VOLUME));
+        assertEquals(0, steps.take(-1f, .5f, false, 3, RoundPlayerUi.CrownTarget.VOLUME));
+        assertEquals(-1, steps.take(-1f, .5f, false, 4, RoundPlayerUi.CrownTarget.VOLUME));
+    }
+
+    @Test
+    public void mouseStyleBurstCannotSkipVolumeLevelsOrQueueOldSteps() {
+        RoundPlayerUi.CrownSteps steps = new RoundPlayerUi.CrownSteps();
+        assertEquals(1, steps.take(20f, 1f, true, 0, RoundPlayerUi.CrownTarget.VOLUME));
+        for (int time = 1; time < 120; time++) {
+            assertEquals(0, steps.take(1f, 1f, true, time, RoundPlayerUi.CrownTarget.VOLUME));
+        }
+        assertEquals(-1, steps.take(-8f, 1f, true, 120, RoundPlayerUi.CrownTarget.VOLUME));
+        assertEquals(-1, steps.take(-1f, 1f, true, 300, RoundPlayerUi.CrownTarget.VOLUME));
+        steps.reset();
+        assertEquals(1, steps.take(1f, 1f, true, 301, RoundPlayerUi.CrownTarget.VOLUME));
+    }
+
+    @Test
+    public void moreVerticalDragCannotTurnIntoHorizontalPaging() {
+        assertEquals(true, RoundMorePage.startsVerticalDrag(4f, 41f, 1f));
+        assertEquals(false, RoundPlayerUi.isPageSwipe(70f, 41f, 1f, true));
+        assertEquals(false, RoundMorePage.startsVerticalDrag(35f, 11f, 1f));
+        assertEquals(true, RoundPlayerUi.isPageSwipe(70f, 11f, 1f, false));
+    }
+
+    @Test
+    public void volumeKnobFollowsPercentAndKeepsInsideTrack() {
+        assertEquals(5f, RoundPlayerUi.volumeKnobX(100, 0, 5f), 0.001f);
+        assertEquals(50f, RoundPlayerUi.volumeKnobX(100, 50, 5f), 0.001f);
+        assertEquals(95f, RoundPlayerUi.volumeKnobX(100, 100, 5f), 0.001f);
+        //越界百分比夹取；0 宽度不除零
+        assertEquals(5f, RoundPlayerUi.volumeKnobX(100, -20, 5f), 0.001f);
+        assertEquals(95f, RoundPlayerUi.volumeKnobX(100, 150, 5f), 0.001f);
+        assertEquals(0f, RoundPlayerUi.volumeKnobX(0, 50, 5f), 0.001f);
+    }
+
+    @Test
     public void nextGainStepsByOneSystemLevelAndClamps() {
         //表冠一格 = 系统媒体音量一档（默认 15 档），不再是软件增益 1%
         assertEquals(0.6f, RoundPlayerUi.nextGain(0.5f, 1), 0.0001f);

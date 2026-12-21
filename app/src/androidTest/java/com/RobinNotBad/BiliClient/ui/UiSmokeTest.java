@@ -11,8 +11,11 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.Layout;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -33,6 +36,7 @@ import androidx.test.uiautomator.Until;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.CopyTextActivity;
 import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.cast.CastSession;
 import com.RobinNotBad.BiliClient.cast.DlnaDevice;
@@ -56,6 +60,7 @@ import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.Stats;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.util.RoundQookie;
+import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
@@ -178,6 +183,75 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     @Test(timeout = 180000)
     public void menuPage() {
         smokePage("menu", MenuActivity.class, new Intent(context, MenuActivity.class));
+    }
+
+    @Test(timeout = 30000)
+    public void crownDispatchKeepsEditorFocusAndScrollsCopyPage() {
+        final String rotaryKey = "ui_rotatory_enable";
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        boolean hadSetting = prefs.contains(rotaryKey);
+        boolean oldValue = prefs.getBoolean(rotaryKey, true);
+        assertTrue(prefs.edit().putBoolean(rotaryKey, true).commit());
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 100; i++) text.append("离线表冠测试 ").append(i).append('\n');
+        Intent intent = new Intent(context, CopyTextActivity.class).putExtra("content", text.toString());
+        try (ActivityScenario<CopyTextActivity> scenario = ActivityScenario.launch(intent)) {
+            scenario.onActivity(activity -> {
+                EditText editor = activity.findViewById(R.id.content);
+                assertNotNull(editor);
+                View current = editor;
+                while (current != null && !(current instanceof ScrollView)) {
+                    current = current.getParent() instanceof View ? (View) current.getParent() : null;
+                }
+                assertNotNull("copy editor must be inside the page's ScrollView", current);
+                ScrollView page = (ScrollView) current;
+                assertTrue("multiline editor focus", editor.requestFocus());
+                editor.setSelection(0);
+                page.scrollTo(0, 0);
+                assertTrue("copy page must have vertically overflowing content",
+                        page.canScrollVertically(1));
+                MotionEvent rotary = copyScrollEvent(InputDevice.SOURCE_ROTARY_ENCODER,
+                        MotionEvent.AXIS_SCROLL, -1f);
+                MotionEvent mouse = copyScrollEvent(InputDevice.SOURCE_MOUSE,
+                        MotionEvent.AXIS_VSCROLL, -1f);
+                try {
+                    assertTrue("real Activity rotary dispatch", activity.dispatchGenericMotionEvent(rotary));
+                    assertTrue("crown moved the outer copy page", page.getScrollY() > 0);
+                    assertTrue("the editor kept its focus", editor.isFocused());
+                    assertTrue("anonymous mouse wheel is not a crown",
+                            !RotaryScrollHelper.isRotaryScroll(mouse));
+                    EditText number = activity.findViewById(R.id.begin_index);
+                    assertNotNull(number);
+                    assertTrue("single-line number field focus", number.requestFocus());
+                    activity.dispatchGenericMotionEvent(rotary);
+                    assertTrue("system dispatch kept the number field focused", number.isFocused());
+                    assertTrue(prefs.edit().putBoolean(rotaryKey, false).commit());
+                    activity.dispatchGenericMotionEvent(mouse);
+                    activity.dispatchGenericMotionEvent(rotary);
+                    assertTrue("disabled setting didn't crash or move focus", number.isFocused());
+                } finally {
+                    rotary.recycle();
+                    mouse.recycle();
+                }
+            });
+        } finally {
+            SharedPreferences.Editor undo = prefs.edit();
+            if (hadSetting) undo.putBoolean(rotaryKey, oldValue);
+            else undo.remove(rotaryKey);
+            undo.commit();
+        }
+    }
+
+    private static MotionEvent copyScrollEvent(int source, int axis, float delta) {
+        MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
+        props.id = 0;
+        props.toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
+        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        coords.setAxisValue(axis, delta);
+        long now = SystemClock.uptimeMillis();
+        return MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[]{props}, new MotionEvent.PointerCoords[]{coords},
+                0, 0, 1f, 1f, 0, 0, source, 0);
     }
 
     /** The standard-menu fixture leaves the wheel disabled. Exercise a new theme selection separately. */

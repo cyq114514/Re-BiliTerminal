@@ -41,6 +41,8 @@ public class SharedPreferencesUtil {
     public static final String UI_CARD_COLOR = "ui_card_color";
     /** 动画速度（50-150，百分比），100 = 当前速度；小于 100 更慢 */
     public static final String UI_ANIM_SCALE = "ui_anim_scale";
+    /** 表冠适配灵敏度（50-150，百分比），默认 100；统一作用于列表和离散播放页步进 */
+    public static final String ROTARY_SENSITIVITY = "ui_rotatory_sensitivity";
     public static final String LIST_EDGE_MOTION = "list_edge_motion";
     public static final String LIST_EDGE_SCALE = "list_edge_scale";
     public static final String LIST_EDGE_FADE = "list_edge_fade";

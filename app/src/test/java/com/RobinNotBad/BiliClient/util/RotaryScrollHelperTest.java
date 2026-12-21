@@ -94,4 +94,18 @@ public class RotaryScrollHelperTest {
         assertEquals(0, RotaryScrollHelper.takeSteps(state, 0f, 1f));
     }
 
+
+    @Test
+    public void pixelStepsAccumulateByScrollDistance() {
+        // 离散步进按像素距离累积：不满一行/一档不跳步，避免各厂商轴值密度差异导致过敏
+        float[] state = new float[1];
+        assertEquals(0, RotaryScrollHelper.takeSteps(state, 30f, 80f));
+        assertEquals(0, RotaryScrollHelper.takeSteps(state, 30f, 80f));
+        assertEquals(1, RotaryScrollHelper.takeSteps(state, 30f, 80f));
+        assertEquals(10f, state[0], 0.001f);
+        // 反向对称：需要同样距离才回退一步（余量 10px 也参与累积）
+        assertEquals(0, RotaryScrollHelper.takeSteps(state, -50f, 80f));
+        assertEquals(-1, RotaryScrollHelper.takeSteps(state, -50f, 80f));
+        assertEquals(-10f, state[0], 0.001f);
+    }
 }

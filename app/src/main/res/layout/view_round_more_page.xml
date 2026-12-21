@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 圆屏「更多」页（音乐播放 / 听音频共用）：
      全屏纯黑第三页，居中滚轮列表由 RoundMorePage 动态填充 5 个槽位；
-     中间选中项高亮胶囊，上下项缩小变淡，表冠滚动 / 点按执行 / 右滑返回 -->
+     中间选中项高亮胶囊，上下项缩小变淡，支持表冠滚动 / 手指竖滑 / 点按执行 / 右滑返回 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/pageMore"
     android:layout_width="match_parent"
@@ -19,27 +19,16 @@
         android:layout_marginTop="10dp"
         android:includeFontPadding="false"
         android:text="更多"
-        android:textColor="#B9B9B9"
-        android:textSize="12sp" />
+        android:textColor="#CCCCCC"
+        android:textSize="12.5sp" />
 
+    <!-- 列表占满标题与底部页码之间的区域，行距/字号由 RoundMorePage 按屏幕高度自适应 -->
     <FrameLayout
         android:id="@+id/moreList"
         android:layout_width="match_parent"
-        android:layout_height="172dp"
-        android:layout_gravity="center"
-        android:layout_marginBottom="24dp" />
-
-    <TextView
-        android:id="@+id/moreHint"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="34dp"
-        android:includeFontPadding="false"
-        android:singleLine="true"
-        android:text="转动表冠滚动 · 点按执行"
-        android:textColor="#6F6F6F"
-        android:textSize="10sp" />
+        android:layout_height="match_parent"
+        android:layout_marginTop="30dp"
+        android:layout_marginBottom="40dp" />
 
     <!-- 三点页码：播放 / 歌词 / 更多（当前为第三点） -->
     <LinearLayout
