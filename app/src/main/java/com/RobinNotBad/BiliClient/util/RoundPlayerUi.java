@@ -13,7 +13,18 @@ public final class RoundPlayerUi {
 
     /** 圆屏播放页滑动结果：退出当前播放页（返回上一页） */
     public static final int PAGE_EXIT = -1;
-    /** 表冠累计多少轴值折算成一个音量步进：一格表冠 = 系统媒体音量一档 */
+    /**
+     * 离散步进换算成「等效滚动距离」（dp）：与普通页面滚动同源（先经
+     * {@link RotaryScrollHelper#rotaryStepPixels} 折算像素），不再直接拿原始轴值当步数。
+     *
+     * <p>各厂商表冠轴值密度差几十倍（详见 {@link RotaryScrollHelper#rotaryStepPixels}），
+     * 用像素口径后，表冠转过的角度对应的步数与普通页面滚动的视觉速度一致。
+     */
+    /** 系统音量：每档约等效滚动 96dp */
+    public static final float VOLUME_STEP_DP = 96f;
+    /** 歌词页/更多页：每行/每项约等效滚动 40dp（约一行高度） */
+    public static final float LIST_STEP_DP = 40f;
+    /** 兼容旧引用：保留轴值常量，实际步进已改走 {@link #takeCrownSteps} */
     public static final float VOLUME_AXIS_PER_STEP = RoundSystemVolume.CROWN_AXIS_PER_STEP;
 
     private RoundPlayerUi() {
@@ -46,6 +57,28 @@ public final class RoundPlayerUi {
     public static float nextGain(float current, int steps) {
         return RoundSystemVolume.nextPercent(Math.round(current * 100f), steps,
                 RoundSystemVolume.DEFAULT_MAX_LEVEL) / 100f;
+    }
+
+    /**
+     * 圆屏离散步进：把本次表冠事件折算成像素增量，按 {@code stepDp} 累积成整数步。
+     * 方向与旧实现一致（轴值为正 → 下一步：音量增大 / 歌词向下 / 菜单下一项）。
+     */
+    public static int takeCrownSteps(float[] statePx, android.view.MotionEvent ev,
+                                     Context context, float stepDp) {
+        if (statePx == null || context == null || stepDp <= 0f) return 0;
+        float density = context.getResources().getDisplayMetrics().density;
+        if (density <= 0f) density = 1f;
+        float deltaPx = RotaryScrollHelper.rotaryStepPixels(
+                ev, context, RotaryScrollHelper.userScrollMultiplier());
+        return RotaryScrollHelper.takeSteps(statePx, deltaPx, stepDp * density);
+    }
+
+    /** 圆屏音量浮层滑块圆心 X 坐标（纯函数，便于单测）：0% 在最左、100% 在最右，端点不被裁切。 */
+    public static float volumeKnobX(int widthPx, int percent, float knobRadiusPx) {
+        if (widthPx <= 0) return 0f;
+        float r = Math.max(0f, Math.min(knobRadiusPx, widthPx / 2f));
+        int p = RoundSystemVolume.clampPercent(percent);
+        return r + (widthPx - 2f * r) * (p / 100f);
     }
 
     /** 圆屏音量弹窗：系统媒体音量滑条，一格表冠一档，拖动即生效 */

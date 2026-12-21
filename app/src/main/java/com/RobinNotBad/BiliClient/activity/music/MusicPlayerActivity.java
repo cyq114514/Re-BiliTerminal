@@ -116,6 +116,10 @@ public class MusicPlayerActivity extends BaseActivity {
     private int candidateIndex = 0;
     private Runnable startupWatchdog;
     private boolean prepared = false;
+    /** 上次渲染到按钮上的播放状态：ticker 发现外部暂停/恢复时据此刷新图标 */
+    private Boolean lastPlayingState = null;
+    /** 用户刚点按播放/暂停后的一小段时间内不按轮询结果覆盖图标（ijk 状态异步更新） */
+    private long playPollHoldUntil = 0L;
     private boolean loading = false;
     private boolean dragging = false;
     private int loadGeneration = 0;
@@ -126,6 +130,7 @@ public class MusicPlayerActivity extends BaseActivity {
         public void run() {
             if (isDestroyed() || isFinishing()) return;
             updateProgress();
+            syncPlayState();
             handler.postDelayed(this, TICK_MS);
         }
     };
@@ -296,6 +301,12 @@ public class MusicPlayerActivity extends BaseActivity {
                     togglePlayMode();
                     setRoundPage(0);
                 }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "音量",
+                RoundSystemVolume.currentPercent() + "%",
+                () -> {
+                    setRoundPage(0);
+                    RoundPlayerUi.showVolumeDialog(this);
+                }));
         items.add(new RoundMorePage.Item(R.drawable.icon_round_more_close, "关闭播放器",
                 this::finish));
         roundMorePage.setItems(items, 1);
@@ -317,15 +328,16 @@ public class MusicPlayerActivity extends BaseActivity {
      * 圆屏表冠：
      * <ul>
      *   <li>第一页（播放页）：调系统媒体音量，一格一档，浮层显示百分比；</li>
-     *   <li>第二页（歌词页）：滚动歌词，一格一行（手动滚动后 4 秒无操作恢复自动跟随）；</li>
-     *   <li>第三页（更多）：滚动居中菜单，一格一项（正 = 向下看后面的项）。</li>
+     *   <li>第二页（歌词页）：滚动歌词，每行约等效滚动 {@link RoundPlayerUi#LIST_STEP_DP} dp，手动滚动后 4 秒无操作恢复自动跟随；</li>
+     *   <li>第三页（更多）：滚动居中菜单，同一像素步进（正 = 向下看后面的项）；</li>
+     *   <li>第一页（播放页）：调系统媒体音量，每档约等效滚动 {@link RoundPlayerUi#VOLUME_STEP_DP} dp；播放器内部固定 100%。</li>
      * </ul>
+     * 所有步进都先按普通页面同源的滚动像素折算，兼容各厂商表冠轴值密度差异。
      */
     private void handleRoundCrown(MotionEvent ev) {
-        float axis = RotaryScrollHelper.rotaryAxisValue(ev);
-        if (axis == 0f) return;
+        if (RotaryScrollHelper.rotaryAxisValue(ev) == 0f) return;
         if (roundPage == 1 || roundPage == 2) {
-            int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, 1f);
+            int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, this, RoundPlayerUi.LIST_STEP_DP);
             if (steps == 0) return;
             if (roundPage == 2) {
                 if (roundMorePage != null) roundMorePage.onCrown(steps);
@@ -334,11 +346,10 @@ public class MusicPlayerActivity extends BaseActivity {
             }
             return;
         }
-        // 第一页：表冠一格 = 系统媒体音量一档；播放器内部固定 100%
-        int steps = RotaryScrollHelper.takeSteps(crownSteps, axis, RoundPlayerUi.VOLUME_AXIS_PER_STEP);
+        int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, this, RoundPlayerUi.VOLUME_STEP_DP);
         int percent = steps == 0 ? RoundSystemVolume.currentPercent() : RoundSystemVolume.stepLevels(steps);
         if (percent < 0) percent = RoundSystemVolume.currentPercent();
-        if (volumeOverlay != null) volumeOverlay.onAxis(axis, percent);
+        if (volumeOverlay != null) volumeOverlay.onSteps(steps, percent);
     }
 
     private void scrollRoundLyric(int steps) {
@@ -364,7 +375,10 @@ public class MusicPlayerActivity extends BaseActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (roundMode && trackRoundSwipe(ev)) return true;
+        if (roundMode) {
+            if (trackRoundSwipe(ev)) return true;
+            if (roundPage == 2 && roundMorePage != null && roundMorePage.onTouchEvent(ev)) return true;
+        }
         return super.dispatchTouchEvent(ev);
     }
 
@@ -746,13 +760,56 @@ public class MusicPlayerActivity extends BaseActivity {
         try {
             if (player.isPlaying()) {
                 player.pause();
+                //ijk 的 pause 是异步下发的，立即查 isPlaying 可能还是 true；先按用户意图改图标，
+                //短暂屏蔽轮询回写，之后由 ticker 的 syncPlayState 与真实状态对齐
+                playPollHoldUntil = SystemClock.uptimeMillis() + 800L;
+                applyPlayState(false);
             } else {
                 player.start();
                 handler.removeCallbacks(ticker);
                 handler.post(ticker);
+                playPollHoldUntil = SystemClock.uptimeMillis() + 800L;
+                applyPlayState(true);
+            }
+        } catch (Exception ignored) {
+            updateControls();
+        }
+    }
+
+    /**
+     * 只负责把播放/暂停状态同步到按钮图标与常亮标记：
+     * 稳态下 playing=真实 isPlaying()；刚点按/外部暂停时用于立即给出正确图标。
+     */
+    private void applyPlayState(boolean playing) {
+        lastPlayingState = playing;
+        if (roundMode) {
+            if (btnPlayImage != null) {
+                btnPlayImage.setImageResource(playing ? R.drawable.icon_round_pause : R.drawable.icon_round_play);
+            }
+        } else if (btnPlayText != null) {
+            btnPlayText.setText(playing ? "暂停" : "播放");
+        }
+        try {
+            if (playing) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
         } catch (Exception ignored) {
         }
+    }
+
+    /** ticker 轮询：外部暂停/恢复、播放结束或缓冲状态变化时，把图标同步成真实状态 */
+    private void syncPlayState() {
+        if (loading || !prepared || player == null) return;
+        if (SystemClock.uptimeMillis() < playPollHoldUntil) return;
+        boolean playing;
+        try {
+            playing = player.isPlaying();
+        } catch (Exception ignored) {
+            return;
+        }
+        if (lastPlayingState != null && lastPlayingState == playing) return;
         updateControls();
     }
 
@@ -802,6 +859,7 @@ public class MusicPlayerActivity extends BaseActivity {
     private void updateControls() {
         if (btnPlayText == null && btnPlayImage == null) return;
         if (loading) {
+            lastPlayingState = null;
             if (roundMode) {
                 if (btnPlayImage != null) {
                     btnPlayImage.setImageResource(R.drawable.icon_round_play);
@@ -829,24 +887,10 @@ public class MusicPlayerActivity extends BaseActivity {
             } catch (Exception ignored) {
             }
         }
-        if (roundMode) {
-            if (btnPlayImage != null) {
-                btnPlayImage.setImageResource(playing ? R.drawable.icon_round_pause : R.drawable.icon_round_play);
-            }
-            if (btnPlayMode != null) {
-                btnPlayMode.setImageResource(playMode == 1 ? R.drawable.icon_loop_one : R.drawable.icon_loop);
-            }
-        } else if (btnPlayText != null) {
-            btnPlayText.setText(playing ? "暂停" : "播放");
+        if (roundMode && btnPlayMode != null) {
+            btnPlayMode.setImageResource(playMode == 1 ? R.drawable.icon_loop_one : R.drawable.icon_loop);
         }
-        try {
-            if (playing) {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            } else {
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            }
-        } catch (Exception ignored) {
-        }
+        applyPlayState(prepared && playing);
     }
 
     // ------------------------------------------------------------------ 圆屏歌词渲染（7 行）

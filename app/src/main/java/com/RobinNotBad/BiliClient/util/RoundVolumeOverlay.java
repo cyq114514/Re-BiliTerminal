@@ -4,33 +4,30 @@ import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.widget.RoundVolumeBar;
 
 /**
  * 圆屏播放页表冠调系统音量的临时浮层（顶部胶囊：「音量 60%」+ 喇叭图标 + 进度条）。
  *
- * <p>交互口径来自实机反馈：不是一碰表冠就弹，而是连续转动累计达到一定角度
- * （{@link #REVEAL_THRESHOLD}，按表冠轴值累计）后才出现；出现后持续调整只刷新数值与
- * 进度条，最后一次操作约 3 秒后自动淡出；下次再调需重新累计。
+ * <p>交互口径来自实机反馈：不是一碰表冠就弹，而是真正产生一档音量变化
+ * （{@link #onSteps}，按普通页面同源的像素步进累积，兼容各厂商表冠轴值差异）
+ * 后才出现；出现后持续调整只刷新数值与进度条，最后一次操作约 3 秒后自动淡出；下次再调需重新累计。
  *
  * <p>只负责显示系统媒体音量百分比，不读写音量；数值由调用方在调完系统音量后传入。
  */
 public final class RoundVolumeOverlay {
 
-    /** 累计转动的轴值达到该阈值才显示浮层（标准一格 = 1.0） */
-    static final float REVEAL_THRESHOLD = 0.6f;
     /** 最后一次操作后自动隐藏的延时 */
     static final long HIDE_DELAY_MS = 3000L;
 
     private final View root;
     private final TextView text;
-    private final ProgressBar bar;
+    private final RoundVolumeBar bar;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final float density;
-    private float revealAccum;
     private boolean showing;
 
     private final Runnable hideRunnable = this::hide;
@@ -48,15 +45,14 @@ public final class RoundVolumeOverlay {
     }
 
     /**
-     * 表冠输入一次：先累计显示角度，达到阈值才出现；返回本次是否已显示浮层。
+     * 表冠本次产生了整数档位变化：
      *
-     * @param axis   本次表冠轴值（AXIS_SCROLL / AXIS_VSCROLL，可正可负）
+     * @param steps   本次步数（0 表示还在累积、尚未到一档，不弹浮层）
      * @param percent 当前系统媒体音量百分比 0~100
+     * @return 本次是否已显示浮层
      */
-    public boolean onAxis(float axis, int percent) {
-        if (root == null || axis == 0f || Float.isNaN(axis)) return false;
-        revealAccum += Math.abs(axis);
-        if (!showing && revealAccum < REVEAL_THRESHOLD) return false;
+    public boolean onSteps(int steps, int percent) {
+        if (root == null || steps == 0) return false;
         show(percent);
         return true;
     }
@@ -72,7 +68,6 @@ public final class RoundVolumeOverlay {
         applyPercent(percent);
         if (!showing) {
             showing = true;
-            revealAccum = 0f;
             root.animate().cancel();
             root.setVisibility(View.VISIBLE);
             root.setAlpha(0f);
@@ -85,7 +80,7 @@ public final class RoundVolumeOverlay {
     private void applyPercent(int percent) {
         int value = RoundSystemVolume.clampPercent(percent);
         if (text != null) text.setText("音量 " + value + "%");
-        if (bar != null) bar.setProgress(value);
+        if (bar != null) bar.setPercent(value);
     }
 
     private void scheduleHide() {
@@ -96,7 +91,6 @@ public final class RoundVolumeOverlay {
     private void hide() {
         if (root == null || !showing) return;
         showing = false;
-        revealAccum = 0f;
         root.animate().cancel();
         root.animate().alpha(0f).setDuration(200L).withEndAction(() -> {
             if (!showing) {
@@ -110,7 +104,6 @@ public final class RoundVolumeOverlay {
     public void dismissNow() {
         handler.removeCallbacks(hideRunnable);
         showing = false;
-        revealAccum = 0f;
         if (root != null) {
             root.animate().cancel();
             root.setVisibility(View.GONE);

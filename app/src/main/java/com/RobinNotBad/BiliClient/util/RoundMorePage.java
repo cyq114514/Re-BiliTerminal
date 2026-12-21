@@ -6,6 +6,7 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -20,12 +21,18 @@ import java.util.List;
 /**
  * 圆屏「更多」页：居中滚轮列表（播放页 / 歌词页之外的第三页）。
  *
- * <p>圆屏上方形列表弹窗四角会被切、字小且按钮太多；这里改成圆内 5 个槽位的居中列表：
- * 中间选中项是深灰胶囊（图标 + 文字 + 当前值），相邻项缩小变淡，最外层几乎隐入黑底。
+ * <p>实机反馈（OPPO 圆屏）「更多页不方便看」：原来 5 个槽位按固定 ±70/±38.5dp 摆放，
+ * 在 233dp 圆屏上最外两项会压到标题/底部提示；非选中项字号小（10~11.5sp）又暗（50% 透明度），
+ * 基本看不清。这里改成：
+ * <ul>
+ *   <li>按屏幕高度自适应缩放行距与字号，5 项都能落在标题与底部页码之间；</li>
+ *   <li>行距收紧（±54/±30dp），选中项胶囊不再顶到圆弧边，相邻项字号 12.5/11sp、亮度更高。</li>
+ * </ul>
  *
  * <p>交互：
  * <ul>
  *   <li>表冠：一格滚一项（{@link #onCrown(int)}），居中项固定高亮；到顶/到底不循环；</li>
+ *   <li>手指竖滑：上下拖动同样滚动列表（{@link #onTouchEvent(MotionEvent)}），与表冠共用同一选中项；</li>
  *   <li>点按：点中间项执行动作；点上下可见项先把它滚到中间，再点一次才执行（防误触）；</li>
  *   <li>返回：右滑由 Activity 拦截（{@link RoundPlayerUi#swipePage}），本类只负责列表；</li>
  *   <li>非圆屏不走本页。</li>
@@ -55,18 +62,32 @@ public final class RoundMorePage {
     /** 可见槽位数：中间 1 行 + 上下各 2 行 */
     private static final int SLOT_COUNT = 5;
     private static final int CENTER_SLOT = 2;
-    /** 各槽位距中心的垂直偏移（dp）：±38.5 与 ±70（按 40/32/26dp 行高与 2.5dp 间隙算） */
-    private static final float[] OFFSET_DP = {-70f, -38.5f, 0f, 38.5f, 70f};
+    /**
+     * 各槽位距中心的垂直偏移（dp）：±54 与 ±30。
+     * 配合 34/24/20dp 行高，总高 128dp；相比原来 ±70/±38.5+40dp 行高（166dp）明显收窄，
+     * 再按屏幕高度缩放后不会撞到标题或底部提示。
+     */
+    private static final float[] OFFSET_DP = {-54f, -30f, 0f, 30f, 54f};
+    /** 列表需要的最小可用高度（dp）：128dp 行区 + 少量呼吸空间 */
+    private static final float BASE_SPAN_DP = 128f;
+    /** 标题区 + 底部页码区预留高度（dp），与 view_round_more_page.xml 的上 30 / 下 40dp 边距对应 */
+    private static final float CHROME_DP = 70f;
+    /** 手指竖滑：越过该距离才算拖动（dp），避免点按时误触发滚动 */
+    private static final float TOUCH_SLOP_DP = 10f;
+    /** 手指竖滑每移动多少 dp 折算一项（比表冠略省力，连续上下滑更顺手） */
+    private static final float TOUCH_STEP_DP = 30f;
 
     private final Activity activity;
     private final View root;
     private final FrameLayout list;
-    private final TextView hint;
     private final List<Row> rows = new ArrayList<>();
     private final List<Item> items = new ArrayList<>();
     private final float density;
     private int selected = 0;
-    private String defaultHint;
+    private boolean touchActive;
+    private boolean touchDragging;
+    private float touchDownY;
+    private float touchLastY;
 
     public RoundMorePage(Activity activity, View root) {
         this.activity = activity;
@@ -74,10 +95,6 @@ public final class RoundMorePage {
         this.density = activity.getResources().getDisplayMetrics().density > 0
                 ? activity.getResources().getDisplayMetrics().density : 1f;
         this.list = root.findViewById(R.id.moreList);
-        this.hint = root.findViewById(R.id.moreHint);
-        if (hint != null) {
-            defaultHint = hint.getText() == null ? "" : hint.getText().toString();
-        }
         buildRows();
     }
 
@@ -146,11 +163,79 @@ public final class RoundMorePage {
 
     public void hide() {
         if (root != null) root.setVisibility(View.GONE);
+        touchActive = false;
+        touchDragging = false;
     }
 
-    public void setHint(String text) {
-        if (hint == null) return;
-        hint.setText(text == null || text.isEmpty() ? defaultHint : text);
+    /**
+     * 手指竖滑滚动菜单：上滑看后面项、下滑回前面项。
+     *
+     * <p>由 Activity 的 {@code dispatchTouchEvent} 转发进来（不含横滑返回，横滑由 Activity 先处理）。
+     * 未越过触摸阈值前返回 false，让列表行正常收到点按；一旦开始拖动会给子控件补发 CANCEL，
+     * 吞掉抬手点击，避免滑动时误执行菜单项。
+     *
+     * @return true 表示本事件已被竖滑消费
+     */
+    public boolean onTouchEvent(MotionEvent ev) {
+        if (root == null || items.isEmpty() || ev == null) return false;
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                touchActive = true;
+                touchDragging = false;
+                touchDownY = ev.getRawY();
+                touchLastY = touchDownY;
+                return false;
+            case MotionEvent.ACTION_MOVE:
+                if (!touchActive) return false;
+                if (ev.getPointerCount() > 1) {
+                    if (touchDragging) {
+                        cancelChildGesture(ev);
+                        return true;
+                    }
+                    return false;
+                }
+                float y = ev.getRawY();
+                if (!touchDragging) {
+                    if (Math.abs(y - touchDownY) < TOUCH_SLOP_DP * density) return false;
+                    touchDragging = true;
+                    //从越过阈值的位置开始计步，滑动起点不额外跳一项
+                    touchLastY = touchDownY + (y > touchDownY
+                            ? TOUCH_SLOP_DP * density : -TOUCH_SLOP_DP * density);
+                    cancelChildGesture(ev);
+                }
+                float stepPx = Math.max(1f, TOUCH_STEP_DP * density);
+                int steps = (int) ((touchLastY - y) / stepPx);
+                if (steps != 0) {
+                    touchLastY -= steps * stepPx;
+                    onCrown(steps);
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                boolean dragged = touchDragging;
+                touchActive = false;
+                touchDragging = false;
+                return dragged;
+            case MotionEvent.ACTION_CANCEL:
+                boolean wasDragging = touchDragging;
+                touchActive = false;
+                touchDragging = false;
+                return wasDragging;
+            default:
+                return touchDragging;
+        }
+    }
+
+    /** 直接向内容根节点补发 CANCEL，清掉行按钮按压态（不回到 Activity 再进手势分发） */
+    private void cancelChildGesture(MotionEvent ev) {
+        try {
+            View content = activity.findViewById(android.R.id.content);
+            if (content == null) return;
+            MotionEvent cancel = MotionEvent.obtain(ev);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            content.dispatchTouchEvent(cancel);
+            cancel.recycle();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void onRowTap(Row row) {
@@ -171,8 +256,26 @@ public final class RoundMorePage {
         }
     }
 
+    /**
+     * 按当前屏幕高度计算缩放（纯函数，便于单测）：233dp 圆屏封顶 1.10，192dp 小圆屏约 0.95，
+     * 保证 5 个槽位的总高度始终落在标题与底部页码之间。
+     */
+    static float layoutScale(float screenHeightDp) {
+        if (screenHeightDp <= 0f) return 1f;
+        float scale = (screenHeightDp - CHROME_DP) / BASE_SPAN_DP;
+        if (scale < 0.60f) scale = 0.60f;
+        if (scale > 1.10f) scale = 1.10f;
+        return scale;
+    }
+
+    private float screenScale() {
+        float heightDp = activity.getResources().getDisplayMetrics().heightPixels / density;
+        return layoutScale(heightDp);
+    }
+
     private void render() {
         if (list == null) return;
+        float scale = screenScale();
         for (Row row : rows) {
             int idx = selected + row.distance;
             if (idx < 0 || idx >= items.size()) {
@@ -184,50 +287,52 @@ public final class RoundMorePage {
             Item item = items.get(idx);
             int dist = Math.abs(row.distance);
             row.root.setVisibility(View.VISIBLE);
-            applyStyle(row, dist);
-            row.root.setTranslationY(OFFSET_DP[row.distance + CENTER_SLOT] * density);
-            row.root.setAlpha(dist == 0 ? 1f : (dist == 1 ? 0.78f : 0.5f));
+            applyStyle(row, dist, scale);
+            row.root.setTranslationY(OFFSET_DP[row.distance + CENTER_SLOT] * density * scale);
+            row.root.setAlpha(dist == 0 ? 1f : (dist == 1 ? 0.96f : 0.82f));
             row.root.setBackgroundResource(dist == 0 ? R.drawable.round_more_item_bg : 0);
             row.icon.setImageResource(item.iconRes);
             row.icon.setBackgroundResource(dist == 0 ? R.drawable.round_more_icon_bg : 0);
             row.label.setText(item.label);
-            row.label.setTextColor(dist == 0 ? 0xFFFFFFFF : (dist == 1 ? 0xFFD2D2D2 : 0xFFC4C4C4));
+            row.label.setTextColor(dist == 0 ? 0xFFFFFFFF : (dist == 1 ? 0xFFE8E8E8 : 0xFFC8C8C8));
             boolean showValue = dist == 0 && !TextUtils.isEmpty(item.value);
             row.value.setVisibility(showValue ? View.VISIBLE : View.GONE);
             if (showValue) row.value.setText(item.value);
         }
     }
 
-    private void applyStyle(Row row, int dist) {
+    private void applyStyle(Row row, int dist, float scale) {
         float d = density;
-        int heightDp = dist == 0 ? 40 : (dist == 1 ? 32 : 26);
-        int widthDp = dist == 0 ? 176 : (dist == 1 ? 160 : 146);
-        int iconDp = dist == 0 ? 24 : (dist == 1 ? 16 : 14);
+        int heightDp = dist == 0 ? 34 : (dist == 1 ? 24 : 20);
+        int widthDp = dist == 0 ? 148 : (dist == 1 ? 138 : 128);
+        int iconDp = dist == 0 ? 22 : (dist == 1 ? 16 : 14);
         int iconPadDp = dist == 0 ? 5 : 1;
         int padStartDp = dist == 0 ? 12 : 14;
         int padEndDp = dist == 0 ? 14 : 12;
         int gapDp = dist == 0 ? 8 : 6;
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                Math.round(widthDp * d), Math.round(heightDp * d));
+                Math.round(widthDp * scale * d), Math.round(heightDp * scale * d));
         lp.gravity = Gravity.CENTER;
         row.root.setLayoutParams(lp);
-        row.root.setPadding(Math.round(padStartDp * d), 0, Math.round(padEndDp * d), 0);
+        row.root.setPadding(Math.round(padStartDp * scale * d), 0, Math.round(padEndDp * scale * d), 0);
 
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
-                Math.round(iconDp * d), Math.round(iconDp * d));
-        iconLp.setMarginEnd(Math.round(gapDp * d));
+                Math.round(iconDp * scale * d), Math.round(iconDp * scale * d));
+        iconLp.setMarginEnd(Math.round(gapDp * scale * d));
         row.icon.setLayoutParams(iconLp);
-        int pad = Math.round(iconPadDp * d);
+        int pad = Math.round(iconPadDp * scale * d);
         row.icon.setPadding(pad, pad, pad, pad);
         row.icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
 
-        row.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, dist == 0 ? 14f : (dist == 1 ? 11.5f : 10f));
+        //字号随屏幕缩放但不低于 9sp，小圆屏也能看清相邻项
+        float labelSp = dist == 0 ? 14f : (dist == 1 ? 12.5f : 11f);
+        row.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(9f, labelSp * scale));
         row.label.setTypeface(dist == 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         row.label.setMaxLines(1);
         row.label.setSingleLine(true);
         row.label.setEllipsize(TextUtils.TruncateAt.END);
-        row.value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        row.value.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(9f, 11.5f * scale));
         row.value.setSingleLine(true);
     }
 

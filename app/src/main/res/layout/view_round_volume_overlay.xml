@@ -1,19 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 圆屏播放页：表冠调音量临时浮层（参考手表系统音量条）
-     顶部一行「音量 百分比 + 喇叭」，底部细进度条；转动累计到一定量才显示，3 秒后淡出 -->
+     上方一行「音量 百分比 + 喇叭」，下方细进度条 + 圆形滑块；转动累计到一定量才显示，3 秒后淡出
+     位置：距顶 30dp、宽 128dp，避免 140dp 宽胶囊在圆屏顶部被圆弧裁角 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/volumeOverlay"
-    android:layout_width="140dp"
+    android:layout_width="128dp"
     android:layout_height="wrap_content"
     android:layout_gravity="top|center_horizontal"
-    android:layout_marginTop="14dp"
+    android:layout_marginTop="30dp"
     android:background="@drawable/round_volume_overlay_bg"
     android:gravity="center_vertical"
     android:orientation="vertical"
     android:paddingStart="12dp"
     android:paddingTop="7dp"
     android:paddingEnd="10dp"
-    android:paddingBottom="8dp"
+    android:paddingBottom="7dp"
     android:visibility="gone">
 
     <LinearLayout
@@ -43,14 +44,9 @@
             android:src="@drawable/icon_round_volume" />
     </LinearLayout>
 
-    <ProgressBar
+    <com.RobinNotBad.BiliClient.ui.widget.RoundVolumeBar
         android:id="@+id/volumeOverlayBar"
-        style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="5dp"
-        android:layout_marginTop="5dp"
-        android:max="100"
-        android:progress="60"
-        android:progressDrawable="@drawable/round_volume_bar"
-        android:thumb="@drawable/round_volume_thumb" />
+        android:layout_height="12dp"
+        android:layout_marginTop="3dp" />
 </LinearLayout>
