@@ -1,7 +1,7 @@
 package com.RobinNotBad.BiliClient.util;
 
 import android.content.Context;
-import android.os.Build;
+import android.text.Layout;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
@@ -14,8 +14,6 @@ import android.widget.ScrollView;
 import androidx.core.view.ViewConfigurationCompat;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.RecyclerView;
-
-import com.RobinNotBad.BiliClient.BiliTerminal;
 
 import java.util.Locale;
 
@@ -76,18 +74,23 @@ public final class RotaryScrollHelper {
     /** 是不是需要滚动处理的表冠事件 */
     public static boolean isRotaryScroll(MotionEvent ev) {
         if (ev == null || ev.getAction() != MotionEvent.ACTION_SCROLL) return false;
-        float anyAxis = rotaryAxisValue(ev);
-        if (anyAxis == 0f) return false;
         int source = ev.getSource();
         boolean fromMouse = ev.isFromSource(InputDevice.SOURCE_MOUSE);
         boolean fromTouch = ev.isFromSource(InputDevice.SOURCE_TOUCHSCREEN);
-        if (isRotaryEventSource(source, anyAxis, fromMouse, fromTouch)) {
-            return true;
+        // Standard encoders and positively identified crowns may carry vendor-specific axes.
+        if ((source & InputDevice.SOURCE_ROTARY_ENCODER) != 0) {
+            return rotaryAxisValue(ev) != 0f;
         }
-        //OPPO ColorOS Watch 等国产 ROM：表冠伪装成鼠标纵向滚动（无 ROTARY 标志）。
-        //只在确认是表冠设备/手表时接受，避免手机上接蓝牙鼠标滚轮被当成表冠独占消费。
-        return (isCrownDevice(ev.getDevice()) || isWatchBuild())
-                && isMouseStyleRotaryEvent(source, anyAxis, ev.getPointerCount(), fromTouch);
+        if (isCrownDevice(ev.getDevice())) {
+            float anyAxis = rotaryAxisValue(ev);
+            return isRotaryEventSource(source, anyAxis, fromMouse, fromTouch)
+                    || isMouseStyleRotaryEvent(source, anyAxis, ev.getPointerCount(), fromTouch);
+        }
+        // Keep the old non-mouse AXIS_SCROLL fallback. Watch-shaped hardware alone cannot
+        // tell a physical Bluetooth mouse from a crown that reports SOURCE_MOUSE.
+        float axis = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+        return !Float.isNaN(axis) && !Float.isInfinite(axis)
+                && isRotaryEventSource(source, axis, fromMouse, fromTouch);
     }
 
     /** 输入设备名是否明确是表冠（OPPO 为 {@code oplus_crown}，Wear OS 常见 rotary/bezel） */
@@ -98,31 +101,6 @@ public final class RotaryScrollHelper {
 
     private static boolean isCrownDevice(InputDevice dev) {
         return dev != null && crownName(dev.getName());
-    }
-
-    private static volatile Boolean watchBuildCache;
-
-    /** 当前是否运行在手表形态（Wear OS 或国产全智能手表）：用于接受无表冠设备名的鼠标式上报 */
-    public static boolean isWatchBuild() {
-        Boolean cached = watchBuildCache;
-        if (cached != null) return cached;
-        boolean watch = false;
-        try {
-            Context context = BiliTerminal.context;
-            if (context != null && context.getPackageManager() != null) {
-                watch = context.getPackageManager()
-                        .hasSystemFeature("android.hardware.type.watch");
-            }
-        } catch (Throwable ignored) {
-        }
-        if (!watch) {
-            String id = (Build.MANUFACTURER + " " + Build.BRAND + " " + Build.MODEL + " "
-                    + Build.DEVICE + " " + Build.PRODUCT).toLowerCase(Locale.ROOT);
-            watch = id.contains("watch") || id.contains("oww") || id.contains("imoo")
-                    || id.contains("xtc") || id.contains("leo-bx") || id.contains("dido");
-        }
-        watchBuildCache = watch;
-        return watch;
     }
 
     /**
@@ -183,7 +161,7 @@ public final class RotaryScrollHelper {
     /**
      * 表冠滚动是否启用：用户显式设置过 {@code ui_rotatory_enable} 就按用户值；
      * 没设置过一律默认开启（所有品牌手表开箱即用，避免个别品牌输入设备名不叫 crown 时默认失效）。
-     * 非手表设备不会收到 ROTARY 源事件，鼠标滚轮也被 {@link #isWatchBuild()} 拦在表冠识别之外。
+     * 普通鼠标设备不经过表冠滚动，即使连接在手表上也不例外。
      */
     public static boolean isRotaryEnabled(Context context) {
         if (context == null) return false;
@@ -239,29 +217,15 @@ public final class RotaryScrollHelper {
                 && ((source & InputDevice.SOURCE_CLASS_POINTER) != 0 || source == 0);
     }
 
-    /**
-     * 表冠一格换算成多少滚动像素（与 {@link #rotaryDeltaPx} 同口径，方向与表冠轴值一致）。
-     *
-     * <p>各厂商表冠上报密度差异极大：Wear OS 官方口径是「轴值 × 纵向滚动因子」，
-     * 华为 HarmonyOS/旧 Wear 按硬件采样频率上报角度，小米 Vela 每事件只有几像素，
-     * OPPO ColorOS Watch 把表冠伪装成鼠标纵向滚动、小角度内就有大量事件。
-     * 播放页这类离散步进（音量档位/歌词行/菜单项）不能再直接拿轴值当步数，
-     * 必须和普通页面一样先折算成像素，再按「一行/一项/一档约多少 dp」累积，
-     * 这样各品牌手感和普通列表滚动一致。
-     */
-    public static float rotaryStepPixels(MotionEvent ev, Context context, float multiplier) {
+    /** 普通竖向滚动使用系统滚动因子；播放器档位独立保留表冠原始刻度。 */
+    public static float rotaryDeltaPx(MotionEvent ev, Context context, float multiplier) {
         if (ev == null || context == null) return 0f;
         float axis = rotaryAxisValue(ev);
         if (axis == 0f) return 0f;
         float multiple = multiplier > 0f ? multiplier : DEFAULT_MULTIPLIER;
         float factor = ViewConfigurationCompat.getScaledVerticalScrollFactor(
                 ViewConfiguration.get(context), context);
-        return axis * factor * 2f * multiple;
-    }
-
-    /** 普通页面滚动用的像素增量：与 {@link #rotaryStepPixels} 符号相反（沿用旧实现）。 */
-    public static float rotaryDeltaPx(MotionEvent ev, Context context, float multiplier) {
-        return -rotaryStepPixels(ev, context, multiplier);
+        return -axis * factor * 2f * multiple;
     }
 
     /** 当前表冠灵敏度倍率（普通列表滚动、播放页离散步进、缩放步进统一从这里取）。 */
@@ -281,7 +245,8 @@ public final class RotaryScrollHelper {
      * @return 本次应执行的整数步（可负可正）
      */
     public static int takeSteps(float[] state, float axis, float step) {
-        if (state == null || state.length == 0 || axis == 0f) return 0;
+        if (state == null || state.length == 0 || axis == 0f
+                || Float.isNaN(axis) || Float.isInfinite(axis)) return 0;
         if (step <= 0f) step = 1f;
         state[0] += axis;
         int steps = (int) (state[0] / step);
@@ -327,12 +292,7 @@ public final class RotaryScrollHelper {
 
         // 1) 焦点所在容器的祖先链里找可滚动容器
         View focused = root.findFocus();
-        if (focused instanceof EditText) {
-            //多行编辑框自己可滚（如固定高度文本框）优先滚它；否则继续找外层页面滚动容器，
-            //修复复制页等「多行 EditText 持焦时表冠完全失效」。单行输入框由 BaseActivity 先行让位。
-            if (canScroll(focused, direction)) return focused;
-            return findFirstScrollable(root, direction);
-        }
+        if (focused instanceof EditText) return null; // Non-editor callers keep the original focus rule.
         for (View v = focused; v != null && v != root; v = v.getParent() instanceof View
                 ? (View) v.getParent() : null) {
             if (canScroll(v, direction)) return v;
@@ -340,6 +300,31 @@ public final class RotaryScrollHelper {
 
         // 2) 焦点不在滚动容器里：整棵树找第一个可继续滚的容器
         return findFirstScrollable(root, direction);
+    }
+
+    /**
+     * For a focused multiline editor, scroll only the editor or its own ancestors inside
+     * the activity's scope. Never move an unrelated list while the user is editing.
+     */
+    public static View findEditorScrollTarget(View root, EditText editor, int direction) {
+        if (root == null || editor == null || direction == 0) return null;
+        int offset = editor.getScrollY();
+        if (editor.getWidth() > 0 && editor.getHeight() > 0
+                && (direction < 0 ? offset > 0 : offset < editorScrollMax(editor))) {
+            return editor;
+        }
+        for (View v = editor; v != root && v.getParent() instanceof View; ) {
+            v = (View) v.getParent();
+            if (canScroll(v, direction)) return v;
+        }
+        return null;
+    }
+
+    private static int editorScrollMax(EditText editor) {
+        Layout layout = editor.getLayout();
+        if (layout == null) return 0;
+        int available = editor.getHeight() - editor.getTotalPaddingTop() - editor.getTotalPaddingBottom();
+        return Math.max(0, layout.getHeight() - Math.max(0, available));
     }
 
     private static View findFirstScrollable(View view, int direction) {
@@ -397,9 +382,11 @@ public final class RotaryScrollHelper {
             ((AbsListView) target).scrollBy(0, dy);
         } else if (target instanceof android.webkit.WebView) {
             ((android.webkit.WebView) target).scrollBy(0, dy);
-        } else {
-            //多行 EditText / 其它可滚 View：View.scrollBy 直接偏移内容
-            target.scrollBy(0, dy);
+        } else if (target instanceof EditText) {
+            EditText editor = (EditText) target;
+            long next = (long) editor.getScrollY() + dy;
+            int bounded = (int) Math.max(0, Math.min(editorScrollMax(editor), next));
+            editor.scrollTo(editor.getScrollX(), bounded);
         }
     }
 }

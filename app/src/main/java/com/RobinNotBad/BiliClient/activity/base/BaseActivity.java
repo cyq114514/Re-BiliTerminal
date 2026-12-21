@@ -723,14 +723,13 @@ public class BaseActivity extends AppCompatActivity {
         if (root == null) {
             root = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
         }
-        //单行输入（搜索框/数字框）仍按系统方式分发：保留输入焦点与输入框自带的表冠监听；
-        //多行编辑（复制页正文）不再让位，继续滚动外层页面，修复「复制页等正文 EditText 持焦时表冠失效」。
-        if (root != null) {
-            View focused = root.findFocus();
-            if (focused instanceof android.widget.EditText
-                    && ((android.widget.EditText) focused).isSingleLine()) {
-                return super.dispatchGenericMotionEvent(ev);
-            }
+        // Only inspect editor focus for crown events. Keep single-line input on Android's path.
+        // TextView.isSingleLine() is not public before API 29; getMaxLines() is available on API 19.
+        View focused = isRotary && root != null ? root.findFocus() : null;
+        android.widget.EditText editor = focused instanceof android.widget.EditText
+                ? (android.widget.EditText) focused : null;
+        if (editor != null && editor.getMaxLines() == 1) {
+            return super.dispatchGenericMotionEvent(ev);
         }
 
         //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
@@ -753,7 +752,9 @@ public class BaseActivity extends AppCompatActivity {
             int dy = Math.round(total);
             rotaryRemainderPx = total - dy; //余量留到下一次，小轴值事件不丢步
             if (dy == 0) return true;
-            View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
+            View target = editor != null
+                    ? com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findEditorScrollTarget(root, editor, dy)
+                    : com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
             if (target == null) {
                 rotaryRemainderPx = 0f;
                 return true;

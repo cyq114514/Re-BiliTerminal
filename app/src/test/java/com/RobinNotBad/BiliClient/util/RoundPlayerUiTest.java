@@ -33,12 +33,34 @@ public class RoundPlayerUiTest {
     }
 
     @Test
-    public void crownStepsComeFromScrollPixelsNotRawAxis() {
-        //离散步进按「等效滚动 dp」累积，不再直接拿各厂商差异巨大的原始轴值当步数
-        assertEquals(96f, RoundPlayerUi.VOLUME_STEP_DP, 0.001f);
-        assertEquals(40f, RoundPlayerUi.LIST_STEP_DP, 0.001f);
-        //一档音量需要扫过比一行歌词/菜单项更长的距离，避免小角度就走满音量
-        assertEquals(true, RoundPlayerUi.VOLUME_STEP_DP > RoundPlayerUi.LIST_STEP_DP);
+    public void standardCrownKeepsOneDetentAndRetainsFractionalMotion() {
+        RoundPlayerUi.CrownSteps steps = new RoundPlayerUi.CrownSteps();
+        assertEquals(1, steps.take(1f, 1f, false, 0, RoundPlayerUi.CrownTarget.LIST));
+        assertEquals(-1, steps.take(-1f, 1f, false, 1, RoundPlayerUi.CrownTarget.LIST));
+        assertEquals(1, steps.take(1f, 1f, false, 2, RoundPlayerUi.CrownTarget.VOLUME));
+        assertEquals(0, steps.take(-1f, .5f, false, 3, RoundPlayerUi.CrownTarget.VOLUME));
+        assertEquals(-1, steps.take(-1f, .5f, false, 4, RoundPlayerUi.CrownTarget.VOLUME));
+    }
+
+    @Test
+    public void mouseStyleBurstCannotSkipVolumeLevelsOrQueueOldSteps() {
+        RoundPlayerUi.CrownSteps steps = new RoundPlayerUi.CrownSteps();
+        assertEquals(1, steps.take(20f, 1f, true, 0, RoundPlayerUi.CrownTarget.VOLUME));
+        for (int time = 1; time < 120; time++) {
+            assertEquals(0, steps.take(1f, 1f, true, time, RoundPlayerUi.CrownTarget.VOLUME));
+        }
+        assertEquals(-1, steps.take(-8f, 1f, true, 120, RoundPlayerUi.CrownTarget.VOLUME));
+        assertEquals(-1, steps.take(-1f, 1f, true, 300, RoundPlayerUi.CrownTarget.VOLUME));
+        steps.reset();
+        assertEquals(1, steps.take(1f, 1f, true, 301, RoundPlayerUi.CrownTarget.VOLUME));
+    }
+
+    @Test
+    public void moreVerticalDragCannotTurnIntoHorizontalPaging() {
+        assertEquals(true, RoundMorePage.startsVerticalDrag(4f, 41f, 1f));
+        assertEquals(false, RoundPlayerUi.isPageSwipe(70f, 41f, 1f, true));
+        assertEquals(false, RoundMorePage.startsVerticalDrag(35f, 11f, 1f));
+        assertEquals(true, RoundPlayerUi.isPageSwipe(70f, 11f, 1f, false));
     }
 
     @Test

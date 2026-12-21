@@ -184,6 +184,10 @@ public final class SettingsBackupUtil {
                     return -1; // Never replace a working catalog with a mistyped/corrupt one.
                 if (root.has("third_sources_seeded_v1") && !(root.get("third_sources_seeded_v1") instanceof Boolean)) return -1;
             }
+            String rotarySensitivity = SharedPreferencesUtil.ROTARY_SENSITIVITY;
+            boolean restoreLegacyRotary = !root.has(rotarySensitivity);
+            float legacyRecycler = 0f;
+            float legacyScroll = 0f;
             java.util.Iterator<String> keys = root.keys();
             int count = 0;
             int skipped = 0;
@@ -207,6 +211,10 @@ public final class SettingsBackupUtil {
                         continue;
                     }
                     SettingSchema.stage(ed, key, normalized);
+                    if (restoreLegacyRotary && normalized instanceof Float) {
+                        if ("ui_rotatory_recycler".equals(key)) legacyRecycler = (Float) normalized;
+                        else if ("ui_rotatory_scroll".equals(key)) legacyScroll = (Float) normalized;
+                    }
                     count++;
                     continue;
                 }
@@ -234,6 +242,14 @@ public final class SettingsBackupUtil {
                     }
                 }
                 count++;
+            }
+            // Convert only values from this backup, not old keys left on this device.
+            // A zero multiplier meant unset. An explicit modern key is never replaced here.
+            if (restoreLegacyRotary) {
+                float legacy = legacyRecycler > 0f ? legacyRecycler : legacyScroll;
+                if (legacy > 0f) {
+                    ed.putInt(rotarySensitivity, RotaryScrollHelper.clampSensitivity(Math.round(legacy * 100f)));
+                }
             }
             //保存类型快照供启动自愈；旧备份没有元数据则清掉过期快照
             if (types != null) ed.putString(SNAPSHOT_KEY, types.toString());

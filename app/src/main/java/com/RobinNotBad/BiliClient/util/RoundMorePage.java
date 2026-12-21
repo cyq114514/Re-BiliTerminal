@@ -86,6 +86,7 @@ public final class RoundMorePage {
     private int selected = 0;
     private boolean touchActive;
     private boolean touchDragging;
+    private float touchDownX;
     private float touchDownY;
     private float touchLastY;
 
@@ -182,6 +183,7 @@ public final class RoundMorePage {
             case MotionEvent.ACTION_DOWN:
                 touchActive = true;
                 touchDragging = false;
+                touchDownX = ev.getRawX();
                 touchDownY = ev.getRawY();
                 touchLastY = touchDownY;
                 return false;
@@ -196,7 +198,7 @@ public final class RoundMorePage {
                 }
                 float y = ev.getRawY();
                 if (!touchDragging) {
-                    if (Math.abs(y - touchDownY) < TOUCH_SLOP_DP * density) return false;
+                    if (!startsVerticalDrag(ev.getRawX() - touchDownX, y - touchDownY, density)) return false;
                     touchDragging = true;
                     //从越过阈值的位置开始计步，滑动起点不额外跳一项
                     touchLastY = touchDownY + (y > touchDownY
@@ -223,6 +225,14 @@ public final class RoundMorePage {
             default:
                 return touchDragging;
         }
+    }
+
+    public boolean isTouchDragging() {
+        return touchDragging;
+    }
+
+    static boolean startsVerticalDrag(float dx, float dy, float density) {
+        return Math.abs(dy) >= TOUCH_SLOP_DP * density && Math.abs(dy) > Math.abs(dx);
     }
 
     /** 直接向内容根节点补发 CANCEL，清掉行按钮按压态（不回到 Activity 再进手势分发） */

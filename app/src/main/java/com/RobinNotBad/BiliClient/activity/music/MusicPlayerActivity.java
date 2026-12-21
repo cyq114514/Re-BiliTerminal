@@ -82,7 +82,7 @@ public class MusicPlayerActivity extends BaseActivity {
     // 屏幕形态：圆屏适配才启用新播放页
     private boolean roundMode;
     private int roundPage = 0; // 0 播放页 / 1 歌词页 / 2 更多页
-    private float[] crownSteps = new float[1];
+    private final RoundPlayerUi.CrownSteps crownSteps = new RoundPlayerUi.CrownSteps();
     private int playMode = 0; // 0 列表循环 / 1 单曲循环
     private int lyricOffset = 0;
     private long lyricManualUntil = 0L;
@@ -266,7 +266,7 @@ public class MusicPlayerActivity extends BaseActivity {
 
     private void setRoundPage(int page) {
         roundPage = page == 2 ? 2 : (page == 1 ? 1 : 0);
-        crownSteps[0] = 0f;
+        crownSteps.reset();
         if (volumeOverlay != null) volumeOverlay.dismissNow();
         if (pagePlay != null) pagePlay.setVisibility(roundPage == 0 ? View.VISIBLE : View.GONE);
         if (pageLyric != null) pageLyric.setVisibility(roundPage == 1 ? View.VISIBLE : View.GONE);
@@ -325,19 +325,12 @@ public class MusicPlayerActivity extends BaseActivity {
     }
 
     /**
-     * 圆屏表冠：
-     * <ul>
-     *   <li>第一页（播放页）：调系统媒体音量，一格一档，浮层显示百分比；</li>
-     *   <li>第二页（歌词页）：滚动歌词，每行约等效滚动 {@link RoundPlayerUi#LIST_STEP_DP} dp，手动滚动后 4 秒无操作恢复自动跟随；</li>
-     *   <li>第三页（更多）：滚动居中菜单，同一像素步进（正 = 向下看后面的项）；</li>
-     *   <li>第一页（播放页）：调系统媒体音量，每档约等效滚动 {@link RoundPlayerUi#VOLUME_STEP_DP} dp；播放器内部固定 100%。</li>
-     * </ul>
-     * 所有步进都先按普通页面同源的滚动像素折算，兼容各厂商表冠轴值密度差异。
+     * 圆屏表冠：播放页调系统媒体音量，歌词和更多页按行或菜单项滚动。
      */
     private void handleRoundCrown(MotionEvent ev) {
         if (RotaryScrollHelper.rotaryAxisValue(ev) == 0f) return;
         if (roundPage == 1 || roundPage == 2) {
-            int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, this, RoundPlayerUi.LIST_STEP_DP);
+            int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RoundPlayerUi.CrownTarget.LIST);
             if (steps == 0) return;
             if (roundPage == 2) {
                 if (roundMorePage != null) roundMorePage.onCrown(steps);
@@ -346,8 +339,9 @@ public class MusicPlayerActivity extends BaseActivity {
             }
             return;
         }
-        int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, this, RoundPlayerUi.VOLUME_STEP_DP);
-        int percent = steps == 0 ? RoundSystemVolume.currentPercent() : RoundSystemVolume.stepLevels(steps);
+        int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RoundPlayerUi.CrownTarget.VOLUME);
+        if (steps == 0) return;
+        int percent = RoundSystemVolume.stepLevels(steps);
         if (percent < 0) percent = RoundSystemVolume.currentPercent();
         if (volumeOverlay != null) volumeOverlay.onSteps(steps, percent);
     }
@@ -444,8 +438,10 @@ public class MusicPlayerActivity extends BaseActivity {
     private boolean isRoundSwipe(MotionEvent ev) {
         float dx = ev.getRawX() - swipeDownX;
         float dy = ev.getRawY() - swipeDownY;
-        float threshold = 44f * getResources().getDisplayMetrics().density;
-        return Math.abs(dx) > threshold && Math.abs(dx) > Math.abs(dy) * 1.5f;
+        boolean verticalClaimed = roundPage == 2 && roundMorePage != null
+                && roundMorePage.isTouchDragging();
+        return RoundPlayerUi.isPageSwipe(dx, dy, getResources().getDisplayMetrics().density,
+                verticalClaimed);
     }
 
     /** 给当前按住的子控件补发 CANCEL，清掉按压态，避免抬手仍算点击 */
@@ -481,7 +477,7 @@ public class MusicPlayerActivity extends BaseActivity {
         lyricLines = Collections.emptyList();
         lyricOffset = 0;
         lyricManualUntil = 0L;
-        crownSteps[0] = 0f;
+        crownSteps.reset();
         roundLyricLoading = true;
         roundLyricKey = "";
         lastPosMs = 0;
