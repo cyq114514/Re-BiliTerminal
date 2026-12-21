@@ -21,6 +21,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.image.BuiltinImagePickerActivity;
 import com.RobinNotBad.BiliClient.ui.widget.CacheTopBar;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
@@ -123,16 +124,9 @@ public class LocalListActivity extends InstanceActivity {
             Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("video/*");
-            if (open.resolveActivity(getPackageManager()) != null) {
-                fallbackVideoLauncher.launch(open);
-                return;
-            }
-            Intent pick = new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
-            if (pick.resolveActivity(getPackageManager()) != null) {
-                fallbackVideoLauncher.launch(pick);
-                return;
-            }
-            MsgUtil.showMsg("此设备没有视频文件选择器\n可先用文件管理器打开，或从缓存列表播放");
+            if (tryExternalVideoPicker(open)) return;
+            if (tryExternalVideoPicker(new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI))) return;
+            fallbackVideoLauncher.launch(BuiltinImagePickerActivity.videoIntent(this));
         });
 
         //排序 chip：跟着缓存列表一起出现，点开选「名称/下载时间/大小」
@@ -180,6 +174,16 @@ public class LocalListActivity extends InstanceActivity {
         recyclerView.setLayoutManager(getLayoutManager());
         recyclerView.setAdapter(adapter);
         started = true;
+    }
+
+    private boolean tryExternalVideoPicker(Intent intent) {
+        // Try the actual launch. Some OEM handlers disappear or reject the request after resolution.
+        try {
+            fallbackVideoLauncher.launch(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        }
     }
 
     @Override

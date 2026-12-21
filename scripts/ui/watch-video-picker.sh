@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Only on empty, disposable hosted AVDs, never on a maintainer's device.
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+a() { timeout 150 adb -e "$@"; }
+p() { a shell getprop "$1" | tr -d '\r'; }
+api=${1:?}; shape=${2:?}; app=com.RobinNotBad.BiliClient.re.test
+[[ "$(p ro.kernel.qemu)" == 1 || "$(p ro.boot.qemu)" == 1 ]]
+[[ "$(p ro.build.version.sdk)" == "$api" ]]
+a shell svc wifi disable; a shell svc data disable; a shell input keyevent 82
+if [[ $shape == square ]]; then
+    a shell wm size 240x240
+    a shell wm density 160
+    a shell wm size | grep -F '240x240'
+elif [[ $shape == round ]]; then
+    a shell am get-config | grep -Eq '(^|[-[:space:]])round([-[:space:]]|$)'
+else exit 1; fi
+a shell settings put system screen_off_timeout 1800000
+a shell mkdir -p /sdcard/Movies
+a push "$RUNNER_TEMP/RePicker-fixture.mp4" /sdcard/Movies/RePicker-fixture.mp4
+flag=()
+if (( api >= 23 )); then flag+=(-g); fi
+a install -t "${flag[@]}" picker-apk/debug/app-debug.apk | grep -F Success
+a install -t "${flag[@]}" picker-apk/androidTest/debug/app-debug-androidTest.apk | grep -F Success
+mkdir -p picker-evidence
+a shell am instrument -w "$app.test/com.RobinNotBad.BiliClient.ui.WatchVideoPickerRunner" | tr -d '\r' | tee picker-evidence/instrumentation.txt
+grep -F "PASS cache picker: cancel, resolver order, MediaStore, IJK clock SDK $api" picker-evidence/instrumentation.txt

@@ -51,6 +51,9 @@ android {
                 : (project.hasProperty('kitkatIjkTest')
                    ? "com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest"
                    : "androidx.test.runner.AndroidJUnitRunner")
+        if (project.hasProperty('watchVideoPickerTest')) {
+            testInstrumentationRunner 'com.RobinNotBad.BiliClient.ui.WatchVideoPickerRunner'
+        }
         if (project.hasProperty('mySpaceGridTest')) {
             testInstrumentationRunner "com.RobinNotBad.BiliClient.ui.MySpaceGridAcceptance"
         }
