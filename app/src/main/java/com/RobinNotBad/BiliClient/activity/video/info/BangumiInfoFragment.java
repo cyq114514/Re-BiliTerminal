@@ -101,6 +101,9 @@ public class BangumiInfoFragment extends Fragment {
             mediaId = arguments.getLong("media_id");
         }
         rootView = inflater.inflate(R.layout.fragment_media_info, container, false);
+        // The Activity's root scan runs before ViewPager attaches this fragment.
+        com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll
+                .applyDetailScrollView((android.view.ViewGroup) rootView);
         //Fragment 的视图在 setContentView 之后才挂上，需要单独应用一次主题色
         ThemeApplier.apply(rootView);
         return rootView;

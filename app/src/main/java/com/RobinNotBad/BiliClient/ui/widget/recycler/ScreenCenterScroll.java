@@ -534,7 +534,12 @@ public final class ScreenCenterScroll {
     /** RecyclerView 提供自己的 getter；框架 ViewGroup 的 getter 从 Android 5 才有。 */
     private static boolean clipToPadding(ViewGroup view) {
         if (view instanceof RecyclerView) return ((RecyclerView) view).getClipToPadding();
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || Api21.clipToPadding(view);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+            // On API 19 only the two opt-in detail scrollers reach this path.
+            // Their XML starts clipped; the applied tag tracks when we turn clipping off.
+            return view.getTag(R.id.screen_center_applied) == null;
+        }
+        return Api21.clipToPadding(view);
     }
 
     @RequiresApi(Build.VERSION_CODES.LOLLIPOP)
@@ -554,7 +559,12 @@ public final class ScreenCenterScroll {
      * <p>内容高度远大于屏幕、首项高度不固定，卡片高用 {@link #estimateCardHeight} 估算。
      */
     public static void applyScrollView(final ViewGroup scroll) {
-        applyScrollViewImpl(scroll, false);
+        applyScrollViewImpl(scroll, false, false);
+    }
+
+    /** Detail layouts declare clipToPadding=true, so KitKat can restore it without a getter. */
+    public static void applyDetailScrollView(final ViewGroup scroll) {
+        applyScrollViewImpl(scroll, false, true);
     }
 
     /**
@@ -566,13 +576,14 @@ public final class ScreenCenterScroll {
      * 不被圆角切掉——「内缩生效」与「英雄区圆内可见」两者兼得。开关关闭时内部同样自动还原。
      */
     public static void applyScrollViewBottomOnly(final ViewGroup scroll) {
-        applyScrollViewImpl(scroll, true);
+        applyScrollViewImpl(scroll, true, false);
     }
 
-    private static void applyScrollViewImpl(final ViewGroup scroll, final boolean bottomOnly) {
+    private static void applyScrollViewImpl(final ViewGroup scroll, final boolean bottomOnly,
+                                            boolean startsClipped) {
         if (!(scroll instanceof ScrollView) && !(scroll instanceof NestedScrollView)) return;
-        // KitKat 无法读回普通滚动容器的裁切标志，保留原始布局而不应用可选内缩。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
+        // Other KitKat scrollers have no way to report their original clip flag.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP && !startsClipped) return;
         //模式可能切换（普通↔只底部）：摘掉旧监听再按新模式挂，最后调用者生效，避免残留旧的顶部内缩。
         Object old = scroll.getTag(R.id.screen_center_retry_count);
         if (old instanceof View.OnLayoutChangeListener) {
