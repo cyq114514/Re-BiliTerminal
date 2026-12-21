@@ -204,4 +204,77 @@ public class AudioApiTest {
         List<AudioSong> ignored = new java.util.ArrayList<>();
         assertTrue(ignored.isEmpty());
     }
+
+    @Test
+    public void lyricResponseHandlesNullEmptyAndStringData() throws JSONException {
+        //未登录时歌词接口 data=null，不能当成字符串读，也不能崩
+        assertEquals("", AudioApi.lyricFromResponse(new JSONObject("{\"code\":0,\"data\":null}")));
+        assertEquals("", AudioApi.lyricFromResponse(new JSONObject("{\"code\":0,\"data\":\"\"}")));
+        assertEquals("", AudioApi.lyricFromResponse(new JSONObject("{\"code\":0,\"data\":{}}")));
+        assertEquals("", AudioApi.lyricFromResponse(null));
+        //正常 LRC 文本原样返回
+        String lrc = "[00:01.75]牵丝戏\n[00:03.89]作曲：银临\n";
+        assertEquals(lrc, AudioApi.lyricFromResponse(new JSONObject().put("data", lrc)));
+    }
+    @Test public void primaryLyricsDoNotFetchDetailOrCdn() throws Exception {
+        assertEquals("[00:01]original", AudioApi.getLyric(42, null, url -> {
+            assertTrue(url.endsWith("/web/song/lyric?sid=42"));
+            return new JSONObject().put("code", 0).put("data", "[00:01]original");
+        }, url -> { throw new AssertionError("unexpected CDN read"); }));
+    }
+
+    @Test public void primaryFailuresStillFetchLyricsForTheSameSong() throws Exception {
+        String fixture = "https://i0.hdslb.com/bfs/music/42.lrc";
+        for (int scenario = 0; scenario < 5; scenario++) {
+            int which = scenario;
+            int[] count = {0, 0, 0};
+            String actual = AudioApi.getLyric(42, null, url -> {
+                if (url.endsWith("/web/song/lyric?sid=42")) {
+                    count[0]++;
+                    switch (which) {
+                        case 0: return new JSONObject().put("code", 0).put("data", JSONObject.NULL);
+                        case 1: return new JSONObject().put("code", 4511003);
+                        case 2: throw new java.net.SocketTimeoutException("fixture");
+                        case 3: throw new JSONException("invalid fixture response");
+                        default: return new JSONObject().put("code", 0).put("data", "  ");
+                    }
+                }
+                count[1]++;
+                assertTrue(url.endsWith("/web/song/info?sid=42"));
+                return new JSONObject().put("code", 0).put("data", new JSONObject().put("lyric", fixture));
+            }, url -> { count[2]++; assertEquals(fixture, url); return "[00:02]fallback"; });
+            assertEquals("[00:02]fallback", actual);
+            org.junit.Assert.assertArrayEquals(new int[]{1, 1, 1}, count);
+        }
+    }
+
+    @Test public void callerSuppliedSongUrlAvoidsDetailReadAndCdnFailureIsOptional() throws Exception {
+        String fixture = "https://i0.hdslb.com/bfs/music/known.lrc";
+        int[] calls = {0};
+        assertEquals("", AudioApi.getLyric(7, fixture, url -> {
+            assertTrue(url.endsWith("/web/song/lyric?sid=7"));
+            throw new java.io.IOException("offline fixture");
+        }, url -> { calls[0]++; assertEquals(fixture, url); throw new java.io.IOException("offline fixture"); }));
+        assertEquals(1, calls[0]);
+    }
+
+    @Test public void interruptionNeverStartsFallback() throws Exception {
+        try {
+            AudioApi.getLyric(7, null, url -> { throw new java.io.InterruptedIOException("cancelled"); },
+                    url -> { throw new AssertionError("cancelled"); });
+            org.junit.Assert.fail("should propagate interruption");
+        } catch (java.io.InterruptedIOException expected) {
+            assertEquals("cancelled", expected.getMessage());
+        }
+        Thread.currentThread().interrupt();
+        try {
+            AudioApi.getLyric(7, null, url -> { throw new AssertionError("cancelled"); },
+                    url -> { throw new AssertionError("cancelled"); });
+            org.junit.Assert.fail("should stop before any request");
+        } catch (java.io.InterruptedIOException expected) {
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
 }
