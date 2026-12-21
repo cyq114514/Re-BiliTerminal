@@ -83,13 +83,21 @@ public class LocalListActivity extends InstanceActivity {
     //解析真实路径后走 TYPE_LOCAL 播放链，与缓存视频同一套内置播放器；不落缓存列表
     private boolean launchingExternalVideoPicker;
 
-    // All three contracts return their selected URI as Intent.getData(); keep cancellation final.
-    private final ActivityResultLauncher<Intent> fallbackVideoLauncher =
-            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-                if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
-                    playPickedVideo(result.getData().getData());
-                }
-            });
+    // Android 4.x/5.x may deliver RESULT_CANCELED from ActivityManager even for a launch
+    // that synchronously throws. Each candidate needs its own result key: a late cancel
+    // from an unavailable handler must not consume the actual selection from a later one.
+    private final ActivityResultLauncher<Intent> getVideo = videoResultLauncher();
+    private final ActivityResultLauncher<Intent> openVideo = videoResultLauncher();
+    private final ActivityResultLauncher<Intent> pickVideo = videoResultLauncher();
+    private final ActivityResultLauncher<Intent> builtinVideo = videoResultLauncher();
+
+    private ActivityResultLauncher<Intent> videoResultLauncher() {
+        return registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+                playPickedVideo(result.getData().getData());
+            }
+        });
+    }
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -113,14 +121,14 @@ public class LocalListActivity extends InstanceActivity {
         View localVideoBtn = findViewById(R.id.local_video_btn);
         localVideoBtn.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
         localVideoBtn.setOnClickListener(v -> {
-            if (tryExternalVideoPicker(new Intent(Intent.ACTION_GET_CONTENT)
+            if (tryExternalVideoPicker(getVideo, new Intent(Intent.ACTION_GET_CONTENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"))) return;
             Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("video/*");
-            if (tryExternalVideoPicker(open)) return;
-            if (tryExternalVideoPicker(new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI))) return;
-            fallbackVideoLauncher.launch(BuiltinImagePickerActivity.videoIntent(this));
+            if (tryExternalVideoPicker(openVideo, open)) return;
+            if (tryExternalVideoPicker(pickVideo, new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI))) return;
+            builtinVideo.launch(BuiltinImagePickerActivity.videoIntent(this));
         });
 
         //排序 chip：跟着缓存列表一起出现，点开选「名称/下载时间/大小」
@@ -170,12 +178,12 @@ public class LocalListActivity extends InstanceActivity {
         started = true;
     }
 
-    private boolean tryExternalVideoPicker(Intent intent) {
+    private boolean tryExternalVideoPicker(ActivityResultLauncher<Intent> launcher, Intent intent) {
         // The shared BaseActivity normally consumes ActivityNotFoundException. Let this
         // caller handle it *only* for this synchronous launch; cancellation is not fallback.
         launchingExternalVideoPicker = true;
         try {
-            fallbackVideoLauncher.launch(intent);
+            launcher.launch(intent);
             return true;
         } catch (ActivityNotFoundException | SecurityException unavailable) {
             return false;
