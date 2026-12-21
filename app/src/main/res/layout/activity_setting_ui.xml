@@ -226,13 +226,13 @@
                         android:layout_marginHorizontal="6dp"
                         android:layout_marginTop="1dp"
                         android:alpha="0.9"
-                        android:text="需要手动适配时开启。灵敏度范围 0–20，0 表示默认。重新打开页面生效。"
+                        android:text="默认开启，自动适配各品牌手表表冠；个别设备误触发时可关闭。灵敏度 50%–150%，默认 100%，重新打开页面生效。"
                         android:textSize="11sp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
+                        android:layout_marginTop="8dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
@@ -240,41 +240,25 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:labelFor="@id/rotary_recycler_input"
-                            android:text="列表灵敏度"
+                            android:labelFor="@id/rotary_sensitivity_slider"
+                            android:text="表冠灵敏度"
                             android:textSize="13sp" />
 
-                        <EditText
-                            android:id="@+id/rotary_recycler_input"
-                            android:layout_width="0dp"
-                            android:layout_weight="1"
+                        <TextView
+                            android:id="@+id/rotary_sensitivity_label"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:inputType="numberDecimal"
-                            android:textSize="13sp" />
+                            android:text="100%"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
-                    <LinearLayout
+                    <SeekBar
+                        android:id="@+id/rotary_sensitivity_slider"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:labelFor="@id/rotary_scroll_input"
-                            android:text="页面灵敏度"
-                            android:textSize="13sp" />
-
-                        <EditText
-                            android:id="@+id/rotary_scroll_input"
-                            android:layout_width="0dp"
-                            android:layout_weight="1"
-                            android:layout_height="wrap_content"
-                            android:inputType="numberDecimal"
-                            android:textSize="13sp" />
-                    </LinearLayout>
+                        android:max="100"
+                        android:progress="50" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

@@ -114,8 +114,8 @@ public class SettingsNavigationTest {
             Intent wifi = clickResult(search, "Wi-Fi 清晰度");
             assertEquals(SettingQualityActivity.class.getName(), wifi.getComponent().getClassName());
             assertEquals(NetworkPlaybackQuality.WIFI, wifi.getStringExtra(NetworkPlaybackQuality.EXTRA_KEY));
-            Intent rotary = clickResult(search, "列表灵敏度");
-            assertEquals(R.id.rotary_recycler_input, rotary.getIntExtra(SettingUIActivity.EXTRA_ANCHOR, 0));
+            Intent rotary = clickResult(search, "表冠灵敏度");
+            assertEquals(R.id.rotary_sensitivity_slider, rotary.getIntExtra(SettingUIActivity.EXTRA_ANCHOR, 0));
             Intent device = clickResult(search, "推荐请求设备标识");
             assertEquals(RecommendSearchSettingsActivity.class.getName(), device.getComponent().getClassName());
             assertFalse("仅搜索不得生成持久设备标识", prefs.contains(AppBuvid.KEY));
@@ -134,7 +134,7 @@ public class SettingsNavigationTest {
             assertEquals(14, prefs.getInt(SharedPreferencesUtil.UI_CARD_RADIUS, -1));
             assertEquals(125, prefs.getInt(SharedPreferencesUtil.UI_ANIM_SCALE, -1));
             assertFalse("不应把默认缩放写入旧配置", prefs.contains("dpi"));
-            assertFalse("不应把默认表冠灵敏度写入旧配置", prefs.contains("ui_rotatory_recycler"));
+            assertFalse("不应把默认表冠灵敏度写入旧配置", prefs.contains(SharedPreferencesUtil.ROTARY_SENSITIVITY));
             assertFalse("不应把默认透明度写入旧配置", prefs.contains(SharedPreferencesUtil.UI_PANEL_ALPHA));
             controller.resume();
         }

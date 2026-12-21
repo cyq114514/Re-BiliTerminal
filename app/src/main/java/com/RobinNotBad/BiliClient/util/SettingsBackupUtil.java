@@ -356,6 +356,7 @@ public final class SettingsBackupUtil {
             "time_center_title", "titlebar_fade", "topbar_refresh_enable", "ui_anim_scale",
             "ui_card_color", "ui_card_radius", "ui_card_stroke", "ui_disable_animation",
             "ui_landscape", "ui_liquid_glass", "ui_panel_alpha", "ui_rotatory_enable",
+            "ui_rotatory_sensitivity",
             "ui_rotatory_image_zoom", "ui_rotatory_image_zoom_step", "ui_rotatory_recycler",
             "ui_rotatory_scroll", "ui_rotatory_video_zoom", "ui_rotatory_video_zoom_step",
             "ui_splashtext", "update_check_on_start", "usage_stats_enable", "usage_stats_last_day",
@@ -424,6 +425,7 @@ public final class SettingsBackupUtil {
      * 只列被 org.json 破坏后会直接让启动链崩溃的键；其余靠读取端的类型兜底。
      */
     private static String knownTag(String key) {
+        if ("ui_rotatory_sensitivity".equals(key)) return "i";
         if ("dpi".equals(key) || "player_volume_gain".equals(key) || "player_speed_value".equals(key)
                 || SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED.equals(key)
                 || "ui_rotatory_recycler".equals(key) || "ui_rotatory_scroll".equals(key)

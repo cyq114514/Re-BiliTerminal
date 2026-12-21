@@ -38,7 +38,6 @@ public class SettingUIActivity extends BaseActivity {
 
     private EditText uiScaleInput, uiPaddingH, uiPaddingV, density_input;
     private EditText panelAlphaInput;
-    private EditText rotaryRecyclerInput, rotaryScrollInput;
     private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
     private SwitchMaterial liquidGlass;
     private SwitchMaterial coverCard, coverOnlyRecommend;
@@ -187,19 +186,41 @@ public class SettingUIActivity extends BaseActivity {
             panelAlphaInput.setText(String.valueOf(
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0)));
 
-            //表冠适配（从实验室并入本页）
+            //表冠适配（从实验室并入本页）：默认开启，灵敏度 50%~150%（默认 100%），即时生效
             SwitchMaterial rotarySwitch = findViewById(R.id.switch_rotary);
             if (rotarySwitch != null) {
                 rotarySwitch.setChecked(com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this));
                 rotarySwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
                         SharedPreferencesUtil.putBoolean("ui_rotatory_enable", isChecked));
             }
-            rotaryRecyclerInput = findViewById(R.id.rotary_recycler_input);
-            if (rotaryRecyclerInput != null)
-                rotaryRecyclerInput.setText(String.valueOf(SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f)));
-            rotaryScrollInput = findViewById(R.id.rotary_scroll_input);
-            if (rotaryScrollInput != null)
-                rotaryScrollInput.setText(String.valueOf(SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f)));
+            SeekBar rotarySensitivity = findViewById(R.id.rotary_sensitivity_slider);
+            TextView rotarySensitivityLabel = findViewById(R.id.rotary_sensitivity_label);
+            if (rotarySensitivity != null) {
+                final int[] percent = {com.RobinNotBad.BiliClient.util.RotaryScrollHelper.sensitivityPercent()};
+                rotarySensitivity.setMax(com.RobinNotBad.BiliClient.util.RotaryScrollHelper.SENSITIVITY_MAX
+                        - com.RobinNotBad.BiliClient.util.RotaryScrollHelper.SENSITIVITY_MIN);
+                rotarySensitivity.setProgress(percent[0]
+                        - com.RobinNotBad.BiliClient.util.RotaryScrollHelper.SENSITIVITY_MIN);
+                if (rotarySensitivityLabel != null) rotarySensitivityLabel.setText(percent[0] + "%");
+                rotarySensitivity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                        int value = progress + com.RobinNotBad.BiliClient.util.RotaryScrollHelper.SENSITIVITY_MIN;
+                        percent[0] = value;
+                        if (rotarySensitivityLabel != null) rotarySensitivityLabel.setText(value + "%");
+                        if (fromUser) SharedPreferencesUtil.putInt(
+                                SharedPreferencesUtil.ROTARY_SENSITIVITY, value);
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar seekBar) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar seekBar) {
+                    }
+                });
+            }
             //卡片外观微调（2026-12-05）：圆角 / 描边明显度 / 动画速度
             cardRadiusInput = findViewById(R.id.ui_card_radius_input);
             cardRadiusInput.setText(String.valueOf(
@@ -757,8 +778,6 @@ public class SettingUIActivity extends BaseActivity {
             Logu.i("bg_dim", "无效暗度，保留原值");
         }
         saveInt(panelAlphaInput, SharedPreferencesUtil.UI_PANEL_ALPHA, 0);
-        saveFloat(rotaryRecyclerInput, "ui_rotatory_recycler", 0f);
-        saveFloat(rotaryScrollInput, "ui_rotatory_scroll", 0f);
         saveInt(cardRadiusInput, SharedPreferencesUtil.UI_CARD_RADIUS, 10);
         saveInt(cardStrokeInput, SharedPreferencesUtil.UI_CARD_STROKE, 100);
         saveInt(animScaleInput, SharedPreferencesUtil.UI_ANIM_SCALE, 100);

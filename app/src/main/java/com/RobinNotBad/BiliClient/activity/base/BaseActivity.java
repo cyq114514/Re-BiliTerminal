@@ -720,11 +720,17 @@ public class BaseActivity extends AppCompatActivity {
         //scope，避免焦点控件或整棵视图树搜索先把事件交给别的页；正在编辑时仍按系统方式分发。
         //无 scope 时回退到整棵视图树，作为下面 findScrollTarget 的搜索根。
         View root = rotaryScrollScope();
-        if (root != null && root.findFocus() instanceof android.widget.EditText) {
-            return super.dispatchGenericMotionEvent(ev);
-        }
         if (root == null) {
             root = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
+        }
+        //单行输入（搜索框/数字框）仍按系统方式分发：保留输入焦点与输入框自带的表冠监听；
+        //多行编辑（复制页正文）不再让位，继续滚动外层页面，修复「复制页等正文 EditText 持焦时表冠失效」。
+        if (root != null) {
+            View focused = root.findFocus();
+            if (focused instanceof android.widget.EditText
+                    && ((android.widget.EditText) focused).isSingleLine()) {
+                return super.dispatchGenericMotionEvent(ev);
+            }
         }
 
         //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
@@ -741,9 +747,7 @@ public class BaseActivity extends AppCompatActivity {
         //搜索根用上面锁定的 scope（有则只滚当前页，避免误滚离屏子页）。
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper
                 .shouldConsumeRotaryAlone(isRotary, sdkOk, enabled, pageHandles)) {
-            float multiple = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
-            if (multiple <= 0f) multiple = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
-            if (multiple <= 0f) multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.DEFAULT_MULTIPLIER;
+            float multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.userScrollMultiplier();
             float total = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryDeltaPx(ev, this, multiple)
                     + rotaryRemainderPx;
             int dy = Math.round(total);

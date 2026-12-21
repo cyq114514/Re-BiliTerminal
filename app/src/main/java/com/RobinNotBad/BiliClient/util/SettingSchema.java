@@ -89,6 +89,8 @@ public final class SettingSchema {
         // DesignTokens accepted 20–300 on disk, although the editor offers only 50–150.
         clampedInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100, 50, 150, 20, 300);
         clampedInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0, 0, 100, 0, 100);
+        clampedInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 100, 50, 150, 50, 150);
+        //旧版两个倍率键只读兼容迁移，不再提供编辑入口；保留规则让旧备份可导入
         number("ui_rotatory_recycler", 0f, 0, 20);
         number("ui_rotatory_scroll", 0f, 0, 20);
         number("ui_rotatory_image_zoom_step", 0f, 0, 3);
