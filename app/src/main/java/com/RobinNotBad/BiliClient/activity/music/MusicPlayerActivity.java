@@ -506,7 +506,7 @@ public class MusicPlayerActivity extends BaseActivity {
                 if (urls.isEmpty()) throw new Exception("没有可用的音频流");
                 String lyric = "";
                 try {
-                    lyric = AudioApi.getLyric(sid);
+                    lyric = AudioApi.getLyric(sid, song.lyricUrl);
                 } catch (Exception ignored) {
                 }
                 final AudioSong finalSong = song;

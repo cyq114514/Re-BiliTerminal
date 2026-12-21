@@ -11,6 +11,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -177,9 +179,62 @@ public class AudioApi {
      * 获取 LRC 歌词文本（无歌词返回空串）。
      */
     public static String getLyric(long sid) throws IOException, JSONException {
-        JSONObject resp = getOk(WEB + "/web/song/lyric?sid=" + sid);
-        if (resp.isNull("data")) return "";
-        return resp.optString("data", "");
+        return getLyric(sid, null);
+    }
+
+    /** 播放页已有歌曲信息时复用已有地址；列表项可能不带歌词字段。 */
+    public static String getLyric(long sid, String knownUrl) throws IOException, JSONException {
+        return getLyric(sid, knownUrl, NetWorkUtil::getJson, AudioLyricCdn::fetch);
+    }
+
+    interface JsonRead { JSONObject get(String url) throws IOException, JSONException; }
+    interface LyricRead { String get(String url) throws IOException; }
+
+    static String getLyric(long sid, String knownUrl, JsonRead json, LyricRead cdn) throws IOException {
+        checkLyricInterrupted();
+        try {
+            JSONObject primary = json.get(WEB + "/web/song/lyric?sid=" + sid);
+            ensureOk(primary);
+            String text = lyricFromResponse(primary);
+            if (!text.trim().isEmpty()) return text;
+        } catch (IOException e) {
+            rethrowInterrupted(e);
+        } catch (JSONException ignored) {
+            // 歌词接口无数据、出错或已不可用时仍可使用同一首歌的官方歌词文件。
+        }
+        checkLyricInterrupted();
+        try {
+            String url = knownUrl;
+            if (url == null || url.trim().isEmpty()) {
+                JSONObject detail = json.get(WEB + "/web/song/info?sid=" + sid);
+                ensureOk(detail);
+                JSONObject data = detail.optJSONObject("data");
+                if (data == null) return "";
+                url = parseSong(data).lyricUrl;
+            }
+            checkLyricInterrupted();
+            return url == null || url.isEmpty() ? "" : cdn.get(url);
+        } catch (IOException e) {
+            rethrowInterrupted(e);
+        } catch (JSONException ignored) {
+            // 歌曲信息无效：歌词是可选项，不妨碍音频正常播放。
+        }
+        return "";
+    }
+
+    static void checkLyricInterrupted() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("歌词请求已中断");
+    }
+
+    private static void rethrowInterrupted(IOException e) throws IOException {
+        checkLyricInterrupted();
+        if (e instanceof InterruptedIOException && !(e instanceof SocketTimeoutException)) throw e;
+    }
+
+    /** 官方响应 data 不是字符串时不把 JSON 对象或 null 显示为歌词。 */
+    static String lyricFromResponse(JSONObject resp) {
+        Object data = resp == null ? null : resp.opt("data");
+        return data instanceof String ? (String) data : "";
     }
 
     /**
