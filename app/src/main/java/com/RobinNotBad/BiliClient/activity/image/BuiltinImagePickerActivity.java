@@ -39,7 +39,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 
-/** Only browses image rows indexed by the local MediaStore. Never copies or sends the originals. */
+/** Browses only the requested local MediaStore collection; never scans directories or copies media. */
 public final class BuiltinImagePickerActivity extends BaseActivity {
     private static final String MAX_IMAGES = "max_images";
     private static final String SELECTED = "selected_images";
@@ -54,6 +54,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
 
     private final ArrayList<Photo> photos = new ArrayList<>();
     private final LinkedHashSet<Long> selected = new LinkedHashSet<>();
+    private boolean video;
     private int maxImages;
     private long before = Long.MAX_VALUE;
     private boolean more = true;
@@ -71,14 +72,20 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         return new Intent(context, BuiltinImagePickerActivity.class).putExtra(MAX_IMAGES, maxImages);
     }
 
+    /** Single video only; an explicit in-app fallback for ROMs without a usable external picker. */
+    public static Intent videoIntent(Context context) {
+        return new Intent(context, BuiltinImagePickerActivity.class).setType("video/*");
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.activity_builtin_image_picker);
-        setPageName(getString(R.string.builtin_picker_title));
+        video = "video/*".equals(getIntent().getType());
+        setPageName(getString(video ? R.string.builtin_video_title : R.string.builtin_picker_title));
         findViewById(R.id.pageName).setOnClickListener(v -> finish());
         setResult(RESULT_CANCELED);
 
-        maxImages = Math.max(1, Math.min(MAX_IMAGES_LIMIT, getIntent().getIntExtra(MAX_IMAGES, 1)));
+        maxImages = video ? 1 : Math.max(1, Math.min(MAX_IMAGES_LIMIT, getIntent().getIntExtra(MAX_IMAGES, 1)));
         if (state != null) {
             asked = state.getBoolean(ASKED);
             long[] saved = state.getLongArray(SELECTED);
@@ -94,7 +101,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         progress = findViewById(R.id.builtin_picker_progress);
         int width = getResources().getConfiguration().screenWidthDp;
         int spanCount = width < 320 ? 2 : width < 520 ? 3 : 4;
-        GridLayoutManager layout = new GridLayoutManager(this, spanCount);
+        GridLayoutManager layout = new GridLayoutManager(this, video ? 1 : spanCount);
         grid.setLayoutManager(layout);
         adapter = new PhotoAdapter();
         grid.setAdapter(adapter);
@@ -127,8 +134,12 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
             }
             hadReadAccess = false;
             if (!asked && Build.VERSION.SDK_INT >= 23) requestRead();
-            else showState(R.string.builtin_picker_permission, true);
+            else showState(permissionMessage(), true);
         }
+    }
+
+    private int permissionMessage() {
+        return video ? R.string.builtin_video_permission : R.string.builtin_picker_permission;
     }
 
     private boolean canRead() {
@@ -144,7 +155,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
                 startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package", getPackageName(), null)));
             } catch (ActivityNotFoundException | SecurityException ignored) {
-                MsgUtil.showMsg(getString(R.string.builtin_picker_permission));
+                MsgUtil.showMsg(getString(permissionMessage()));
             }
         } else requestRead();
     }
@@ -153,7 +164,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         if (Build.VERSION.SDK_INT >= 23) {
             asked = true;
             requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQUEST_READ);
-        } else showState(R.string.builtin_picker_permission, true);
+        } else showState(permissionMessage(), true);
     }
 
     @Override public void onRequestPermissionsResult(int code, @NonNull String[] permissions,
@@ -162,7 +173,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         if (code != REQUEST_READ || isFinishing() || isDestroyed()) return;
         if (canRead()) {
             if (!hadReadAccess) resetAndLoad();
-        } else showState(R.string.builtin_picker_permission, true);
+        } else showState(permissionMessage(), true);
     }
 
     private void resetAndLoad() {
@@ -187,7 +198,7 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         CenterThreadPool.run(() -> {
             Page result = null;
             try {
-                result = readPage(app, key, request);
+                result = readPage(app, key, request, video);
             } catch (RuntimeException ignored) {
                 // A missing/disabled OEM MediaStore or unmounted volume isn't a crash.
             }
@@ -202,11 +213,11 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
                     hadReadAccess = false;
                     adapter.notifyDataSetChanged();
                     updateDone();
-                    showState(R.string.builtin_picker_permission, true);
+                    showState(permissionMessage(), true);
                     return;
                 }
                 if (page == null) {
-                    showState(R.string.builtin_picker_read_error, true);
+                    showState(video ? R.string.builtin_video_read_error : R.string.builtin_picker_read_error, true);
                     return;
                 }
                 int start = photos.size();
@@ -214,16 +225,17 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
                 more = page.more;
                 if (!page.photos.isEmpty()) before = page.photos.get(page.photos.size() - 1).id;
                 adapter.notifyItemRangeInserted(start, page.photos.size());
-                if (photos.isEmpty()) showState(R.string.builtin_picker_empty, true);
+                if (photos.isEmpty()) showState(video ? R.string.builtin_video_empty : R.string.builtin_picker_empty, true);
             });
         });
     }
 
-    private static Page readPage(Context context, long before, CancellationSignal cancel) {
+    private static Page readPage(Context context, long before, CancellationSignal cancel, boolean video) {
         ArrayList<Photo> result = new ArrayList<>();
         // Old providers don't accept Bundle query limits; stop after the first 61 rows.
-        try (Cursor rows = context.getContentResolver().query(IMAGES, new String[]{ID, NAME},
-                MIME + " LIKE ? AND " + ID + " < ?", new String[]{"image/%", String.valueOf(before)},
+        try (Cursor rows = context.getContentResolver().query(
+                video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : IMAGES, new String[]{ID, NAME},
+                MIME + " LIKE ? AND " + ID + " < ?", new String[]{video ? "video/%" : "image/%", String.valueOf(before)},
                 ID + " DESC", cancel)) {
             if (rows == null) return null;
             while (rows.moveToNext()) {
@@ -240,14 +252,14 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
         progress.setVisibility(View.GONE);
         stateText.setText(label);
         stateText.setVisibility(photos.isEmpty() ? View.VISIBLE : View.GONE);
-        retry.setText(canRead() ? R.string.builtin_picker_retry : R.string.builtin_picker_grant);
+        retry.setText(canRead() ? R.string.builtin_picker_retry : (video ? R.string.builtin_video_grant : R.string.builtin_picker_grant));
         retry.setVisibility(showRetry ? View.VISIBLE : View.GONE);
         if (!photos.isEmpty()) MsgUtil.showMsg(getString(label));
     }
 
     private void tap(Photo photo, int position) {
         if (!canRead()) {
-            showState(R.string.builtin_picker_permission, true);
+            showState(permissionMessage(), true);
             return;
         }
         if (maxImages == 1) {
@@ -273,7 +285,10 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
 
     private void finishSelection(List<Long> ids) {
         if (ids.isEmpty() || !canRead()) return;
-        setResult(RESULT_OK, resultForIds(ids));
+        // The video consumer is in this app and already has read access. No URI grant is exported.
+        Intent result = video ? new Intent().setData(ContentUris.withAppendedId(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ids.get(0))) : resultForIds(ids);
+        setResult(RESULT_OK, result);
         finish();
     }
 
@@ -320,18 +335,16 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
     private static final class Photo {
         final long id;
         final String label;
-        final Uri uri;
         Photo(long id, String label) {
             this.id = id;
             this.label = label;
-            this.uri = ContentUris.withAppendedId(IMAGES, id);
         }
     }
 
     private final class PhotoAdapter extends RecyclerView.Adapter<PhotoHolder> {
         // RecyclerView may recycle animated rows after this Activity is destroyed.
         // Keep the original lifecycle-bound manager rather than resolving it again at teardown.
-        private final RequestManager thumbnails = Glide.with(BuiltinImagePickerActivity.this);
+        private final RequestManager thumbnails = video ? null : Glide.with(BuiltinImagePickerActivity.this);
 
         PhotoAdapter() { setHasStableIds(true); }
         @Override public long getItemId(int position) { return photos.get(position).id; }
@@ -339,6 +352,20 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
 
         @NonNull @Override public PhotoHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
             FrameLayout tile = new FrameLayout(parent.getContext());
+            if (video) {
+                // No frame extraction/Glide decode on low-memory watches; filenames can wrap.
+                TextView label = new TextView(parent.getContext());
+                label.setMinHeight(dp(48));
+                label.setPadding(dp(8), dp(4), dp(8), dp(4));
+                label.setGravity(Gravity.CENTER);
+                label.setMaxLines(3);
+                label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                label.setTextSize(14);
+                tile.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+                tile.setFocusable(true);
+                tile.addView(label, new FrameLayout.LayoutParams(-1, -2));
+                return clickable(new PhotoHolder(tile, null, label));
+            }
             RecyclerView.LayoutParams size = new RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(76));
             size.setMargins(dp(3), dp(3), dp(3), dp(3));
@@ -356,8 +383,11 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
             check.setBackgroundColor(0xDD263251);
             check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             tile.addView(check, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.END));
-            PhotoHolder holder = new PhotoHolder(tile, image, check);
-            tile.setOnClickListener(v -> {
+            return clickable(new PhotoHolder(tile, image, check));
+        }
+
+        private PhotoHolder clickable(PhotoHolder holder) {
+            holder.itemView.setOnClickListener(v -> {
                 int position = holder.getAdapterPosition();
                 if (position != RecyclerView.NO_POSITION) tap(photos.get(position), position);
             });
@@ -368,18 +398,22 @@ public final class BuiltinImagePickerActivity extends BaseActivity {
             Photo photo = photos.get(position);
             boolean picked = selected.contains(photo.id);
             String label = photo.label == null || photo.label.isEmpty()
-                    ? getString(R.string.builtin_picker_photo, position + 1) : photo.label;
+                    ? getString(video ? R.string.builtin_video_item : R.string.builtin_picker_photo, position + 1) : photo.label;
             holder.itemView.setContentDescription(label);
+            if (video) {
+                holder.check.setText(label);
+                return;
+            }
             holder.itemView.setSelected(picked);
             holder.check.setVisibility(picked ? View.VISIBLE : View.GONE);
-            thumbnails.load(photo.uri)
+            thumbnails.load(ContentUris.withAppendedId(IMAGES, photo.id))
                     .override(dp(128)).centerCrop().placeholder(R.drawable.icon_image)
                     .error(R.drawable.icon_image).diskCacheStrategy(DiskCacheStrategy.NONE)
                     .into(holder.image);
         }
 
         @Override public void onViewRecycled(@NonNull PhotoHolder holder) {
-            thumbnails.clear(holder.image);
+            if (!video) thumbnails.clear(holder.image);
             super.onViewRecycled(holder);
         }
     }

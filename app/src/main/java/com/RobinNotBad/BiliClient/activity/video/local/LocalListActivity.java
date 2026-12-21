@@ -21,6 +21,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.image.BuiltinImagePickerActivity;
 import com.RobinNotBad.BiliClient.ui.widget.CacheTopBar;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
@@ -37,7 +38,6 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
 import com.RobinNotBad.BiliClient.util.DownloadDestination;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
-import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.audio.AudioExportManager;
 
@@ -81,20 +81,23 @@ public class LocalListActivity extends InstanceActivity {
 
     //本地视频播放（2026-11-15 反馈：内置播放器播放本地视频）：SAF 选任意视频文件，
     //解析真实路径后走 TYPE_LOCAL 播放链，与缓存视频同一套内置播放器；不落缓存列表
-    private final ActivityResultLauncher<String> pickVideoLauncher =
-            registerForActivityResult(new ActivityResultContracts.GetContent(), this::playPickedVideo);
+    private boolean launchingExternalVideoPicker;
 
-    /**
-     * 降级入口：GetContent 在无 DocumentsUI 的精简 ROM 上会同步抛 ActivityNotFoundException
-     * （线上 Z8A/8.1 一条）。这里用 StartActivityForResult 接 ACTION_OPEN_DOCUMENT /
-     * MediaStore.ACTION_PICK 的回退结果，同一个 playPickedVideo 处理 uri。
-     */
-    private final ActivityResultLauncher<Intent> fallbackVideoLauncher =
-            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-                if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
-                    playPickedVideo(result.getData().getData());
-                }
-            });
+    // Android 4.x/5.x may deliver RESULT_CANCELED from ActivityManager even for a launch
+    // that synchronously throws. Each candidate needs its own result key: a late cancel
+    // from an unavailable handler must not consume the actual selection from a later one.
+    private final ActivityResultLauncher<Intent> getVideo = videoResultLauncher();
+    private final ActivityResultLauncher<Intent> openVideo = videoResultLauncher();
+    private final ActivityResultLauncher<Intent> pickVideo = videoResultLauncher();
+    private final ActivityResultLauncher<Intent> builtinVideo = videoResultLauncher();
+
+    private ActivityResultLauncher<Intent> videoResultLauncher() {
+        return registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+                playPickedVideo(result.getData().getData());
+            }
+        });
+    }
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -118,21 +121,14 @@ public class LocalListActivity extends InstanceActivity {
         View localVideoBtn = findViewById(R.id.local_video_btn);
         localVideoBtn.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
         localVideoBtn.setOnClickListener(v -> {
-            //先走统一安全入口；无处理者时继续降级，而不是让 ActivityNotFoundException 杀掉进程
-            if (PickImageUtil.launchSafe(pickVideoLauncher, "video/*")) return;
+            if (tryExternalVideoPicker(getVideo, new Intent(Intent.ACTION_GET_CONTENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"))) return;
             Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("video/*");
-            if (open.resolveActivity(getPackageManager()) != null) {
-                fallbackVideoLauncher.launch(open);
-                return;
-            }
-            Intent pick = new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
-            if (pick.resolveActivity(getPackageManager()) != null) {
-                fallbackVideoLauncher.launch(pick);
-                return;
-            }
-            MsgUtil.showMsg("此设备没有视频文件选择器\n可先用文件管理器打开，或从缓存列表播放");
+            if (tryExternalVideoPicker(openVideo, open)) return;
+            if (tryExternalVideoPicker(pickVideo, new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI))) return;
+            builtinVideo.launch(BuiltinImagePickerActivity.videoIntent(this));
         });
 
         //排序 chip：跟着缓存列表一起出现，点开选「名称/下载时间/大小」
@@ -180,6 +176,24 @@ public class LocalListActivity extends InstanceActivity {
         recyclerView.setLayoutManager(getLayoutManager());
         recyclerView.setAdapter(adapter);
         started = true;
+    }
+
+    private boolean tryExternalVideoPicker(ActivityResultLauncher<Intent> launcher, Intent intent) {
+        // The shared BaseActivity normally consumes ActivityNotFoundException. Let this
+        // caller handle it *only* for this synchronous launch; cancellation is not fallback.
+        launchingExternalVideoPicker = true;
+        try {
+            launcher.launch(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        } finally {
+            launchingExternalVideoPicker = false;
+        }
+    }
+
+    @Override protected boolean rethrowMissingResultHandler() {
+        return launchingExternalVideoPicker;
     }
 
     @Override
