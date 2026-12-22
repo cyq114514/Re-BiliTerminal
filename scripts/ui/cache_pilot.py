@@ -35,7 +35,7 @@ EXPECTED = {**dict.fromkeys(HASH_CASES, "COMPLETE_HASH"), "long-270MiB": "PREFIX
 
 def select(paths):
     for p in paths:
-        if (p in PILOT_FILES or p in BUILD_FILES or p.endswith((".gradle", ".gradle.kts")) or
+        if (p in PILOT_FILES or p in BUILD_FILES or p == TEST + "service/CacheRangeEvidence.java" or p.endswith((".gradle", ".gradle.kts")) or
                 p.startswith(("gradle/", "ijkplayer-java/", "app/libs/", "app/src/main/cpp/",
                               "app/src/main/jniLibs/", "app/src/debug/java/", "scripts/ci_scope/")) or
                 (p.startswith(APP) and p[len(APP):].startswith(DEPS)) or
@@ -87,6 +87,24 @@ def build_subject(env, directory):
     return result
 
 
+def verified_build_subject(env, directory):
+    """Treat the downloaded receipt as untrusted input; return only local measurements."""
+    receipt = Path(directory) / "ci-debug-subject.json"
+    if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 4096:
+        raise ValueError("missing or invalid build receipt")
+    def unique(items):
+        result = dict(items)
+        if len(result) != len(items):
+            raise ValueError("duplicate build receipt field")
+        return result
+    data = json.loads(receipt.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    measured = build_subject(env, directory)
+    # Canonical comparison also separates JSON true and 1, unlike Python dict equality.
+    if json.dumps(data, sort_keys=True) != json.dumps(measured, sort_keys=True):
+        raise ValueError("invalid build receipt")
+    return measured
+
+
 def report(env, directory):
     # Publish only numeric IDs/SHAs, fixed case codes, elapsed times and a
     # whitelisted diagnostic event list. Never upload unfiltered adb output.
@@ -101,7 +119,14 @@ def report(env, directory):
     state = "NOT_RUN" if env.get("EMULATOR_OUTCOME") in ("skipped", "") else "NO_VERIFIED_VERDICT"
     payload = {"schema": 1, "subject": subject, "status": state, "target_device": "API26 default x86; emulator",
                "elapsed_seconds_after_checkout": elapsed, "executed_methods": None, "scenarios": {}}
-    if env.get("EMULATOR_OUTCOME") == "success":
+    # Never copy or upload the source JSON (it may contain arbitrary fields). Recompute
+    # the two local digests only for a selected pilot with a successful validation step.
+    if env.get("PROVENANCE_OUTCOME") == "success":
+        try:
+            payload["verified_build"] = verified_build_subject(env, env["PILOT_APK_DIR"])
+        except (KeyError, OSError, ValueError, subprocess.CalledProcessError):
+            pass
+    if env.get("EMULATOR_OUTCOME") == "success" and "verified_build" in payload:
         try:
             raw = Path(env["PILOT_VERDICT"]).read_text(encoding="utf-8")
             scenarios = verified(json.loads(raw))
@@ -110,7 +135,7 @@ def report(env, directory):
         else:
             payload.update(status="PASS", measured_sdk=26, executed_methods=[METHOD], scenarios=scenarios)
     # Exact terminal event codes only (the parser already redacts remote details).
-    trace = Path(env["PILOT_TRACE"])
+    trace = Path(env.get("PILOT_TRACE", ""))
     allowed = set()
     allowed.update("case " + k + " " + v for k, v in EXPECTED.items())
     allowed.update(("device-suite candidate:26",
@@ -154,11 +179,13 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3 and sys.argv[1] in ("write-subject", "verify-subject"):
         directory = Path(sys.argv[2])
         receipt = directory / "ci-debug-subject.json"
-        subject = build_subject(os.environ, directory)
         if sys.argv[1] == "write-subject":
-            receipt.write_text(json.dumps(subject, indent=2) + "\n", encoding="utf-8")
-        elif json.loads(receipt.read_text(encoding="utf-8")) != subject:
-            raise SystemExit("wrong candidate, runner attempt or APK bytes; re-run all jobs")
+            receipt.write_text(json.dumps(build_subject(os.environ, directory), indent=2) + "\n", encoding="utf-8")
+        else:
+            try:
+                verified_build_subject(os.environ, directory)
+            except (KeyError, OSError, ValueError, subprocess.CalledProcessError):
+                raise SystemExit("unverified build receipt; re-run all jobs") from None
     elif len(sys.argv) == 3 and sys.argv[1] == "report":
         raise SystemExit(report(os.environ, sys.argv[2]))
     else:

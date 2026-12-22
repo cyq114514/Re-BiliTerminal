@@ -18,9 +18,11 @@ class CachePilotTests(unittest.TestCase):
                      "api/PlayerApi.java", "model/DownloadSection.java"):
             self.assertEqual("SELECTED", pilot.select([pilot.APP + path]))
         for path in (".github/workflows/ci.yml", "scripts/ui/cache-verdict.py", "scripts/ci-isolate-emulator.sh",
-                     "app/build.gradle", "app/src/main/AndroidManifest.xml", pilot.TEST + "service/DownloadCacheAcceptance.java"):
+                     "app/build.gradle", "app/src/main/AndroidManifest.xml", pilot.TEST + "service/DownloadCacheAcceptance.java",
+                     pilot.TEST + "service/CacheRangeEvidence.java"):
             self.assertEqual("SELECTED", pilot.select([path]))
-        for path in ("AGENTS.md", "docs/说明.md", "some/new/unknown", pilot.APP + "activity/search/SearchActivity.java"):
+        for path in ("AGENTS.md", "docs/说明.md", "some/new/unknown", pilot.APP + "activity/search/SearchActivity.java",
+                     pilot.TEST + "service/CacheRangeEvidenceNotes.java"):
             self.assertEqual("NOT_SELECTED", pilot.select([path]))
 
     def test_candidate_rename_release_and_stale_identity(self):
@@ -72,6 +74,14 @@ class CachePilotTests(unittest.TestCase):
             env.update(GITHUB_RUN_ID="101", GITHUB_RUN_ATTEMPT="1",
                        PILOT_TRACE=str(root/"trace"), PILOT_VERDICT=str(root/"verdict"),
                        GITHUB_STEP_SUMMARY=str(root/"summary"), EMULATOR_OUTCOME="success")
+            env.update(GITHUB_SHA=subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip(),
+                       PROVENANCE_OUTCOME="success", PILOT_APK_DIR=tmp)
+            for name in ("debug/app-debug.apk","androidTest/debug/app-debug-androidTest.apk"):
+                path = root / name
+                path.parent.mkdir(parents=True); path.write_bytes(b"fixture")
+            measured = pilot.build_subject(env, root)
+            receipt = root / "ci-debug-subject.json"
+            receipt.write_text(json.dumps(measured))
             positive = dict(sdk=26, suite="candidate", executed_methods=1, scenarios=pilot.EXPECTED.copy())
             trace = ["device-suite candidate:26","case offline-long PIXELS_CLOCK","INSTRUMENTATION_CODE: -1"]
             (root/"trace").write_text("UNFILTERED_DATA\n"+json.dumps({"cache_protocol":trace+["UNFILTERED_DATA"]})+"\n")
@@ -82,6 +92,7 @@ class CachePilotTests(unittest.TestCase):
                 return json.loads(artifact)
             (root/"verdict").write_text(json.dumps(positive))
             got=evidence(0)
+            self.assertEqual(measured, got["verified_build"])
             self.assertEqual(trace, got["protocol_events"])
             self.assertEqual([pilot.METHOD], got["executed_methods"])
             self.assertEqual("PREFIX_ONLY",got["scenarios"]["long-270MiB"])
@@ -94,3 +105,40 @@ class CachePilotTests(unittest.TestCase):
             for outcome in ("failure","cancelled","skipped"):
                 env["EMULATOR_OUTCOME"]=outcome
                 self.assertNotEqual("PASS",evidence(1)["status"])
+
+    def test_no_prevalidation_receipt_fields_reach_any_pilot_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sha = subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip()
+            env = dict(BASE_SHA=sha, HEAD_SHA=sha, GITHUB_SHA=sha, GITHUB_RUN_ID="17", GITHUB_RUN_ATTEMPT="2",
+                       PILOT_APK_DIR=tmp, PILOT_TRACE=str(root / "no-trace"), PILOT_VERDICT=str(root / "verdict"),
+                       GITHUB_STEP_SUMMARY=str(root / "summary"), EMULATOR_OUTCOME="success",
+                       PROVENANCE_OUTCOME="success")
+            for name in ("debug/app-debug.apk", "androidTest/debug/app-debug-androidTest.apk"):
+                p=root/name; p.parent.mkdir(parents=True); p.write_bytes(b"fixture")
+            good = pilot.build_subject(env, tmp)
+            (root/"verdict").write_text(json.dumps(dict(sdk=26,suite="candidate",executed_methods=1,scenarios=pilot.EXPECTED)))
+            receipt = root/"ci-debug-subject.json"
+            for raw in (json.dumps(dict(good, extra_field="FORBIDDEN_MARKER")), "not-json FORBIDDEN_MARKER",
+                        '{"tree":"FORBIDDEN_MARKER",'+json.dumps(good)[1:], json.dumps(dict(good, schema=True))):
+                receipt.write_text(raw)
+                out = root/"report"
+                self.assertEqual(1, pilot.report(env, out))
+                evidence = (out/"evidence.json").read_text()
+                self.assertNotIn("FORBIDDEN_MARKER",evidence)
+                self.assertNotIn("verified_build",json.loads(evidence))
+                self.assertNotIn("FORBIDDEN_MARKER",(root/"summary").read_text())
+                self.assertEqual(["evidence.json"], sorted(p.name for p in out.iterdir()))
+            receipt.write_text(json.dumps(good))
+            env["PROVENANCE_OUTCOME"]="failure"
+            self.assertEqual(1, pilot.report(env, root/"report"))
+            self.assertNotIn("verified_build",json.loads((root/"report/evidence.json").read_text()))
+
+    def test_upload_points_only_at_new_report_output(self):
+        y = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+        block = y.split("  cache-pilot:\n", 1)[1].split("  test-apk:\n", 1)[0]
+        upload = block.split("- name: Upload bounded cache evidence", 1)[1]
+        self.assertIn("path: ${{ steps.report.outputs.artifact }}", upload)
+        self.assertIn("mktemp -d", block)
+        self.assertNotIn("cache-apk/ci-debug-subject.json", upload)
+        self.assertNotIn("cache-apk/", upload)

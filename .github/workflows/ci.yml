@@ -327,6 +327,7 @@ jobs:
           name: Re-BiliTerminal-debug
           path: cache-apk
       - name: Verify reused APK hashes and build subject
+        id: verify
         run: python3 -B scripts/ui/cache_pilot.py verify-subject cache-apk
       - name: Prepare fixed local synthetic fixtures
         run: |
@@ -358,18 +359,26 @@ jobs:
             test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = x86 &&
             timeout 24m bash scripts/ui/run-long-cache-acceptance.sh "$RUNNER_TEMP/cache-fixtures" candidate cache-apk/debug/app-debug.apk cache-apk/androidTest/debug/app-debug-androidTest.apk >"$PILOT_VERDICT" 2>"$PILOT_TRACE"
       - name: Record measured evidence (no raw logs or media)
+        id: report
         if: always()
         env:
           EMULATOR_OUTCOME: ${{ steps.emulator.outcome }}
-        run: python3 -B scripts/ui/cache_pilot.py report cache-report
+          PROVENANCE_OUTCOME: ${{ steps.verify.outcome }}
+          PILOT_APK_DIR: cache-apk
+        run: |
+          dir=$(mktemp -d "$RUNNER_TEMP/cache-pilot-report.XXXXXXXX")
+          rc=0
+          python3 -B scripts/ui/cache_pilot.py report "$dir" || rc=$?
+          if [[ -f "$dir/evidence.json" && ! -L "$dir/evidence.json" ]]; then
+            printf 'artifact=%s/evidence.json\n' "$dir" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
       - name: Upload bounded cache evidence
-        if: always()
+        if: always() && steps.report.outputs.artifact != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cache-pilot-api26-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            cache-report/evidence.json
-            cache-apk/ci-debug-subject.json
+          path: ${{ steps.report.outputs.artifact }}
           if-no-files-found: error
           retention-days: 7
 
