@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -34,6 +35,54 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(len(result["planned_suites"]), len(plan.scope(paths)[1]))
         with self.assertRaises(ValueError):
             plan.candidate("", "b"*40, "c"*40)
+
+    def test_shallow_stale_event_stops_before_diff_with_identity_report(self):
+        with TemporaryDirectory() as d:
+            root, remote, clone = Path(d), Path(d) / "repo", Path(d) / "pr"
+            remote.mkdir()
+            def git(at, *args):
+                return subprocess.check_output(["git", "-C", str(at), *args], stderr=subprocess.PIPE).decode().strip()
+            git(remote, "init", "-q", "-b", "main")
+            git(remote, "config", "user.name", "CI")
+            git(remote, "config", "user.email", "ci@invalid.example")
+            git(remote, "config", "commit.gpgsign", "false")
+            git(remote, "commit", "--allow-empty", "-qm", "old base")
+            old = git(remote, "rev-parse", "HEAD")
+            git(remote, "switch", "-qc", "topic")
+            (remote / "topic").touch()
+            git(remote, "add", "topic"); git(remote, "commit", "-qm", "topic")
+            head = git(remote, "rev-parse", "HEAD")
+            git(remote, "switch", "-q", "main")
+            (remote / "base-only").touch()
+            git(remote, "add", "base-only"); git(remote, "commit", "-qm", "new base")
+            base = git(remote, "rev-parse", "HEAD")
+            git(remote, "switch", "-qc", "candidate")
+            git(remote, "merge", "--no-ff", "-qm", "merge", "topic")
+            merge = git(remote, "rev-parse", "HEAD")
+            git(root, "clone", "--depth=2", "-b", "candidate", remote.as_uri(), str(clone))
+            self.assertNotEqual(subprocess.run(["git", "-C", str(clone), "cat-file", "-e", old],
+                                               capture_output=True).returncode, 0)
+            def preflight(event_base):
+                env = dict(os.environ, BASE_SHA=event_base, HEAD_SHA=head, GITHUB_SHA=merge,
+                           SUBJECT_OUTPUT=str(root / "subject.json"), GITHUB_STEP_SUMMARY=str(root / "summary"))
+                run = subprocess.run([sys.executable, "-B", str(Path(plan.__file__).resolve()), "--check-subject"],
+                                     cwd=clone, env=env, capture_output=True)
+                return run.returncode, json.loads((root / "subject.json").read_text())
+            rc, result = preflight(old)
+            self.assertNotEqual(rc, 0)
+            self.assertEqual((result["status"], result["event_base"], result["actual_base"], result["observed_main"]),
+                             ("STALE", old, base, base))
+            self.assertIn("no candidate checks executed", (root / "summary").read_text())
+            self.assertEqual(preflight(base)[0], 0)
+            git(remote, "switch", "-q", "main")
+            git(remote, "commit", "--allow-empty", "-qm", "advance main again")
+            rc, result = preflight(base)
+            self.assertNotEqual(rc, 0)
+            self.assertEqual((result["status"], result["reason"]), ("STALE", "main-moved-after-candidate"))
+            git(clone, "remote", "remove", "origin")
+            rc, result = preflight(base)
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(result["status"], "UNVERIFIABLE")
 
     def test_merge_candidate_rename_deletion_and_unusual_filenames(self):
         with TemporaryDirectory() as tmp:

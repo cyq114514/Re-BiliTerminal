@@ -23,3 +23,14 @@
   缺失即失败。它不替代对 PR 代码及所有间接调用的独立审查。
 
 在仓库根目录：`(cd scripts/ci_scope && python3 -B -m unittest -v test_plan.ScopeTests test_host_workflow.ValidatorTests)`。
+
+## 事件与合并候选不同步
+
+先固定检出 `github.sha`，再核对该 checkout 的两个有序父提交、事件 base/head
+及只读查询观察到的远端 main。GitHub 事件与新合并树不一致或 main 已前移时，
+记录 **STALE**，没有双亲或无法核实远端时记录 **UNVERIFIABLE**，均不执行 diff、
+不产出通过结论；详情见 Job Summary 和同次 `ci-scope-unverified-<run>-<attempt>`。
+不会在深度 2 的检出中先引用可能不存在的旧 base，也不自动用新 base 替代旧事件。
+私有仓库若不允许无凭据读取 main，此版本会如实记未验证，不扩大 token 权限。
+已有准确候选无需 rebase；过期证据应在最新 base/head 组合触发新的 PR 检查。
+单纯重跑同一旧事件不一定会刷新其 base。合并前仍须再次核对远端两个 SHA。
