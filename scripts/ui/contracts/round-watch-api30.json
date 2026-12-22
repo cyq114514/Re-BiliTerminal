@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "required_methods": [
+    "com.RobinNotBad.BiliClient.activity.message.PrivateMsgHistoryGestureDeviceTest#insertionPreservesThePreviousFirstRowAndOffset",
+    "com.RobinNotBad.BiliClient.service.DownloadDashMergeDeviceTest#mergesOfflineFixturesWithMeasurableProgressAndTwoTracks",
+    "com.RobinNotBad.BiliClient.service.DownloadDashMergeDeviceTest#resumingCachePageFindsNewlyPublishedMediaButNotCoverOnly",
+    "com.RobinNotBad.BiliClient.ui.DanmakuRetirementDeviceTest#slowReleaseDoesNotBlockUiAndSameViewStartsOnlyAfterOldEngineQuits",
+    "com.RobinNotBad.BiliClient.ui.P2LifecycleDeviceTest#movieSearchTabFollowsBangumiAndOpensMovieResults",
+    "com.RobinNotBad.BiliClient.ui.PlayerResumeDeviceTest#roundLiveClockStaysAboveBottomControlsAfterTheyHide",
+    "com.RobinNotBad.BiliClient.ui.RoundLayoutDeviceTest#listEdgesStayInsideCircle",
+    "com.RobinNotBad.BiliClient.ui.UserInfoRotaryDeviceTest#rotaryScrollStaysOnVisibleProfileTabAndRespectsSearchFocus",
+    "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#entryOpensPageAndBackReturnsToSameScroll"
+  ],
+  "allowed_skips": {
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#rotationSmoke": "Wear OS reports FEATURE_WATCH; system portrait/landscape rotation is intentionally not exercised here."
+  }
+}

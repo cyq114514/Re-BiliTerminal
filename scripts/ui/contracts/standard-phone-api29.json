@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "required_methods": [
+    "com.RobinNotBad.BiliClient.ui.DanmakuRetirementDeviceTest#slowReleaseDoesNotBlockUiAndSameViewStartsOnlyAfterOldEngineQuits",
+    "com.RobinNotBad.BiliClient.ui.P2LifecycleDeviceTest#movieSearchTabFollowsBangumiAndOpensMovieResults",
+    "com.RobinNotBad.BiliClient.ui.ToyCookieDeviceTest#firstPageLoadsAfterCookieSyncAndLogoutClearsIt",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#rotationSmoke",
+    "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#entryOpensPageAndBackReturnsToSameScroll"
+  ],
+  "allowed_skips": {
+    "com.RobinNotBad.BiliClient.ui.RoundLayoutDeviceTest#listEdgesStayInsideCircle": "This lane is not configured as round UI; the circular safe-chord assertion is exercised on round-watch API 30."
+  }
+}
