@@ -68,6 +68,23 @@ public final class DashPlaybackProxy implements Closeable {
         return new DashPlaybackProxy(url, null, 0, null, null, true);
     }
 
+    /** Signed short-video URLs are already authorized. Never forward the account's session. */
+    public static DashPlaybackProxy shortMedia(String selected, List<String> alternatives) throws IOException {
+        return new DashPlaybackProxy(selected, null, 0, alternatives, null, true);
+    }
+
+    // Keep redirect destinations inside the same trusted HTTPS media policy as other playback.
+    // An explicit alternative selected from playurl is not permission for that host to pick new destinations.
+    static HttpUrl trustedRedirect(HttpUrl origin, String location) {
+        HttpUrl target = origin.resolve(location);
+        return target != null && target.isHttps() && NetWorkUtil.isBilibiliHost(target.host())
+                ? target : null;
+    }
+
+    java.util.Map<String, String> upstreamHeaders(HttpUrl origin) {
+        return anonymous ? PlayerApi.anonymousMediaHeaders() : PlayerApi.mediaHeadersFor(origin.toString());
+    }
+
     private DashPlaybackProxy(String video, String audio, long duration,
                               List<String> videos, List<String> audios, boolean anonymous) throws IOException {
         this.video = candidates(video, videos);
@@ -204,8 +221,7 @@ public final class DashPlaybackProxy implements Closeable {
                 if (server.isClosed()) return null;
                 Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
                 HttpTrace.tagRequest(request, traceChain, HttpTrace.TYPE_DASH);
-                java.util.Map<String, String> headers = anonymous ? PlayerApi.anonymousMediaHeaders()
-                        : PlayerApi.mediaHeadersFor(url.toString());
+                java.util.Map<String, String> headers = upstreamHeaders(url);
                 for (java.util.Map.Entry<String, String> h : headers.entrySet())
                     request.header(h.getKey(), h.getValue());
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
@@ -233,8 +249,8 @@ public final class DashPlaybackProxy implements Closeable {
                     Logu.w("ijk-proxy", track + " #" + i + " HTTP " + response.code());
                     String location = response.header("Location");
                     if (!response.isRedirect() || location == null) break;
-                    HttpUrl next = url.resolve(location);
-                    if (next == null || !next.isHttps() || !NetWorkUtil.isBilibiliHost(next.host())) break;
+                    HttpUrl next = trustedRedirect(url, location);
+                    if (next == null) break;
                     url = next;
                 } finally {
                     response.close();

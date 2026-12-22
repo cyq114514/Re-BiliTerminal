@@ -35,6 +35,7 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
@@ -171,7 +172,7 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
     }
 
     /** 链接点击：B站视频链接走应用内详情页，其余弹窗「复制 / 浏览器跳转」。 */
-    private static final class LinkClickSpan extends ClickableSpan {
+    static final class LinkClickSpan extends ClickableSpan {
         private final String raw;
         private final Context ctx;
 
@@ -179,37 +180,36 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
 
         @Override
         public void onClick(View widget) {
-            try {
-                //用户反馈：视频链接/BV号点击也要弹窗确认是否跳转（不再直接跳，避免误触离开私信页）；
-                //所有链接弹窗统一带「取消」按钮。
-                final com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.Result video =
-                        com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.resolve(raw);
-                final String full = raw.startsWith("http") ? raw : "https://" + raw;
-                new AdaptiveDialog.Builder(ctx)
-                        .setTitle(video != null ? "打开视频" : "链接")
-                        .setMessage(raw)
-                        .setPositiveButton("跳转", (d, w) -> {
-                            try {
-                                if (video != null) {
-                                    if (video.isBvid()) TerminalContext.getInstance().enterVideoDetailPage(ctx, video.bvid);
-                                    else TerminalContext.getInstance().enterVideoDetailPage(ctx, video.aid);
-                                } else {
-                                    Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(full));
-                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                    ctx.startActivity(intent);
-                                }
-                            } catch (Throwable t) {
-                                MsgUtil.showMsg("无法打开链接");
+            final MsgVideoLinkResolver.Result video = MsgVideoLinkResolver.resolve(raw);
+            // Show all actions immediately, including offline. Don't fetch metadata
+            // or touch the external URL before the reader chooses to open it.
+            new AdaptiveDialog.Builder(ctx)
+                    .setTitle(video != null ? "打开视频" : MsgVideoLinkResolver.WARN_UNKNOWN_LINK)
+                    .setMessage(raw)
+                    .setPositiveButton(video != null ? MsgVideoLinkResolver.ACTION_GO_WATCH
+                            : MsgVideoLinkResolver.ACTION_OPEN_BROWSER, (dialog, which) -> {
+                        try {
+                            if (video != null) {
+                                if (video.isBvid()) TerminalContext.getInstance().enterVideoDetailPage(ctx, video.bvid);
+                                else TerminalContext.getInstance().enterVideoDetailPage(ctx, video.aid);
+                            } else {
+                                String full = raw.regionMatches(true, 0, "http://", 0, 7)
+                                        || raw.regionMatches(true, 0, "https://", 0, 8)
+                                        ? raw : "https://" + raw;
+                                Intent browser = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(full));
+                                browser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                ctx.startActivity(browser);
                             }
-                        })
-                        .setNegativeButton("复制", (d, w) -> {
-                            StringUtil.copyText(ctx, raw);
-                            MsgUtil.showMsg("已复制链接");
-                        })
-                        .setNeutralButton("取消", null)
-                        .show();
-            } catch (Throwable ignored) {
-            }
+                        } catch (RuntimeException e) {
+                            MsgUtil.showMsg("无法打开链接");
+                        }
+                    })
+                    .setNegativeButton("复制", (dialog, which) -> {
+                        StringUtil.copyText(ctx, raw);
+                        MsgUtil.showMsg("已复制链接");
+                    })
+                    .setNeutralButton(MsgVideoLinkResolver.ACTION_CANCEL, null)
+                    .show();
         }
     }
 

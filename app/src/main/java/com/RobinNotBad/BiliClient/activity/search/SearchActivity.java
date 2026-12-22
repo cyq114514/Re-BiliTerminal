@@ -83,9 +83,7 @@ public class SearchActivity extends InstanceActivity {
     /** 头部让位高度的布局监听只注册一次（buildSearchTabs 每次搜索都会重建内层胶囊） */
     private boolean headerPaddingBound = false;
     private boolean refreshing = false;
-    /** 方向累计器（px）：慢速拖动时每帧只有 1~3px，人手微停顿/回抖就让单帧 dy 反号，
-     * 按单帧符号翻头部会"收起又弹出"循环（2026-11-14 用户报告）。同向累计跨过阈值才算一次真实意图 */
-    private float scrollAccum;
+    private final SearchHeaderMotion headerMotion = new SearchHeaderMotion();
     /** 头部收起/展开动画进行中：头部 onLayoutChange 每帧都会把 syncHeaderPadding 调起来，不能跟动画抢 padding */
     private boolean headerAnimating = false;
     private ValueAnimator headerAnimator;
@@ -94,9 +92,6 @@ public class SearchActivity extends InstanceActivity {
     /** 头部显隐动作代际：任何主动的收起/展开（含用户下拉唤头、搜索恢复头部）都会让在途的翻页收起失效，
      *  延迟一帧的收起不得抢用户在同一次翻页里做出的新意图 */
     private int headerIntentGeneration = 0;
-    /** 一次手势内头部最多翻转一次：在手势边界（DRAGGING 进入 / IDLE 回到静止）解锁。
-     * 手势中途反向累计再大也不翻——慢拖的犹豫回拉迟早能喂出反向 48dp，只靠阈值拦不住"闪"（复测反馈） */
-    private boolean headerToggleUsed = false;
     Handler handler;
     ArrayList<String> searchHistory;
     ArrayList<String> searchSuggestions;
@@ -952,8 +947,16 @@ public class SearchActivity extends InstanceActivity {
         }
     }
 
-    public void onScrolled(int dy) {
-        onScrolled(dy, false);
+    // Only the selected results page can change its shared header. RecyclerView also
+    // dispatches zero-delta layout callbacks, including after a tab change.
+    boolean isSelectedResultsPage(SearchFragment source) {
+        return source != null && vpfAdapter != null && viewPager != null
+                && vpfAdapter.getFragment(viewPager.getCurrentItem()) == source;
+    }
+
+    void onResultsScrolled(SearchFragment source, RecyclerView list, int dy) {
+        if (!isSelectedResultsPage(source) || dy == 0) return;
+        onScrolled(dy, false, dy < 0 && !list.canScrollVertically(-1));
     }
 
     /**
@@ -966,6 +969,10 @@ public class SearchActivity extends InstanceActivity {
      * 正反馈。阈值累计（此处）与同步动画（animateHeader）一起治。
      */
     public void onScrolled(int dy, boolean force) {
+        onScrolled(dy, force, false);
+    }
+
+    private void onScrolled(int dy, boolean force, boolean reachedTop) {
         View header = searchHeader != null ? searchHeader : searchBar;
         if (header == null) return;
 
@@ -976,26 +983,14 @@ public class SearchActivity extends InstanceActivity {
         if (force) {
             if (dy > 0 && searchBarVisible) animateHeader(false);
             else if (dy < 0 && !searchBarVisible) animateHeader(true);
-        } else if (dy != 0) {
-            //A1：只有手指拖动阶段参与方向累计。fling 阶段 dy 仍会持续回调，
-            //快速甩到边界时反号会把头部弹回来（2026-11-22 反馈"快速滑动顶部栏突然显现"）
-            if (recyclerScrollState != RecyclerView.SCROLL_STATE_DRAGGING) {
-                scrollAccum = 0;
-            } else {
-                //方向累计器：同向累加、反向清零。跨过阈值且方向确实要翻转显隐才动，
-                //同向的重复越阈不重置（继续累计无害，反向第一帧自然清零）。
-                //一次手势只允许一次翻转：跨过阈值时若本次手势已翻过，就不再翻（等下次手势）
-                if (scrollAccum != 0 && (scrollAccum > 0) != (dy > 0)) scrollAccum = dy;
-                else scrollAccum += dy;
-                if (Math.abs(scrollAccum) >= ToolsUtil.dp2px(HEADER_TOGGLE_ACCUM_DP)) {
-                    boolean show = scrollAccum < 0;
-                    if (show != searchBarVisible && !headerToggleUsed) {
-                        headerToggleUsed = true;
-                        animateHeader(show);
-                    }
-                }
-            }
+            requestFragmentFocus();
+            return;
         }
+
+        boolean show = headerMotion.next(searchBarVisible, dy,
+                recyclerScrollState == RecyclerView.SCROLL_STATE_DRAGGING, reachedTop,
+                ToolsUtil.dp2px(HEADER_TOGGLE_ACCUM_DP));
+        if (show != searchBarVisible) animateHeader(show);
 
         requestFragmentFocus();
     }
@@ -1008,8 +1003,7 @@ public class SearchActivity extends InstanceActivity {
     public void onRecyclerViewScrollState(int newState) {
         recyclerScrollState = newState;
         if (newState == RecyclerView.SCROLL_STATE_DRAGGING || newState == RecyclerView.SCROLL_STATE_IDLE) {
-            headerToggleUsed = false;
-            scrollAccum = 0;
+            headerMotion.newGesture();
         }
     }
 
@@ -1073,7 +1067,7 @@ public class SearchActivity extends InstanceActivity {
         //主动显隐：作废可能还在途的翻页收起（见 requestHeaderCollapseForPageChange）
         headerIntentGeneration++;
         searchBarVisible = show;
-        scrollAccum = 0;
+        headerMotion.resetDistance();
         cancelHeaderAnimation();
 
         int rawHeight = header.getHeight();
@@ -1145,7 +1139,7 @@ public class SearchActivity extends InstanceActivity {
         headerIntentGeneration++;
         cancelHeaderAnimation();
         searchBarVisible = true;
-        scrollAccum = 0;
+        headerMotion.resetDistance();
         header.setVisibility(View.VISIBLE);
         header.setTranslationY(0);
         //动画期间 viewPager 靠 translationY 做视觉补偿，落定终态必须归零，

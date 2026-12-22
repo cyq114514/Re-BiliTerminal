@@ -1138,6 +1138,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                     }
                     float pxPerSlot = Math.max(1f, (float) (orbitR * Math.toRadians(SLOT_STEP_DEG)));
                     float delta = -dy / pxPerSlot;
+                    // Left/right mirrors X only; the slots retain their vertical order.
                     setScrollOffset(moreScroll + delta);
                     scrollDownY = event.getRawY();  // 逐帧以当前位置为基准，跟手无跳动
                     return true;                 // 已消费滑动，不触发点击

@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/recommend-card-layout.yml'
+      - 'scripts/ui/recommend-cards.sh'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/RecommendActivity.java'
       - 'app/src/main/res/layout/cell_recommend_grid.xml'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/info/VideoInfoFragment.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RecommendDetailStability.java'
@@ -49,7 +51,7 @@ jobs:
           avd-name: recommend-cards
           pre-emulator-launch-script: bash scripts/ui/recommend-cards.sh prepare
           emulator-options: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: bash scripts/ui/recommend-cards.sh ${{ matrix.api }} ${{ matrix.shape }}
+          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/recommend-cards.sh ${{ matrix.api }} ${{ matrix.shape }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

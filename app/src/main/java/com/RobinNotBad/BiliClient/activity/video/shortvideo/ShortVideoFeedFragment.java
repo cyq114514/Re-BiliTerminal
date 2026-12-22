@@ -140,18 +140,13 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private int surfaceRetry = 0;
     /** 顶部提示的代次：新的提示一出现，旧的"4 秒后自动收起"就作废 */
     private int hintToken = 0;
-    /** 当前这条正在试第几个播放地址（对应 item.videoUrlList 的下标） */
-    private int candidateIndex = 0;
-    /** 这一条有没有已经试过"硬解失败降级软解" */
-    private boolean softDecodeTried = false;
-    /** 本次起播强制软解（上一轮硬解失败后的降级） */
-    private boolean forceSoftDecode = false;
+    // One plan per resolved media identity, not per IJK instance.
+    private ShortMediaAttempts attempts = new ShortMediaAttempts(IjkBackend.proxySingleFile(), false);
     /** 首帧是否已经真的画出来了（MEDIA_INFO_VIDEO_RENDERING_START） */
     private boolean firstFrameShown = false;
     private ShortVideoFeedApi.StreamResult activeStream;
     private int activeRequestQuality;
     private boolean mayResolveAgainBeforeFirstFrame;
-
     /** 实验性预缓冲（实验室开关 short_video_prebuffer）：下一条的第二播放器实例，
      * 不挂 Surface 只 prepare；翻页命中则直接换实例，任何异常回落常规起播路径 */
     private IjkMediaPlayer preloadPlayer;
@@ -469,7 +464,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
      * （播放页注释原话："ijkplayer 自带一个 useragent，要把默认的改掉才能用"）。
      * 表现就是 prepare 迟迟不回调、画面永远不出来。
      */
-    private void applyPlayerOptions(IjkMediaPlayer mp) {
+    private void applyPlayerOptions(IjkMediaPlayer mp, boolean forceSoftDecode) {
         if (mp == null) return;
         //硬件解码跟随「播放器 → 硬件解码」设置；本条起不来时会自动降级成软解再试一次（见 onAttemptFailed）
         final int useMediaCodec = forceSoftDecode ? 0
@@ -502,7 +497,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         try {
             IjkBackend.loadLibraries();
             player = IjkBackend.createPlayer();
-            applyPlayerOptions(player);
+            applyPlayerOptions(player, attempts.soft());
         } catch (Throwable t) {
             //64 位进程 + 安装包里只有 32 位预编译 so 时 dlopen 会抛 UnsatisfiedLinkError
             //（线上 MEIZU 21 Pro / Android 16）。短视频页没有外部播放器退路：
@@ -757,9 +752,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         activeStream = null;
         ShortVideoItem item = items.get(position);
         ShortVideoStreamRequests.Key key = streamKey(item, quality);
-        candidateIndex = 0;
-        softDecodeTried = false;
-        forceSoftDecode = false;
+        attempts = new ShortMediaAttempts(IjkBackend.proxySingleFile(),
+                SharedPreferencesUtil.getBoolean("player_codec", true));
         firstFrameShown = false;
         showPlayHint(exhausted == null ? "正在加载…" : "正在重新获取播放地址…");
         ShortVideoPagerAdapter.Holder holder = holderAt(position);
@@ -837,12 +831,13 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 preloadPosition = position;
                 preloadKey = key;
                 preloadPrepared = false;
-                applyPlayerOptions(mp);
+                applyPlayerOptions(mp, false);
                 if (IjkBackend.proxySingleFile()) {
-                    preloadProxy = new DashPlaybackProxy(url, null, 0);
+                    //与正式起播一致：预缓冲也带完整候选，命中后首个 CDN 失败时代理内部可换线路。
+                    preloadProxy = DashPlaybackProxy.shortMedia(url, result.candidateUrls());
                     mp.setDataSource(preloadProxy.url());
                 } else {
-                    mp.setDataSource(url, PlayerApi.mediaHeadersFor(url));
+                    mp.setDataSource(url, PlayerApi.anonymousMediaHeaders());
                 }
                 mp.setOnPreparedListener(x -> {
                     if (x == preloadPlayer && token == preloadToken && !destroyed) {
@@ -998,6 +993,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
      * 已经把列表排成「官方 CDN 优先、PCDN 兜底」，这里按下标逐个试。
      */
     private String resolveCandidate(ShortVideoItem item) {
+        int candidateIndex = attempts.candidate();
         ArrayList<String> list = item.videoUrlList;
         if (list != null && !list.isEmpty()) {
             if (candidateIndex < 0 || candidateIndex >= list.size()) return null;
@@ -1062,14 +1058,14 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         try {
             player.setSurface(videoSurface);
             bindPlayerListeners(player, token);
-            //必须带 Referer：B 站媒体 CDN 对缺 Referer 的请求会 403，表现就是 prepare 永远不回调。
-            //Cookie 由 mediaHeadersFor 按域决定——第三方 PCDN 地址不再携带登录态
             String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
-            if (IjkBackend.proxySingleFile()) {
-                activeProxy = new DashPlaybackProxy(mediaUrl, null, 0);
+            if (attempts.proxy()) {
+                // The relay owns the entire candidate set. Native gets only its loopback capability.
+                activeProxy = DashPlaybackProxy.shortMedia(mediaUrl, item.videoUrlList);
                 player.setDataSource(activeProxy.url());
             } else {
-                player.setDataSource(mediaUrl, PlayerApi.mediaHeadersFor(mediaUrl));
+                // Native redirects are opaque to Java: never hand it an account cookie.
+                player.setDataSource(mediaUrl, PlayerApi.anonymousMediaHeaders());
             }
             player.setScreenOnWhilePlaying(true);
             player.prepareAsync();
@@ -1078,10 +1074,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             return;
         }
         showPlayHint("准备中…");
-        setStatus("准备中 aid=" + item.aid + " 候选#" + (candidateIndex + 1)
-                + (forceSoftDecode ? " 软解" : " 硬解"));
-        Logu.d(TAG, "prepare aid=" + item.aid + " cand=" + candidateIndex
-                + " soft=" + forceSoftDecode);
+        setStatus("准备中 aid=" + item.aid + " 候选#" + (attempts.candidate() + 1)
+                + (attempts.soft() ? " 强制软解" : ""));
+        Logu.d(TAG, "prepare aid=" + item.aid + " cand=" + attempts.candidate()
+                + " soft=" + attempts.soft());
         ShortVideoPagerAdapter.Holder holder = holderAt(position);
         if (holder != null) {
             holder.setBuffering(true);
@@ -1114,27 +1110,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         //reset() 复用它会在 UI 线程等它（见 dropPlayer 注释）
         dropPlayer();
 
-        //1) 还有别的线路：换下一个候选地址再来
-        if (item.videoUrlList.size() > candidateIndex + 1) {
-            candidateIndex++;
-            //先作废旧代次，别让这个实例迟到的回调把新一轮也判死
+        if (attempts.advance(firstFrameShown, item.videoUrlList == null ? 1 : item.videoUrlList.size())) {
             final int retryToken = ++playToken;
-            showPlayHint("这条线路没起来，换线路重试…");
+            showPlayHint(attempts.soft() ? "改用软解重试…" : "正在重试播放线路…");
             handler.postDelayed(() -> {
-                if (destroyed || retryToken != playToken) return;
-                startPlayback(item, position);
-            }, RETRY_DELAY_MS);
-            return;
-        }
-        //2) 线路都试过了：硬解换软解再来一次（部分机型 mediacodec 起不来却也不报错）
-        if (!softDecodeTried && SharedPreferencesUtil.getBoolean("player_codec", true)) {
-            softDecodeTried = true;
-            forceSoftDecode = true;
-            candidateIndex = 0;
-            final int retryToken = ++playToken;
-            showPlayHint("硬解失败，改用软解重试…");
-            handler.postDelayed(() -> {
-                if (destroyed || retryToken != playToken) return;
+                if (destroyed || retryToken != playToken || currentIndex != position || currentItem() != item) return;
                 startPlayback(item, position);
             }, RETRY_DELAY_MS);
             return;

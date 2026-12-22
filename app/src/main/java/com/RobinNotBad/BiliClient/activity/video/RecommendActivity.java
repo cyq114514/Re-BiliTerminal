@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomGridManager;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager;
 import com.RobinNotBad.BiliClient.util.RecommendationLayout;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity;
@@ -69,6 +70,7 @@ public class RecommendActivity extends RefreshMainActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        positionRoundEmptyTip();
         setMenuClick();
         Log.e("debug", "进入推荐页");
 
@@ -82,6 +84,34 @@ public class RecommendActivity extends RefreshMainActivity {
         TutorialHelper.showTutorialList(this, R.array.tutorial_recommend, 0);
 
         refreshRecommend();
+    }
+
+    /** The feed frame starts below the title, so its centre is not the centre of a round display. */
+    private void positionRoundEmptyTip() {
+        if (!screenProfile.roundUi || emptyView == null) return;
+        fitRoundEmptyTip();
+        final View decor = getWindow().getDecorView();
+        final int[] location = new int[2];
+        emptyView.addOnLayoutChangeListener((tip, left, top, right, bottom, ol, ot, or, ob) -> {
+            View frame = (View) tip.getParent();
+            decor.getLocationInWindow(location);
+            int w = decor.getWidth(), h = decor.getHeight();
+            int cx = location[0] + w / 2, cy = location[1] + h / 2;
+            frame.getLocationInWindow(location);
+            cx -= location[0];
+            cy -= location[1];
+            // Use untransformed layout bounds. Leave a safe item exactly where FrameLayout placed it.
+            int halfWidth = Math.max(Math.abs(left - cx), Math.abs(right - cx));
+            int halfBand = RoundGeometry.maxHeightForWidth(w, h, 2 * halfWidth) / 2;
+            int height = bottom - top;
+            int safeStart = cy - halfBand, safeEnd = cy + halfBand - height;
+            int y = safeStart <= safeEnd ? Math.max(safeStart, Math.min(top, safeEnd)) : cy - height / 2;
+            // Safe interval may be above the title on a tiny display: never cross the hosting frame.
+            int lastTop = frame.getHeight() - frame.getPaddingBottom() - height;
+            y = Math.max(frame.getPaddingTop(), Math.min(y, lastTop));
+            // Fractional translation makes getGlobalVisibleRect round the edges outwards by one pixel.
+            tip.setTranslationY(y - top);
+        });
     }
 
     @Override

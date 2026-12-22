@@ -65,6 +65,31 @@ public class MsgVideoLinkResolverTest {
     }
 
     @Test
+    public void isVideoLinkMatchesResolveSemantics() {
+        //视频链接判定需与 resolve 一致：BV/av/完整视频 URL 命中，普通链接/短链不命中。
+        //用保留虚构域名 + 包级 isVideoLink 重载，完全离线（upstream 已把 resolve 参数化 host）。
+        assertTrue(MsgVideoLinkResolver.isVideoLink(
+                "https://www.video.example.test/video/BV1xx411c7mD?p=2", "video.example.test", "short.example.test"));
+        assertTrue(MsgVideoLinkResolver.isVideoLink("BV1GJ411x7h7"));
+        assertTrue(MsgVideoLinkResolver.isVideoLink("av170001"));
+        assertFalse(MsgVideoLinkResolver.isVideoLink(
+                "https://www.video.example.test/foo", "video.example.test", "short.example.test"));
+        assertFalse(MsgVideoLinkResolver.isVideoLink(
+                "https://short.example.test/abc123", "video.example.test", "short.example.test")); //短链无法离线解析
+        assertFalse(MsgVideoLinkResolver.isVideoLink("nav12345"));
+        assertFalse(MsgVideoLinkResolver.isVideoLink(null));
+    }
+
+    @Test
+    public void dialogCopyIsStable() {
+        //弹窗文案是用户明确要求，钉死防止回退。
+        assertEquals("请勿相信任何不明链接，避免上当受骗", MsgVideoLinkResolver.WARN_UNKNOWN_LINK);
+        assertEquals("用浏览器打开", MsgVideoLinkResolver.ACTION_OPEN_BROWSER);
+        assertEquals("去看看", MsgVideoLinkResolver.ACTION_GO_WATCH);
+        assertEquals("取消", MsgVideoLinkResolver.ACTION_CANCEL);
+    }
+
+    @Test
     public void linkColorUsesTertiaryToDifferFromPrimary() {
         //自己发的气泡是 primary 底，链接若用 primary 会「隐身」；须取三级强调色错开。
         int primary = 0xFF141414;

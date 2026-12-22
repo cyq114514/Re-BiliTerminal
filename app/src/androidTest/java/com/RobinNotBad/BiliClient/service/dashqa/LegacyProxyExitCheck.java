@@ -116,7 +116,15 @@ final class LegacyProxyExitCheck {
                         } else {
                             // A missing *local fixture* makes IJK deliver its real asynchronous
                             // MEDIA_ERROR through EventHandler -> bound onError -> onAttemptFailed.
-                            field(fragment, "softDecodeTried").setBoolean(fragment, true);
+                            // This unmounted owner must stop on the native callback rather
+                            // than scheduling a new decoder. Consume the actual retry plan.
+                            Object plan = field(fragment, "attempts").get(fragment);
+                            Method advance = plan.getClass().getDeclaredMethod("advance",boolean.class,int.class);
+                            advance.setAccessible(true);
+                            int passes = 0;
+                            while (Boolean.TRUE.equals(advance.invoke(plan,false,1))) {
+                                require(++passes < 4,"unbounded one-candidate startup retry plan");
+                            }
                             IjkMediaPlayer player = (IjkMediaPlayer) loader.loadClass(
                                     "com.RobinNotBad.BiliClient.util.IjkBackend").getMethod("createPlayer").invoke(null);
                             field(fragment, "player").set(fragment, player);
@@ -136,6 +144,16 @@ final class LegacyProxyExitCheck {
                         if (!dropped[0]) SystemClock.sleep(20);
                     } while (!dropped[0] && SystemClock.elapsedRealtime() < end);
                     require(dropped[0], action + " did not retire proxy");
+                    if ("onError".equals(action)) {
+                        // Observe beyond the 400 ms retry delay; no replacement player or relay.
+                        long quietEnd = SystemClock.elapsedRealtime() + 700;
+                        do {
+                            onMain(inst, () -> require(field(state[0], "player").get(state[0]) == null
+                                    && field(state[0], "activeProxy").get(state[0]) == null,
+                                    "terminal native error unexpectedly opened another player or relay"));
+                            SystemClock.sleep(40);
+                        } while (SystemClock.elapsedRealtime() < quietEnd);
+                    }
                 }
                 onMain(inst, proxy::close); // idempotent, even during asynchronous teardown
                 long end = SystemClock.elapsedRealtime() + 4000;

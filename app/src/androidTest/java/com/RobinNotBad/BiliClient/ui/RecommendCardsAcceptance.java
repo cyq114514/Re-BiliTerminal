@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.ui;
 
+import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
@@ -12,13 +13,16 @@ import android.os.SystemClock;
 import android.util.Base64;
 import android.util.Base64OutputStream;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
 import com.RobinNotBad.BiliClient.activity.settings.RecommendSearchSettingsActivity;
 import com.RobinNotBad.BiliClient.activity.video.RecommendActivity;
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardAdapter;
@@ -104,6 +108,9 @@ final class RecommendCardsAcceptance {
     private java.util.concurrent.atomic.AtomicReference<okhttp3.OkHttpClient> clients;
     private okhttp3.OkHttpClient previous;
 
+    // Override only the anonymous feed fixture body, never the network or its policy.
+    private volatile String feedFixture;
+
     @SuppressWarnings("unchecked")
     private void installFeed() throws Exception {
         // Let the real RecommendApi, callback, adapter, and row binding run. Inject at
@@ -115,7 +122,7 @@ final class RecommendCardsAcceptance {
                 .put("args", new org.json.JSONObject().put("aid", n + 1).put("up_name", "作者 " + n))
                 .put("player_args", new org.json.JSONObject().put("duration", 123))
                 .put("cover_left_text_1", "1.6 万观看"));
-        final String body = new org.json.JSONObject().put("code", 0)
+        feedFixture = new org.json.JSONObject().put("code", 0)
                 .put("data", new org.json.JSONObject().put("items", cards)).toString();
         java.lang.reflect.Field client = com.RobinNotBad.BiliClient.util.NetWorkUtil.class.getDeclaredField("INSTANCE");
         client.setAccessible(true);
@@ -124,7 +131,7 @@ final class RecommendCardsAcceptance {
             new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
                 .code(200).message("fixture")
                 .body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse("application/json"),
-                    "/x/v2/feed/index".equals(chain.request().url().encodedPath()) ? body : "{\"code\":0,\"data\":{}}"))
+                    "/x/v2/feed/index".equals(chain.request().url().encodedPath()) ? feedFixture : "{\"code\":0,\"data\":{}}"))
                 .build()).build();
         previous = clients.getAndSet(fixture);
     }
@@ -223,23 +230,126 @@ final class RecommendCardsAcceptance {
         return false;
     }
 
-    private void exercise(Bundle args, int scale, SharedPreferences p) throws Exception {
-        // Match the project's passing round-watch smoke setup: a real launcher activation
-        // establishes a visible task before instrumented in-app navigation on Android 11.
-        if (Build.VERSION.SDK_INT == 30 && "round".equals(args.getString("shape"))) {
+    // One real foreground task on the Wear AVD. LauncherDefault may reach LocalList while
+    // offline, or the recommendation itself. Do not race Splash by starting a second CLEAR_TASK.
+    private RecommendActivity openFeed(boolean wear, int scale) throws Exception {
+        if (!wear) return (RecommendActivity) i.startActivitySync(new Intent(target, RecommendActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        Instrumentation.ActivityMonitor local = i.addMonitor(LocalListActivity.class.getName(), null, false);
+        Instrumentation.ActivityMonitor recommend = i.addMonitor(RecommendActivity.class.getName(), null, false);
+        try {
             String component = target.getPackageName() + "/com.RobinNotBad.BiliClient.LauncherDefault";
             try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
                     new android.os.ParcelFileDescriptor.AutoCloseInputStream(i.getUiAutomation().executeShellCommand(
                             "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n " + component)), "UTF-8"))) {
                 boolean ok = false;
                 for (String line; (line = reader.readLine()) != null;) if ("Status: ok".equals(line.trim())) ok = true;
-                require(ok, "emulator could not launch our normal home entry");
+                if (!ok) throw new AssertionError("launcher start failed: " + focusEvidence(null, scale));
             }
-            i.waitForIdleSync();
+            long end = SystemClock.elapsedRealtime() + 30000;
+            boolean selected = false;
+            Activity seen = null;
+            do {
+                Activity ready = recommend.getLastActivity();
+                if (ready == null) ready = local.getLastActivity();
+                if (ready != null) {
+                    seen = ready;
+                    final Activity page = ready;
+                    final boolean[] focused = {false};
+                    ui(() -> focused[0] = !page.isFinishing() && !page.isDestroyed() && page.hasWindowFocus());
+                    if (focused[0]) {
+                        if (page instanceof RecommendActivity) return (RecommendActivity) page;
+                        ui(() -> page.startActivity(new Intent(page, RecommendActivity.class)));
+                        RecommendActivity feed = (RecommendActivity)i.waitForMonitorWithTimeout(recommend, 15000);
+                        if (feed == null || feed.getTaskId() != page.getTaskId())
+                            throw new AssertionError("did not navigate to recommendation in the launcher task: "
+                                    + focusEvidence(feed == null ? page : feed, scale));
+                        return feed;
+                    }
+                    acknowledgeRoundIntro();
+                    if (!selected) selected = foregroundFromWearStart(page);
+                }
+                SystemClock.sleep(100);
+            } while (SystemClock.elapsedRealtime() < end);
+            throw new AssertionError("launcher never reached its foreground destination: " + focusEvidence(seen, scale));
+        } finally {
+            i.removeMonitor(recommend);
+            i.removeMonitor(local);
         }
+    }
+
+    // A fresh round-watch installation can show this product introduction after the first page
+    // resumes. Keep the app's actual selected theme. Never acknowledge an arbitrary dialog.
+    private boolean wearFixture;
+
+    private void acknowledgeRoundIntro() {
+        if (!wearFixture) return;
+        AccessibilityNodeInfo root = i.getUiAutomation().getRootInActiveWindow();
+        if (root == null) return;
+        try {
+            if (!target.getPackageName().equals(String.valueOf(root.getPackageName()))) return;
+            for (String s : new String[]{target.getString(R.string.round_qookie_title),
+                    target.getString(R.string.round_qookie_intro), "恢复默认"}) {
+                if (!exactDialogText(root, s, false)) return;
+            }
+            if (exactDialogText(root, "知道了", true))
+                stage("confirmed the app's round Qookie introduction (default unchanged)");
+        } finally { root.recycle(); }
+    }
+
+    private static boolean exactDialogText(AccessibilityNodeInfo root, String s, boolean press) {
+        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(s);
+        try {
+            for (AccessibilityNodeInfo node : nodes) {
+                if (node.getText() == null || !s.contentEquals(node.getText())
+                        || node.getWindowId() != root.getWindowId()
+                        || !String.valueOf(root.getPackageName()).equals(String.valueOf(node.getPackageName()))) continue;
+                if (!press) return true;
+                if (node.isVisibleToUser() && node.isEnabled() && node.isClickable())
+                    return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+            return false;
+        } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
+    }
+
+    private String focusEvidence(Activity owner, int scale) {
+        if (Build.VERSION.SDK_INT != 30) return activeWindow();
+        StringBuilder report = new StringBuilder();
+        try {
+            // This is the isolated, empty-account AVD checked in run(). Capture BEFORE it exits.
+            Bitmap shot = i.getUiAutomation().takeScreenshot();
+            if (shot != null) {
+                try (Base64OutputStream out = new Base64OutputStream(new FileOutputStream(
+                        new File(target.getFilesDir(), "rec-focus-" + scale + ".png.b64")), Base64.NO_WRAP)) {
+                    if (shot.compress(Bitmap.CompressFormat.PNG, 100, out)) report.append(" captured-in-process");
+                } finally { shot.recycle(); }
+            }
+            ui(() -> {
+                Activity last = BiliTerminal.getInstanceActivityOnTop();
+                report.append(" owner=").append(owner == null ? "none" : owner.getClass().getSimpleName())
+                        .append('/').append(System.identityHashCode(owner))
+                        .append(" trackedTop=").append(last == null ? "none" : last.getClass().getSimpleName())
+                        .append('/').append(System.identityHashCode(last));
+                if (last != null) report.append(" topTask=").append(last.getTaskId());
+                if (owner != null) {
+                    AccessibilityNodeInfo decor = owner.getWindow().getDecorView().createAccessibilityNodeInfo();
+                    try {
+                        report.append(" ownerTask=").append(owner.getTaskId())
+                                .append(" decorWindow=").append(decor.getWindowId());
+                    } finally { decor.recycle(); }
+                }
+            });
+            AccessibilityNodeInfo root = i.getUiAutomation().getRootInActiveWindow();
+            if (root != null) try { report.append(" activeWindowId=").append(root.getWindowId()); }
+            finally { root.recycle(); }
+        } catch (Exception | AssertionError ex) { report.append(" diagnostic=").append(ex.getClass().getSimpleName()); }
+        return report.append(' ').append(activeWindow()).toString();
+    }
+
+    private void exercise(Bundle args, int scale, SharedPreferences p) throws Exception {
         stage("launching feed, scale=" + scale);
-        final RecommendActivity feed = (RecommendActivity) i.startActivitySync(new Intent(target, RecommendActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        wearFixture = Build.VERSION.SDK_INT == 30 && "round".equals(args.getString("shape"));
+        final RecommendActivity feed = openFeed(wearFixture, scale);
         require(feed.getResources().getDisplayMetrics().densityDpi == (int)(160*(scale / 100f)), "app did not apply UI scale");
         final List<VideoCard> sample = new ArrayList<>(); // unrelated-list style control only
         final VideoCardAdapter[] adapter = new VideoCardAdapter[1];
@@ -272,7 +382,7 @@ final class RecommendCardsAcceptance {
             } finally {
                 i.removeMonitor(monitor);
             }
-            require(settings != null, "settings launch timed out: " + activeWindow());
+            if (settings == null) throw new AssertionError("settings launch timed out: " + focusEvidence(feed, scale));
             stage("settings launched, mode=" + mode);
             long focusDeadline = SystemClock.elapsedRealtime() + 45000;
             boolean[] interactive = {false};
@@ -281,11 +391,13 @@ final class RecommendCardsAcceptance {
                 ui(() -> interactive[0] = settings.hasWindowFocus() && settings.recyclerView != null
                         && settings.recyclerView.isLaidOut() && settings.recyclerView.getLayoutManager() != null);
                 if (!interactive[0]) {
+                    acknowledgeRoundIntro();
                     if (!selectedTask && Build.VERSION.SDK_INT == 30) selectedTask = foregroundFromWearStart(settings);
                     SystemClock.sleep(100);
                 }
             } while (!interactive[0] && SystemClock.elapsedRealtime() < focusDeadline);
-            require(interactive[0], "settings is not interactive; destroyed=" + settings.isDestroyed() + " " + activeWindow());
+            if (!interactive[0]) throw new AssertionError("settings is not interactive; destroyed="
+                    + settings.isDestroyed() + " " + focusEvidence(settings, scale));
             RecyclerView list = settings.recyclerView;
             ui(() -> ((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(1,0));
             i.waitForIdleSync();
@@ -302,7 +414,7 @@ final class RecommendCardsAcceptance {
                 if (!opened[0]) SystemClock.sleep(100);
             } while (!opened[0] && SystemClock.elapsedRealtime() < deadline);
             if (!opened[0]) throw new AssertionError("did not open chooser; settingsFocus=" + settings.hasWindowFocus()
-                    + " destroyed=" + settings.isDestroyed() + " feedFocus=" + feed.hasWindowFocus() + " " + activeWindow());
+                    + " destroyed=" + settings.isDestroyed() + " feedFocus=" + feed.hasWindowFocus() + " " + focusEvidence(settings, scale));
             stage("tapping mode=" + mode);
             new SettingsAcceptance(i).tapVisibleChoice(mode == 2 ? "双列卡片" : mode == 1 ? "单列大卡" : "跟随原设置");
             require(p.getInt(RecommendationLayout.KEY, -1) == mode, "choice not persisted");
@@ -364,14 +476,17 @@ final class RecommendCardsAcceptance {
                         cleanSince = 0;
                         // Returning from settings can put the Wear onboarding task in front
                         // a second time. Select only our own task, once, as at settings launch.
-                        if (!focusAndSnack[0] && !selectedFeedTask && Build.VERSION.SDK_INT == 30)
-                            selectedFeedTask = foregroundFromWearStart(feed);
+                        if (!focusAndSnack[0] && Build.VERSION.SDK_INT == 30) {
+                            acknowledgeRoundIntro();
+                            if (!selectedFeedTask) selectedFeedTask = foregroundFromWearStart(feed);
+                        }
                     }
                     SystemClock.sleep(100);
                 }
-                require(cleanSince != 0 && SystemClock.elapsedRealtime() - cleanSince >= 500,
-                        "feed still obscured; focus=" + focusAndSnack[0] + " snackbar=" + focusAndSnack[1]
-                                + " destroyed=" + feed.isDestroyed() + " " + activeWindow());
+                if (!(cleanSince != 0 && SystemClock.elapsedRealtime() - cleanSince >= 500))
+                    throw new AssertionError("feed still obscured; focus=" + focusAndSnack[0]
+                            + " snackbar=" + focusAndSnack[1] + " destroyed=" + feed.isDestroyed()
+                            + " " + focusEvidence(feed, scale));
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
                 i.waitForIdleSync(); SystemClock.sleep(150);
                 Bitmap shot = i.getUiAutomation().takeScreenshot();
@@ -382,7 +497,87 @@ final class RecommendCardsAcceptance {
                 } finally { shot.recycle(); }
             }
         }
-        ui(feed::finish);
+        try {
+            checkEmptyStates(feed, "round".equals(args.getString("shape")));
+        } finally {
+            ui(feed::finish);
+        }
+    }
+
+    // Capture exact local, transformed and clipped geometry for the empty label and its parents.
+    // Do not log content, URLs, or the full window tree.
+    private static String emptyBounds(View tip) {
+        StringBuilder report = new StringBuilder();
+        for (View v = tip; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+            Rect visible = new Rect();
+            boolean shown = v.getGlobalVisibleRect(visible);
+            report.append(" ").append(v.getClass().getSimpleName()).append(" layout=")
+                    .append(new Rect(v.getLeft(), v.getTop(), v.getRight(), v.getBottom()))
+                    .append(" measured=").append(v.getMeasuredWidth()).append('x').append(v.getMeasuredHeight())
+                    .append(" translation=").append(v.getTranslationX()).append(',').append(v.getTranslationY())
+                    .append(" scale=").append(v.getScaleX()).append(',').append(v.getScaleY())
+                    .append(" visible=").append(shown ? visible : "none");
+        }
+        return report.toString();
+    }
+
+    /** Exercise real error/empty callbacks on the same scoped fixture; do not depend on a live outage. */
+    private void checkEmptyStates(RecommendActivity feed, boolean round) {
+        String normal = feedFixture;
+        try {
+            String[] responses = {"invalid-json", "{\"code\":0,\"data\":{\"items\":[]}}"};
+            String[] messages = {"推荐加载失败，下拉重试", "暂无推荐内容\n下拉刷新重试"};
+            for (int n = 0; n < responses.length; n++) {
+                feedFixture = responses[n];
+                String expected = messages[n];
+                ui(feed::refreshRecommend);
+                boolean[] ready = {false};
+                long deadline = SystemClock.elapsedRealtime() + 10000;
+                do {
+                    i.waitForIdleSync();
+                    ui(() -> {
+                        TextView tip = feed.findViewById(R.id.emptyTip);
+                        if (!tip.isShown() || !expected.contentEquals(tip.getText())
+                                || tip.getWidth() == 0 || tip.getLayout() == null || tip.isLayoutRequested()) return;
+                        ready[0] = true;
+                        Rect bounds = new Rect();
+                        if (!tip.getGlobalVisibleRect(bounds) || bounds.width() != tip.getWidth()
+                                || bounds.height() != tip.getHeight())
+                            throw new AssertionError("empty tip clipped by parent: " + bounds + emptyBounds(tip));
+                        android.text.Layout text = tip.getLayout();
+                        int last = text.getLineCount() - 1;
+                        require(last >= 0 && text.getLineEnd(last) == expected.length()
+                                && text.getLineBottom(last) <= tip.getHeight() - tip.getCompoundPaddingTop()
+                                        - tip.getCompoundPaddingBottom(), "empty tip text cut off");
+                        for (int line = 0; line <= last; line++)
+                            require(text.getEllipsisCount(line) == 0, "empty tip ellipsized");
+                        if (round) {
+                            View header = feed.findViewById(R.id.top);
+                            Rect headerBounds = new Rect();
+                            require(header != null && header.getGlobalVisibleRect(headerBounds)
+                                    && bounds.top >= headerBounds.bottom,
+                                    "empty tip overlaps recommendation title: " + bounds + " / " + headerBounds);
+                            View decor = feed.getWindow().getDecorView();
+                            // getGlobalVisibleRect reports root-view coordinates, as in UiSmokeTest.
+                            float cx = decor.getWidth() / 2f, cy = decor.getHeight() / 2f;
+                            double dx = Math.max(Math.abs(bounds.left - cx), Math.abs(bounds.right - cx));
+                            double dy = Math.max(Math.abs(bounds.top - cy), Math.abs(bounds.bottom - cy));
+                            require(Math.hypot(dx,dy) <= Math.min(decor.getWidth(),decor.getHeight())/2f
+                                    + 2f * feed.getResources().getDisplayMetrics().density,
+                                    "empty tip outside round safe area: " + bounds);
+                        } else {
+                            View parent = (View)tip.getParent();
+                            require(tip.getWidth() == parent.getWidth() - parent.getPaddingLeft()
+                                    - parent.getPaddingRight(), "square empty tip lost full width");
+                        }
+                    });
+                    if (!ready[0]) SystemClock.sleep(50);
+                } while (!ready[0] && SystemClock.elapsedRealtime() < deadline);
+                require(ready[0], "real feed did not render: " + expected);
+            }
+        } finally {
+            feedFixture = normal;
+        }
     }
 
 }

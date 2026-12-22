@@ -130,7 +130,20 @@ public final class UgcMirrorDeviceAcceptance {
                 return "PASS NATIVE-PROXY api="+api+" primary=403 rendered=true clockMs="+pos[0];
             }
             must(rendered[0] && good.get()>0 && leaks.get()==0,"no decoded mirror frame/clock or credential leak");
-            return "PASS UGC-MIRROR api="+api+" primary=503 mirrorGets="+good.get()+" rendered=true clockMs="+pos[0];
+            // Inject only the error callback, after actual IJK playback was observed. A generic
+            // post-start decoder error must not re-enter the open/transport fallback (#197).
+            inst.runOnMainSync(() -> { try {
+                Object playing = field(PlayerActivity.class,"ijkPlayer").get(a);
+                must(playing != null && field(PlayerActivity.class,"isPrepared").getBoolean(a),"expected prepared native player");
+                java.lang.reflect.Method notify = tv.danmaku.ijk.media.player.AbstractMediaPlayer.class
+                        .getDeclaredMethod("notifyOnError",int.class,int.class);
+                notify.setAccessible(true); notify.invoke(playing,-10000,0);
+                must(field(PlayerActivity.class,"ijkPlayer").get(a) == playing
+                        && field(PlayerActivity.class,"dashProxy").get(a) == null,"post-start error rebuilt transport");
+            } catch(Throwable t) { problem.set(t); }});
+            if (problem.get()!=null) throw new AssertionError(problem.get());
+            return "PASS UGC-MIRROR api="+api+" primary=503 mirrorGets="+good.get()
+                    +" rendered=true lateErrorNoReopen=true clockMs="+pos[0];
         } finally {
             unblock.countDown();
             if(page!=null) inst.runOnMainSync(page::finish);
