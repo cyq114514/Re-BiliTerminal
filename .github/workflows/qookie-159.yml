@@ -69,6 +69,8 @@ jobs:
           - {api: 28, target: android-wear, profile: wearos_small_round}
           - {api: 28, target: android-wear, profile: wearos_square}
     steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
       - uses: actions/download-artifact@v4
         with:
           name: review-apks
@@ -78,6 +80,8 @@ jobs:
           sudo chmod 666 /dev/kvm
           cat > review.sh <<'SCRIPT'
           set -euo pipefail
+          serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
+          bash scripts/ci-isolate-emulator.sh
           trap 'timeout -k 2 10 adb logcat -d -s FavoriteGesture:I TestRunner:E AndroidRuntime:E || true' ERR
           adb shell input keyevent 82
           adb shell svc power stayon true

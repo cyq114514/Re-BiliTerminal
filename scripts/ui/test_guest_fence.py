@@ -1,0 +1,116 @@
+"""Offline package-entry contract: real scripts, fake transport, no emulator, network or root."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+FENCE = 'bash scripts/ci-isolate-emulator.sh'
+GUEST = '''#!/bin/sh
+set -eu
+case "$*" in
+  get-serialno) echo "${ANDROID_SERIAL:-emulator-5554}" ;;
+  '-s '* )
+    test "$2" = "${ANDROID_SERIAL:-emulator-5554}"
+    shift 2
+    case "$*" in
+      'shell getprop ro.kernel.qemu'|'shell getprop ro.boot.qemu') echo 1 ;;
+      'shell pm list packages') echo package:android
+        if test "$CASE" = dirty; then echo package:com.RobinNotBad.BiliClient.re.test; fi ;;
+      root|wait-for-device) : ;;
+      'shell id') echo 'uid=0(root)' ;;
+      'shell umask 077;'*) echo REBILI_PRIVATE_DIR_OK ;;
+      'push '*'/fence.sh') : ;;
+      'shell /system/bin/sh '*'/fence.sh'*)
+        echo fence >> "$CALLS"
+        case "$CASE" in
+          nomarker) echo REBILI_GUEST_EXIT=0 ;;
+          noexit) echo REBILI_OFFLINE_GUARD_OK ;;
+          remoteerr) echo REBILI_OFFLINE_GUARD_OK; echo REBILI_GUEST_EXIT=1 ;;
+          adberr) echo REBILI_OFFLINE_GUARD_OK; echo REBILI_GUEST_EXIT=0; exit 1 ;;
+        esac ;;
+      'shell rm -f '*) : ;;
+      *) echo 'disallowed downstream call' >> "$CALLS"; exit 1 ;;
+    esac ;;
+  *) echo 'unexpected or unpinned call' >> "$CALLS"; exit 1 ;;
+esac
+'''
+
+
+class GuestFenceTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.bin = self.base / 'bin'
+        self.bin.mkdir()
+        # Keep adb/iptables out of PATH completely unless explicitly mocked. All host
+        # filesystem writes are limited to the private test dir. No action credentials.
+        for name in ('bash', 'timeout', 'tr', 'grep', 'mktemp', 'cat', 'rm', 'echo'):
+            (self.bin / name).symlink_to(shutil.which(name))
+        self.adb = self.bin / 'adb'
+        self.adb.write_text(GUEST)
+        self.adb.chmod(0o700)
+        self.calls = self.base / 'calls'
+        self.calls.touch()
+        self.env = dict(PATH=str(self.bin), GITHUB_ACTIONS='true', RUNNER_ENVIRONMENT='github-hosted',
+                        TMPDIR=str(self.base), CALLS=str(self.calls), UI_API='19', UI_SHAPE='legacy-phone',
+                        UI_LABEL='mock', UI_APK_DIR='no-apks', UI_REPORT_DIR=str(self.base / 'reports'),
+                        UI_ACCEPTANCE_RUN='true', ANDROID_SERIAL='emulator-5554')
+        script = (ROOT / '.github/workflows/qookie-159.yml').read_text()
+        body = script.split("cat > review.sh <<'SCRIPT'\n", 1)[1].split('\n          SCRIPT', 1)[0]
+        self.qookie = self.base / 'review.sh'
+        self.qookie.write_text('\n'.join(line[10:] for line in body.splitlines()))
+
+    def run_cmd(self, cmd, case):
+        self.calls.write_text('')
+        return subprocess.run(['/bin/bash', *cmd], cwd=ROOT, env=dict(self.env, CASE=case),
+                              text=True, capture_output=True, timeout=10)
+
+    def test_all_entries_stop_before_install_or_start_without_verified_guest(self):
+        entries = [('scripts/animeko-qa/run-device.sh', '19', 'kitkat'),
+                   ('scripts/ui/settings-acceptance.sh', '19', 'legacy-square'),
+                   ('scripts/ui/settings-acceptance.sh', '28', 'round'),
+                   ('scripts/ui/watch-video-picker.sh', '21', 'square'),
+                   ('scripts/ui/watch-video-picker.sh', '28', 'round'),
+                   ('scripts/ui/watch-acceptance-on-device.sh',), (str(self.qookie), '28')]
+        for entry in entries:
+            for case in ('dirty', 'nomarker', 'noexit', 'remoteerr', 'adberr'):
+                with self.subTest(entry=entry, case=case):
+                    r = self.run_cmd(entry, case)
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertEqual(self.calls.read_text().splitlines(), [] if case == 'dirty' else ['fence'])
+                    self.assertIn('refusing to', r.stdout + r.stderr)
+                    self.assertNotIn('Verified clean offline emulator', r.stdout)
+
+    def test_missing_adb_and_unrecognized_allowance_abort(self):
+        self.adb.unlink()
+        r = self.run_cmd(['scripts/ci-isolate-emulator.sh'], 'nomarker')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('adb: command not found', r.stderr)
+        for args in (['18726'], ['10.0.2.2:18888'], ['dash-fixture', 'extra'], ['']):
+            with self.subTest(args=args):
+                r = self.run_cmd(['scripts/ci-isolate-emulator.sh', *args], 'nomarker')
+                self.assertNotEqual(r.returncode, 0)
+                self.assertNotIn('command not found', r.stderr)  # fails before the first adb call
+
+    def test_real_guest_readback_contract(self):
+        r = subprocess.run(['bash', 'scripts/test-ci-isolate-emulator.sh'], cwd=ROOT,
+                           env=dict(PATH=os.defpath, TMPDIR=str(self.base)), capture_output=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_qookie_build_has_source_and_original_trigger(self):
+        yml = (ROOT / '.github/workflows/qookie-159.yml').read_text()
+        self.assertIn('branches: [fix/qookie-159-review-cloud]', yml)
+        self.assertNotIn('workflow_dispatch:', yml)
+        self.assertNotIn('pull_request:', yml)
+        device = yml.split('\n  device:', 1)[1]
+        self.assertLess(device.index('uses: actions/checkout@'), device.index('uses: actions/download-artifact@'))
+        self.assertIn('persist-credentials: false', device.split('uses: actions/download-artifact@')[0])
+        self.assertEqual(self.qookie.read_text().count(FENCE), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

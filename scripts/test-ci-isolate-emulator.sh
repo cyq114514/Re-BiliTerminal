@@ -32,6 +32,16 @@ mock() {
             if [ "$CASE:$1" = "badorder:ip6tables" ]; then echo '-A OUTPUT -j ACCEPT'; fi
             echo '-A OUTPUT -j REBILI_QA_OUT' ;;
         -S:REBILI_QA_OUT)
+            if [ "$CASE" != noheader ]; then echo '-N REBILI_QA_OUT'; fi
+            if [ "$CASE:$1" != missingloop:ip6tables ]; then echo '-A REBILI_QA_OUT -o lo -j ACCEPT'; fi
+            if [ "$ARG:$1" = 18726:iptables ] && [ "$CASE" != missingport ]; then
+                if [ "$CASE" = wrongport ]; then dport=18725; else dport=18726; fi
+                echo "-A REBILI_QA_OUT -d 10.0.2.2/32 -p tcp -m tcp --dport $dport -j ACCEPT"
+            fi
+            if [ "$CASE:$1" = earlyaccept:ip6tables ]; then echo '-A REBILI_QA_OUT -j ACCEPT'; fi
+            if [ "$CASE:$1" = unexpectedport:iptables ]; then
+                echo '-A REBILI_QA_OUT -d 10.0.2.2/32 -p tcp -m tcp --dport 18726 -j ACCEPT'
+            fi
             if [ "$CASE:$1" = "badtail:ip6tables" ]; then echo '-A REBILI_QA_OUT -j ACCEPT'
             else echo '-A REBILI_QA_OUT -j DROP'; fi ;;
     esac
@@ -40,19 +50,26 @@ mock() {
 MOCK
 sed -n "/<<'GUEST'/,/^GUEST$/{ /<<'GUEST'/d; /^GUEST$/d; p; }" ci-isolate-emulator.sh >>"$tmp/run"
 marker=REBILI_OFFLINE_GUARD_OK
-for CASE in once forever other4 wrongcode badorder badtail; do
-    export CASE
+for CASE in once forever other4 wrongcode badorder badtail missingloop missingport wrongport earlyaccept unexpectedport offline noheader; do
+    ARG=18726
+    case $CASE in offline|noheader|unexpectedport) ARG=0 ;; esac
+    export CASE ARG
     : >"$tmp/calls"
-    if sh "$tmp/run" 18726 >"$tmp/out" 2>&1; then
-        [[ $CASE == once ]]; grep -Fxq "$marker" "$tmp/out"
+    if sh "$tmp/run" "$ARG" >"$tmp/out" 2>&1; then
+        [[ $CASE == once || $CASE == offline || $CASE == noheader ]]; grep -Fxq "$marker" "$tmp/out"
     else
-        [[ $CASE != once ]]; ! grep -Fxq "$marker" "$tmp/out" || exit 1
+        [[ $CASE != once && $CASE != offline && $CASE != noheader ]]; ! grep -Fxq "$marker" "$tmp/out" || exit 1
     fi
-    case $CASE in once) n=2;; forever) n=6;; *) n=1;; esac
+    case $CASE in once) n=2;; forever) n=6;; wrongport|unexpectedport|missingport) n=0;; *) n=1;; esac
     [[ $(grep -Fxc 'ip6tables -I OUTPUT 1 -j REBILI_QA_OUT' "$tmp/calls") == "$n" ]]
     [[ ! -e "$tmp/printf-used" ]]
     for family in iptables ip6tables; do
-        [[ $(grep -Fxc "$family -N REBILI_QA_OUT" "$tmp/calls") == 1 ]]
+        expected=1
+        if [[ $family == ip6tables && $n == 0 ]]; then expected=0; fi
+        [[ $(grep -Fxc "$family -N REBILI_QA_OUT" "$tmp/calls" || :) == "$expected" ]]
+        if [[ $ARG == 0 || $family == ip6tables ]]; then
+            ! grep -Fq "$family -A REBILI_QA_OUT -p tcp" "$tmp/calls" || exit 1
+        fi
     done
 done
-echo 'PASS: transient lock retry, bounded exhaustion, hard failures, no duplicate chain and dual-stack rule verification'
+echo 'PASS: transient lock retry, bounded exhaustion, hard failures, no duplicate chain, full dual-stack allowlist in offline and dash-fixture modes'
