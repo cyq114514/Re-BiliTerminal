@@ -10,13 +10,15 @@ cache = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cache)
 
 
-def instrument(sdk=28):
+def instrument(sdk=28,suite="candidate"):
     meta = "".join(f"INSTRUMENTATION_STATUS: {k}={v}\n" for k,v in [
         ("class", cache.CLASS), ("test",cache.METHOD), ("numtests","1"), ("current","1")])
     rows = {k:"COMPLETE_HASH" for k in cache.COMPLETE}
     rows.update({"long-270MiB":"PREFIX_ONLY","offline-long":"PIXELS_CLOCK",
                  "dash-cache":"MUX_PIXELS_CLOCK" if sdk>=25 else "NOT_RUN_API_LT25"})
-    return meta+f"INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: cacheRun=candidate:{sdk}\nINSTRUMENTATION_STATUS_CODE: 2\n"+"".join(
+    return meta+f"INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: cacheRun={suite}:{sdk}\nINSTRUMENTATION_STATUS_CODE: 2\n"+"".join(
+        (f"INSTRUMENTATION_STATUS: cacheResume={k}\nINSTRUMENTATION_STATUS_CODE: 2\n"
+         if k in cache.NORMAL_RESUME[suite] else "") +
         f"INSTRUMENTATION_STATUS: cacheCase={k}:{v}\nINSTRUMENTATION_STATUS_CODE: 2\n"
         for k,v in rows.items())+meta+"INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\nOK (1 test)\nINSTRUMENTATION_CODE: -1\n"
 
@@ -38,6 +40,23 @@ class CacheVerdict(unittest.TestCase):
                 for n in [0,1,2]:
                     want = n>1 and kind==("RESUME" if resume else "ZERO")
                     lines.append(f'check(CacheRangeEvidence.payloadWitness(Kind.{kind}, {str(resume).lower()}, {n}) == {str(want).lower()});')
+        # On an ordinary uninterrupted retry the missing suffix must be supplied by actual range
+        # bodies. This intentionally does not apply to legitimately discarded bad 206 / changed ETag.
+        starts = 'CacheRangeEvidence.NormalResume w = new CacheRangeEvidence.NormalResume(128,500);'
+        probes = ('bytes=0-0',None,1)
+        good = ('bytes=128-','"orig"',372)
+        for rows,want in [([good],True),([probes,good,probes],True),
+                ([('bytes=120-299','"orig"',180),('bytes=300-','"orig"',200)],True),
+                ([],False),([probes],False),([('bytes=128-','"orig"',0),good],False),
+                ([('bytes=128-','"orig"',1),good],False),([('bytes=128-','"orig"',371)],False),
+                ([('bytes=128-299','"orig"',180)],False),
+                ([('bytes=128-299','"orig"',172),('bytes=301-','"orig"',199)],False),
+                ([('bytes=128-','"wrong"',372)],False),([good,(None,None,500)],False),
+                ([('bytes=128-','"orig"',16),('bytes=0-',None,500)],False),
+                ([('bytes=128-','"orig"',16),('bytes=0-0',None,500),good],False)]:
+            lines.append("{"+starts+"".join(
+                f'w.record({json.dumps(r)}, {json.dumps(v)}, {n});' for r,v,n in rows)
+                +f'check(w.finished() == {str(want).lower()});'+"}")
         with tempfile.TemporaryDirectory() as temp:
             main = Path(temp)/"CacheEvidenceCheck.java"
             main.write_text("package com.RobinNotBad.BiliClient.service;\nimport com.RobinNotBad.BiliClient.service.CacheRangeEvidence.Kind;\n"
@@ -52,6 +71,28 @@ class CacheVerdict(unittest.TestCase):
             self.assertEqual(row["scenarios"]["long-270MiB"],"PREFIX_ONLY")
             self.assertEqual(row["scenarios"]["dash-cache"],"MUX_PIXELS_CLOCK" if sdk==28 else "NOT_RUN_API_LT25")
         with self.assertRaises(ValueError): cache.verdict(instrument(19),28,"candidate")
+
+    def test_resume_is_a_separate_witness_only_for_ordinary_unchanged_cases(self):
+        for s,names in (("baseline",["long-explicit-on"]),
+                        ("candidate",["long-default","long-explicit-on","short-default"])):
+            raw = instrument(26,s)
+            self.assertEqual(cache.verdict(raw,26,s)["verified_normal_resume"],names)
+            needle = f"INSTRUMENTATION_STATUS: cacheResume={names[0]}\nINSTRUMENTATION_STATUS_CODE: 2\n"
+            for broken in (raw.replace(needle,""),raw.replace(needle,needle*2),
+                           raw.replace(needle,needle.replace(names[0],"long-wrong206"))):
+                with self.assertRaises(ValueError): cache.verdict(broken,26,s)
+
+    def test_failure_field_overrides_otherwise_perfect_success_envelope(self):
+        raw = instrument()
+        for phase in (0,1):
+            end = f"INSTRUMENTATION_STATUS_CODE: {phase}\n"
+            for field in ("stack","Error","failure","shortMsg","longMsg"):
+                item = f"INSTRUMENTATION_STATUS: {field}=synthetic-secret-must-never-appear\n"
+                broken = raw.replace(end,item+end,1)
+                with self.subTest(phase=phase,field=field):
+                    with self.assertRaisesRegex(ValueError,"failure field"): cache.verdict(broken,28,"candidate")
+                    self.assertTrue(any("failure-detail-redacted" in l for l in cache.diagnostic(broken)))
+                    self.assertFalse(any("synthetic-secret" in l for l in cache.diagnostic(broken)))
 
     def test_diagnostic_does_not_retain_arbitrary_log_text(self):
         raw = instrument() + "INSTRUMENTATION_STATUS: stack=redact-this-value\nINSTRUMENTATION_STATUS: cacheCase=redact-this-value:bad\n"
