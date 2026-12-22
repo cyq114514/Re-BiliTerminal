@@ -507,7 +507,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 Intent intent = new Intent();
                 intent.setClass(context, WriteReplyActivity.class);
                 intent.putExtra("oid", oid);
-                intent.putExtra("rpid", noParent ? root : reply.rpid);
+                intent.putExtra("rpid", isDetail ? root : reply.rpid);
                 intent.putExtra("parent", noParent ? root : reply.rpid);
                 intent.putExtra("replyType", replyType);
                 intent.putExtra("pos", realPosition);
