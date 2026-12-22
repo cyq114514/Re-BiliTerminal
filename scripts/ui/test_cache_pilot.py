@@ -1,0 +1,96 @@
+"""Offline pilot routing / evidence tests. None of these execute a device."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import cache_pilot as pilot
+
+
+class CachePilotTests(unittest.TestCase):
+    def test_routes_cache_and_shared_dependencies_not_every_unknown(self):
+        for path in ("service/DownloadService.java", "helper/sql/DownloadSqlHelper.java", "util/Mp4Resume.java",
+                     "source/play/HlsDownloader.java", "activity/video/local/LocalCachePlayback.java",
+                     "api/PlayerApi.java", "model/DownloadSection.java"):
+            self.assertEqual("SELECTED", pilot.select([pilot.APP + path]))
+        for path in (".github/workflows/ci.yml", "scripts/ui/cache-verdict.py", "scripts/ci-isolate-emulator.sh",
+                     "app/build.gradle", "app/src/main/AndroidManifest.xml", pilot.TEST + "service/DownloadCacheAcceptance.java"):
+            self.assertEqual("SELECTED", pilot.select([path]))
+        for path in ("AGENTS.md", "docs/说明.md", "some/new/unknown", pilot.APP + "activity/search/SearchActivity.java"):
+            self.assertEqual("NOT_SELECTED", pilot.select([path]))
+
+    def test_candidate_rename_release_and_stale_identity(self):
+        # The old path alone matches; the new path includes Unicode and a newline.
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c",
+                                                "user.email=fixture@invalid.test", *args], cwd=tmp,
+                                               stderr=subprocess.DEVNULL, text=True).strip()
+            git("init", "-q"); old = Path(tmp) / (pilot.APP + "service/DownloadService.java")
+            old.parent.mkdir(parents=True); old.write_text("fixture", encoding="utf-8")
+            git("add", "."); git("commit", "-qm", "base"); base = git("rev-parse", "HEAD")
+            git("switch", "-qc", "feature")
+            new = Path(tmp) / "未分类\nname"; old.rename(new)
+            git("add", "-A"); git("commit", "-qm", "move"); head = git("rev-parse", "HEAD")
+            git("switch", "--detach", base); git("merge", "--no-ff", "-m", "candidate", head)
+            merge = git("rev-parse", "HEAD")
+            env = dict(GITHUB_EVENT_NAME="pull_request", BASE_SHA=base, HEAD_SHA=head, GITHUB_SHA=merge)
+            previous = Path.cwd()
+            try:
+                os.chdir(tmp)
+                self.assertEqual("SELECTED", pilot.route(env))
+                self.assertEqual("UNVERIFIABLE", pilot.route(dict(env, BASE_SHA=head)))
+                self.assertEqual("UNVERIFIABLE", pilot.route(dict(env, GITHUB_SHA="bad")))
+                for event in ("push", "schedule", "workflow_dispatch", "pull_request_target"):
+                    self.assertEqual("NOT_APPLICABLE", pilot.route(dict(env, GITHUB_EVENT_NAME=event)))
+            finally:
+                os.chdir(previous)
+
+    def test_provenance_changes_with_bytes_and_attempt(self):
+        sha = subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip()
+        env = dict(GITHUB_SHA=sha, GITHUB_RUN_ID="101", GITHUB_RUN_ATTEMPT="1")
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / name for name in ("debug/app-debug.apk", "androidTest/debug/app-debug-androidTest.apk")]
+            for apk in paths:
+                apk.parent.mkdir(parents=True); apk.write_bytes(b"fake apk bytes")
+            original = pilot.build_subject(env, tmp)
+            self.assertEqual(sha, original["sha"])
+            self.assertNotEqual(original, pilot.build_subject(dict(env, GITHUB_RUN_ATTEMPT="2"), tmp))
+            paths[0].write_bytes(b"altered")
+            self.assertNotEqual(original["sha256"], pilot.build_subject(env, tmp)["sha256"])
+            with self.assertRaises(ValueError):
+                pilot.build_subject(dict(env, GITHUB_SHA="0" * 40), tmp)
+
+    def test_terminal_positive_and_fail_closed_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {key:"2" * 40 for key in ("BASE_SHA","HEAD_SHA","GITHUB_SHA")}
+            env.update(GITHUB_RUN_ID="101", GITHUB_RUN_ATTEMPT="1",
+                       PILOT_TRACE=str(root/"trace"), PILOT_VERDICT=str(root/"verdict"),
+                       GITHUB_STEP_SUMMARY=str(root/"summary"), EMULATOR_OUTCOME="success")
+            positive = dict(sdk=26, suite="candidate", executed_methods=1, scenarios=pilot.EXPECTED.copy())
+            trace = ["device-suite candidate:26","case offline-long PIXELS_CLOCK","INSTRUMENTATION_CODE: -1"]
+            (root/"trace").write_text("UNFILTERED_DATA\n"+json.dumps({"cache_protocol":trace+["UNFILTERED_DATA"]})+"\n")
+            def evidence(rc):
+                self.assertEqual(rc, pilot.report(env, root))
+                artifact = (root/"evidence.json").read_text(encoding="utf-8")
+                self.assertNotIn("UNFILTERED_DATA", artifact)
+                return json.loads(artifact)
+            (root/"verdict").write_text(json.dumps(positive))
+            got=evidence(0)
+            self.assertEqual(trace, got["protocol_events"])
+            self.assertEqual([pilot.METHOD], got["executed_methods"])
+            self.assertEqual("PREFIX_ONLY",got["scenarios"]["long-270MiB"])
+            for invalid in (dict(positive, sdk=19), dict(positive, suite="baseline"),
+                            dict(positive, executed_methods=True), dict(positive, scenarios={}),
+                            dict(positive, scenarios=dict(pilot.EXPECTED, **{"long-270MiB":"COMPLETE_HASH"}))):
+                (root/"verdict").write_text(json.dumps(invalid))
+                self.assertIsNone(evidence(1)["executed_methods"])
+            (root/"verdict").write_text(json.dumps(positive))
+            for outcome in ("failure","cancelled","skipped"):
+                env["EMULATOR_OUTCOME"]=outcome
+                self.assertNotEqual("PASS",evidence(1)["status"])

@@ -1,0 +1,165 @@
+"""Route one unsigned cache pilot and report its bounded on-device verdict (stdlib only)."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci_scope"))
+from plan import SHA, candidate
+
+JAVA = "com/RobinNotBad/BiliClient/"
+APP = "app/src/main/java/" + JAVA
+TEST = "app/src/androidTest/java/" + JAVA
+PILOT_FILES = {".github/workflows/ci.yml", "scripts/ci-isolate-emulator.sh",
+               "scripts/ui/cache_pilot.py", "scripts/ui/test_cache_pilot.py",
+               "scripts/ui/cache-verdict.py", "scripts/ui/test_cache_verdict.py",
+               "scripts/ui/run-long-cache-acceptance.sh", "scripts/ui/make-long-cache-fixture.sh"}
+BUILD_FILES = {"settings.gradle", "settings.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat",
+               "app/src/main/AndroidManifest.xml", "app/src/debug/AndroidManifest.xml",
+               "app/src/androidTest/AndroidManifest.xml"}
+# The pilot exercises DownloadService through its real storage, HTTP, mux and playback
+# dependencies. Conservative for these shared modules; never infer coverage for other paths.
+DEPS = ("service/", "helper/sql/", "util/", "model/", "api/", "source/play/", "source/model/",
+        "activity/video/local/", "activity/player/", "BiliTerminal.")
+TESTS = ("service/Download", "service/dashqa/")
+METHOD = JAVA.replace("/", ".") + "service.DownloadCacheAcceptanceDeviceTest#realServicePersistsValidatedRangesAndRendersLongOfflineFile"
+HASH_CASES = ("short-default", "long-default", "long-explicit-on", "long-explicit-off",
+              "long-no-validator", "long-wrong206", "long-changed-representation")
+EXPECTED = {**dict.fromkeys(HASH_CASES, "COMPLETE_HASH"), "long-270MiB": "PREFIX_ONLY",
+            "offline-long": "PIXELS_CLOCK", "dash-cache": "MUX_PIXELS_CLOCK"}
+
+
+def select(paths):
+    for p in paths:
+        if (p in PILOT_FILES or p in BUILD_FILES or p.endswith((".gradle", ".gradle.kts")) or
+                p.startswith(("gradle/", "ijkplayer-java/", "app/libs/", "app/src/main/cpp/",
+                              "app/src/main/jniLibs/", "app/src/debug/java/", "scripts/ci_scope/")) or
+                (p.startswith(APP) and p[len(APP):].startswith(DEPS)) or
+                (p.startswith(TEST) and p[len(TEST):].startswith(TESTS))):
+            return "SELECTED"
+    return "NOT_SELECTED"
+
+
+def route(env):
+    if env.get("GITHUB_EVENT_NAME") != "pull_request":
+        return "NOT_APPLICABLE"
+    try:
+        base, head, merge = (env[k] for k in ("BASE_SHA", "HEAD_SHA", "GITHUB_SHA"))
+        paths = candidate(base, head, merge)
+        return select(paths) if paths else "UNVERIFIABLE"
+    except (KeyError, OSError, subprocess.CalledProcessError, ValueError):
+        # Fail only the pilot verification, not other existing UI lanes. Never
+        # proceed to an AVD on unverifiable input or quietly turn it into a pass.
+        return "UNVERIFIABLE"
+
+
+def verified(data):
+    if (not isinstance(data, dict) or data.get("sdk") != 26 or data.get("suite") != "candidate" or
+            type(data.get("executed_methods")) is not int or data["executed_methods"] != 1 or
+            data.get("scenarios") != EXPECTED):
+        raise ValueError("no complete API26 candidate verdict")
+    return EXPECTED
+
+
+def build_subject(env, directory):
+    """Compare APK bytes and actual checkout from this CI run/attempt, not just artifact names."""
+    root = Path(directory)
+    sha = env["GITHUB_SHA"]
+    run, attempt = (env[k] for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+    if not SHA.fullmatch(sha) or not all(re.fullmatch(r"[0-9]+", x) for x in (run, attempt)):
+        raise ValueError("invalid build subject")
+    def rev(revision):
+        return subprocess.check_output(["git", "rev-parse", "--verify", revision], text=True).strip()
+    if rev("HEAD") != sha:
+        raise ValueError("artifact checkout differs from the candidate")
+    result = {"schema": 1, "sha": sha, "tree": rev("HEAD^{tree}"), "run_id": run, "attempt": attempt,
+              "sha256": {}}
+    for apk in ("debug/app-debug.apk", "androidTest/debug/app-debug-androidTest.apk"):
+        digest = hashlib.sha256()
+        with (root / apk).open("rb") as fp:
+            while chunk := fp.read(1 << 20):
+                digest.update(chunk)
+        result["sha256"][apk] = digest.hexdigest()
+    return result
+
+
+def report(env, directory):
+    # Publish only numeric IDs/SHAs, fixed case codes, elapsed times and a
+    # whitelisted diagnostic event list. Never upload unfiltered adb output.
+    report_dir = Path(directory)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    subject = {k: env.get(k) for k in ("BASE_SHA", "HEAD_SHA", "GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")}
+    if not all(SHA.fullmatch(subject[k] or "") for k in ("BASE_SHA","HEAD_SHA","GITHUB_SHA")) or not all(
+            re.fullmatch(r"[0-9]+", subject[k] or "") for k in ("GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT")):
+        raise ValueError("missing run subject")
+    started = env.get("PILOT_STARTED", "")
+    elapsed = int(time.time()) - int(started) if started.isdigit() else None
+    state = "NOT_RUN" if env.get("EMULATOR_OUTCOME") in ("skipped", "") else "NO_VERIFIED_VERDICT"
+    payload = {"schema": 1, "subject": subject, "status": state, "target_device": "API26 default x86; emulator",
+               "elapsed_seconds_after_checkout": elapsed, "executed_methods": None, "scenarios": {}}
+    if env.get("EMULATOR_OUTCOME") == "success":
+        try:
+            raw = Path(env["PILOT_VERDICT"]).read_text(encoding="utf-8")
+            scenarios = verified(json.loads(raw))
+        except (KeyError, OSError, ValueError):
+            pass
+        else:
+            payload.update(status="PASS", measured_sdk=26, executed_methods=[METHOD], scenarios=scenarios)
+    # Exact terminal event codes only (the parser already redacts remote details).
+    trace = Path(env["PILOT_TRACE"])
+    allowed = set()
+    allowed.update("case " + k + " " + v for k, v in EXPECTED.items())
+    allowed.update(("device-suite candidate:26",
+                    "INSTRUMENTATION_FAILED failure-detail-redacted", "INSTRUMENTATION_ABORTED failure-detail-redacted"))
+    logs = []
+    if trace.is_file():
+        with trace.open(errors="replace") as fp:
+            for line in fp:
+                if not line.startswith('{"cache_protocol":'):
+                    continue
+                try:
+                    events = json.loads(line)["cache_protocol"]
+                except (KeyError, ValueError, TypeError):
+                    continue
+                if not isinstance(events, list):
+                    continue
+                logs.extend(x for x in events if isinstance(x, str) and
+                            (x in allowed or re.fullmatch(r"INSTRUMENTATION_(?:STATUS_)?CODE: -?[0-9]{1,3}", x)))
+    payload["protocol_events"] = logs[:60]
+    (report_dir / "evidence.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        print("## API26 cache pilot · " + payload["status"], file=summary)
+        print(f"Tested `{subject['GITHUB_SHA']}`; elapsed from checkout: {elapsed}s. ", file=summary)
+        if payload["status"] == "PASS":
+            print(f"1 method; seven complete-hash cases; 270 MiB is **prefix only**, not a completed download. "
+                  "Offline playback pixels/clock and muxed DASH pixels/clock verified (synthetic media).", file=summary)
+        else:
+            print("No validated terminal success. Inspect failed Actions step and redacted protocol events; "
+                  "do not count scenarios as passing.", file=summary)
+        print("No API19/21, hardware, signed Release, or production CDN evidence.", file=summary)
+    return 0 if payload["status"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["select"]:
+        decision = route(os.environ)
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("decision=" + decision, file=output)
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            print("API26 cache pilot: " + decision + " (planning only; no device evidence here).", file=summary)
+    elif len(sys.argv) == 3 and sys.argv[1] in ("write-subject", "verify-subject"):
+        directory = Path(sys.argv[2])
+        receipt = directory / "ci-debug-subject.json"
+        subject = build_subject(os.environ, directory)
+        if sys.argv[1] == "write-subject":
+            receipt.write_text(json.dumps(subject, indent=2) + "\n", encoding="utf-8")
+        elif json.loads(receipt.read_text(encoding="utf-8")) != subject:
+            raise SystemExit("wrong candidate, runner attempt or APK bytes; re-run all jobs")
+    elif len(sys.argv) == 3 and sys.argv[1] == "report":
+        raise SystemExit(report(os.environ, sys.argv[2]))
+    else:
+        raise SystemExit("usage: cache_pilot.py select | {write-subject,verify-subject,report} DIRECTORY")
