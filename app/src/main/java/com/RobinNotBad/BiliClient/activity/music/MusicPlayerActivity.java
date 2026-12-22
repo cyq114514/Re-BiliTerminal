@@ -301,8 +301,9 @@ public class MusicPlayerActivity extends BaseActivity {
                     togglePlayMode();
                     setRoundPage(0);
                 }));
+        int percent = RoundSystemVolume.currentPercent();
         items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "音量",
-                RoundSystemVolume.currentPercent() + "%",
+                percent < 0 ? "—" : percent + "%",
                 () -> {
                     setRoundPage(0);
                     RoundPlayerUi.showVolumeDialog(this);
@@ -342,7 +343,7 @@ public class MusicPlayerActivity extends BaseActivity {
         int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RoundPlayerUi.CrownTarget.VOLUME);
         if (steps == 0) return;
         int percent = RoundSystemVolume.stepLevels(steps);
-        if (percent < 0) percent = RoundSystemVolume.currentPercent();
+        if (percent < 0) return;
         if (volumeOverlay != null) volumeOverlay.onSteps(steps, percent);
     }
 

@@ -1,7 +1,6 @@
 package com.RobinNotBad.BiliClient.util;
 
 import android.content.Context;
-import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.KeyEvent;
@@ -34,7 +33,6 @@ public final class VolumeKeyHelper {
 
     private final Context context;
     private final Host host;
-    private final AudioManager audioManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean panelOpening = false;
     private boolean panelOpened = false;
@@ -44,7 +42,6 @@ public final class VolumeKeyHelper {
     public VolumeKeyHelper(Context context, Host host) {
         this.context = context;
         this.host = host;
-        this.audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
         //必须在构造器里初始化：字段初始化式里读 final 字段会报"可能尚未初始化"
         this.longPress = () -> {
             if (!panelOpening) return;
@@ -99,45 +96,19 @@ public final class VolumeKeyHelper {
     }
 
     private void step(int dir) {
-        if (audioManager == null) {
-            if (host != null) host.showVolumePercent(0);
-            return;
-        }
-        int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        int now = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-        int next = Math.max(0, Math.min(max, now + dir));
-        try {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
-        } catch (Throwable ignored) {
-        }
-        int percent = max > 0 ? Math.round(next * 100f / max) : 0;
-        if (host != null) host.showVolumePercent(percent);
+        int percent = stepSystemVolume(context, dir);
+        if (percent >= 0 && host != null) host.showVolumePercent(percent);
     }
 
-    /**
-     * 供界面上的音量按钮调用：调一档系统音量。
-     *
-     * @return 调整后的百分比；取不到 AudioManager 时返回 -1
-     */
+    /** 供界面按钮与实体键共用。无法读取或确认写入系统媒体音量时返回 -1，不提示成功。 */
     public static int stepSystemVolume(Context context, int dir) {
-        if (context == null) return -1;
-        AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-        if (am == null) return -1;
-        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        int now = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-        int next = Math.max(0, Math.min(max, now + dir));
-        try {
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
-        } catch (Throwable ignored) {
-        }
-        return max > 0 ? Math.round(next * 100f / max) : 0;
+        MediaStreamVolume result = MediaStreamVolume.step(context, dir);
+        return result == null ? -1 : result.percent();
     }
 
-    /** 需要时把系统音量百分比读出来（面板标题等处用得到） */
+    /** 系统音量百分比；服务不可用时返回 -1，不等同于静音。 */
     public int currentPercent() {
-        if (audioManager == null) return 0;
-        int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        int now = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-        return max > 0 ? Math.round(now * 100f / max) : 0;
+        MediaStreamVolume result = MediaStreamVolume.read(context);
+        return result == null ? -1 : result.percent();
     }
 }
