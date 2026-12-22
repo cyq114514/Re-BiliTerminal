@@ -14,6 +14,8 @@ import com.RobinNotBad.BiliClient.activity.GetIntentActivity;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.CrashReportUtil;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -122,10 +124,14 @@ public final class MusicDeviceAcceptance {
         SharedPreferences prefs=ctx.getSharedPreferences("default",Context.MODE_PRIVATE);
         java.util.Map<String,?> prior=prefs.getAll();
         try {
+            check(prefs.getBoolean("crash_report_notice_v2", false)
+                    && !CrashReportUtil.isEnabled()
+                    && !prefs.getBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, true),
+                    "expected pre-launch offline fixture opt-out, not a first-run permission dialog");
             check(prefs.edit().putFloat("player_volume_gain", 41f)
                     .putInt("ui_rotatory_sensitivity", 100).putBoolean("ui_rotatory_enable", true)
                     .putFloat("dpi", 1.8f)
-                    .putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED,true)
+                    .putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED,true)
                     .putBoolean(ScreenProfile.KEY_ROUND_ENABLED,round)
                     .putString(ScreenProfile.KEY_MODE,round?"round":"square").commit(),"save shape");
             ctx.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("bilibili://music/detail/123456"))
@@ -172,7 +178,19 @@ public final class MusicDeviceAcceptance {
                     a.onBackPressed(); check(a.findViewById(R.id.pagePlay).isShown() && !a.isFinishing(),"more -> play");
                 }else check(a.findViewById(R.id.btnPlay) instanceof android.widget.TextView,"square controls");
             });
-            AudioGainDeviceChecks.run(inst, round, prefs, ctx);
+            try {
+                AudioGainDeviceChecks.run(inst, round, prefs, ctx);
+            } catch (Exception | AssertionError e) {
+                // Only the offline fixture window of a disposable debug emulator.
+                android.graphics.Bitmap screenshot = inst.getUiAutomation().takeScreenshot();
+                if (screenshot != null) {
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(
+                            new File(ctx.getFilesDir(), "gain-failure-" + shape + ".png"))) {
+                        screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+                    } finally { screenshot.recycle(); }
+                }
+                throw e;
+            }
             check(first.get() >= 2 && second.get() >= 2 && leaks.get() == 0, "second song fallback/privacy");
             return String.format(Locale.ROOT,"PASS AU api=%d shape=%s first=403 fallback=true clockMs=%d credentials=0 gain=41:42 cache=true next=true",api,shape,clock);
         } finally {
@@ -181,7 +199,7 @@ public final class MusicDeviceAcceptance {
             SharedPreferences.Editor e=prefs.edit();
             for(String key:new String[]{ScreenProfile.KEY_ROUND_ENABLED,ScreenProfile.KEY_MODE,
                     "player_volume_gain", "ui_rotatory_enable", "ui_rotatory_sensitivity", "dpi",
-                    com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED}){
+                    SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED}){
                 Object v=prior.get(key);if(v instanceof Boolean)e.putBoolean(key,(Boolean)v);
                 else if(v instanceof Integer)e.putInt(key,(Integer)v);
                 else if(v instanceof Float)e.putFloat(key,(Float)v);

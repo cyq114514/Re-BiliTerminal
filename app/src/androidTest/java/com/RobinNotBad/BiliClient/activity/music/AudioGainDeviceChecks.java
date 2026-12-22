@@ -79,6 +79,7 @@ final class AudioGainDeviceChecks {
         int[] xy = new int[2];
         ui(inst, () -> {
             require(v != null && v.isShown() && v.isEnabled(), "control not shown");
+            require(v.hasWindowFocus(), "different window has input focus for " + v.getId());
             v.requestRectangleOnScreen(new Rect(0, 0, v.getWidth(), v.getHeight()), true);
         });
         inst.waitForIdleSync();
@@ -92,6 +93,8 @@ final class AudioGainDeviceChecks {
                     "touch rectangle too small/clipped: " + rect + " id=" + v.getId());
             v.getLocationOnScreen(xy);
             xy[0] += x; xy[1] += y;
+            android.util.Log.i("AU-QA", "touch id=" + v.getId() + " xy=" + xy[0] + "," + xy[1]
+                    + " visible=" + rect + " size=" + v.getWidth() + "x" + v.getHeight() + " hold=" + hold);
         });
         long down = SystemClock.uptimeMillis();
         for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
@@ -113,7 +116,7 @@ final class AudioGainDeviceChecks {
             Field f = owner.getDeclaredField("fineGainDialog");
             f.setAccessible(true);
             dlg[0] = (Dialog) f.get(a);
-            require(dlg[0] != null && dlg[0].isShowing(), "wrong gain dialog");
+            require(dlg[0] != null && dlg[0].isShowing(), "wrong gain dialog from " + owner.getSimpleName() + " entry=" + button);
         });
         inst.waitForIdleSync();
         ui(inst, () -> {

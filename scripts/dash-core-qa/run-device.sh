@@ -24,6 +24,19 @@ server=$!
 for i in {1..25}; do curl -fsS --connect-timeout 1 --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/video.mp4 >/dev/null && break; sleep .5; done
 curl -fsS --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/audio.mp4 >/dev/null
 adb install -r "$debug";adb install -r "$tests"
+# Fresh debug guest only: set a test decision BEFORE the first Application.onCreate.
+# The verified dual-stack fence was installed before either APK; prefs are defense in depth.
+cat > "$priv/privacy.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<map>
+  <boolean name="crash_report_enabled_v2" value="false"/>
+  <boolean name="usage_stats_enabled_v2" value="false"/>
+  <boolean name="crash_report_notice_v2" value="true"/>
+</map>
+XML
+adb push "$priv/privacy.xml" /data/local/tmp/au-privacy.xml >/dev/null
+adb shell "run-as $dp sh -c 'test ! -e shared_prefs/default.xml && mkdir -p shared_prefs && cp /data/local/tmp/au-privacy.xml shared_prefs/default.xml && chmod 600 shared_prefs/default.xml'"
+adb shell "run-as $dp cat shared_prefs/default.xml" | tr -d '\r' | diff - "$priv/privacy.xml"
 readarray -t spec < <(python3 - "$out/fixture.json" <<'PY'
 import json,sys
 x=json.load(open(sys.argv[1]))
@@ -46,6 +59,7 @@ adb shell wm size 240x240
 adb shell wm density 160
 adb shell wm size | grep -F 240x240
 adb shell wm density | grep -E ': 160'
+au_failed=0
 for shape in square round; do
     adb logcat -c
     if ! adb shell am instrument -w -e musicFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
@@ -57,11 +71,13 @@ for shape in square round; do
         > "$out/au-$shape-logcat.txt"
     if ! grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"; then
         tail -100 "$out/au-$shape-logcat.txt"
-        exit 1
+        adb pull "/data/data/$dp/files/gain-failure-$shape.png" "$out/" || true
+        au_failed=1
     fi
 done
 adb shell wm size "${old_size:-reset}"
 adb shell wm density "${old_density:-reset}"
+test "$au_failed" -eq 0
 # Real ordinary-UGC PlayerActivity on the pre-Marshmallow native single-file path.
 if [[ "$api" == 19 || "$api" == 21 ]]; then
     ffmpeg -nostdin -loglevel error -i "$priv/media/video.mp4" -i "$priv/media/audio.mp4" -map 0:v -map 1:a \
