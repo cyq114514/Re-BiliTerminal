@@ -18,6 +18,15 @@ vc = importlib.util.module_from_spec(module)
 module.loader.exec_module(vc)
 
 
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def suite(cases, *, n=2, errors=0, failures=0, skipped=0):
+    return (f'<testsuite tests="{n}" errors="{errors}" failures="{failures}" skipped="{skipped}">' +
+            cases + '</testsuite>')
+
+
 def put(path, obj):
     path.write_text(json.dumps(obj), encoding="utf-8")
 
@@ -31,9 +40,10 @@ class ContractTest(unittest.TestCase):
         d = {"profile":"test-watch", "api":30, "abi":"x86", "shape":"native-round", "width":80,
              "height":80, "dpi":160, "ui_scale":150, "font_scale":100, "locale":"zh-CN",
              "system_image":"synthetic-v1", "fixture":"fixture-v1"}
-        self.contract = {"schema":1, "baseline_sha":"a"*40, "baseline_run":"123", "device":d, "pages":{}}
+        self.contract = {"schema":1, "baseline":None, "device":d, "pages":{}}
         self.args = SimpleNamespace(contract=self.root/"contract.json", baseline=self.base,
-                                    candidate=self.candidate, head="b"*40, run="456", mode="required")
+                                    candidate=self.candidate, head="b"*40, run="456", attempt=1,
+                                    job="891", sample="round-morning", receipt_sha256=None, mode="required")
         for folder, sha, run in [(self.base, "a"*40, "123"), (self.candidate, "b"*40, "456")]:
             folder.mkdir()
             captures = {}
@@ -46,9 +56,17 @@ class ContractTest(unittest.TestCase):
                 self.contract["pages"][name] = {"sha256":captures[name], "test":"Fixture#"+name,
                     "tolerance":2, "max_changed":100, "masks":[{"rect":[0,0,8,4],"reason":"clock"}],
                     "controls":{"action":{"rect":[8,20,18,31],"max_changed":3}}}
-            put(folder/"evidence.json", {"schema":1,"run":run,"sha":sha,"device":d,"captures":captures})
-            (folder/"results.xml").write_text('<testsuite><testcase classname="Fixture" name="reply"/>'
-                                             '<testcase classname="Fixture" name="other"/></testsuite>')
+            xml = folder/"results.xml"
+            xml.write_text(suite('<testcase classname="Fixture" name="reply"/>'
+                                 '<testcase classname="Fixture" name="other"/>'))
+            origin = {"run":run,"sha":sha,"attempt":1,"job":"891" if folder==self.candidate else "831",
+                      "sample":"round-morning"}
+            put(folder/"evidence.json", dict(origin,schema=1,device=d,captures=captures,junit_sha256=digest(xml)))
+            receipt = digest(folder/"evidence.json")
+            if folder == self.candidate:
+                self.args.receipt_sha256 = receipt
+            else:
+                self.contract["baseline"] = dict(origin,receipt_sha256=receipt)
         put(self.args.contract, self.contract)
 
     def mutate(self, fn, folder=None):
@@ -57,6 +75,11 @@ class ContractTest(unittest.TestCase):
         obj = json.loads(path.read_text())
         fn(obj)
         put(path,obj)
+        if folder == self.candidate:
+            self.args.receipt_sha256 = digest(path)
+        else:
+            self.contract["baseline"]["receipt_sha256"] = digest(path)
+            put(self.args.contract,self.contract)
 
     def rehash(self, name="reply", folder=None):
         folder = folder or self.candidate
@@ -144,20 +167,76 @@ class ContractTest(unittest.TestCase):
         self.expect("INCOMPARABLE")
 
     def test_duplicate_json_receipt(self):
-        (self.candidate/"evidence.json").write_text('{"schema":1,"schema":1}')
-        self.expect("INVALID_EVIDENCE")
+        receipt = self.candidate/"evidence.json"
+        receipt.write_text('{"schema":1,"schema":1}')
+        self.args.receipt_sha256 = digest(receipt)
+        self.assertIn("duplicate JSON key", self.expect("INVALID_EVIDENCE")["reason"])
+
+    def xml(self, data, repin=True):
+        path = self.candidate/"results.xml"
+        path.write_text(data)
+        if repin:
+            self.mutate(lambda e:e.update(junit_sha256=digest(path)))
 
     def test_skipped_failed_missing_junit(self):
-        xml = self.candidate/"results.xml"
-        for testcase, status in [('<testcase classname="Fixture" name="reply"><skipped/></testcase>',"SKIPPED"),
-                                 ('<testcase classname="Fixture" name="reply" status="notrun"/>',"SKIPPED"),
-                                 ('<testcase classname="Fixture" name="reply"><failure/></testcase>',"TEST_FAILED"),
-                                 ('<testcase classname="Fixture" name="unrelated"/>',"NOT_EXECUTED"),
-                                 ('',"NOT_EXECUTED")]:
-            xml.write_text("<testsuite>"+testcase+"</testsuite>")
+        for test, count, status in [('<skipped/>', {"skipped":1}, "SKIPPED"),
+                                    ('<failure/>', {"failures":1}, "TEST_FAILED"),
+                                    ('<error/>', {"errors":1}, "TEST_FAILED")]:
+            self.xml(suite('<testcase classname="Fixture" name="reply">'+test+'</testcase>',n=1,**count))
             self.expect(status)
-        xml.write_text('<testsuite><testcase classname="Fixture" name="reply"/>'
-                       '<testcase classname="Fixture" name="reply"/></testsuite>')
+        self.xml(suite('<testcase classname="Fixture" name="unrelated"/>',n=1))
+        self.expect("NOT_EXECUTED")
+        self.xml(suite('',n=0))
+        self.expect("NOT_EXECUTED")
+        self.xml(suite('<testcase classname="Fixture" name="reply"/>'*2))
+        self.expect("INVALID_EVIDENCE")
+
+    def test_failed_or_unknown_case_status_never_passes(self):
+        for value, status in [("failed","TEST_FAILED"),("notexecuted","SKIPPED"),("notrun","SKIPPED"),
+                              ("pending","NOT_EXECUTED")]:
+            self.xml(suite('<testcase classname="Fixture" name="reply" status="'+value+'"/>',n=1))
+            self.expect(status)
+        self.xml(suite('<testcase classname="Fixture" name="reply" result="failed"/>',n=1))
+        self.expect("INVALID_EVIDENCE")
+
+    def test_android_emitter_shape_and_counters(self):
+        s = suite('<properties><property name="device.sdk" value="30"/></properties>'
+                  '<testcase classname="Fixture" name="reply" time="0.1"/>'
+                  '<testcase classname="Fixture" name="other"/>')
+        self.xml('<testsuites>'+s+'</testsuites>')
+        self.expect("MATCH","PASS")
+
+    def test_suite_setup_error_and_stale_or_broken_aggregates(self):
+        rows = '<testcase classname="Fixture" name="reply"/><testcase classname="Fixture" name="other"/>'
+        for xml in [suite('<error message="setup"/>'+rows),suite(rows, errors=1),suite(rows, n=3),
+                    '<testsuite>'+rows+'</testsuite>', '<testsuites errors="1">'+suite(rows)+'</testsuites>',
+                    suite(rows).replace('<testsuite ','<testsuite status="failed" '),
+                    suite(rows).replace('name="other"/>','name="other"><unknown/></testcase>')]:
+            self.xml(xml)
+            self.expect("INVALID_EVIDENCE")
+
+    def test_stale_xml_or_receipt_and_wrong_attempt_job_sample(self):
+        self.xml(suite('<testcase classname="Fixture" name="reply"/>'
+                       '<testcase classname="Fixture" name="other" time="1"/>'), repin=False)
+        self.expect("INVALID_EVIDENCE")
+        self.mutate(lambda e:e.update(junit_sha256=digest(self.candidate/"results.xml")))
+        for key, wrong in [("attempt",2),("job","832"),("sample","other-sample")]:
+            old = getattr(self.args,key)
+            setattr(self.args,key,wrong)
+            self.expect("INCOMPARABLE")
+            setattr(self.args,key,old)
+        self.args.receipt_sha256="3"*64
+        self.expect("INVALID_EVIDENCE")
+
+    def test_symlinked_evidence_and_ancestors_fail(self):
+        p = self.root/"aliased"
+        p.symlink_to(self.candidate, target_is_directory=True)
+        self.args.candidate=p
+        self.expect("INVALID_EVIDENCE")
+        self.args.candidate=self.candidate
+        xml=self.candidate/"results.xml"
+        xml.unlink()
+        xml.symlink_to(self.base/"results.xml")
         self.expect("INVALID_EVIDENCE")
 
     def test_missing_dependency(self):
@@ -171,7 +250,7 @@ class ContractTest(unittest.TestCase):
         self.expect("NO_BASELINE","NOT_REQUIRED")
         self.args.mode="required"
         self.args.baseline=self.base
-        self.contract.update(baseline_run=None, baseline_sha=None)
+        self.contract["baseline"]=None
         for spec in self.contract["pages"].values():
             spec["sha256"] = None
         put(self.args.contract,self.contract)
@@ -179,7 +258,8 @@ class ContractTest(unittest.TestCase):
 
     def test_cli_status_not_silent(self):
         cmd=[sys.executable,str(SCRIPT),"--contract",str(self.args.contract),"--candidate",
-             str(self.candidate),"--head",self.args.head,"--run",self.args.run]
+             str(self.candidate),"--head",self.args.head,"--run",self.args.run,"--attempt","1",
+             "--job",self.args.job,"--sample",self.args.sample,"--receipt-sha256",self.args.receipt_sha256]
         for mode,code,gate in [("report",0,"NOT_REQUIRED"),("required",1,"FAIL")]:
             p=subprocess.run(cmd+["--mode",mode],capture_output=True,text=True,check=False)
             self.assertEqual((p.returncode,json.loads(p.stdout)["gate"]),(code,gate))

@@ -38,15 +38,20 @@ def unique(pairs):
 
 
 def read_bytes(path, limit):
-    check(not path.is_symlink() and path.is_file(), "missing/unsafe file: " + path.name)
+    check(".." not in path.parts and not any(p.is_symlink() for p in (path, *path.absolute().parents)),
+          "symlink or traversal in evidence path")
+    check(path.is_file(), "missing/unsafe file: " + path.name)
     with path.open("rb") as f:
         data = f.read(limit + 1)
     check(0 < len(data) <= limit, "empty/oversized file: " + path.name)
     return data
 
 
-def read_json(path):
-    return json.loads(read_bytes(path, 256 * 1024), object_pairs_hook=unique)
+def read_json(path, digest=None):
+    data = read_bytes(path, 256 * 1024)
+    if digest is not None:
+        check(hashlib.sha256(data).hexdigest() == digest, "receipt differs from trusted digest")
+    return json.loads(data, object_pairs_hook=unique)
 
 
 def integer(x, lo, hi):
@@ -81,12 +86,20 @@ def intersects(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def provenance(p):
+    check(isinstance(p, dict) and matches(SHA, p["sha"]) and matches(r"[1-9][0-9]*", p["run"])
+          and integer(p["attempt"], 1, 100000) and matches(r"[1-9][0-9]*", p["job"])
+          and matches(ID, p["sample"]) and matches(DIGEST, p["receipt_sha256"]),
+          "invalid pinned run/attempt/job/sample/receipt identity")
+    return p
+
+
 def contract_at(path):
     c = read_json(path)
     check(c["schema"] == 1 and type(c["schema"]) is int, "unsupported contract")
-    unapproved = c["baseline_sha"] is None and c["baseline_run"] is None
-    check(unapproved or (matches(SHA, c["baseline_sha"]) and matches(r"[1-9][0-9]*", c["baseline_run"])),
-          "partially configured or invalid baseline")
+    unapproved = c["baseline"] is None
+    if not unapproved:
+        provenance(c["baseline"])
     d = device(c["device"])
     pages = c["pages"]
     check(isinstance(pages, dict) and 1 <= len(pages) <= 32, "empty/oversized page list")
@@ -117,33 +130,76 @@ def contract_at(path):
     return c
 
 
-def cases(path):
+def cases(path, digest):
     data = read_bytes(path, 2 * 1024 * 1024)
+    check(matches(DIGEST, digest) and hashlib.sha256(data).hexdigest() == digest,
+          "JUnit bytes do not match capture receipt")
     data = data.decode("utf-8-sig")
     check("\x00" not in data and "<!DOCTYPE" not in data and "<!ENTITY" not in data,
           "expected plain UTF-8 JUnit XML")
     root = ET.fromstring(data)
-    check(root.tag in ("testsuites","testsuite"), "not JUnit XML")
+    suite = root
+    if root.tag == "testsuites":
+        check(len(root) == 1, "require one complete device suite")
+        suite = root[0]
+    check(suite.tag == "testsuite", "not device JUnit XML")
     results = {}
-    for test in root.iter("testcase"):
-        key = test.get("classname","") + "#" + test.get("name","")
+    counts = {"tests":0, "errors":0, "failures":0, "skipped":0}
+    for test in suite:
+        if test.tag == "properties":
+            check(all(p.tag == "property" and not len(p) for p in test), "unexpected suite properties")
+            continue
+        if test.tag in ("system-out","system-err"):
+            check(not len(test), "unexpected contents in suite diagnostics")
+            continue
+        check(test.tag == "testcase", "unexpected suite result/setup failure: " + test.tag)
+        check(not (set(test.attrib) - {"classname","name","time","status"}), "unsupported testcase attributes")
+        classname, name = test.get("classname",""), test.get("name","")
+        check(classname and name and "#" not in classname and "#" not in name, "missing/invalid testcase ID")
+        key = classname + "#" + name
         check(key not in results, "duplicate testcase: " + key)
-        skipped = test.find("skipped") is not None or test.get("status", "").lower() in (
-            "notrun", "skipped", "disabled")
-        results[key] = ("FAILED" if test.find("failure") is not None or test.find("error") is not None
-                        else "SKIPPED" if skipped else "PASSED")
+        counts["tests"] += 1
+        states = []
+        for child in test:
+            if child.tag in ("error","failure","skipped"):
+                states.append(child.tag)
+            else:
+                check(child.tag in ("system-out","system-err") and not len(child), "unsupported testcase outcome")
+        check(len(states) <= 1, "conflicting testcase outcomes")
+        state = (test.get("status") or "").lower()
+        if state not in ("","passed","success"):
+            if state in ("failed","failure","error"):
+                raise Issue("TEST_FAILED", key + ": " + state)
+            raise Issue("SKIPPED" if state in ("notrun","notexecuted","disabled","skipped")
+                        else "NOT_EXECUTED", key + ": non-pass status")
+        if states:
+            check(not state, "explicit pass conflicts with result")
+            counts[{"failure":"failures","error":"errors","skipped":"skipped"}[states[0]]] += 1
+        results[key] = ("PASSED" if not states else "SKIPPED" if states[0] == "skipped" else "FAILED")
     check(bool(results), "no testcases", "NOT_EXECUTED")
+    for node in ((root, suite) if root is not suite else (suite,)):
+        check((node.get("status") or "").lower() in ("","passed","success")
+              and not (set(node.attrib) - {"name","time","timestamp","hostname","id","package",
+                                            "status","tests","failures","errors","skipped"}),
+              "unsupported suite outcome/attributes")
+        for key, value in counts.items():
+            # Aggregate wrapper counts may be omitted; concrete suite counters are mandatory.
+            if node is suite or key in node.attrib:
+                check(node.get(key) == str(value), "invalid/inconsistent JUnit " + key)
+    check(not counts["errors"] and not counts["failures"], "device suite failed", "TEST_FAILED")
     return results
 
 
-def evidence(directory, contract, sha, run, baseline):
+def evidence(directory, contract, origin, baseline):
     from PIL import Image
     check(directory.is_dir(), "evidence directory absent")
-    e = read_json(directory / "evidence.json")
+    e = read_json(directory / "evidence.json", origin["receipt_sha256"])
     check(type(e["schema"]) is int and e["schema"] == 1, "unsupported evidence schema")
-    check(e["sha"] == sha and e["run"] == run, "SHA/run mismatch", "INCOMPARABLE")
+    check(all(e[k] == origin[k] and type(e[k]) is type(origin[k])
+              for k in ("sha","run","attempt","job","sample")),
+          "SHA/run/attempt/job/sample mismatch", "INCOMPARABLE")
     check(device(e["device"]) == contract["device"], "device/fixture mismatch", "INCOMPARABLE")
-    tests = cases(directory / "results.xml")
+    tests = cases(directory / "results.xml", e["junit_sha256"])
     captures = e["captures"]
     check(isinstance(captures, dict) and set(captures) == set(contract["pages"]),
           "capture list differs from required pages")
@@ -206,13 +262,14 @@ def compare(contract, baseline, candidate):
 def run(args):
     try:
         c = contract_at(args.contract)
-        check(matches(SHA, args.head) and matches(r"[1-9][0-9]*", args.run), "invalid candidate SHA/run")
-        current = evidence(args.candidate, c, args.head, args.run, False)
-        if c["baseline_sha"] is None or args.baseline is None or not args.baseline.exists():
+        current_origin = provenance(dict(sha=args.head, run=args.run, attempt=args.attempt, job=args.job,
+                                         sample=args.sample, receipt_sha256=args.receipt_sha256))
+        current = evidence(args.candidate, c, current_origin, False)
+        if c["baseline"] is None or args.baseline is None or not args.baseline.exists():
             raise Issue("NO_BASELINE", "reviewed baseline evidence absent")
         check(args.baseline.resolve() != args.candidate.resolve(), "cannot compare a directory to itself")
-        check(args.run != c["baseline_run"], "candidate reuses the baseline run", "INCOMPARABLE")
-        old = evidence(args.baseline, c, c["baseline_sha"], c["baseline_run"], True)
+        check(args.run != c["baseline"]["run"], "candidate reuses the baseline run", "INCOMPARABLE")
+        old = evidence(args.baseline, c, c["baseline"], True)
         pages = compare(c, old, current)
         status = "MATCH" if all(p["match"] for p in pages.values()) else "DIFFERENT"
         report = {"status":status, "pages":pages}
@@ -222,7 +279,8 @@ def run(args):
         report = {"status":"NOT_EXECUTED", "reason":"Pillow unavailable"}
     except (OSError, ValueError, TypeError, KeyError, ET.ParseError, SyntaxError, struct.error) as e:
         report = {"status":"INVALID_EVIDENCE", "reason":type(e).__name__ + ": " + str(e)[:160]}
-    report.update({"mode":args.mode,"head":args.head,"run":args.run})
+    report.update({"mode":args.mode,"head":args.head,"run":args.run,"attempt":args.attempt,
+                   "job":args.job,"sample":args.sample,"receipt_sha256":args.receipt_sha256})
     # Evidence-only is a reporting job, never a positive gate, even when images match.
     report["gate"] = ("NOT_REQUIRED" if args.mode == "report" else
                       "PASS" if report["status"] == "MATCH" else "FAIL")
@@ -236,6 +294,10 @@ if __name__ == "__main__":
     p.add_argument("--candidate", type=Path, required=True)
     p.add_argument("--head", required=True)
     p.add_argument("--run", required=True, help="independently obtained candidate Actions run ID")
+    p.add_argument("--attempt", type=int, required=True)
+    p.add_argument("--job", required=True, help="numeric Actions job ID")
+    p.add_argument("--sample", required=True, help="expected capture group ID")
+    p.add_argument("--receipt-sha256", required=True, help="pinned by a trusted collector, not the input bundle")
     p.add_argument("--mode", choices=("report", "required"), default="report")
     report = run(p.parse_args())
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
