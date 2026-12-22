@@ -54,27 +54,17 @@ adb shell dumpsys battery unplug
 adb shell settings put secure doze_always_on 0
 adb shell settings put system ambient_enabled 0
 adb shell wm dismiss-keyguard
-  export UI_ARCH=x86 UI_API="$api" UI_TARGET="$target" UI_PROFILE="$profile" UI_AVD="$avd" UI_LABEL="$lane"
-  export UI_REPORT_DIR=ui-report UI_APK_DIR=pairs UI_ACCEPTANCE_RUN=true UI_ROUND=0
-  export UI_SHAPE=$shape UI_DEVICE_ID="$shape-watch"
-  if [[ $shape == round ]]; then UI_ROUND=1; fi
-  sed '/^QUALIFIED_CLASSES=()/,$d' scripts/ui/run-on-device.sh > "$RUNNER_TEMP/setup.sh"
-  source "$RUNNER_TEMP/setup.sh"
-  if [[ $api == 28 ]]; then
-    methods=(PrivateNicknameDeviceTest)
-  elif [[ $api == 30 ]]; then
-    methods=(PlayerResumeDeviceTest#qualityDialogsWorkUnderNativePlayerTheme)
-  else
-    exit 2
-  fi
-  failed=0
-  for m in "${methods[@]}"; do
-    adb logcat -c
-    rc=0
-    timeout 220 adb shell am instrument -w -r -e class "com.RobinNotBad.BiliClient.ui.$m" "${TEST_ARGS[@]}" \
-      "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" | tee "results/$m.txt" || rc=$?
-    adb logcat -d -s WearProbe:I | tee "results/$m-times.txt"
-    if [[ $rc != 0 ]] || ! grep -Fq 'OK (1 test)' "results/$m.txt" || grep -Eq 'INSTRUMENTATION_STATUS_CODE: -|FAILURES!!!' "results/$m.txt"; then failed=1; fi
-  done
-  check_network | tee -a isolation.txt
-  exit "$failed"
+adb shell input keyevent 82
+adb shell svc power stayon true
+adb install -t pairs/app-debug.apk | grep Success
+adb install -t pairs/app-debug-androidTest.apk | grep Success
+adb logcat -c
+testpkg="$app.test/androidx.test.runner.AndroidJUnitRunner"
+method=com.RobinNotBad.BiliClient.ui.DefaultGridBadgeAcceptance
+timeout 120 adb shell am instrument -w -r -e class "$method" "$testpkg" | tr -d '\r' | tee results/grid.txt
+adb logcat -d -s WearProbe:I | tee results/grid-observations.txt
+grep -Fx 'OK (1 test)' results/grid.txt
+grep -Fx "INSTRUMENTATION_STATUS: class=$method" results/grid.txt
+test "$(grep -c 'INSTRUMENTATION_STATUS_CODE: 0$' results/grid.txt)" = 1
+! grep -Eq 'INSTRUMENTATION_STATUS_CODE: -|FAILURES!!!' results/grid.txt || exit 1
+check_network | tee -a isolation.txt

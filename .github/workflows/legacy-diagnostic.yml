@@ -1,4 +1,4 @@
-name: Verify frame timing and dialog interaction
+name: Verify offline grid badges and read candidate XML
 on:
   push:
     branches: [test/legacy-compat-evidence]
@@ -9,19 +9,25 @@ concurrency: legacy-compat-diagnosis
 env:
   BASE: 73b8b8c0090345da854c289674d40d5df923c218
 jobs:
-  lint:
+  grid:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
         with:
+          path: code
           ref: ${{ env.BASE }}
           persist-credentials: false
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '17', cache: gradle}
-      - run: bash scripts/ci-prepare-sdk.sh
+      - run: cd code && bash scripts/ci-prepare-sdk.sh
       - run: |
           set -euo pipefail
+          cp -r scripts/compat-qa code/scripts/
+          cd code
+          cp scripts/compat-qa/DefaultGridBadgeAcceptance.java app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/
           test "$(git rev-parse HEAD)" = "$BASE"
           test ! -e local.properties
           cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
@@ -32,64 +38,112 @@ jobs:
             }
           }
           INIT
-          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:lintDebug
-      - name: Read lint counts and locations
-        if: always()
-        run: |
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET, collections
-          data=ET.parse('app/build/reports/lint-results-debug.xml').findall('issue')
-          print('INSPECT lint',collections.Counter(i.get('severity') for i in data))
-          for item in data:
-              loc=item.find("location")
-              import json
-              print("FINDING",json.dumps([item.get("severity"),item.get("id"),loc.get("file").split("/Re-BiliTerminal/")[-1],loc.get("line"),item.get("message")[:200]],ensure_ascii=False))
-          PY
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: main-lint
-          path: app/build/reports/lint-results-debug.*
-          retention-days: 10
-          if-no-files-found: error
-  wear:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {lane: probes-28-square, sha: 73b8b8c0090345da854c289674d40d5df923c218, run: 51041647523}
-          - {lane: probes-28-round, sha: 73b8b8c0090345da854c289674d40d5df923c218, run: 51041647523}
-          - {lane: probes-30-round, sha: 73b8b8c0090345da854c289674d40d5df923c218, run: 51041647523}
-    env:
-      BASE: ${{ matrix.sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false}
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false, ref: "${{ matrix.sha }}", path: code}
-      - uses: actions/download-artifact@v4
-        with:
-          name: Re-BiliTerminal-debug
-          github-token: ${{ github.token }}
-          run-id: ${{ matrix.run }}
-          path: ak
-      - run: |
-          set -euo pipefail
-          cp -r scripts/compat-qa code/scripts/
-          cd code
-          test "$(git rev-parse HEAD)" = "$BASE"
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
+          git diff --exit-code -- app/src/main
           mkdir pairs
-          cp ../ak/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
+          cp app/build/outputs/apk/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
           (cd pairs && sha256sum *.apk | tee SHA256SUMS)
-          timeout 1300 bash scripts/compat-qa/host.sh ${{ matrix.lane }}
+          timeout 1150 bash scripts/compat-qa/host.sh grid-28-square
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: evidence-${{ matrix.lane }}
+          name: grid-28-square
           path: |
             code/isolation.txt
             code/results/
             code/pairs/SHA256SUMS
           retention-days: 10
+          if-no-files-found: error
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51041647523
+          pattern: ui-report-*
+          path: data/51041647523
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51037302169
+          pattern: main-lint
+          path: data/51037302169
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51042087414
+          pattern: main-lint
+          path: data/51042087414
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51041647407
+          pattern: myspace-*
+          path: data/51041647407
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51041647432
+          pattern: recommend-cards-*
+          path: data/51041647432
+      - name: Read test results and allowlisted offline screenshots
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, xml.etree.ElementTree as ET,base64,hashlib
+          reports=sorted(Path('data').glob('*/*/status.json'))
+          for f in reports:
+              d=json.loads(f.read_text())
+              run=f.parts[1]
+              device=d['device_id']
+              print('QA_REVIEW',run,device,d['commit'],d['tests'],d['failures'],d['errors'],d['skipped'],len(d['screenshots']))
+              tests=list(ET.parse(next(f.parent.rglob('TEST-ui-smoke.xml'))).iter('testcase'))
+              for t in tests:
+                  print('QA_CASE',run,device,t.get('classname').split('.')[-1],t.get('name'),','.join(x.tag for x in t) or 'pass')
+                  for x in t:
+                      if x.tag in ('failure','error'):
+                          message=x.get('message','') + ' ' + (x.text or '')
+                          print('QA_FAIL',run,device,t.get('name'),message.replace('\n',' ')[:700])
+              assert len(tests)==d['tests']
+              for log in f.parent.rglob('*.txt'):
+                  if 'logcat' not in str(log):continue
+                  for line in log.read_text(errors='replace').splitlines():
+                      if 'WearProbe' in line and ('quality target=' in line or 'quality request' in line or 'feed t=' in line):print('QA_TRACE',run,device,line[:240])
+          assert len(reports)==2
+          from collections import Counter
+          for run,n,w in [('51037302169',28,1773),('51042087414',51,1779)]:
+              files=list(Path('data',run).rglob('lint-results-debug.xml'))
+              assert len(files)==1
+              f=files[0]
+              entries=ET.parse(f).findall("issue")
+              print("XML_SHA",run,hashlib.sha256(f.read_bytes()).hexdigest(),Counter(i.get('severity') for i in entries))
+              assert Counter(i.get('severity') for i in entries)=={'Error':n,'Warning':w}
+              for i in entries:
+                  if i.get("severity")=="Error":
+                      loc=i.find("location")
+                      print("AUDIT",run,i.get("id"),loc.get("file").split("/Re-BiliTerminal/")[-1],loc.get("line"),i.get("message")[:120])
+          for f in sorted(Path('data').glob('*/*/*.png')):
+              if f.name not in ('100.png','150.png','180.png','180-1.png','180-2.png'):continue
+              assert f.stat().st_size<120000
+              name=f.parent.name
+              raw=f.read_bytes()
+              assert raw.startswith(b'\x89PNG')
+              print('SHOT',name,f.name,hashlib.sha256(raw).hexdigest())
+              data=base64.b64encode(raw).decode()
+              for i in range(0,len(data),3600):print('PNG',name,f.name,i,data[i:i+3600])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-xml
+          path: |
+            data/*/*/status.json
+            data/*/*/TEST-ui-smoke.xml
+            data/*/*/ui-report/TEST-ui-smoke.xml
+          retention-days: 7
+          if-no-files-found: error
