@@ -98,22 +98,6 @@ public class SortSettingActivity extends BaseActivity {
             menuPreview = null;
         }
 
-        //A4：轮盘预览——样式跟随设置，拖动时随数据实时刷新（前 8 项=轮盘第一页）
-        menuPreview = findViewById(R.id.menu_preview);
-        if (menuPreview != null) {
-            int style = SharedPreferencesUtil.getInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0);
-            menuPreview.setStyle(style == 1 ? WheelMenuView.STYLE_FAN : WheelMenuView.STYLE_WHEEL);
-            menuPreview.setShowLabels(true);
-            menuPreview.setListener(new WheelMenuView.Listener() {
-                @Override public void onItemClick(String key) { /* 预览项不跳转 */ }
-                @Override public void onCancel() { }
-                @Override public void onSlotClick(int index, String key) {
-                    showSlotChooser(index);
-                }
-            });
-            refreshPreview();
-        }
-
         dragAdapter.setOnItemClickListener(new DragAdapter.OnItemClickListener() {
             @Override
             public void onItemClick(int position) {
@@ -134,57 +118,6 @@ public class SortSettingActivity extends BaseActivity {
                 refreshPreview();
             }
         });
-    }
-
-    /** A4：把当前排序的前 8 项刷进轮盘预览；纯展示，不参与点击跳转。 */
-    private void refreshPreview() {
-        if (menuPreview == null) return;
-        List<WheelMenuView.WheelItem> items = new ArrayList<>();
-        int max = Math.min(data.size(), WheelMenuView.BUTTON_COUNT);
-        for (int i = 0; i < max; i++) {
-            String display = data.get(i);
-            String key = displayKeyMap.get(display);
-            if (key == null) continue;
-            String full = MenuActivity.btnNames.containsKey(key)
-                    ? MenuActivity.btnNames.get(key).first : display;
-            items.add(new WheelMenuView.WheelItem(key, MenuActivity.qookieShortLabel(key, full),
-                    MenuActivity.menuIconRes(key)));
-        }
-        menuPreview.setItems(items);
-    }
-
-    /**
-     * 点击轮盘第 index 个槽位：弹出全部按钮的单选框，选中后把该按钮换到 index 位置，
-     * 从而不靠列表拖动也能改顺序。data 里的显示文本即按钮全名，与列表一一对应。
-     */
-    private void showSlotChooser(final int index) {
-        if (index < 0 || index >= data.size()) return;
-        final String[] labels = data.toArray(new String[0]);
-        new AdaptiveDialog.Builder(this)
-                .setTitle("选择第 " + (index + 1) + " 个位置的按钮")
-                .setSingleChoiceItems(labels, index, (dialog, which) -> {
-                    dialog.dismiss();
-                    if (applySlotChoice(data, index, which)) {
-                        if (recyclerViewRef != null && recyclerViewRef.getAdapter() != null)
-                            recyclerViewRef.getAdapter().notifyDataSetChanged();
-                        save();
-                        refreshPreview();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    /**
-     * 把 chosenIndex 位置的按钮换到 slotIndex 位置（纯函数，交换两个元素）。
-     * 越界或同一位置返回 false，不改动列表。供单测钉死。
-     */
-    static boolean applySlotChoice(List<String> list, int slotIndex, int chosenIndex) {
-        if (list == null || slotIndex < 0 || chosenIndex < 0
-                || slotIndex >= list.size() || chosenIndex >= list.size()) return false;
-        if (slotIndex == chosenIndex) return false;
-        Collections.swap(list, slotIndex, chosenIndex);
-        return true;
     }
 
     /** A4：把当前排序的前 8 项刷进轮盘预览；纯展示，不参与点击跳转。 */

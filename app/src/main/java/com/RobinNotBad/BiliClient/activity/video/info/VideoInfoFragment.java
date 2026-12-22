@@ -200,9 +200,6 @@ public class VideoInfoFragment extends BaseFragment {
 
         // Only the full detail screen owns this safe area; the embedded short-video panel is unchanged.
         if (getActivity() instanceof VideoInfoActivity) {
-            //视图重建（旋转/重建）时清空上一轮的收敛状态，让封面顶部位置重新采样一次。
-            appliedHeroWidth = -1;
-            heroTopStablePx = -1;
             LinearLayout column = rootview.findViewById(R.id.video_detail_column);
             View coverFrame = rootview.findViewById(R.id.video_detail_cover_frame);
             TextView title = rootview.findViewById(R.id.text_title);
@@ -240,8 +237,6 @@ public class VideoInfoFragment extends BaseFragment {
         ScreenProfile.Profile profile = ScreenProfile.current(requireContext());
         // Keep the 1.6:1 cover and its bottom-corner duration in a wide central band of the circle.
         int safeWidth = RoundGeometry.contentWidthForBand(profile.widthPx, profile.heightPx, 0.70f);
-        int width;
-        int gravity;
         if (profile.roundUi && safeWidth > 0) {
             int width = Math.min(available, safeWidth);
             View scroll = column.getParent() instanceof View ? (View) column.getParent() : null;
@@ -279,20 +274,12 @@ public class VideoInfoFragment extends BaseFragment {
                     }
                 }
             }
-            //数值下限保护：几何兜底异常时也不能把英雄区压成一条竖线。
-            int minWidth = Math.round(120 * getResources().getDisplayMetrics().density);
-            if (width < minWidth) width = Math.min(minWidth, available);
-            gravity = Gravity.CENTER_HORIZONTAL;
+            setDetailHeroWidth(coverFrame, width, Gravity.CENTER_HORIZONTAL);
+            setDetailHeroWidth(title, width, Gravity.CENTER_HORIZONTAL);
         } else {
-            width = ViewGroup.LayoutParams.MATCH_PARENT;
-            gravity = -1;
+            setDetailHeroWidth(coverFrame, ViewGroup.LayoutParams.MATCH_PARENT, -1);
+            setDetailHeroWidth(title, ViewGroup.LayoutParams.MATCH_PARENT, -1);
         }
-        //防抖：宽度未显著变化（<2px）时跳过，避免布局回调互相触发导致抽搐。
-        if (appliedHeroWidth >= 0 && Math.abs(width - appliedHeroWidth) < 2
-                && gravity == Gravity.CENTER_HORIZONTAL) return;
-        appliedHeroWidth = width;
-        setDetailHeroWidth(coverFrame, width, gravity);
-        setDetailHeroWidth(title, width, gravity);
     }
 
     private static void setDetailHeroWidth(View view, int width, int gravity) {

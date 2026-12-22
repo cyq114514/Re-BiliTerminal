@@ -271,6 +271,14 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         return new int[]{2 * cx - (rect[0] + rect[2]), rect[1], rect[2], rect[3]};
     }
 
+    /**
+     * 展开区滚动方向左右镜像（纯函数）：右侧手指上滑(delta<0)让列表往后滚；
+     * 镜像到左侧后视觉方向相反，需把 delta 取反才符合用户在左侧的直觉。
+     */
+    static float scrollDeltaForSide(float delta, boolean sideLeft) {
+        return sideLeft ? -delta : delta;
+    }
+
     private ImageButton[] moreSlots;
     //左侧进度面板：与右侧弧槽镜像的 2 个按钮（快进/快退 n 秒），只有两项、不滚动。
     //测32：移到锁定按钮（180°）两侧 ±17°，展开时盖住锁头——即 163°/-163°（等价于 197°）。

@@ -79,6 +79,11 @@ public final class ShortVideoFeedApi {
             return candidates.isEmpty() ? videoUrl : candidates.get(0);
         }
 
+        /** 完整候选地址列表（已按官方 CDN 优先排序），供单文件代理在内部跨 CDN 重试。 */
+        public List<String> candidateUrls() {
+            return candidates;
+        }
+
         public void applyTo(ShortVideoItem item) {
             item.cid = cid;
             item.videoUrl = videoUrl;

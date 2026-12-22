@@ -151,6 +151,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private ShortVideoFeedApi.StreamResult activeStream;
     private int activeRequestQuality;
     private boolean mayResolveAgainBeforeFirstFrame;
+    /** beta25：代理链路整条失败后，改用 native 直连官方 CDN 再试一次（可绕过 IJK 连不上本地代理的情况） */
+    private boolean nativeFallbackTried = false;
 
     /** 实验性预缓冲（实验室开关 short_video_prebuffer）：下一条的第二播放器实例，
      * 不挂 Surface 只 prepare；翻页命中则直接换实例，任何异常回落常规起播路径 */
@@ -760,6 +762,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         candidateIndex = 0;
         softDecodeTried = false;
         forceSoftDecode = false;
+        nativeFallbackTried = false;
         firstFrameShown = false;
         showPlayHint(exhausted == null ? "正在加载…" : "正在重新获取播放地址…");
         ShortVideoPagerAdapter.Holder holder = holderAt(position);
@@ -838,8 +841,9 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 preloadKey = key;
                 preloadPrepared = false;
                 applyPlayerOptions(mp);
-                if (IjkBackend.proxySingleFile()) {
-                    preloadProxy = new DashPlaybackProxy(url, null, 0);
+                if (IjkBackend.proxyForShorts()) {
+                    //与正式起播一致：预缓冲也带完整候选，命中后首个 CDN 失败时代理内部可换线路。
+                    preloadProxy = new DashPlaybackProxy(url, null, 0, result.candidateUrls(), null);
                     mp.setDataSource(preloadProxy.url());
                 } else {
                     mp.setDataSource(url, PlayerApi.mediaHeadersFor(url));
@@ -1065,10 +1069,24 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             //必须带 Referer：B 站媒体 CDN 对缺 Referer 的请求会 403，表现就是 prepare 永远不回调。
             //Cookie 由 mediaHeadersFor 按域决定——第三方 PCDN 地址不再携带登录态
             String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
-            if (IjkBackend.proxySingleFile()) {
-                activeProxy = new DashPlaybackProxy(mediaUrl, null, 0);
+            //beta25 诊断：一行看清走代理还是直连、候选数、首候选域名，便于定位 -10000
+            String firstHost = "无";
+            if (item.videoUrlList != null && !item.videoUrlList.isEmpty()) {
+                try { firstHost = okhttp3.HttpUrl.parse(item.videoUrlList.get(0)).host(); } catch (Throwable ignored) {}
+            }
+            Logu.w(TAG, "beta26 起播 diag sdk=" + android.os.Build.VERSION.SDK_INT
+                    + " proxy=" + IjkBackend.proxyForShorts()
+                    + " nativeFallback=" + nativeFallbackTried
+                    + " 候选数=" + (item.videoUrlList == null ? 0 : item.videoUrlList.size())
+                    + " 首域名=" + firstHost);
+            if (IjkBackend.proxyForShorts() && !nativeFallbackTried) {
+                //只把当前这一条交给代理时，一旦它 403/302 失败，代理内部没有备选可换，
+                //直接回 502 给 IJK（表现为 -10000）。把 playurl 已按官方 CDN 优先排序的
+                //完整候选一起交给代理，让它像普通视频那样在同一连接里跨 CDN 重试。
+                activeProxy = new DashPlaybackProxy(mediaUrl, null, 0, item.videoUrlList, null);
                 player.setDataSource(activeProxy.url());
             } else {
+                //native 直连 / 代理兜底：逐候选带完整 header 直连，绕过本地代理。
                 player.setDataSource(mediaUrl, PlayerApi.mediaHeadersFor(mediaUrl));
             }
             player.setScreenOnWhilePlaying(true);
@@ -1133,6 +1151,22 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             candidateIndex = 0;
             final int retryToken = ++playToken;
             showPlayHint("硬解失败，改用软解重试…");
+            handler.postDelayed(() -> {
+                if (destroyed || retryToken != playToken) return;
+                startPlayback(item, position);
+            }, RETRY_DELAY_MS);
+            return;
+        }
+        //beta25：代理链路整条走完仍失败（换线路+软解都试过）时，改用 native 直连官方 CDN 再试一轮。
+        //覆盖"IJK 连不上 127.0.0.1 本地代理"这类代理本身失效、但直连可用的情况。
+        //仅对原本就支持 native 直连的新设备有意义；老设备（SDK<23）native 直连本就是故障源，跳过。
+        if (IjkBackend.proxySingleFile() && !nativeFallbackTried && softDecodeTried) {
+            nativeFallbackTried = true;
+            candidateIndex = 0;
+            forceSoftDecode = false;
+            final int retryToken = ++playToken;
+            showPlayHint("代理线路未连通，改用直连重试…");
+            Logu.w(TAG, "beta25 代理全失败 → native 直连兜底 aid=" + item.aid);
             handler.postDelayed(() -> {
                 if (destroyed || retryToken != playToken) return;
                 startPlayback(item, position);

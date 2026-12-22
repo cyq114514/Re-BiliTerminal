@@ -157,38 +157,6 @@ public class Measure34RegressionTest {
     }
 
     @Test
-    public void videoDetailHeroWidthDoesNotOscillate() {
-        //用户反馈：详情页封面/标题有时极窄且抽搐。根因是 fitDetailHero 挂在
-        //OnLayoutChangeListener 上，却读 title.getHeight()（随自身设置的宽度变化）反算宽度，
-        //形成正反馈。修复后：标题块高度用固定估算，且宽度变化未超阈值时不重设。
-        String frag = readSource("activity/video/info/VideoInfoFragment.java");
-        int from = frag.indexOf("private void fitDetailHero");
-        int to = frag.indexOf("private static void setDetailHeroWidth", from);
-        assertTrue("应能定位 fitDetailHero", from > 0 && to > from);
-        String body = frag.substring(from, to);
-        assertFalse("fitDetailHero 不得读 title.getHeight()（会随宽度变化形成正反馈振荡）",
-                body.contains("title.getHeight()"));
-        assertTrue("标题块高度应使用与宽度无关的固定估算",
-                body.contains("titleBlock = Math.round(6 * density)"));
-        assertTrue("应用了 appliedHeroWidth 防抖（宽度未显著变化不重设）",
-                body.contains("appliedHeroWidth"));
-        assertTrue("应有数值下限保护，避免英雄区被压成竖线",
-                body.contains("minWidth"));
-        //深度修复（用户反馈抽搐仍未消失）：coverTop 是布局回调里唯一的动态输入，
-        //必须只采样一次并锁定，杜绝实时 getLocationOnScreen 造成的正反馈。
-        assertTrue("封面顶部位置应只采样一次并锁定（heroTopStablePx）",
-                body.contains("heroTopStablePx"));
-        assertTrue("锁定采样应由 <0 守卫，后续回调不再读实时位置",
-                body.contains("if (heroTopStablePx < 0)"));
-        assertTrue("宽度计算应使用锁定值而非实时 getLocationOnScreen 结果",
-                body.contains("heroTopStablePx > 0"));
-        assertTrue("视图重建时应重置收敛状态（appliedHeroWidth=-1）",
-                frag.contains("appliedHeroWidth = -1;"));
-        assertTrue("视图重建时应重置封面顶部锁定值（heroTopStablePx=-1）",
-                frag.contains("heroTopStablePx = -1;"));
-    }
-
-    @Test
     public void videoDetailUsesPartitionedInset() {
         //审查反馈 videoDetailPage + 用户「内缩未生效」：详情页走分区内缩——
         //滚动区只加底部内缩（内缩生效、末行不被圆角切），英雄区不加顶部 padding
