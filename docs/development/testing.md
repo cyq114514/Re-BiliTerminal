@@ -41,10 +41,7 @@
 
 UI 冒烟只在 GitHub Actions 的 AVD 上执行；本机 ARM64/PRoot 无 x86 模拟器，状态为 **NOT RUN**。
 
-```bash
-# 手动触发全部 4 设备（需已登录 gh）
-gh workflow run ci.yml -f ui_devices=all
-```
+普通 PR 使用自动触发的只读 UI 作业；需要补测时，先选经审核、无签名/部署、阻断生产流量的专项。不要在任意候选分支手动启动普通 `CI`，即使只选一个设备，也会进入签名测试包作业。
 
 设备矩阵、截图/基线/报告与失败分类：见 [ui-testing.md](ui-testing.md)。
 
@@ -79,7 +76,7 @@ app/build/reports/tests/testDebugUnitTest/index.html  # 人读报告
 
 ## 4. 已覆盖测试清单（PASS 以实际运行为准）
 
-> 下表是**测试文件 → 业务模块 → 覆盖点**。当前共 **19 个测试类 / 211 个用例**（含 1 个基础设施冒烟）（2026-11-21 本地全量实测 `PASS`，见 `ci.md` §8）。
+> 下表是**测试文件 → 业务模块 → 覆盖点**。这是 2026-11-21 的历史样本（当时 19 个类、211 个用例），不是今天的覆盖总数。以目标候选本次 run 的 XML、跳过数及设备报告为准。
 > 实际通过/失败数见每次 CI 的 Job Summary；标注 `PARTIAL` 的表示只覆盖该模块中可离线验证的部分。
 
 ### P0 核心
@@ -135,7 +132,7 @@ app/build/reports/tests/testDebugUnitTest/index.html  # 人读报告
 - **不引入 Mockito**：现有可测逻辑大多是纯函数/状态机；Robolectric 已提供真实 SharedPreferences/SQLite，Mockito 只会增加依赖与「mock 行为」失真。
 - **不引入覆盖率门禁**：覆盖率数字容易驱动「为覆盖率写无价值测试」；本体系以「关键业务断言 + 失败可定位」为准。后续可加 `jacoco` 做趋势观察，但不作为门禁。
 - **不跑 `lint`**：仓库未配置 lint，minSdk 19 + 大量历史代码会产生海量噪音；先保证编译与核心逻辑测试稳定，再评估增量 lint。
-- **不把模拟器测试塞进 PR 门禁**：见 `ci.md` §4 的评估结论。
+- **不对每个 PR 运行全设备矩阵**：普通代码 PR 有圆屏/小屏 UI，另有按路径选择的专项。具体执行结果查该 run；工作流触发不等于服务器已经强制检查。
 
 ## 7. 后续建设建议（按优先级）
 
@@ -143,7 +140,7 @@ app/build/reports/tests/testDebugUnitTest/index.html  # 人读报告
 2. **把下载/音频 Service 的状态机再抽一层**（只在有明确收益时）：如「任务状态转换表」独立成纯类，Service 只做 IO；需单独评审，避免为了测试大改 Service。
 3. **CI 增量 lint**：只对改动文件跑，先 WARN 后 FAIL。
 4. **Repository 规则/快照测试**：第三方源解析用固定 HTML/JSON fixture，防止规则解析回归。
-5. **Emulator nightly（可选）**：先满足 `ci.md` §4 的四个接入条件，再谈是否进 PR 门禁。
+5. **扩大模拟器覆盖**：先衡量现有 PR 和定时矩阵的覆盖、耗时、稳定性，再评估扩大频率及强制范围。
 6. **action pin 到 SHA** 与 **依赖漏洞扫描**：小步、可回滚。
 
 ## 8. 新增测试的检查清单

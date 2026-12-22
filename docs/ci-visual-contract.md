@@ -40,3 +40,7 @@ python3 scripts/ui/visual-contract.py --contract approved.json --baseline base \
 1. 先保存同一固定控件在独立设备任务上的重复采样、截图、运行时身份与行为测例 XML，以两人可复查的 PR 记录来源和原因。可从评论正常模式/长按模式各自的一条闭环入手，但**本改动没有新增该设备测试**。
 2. 检查正常帧能匹配；用旧坏版本/已知回归复跑，或者单独注明的受控图片变异，验证 ROI 会报差异。两者不是同一证据。截图基线不能自动从被测分支晋升。
 3. 先在同配置 lane 报告，不复用过期/混跑产物；试跑稳定且获得维护者同意后才讨论设必需状态。真机、签名 Release、系统升级等单独列出。
+
+### CI 图像依赖及边界
+
+专用宿主自测只开放给命中本工具路径的 PR，使用无凭据、只读、限时 3 分钟的 Linux runner；仅处理自测生成的固定尺寸 PNG，不下载 PR 附件，不把依赖打入 APK。按 [PyPI 13.0.0 发布元数据](https://pypi.org/pypi/pillow/13.0.0/json) 固定 CPython 3.12/Linux x86_64 wheel 及 SHA-256。2026-12-22 核对 [Pillow 官方发布](https://github.com/python-pillow/Pillow/releases/tag/13.0.0) 与 [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)：最新正式版 13.0.0 仍在已知影响范围，无官方已修复版本。该公告所述 ImageMath 整数运算不在本程序路径；限定输入和最小权限降低暴露，但不证明依赖没有其他风险。仅对可信来源的离线 app 截图使用比较器；如需处理公众上传的任意媒体，或扩大 CI 权限，先另做安全审核。维护者升级到修补版时重新查验官方 wheel 哈希并跑全套自测。
