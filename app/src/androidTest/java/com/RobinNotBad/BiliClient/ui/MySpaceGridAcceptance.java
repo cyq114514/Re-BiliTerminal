@@ -130,6 +130,21 @@ public final class MySpaceGridAcceptance extends Instrumentation {
             else if (now - cleanSince >= 800) break;
             SystemClock.sleep(100);
         }
+        if (cleanSince < 0) {
+            // Only aggregate frame categories. No thread names, URLs, request data or account records.
+            for (StackTraceElement[] stack : Thread.getAllStackTraces().values()) {
+                boolean profile = false, dns = false, connect = false, http = false;
+                for (StackTraceElement frame : stack) {
+                    String type = frame.getClassName();
+                    profile |= type.endsWith(".UserInfoApi");
+                    dns |= type.contains("InetAddress") || type.contains("Dns") || frame.getMethodName().contains("getaddrinfo");
+                    connect |= frame.getMethodName().contains("connect");
+                    http |= type.startsWith("okhttp3.");
+                }
+                if (profile) trace.append("GRID request active DNS=").append(dns)
+                        .append(" connect=").append(connect).append(" http=").append(http).append('\n');
+            }
+        }
         require(cleanSince >= 0 && SystemClock.uptimeMillis() - cleanSince >= 800, "offline message did not settle after " + (SystemClock.uptimeMillis() - launch) + " ms");
         runOnMainSync(new Runnable() {
             @Override public void run() {
