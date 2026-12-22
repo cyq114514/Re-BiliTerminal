@@ -21,7 +21,7 @@ image="system-images;android-$api;$target;x86"
 sdkmanager --install emulator "$image"
 [[ $suite != recommend ]] || avd=recommend-cards
 extras=()
-[[ $suite != picker ]] || extras=(-c 256M)
+[[ $suite != picker && $suite != backup ]] || extras=(-c 256M)
 avdmanager create avd -n "$avd" -k "$image" -d "$profile" "${extras[@]}" <<<no
 if [[ $suite == recommend ]]; then bash scripts/ui/recommend-cards.sh prepare; fi
 if [[ $lane == settings-19 || $suite == myspace || $suite == pull || $suite == short ]]; then

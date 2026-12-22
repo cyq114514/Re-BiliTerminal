@@ -67,6 +67,19 @@ case $suite in
   settings|recommend|pull|short) cp pairs/kitkatWatchUiTest.apk "$apk/androidTest/debug/app-debug-androidTest.apk" ;;
 esac
 case $suite in
+  backup)
+    adb install -r -t "$debug" | grep Success
+    adb install -r -t "$tests" | grep Success
+    if ((api >= 23)); then
+      for perm in READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE; do
+        adb shell pm grant "$app" "android.permission.$perm"
+      done
+    fi
+    for phase in fresh restart; do
+      adb shell am force-stop "$app"
+      timeout 100 adb shell am instrument -w -e phase "$phase" "$app.test/qa.offline.BackupProbe" | tee "results/$phase.txt"
+      grep -F "PASS BACKUP $phase SDK $api" "results/$phase.txt"
+    done ;;
   pages)
     adb shell input keyevent 82
     adb shell svc power stayon true

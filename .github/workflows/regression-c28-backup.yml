@@ -1,0 +1,100 @@
+name: Isolated backup and legacy import
+on:
+  push:
+    branches: [test/regression-c28c78a2]
+    paths: [.github/workflows/regression-c28-backup.yml]
+permissions:
+  contents: read
+concurrency:
+  group: isolated-c28-backup
+  cancel-in-progress: false
+env:
+  BASE: c28c78a25934e02f712fb3642e49658c6d519606
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Verify only this isolated test harness differs
+        run: |
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --exit-code "$BASE" HEAD -- . ':(exclude).github/workflows/regression-c28-*.yml' ':(exclude)scripts/regression-c28/*'
+          test ! -e local.properties
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            *.gradle
+            app/build.gradle
+            gradle/wrapper/gradle-wrapper.properties
+      - run: bash scripts/ci-prepare-sdk.sh
+      - name: Build Debug with additional framework-only backup instrumentation
+        run: |
+          set -euo pipefail
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get -y -qq install ffmpeg)
+          mkdir -p pairs
+          # Use the repository's existing Central mirror for the plugin classpath too.
+          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              google()
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          beforeProject { p ->
+            p.pluginManager.withPlugin('com.android.application') {
+              p.androidComponents.finalizeDsl { dsl ->
+                dsl.defaultConfig.testInstrumentationRunner = "qa.offline.BackupProbe"
+              }
+            }
+          }
+          INIT
+          mkdir -p app/src/androidTest/java/qa/offline
+          cp scripts/regression-c28/BackupProbe.java app/src/androidTest/java/qa/offline/
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
+          python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/debug/app-debug.apk armeabi-v7a x86
+          cp app/build/outputs/apk/debug/app-debug.apk pairs/app-debug.apk
+          t=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          cp "$t" pairs/app-debug-androidTest.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
+          "$aapt" dump xmltree "$t" AndroidManifest.xml > "$RUNNER_TEMP/test-manifest.txt"
+          grep -F 'qa.offline.BackupProbe' "$RUNNER_TEMP/test-manifest.txt"
+          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backup-debug-pairs
+          path: pairs/
+          if-no-files-found: error
+          retention-days: 3
+  regression:
+    needs: fixtures
+    runs-on: ubuntu-latest
+    name: ${{ matrix.lane }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        lane: [backup-19, backup-21, backup-28, backup-30-square]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: backup-debug-pairs, path: pairs}
+      - run: bash scripts/ci-prepare-sdk.sh
+        if: matrix.lane == 'backup-28'
+      - run: bash scripts/regression-c28/host.sh "${{ matrix.lane }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.lane }}
+          retention-days: 10
+          if-no-files-found: error
+          path: |
+            isolation.txt
+            results/
+            evidence/
