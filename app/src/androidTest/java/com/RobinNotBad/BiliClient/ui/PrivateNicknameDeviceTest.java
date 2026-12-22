@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.os.SystemClock;
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.TextView;
