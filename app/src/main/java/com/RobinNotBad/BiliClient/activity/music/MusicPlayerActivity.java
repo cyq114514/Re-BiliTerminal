@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.activity.music;
 
+import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
@@ -38,6 +39,7 @@ import com.RobinNotBad.BiliClient.util.RoundMorePage;
 import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
 import com.RobinNotBad.BiliClient.util.RoundVolumeOverlay;
 import com.RobinNotBad.BiliClient.util.RoundSystemVolume;
+import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.music.LrcParser;
 import com.google.android.material.card.MaterialCardView;
@@ -107,6 +109,8 @@ public class MusicPlayerActivity extends BaseActivity {
     private RoundMorePage roundMorePage;
     /** 表冠调系统媒体音量的临时浮层；播放器内部固定 100% */
     private RoundVolumeOverlay volumeOverlay;
+    private Dialog fineGainDialog;
+    private float editingGain;
 
     private IjkMediaPlayer player;
     /** 当前候选地址的本机回环代理（绕开 IJK wolfSSL 对部分音频 CDN 的握手失败） */
@@ -172,6 +176,7 @@ public class MusicPlayerActivity extends BaseActivity {
         } else {
             btnPlayText = findViewById(R.id.btnPlay);
             playClick = btnPlayText;
+            findViewById(R.id.btnFineGain).setOnClickListener(v -> showFineGain());
         }
         if (playClick != null) playClick.setOnClickListener(v -> togglePlay());
         if (btnPrev != null) btnPrev.setOnClickListener(v -> moveBy(-1));
@@ -238,7 +243,10 @@ public class MusicPlayerActivity extends BaseActivity {
         applyRoundCoverSize();
 
         //音量按钮打开系统媒体音量面板；软件内部保持 100%
-        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
+        if (btnVolume != null) {
+            btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
+            btnVolume.setOnLongClickListener(v -> { showFineGain(); return true; });
+        }
         if (btnPlayMode != null) btnPlayMode.setOnClickListener(v -> togglePlayMode());
         if (btnMore != null) btnMore.setOnClickListener(v -> showRoundMoreMenu());
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
@@ -282,6 +290,20 @@ public class MusicPlayerActivity extends BaseActivity {
         if (roundMode && roundPage == 1) renderRoundLyric(false);
     }
 
+    private void showFineGain() {
+        if (fineGainDialog != null && fineGainDialog.isShowing()) return;
+        editingGain = VolumeGainPanel.currentGain();
+        fineGainDialog = VolumeGainPanel.showFine(this, gain -> {
+            editingGain = gain;
+            if (player != null && prepared) applyPlaybackGain(player, gain);
+        });
+    }
+
+    // The service is not the owner of AU playback: apply gain on this Activity's IJK.
+    void applyPlaybackGain(IjkMediaPlayer target, float gain) {
+        target.setVolume(gain, gain);
+    }
+
     private void togglePlayMode() {
         playMode = playMode == 1 ? 0 : 1;
         SharedPreferencesUtil.putInt(SP_PLAY_MODE, playMode);
@@ -307,6 +329,11 @@ public class MusicPlayerActivity extends BaseActivity {
                 () -> {
                     setRoundPage(0);
                     RoundPlayerUi.showVolumeDialog(this);
+                }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "无极调音",
+                Math.round(VolumeGainPanel.currentGain() * 100f) + "%", () -> {
+                    setRoundPage(0);
+                    showFineGain();
                 }));
         items.add(new RoundMorePage.Item(R.drawable.icon_round_more_close, "关闭播放器",
                 this::finish));
@@ -605,7 +632,8 @@ public class MusicPlayerActivity extends BaseActivity {
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "vn", 1);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", 48);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
-            mp.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 1);
+            // Start only after the saved software gain has reached the prepared output.
+            mp.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", 0);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "packet-buffering", 0);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "fflags", "fastseek");
@@ -628,11 +656,11 @@ public class MusicPlayerActivity extends BaseActivity {
                 cancelStartupWatchdog();
                 prepared = true;
                 loading = false;
-                //软件内部固定 100%，实际音量由系统媒体音量控制
-                try {
-                    mediaPlayer.setVolume(1f, 1f);
-                } catch (Throwable ignored) {
-                }
+                // A new track / backup route gets a new native player. Also honor an
+                // in-progress touch drag before its preference is committed on release.
+                float gain = fineGainDialog != null && fineGainDialog.isShowing()
+                        ? editingGain : VolumeGainPanel.currentGain();
+                applyPlaybackGain(thisPlayer, gain);
                 try {
                     long duration = mediaPlayer.getDuration();
                     seekBar.setMax((int) Math.max(1, duration));
@@ -995,6 +1023,7 @@ public class MusicPlayerActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        if (fineGainDialog != null) fineGainDialog.dismiss();
         loadGeneration++;
         handler.removeCallbacks(ticker);
         if (volumeOverlay != null) volumeOverlay.dismissNow();

@@ -104,6 +104,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private RoundMorePage roundMorePage;
     /** 表冠调系统音量的临时浮层；播放器内部固定 100% */
     private RoundVolumeOverlay volumeOverlay;
+    private Dialog fineGainDialog;
     private final RoundPlayerUi.CrownSteps crownSteps = new RoundPlayerUi.CrownSteps();
     private int roundLyricOffset = 0;
     private long roundLyricManualUntil = 0L;
@@ -918,6 +919,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     }
 
     /** 界面上的音量键：调一档系统音量，滑条与百分比跟着同步 */
+    private void showFineGain() {
+        if (fineGainDialog == null || !fineGainDialog.isShowing()) {
+            fineGainDialog = VolumeGainPanel.showFine(this, gain -> AudioPlayerService.setGain(this, gain));
+        }
+    }
+
     private void stepSystemVolumeUi(int dir) {
         int percent = VolumeKeyHelper.stepSystemVolume(this, dir);
         if (percent < 0) return;
@@ -1198,6 +1205,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     @Override
     protected void onDestroy() {
+        if (fineGainDialog != null) fineGainDialog.dismiss();
         if (fastLoadTip != null) {
             fastLoadTip.dismiss();
             fastLoadTip = null;
@@ -1248,7 +1256,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (volumeRoot != null) volumeOverlay = new RoundVolumeOverlay(this, volumeRoot);
         applyRoundCoverSize();
         //音量按钮打开系统媒体音量面板；软件内部固定 100%
-        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
+        if (btnVolume != null) {
+            btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
+            btnVolume.setOnLongClickListener(v -> { showFineGain(); return true; });
+        }
         if (btnMore != null) btnMore.setOnClickListener(v -> showRoundMoreMenu());
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
         if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
@@ -1319,6 +1330,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             setRoundPage(0);
             startActivity(new Intent(this, AudioEffectActivity.class));
         }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "无极调音",
+                Math.round(VolumeGainPanel.currentGain() * 100f) + "%", () -> {
+                    setRoundPage(0);
+                    showFineGain();
+                }));
         items.add(new RoundMorePage.Item(R.drawable.icon_round_more_timer, "定时关闭", () -> {
             setRoundPage(0);
             showSleepTimerDialog();

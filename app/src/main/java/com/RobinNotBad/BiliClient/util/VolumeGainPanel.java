@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.util;
 import android.app.Activity;
 import android.app.Dialog;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -68,6 +69,16 @@ public final class VolumeGainPanel {
     }
 
     public static Dialog show(Activity activity, String title, float gain, final OnGainChanged cb) {
+        return show(activity, title, gain, cb, false);
+    }
+
+    /** 明确进入软件增益时才接管表冠；关闭窗口即回到系统媒体音量。 */
+    public static Dialog showFine(Activity activity, OnGainChanged cb) {
+        return show(activity, "无极调音", currentGain(), cb, true);
+    }
+
+    private static Dialog show(Activity activity, String title, float gain, final OnGainChanged cb,
+                               boolean fineControl) {
         if (activity == null || activity.isFinishing()) return null;
         final float start = clamp(gain);
 
@@ -112,6 +123,26 @@ public final class VolumeGainPanel {
                 .setPositiveButton("完成", (d, which) -> {
                 })
                 .show();
+        if (fineControl && dialog != null) {
+            final RoundPlayerUi.CrownSteps steps = new RoundPlayerUi.CrownSteps();
+            View.OnGenericMotionListener crown = (view, event) -> {
+                if (!RotaryScrollHelper.isRotaryScroll(event)
+                        || !RotaryScrollHelper.isRotaryEnabled(activity)) return false;
+                int delta = RoundPlayerUi.takeCrownSteps(steps, event, RoundPlayerUi.CrownTarget.VOLUME);
+                if (delta != 0) {
+                    int next = (int) Math.max(0L, Math.min(100L, (long) bar.getProgress() + delta));
+                    if (next != bar.getProgress()) {
+                        bar.setProgress(next); // same live callback as the slider, never AudioManager
+                        persist(next / 100f);
+                    }
+                }
+                return true;
+            };
+            box.setFocusableInTouchMode(true);
+            box.setOnGenericMotionListener(crown);
+            bar.setOnGenericMotionListener(crown);
+            box.requestFocus();
+        }
         //没有点「完成」直接返回/取消也要把最后的位置记住
         if (dialog != null) {
             dialog.setOnDismissListener(d -> persist(bar.getProgress() / 100f));
