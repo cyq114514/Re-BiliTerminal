@@ -93,7 +93,7 @@ scripts/                     只读自检脚本与 CI 辅助脚本（改动前�
 | JVM 单元测试（CI） | Actions `unit-test` job（Job Summary + `unit-test-results` artifact） | **只能以真实 Actions 结果为准**；不得用本地编译/本地测试代替 |
 | UI 冒烟（CI/AVD） | Actions `ui-smoke` matrix（圆屏/方屏手表、小屏/标准手机） | 本机无 x86 模拟器时**只能云端**；截图/Logcat/XML 见 `docs/development/ui-testing.md` |
 | Release 等价 | CI tag 构建（R8 + `shrinkResources` + 资源冒烟） | 本地**无法**等价验证 |
-| 历史 TLS 仪器化 | `./gradlew -PemuArm64 connectedDebugAndroidTest` | 需设备/模拟器；**不纳入 CI**；本机 NOT RUN |
+| 设备仪器化 | 运行与改动相关的离线专项及明确列出的测试 | 不运行全量设备测试；历史 TLS 测试会联网写入线上数据，不属于普通 PR |
 | 真机回归 | 按模块文档的回归清单 | 本机无设备时 NOT RUN |
 
 未执行写 `NOT RUN`；无法执行写 `BLOCKED` / `PARTIAL` 并说明原因（如无 gh/无设备/无凭据）。
@@ -118,6 +118,8 @@ scripts/                     只读自检脚本与 CI 辅助脚本（改动前�
 - 不直接推送开发代码到 `main`。每项新任务从已同步的 `origin/main` 开独立分支；并行 Agent 用不同 worktree。接手沿用远程分支，同一分支只允许一个写入负责人。
 - 本地提交不等于远程授权。仅在任务包含推送或得到授权时推送独立分支、开 PR 或更新草稿；未验证检查点只留在明确隔离的草稿分支，标记不得合并。
 - 一个 PR 一件事，记录真实 CI、待验证项、风险和测试对应的完整 SHA。合并需完成审查、必要 CI 全绿及明确授权，不绕过保护。推送、提 PR 或合并不等于授权打 tag、发版或部署。
+- 修 Bug 优先补用户可观察行为的回归（尽可能旧版失败、新版通过）；不能自动化时附人工步骤与未覆盖项。独立复核者检查同一候选，合并前核对最新 `main` 和证据，见[合并核验](docs/development/workflow.md#merge-evidence)。
+- 删除功能、改变默认行为、提高最低 Android 版本或重大架构/流程调整要写明影响并获维护者批准；权限、强制门禁、付费资源须另行确认，不由普通 PR 授权。
 - GitHub 认领、交接和 worktree 方式见 [Agent 交接与轻量开发](docs/development/agent-handoff.md)。
 
 ## 9. Git 安全红线
