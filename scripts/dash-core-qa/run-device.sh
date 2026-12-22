@@ -57,8 +57,8 @@ old_size=$(adb shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')
 old_density=$(adb shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')
 adb shell wm size 240x240
 adb shell wm density 160
-adb shell wm size | grep -F 240x240
-adb shell wm density | grep -E ': 160'
+adb shell wm size | tee "$out/au-screen.txt" | grep -F 240x240
+adb shell wm density | tee -a "$out/au-screen.txt" | grep -E ': 160'
 au_failed=0
 for shape in square round; do
     adb logcat -c

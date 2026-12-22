@@ -124,15 +124,46 @@ final class AudioGainDeviceChecks {
         throw new AssertionError("target window never focused id=" + v.getId() + focusOwner(inst, v));
     }
 
+    /** A focus callback can precede the first layout/transition frame on API 28. */
+    private static void reveal(Instrumentation inst, View v) throws Exception {
+        final Rect bounds = new Rect();
+        final boolean[] seen = {false};
+        final long end = SystemClock.elapsedRealtime() + 2200;
+        do {
+            ui(inst, () -> {
+                require(v.isShown() && v.isEnabled(), "control not shown");
+                require(v.hasWindowFocus(), "different window has input focus for " + v.getId());
+                v.requestRectangleOnScreen(new Rect(0, 0, v.getWidth(), v.getHeight()), true);
+                seen[0] = v.getLocalVisibleRect(bounds) && bounds.height() >= Math.min(12, v.getHeight());
+            });
+            if (seen[0]) return;
+            SystemClock.sleep(80);
+        } while (SystemClock.elapsedRealtime() < end);
+        StringBuilder why = new StringBuilder();
+        ui(inst, () -> {
+            for (View n = v; n != null; n = n.getParent() instanceof View ? (View)n.getParent() : null) {
+                int[] xy = new int[2]; n.getLocationOnScreen(xy);
+                String name = "-";
+                if (n.getId() > 0) {
+                    try { name = n.getResources().getResourceEntryName(n.getId()); }
+                    catch (android.content.res.Resources.NotFoundException ignored) { name = String.valueOf(n.getId()); }
+                }
+                Rect rect = new Rect(); boolean visible = n.getGlobalVisibleRect(rect);
+                why.append(" ").append(name).append("@").append(xy[0]).append(",").append(xy[1])
+                        .append(":").append(n.getWidth()).append("x").append(n.getHeight())
+                        .append(" visible=").append(visible ? rect.toShortString() : "none");
+            }
+            Rect frame = new Rect(); v.getWindowVisibleDisplayFrame(frame);
+            why.append(" visibleWindow=").append(frame.toShortString());
+        });
+        throw new AssertionError("unreachable control after layout" + why + focusOwner(inst, v));
+    }
+
     /** Inject a real display-coordinate gesture into the focused window, never View.performClick(). */
     private static void tap(Instrumentation inst, View v, boolean hold, float fraction) throws Exception {
         int[] xy = new int[2];
         awaitTargetFocus(inst, v);
-        ui(inst, () -> {
-            require(v != null && v.isShown() && v.isEnabled(), "control not shown");
-            require(v.hasWindowFocus(), "different window has input focus for " + v.getId());
-            v.requestRectangleOnScreen(new Rect(0, 0, v.getWidth(), v.getHeight()), true);
-        });
+        reveal(inst, v);
         inst.waitForIdleSync();
         ui(inst, () -> {
             Rect rect = new Rect();
