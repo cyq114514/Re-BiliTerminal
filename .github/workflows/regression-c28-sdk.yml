@@ -1,0 +1,159 @@
+name: Isolated SDK, migration and nickname follow-up
+on:
+  push:
+    branches: [test/regression-c28c78a2]
+    paths: [.github/workflows/regression-c28-sdk.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: isolated-c28-sdk
+  cancel-in-progress: false
+env:
+  BASE: c28c78a25934e02f712fb3642e49658c6d519606
+jobs:
+  packaging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c28c78a25934e02f712fb3642e49658c6d519606
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh
+      - name: Indexed DASH unsigned packaging check only, no APK upload
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              google()
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          INIT
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" -PkitkatIjkTest :app:assembleRelease --stacktrace
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          aapt="$(find "$sdk/build-tools" -name aapt -print | sort -V | tail -1)"
+          release="$(find app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          "$aapt" dump badging "$release" > "$RUNNER_TEMP/release-badging"
+          grep -F "package: name='com.RobinNotBad.BiliClient.re'" "$RUNNER_TEMP/release-badging"
+          grep -F "sdkVersion:'19'" "$RUNNER_TEMP/release-badging"
+          python3 scripts/ijk-api19/verify-ijk-package.py "$release" armeabi-v7a
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    name: ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [anime-28, dash-28, cache-28, live-28, native-28, wallpaper-28, settings-19, settings-21, settings-28-round, settings-30-square, nickname-28-square]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        if: startsWith(matrix.lane, 'settings-')
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+          path: settings-baseline
+          persist-credentials: false
+      - name: Set up the same SDK environment as the standard build
+        if: matrix.lane == 'anime-28' || matrix.lane == 'dash-28' || matrix.lane == 'native-28' || matrix.lane == 'wallpaper-28' || matrix.lane == 'cache-28' || matrix.lane == 'live-28'
+        run: bash scripts/ci-prepare-sdk.sh
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ (startsWith(matrix.lane, 'settings-') || matrix.lane == 'anime-28' || matrix.lane == 'dash-28' || matrix.lane == 'cache-28' || matrix.lane == 'live-28') && '50979740115' || '50980022708' }}
+          name: ${{ (startsWith(matrix.lane, 'settings-') || matrix.lane == 'anime-28' || matrix.lane == 'dash-28' || matrix.lane == 'cache-28' || matrix.lane == 'live-28') && 'disposable-debug-pairs' || 'consent-debug-pairs' }}
+          github-token: ${{ github.token }}
+          path: pairs
+      - run: bash scripts/regression-c28/host.sh "${{ matrix.lane }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.lane }}
+          retention-days: 10
+          if-no-files-found: error
+          path: |
+            isolation.txt
+            results/
+            evidence/
+            ui-report/**/*.png
+            ui-report/**/TEST-*.xml
+            ui-report/acceptance-phase.tsv
+            ui-report/status.json
+            ui-report/stages.txt
+            ui-report/job-summary.md
+            ui-report/device-info.json
+            ui-report/external-mp4/frame-metrics.txt
+            *-evidence/*.png
+            *-evidence/*.txt
+            settings-evidence/diff/
+            picker-evidence/
+            recommend-evidence/
+            third-qa-results/
+            dash-core-qa-device/
+            !dash-core-qa-device/*logcat*
+  review:
+    if: always()
+    needs: [regression, packaging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50979740115
+          pattern: evidence-*
+          path: initial
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: evidence-*
+          path: followup
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50979445822
+          name: library-lint
+          path: libraries
+      - name: Inspect XML, report skips and failures, and catalog offline screenshots
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, hashlib, base64, xml.etree.ElementTree as E, collections
+          for report in Path('libraries').rglob('lint-results-debug.xml'):
+              items=E.parse(report).findall('issue')
+              print('LIBRARY',report,collections.Counter(x.get('severity') for x in items))
+              for x in items:
+                  if x.get('severity') in ['Error','Fatal']:
+                      print('LIB_ERROR',x.get('id'),Path(x.find('location').get('file')).name,x.find('location').get('line'),x.get('message')[:130])
+          for phase in ('initial','followup'):
+              for lane in sorted(Path(phase).glob('evidence-*')):
+                  assert (lane/'isolation.txt').is_file()
+                  shots=sorted(lane.rglob('*.png'))
+                  print('IMAGES',lane,len(shots))
+                  for summary in lane.rglob('status.json'):
+                      d=json.loads(summary.read_text())
+                      print('SUMMARY',lane,d['result'],d['tests'],d['failures'],d['errors'],d['skipped'],len(d['screenshots']))
+                  for xml in list(lane.rglob('TEST-ui-smoke.xml'))[:1]:
+                      for t in E.parse(xml).iter('testcase'):
+                          issue=next((c for c in t if c.tag in ['failure','error','skipped']),None)
+                          print('CASE',lane,t.get('classname').split('.')[-1],t.get('name'),issue.tag if issue is not None else 'pass')
+                          if issue is not None and issue.tag!='skipped':
+                              print('DIAGNOSTIC',lane,issue.get('message','')[:320],(issue.text or '')[:320])
+                  for f in lane.rglob('acceptance-phase.tsv'):
+                      for row in f.read_text().splitlines():
+                          print('PHASE',lane,*row.split('\t')[:2])
+                  # Include only selected small synthetic, offline fixture PNGs. No dumps or account screens.
+                  for f in shots:
+                      if f.name not in {'codename-180-page.png','after-150-home.png','external-mp4-api19.png','episode-manual.png','180-refreshing.png','myspace-grid-180.png'}: continue
+                      if f.stat().st_size>190000: continue
+                      raw=f.read_bytes()
+                      assert raw[:8]==b'\x89PNG\r\n\x1a\n'
+                      print('SHOT',lane,f.name,hashlib.sha256(raw).hexdigest())
+                      data=base64.b64encode(raw).decode()
+                      for i in range(0,len(data),3600):
+                          print('PNG',lane,f.name,i,data[i:i+3600])
+          PY

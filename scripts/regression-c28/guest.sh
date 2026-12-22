@@ -67,6 +67,15 @@ case $suite in
   settings|recommend|pull|short) cp pairs/kitkatWatchUiTest.apk "$apk/androidTest/debug/app-debug-androidTest.apk" ;;
 esac
 case $suite in
+  nickname)
+    adb shell input keyevent 82
+    adb shell svc power stayon true
+    adb shell wm dismiss-keyguard
+    adb install -r -t "$debug" | grep Success
+    adb install -r -t "$tests" | grep Success
+    timeout 120 adb shell am instrument -w -r -e class com.RobinNotBad.BiliClient.ui.PrivateNicknameDeviceTest \
+      "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee results/nickname.txt
+    grep -F 'OK (1 test)' results/nickname.txt ;;
   consent|interaction|native|wallpaper) bash scripts/regression-c28/extra.sh "$suite" "$api" "$shape" ;;
   dash) bash scripts/dash-core-qa/run-device.sh "$api" "$debug" pairs/kitkatIjkTest.apk ;;
   anime)
@@ -91,7 +100,9 @@ case $suite in
     mkdir -p "settings-baseline/$apk/debug"
     cp pairs/old.apk "settings-baseline/$apk/debug/app-debug.apk"
     if [[ $api == 19 ]]; then shape=legacy-square; elif [[ $api == 21 ]]; then shape=phone; fi
-    bash scripts/ui/settings-acceptance.sh "$api" "$shape"
+    sed '/^install_apk "settings-baseline\//r scripts/regression-c28/legacy-prefs.sh' scripts/ui/settings-acceptance.sh > "$RUNNER_TEMP/paired.sh"
+    grep -q SEEDED_LEGACY_OFF "$RUNNER_TEMP/paired.sh"
+    bash "$RUNNER_TEMP/paired.sh" "$api" "$shape"
     sed -n '/^          mkdir -p settings-evidence\//,/^          PY$/p' .github/workflows/settings-acceptance.yml | sed 's/^          //' > "$RUNNER_TEMP/compare.sh"
     test -s "$RUNNER_TEMP/compare.sh"
     bash -euo pipefail "$RUNNER_TEMP/compare.sh" ;;
