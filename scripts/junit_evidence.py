@@ -31,6 +31,17 @@ def _seconds(node):
     return value
 
 
+# Our producers normally omit @status. If another writer supplies it, an explicit
+# verdict must agree with the standard JUnit outcome element, never replace it.
+_STATUS_KIND = {
+    "pass": "PASS", "passed": "PASS", "success": "PASS",
+    "fail": "FAIL", "failed": "FAIL", "failure": "FAIL",
+    "error": "ERROR",
+    "skip": "SKIP", "skipped": "SKIP", "ignored": "SKIP", "disabled": "SKIP",
+    "notrun": "SKIP", "notexecuted": "SKIP",
+}
+
+
 def _case(node):
     classname, name = node.get("classname", "").strip(), node.get("name", "").strip()
     if not classname or not name or any(ord(ch) < 32 for ch in classname + name):
@@ -38,10 +49,6 @@ def _case(node):
     outcomes = [el for el in node if el.tag in {"failure", "error", "skipped"}]
     if len(outcomes) > 1:
         raise EvidenceError(f"conflicting outcomes: {classname}#{name}")
-    # Do not silently treat alternate JUnit disabled/notrun encodings as executed.
-    if node.get("status", "").lower() in {"notrun", "disabled", "skipped", "ignored"} and not any(
-            el.tag == "skipped" for el in outcomes):
-        raise EvidenceError(f"unrepresented skip: {classname}#{name}")
     # Gradle and the on-device UiReportListener use these exact JUnit elements.
     if any(el.tag not in {"failure", "error", "skipped", "properties", "system-out", "system-err"} for el in node):
         raise EvidenceError(f"unrecognized testcase child: {classname}#{name}")
@@ -51,6 +58,12 @@ def _case(node):
         kind = {"failure": "FAIL", "error": "ERROR", "skipped": "SKIP"}[el.tag]
         message = (el.get("message") or (el.text or "").strip()).splitlines()
         message = message[0][:500] if message else ""
+    if "status" in node.attrib:
+        declared = _STATUS_KIND.get(node.get("status").strip().lower())
+        if declared is None:
+            raise EvidenceError(f"unknown testcase status: {classname}#{name}")
+        if declared != kind:
+            raise EvidenceError(f"testcase status disagrees with outcome: {classname}#{name}")
     return Case(classname, name, kind, _seconds(node), message)
 
 
