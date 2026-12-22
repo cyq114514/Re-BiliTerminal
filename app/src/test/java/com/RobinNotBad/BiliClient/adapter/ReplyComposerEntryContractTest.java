@@ -13,6 +13,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
@@ -91,7 +92,7 @@ public class ReplyComposerEntryContractTest {
 
     private ReplyAdapter.ReplyHolder bind(ReplyAdapter adapter, int position) {
         RecyclerView parent = new RecyclerView(host.get());
-        parent.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(host.get()));
+        parent.setLayoutManager(new LinearLayoutManager(host.get()));
         ReplyAdapter.ReplyHolder holder = (ReplyAdapter.ReplyHolder)
                 adapter.onCreateViewHolder(parent, adapter.getItemViewType(position));
         adapter.onBindViewHolder(holder, position);
