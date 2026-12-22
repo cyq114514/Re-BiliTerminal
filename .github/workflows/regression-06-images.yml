@@ -1,0 +1,77 @@
+name: Read isolated recommendation and Wear evidence
+on:
+  push:
+    branches: [test/regression-06e69fb1]
+    paths: [.github/workflows/regression-06-images.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: offline-06-images
+  cancel-in-progress: false
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51023834749
+          pattern: ui-report-round-*
+          path: data/51023834749
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51026114871
+          pattern: ui-report-square-*
+          path: data/51026114871
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51019968454
+          pattern: recommend-cards-*
+          path: data/51019968454
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51031050929
+          pattern: evidence-focus-*
+          path: data/51031050929
+      - name: Index only allowlisted offline test frames
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import base64, hashlib
+          total=0
+          for root in sorted(Path('data').glob('*/*')):
+              if root.name.startswith('evidence-focus-'):
+                  isolation=(root/'isolation.txt').read_text()
+                  assert 'Verified clean offline emulator' in isolation and 'only lo' in isolation
+              name=root.parent.name+'/'+root.name
+              print('IMAGES',name,len(list(root.rglob('*.png'))))
+              for f in sorted(root.rglob('*.png')):
+                  if f.name not in ('home.png','search.png','observe-2.png','observe-6.png','180-1.png'): continue
+                  if f.stat().st_size>125000: continue
+                  raw=f.read_bytes()
+                  assert raw[:8]==b'\x89PNG\r\n\x1a\n'
+                  export=Path("selected")/name/f.name
+                  export.parent.mkdir(exist_ok=True,parents=True)
+                  assert not export.exists()
+                  export.write_bytes(raw)
+                  print('SHOT',name,f.name,hashlib.sha256(raw).hexdigest())
+                  data=base64.b64encode(raw).decode()
+                  for i in range(0,len(data),3600): print('PNG',name,f.name,i,data[i:i+3600])
+                  total+=1
+          assert total>=4
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selected-offline-png
+          path: selected/
+          retention-days: 10
+          if-no-files-found: error
