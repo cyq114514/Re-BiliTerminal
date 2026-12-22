@@ -327,6 +327,12 @@ public class ReplyFragment extends RefreshListFragment {
         return adapter;
     }
 
+    @Override
+    protected boolean showLoadingFooter() {
+        // 视频评论在倒数第三项就开始预取，固定底栏会挤压正在阅读的评论。
+        return type != ReplyApi.REPLY_TYPE_VIDEO;
+    }
+
     @SuppressLint("NotifyDataSetChanged")
     private void continueLoading(int page) {
         //到底拦截：已到末页时不再发起请求，避免用空游标重拉第一页导致重复评论
