@@ -7,7 +7,7 @@ permissions:
   actions: read
 concurrency: legacy-compat-diagnosis
 env:
-  BASE: 18cd03745eddc80cff761243c721ddd2265a135d
+  BASE: 73b8b8c0090345da854c289674d40d5df923c218
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -59,9 +59,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {lane: probes-28-square, sha: 18cd03745eddc80cff761243c721ddd2265a135d, run: 51040559908}
-          - {lane: probes-28-round, sha: 18cd03745eddc80cff761243c721ddd2265a135d, run: 51040559908}
-          - {lane: probes-30-round, sha: 18cd03745eddc80cff761243c721ddd2265a135d, run: 51040559908}
+          - {lane: probes-28-square, sha: 73b8b8c0090345da854c289674d40d5df923c218, run: 51041647523}
+          - {lane: probes-28-round, sha: 73b8b8c0090345da854c289674d40d5df923c218, run: 51041647523}
+          - {lane: probes-30-round, sha: 73b8b8c0090345da854c289674d40d5df923c218, run: 51041647523}
     env:
       BASE: ${{ matrix.sha }}
     steps:
