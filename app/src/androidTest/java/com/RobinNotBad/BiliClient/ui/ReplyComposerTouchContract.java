@@ -7,17 +7,20 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.os.SystemClock;
 
-import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.By;
 import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.UiScrollable;
+import androidx.test.uiautomator.UiSelector;
 import androidx.test.uiautomator.Until;
 
-import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.reply.ReplyInfoActivity;
 import com.RobinNotBad.BiliClient.activity.reply.WriteReplyActivity;
 import com.RobinNotBad.BiliClient.api.ReplyApi;
@@ -109,19 +112,25 @@ final class ReplyComposerTouchContract {
                 tap(device, button);
                 assertWriter(writers, root);
 
-                // Rebind under the other documented preference; not a claim that all pages live-reload settings.
-                page.onActivity(activity -> {
-                    prefs.edit().putBoolean(KEY, true).apply();
-                    RecyclerView list = activity.findViewById(R.id.recyclerView);
-                    assertNotNull(list.getAdapter());
-                    list.getAdapter().notifyDataSetChanged();
-                });
+                // Re-enter under the changed preference as a user would; the JVM test separately reuses one holder.
+                assertTrue(prefs.edit().putBoolean(KEY, true).commit());
+                page.recreate();
+                UiObject2 text = device.wait(Until.findObject(By.res(pkg, "replyText").text(BODY)), 8000);
+                assertNotNull("Plain fixture comment must be rendered after reopening", text);
                 assertTrue(device.wait(Until.gone(By.res(pkg, "replyBtn")), 5000));
-                UiObject2 text = device.wait(Until.findObject(By.res(pkg, "replyText").text(BODY)), 5000);
-                assertNotNull("Long-press the actual plain comment, not the surrounding card", text);
-                text.longClick();
-                UiObject2 action = device.wait(Until.findObject(By.res(pkg, "choice_text").text("回复")), 5000);
-                assertNotNull("Rendered reply menu action", action);
+                device.waitForIdle(1000);
+                hold(inst, text);
+                assertTrue("Holding the comment body must open the comment actions dialog",
+                        device.wait(Until.hasObject(By.text("评论操作")), 5000));
+                // Plain-action rows are accessibility-grouped on some images: do not require an
+                // implementation-specific child ID. The underlying explicit button is already GONE.
+                UiObject2 action = device.findObject(By.text("回复"));
+                if (action == null) {
+                    new UiScrollable(new UiSelector().resourceId(pkg + ":id/dialog_list"))
+                            .setMaxSearchSwipes(4).scrollTextIntoView("回复");
+                    action = device.findObject(By.text("回复"));
+                }
+                assertNotNull("Reply must be reachable in the displayed comment actions dialog", action);
                 tap(device, action);
                 assertWriter(writers, root);
                 assertTrue("Exactly one navigation per gesture", writers.isEmpty());
@@ -133,6 +142,26 @@ final class ReplyComposerTouchContract {
             SharedPreferences.Editor edit = prefs.edit();
             if (hadKey) edit.putBoolean(KEY, before); else edit.remove(KEY);
             edit.commit();
+        }
+    }
+
+    private static void hold(Instrumentation inst, UiObject2 text) {
+        Rect r = text.getVisibleBounds();
+        assertFalse("Comment text has no visible pixels", r.isEmpty());
+        long start = SystemClock.uptimeMillis();
+        pointer(inst, start, MotionEvent.ACTION_DOWN, r.centerX(), r.centerY());
+        // A scrollable RecyclerView adds tap timeout before it begins the framework long-press timer.
+        SystemClock.sleep(ViewConfiguration.getTapTimeout() + ViewConfiguration.getLongPressTimeout() + 250L);
+        pointer(inst, start, MotionEvent.ACTION_UP, r.centerX(), r.centerY());
+    }
+
+    private static void pointer(Instrumentation inst, long start, int action, int x, int y) {
+        MotionEvent e = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0);
+        try {
+            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            inst.sendPointerSync(e);
+        } finally {
+            e.recycle();
         }
     }
 
