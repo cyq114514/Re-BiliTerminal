@@ -7,9 +7,12 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import com.RobinNotBad.BiliClient.R;
 
 /**
  * 圆屏播放器（音乐播放 / 听音频）共用交互辅助：
@@ -95,6 +98,18 @@ public final class RoundPlayerUi {
                     band.height = Math.max(Math.round(44f * density), cover.getLayoutParams().height);
                     transport.setLayoutParams(band);
                     int width = page.getWidth() - page.getPaddingLeft() - page.getPaddingRight();
+                    // Fixed 28dp side margins with 44dp keys otherwise leave "next" over
+                    // the play button centre at 240px/1.8x. Keep all three hit boxes disjoint.
+                    int slot = Math.min(Math.round(width * .80f / 3), Math.round(44f * density));
+                    int inset = Math.max(0, (width - 3 * slot) / 2);
+                    fitTransportKey(transport.findViewById(R.id.btnPrev), slot, inset, false);
+                    fitTransportKey(transport.findViewById(R.id.btnNext), slot, inset, true);
+                    View playButton = transport.findViewById(R.id.btnPlay);
+                    if (playButton != null) {
+                        ViewGroup.LayoutParams center = playButton.getLayoutParams();
+                        center.width = Math.min(center.width, slot);
+                        playButton.setLayoutParams(center);
+                    }
                     LinearLayout.LayoutParams buttons = (LinearLayout.LayoutParams) row.getLayoutParams();
                     // Keep the three icon centers within the central chord, not at x<0.
                     buttons.width = Math.min(Math.round(width * .80f), row.getChildCount() * Math.round(44f * density));
@@ -118,6 +133,15 @@ public final class RoundPlayerUi {
                 });
             }
         });
+    }
+
+    private static void fitTransportKey(View key, int width, int inset, boolean end) {
+        if (key == null || !(key.getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) key.getLayoutParams();
+        lp.width = width;
+        lp.setMarginStart(end ? 0 : inset);
+        lp.setMarginEnd(end ? inset : 0);
+        key.setLayoutParams(lp);
     }
 
     /**

@@ -204,6 +204,51 @@ final class AudioGainDeviceChecks {
         inst.waitForIdleSync();
     }
 
+    private static long clock(Activity a) {
+        return a instanceof MusicDeviceAcceptance.FixturePage
+                ? ((MusicDeviceAcceptance.FixturePage)a).gainTarget.getCurrentPosition() : AudioPlayerService.getPositionMs();
+    }
+
+    private static boolean playing(Activity a) {
+        return a instanceof MusicDeviceAcceptance.FixturePage
+                ? ((MusicDeviceAcceptance.FixturePage)a).gainTarget.isPlaying() : AudioPlayerService.isPlaying();
+    }
+
+    private static Object song(Activity a) {
+        return a instanceof MusicDeviceAcceptance.FixturePage ? MusicQueue.get().current() : AudioPlayerService.getCurrentItem();
+    }
+
+    private static void checkTransport(Instrumentation inst, Activity a) throws Exception {
+        View prev = a.findViewById(R.id.btnPrev), play = a.findViewById(R.id.btnPlay), next = a.findViewById(R.id.btnNext);
+        reveal(inst, (View)play.getParent());
+        final Object[] current = {null};
+        ui(inst, () -> {
+            Rect[] r = {new Rect(),new Rect(),new Rect()}; View[] keys = {prev,play,next};
+            for (int i=0; i<3; i++) {
+                require(keys[i].getGlobalVisibleRect(r[i]) && r[i].width()==keys[i].getWidth()
+                        && r[i].height()==keys[i].getHeight(), "transport key cropped: "+r[i]);
+            }
+            require(!Rect.intersects(r[0],r[1]) && !Rect.intersects(r[1],r[2]) && !Rect.intersects(r[0],r[2]),
+                    "overlapping previous/play/next: "+Arrays.toString(r));
+            android.util.Log.i("AU-QA", "transport previous/play/next="+Arrays.toString(r));
+            current[0] = song(a);
+            require(current[0] != null && playing(a), "no current playing item");
+        });
+        tap(inst, play, false, .5f);
+        long until = SystemClock.elapsedRealtime()+2500;
+        while (playing(a) && SystemClock.elapsedRealtime()<until) SystemClock.sleep(60);
+        require(!playing(a) && song(a) == current[0], "center touch did not pause this song");
+        SystemClock.sleep(180);
+        long before = clock(a);
+        SystemClock.sleep(400);
+        long paused = clock(a);
+        require(Math.abs(paused-before) <= 150, "clock advanced while paused");
+        tap(inst, play, false, .5f);
+        until = SystemClock.elapsedRealtime()+4000;
+        while ((!playing(a) || clock(a)<paused+150) && SystemClock.elapsedRealtime()<until) SystemClock.sleep(80);
+        require(playing(a) && song(a)==current[0] && clock(a)>=paused+150, "center did not resume same item clock");
+    }
+
     /** A real vertical gesture must reveal both action buttons without moving tabs or stealing the crown. */
     private static void roundPage(Instrumentation inst, Activity a, AudioManager am, int level,
                                   SharedPreferences prefs) throws Exception {
@@ -219,6 +264,7 @@ final class AudioGainDeviceChecks {
             require(scroll[0] != null && scroll[0].getGlobalVisibleRect(viewport), "compact play viewport missing");
             a.findViewById(R.id.tabRow).getLocationOnScreen(tabs);
         });
+        checkTransport(inst, a);
         int dir = level < am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ? 1 : -1;
         for (int delta : new int[]{dir, -dir}) {
             ui(inst, () -> {
@@ -355,8 +401,8 @@ final class AudioGainDeviceChecks {
             require(song != null, "missing first song");
             next.sid = song.sid + 1; next.title = "second fixture song";
             MusicQueue.get().setQueue(Arrays.asList(song, next), 0);
-            require(au.findViewById(R.id.btnNext).performClick(), "next button");
         });
+        tap(inst, au.findViewById(R.id.btnNext), false, .5f);
         long until = SystemClock.elapsedRealtime() + 20000;
         boolean[] restarted = {false};
         while (SystemClock.elapsedRealtime() < until && !restarted[0]) {
