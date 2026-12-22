@@ -1,0 +1,66 @@
+name: Legacy regression diagnosis
+on:
+  push:
+    branches: [test/legacy-compat-evidence]
+concurrency: legacy-compat-diagnosis
+permissions:
+  actions: read
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51031050929
+          name: main-lint
+          path: baseline
+      - run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E
+          import pathlib,json
+          issues=E.parse(next(pathlib.Path('baseline').rglob('lint-results-debug.xml'))).findall('issue')
+          for issue in issues:
+              l=issue.find('location')
+              print('ORIGINAL',json.dumps([issue.get('severity'),issue.get('id'),l.get('file').split('/Re-BiliTerminal/')[-1],l.get('line'),issue.get('message')[:200]],ensure_ascii=False))
+          PY
+  square:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: bash scripts/ci-prepare-sdk.sh && ./gradlew -PmySpaceGridTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 19
+          arch: x86
+          target: default
+          profile: Nexus One
+          avd-name: myspace-square
+          pre-emulator-launch-script: |
+            test -f "$ANDROID_AVD_HOME/myspace-square.avd/config.ini"
+            sed -i -E '/^(hw\.lcd\.(width|height|density)|skin\.(name|path))[[:space:]]*=/d' "$ANDROID_AVD_HOME/myspace-square.avd/config.ini"
+            printf '%s\n' 'hw.lcd.width=240' 'hw.lcd.height=240' 'hw.lcd.density=160' 'skin.name=240x240' 'skin.path=_no_skin' >> "$ANDROID_AVD_HOME/myspace-square.avd/config.ini"
+          ram-size: 512M
+          disable-animations: true
+          emulator-options: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/myspace-kitkat.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: myspace-api19-square-240
+          path: myspace-evidence/
+          retention-days: 7

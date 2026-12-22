@@ -22,6 +22,23 @@ import java.io.FileOutputStream;
 /** Offline fresh CI emulator only. The target is the real MySpaceActivity, not a fixture view. */
 public final class MySpaceGridAcceptance extends Instrumentation {
     private int scale;
+    private final StringBuilder trace = new StringBuilder();
+    private int previous = -1;
+    private long launch;
+
+    private void observe(Activity a, TextView user, View snack) {
+        boolean retry = user != null && "加载失败，点此重试".contentEquals(user.getText());
+        boolean click = user != null && user.isClickable();
+        boolean focus = a.hasWindowFocus();
+        boolean banner = snack != null && snack.isShown();
+        int bits = (retry ? 1 : 0) | (click ? 2 : 0) | (focus ? 4 : 0) | (banner ? 8 : 0);
+        if (bits != previous) {
+            trace.append("GRID ms=").append(SystemClock.uptimeMillis() - launch)
+                    .append(" focus=").append(focus).append(" retry=").append(retry)
+                    .append(" clickable=").append(click).append(" banner=").append(banner).append('\n');
+            previous = bits;
+        }
+    }
     @Override public void onCreate(Bundle args) {
         scale = Integer.parseInt(args.getString("scale"));
         androidx.multidex.MultiDex.installInstrumentation(getContext(), getTargetContext());
@@ -32,10 +49,10 @@ public final class MySpaceGridAcceptance extends Instrumentation {
         Bundle result = new Bundle();
         try {
             verify();
-            result.putString("stream", "PASS myspace API19 scale=" + scale);
+            result.putString("stream", trace.toString() + "PASS myspace API19 scale=" + scale);
             finish(Activity.RESULT_OK, result);
         } catch (Throwable e) {
-            result.putString("stream", "FAIL " + android.util.Log.getStackTraceString(e));
+            result.putString("stream", trace.toString() + "FAIL " + android.util.Log.getStackTraceString(e));
             finish(Activity.RESULT_CANCELED, result);
         }
     }
@@ -54,6 +71,7 @@ public final class MySpaceGridAcceptance extends Instrumentation {
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).putFloat("dpi", scale / 100f)
                 .putBoolean("myspace_round_buttons", true).putInt("myspace_grid_columns", 2)
                 .putBoolean("myspace_show_labels", true).commit(), "cannot set test preferences");
+        launch = SystemClock.uptimeMillis();
         final Activity a = startActivitySync(new Intent().setClassName(target,
                 "com.RobinNotBad.BiliClient.activity.user.MySpaceActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         waitForIdleSync();
@@ -101,6 +119,7 @@ public final class MySpaceGridAcceptance extends Instrumentation {
                 @Override public void run() {
                     TextView user = a.findViewById(id("userName"));
                     View snack = a.findViewById(com.google.android.material.R.id.snackbar_text);
+                    observe(a, user, snack);
                     clean[0] = user != null && user.isClickable()
                             && (snack == null || !snack.isShown());
                 }
@@ -111,7 +130,7 @@ public final class MySpaceGridAcceptance extends Instrumentation {
             else if (now - cleanSince >= 800) break;
             SystemClock.sleep(100);
         }
-        require(cleanSince >= 0 && SystemClock.uptimeMillis() - cleanSince >= 800, "offline message did not settle");
+        require(cleanSince >= 0 && SystemClock.uptimeMillis() - cleanSince >= 800, "offline message did not settle after " + (SystemClock.uptimeMillis() - launch) + " ms");
         runOnMainSync(new Runnable() {
             @Override public void run() {
                 ViewGroup scroll = a.findViewById(id("scrollView"));
