@@ -49,32 +49,24 @@ app=com.RobinNotBad.BiliClient.re.test
 for key in window_animation_scale transition_animation_scale animator_duration_scale; do
     adb shell settings put global "$key" 0
 done
-if [[ $suite == myspace ]]; then
-  # Recreate the original namespace-only fixture. QEMU/ADB are confined before launch.
-  adb shell settings put global airplane_mode_on 1
-  adb shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true
-  apk=app/build/outputs/apk
-  mkdir -p "$apk"/{debug,androidTest/debug}
-  cp pairs/app-debug.apk "$apk/debug/"
-  cp pairs/app-debug-androidTest.apk "$apk/androidTest/debug/"
-  bash scripts/ui/myspace-kitkat.sh
-else
+bash scripts/ci-isolate-emulator.sh | tee -a isolation.txt
+adb shell dumpsys battery unplug
+adb shell settings put secure doze_always_on 0
+adb shell settings put system ambient_enabled 0
+adb shell wm dismiss-keyguard
   export UI_ARCH=x86 UI_API="$api" UI_TARGET="$target" UI_PROFILE="$profile" UI_AVD="$avd" UI_LABEL="$lane"
   export UI_REPORT_DIR=ui-report UI_APK_DIR=pairs UI_ACCEPTANCE_RUN=true UI_ROUND=0
   export UI_SHAPE=$shape UI_DEVICE_ID="$shape-watch"
   if [[ $shape == round ]]; then UI_ROUND=1; fi
   sed '/^QUALIFIED_CLASSES=()/,$d' scripts/ui/run-on-device.sh > "$RUNNER_TEMP/setup.sh"
   source "$RUNNER_TEMP/setup.sh"
-  methods=(WearEdgeMotionDeviceTest#recommendationScrollClickReuseAndMotionOff)
-  # The host contains only lo before adb and QEMU launch. Observe the same cold start
-  # without the additional guest fast-failure rule to discriminate focus from I/O.
-  (
-    for n in {1..14}; do
-      sleep 2
-      adb shell dumpsys window windows | grep -F mCurrentFocus=
-    done
-  ) &
-  observer=$!
+  if [[ $api == 28 ]]; then
+    methods=(PrivateNicknameDeviceTest)
+  elif [[ $api == 30 ]]; then
+    methods=(PlayerResumeDeviceTest#qualityDialogsWorkUnderNativePlayerTheme)
+  else
+    exit 2
+  fi
   failed=0
   for m in "${methods[@]}"; do
     adb logcat -c
@@ -84,8 +76,5 @@ else
     adb logcat -d -s WearProbe:I | tee "results/$m-times.txt"
     if [[ $rc != 0 ]] || ! grep -Fq 'OK (1 test)' "results/$m.txt" || grep -Eq 'INSTRUMENTATION_STATUS_CODE: -|FAILURES!!!' "results/$m.txt"; then failed=1; fi
   done
-  if kill -0 "$observer" 2>/dev/null; then kill "$observer"; fi
   check_network | tee -a isolation.txt
   exit "$failed"
-fi
-check_network | tee -a isolation.txt
