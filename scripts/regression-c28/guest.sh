@@ -67,6 +67,14 @@ case $suite in
   settings|recommend|pull|short) cp pairs/kitkatWatchUiTest.apk "$apk/androidTest/debug/app-debug-androidTest.apk" ;;
 esac
 case $suite in
+  pages)
+    adb shell input keyevent 82
+    adb shell svc power stayon true
+    adb install -r -t "$debug" | grep Success
+    adb install -r -t "$tests" | grep Success
+    timeout 150 adb shell am instrument -w -r -e class qa.offline.OfflinePageTest -e scope isolated \
+      "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee results/pages.txt
+    grep -F 'OK (3 tests)' results/pages.txt ;;
   nickname)
     adb shell input keyevent 82
     adb shell svc power stayon true
@@ -119,8 +127,17 @@ case $suite in
     cp pairs/watchVideoPickerTest.apk picker-apk/androidTest/debug/app-debug-androidTest.apk
     ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12 -t 12 -an -c:v libx264 -bf 0 -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/RePicker-fixture.mp4"
     bash scripts/ui/watch-video-picker.sh "$api" "${shape:-square}" ;;
-  recommend) bash scripts/ui/recommend-cards.sh "$api" "${shape:-square}" ;;
+  recommend)
+    # The three detail transitions passed. Reproduce only the blocked layout suite.
+    adb shell settings put secure doze_always_on 0
+    adb shell settings put secure ambient_enabled 0
+    adb shell settings put system screen_off_timeout 1800000
+    adb shell settings put secure immersive_mode_confirmations confirmed
+    sed -n '1,/^shapes=/p; /^# Restore the untouched layout/,$p' scripts/ui/recommend-cards.sh > "$RUNNER_TEMP/cards-only.sh"
+    bash "$RUNNER_TEMP/cards-only.sh" "$api" "$shape" ;;
   myspace)
+    adb shell settings put global airplane_mode_on 1
+    adb shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true
     cp pairs/mySpaceGridTest.apk "$apk/androidTest/debug/app-debug-androidTest.apk"
     bash scripts/ui/myspace-kitkat.sh ;;
   pull)

@@ -1,0 +1,99 @@
+name: Offline comment pagination, badges and remaining screens
+on:
+  push:
+    branches: [test/regression-c28c78a2]
+    paths: [.github/workflows/regression-c28-pages.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: isolated-c28-pages
+  cancel-in-progress: false
+env:
+  BASE: c28c78a25934e02f712fb3642e49658c6d519606
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Verify only this isolated test harness differs
+        run: |
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --exit-code "$BASE" HEAD -- . ':(exclude).github/workflows/regression-c28-*.yml' ':(exclude)scripts/regression-c28/*'
+          test ! -e local.properties
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            *.gradle
+            app/build.gradle
+            gradle/wrapper/gradle-wrapper.properties
+      - run: bash scripts/ci-prepare-sdk.sh
+      - name: Build Debug with isolated page checks
+        run: |
+          set -euo pipefail
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get -y -qq install ffmpeg)
+          mkdir -p pairs
+          # Use the repository's existing Central mirror for the plugin classpath too.
+          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              google()
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          INIT
+          mkdir -p app/src/androidTest/java/qa/offline
+          cp scripts/regression-c28/OfflinePageTest.java app/src/androidTest/java/qa/offline/
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
+          python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/debug/app-debug.apk armeabi-v7a x86
+          cp app/build/outputs/apk/debug/app-debug.apk pairs/app-debug.apk
+          t=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          cp "$t" pairs/app-debug-androidTest.apk
+          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pages-debug-pairs
+          path: pairs/
+          if-no-files-found: error
+          retention-days: 3
+  regression:
+    needs: fixtures
+    runs-on: ubuntu-latest
+    name: ${{ matrix.lane }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        lane: [pages-26, pages-28-round, pages-28-square, myspace-19, recommend-30-round]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        if: startsWith(matrix.lane, 'pages-')
+        with: {name: pages-debug-pairs, path: pairs}
+      - uses: actions/download-artifact@v4
+        if: matrix.lane == 'myspace-19' || matrix.lane == 'recommend-30-round'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50979740115
+          name: disposable-debug-pairs
+          path: pairs
+      - run: bash scripts/regression-c28/host.sh "${{ matrix.lane }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.lane }}
+          retention-days: 10
+          if-no-files-found: error
+          path: |
+            isolation.txt
+            results/
+            evidence/
+            recommend-evidence/
+            myspace-evidence/
