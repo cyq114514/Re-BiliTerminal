@@ -180,6 +180,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         AudioQueue.get().clear();
     }
 
+    @Test(timeout = 45000)
+    public void replyComposerEntryByTouch() throws Exception {
+        ReplyComposerTouchContract.run();
+    }
+
     @Test(timeout = 180000)
     public void menuPage() {
         smokePage("menu", MenuActivity.class, new Intent(context, MenuActivity.class));
