@@ -234,7 +234,13 @@ public final class DashPlaybackProxy implements Closeable {
                     String location = response.header("Location");
                     if (!response.isRedirect() || location == null) break;
                     HttpUrl next = url.resolve(location);
-                    if (next == null || !next.isHttps() || !NetWorkUtil.isBilibiliHost(next.host())) break;
+                    if (next == null || !next.isHttps()) break;
+                    // 官方 CDN（upos-sz-*.bilivideo.com）的 302 常落到第三方镜像域名
+                    // （如 zz10.yirujs.com）。旧逻辑要求跳转目标仍在 B 站白名单，导致这类
+                    // 官方备份的每一跳都被 break，所有候选一起失败 → 502 → IJK 报 -10000，
+                    // 表现为大面积短视频/单文件播不了。请求头统一由 mediaHeadersFor 按域决定：
+                    // 第三方域名不会携带登录 Cookie，只带 UA/Referer，跟随跳转不会泄露登录态。
+                    // 仍保留 https + hop<=3 的边界，防止明文降级与重定向环。
                     url = next;
                 } finally {
                     response.close();
