@@ -1,0 +1,441 @@
+package com.RobinNotBad.BiliClient.activity.music;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Rect;
+import android.media.AudioManager;
+import android.os.Build;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.Api28DebugWarning;
+import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
+import com.RobinNotBad.BiliClient.model.AudioSong;
+import com.RobinNotBad.BiliClient.model.MusicQueue;
+import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.service.AudioPlayerService;
+import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
+
+import java.io.File;
+import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.Collections;
+import tv.danmaku.ijk.media.player.IjkMediaPlayer;
+
+/** Runs in the offline AU instrumentation after the initial 403 -> backup -> real audio clock assertion. */
+final class AudioGainDeviceChecks {
+    private static void require(boolean pass, String reason) {
+        if (!pass) throw new AssertionError(reason);
+    }
+
+    private interface Check { void run() throws Exception; }
+    private static void ui(Instrumentation inst, Check check) throws Exception {
+        Throwable[] failed = new Throwable[1];
+        inst.runOnMainSync(() -> {
+            try { check.run(); } catch (Throwable t) { failed[0] = t; }
+        });
+        if (failed[0] != null) throw new AssertionError("audio gain UI: " + failed[0], failed[0]);
+    }
+
+    private static SeekBar findBar(View v) {
+        if (v instanceof SeekBar) return (SeekBar)v;
+        if (v instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)v;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                SeekBar bar = findBar(group.getChildAt(i));
+                if (bar != null) return bar;
+            }
+        }
+        return null;
+    }
+
+    private static MotionEvent crown(float axis) {
+        long now = SystemClock.uptimeMillis();
+        MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
+        props.id = 0;
+        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        coords.setAxisValue(MotionEvent.AXIS_SCROLL, axis);
+        return MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[]{props}, new MotionEvent.PointerCoords[]{coords},
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_ROTARY_ENCODER, 0);
+    }
+
+    private static void turn(Dialog dialog, float axis) {
+        MotionEvent ev = crown(axis);
+        try { require(dialog.dispatchGenericMotionEvent(ev), "crown event not consumed by dialog"); }
+        finally { ev.recycle(); }
+    }
+
+    /** Offline diagnostic only: capture focused window identity, never whole dumps or node text. */
+    private static String focusOwner(Instrumentation inst, View target) {
+        StringBuilder result = new StringBuilder();
+        AccessibilityNodeInfo active = inst.getUiAutomation().getRootInActiveWindow();
+        if (active != null) {
+            try {
+                Rect bounds = new Rect(); active.getBoundsInScreen(bounds);
+                result.append(" active=").append(active.getPackageName()).append("/")
+                        .append(active.getClassName()).append(" bounds=").append(bounds.toShortString());
+            } finally { active.recycle(); }
+        }
+        int[] xy = new int[2]; target.getLocationOnScreen(xy);
+        result.append(" targetXY=").append(xy[0]).append(",").append(xy[1])
+                .append(" size=").append(target.getWidth()).append("x").append(target.getHeight())
+                .append(" rotation=").append(target.getDisplay() == null ? -1 : target.getDisplay().getRotation());
+        if (Build.VERSION.SDK_INT >= 21) {
+            try (java.io.BufferedReader lines = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                            inst.getUiAutomation().executeShellCommand("dumpsys window windows"))))) {
+                String line;
+                while ((line = lines.readLine()) != null) {
+                    line = line.trim();
+                    if (line.startsWith("mCurrentFocus=") || line.startsWith("mFocusedApp="))
+                        result.append(" ").append(line);
+                }
+            } catch (java.io.IOException | RuntimeException e) { result.append(" dump unavailable"); }
+        }
+        return result.toString();
+    }
+
+    private static void awaitTargetFocus(Instrumentation inst, View v) throws Exception {
+        require(v != null, "missing control");
+        boolean[] focused = {false};
+        boolean warned = false;
+        long end = SystemClock.elapsedRealtime() + 4500L;
+        do {
+            ui(inst, () -> focused[0] = v.hasWindowFocus());
+            if (focused[0]) return;
+            if (!warned && Api28DebugWarning.acknowledge(inst)) {
+                warned = true;
+                android.util.Log.i("AU-QA", "recognized and acknowledged exact AOSP API28 Debug warning");
+            }
+            SystemClock.sleep(120);
+        } while (SystemClock.elapsedRealtime() < end);
+        throw new AssertionError("target window never focused id=" + v.getId() + focusOwner(inst, v));
+    }
+
+    /** A focus callback can precede the first layout/transition frame on API 28. */
+    private static void reveal(Instrumentation inst, View v) throws Exception {
+        final Rect bounds = new Rect();
+        final boolean[] seen = {false};
+        final long end = SystemClock.elapsedRealtime() + 2200;
+        do {
+            ui(inst, () -> {
+                require(v.isShown() && v.isEnabled(), "control not shown");
+                require(v.hasWindowFocus(), "different window has input focus for " + v.getId());
+                v.requestRectangleOnScreen(new Rect(0, 0, v.getWidth(), v.getHeight()), true);
+                seen[0] = v.getLocalVisibleRect(bounds) && bounds.height() >= Math.min(12, v.getHeight());
+            });
+            if (seen[0]) return;
+            SystemClock.sleep(80);
+        } while (SystemClock.elapsedRealtime() < end);
+        StringBuilder why = new StringBuilder();
+        ui(inst, () -> {
+            for (View n = v; n != null; n = n.getParent() instanceof View ? (View)n.getParent() : null) {
+                int[] xy = new int[2]; n.getLocationOnScreen(xy);
+                String name = "-";
+                if (n.getId() > 0) {
+                    try { name = n.getResources().getResourceEntryName(n.getId()); }
+                    catch (android.content.res.Resources.NotFoundException ignored) { name = String.valueOf(n.getId()); }
+                }
+                Rect rect = new Rect(); boolean visible = n.getGlobalVisibleRect(rect);
+                why.append(" ").append(name).append("@").append(xy[0]).append(",").append(xy[1])
+                        .append(":").append(n.getWidth()).append("x").append(n.getHeight())
+                        .append(" visible=").append(visible ? rect.toShortString() : "none");
+            }
+            Rect frame = new Rect(); v.getWindowVisibleDisplayFrame(frame);
+            why.append(" visibleWindow=").append(frame.toShortString());
+        });
+        throw new AssertionError("unreachable control after layout" + why + focusOwner(inst, v));
+    }
+
+    /** Inject a real display-coordinate gesture into the focused window, never View.performClick(). */
+    private static void tap(Instrumentation inst, View v, boolean hold, float fraction) throws Exception {
+        int[] xy = new int[2];
+        awaitTargetFocus(inst, v);
+        reveal(inst, v);
+        inst.waitForIdleSync();
+        ui(inst, () -> {
+            Rect rect = new Rect();
+            require(v.getLocalVisibleRect(rect), "no scroll-reachable touch rectangle: " + v.getId());
+            int x = v instanceof SeekBar ? Math.round(v.getPaddingLeft()
+                    + (v.getWidth() - v.getPaddingLeft() - v.getPaddingRight()) * fraction) : rect.centerX();
+            int y = rect.centerY();
+            require(rect.contains(x,y) && rect.height() >= Math.min(12, v.getHeight()),
+                    "touch rectangle too small/clipped: " + rect + " id=" + v.getId());
+            v.getLocationOnScreen(xy);
+            xy[0] += x; xy[1] += y;
+            android.util.Log.i("AU-QA", "touch id=" + v.getId() + " xy=" + xy[0] + "," + xy[1]
+                    + " visible=" + rect + " size=" + v.getWidth() + "x" + v.getHeight() + " hold=" + hold);
+        });
+        long down = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            if (action == MotionEvent.ACTION_UP && hold)
+                SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout() + 180L);
+            MotionEvent ev = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, xy[0], xy[1], 0);
+            ev.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { inst.sendPointerSync(ev); } finally { ev.recycle(); }
+        }
+        inst.waitForIdleSync();
+    }
+
+    private static void swipe(Instrumentation inst, int x1, int y1, int x2, int y2) {
+        long down = SystemClock.uptimeMillis();
+        for (int i = 0; i <= 12; i++) {
+            float t = i / 12f;
+            MotionEvent ev = MotionEvent.obtain(down, SystemClock.uptimeMillis(),
+                    i == 0 ? MotionEvent.ACTION_DOWN : i == 12 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE,
+                    x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 0);
+            ev.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { inst.sendPointerSync(ev); } finally { ev.recycle(); }
+            SystemClock.sleep(20);
+        }
+        inst.waitForIdleSync();
+    }
+
+    private static long clock(Activity a) {
+        return a instanceof MusicDeviceAcceptance.FixturePage
+                ? ((MusicDeviceAcceptance.FixturePage)a).gainTarget.getCurrentPosition() : AudioPlayerService.getPositionMs();
+    }
+
+    private static boolean playing(Activity a) {
+        return a instanceof MusicDeviceAcceptance.FixturePage
+                ? ((MusicDeviceAcceptance.FixturePage)a).gainTarget.isPlaying() : AudioPlayerService.isPlaying();
+    }
+
+    private static Object song(Activity a) {
+        return a instanceof MusicDeviceAcceptance.FixturePage ? MusicQueue.get().current() : AudioPlayerService.getCurrentItem();
+    }
+
+    private static void checkTransport(Instrumentation inst, Activity a) throws Exception {
+        View prev = a.findViewById(R.id.btnPrev), play = a.findViewById(R.id.btnPlay), next = a.findViewById(R.id.btnNext);
+        reveal(inst, (View)play.getParent());
+        final Object[] current = {null};
+        ui(inst, () -> {
+            Rect[] r = {new Rect(),new Rect(),new Rect()}; View[] keys = {prev,play,next};
+            for (int i=0; i<3; i++) {
+                require(keys[i].getGlobalVisibleRect(r[i]) && r[i].width()==keys[i].getWidth()
+                        && r[i].height()==keys[i].getHeight(), "transport key cropped: "+r[i]);
+            }
+            require(!Rect.intersects(r[0],r[1]) && !Rect.intersects(r[1],r[2]) && !Rect.intersects(r[0],r[2]),
+                    "overlapping previous/play/next: "+Arrays.toString(r));
+            android.util.Log.i("AU-QA", "transport previous/play/next="+Arrays.toString(r));
+            current[0] = song(a);
+            require(current[0] != null && playing(a), "no current playing item");
+        });
+        tap(inst, play, false, .5f);
+        long until = SystemClock.elapsedRealtime()+2500;
+        while (playing(a) && SystemClock.elapsedRealtime()<until) SystemClock.sleep(60);
+        require(!playing(a) && song(a) == current[0], "center touch did not pause this song");
+        SystemClock.sleep(180);
+        long before = clock(a);
+        SystemClock.sleep(400);
+        long paused = clock(a);
+        require(Math.abs(paused-before) <= 150, "clock advanced while paused");
+        tap(inst, play, false, .5f);
+        until = SystemClock.elapsedRealtime()+4000;
+        while ((!playing(a) || clock(a)<paused+150) && SystemClock.elapsedRealtime()<until) SystemClock.sleep(80);
+        require(playing(a) && song(a)==current[0] && clock(a)>=paused+150, "center did not resume same item clock");
+    }
+
+    /** A real vertical gesture must reveal both action buttons without moving tabs or stealing the crown. */
+    private static void roundPage(Instrumentation inst, Activity a, AudioManager am, int level,
+                                  SharedPreferences prefs) throws Exception {
+        View speaker = a.findViewById(R.id.btnVolume), more = a.findViewById(R.id.btnMore);
+        awaitTargetFocus(inst, speaker);
+        ScrollView[] scroll = {null};
+        int[] tabs = new int[2];
+        Rect viewport = new Rect();
+        ui(inst, () -> {
+            for (View n=speaker; n!=null; n=n.getParent() instanceof View ? (View)n.getParent() : null) {
+                if (n instanceof ScrollView) { scroll[0]=(ScrollView)n; break; }
+            }
+            require(scroll[0] != null && scroll[0].getGlobalVisibleRect(viewport), "compact play viewport missing");
+            a.findViewById(R.id.tabRow).getLocationOnScreen(tabs);
+        });
+        checkTransport(inst, a);
+        int dir = level < am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ? 1 : -1;
+        for (int delta : new int[]{dir, -dir}) {
+            ui(inst, () -> {
+                MotionEvent ev = crown(delta);
+                try { require(a.dispatchGenericMotionEvent(ev), "play crown not handled"); }
+                finally { ev.recycle(); }
+            });
+            int expected = delta == dir ? level + dir : level;
+            require(am.getStreamVolume(AudioManager.STREAM_MUSIC) == expected, "play crown did not use system volume");
+        }
+        require(Math.round(prefs.getFloat(VolumeGainPanel.KEY,-1)) == 41, "normal crown changed software gain");
+        // No requestRectangleOnScreen or scrollTo: prove the user's finger can bring the row into view.
+        for (int i=0; i<3; i++) {
+            swipe(inst, viewport.centerX(), viewport.bottom - viewport.height()/6, viewport.centerX(),
+                    viewport.top + viewport.height()/6);
+            SystemClock.sleep(180);
+        }
+        ui(inst, () -> {
+            require(scroll[0].getScrollY() > 0, "vertical touch did not scroll");
+            int[] now = new int[2]; a.findViewById(R.id.tabRow).getLocationOnScreen(now);
+            require(Arrays.equals(tabs,now), "page tabs moved with play content");
+            Rect display = new Rect();
+            require(a.findViewById(R.id.roundRoot).getGlobalVisibleRect(display), "missing round root");
+            for (View v : new View[]{speaker,more}) {
+                Rect hit = new Rect();
+                require(v.getGlobalVisibleRect(hit) && hit.width()==v.getWidth() && hit.height()==v.getHeight(),
+                        "button still clipped after touch scroll: "+hit);
+                float dx = hit.exactCenterX() - display.exactCenterX(), dy = hit.exactCenterY() - display.exactCenterY();
+                float radius = Math.min(display.width(), display.height()) / 2f;
+                require(dx*dx+dy*dy < radius*radius, "button center outside physical circle");
+                android.util.Log.i("AU-QA", "reachable round action "+v.getId()+" "+hit.toShortString());
+            }
+        });
+        // Pick a latitude outside the seek bar: its own horizontal gestures are explicitly reserved.
+        Rect seek = new Rect(); a.findViewById(R.id.seekBar).getGlobalVisibleRect(seek);
+        int y = viewport.top + viewport.height()*2/3;
+        if (seek.contains(viewport.centerX(), y)) y = viewport.top + viewport.height()/4;
+        int x1 = viewport.left + viewport.width()*3/4, x2 = viewport.left + viewport.width()/4;
+        swipe(inst, x1,y,x2,y);
+        ui(inst, () -> require(a.findViewById(R.id.pageLyric).isShown(), "compact page swallowed left swipe"));
+        swipe(inst, x2,y,x1,y);
+        ui(inst, () -> require(a.findViewById(R.id.pagePlay).isShown(), "right swipe did not restore play"));
+    }
+
+    private static void panel(Instrumentation inst, Activity a, Class<?> owner, int button,
+                              boolean longPress, AudioManager am, int systemLevel,
+                              SharedPreferences prefs) throws Exception {
+        final Dialog[] dlg = {null};
+        tap(inst, a.findViewById(button), longPress, .5f);
+        ui(inst, () -> {
+            Field f = owner.getDeclaredField("fineGainDialog");
+            f.setAccessible(true);
+            dlg[0] = (Dialog) f.get(a);
+            require(dlg[0] != null && dlg[0].isShowing(), "wrong gain dialog from " + owner.getSimpleName() + " entry=" + button);
+        });
+        inst.waitForIdleSync();
+        ui(inst, () -> {
+            Dialog d = dlg[0];
+            SeekBar bar = findBar(d.getWindow().getDecorView());
+            require(bar != null && bar.getMax() == 100 && bar.getProgress() == 41, "not 41% software gain");
+            Rect visible = new Rect();
+            // Reveal the control in the adaptive scroll container on the smallest displays.
+            bar.requestRectangleOnScreen(new Rect(0, 0, bar.getWidth(), bar.getHeight()), true);
+            require(bar.getGlobalVisibleRect(visible) && visible.width() > 0 && visible.height() > 0, "gain bar is unreachable");
+            turn(d, +1f);
+            require(bar.getProgress() == 42 && Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == 42,
+                    "one detent must persist 41 -> 42");
+            if (a instanceof MusicDeviceAcceptance.FixturePage)
+                require(((MusicDeviceAcceptance.FixturePage)a).appliedPercent == 42, "no live native gain callback");
+        });
+        SeekBar slider = findBar(dlg[0].getWindow().getDecorView());
+        tap(inst, slider, false, .25f);
+        ui(inst, () -> {
+            Dialog d = dlg[0];
+            SeekBar bar = slider;
+            int touched = bar.getProgress();
+            require(touched >= 20 && touched <= 30 && Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == touched,
+                    "touch gain not applied/persisted: " + touched);
+            turn(d, 42 - touched);
+            require(bar.getProgress() == 42, "crown restore");
+            require(am.getStreamVolume(AudioManager.STREAM_MUSIC) == systemLevel, "fine adjustment changed system volume");
+        });
+        ViewGroup buttons = dlg[0].getWindow().getDecorView().findViewById(R.id.dialog_buttons);
+        require(buttons != null && buttons.getChildCount() == 1, "missing persistent Done button");
+        tap(inst, buttons.getChildAt(0), false, .5f);
+        ui(inst, () -> require(!dlg[0].isShowing(), "Done not coordinate reachable"));
+        inst.waitForIdleSync();
+    }
+
+    private static void verifyMore(Instrumentation inst, Activity a, Class<?> owner) throws Exception {
+        tap(inst, a.findViewById(R.id.btnMore), false, .5f);
+        View[] row = {null};
+        ui(inst, () -> {
+            ViewGroup list = a.findViewById(R.id.moreList);
+            View center = list.getChildAt(list.getChildCount() / 2);
+            TextView label = center.findViewById(R.id.moreRowLabel);
+            for (int i = 0; i < 16 && !"无极调音".contentEquals(label.getText()); i++) {
+                MotionEvent ev = crown(1);
+                try { require(a.dispatchGenericMotionEvent(ev), "menu crown not consumed"); }
+                finally { ev.recycle(); }
+            }
+            require("无极调音".contentEquals(label.getText()), "gain missing in More");
+            row[0] = center;
+        });
+        tap(inst, row[0], false, .5f);
+        ui(inst, () -> {
+            Field f = owner.getDeclaredField("fineGainDialog"); f.setAccessible(true);
+            Dialog d = (Dialog)f.get(a);
+            require(d != null && d.isShowing() && findBar(d.getWindow().getDecorView()).getMax() == 100,
+                    "More must open software gain, not system volume");
+            d.dismiss();
+        });
+        inst.waitForIdleSync();
+    }
+
+    static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {
+        MusicDeviceAcceptance.FixturePage au = MusicDeviceAcceptance.opened;
+        AudioManager am = (AudioManager)ctx.getSystemService(Context.AUDIO_SERVICE);
+        int level = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        require(au.gainTarget != null && au.appliedPercent == 41, "backup player did not receive saved gain");
+        android.util.DisplayMetrics screen = new android.util.DisplayMetrics();
+        au.getWindowManager().getDefaultDisplay().getRealMetrics(screen);
+        require(screen.widthPixels == 240 && screen.heightPixels == 240, "not a 240x240 fixture");
+        int expectedDpi = 288; // 160 logical dpi x 1.8 application zoom on both input shapes
+        require(au.getResources().getDisplayMetrics().densityDpi == expectedDpi,
+                "fixture zoom not applied: expected " + expectedDpi + ", actual "
+                        + au.getResources().getDisplayMetrics().densityDpi);
+        IjkMediaPlayer first = au.gainTarget;
+        if (round) roundPage(inst, au, am, level, prefs);
+        panel(inst, au, MusicPlayerActivity.class, round ? R.id.btnVolume : R.id.btnFineGain, round, am, level, prefs);
+        if (round) verifyMore(inst, au, MusicPlayerActivity.class);
+        ui(inst, () -> {
+            AudioSong song = MusicQueue.get().current(), next = new AudioSong();
+            require(song != null, "missing first song");
+            next.sid = song.sid + 1; next.title = "second fixture song";
+            MusicQueue.get().setQueue(Arrays.asList(song, next), 0);
+        });
+        tap(inst, au.findViewById(R.id.btnNext), false, .5f);
+        long until = SystemClock.elapsedRealtime() + 20000;
+        boolean[] restarted = {false};
+        while (SystemClock.elapsedRealtime() < until && !restarted[0]) {
+            ui(inst, () -> {
+                IjkMediaPlayer mp = au.gainTarget;
+                restarted[0] = mp != null && mp != first && au.appliedPercent == 42 && mp.isPlaying()
+                        && mp.getCurrentPosition() >= 300;
+            });
+            if (!restarted[0]) SystemClock.sleep(80);
+        }
+        require(restarted[0], "switch/retry did not restore 42% on new playing IJK");
+        ui(inst, au::finish);
+        inst.waitForIdleSync();
+        require(prefs.edit().putFloat(VolumeGainPanel.KEY, 41f).commit(), "seed cache gain");
+        VideoCard c = new VideoCard();
+        c.title = "cached audio fixture";
+        c.localPath = new File(ctx.getFilesDir(), "au-qa.m4a").getAbsolutePath();
+        AudioPlayerActivity cached = null;
+        try {
+            AudioPlayerService.startQueue(ctx, Collections.singletonList(c), -1, "", "fixture");
+            until = SystemClock.elapsedRealtime() + 15000;
+            while (SystemClock.elapsedRealtime() < until && AudioPlayerService.getPositionMs() < 300) SystemClock.sleep(100);
+            require(AudioPlayerService.isPlaying() && AudioPlayerService.getPositionMs() >= 300, "cached fixture did not play");
+            cached = (AudioPlayerActivity)inst.startActivitySync(new Intent(ctx, AudioPlayerActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (round) roundPage(inst, cached, am, level, prefs);
+            panel(inst, cached, AudioPlayerActivity.class, round ? R.id.btnVolume : R.id.volUp, true, am, level, prefs);
+            if (round) verifyMore(inst, cached, AudioPlayerActivity.class);
+            require(Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == 42
+                    && am.getStreamVolume(AudioManager.STREAM_MUSIC) == level, "cached gain/OS level after close");
+        } finally {
+            if (cached != null) ui(inst, cached::finish);
+            AudioPlayerService.stopService(ctx);
+        }
+    }
+}
