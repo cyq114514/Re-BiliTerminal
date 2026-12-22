@@ -1255,7 +1255,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         View volumeRoot = findViewById(R.id.volumeOverlay);
         if (volumeRoot != null) volumeOverlay = new RoundVolumeOverlay(this, volumeRoot);
         applyRoundCoverSize();
-        //音量按钮打开系统媒体音量面板；软件内部固定 100%
+        RoundPlayerUi.keepTinyAudioControlsReachable(pagePlay, btnVolume, findViewById(R.id.coverCard));
+        //短按打开系统媒体音量；长按进入保存的独立软件增益
         if (btnVolume != null) {
             btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
             btnVolume.setOnLongClickListener(v -> { showFineGain(); return true; });

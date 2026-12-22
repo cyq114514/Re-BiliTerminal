@@ -241,6 +241,7 @@ public class MusicPlayerActivity extends BaseActivity {
         if (volumeRoot != null) volumeOverlay = new RoundVolumeOverlay(this, volumeRoot);
 
         applyRoundCoverSize();
+        RoundPlayerUi.keepTinyAudioControlsReachable(pagePlay, btnVolume, findViewById(R.id.coverCard));
 
         //短按保留系统媒体音量；长按调整本播放器的软件增益。
         if (btnVolume != null) {

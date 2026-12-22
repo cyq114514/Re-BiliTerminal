@@ -15,6 +15,7 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -189,6 +190,79 @@ final class AudioGainDeviceChecks {
         inst.waitForIdleSync();
     }
 
+    private static void swipe(Instrumentation inst, int x1, int y1, int x2, int y2) {
+        long down = SystemClock.uptimeMillis();
+        for (int i = 0; i <= 12; i++) {
+            float t = i / 12f;
+            MotionEvent ev = MotionEvent.obtain(down, SystemClock.uptimeMillis(),
+                    i == 0 ? MotionEvent.ACTION_DOWN : i == 12 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE,
+                    x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 0);
+            ev.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { inst.sendPointerSync(ev); } finally { ev.recycle(); }
+            SystemClock.sleep(20);
+        }
+        inst.waitForIdleSync();
+    }
+
+    /** A real vertical gesture must reveal both action buttons without moving tabs or stealing the crown. */
+    private static void roundPage(Instrumentation inst, Activity a, AudioManager am, int level,
+                                  SharedPreferences prefs) throws Exception {
+        View speaker = a.findViewById(R.id.btnVolume), more = a.findViewById(R.id.btnMore);
+        awaitTargetFocus(inst, speaker);
+        ScrollView[] scroll = {null};
+        int[] tabs = new int[2];
+        Rect viewport = new Rect();
+        ui(inst, () -> {
+            for (View n=speaker; n!=null; n=n.getParent() instanceof View ? (View)n.getParent() : null) {
+                if (n instanceof ScrollView) { scroll[0]=(ScrollView)n; break; }
+            }
+            require(scroll[0] != null && scroll[0].getGlobalVisibleRect(viewport), "compact play viewport missing");
+            a.findViewById(R.id.tabRow).getLocationOnScreen(tabs);
+        });
+        int dir = level < am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ? 1 : -1;
+        for (int delta : new int[]{dir, -dir}) {
+            ui(inst, () -> {
+                MotionEvent ev = crown(delta);
+                try { require(a.dispatchGenericMotionEvent(ev), "play crown not handled"); }
+                finally { ev.recycle(); }
+            });
+            int expected = delta == dir ? level + dir : level;
+            require(am.getStreamVolume(AudioManager.STREAM_MUSIC) == expected, "play crown did not use system volume");
+        }
+        require(Math.round(prefs.getFloat(VolumeGainPanel.KEY,-1)) == 41, "normal crown changed software gain");
+        // No requestRectangleOnScreen or scrollTo: prove the user's finger can bring the row into view.
+        for (int i=0; i<3; i++) {
+            swipe(inst, viewport.centerX(), viewport.bottom - viewport.height()/6, viewport.centerX(),
+                    viewport.top + viewport.height()/6);
+            SystemClock.sleep(180);
+        }
+        ui(inst, () -> {
+            require(scroll[0].getScrollY() > 0, "vertical touch did not scroll");
+            int[] now = new int[2]; a.findViewById(R.id.tabRow).getLocationOnScreen(now);
+            require(Arrays.equals(tabs,now), "page tabs moved with play content");
+            Rect display = new Rect();
+            require(a.findViewById(R.id.roundRoot).getGlobalVisibleRect(display), "missing round root");
+            for (View v : new View[]{speaker,more}) {
+                Rect hit = new Rect();
+                require(v.getGlobalVisibleRect(hit) && hit.width()==v.getWidth() && hit.height()==v.getHeight(),
+                        "button still clipped after touch scroll: "+hit);
+                float dx = hit.exactCenterX() - display.exactCenterX(), dy = hit.exactCenterY() - display.exactCenterY();
+                float radius = Math.min(display.width(), display.height()) / 2f;
+                require(dx*dx+dy*dy < radius*radius, "button center outside physical circle");
+                android.util.Log.i("AU-QA", "reachable round action "+v.getId()+" "+hit.toShortString());
+            }
+        });
+        // Pick a latitude outside the seek bar: its own horizontal gestures are explicitly reserved.
+        Rect seek = new Rect(); a.findViewById(R.id.seekBar).getGlobalVisibleRect(seek);
+        int y = viewport.top + viewport.height()*2/3;
+        if (seek.contains(viewport.centerX(), y)) y = viewport.top + viewport.height()/4;
+        int x1 = viewport.left + viewport.width()*3/4, x2 = viewport.left + viewport.width()/4;
+        swipe(inst, x1,y,x2,y);
+        ui(inst, () -> require(a.findViewById(R.id.pageLyric).isShown(), "compact page swallowed left swipe"));
+        swipe(inst, x2,y,x1,y);
+        ui(inst, () -> require(a.findViewById(R.id.pagePlay).isShown(), "right swipe did not restore play"));
+    }
+
     private static void panel(Instrumentation inst, Activity a, Class<?> owner, int button,
                               boolean longPress, AudioManager am, int systemLevel,
                               SharedPreferences prefs) throws Exception {
@@ -273,6 +347,7 @@ final class AudioGainDeviceChecks {
                 "fixture zoom not applied: expected " + expectedDpi + ", actual "
                         + au.getResources().getDisplayMetrics().densityDpi);
         IjkMediaPlayer first = au.gainTarget;
+        if (round) roundPage(inst, au, am, level, prefs);
         panel(inst, au, MusicPlayerActivity.class, round ? R.id.btnVolume : R.id.btnFineGain, round, am, level, prefs);
         if (round) verifyMore(inst, au, MusicPlayerActivity.class);
         ui(inst, () -> {
@@ -307,6 +382,7 @@ final class AudioGainDeviceChecks {
             require(AudioPlayerService.isPlaying() && AudioPlayerService.getPositionMs() >= 300, "cached fixture did not play");
             cached = (AudioPlayerActivity)inst.startActivitySync(new Intent(ctx, AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (round) roundPage(inst, cached, am, level, prefs);
             panel(inst, cached, AudioPlayerActivity.class, round ? R.id.btnVolume : R.id.volUp, true, am, level, prefs);
             if (round) verifyMore(inst, cached, AudioPlayerActivity.class);
             require(Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == 42
