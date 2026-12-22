@@ -242,7 +242,7 @@ public class MusicPlayerActivity extends BaseActivity {
 
         applyRoundCoverSize();
 
-        //音量按钮打开系统媒体音量面板；软件内部保持 100%
+        //短按保留系统媒体音量；长按调整本播放器的软件增益。
         if (btnVolume != null) {
             btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
             btnVolume.setOnLongClickListener(v -> { showFineGain(); return true; });

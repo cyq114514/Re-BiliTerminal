@@ -39,6 +39,13 @@ ffmpeg -nostdin -loglevel error -i "$priv/media/audio.mp4" -map 0:a:0 \
 adb push "$priv/au.m4a" /data/local/tmp/rebili-au-qa.m4a >/dev/null
 adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-au-qa.m4a > files/au-qa.m4a'"
 au_bytes=$(wc -c < "$priv/au.m4a")
+# Small watch fixture for AU only. The rest of the compatibility matrix keeps its original viewport.
+old_size=$(adb shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')
+old_density=$(adb shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')
+adb shell wm size 240x240
+adb shell wm density 160
+adb shell wm size | grep -F 240x240
+adb shell wm density | grep -E ': 160'
 for shape in square round; do
     adb logcat -c
     if ! adb shell am instrument -w -e musicFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
@@ -53,6 +60,8 @@ for shape in square round; do
         exit 1
     fi
 done
+adb shell wm size "${old_size:-reset}"
+adb shell wm density "${old_density:-reset}"
 # Real ordinary-UGC PlayerActivity on the pre-Marshmallow native single-file path.
 if [[ "$api" == 19 || "$api" == 21 ]]; then
     ffmpeg -nostdin -loglevel error -i "$priv/media/video.mp4" -i "$priv/media/audio.mp4" -map 0:v -map 1:a \

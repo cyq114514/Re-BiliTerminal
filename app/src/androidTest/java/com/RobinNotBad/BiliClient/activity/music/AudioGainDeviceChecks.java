@@ -14,6 +14,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.SeekBar;
+import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
@@ -56,33 +57,59 @@ final class AudioGainDeviceChecks {
         return null;
     }
 
-    private static void turn(Dialog dialog, float axis) {
+    private static MotionEvent crown(float axis) {
         long now = SystemClock.uptimeMillis();
         MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
         props.id = 0;
         MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
         coords.setAxisValue(MotionEvent.AXIS_SCROLL, axis);
-        MotionEvent ev = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+        return MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
                 new MotionEvent.PointerProperties[]{props}, new MotionEvent.PointerCoords[]{coords},
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_ROTARY_ENCODER, 0);
+    }
+
+    private static void turn(Dialog dialog, float axis) {
+        MotionEvent ev = crown(axis);
         try { require(dialog.dispatchGenericMotionEvent(ev), "crown event not consumed by dialog"); }
         finally { ev.recycle(); }
     }
 
-    private static void touch(SeekBar bar, int action, long down, float x) {
-        MotionEvent ev = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, bar.getHeight()/2f, 0);
-        try { require(bar.dispatchTouchEvent(ev), "slider did not consume touch " + action); }
-        finally { ev.recycle(); }
+    /** Inject a real display-coordinate gesture into the focused window, never View.performClick(). */
+    private static void tap(Instrumentation inst, View v, boolean hold, float fraction) throws Exception {
+        int[] xy = new int[2];
+        ui(inst, () -> {
+            require(v != null && v.isShown() && v.isEnabled(), "control not shown");
+            v.requestRectangleOnScreen(new Rect(0, 0, v.getWidth(), v.getHeight()), true);
+        });
+        inst.waitForIdleSync();
+        ui(inst, () -> {
+            Rect rect = new Rect();
+            require(v.getLocalVisibleRect(rect), "no scroll-reachable touch rectangle: " + v.getId());
+            int x = v instanceof SeekBar ? Math.round(v.getPaddingLeft()
+                    + (v.getWidth() - v.getPaddingLeft() - v.getPaddingRight()) * fraction) : rect.centerX();
+            int y = rect.centerY();
+            require(rect.contains(x,y) && rect.height() >= Math.min(12, v.getHeight()),
+                    "touch rectangle too small/clipped: " + rect + " id=" + v.getId());
+            v.getLocationOnScreen(xy);
+            xy[0] += x; xy[1] += y;
+        });
+        long down = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            if (action == MotionEvent.ACTION_UP && hold)
+                SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout() + 180L);
+            MotionEvent ev = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, xy[0], xy[1], 0);
+            ev.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { inst.sendPointerSync(ev); } finally { ev.recycle(); }
+        }
+        inst.waitForIdleSync();
     }
 
     private static void panel(Instrumentation inst, Activity a, Class<?> owner, int button,
                               boolean longPress, AudioManager am, int systemLevel,
                               SharedPreferences prefs) throws Exception {
         final Dialog[] dlg = {null};
+        tap(inst, a.findViewById(button), longPress, .5f);
         ui(inst, () -> {
-            View entry = a.findViewById(button);
-            require(entry != null && entry.isShown() && entry.isEnabled(), "gain entry hidden/disabled");
-            require(longPress ? entry.performLongClick() : entry.performClick(), "gain entry has no real listener");
             Field f = owner.getDeclaredField("fineGainDialog");
             f.setAccessible(true);
             dlg[0] = (Dialog) f.get(a);
@@ -102,10 +129,12 @@ final class AudioGainDeviceChecks {
                     "one detent must persist 41 -> 42");
             if (a instanceof MusicDeviceAcceptance.FixturePage)
                 require(((MusicDeviceAcceptance.FixturePage)a).appliedPercent == 42, "no live native gain callback");
-            long down = SystemClock.uptimeMillis();
-            float x = bar.getPaddingLeft() + (bar.getWidth() - bar.getPaddingLeft() - bar.getPaddingRight()) * .25f;
-            touch(bar, MotionEvent.ACTION_DOWN, down, x);
-            touch(bar, MotionEvent.ACTION_UP, down, x);
+        });
+        SeekBar slider = findBar(dlg[0].getWindow().getDecorView());
+        tap(inst, slider, false, .25f);
+        ui(inst, () -> {
+            Dialog d = dlg[0];
+            SeekBar bar = slider;
             int touched = bar.getProgress();
             require(touched >= 20 && touched <= 30 && Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == touched,
                     "touch gain not applied/persisted: " + touched);
@@ -117,13 +146,47 @@ final class AudioGainDeviceChecks {
         inst.waitForIdleSync();
     }
 
+    private static void verifyMore(Instrumentation inst, Activity a, Class<?> owner) throws Exception {
+        tap(inst, a.findViewById(R.id.btnMore), false, .5f);
+        View[] row = {null};
+        ui(inst, () -> {
+            ViewGroup list = a.findViewById(R.id.moreList);
+            View center = list.getChildAt(list.getChildCount() / 2);
+            TextView label = center.findViewById(R.id.moreRowLabel);
+            for (int i = 0; i < 16 && !"无极调音".contentEquals(label.getText()); i++) {
+                MotionEvent ev = crown(1);
+                try { require(a.dispatchGenericMotionEvent(ev), "menu crown not consumed"); }
+                finally { ev.recycle(); }
+            }
+            require("无极调音".contentEquals(label.getText()), "gain missing in More");
+            row[0] = center;
+        });
+        tap(inst, row[0], false, .5f);
+        ui(inst, () -> {
+            Field f = owner.getDeclaredField("fineGainDialog"); f.setAccessible(true);
+            Dialog d = (Dialog)f.get(a);
+            require(d != null && d.isShowing() && findBar(d.getWindow().getDecorView()).getMax() == 100,
+                    "More must open software gain, not system volume");
+            d.dismiss();
+        });
+        inst.waitForIdleSync();
+    }
+
     static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {
         MusicDeviceAcceptance.FixturePage au = MusicDeviceAcceptance.opened;
         AudioManager am = (AudioManager)ctx.getSystemService(Context.AUDIO_SERVICE);
         int level = am.getStreamVolume(AudioManager.STREAM_MUSIC);
         require(au.gainTarget != null && au.appliedPercent == 41, "backup player did not receive saved gain");
+        android.util.DisplayMetrics screen = new android.util.DisplayMetrics();
+        au.getWindowManager().getDefaultDisplay().getRealMetrics(screen);
+        require(screen.widthPixels == 240 && screen.heightPixels == 240, "not a 240x240 fixture");
+        int expectedDpi = 288; // 160 logical dpi x 1.8 application zoom on both input shapes
+        require(au.getResources().getDisplayMetrics().densityDpi == expectedDpi,
+                "fixture zoom not applied: expected " + expectedDpi + ", actual "
+                        + au.getResources().getDisplayMetrics().densityDpi);
         IjkMediaPlayer first = au.gainTarget;
         panel(inst, au, MusicPlayerActivity.class, round ? R.id.btnVolume : R.id.btnFineGain, round, am, level, prefs);
+        if (round) verifyMore(inst, au, MusicPlayerActivity.class);
         ui(inst, () -> {
             AudioSong song = MusicQueue.get().current(), next = new AudioSong();
             require(song != null, "missing first song");
@@ -150,13 +213,14 @@ final class AudioGainDeviceChecks {
         c.localPath = new File(ctx.getFilesDir(), "au-qa.m4a").getAbsolutePath();
         AudioPlayerActivity cached = null;
         try {
-            AudioPlayerService.startQueue(ctx, Collections.singletonList(c), 0, "local", "fixture");
+            AudioPlayerService.startQueue(ctx, Collections.singletonList(c), -1, "", "fixture");
             until = SystemClock.elapsedRealtime() + 15000;
             while (SystemClock.elapsedRealtime() < until && AudioPlayerService.getPositionMs() < 300) SystemClock.sleep(100);
             require(AudioPlayerService.isPlaying() && AudioPlayerService.getPositionMs() >= 300, "cached fixture did not play");
             cached = (AudioPlayerActivity)inst.startActivitySync(new Intent(ctx, AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             panel(inst, cached, AudioPlayerActivity.class, round ? R.id.btnVolume : R.id.volUp, true, am, level, prefs);
+            if (round) verifyMore(inst, cached, AudioPlayerActivity.class);
             require(Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == 42
                     && am.getStreamVolume(AudioManager.STREAM_MUSIC) == level, "cached gain/OS level after close");
         } finally {

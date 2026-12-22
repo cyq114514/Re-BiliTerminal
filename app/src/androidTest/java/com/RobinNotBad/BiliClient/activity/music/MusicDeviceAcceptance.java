@@ -124,7 +124,7 @@ public final class MusicDeviceAcceptance {
         try {
             check(prefs.edit().putFloat("player_volume_gain", 41f)
                     .putInt("ui_rotatory_sensitivity", 100).putBoolean("ui_rotatory_enable", true)
-                    .putFloat("dpi", round ? 1.8f : 1.0f)
+                    .putFloat("dpi", 1.8f)
                     .putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED,true)
                     .putBoolean(ScreenProfile.KEY_ROUND_ENABLED,round)
                     .putString(ScreenProfile.KEY_MODE,round?"round":"square").commit(),"save shape");
