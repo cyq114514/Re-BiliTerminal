@@ -1,0 +1,70 @@
+name: Targeted offline failure verification
+on:
+  push:
+    branches: [test/regression-c28c78a2]
+    paths: [.github/workflows/regression-c28-focus.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: isolated-c28-focus
+  cancel-in-progress: false
+env:
+  BASE: c28c78a25934e02f712fb3642e49658c6d519606
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    name: ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [settings-19, native-28, focus-26, focus-28-square, focus-28-round, focus-30-round, onboarding-28-round]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        if: startsWith(matrix.lane, 'settings-')
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+          path: settings-baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        if: matrix.lane == 'native-28'
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - name: Set up the same SDK environment as the standard build
+        if: matrix.lane == 'native-28'
+        run: bash scripts/ci-prepare-sdk.sh
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ matrix.lane == 'native-28' && '50980022708' || '50979740115' }}
+          name: ${{ matrix.lane == 'native-28' && 'consent-debug-pairs' || 'disposable-debug-pairs' }}
+          github-token: ${{ github.token }}
+          path: pairs
+      - run: bash scripts/regression-c28/host.sh "${{ matrix.lane }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.lane }}
+          retention-days: 10
+          if-no-files-found: error
+          path: |
+            isolation.txt
+            results/
+            evidence/
+            ui-report/**/*.png
+            ui-report/**/TEST-*.xml
+            ui-report/acceptance-phase.tsv
+            ui-report/status.json
+            ui-report/stages.txt
+            ui-report/job-summary.md
+            ui-report/device-info.json
+            ui-report/external-mp4/frame-metrics.txt
+            *-evidence/*.png
+            *-evidence/*.txt
+            settings-evidence/diff/
+            picker-evidence/
+            recommend-evidence/
+            third-qa-results/
+            dash-core-qa-device/
+            !dash-core-qa-device/*logcat*

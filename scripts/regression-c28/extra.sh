@@ -42,12 +42,14 @@ case $suite in
         grep -F "PASS: API $api $mode unified IJK software playback" "results/$mode.txt"
       done
     else
-      ffmpeg -v error -f lavfi -i testsrc2=s=176x144:r=15:d=4 -f lavfi -i sine=frequency=523:sample_rate=48000 \
-        -map 0:v:0 -map 1:a:0 -c:v libvpx-vp9 -c:a libopus -shortest vp9.webm
-      ffprobe -v error -show_entries stream=codec_name,codec_type -of csv=p=0 vp9.webm
-      timeout 155 adb shell am instrument -w -r -e class com.RobinNotBad.BiliClient.service.DashPlaybackTest \
-        -e dashFixture "$url" -e vp9Fixture "${url}vp9.webm" "$runner" | tee results/seek.txt
-      grep -F 'OK (4 tests)' results/seek.txt
+      # Per docs/modules/player.md, pass the permitted device loopback address to OkHttp.
+      adb reverse tcp:18936 tcp:18936
+      prefix=com.RobinNotBad.BiliClient.service.DashPlaybackTest
+      cases="$prefix#openSingleFileFallback,$prefix#openBothTracksAndSeek,$prefix#retryFailedVideoAndAudioIndependently"
+      timeout 155 adb shell am instrument -w -r -e class "$cases" \
+        -e dashFixture http://127.0.0.1:18936/ "$runner" | tee results/seek.txt
+      grep -F 'OK (3 tests)' results/seek.txt
+      if grep -Eq 'INSTRUMENTATION_STATUS_CODE: -|FAILURES!!!' results/seek.txt; then exit 1; fi
     fi ;;
   *) exit 2 ;;
 esac

@@ -15,8 +15,8 @@ PY
 check_network | tee isolation.txt
 adb start-server
 args=()
-case $suite in
-  short|pull|recommend|myspace) args=(-skin 240x240 -dpi-device 160) ;;
+case $lane in
+  settings-19|short-*|pull-*|recommend-*|myspace-*) args=(-skin 240x240 -dpi-device 160) ;;
 esac
 if [[ $api == 19 ]]; then args+=(-memory 512); fi
 if [[ $api == 21 ]]; then args+=(-memory 768); fi
@@ -92,7 +92,7 @@ case $suite in
     cp pairs/kitkatIjkTest.apk third-qa-apks/tests.apk
     if [[ $api == 19 ]]; then shape=kitkat; elif [[ $api == 21 ]]; then shape=lollipop; fi
     bash scripts/animeko-qa/run-device.sh "$api" "${shape:-phone}" ;;
-  ui|watch)
+  ui|watch|focus|onboarding)
     export UI_ARCH=x86 UI_API="$api" UI_TARGET="$target" UI_PROFILE="$profile" UI_AVD="$avd" UI_LABEL="$lane"
     export UI_REPORT_DIR=ui-report UI_APK_DIR=ui-apk UI_ACCEPTANCE_RUN=true UI_ROUND=0
     export UI_SHAPE=$shape UI_DEVICE_ID="$shape-watch"
@@ -103,7 +103,7 @@ case $suite in
     cp "$debug" "$tests" ui-apk/
     (cd ui-apk && sha256sum *.apk > acceptance.sha256)
     printf 'application_baseline=%s\nrunner_commit=%s\n' "$BASE" "$GITHUB_SHA" > ui-apk/acceptance-build.txt
-    if [[ $suite == watch ]]; then bash scripts/ui/watch-acceptance-on-device.sh; else bash scripts/ui/run-on-device.sh; fi ;;
+    if [[ $suite == focus || $suite == onboarding ]]; then bash scripts/regression-c28/focus.sh; elif [[ $suite == watch ]]; then bash scripts/ui/watch-acceptance-on-device.sh; else bash scripts/ui/run-on-device.sh; fi ;;
   settings)
     mkdir -p "settings-baseline/$apk/debug"
     cp pairs/old.apk "settings-baseline/$apk/debug/app-debug.apk"

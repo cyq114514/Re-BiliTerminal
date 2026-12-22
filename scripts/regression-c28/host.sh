@@ -24,7 +24,7 @@ extras=()
 [[ $suite != picker ]] || extras=(-c 256M)
 avdmanager create avd -n "$avd" -k "$image" -d "$profile" "${extras[@]}" <<<no
 if [[ $suite == recommend ]]; then bash scripts/ui/recommend-cards.sh prepare; fi
-if [[ $suite == myspace || $suite == pull || $suite == short ]]; then
+if [[ $lane == settings-19 || $suite == myspace || $suite == pull || $suite == short ]]; then
   cfg="$ANDROID_AVD_HOME/$avd.avd/config.ini"
   sed -Ei '/^(hw\.lcd\.(width|height|density)|skin\.(name|path))[[:space:]]*=/d' "$cfg"
   printf '%s\n' 'hw.lcd.width=240' 'hw.lcd.height=240' 'hw.lcd.density=160' 'skin.name=240x240' 'skin.path=_no_skin' >> "$cfg"
