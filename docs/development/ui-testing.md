@@ -115,8 +115,8 @@ Artifact 名：`ui-report-<device-id>-api<API>-<run_number>`，保留 14 天；�
 ## 8. 安全与隔离（硬要求）
 
 - 不登录、不使用真实账号/Cookie/API Key；不做点赞/收藏/投币/删除等写操作。
-- 测试启动前注入 prefs：`crash_report_enable=false`、`usage_stats_enable=false`、`crash_report_asked=true`，避免启动补发向生产 Supabase 写数据；测试内再次兜底设置。
-- 普通 PR 应使用离线 fixture 和显式套件；标准 `ci.yml` 的 `ui-smoke` 在首次安装/启动前隔离生产网络。其他专项须逐一核验，不从标准流水线推断。游客接口、关 Wi-Fi 或事后改偏好不能代替网络隔离。真实站点或账号行为未测时应单列，不能从离线结果推断。
+- 标准 `ci.yml` 的 `ui-smoke` 先在一次性 AVD 上执行 `scripts/ci-isolate-emulator.sh`。确认出站规则已生效才允许安装/启动应用；不能确认就停，不能继续联网测试。其他专项必须逐一核验，关 Wi-Fi 或只用游客接口不等于隔离。
+- 独立的辅助措施：`scripts/ui/run-on-device.sh` 将 `crash_report_enabled_v2` 和 `usage_stats_enabled_v2` 显式设为 `false`；两项在应用中均默认开启。旧偏好键和值不能保护首次冷启动。普通 PR 使用离线 fixture 和指定套件，真实站点或登录态未验证应另列。
 - 不修改网络安全配置，不放宽 `UrlGuard`/`RuleLimits`/`SafeRegex`/HLS 代理校验。
 - 日志和产物中不输出凭据；普通 UI 作业无需签名或业务凭据。手动 `CI` 是例外入口，会另跑签名测试包，不用于不受信任的候选分支。
 

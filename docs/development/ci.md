@@ -48,7 +48,7 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 
 - `push` → `main`：完整日常 CI。
 - `push` → tag `v*`：日常 CI + 发布链。
-- `pull_request` → `main`：完整日常 CI；`docs/**`、`**.md`、`site/**` 纯文档变更跳过（避免无意义的 APK 构建）。
+- `pull_request` → `main`：当变更全部匹配 `docs/**`、`**.md` 或 `site/**` 时，当前 `ci.yml` 不启动。这是路径过滤，不是风险判定：`site/**` 包含可执行的官网 JavaScript、CSS 和页面，需要针对变更另验站点行为；主 CI 未跑不等于官网通过。
 - `schedule`（周日 18:00 UTC）：完整 4 设备 UI 矩阵；独立 concurrency group，不被 main push 取消。
 - `workflow_dispatch`：手动启动 `CI` 会运行带签名与业务凭据的 `test-apk`。`ui_devices` 只筛 UI 作业，不关闭签名；不要对不受信任分支使用此入口。选 `v*` tag 还会进入发布链。普通候选走自动 PR 检查或经审核的无凭据专项。
   另有布尔输入 `deploy_netlify`：勾选后跳过「每 4 个 release」的闸门，直接部署 Netlify 官网（取 `releases/latest` 的 tag），用于错别字等紧急文案修正。
