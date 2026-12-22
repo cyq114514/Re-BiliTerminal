@@ -9,14 +9,16 @@ import android.widget.TextView;
 
 /**
  * 圆屏播放器（音乐播放 / 听音频）共用交互辅助：
- * 表冠/按钮调系统媒体音量、音量弹窗、圆屏轻提示浮层。
+ * 表冠/按钮调软件音量增益、音量弹窗、圆屏轻提示浮层。
  */
 public final class RoundPlayerUi {
 
     /** 圆屏播放页滑动结果：退出当前播放页（返回上一页） */
     public static final int PAGE_EXIT = -1;
-    /** 保留标准表冠在 100% 灵敏度下的原档位，不使用滚动像素系数。 */
-    public static final float VOLUME_AXIS_PER_STEP = RoundSystemVolume.CROWN_AXIS_PER_STEP;
+    /** 表冠累计多少轴值折算成一个音量步进（0.25 = 一格表冠 4 个 1% 步进，与无极调音一致） */
+    public static final float VOLUME_AXIS_PER_STEP = 0.25f;
+    /** 每个音量步进对应的软件增益（1%） */
+    public static final float GAIN_STEP = 0.01f;
 
     public enum CrownTarget {
         LIST(45L), VOLUME(120L);
@@ -43,9 +45,14 @@ public final class RoundPlayerUi {
             if (Float.isNaN(axis) || Float.isInfinite(axis)) return 0;
             float delta = axis * sensitivity;
             if (mouseStyle) delta = Math.max(-1f, Math.min(1f, delta));
-            int steps = RotaryScrollHelper.takeSteps(remainder, delta, 1f);
-            if (!mouseStyle || steps == 0) return steps;
-            // 丢掉爆发中的额外整步，不积攒到下一次旋转再跳档。
+            // 音量档位：软件增益 1% 一档，表冠一格（axis 1.0）= 4 档 = 4%（无极调音原手感）。
+            // 列表档位不变：一格一项。
+            float step = target == CrownTarget.VOLUME ? VOLUME_AXIS_PER_STEP : 1f;
+            int steps = RotaryScrollHelper.takeSteps(remainder, delta, step);
+            if (!mouseStyle) return steps;
+            // 鼠标式上报的爆发只算一档，不连跳，也不积攒到下一次再跳档。
+            steps = Math.max(-1, Math.min(1, steps));
+            if (steps == 0) return 0;
             if (lastMouseStep >= 0L && eventTimeMs - lastMouseStep < target.mouseStepIntervalMs) {
                 return 0;
             }
@@ -78,12 +85,14 @@ public final class RoundPlayerUi {
     }
 
     /**
-     * 圆屏系统音量：在 0~1 比例上按"系统档位"步进并夹取（纯函数，便于单测）。
-     * 播放器内部固定 100%，这里算的是系统媒体音量的档位，不是软件增益。
+     * 圆屏软件音量：在 0~1 增益上按步进调整并夹取（纯函数，便于单测）。
+     * 系统音量在手表上通常只有十几档甚至三档，改用 ijk 采样级增益可做 1% 步进。
      */
     public static float nextGain(float current, int steps) {
-        return RoundSystemVolume.nextPercent(Math.round(current * 100f), steps,
-                RoundSystemVolume.DEFAULT_MAX_LEVEL) / 100f;
+        float next = current + steps * GAIN_STEP;
+        if (next < 0f) return 0f;
+        if (next > 1f) return 1f;
+        return next;
     }
 
     /** 接收已经识别为表冠的事件；正轴值增大音量或指向后续歌词、菜单项。 */
@@ -107,27 +116,29 @@ public final class RoundPlayerUi {
         return r + (widthPx - 2f * r) * (p / 100f);
     }
 
-    /** 圆屏音量弹窗：系统媒体音量滑条，一格表冠一档，拖动即生效 */
+    /**
+     * 圆屏音量弹窗（软件增益 0~100%，1% 一档）。拖动即时回调，关闭时由 VolumeGainPanel 落盘。
+     */
     public static void showVolumeDialog(Activity activity, float gain,
-                                        RoundSystemVolume.OnGainChanged callback) {
+                                        VolumeGainPanel.OnGainChanged callback) {
         if (activity == null || activity.isFinishing()) return;
-        RoundSystemVolume.show(activity, "音量", gain, callback);
+        VolumeGainPanel.show(activity, "音量", gain, callback);
     }
 
     /**
-     * 系统媒体音量调档（dir: +1 增 / -1 减）。
+     * 系统媒体音量调一档（dir: +1 增 / -1 减）。
      *
-     * @return 调整后的百分比；取不到 AudioManager 或异常时返回 -1
+     * @return 调整后的百分比；无法确认写入系统音量时返回 -1
      */
     public static int stepVolume(Context context, int dir) {
-        if (dir == 0) return -1;
-        return RoundSystemVolume.stepLevels(dir);
+        if (context == null || dir == 0) return -1;
+        return VolumeKeyHelper.stepSystemVolume(context, dir);
     }
 
-    /** 音量弹窗：一条系统媒体音量滑条，拖动即生效 */
+    /** 音量弹窗：无极调音滑条（软件增益 0~100%，1% 一档） */
     public static void showVolumeDialog(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
-        RoundSystemVolume.show(activity);
+        showVolumeDialog(activity, VolumeGainPanel.currentGain(), null);
     }
 
     /**

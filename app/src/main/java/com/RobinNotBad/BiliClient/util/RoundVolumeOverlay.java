@@ -10,13 +10,13 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.widget.RoundVolumeBar;
 
 /**
- * 圆屏播放页表冠调系统音量的临时浮层（顶部胶囊：「音量 60%」+ 喇叭图标 + 进度条）。
+ * 圆屏播放页表冠调「无极调音」的临时浮层（顶部胶囊：「音量 60%」+ 喇叭图标 + 进度条）。
  *
  * <p>交互口径来自实机反馈：不是一碰表冠就弹，而是真正产生一档音量变化
  * （{@link #onSteps}，与播放页、音量弹窗使用同一档位口径）
  * 后才出现；出现后持续调整只刷新数值与进度条，最后一次操作约 3 秒后自动淡出；下次再调需重新累计。
  *
- * <p>只负责显示系统媒体音量百分比，不读写音量；数值由调用方在调完系统音量后传入。
+ * <p>只负责显示软件增益百分比，不读写音量/增益；数值由调用方传入。
  */
 public final class RoundVolumeOverlay {
 
@@ -48,7 +48,7 @@ public final class RoundVolumeOverlay {
      * 表冠本次产生了整数档位变化：
      *
      * @param steps   本次步数（0 表示还在累积、尚未到一档，不弹浮层）
-     * @param percent 当前系统媒体音量百分比 0~100
+     * @param percent 当前软件增益百分比 0~100
      * @return 本次是否已显示浮层
      */
     public boolean onSteps(int steps, int percent) {

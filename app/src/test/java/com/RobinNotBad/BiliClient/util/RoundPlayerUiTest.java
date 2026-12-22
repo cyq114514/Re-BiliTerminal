@@ -37,9 +37,12 @@ public class RoundPlayerUiTest {
         RoundPlayerUi.CrownSteps steps = new RoundPlayerUi.CrownSteps();
         assertEquals(1, steps.take(1f, 1f, false, 0, RoundPlayerUi.CrownTarget.LIST));
         assertEquals(-1, steps.take(-1f, 1f, false, 1, RoundPlayerUi.CrownTarget.LIST));
-        assertEquals(1, steps.take(1f, 1f, false, 2, RoundPlayerUi.CrownTarget.VOLUME));
-        assertEquals(0, steps.take(-1f, .5f, false, 3, RoundPlayerUi.CrownTarget.VOLUME));
-        assertEquals(-1, steps.take(-1f, .5f, false, 4, RoundPlayerUi.CrownTarget.VOLUME));
+        //音量是无极调音：标准一格 = 4 个 1% 步进；灵敏度倍率同步缩放
+        assertEquals(4, steps.take(1f, 1f, false, 2, RoundPlayerUi.CrownTarget.VOLUME));
+        assertEquals(-2, steps.take(-1f, .5f, false, 3, RoundPlayerUi.CrownTarget.VOLUME));
+        assertEquals(-2, steps.take(-1f, .5f, false, 4, RoundPlayerUi.CrownTarget.VOLUME));
+        steps.reset();
+        assertEquals(6, steps.take(1f, 1.5f, false, 5, RoundPlayerUi.CrownTarget.VOLUME));
     }
 
     @Test
@@ -75,10 +78,11 @@ public class RoundPlayerUiTest {
     }
 
     @Test
-    public void nextGainStepsByOneSystemLevelAndClamps() {
-        //表冠一格 = 系统媒体音量一档（默认 15 档），不再是软件增益 1%
-        assertEquals(0.6f, RoundPlayerUi.nextGain(0.5f, 1), 0.0001f);
-        assertEquals(0.47f, RoundPlayerUi.nextGain(0.5f, -1), 0.0001f);
+    public void nextGainStepsByOnePercentAndClamps() {
+        assertEquals(0.6f, RoundPlayerUi.nextGain(0.5f, 10), 0.0001f);
+        assertEquals(0.4f, RoundPlayerUi.nextGain(0.5f, -10), 0.0001f);
+        //手表表冠标准一格 4 步 = 4%
+        assertEquals(0.54f, RoundPlayerUi.nextGain(0.5f, 4), 0.0001f);
         assertEquals(1f, RoundPlayerUi.nextGain(0.99f, 5), 0.0001f);
         assertEquals(0f, RoundPlayerUi.nextGain(0.01f, -5), 0.0001f);
     }

@@ -30,9 +30,11 @@ import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.RoundQookie;
+import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.SettingSchema;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
+import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
 import com.google.android.material.radiobutton.MaterialRadioButton;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 
@@ -503,6 +505,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         final TextView name;
         final TextView desc;
         SettingSection bound; //当前绑定的设置项；重绑 setText 期间置空，防止把本项值串写进其他项的 key
+        private final float[] crownSteps = new float[1];
 
         public InputHolder(@NonNull View itemView) {
             super(itemView);
@@ -518,6 +521,27 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                     if (pos != androidx.recyclerview.widget.RecyclerView.NO_POSITION)
                         ((androidx.recyclerview.widget.RecyclerView) itemView.getParent()).scrollToPosition(pos);
                 }
+            });
+            //设置页的「软件音量增益」聚焦后也可直接转表冠微调，1% 一档。
+            //BaseActivity 对 EditText 主动让位，事件会落到输入框自身的 listener。
+            input.setOnGenericMotionListener((v, event) -> {
+                SettingSection section = bound;
+                if (section == null || !VolumeGainPanel.KEY.equals(section.id)) return false;
+                if (!RotaryScrollHelper.isRotaryScroll(event)) return false;
+                float axis = RotaryScrollHelper.rotaryAxisValue(event);
+                int steps = RotaryScrollHelper.takeSteps(crownSteps, axis,
+                        VolumeGainPanel.CROWN_AXIS_PER_PERCENT);
+                if (steps == 0) return true;
+                int current;
+                try {
+                    current = Integer.parseInt(input.getText().toString().trim());
+                } catch (NumberFormatException invalid) {
+                    current = Math.round(VolumeGainPanel.currentGain() * 100f);
+                }
+                int next = VolumeGainPanel.nextPercent(current, steps);
+                input.setText(String.valueOf(next));
+                input.setSelection(input.length());
+                return true;
             });
             input.addTextChangedListener(new TextWatcher() {
                 @Override
