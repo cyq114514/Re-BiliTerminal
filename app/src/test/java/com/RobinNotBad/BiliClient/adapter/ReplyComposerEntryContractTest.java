@@ -91,6 +91,7 @@ public class ReplyComposerEntryContractTest {
 
     private ReplyAdapter.ReplyHolder bind(ReplyAdapter adapter, int position) {
         RecyclerView parent = new RecyclerView(host.get());
+        parent.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(host.get()));
         ReplyAdapter.ReplyHolder holder = (ReplyAdapter.ReplyHolder)
                 adapter.onCreateViewHolder(parent, adapter.getItemViewType(position));
         adapter.onBindViewHolder(holder, position);
