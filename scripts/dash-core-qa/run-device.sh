@@ -32,6 +32,47 @@ for t in ('video','audio'):
   print(x[t][k])
 PY
 )
+# Same offline AU link -> Activity -> IJK pipeline on API 19/21/28, no external accounts or APIs.
+# Use an ordinary seekable AAC/M4A (AU CDN shape), not the fragmented/indexed DASH fixture.
+ffmpeg -nostdin -loglevel error -i "$priv/media/audio.mp4" -map 0:a:0 \
+    -c copy -movflags +faststart "$priv/au.m4a"
+adb push "$priv/au.m4a" /data/local/tmp/rebili-au-qa.m4a >/dev/null
+adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-au-qa.m4a > files/au-qa.m4a'"
+au_bytes=$(wc -c < "$priv/au.m4a")
+for shape in square round; do
+    adb logcat -c
+    if ! adb shell am instrument -w -e musicFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/au-$shape.txt"; then
+        echo "instrumentation command failed ($shape)"
+    fi
+    # Print only scoped logs from this offline session before the emulator is destroyed.
+    adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'IJKMEDIA:V' 'AndroidRuntime:E' \
+        > "$out/au-$shape-logcat.txt"
+    if ! grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"; then
+        tail -100 "$out/au-$shape-logcat.txt"
+        exit 1
+    fi
+done
+# Real ordinary-UGC PlayerActivity on the pre-Marshmallow native single-file path.
+if [[ "$api" == 19 || "$api" == 21 ]]; then
+    ffmpeg -nostdin -loglevel error -i "$priv/media/video.mp4" -i "$priv/media/audio.mp4" -map 0:v -map 1:a \
+        -c copy -movflags +faststart "$priv/ugc-preview.mp4"
+    # API19/21 adbd cannot allocate a raw (-T) shell; send bytes via the sync
+    # protocol, not a pseudo-terminal that could translate binary payloads.
+    adb push "$priv/ugc-preview.mp4" /data/local/tmp/rebili-ugc-preview-qa.mp4 >/dev/null
+    adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-ugc-preview-qa.mp4 > files/ugc-preview.mp4'"
+    expected_bytes=$(wc -c < "$priv/ugc-preview.mp4")
+    adb shell am instrument -w -e ugcMirrorFixture 1 -e expectedSdk "$api" -e fixtureBytes "$expected_bytes" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/ugc-mirror.txt"
+    grep -F "PASS UGC-MIRROR api=$api " "$out/ugc-mirror.txt"
+    for mode in proxy proxy-fails; do
+        adb shell am instrument -w -e ugcMirrorFixture "$mode" -e expectedSdk "$api" -e fixtureBytes "$expected_bytes" \
+            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/native-single-file-$mode.txt"
+        marker=NATIVE-PROXY
+        if [[ "$mode" == proxy-fails ]]; then marker=NATIVE-PROXY-STOP; fi
+        grep -F "PASS $marker api=$api " "$out/native-single-file-$mode.txt"
+    done
+fi
 # Diagnostic separate route, not mixed into paired direct measurements. No preexisting account needed.
 lanes=(default old indexed indexed302 p2)
 if [[ "$api" != 19 ]]; then

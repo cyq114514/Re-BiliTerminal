@@ -17,6 +17,16 @@ import java.util.concurrent.TimeUnit;
 public final class LegacyIjkPlaybackTest extends Instrumentation {
     private Bundle arguments;
 
+    @Override public Activity newActivity(ClassLoader cl, String name, android.content.Intent intent)
+            throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        if (arguments != null && arguments.containsKey("musicFixture")
+                && name.equals("com.RobinNotBad.BiliClient.activity.music.MusicPlayerActivity")) {
+            return (Activity)getClass().getClassLoader().loadClass(
+                    "com.RobinNotBad.BiliClient.activity.music.MusicDeviceAcceptance$FixturePage").newInstance();
+        }
+        return super.newActivity(cl, name, intent);
+    }
+
     @Override public void onCreate(Bundle arguments) {
         this.arguments = arguments;
         start();
@@ -30,7 +40,8 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         int code = Activity.RESULT_CANCELED;
         try {
             waitForIdleSync(); // Application.attachBaseContext installs the target's secondary DEX files.
-            if ("1".equals(arguments.getString("indexedFixture")) || arguments.getString("episodeFixture") != null) {
+            if ("1".equals(arguments.getString("indexedFixture")) || arguments.getString("episodeFixture") != null
+                    || arguments.getString("ugcMirrorFixture") != null || arguments.containsKey("musicFixture")) {
                 // The target's MultiDexApplication mounts only the target APK. Dalvik also
                 // needs the instrumentation APK's secondary DEX where the pixel probe lives.
                 if (Build.VERSION.SDK_INT < 21) {
@@ -40,6 +51,8 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
                 }
                 // Resolve only after the test and target DEX files are visible.
                 Class<?> audit = getClass().getClassLoader().loadClass(
+                        arguments.containsKey("musicFixture") ? "com.RobinNotBad.BiliClient.activity.music.MusicDeviceAcceptance" :
+                        arguments.getString("ugcMirrorFixture") != null ? "com.RobinNotBad.BiliClient.activity.player.UgcMirrorDeviceAcceptance" :
                         arguments.getString("episodeFixture") != null ? "com.RobinNotBad.BiliClient.source.play.EpisodeFrameAcceptance" : "com.RobinNotBad.BiliClient.service.dashqa.FixtureDecoder");
                 String evidence = (String) audit.getMethod("run", Instrumentation.class, Bundle.class)
                         .invoke(null, this, arguments);

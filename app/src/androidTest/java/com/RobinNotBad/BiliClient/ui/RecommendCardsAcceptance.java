@@ -141,13 +141,20 @@ final class RecommendCardsAcceptance {
         SharedPreferences p = target.getSharedPreferences("default", Context.MODE_PRIVATE);
         require(!p.contains("mid") || p.getLong("mid", 0L) == 0, "empty account required");
         require(p.edit().putFloat("dpi", scale/100f).putBoolean("player_ui_round", "round".equals(args.getString("shape")))
-                .putBoolean("setup", true).putBoolean("crash_report_enable", false).putBoolean("crash_report_asked", true)
+                .putBoolean("setup", true).putBoolean("crash_report_enabled_v2", false).putBoolean("crash_report_notice_v2", true)
                 .putBoolean("crash_report_notice_121", true).putBoolean("update_check_on_start", false)
-                .putBoolean("night_reminder_enable", false).putBoolean("usage_stats_enable", false)
+                .putBoolean("night_reminder_enable", false).putBoolean("usage_stats_enabled_v2", false)
                 .putBoolean("disclaimer_shown", true).putInt("tutorial_ver_recommend", 999)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).remove(RecommendationLayout.KEY)
                 .putBoolean("home_app_recommend", true).putBoolean("home_app_recommend_sign", false)
                 .putBoolean("ui_landscape", false).putBoolean(SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, false).commit(), "seed");
+        boolean detailOnly = "yes".equals(args.getString("detailOnly"));
+        if (detailOnly) {
+            boolean round = !"square".equals(args.getString("shape"));
+            require(p.edit().putBoolean("player_ui_round", round)
+                    .putString("round_ui_mode", "forced-round".equals(args.getString("shape")) ? "round" : "auto")
+                    .commit(), "detail screen mode");
+        }
         installFeed();
         try {
             exercise(args, scale, p);
@@ -247,6 +254,15 @@ final class RecommendCardsAcceptance {
         } while (adapter[0] == null && SystemClock.elapsedRealtime() < loadedBy);
         require(adapter[0] != null, "real feed did not bind 12 fixture items");
         ui(() -> feed.setOnLoadMoreListener(null));
+        if ("yes".equals(args.getString("detailOnly"))) {
+            try {
+                if (!feed.hasWindowFocus() && Build.VERSION.SDK_INT == 30) foregroundFromWearStart(feed);
+                // This geometry check needs a real attached/resumed Activity and actual layout,
+                // not a screenshot. System watch onboarding can retain input focus temporarily.
+                new RecommendDetailStability(i).check(feed, !"square".equals(args.getString("shape")));
+            } finally { ui(feed::finish); }
+            return;
+        }
         for (int mode : new int[]{2, 1, 0}) {
             Instrumentation.ActivityMonitor monitor = i.addMonitor(RecommendSearchSettingsActivity.class.getName(), null, false);
             final RecommendSearchSettingsActivity settings;
@@ -329,22 +345,33 @@ final class RecommendCardsAcceptance {
             });
             if (mode != 0) {
                 // Do not capture a foreground Snackbar or an unfocused screen.
-                long until = SystemClock.elapsedRealtime() + 8000;
+                long until = SystemClock.elapsedRealtime() + 24000;
+                boolean selectedFeedTask = false;
+                final boolean[] focusAndSnack = new boolean[2];
                 long cleanSince = 0;
                 while (SystemClock.elapsedRealtime() < until) {
                     boolean[] clean = {false};
                     ui(() -> {
                         View snack = feed.findViewById(com.google.android.material.R.id.snackbar_text);
-                        clean[0] = feed.hasWindowFocus() && (snack == null || !snack.isShown());
+                        focusAndSnack[0] = feed.hasWindowFocus();
+                        focusAndSnack[1] = snack != null && snack.isShown();
+                        clean[0] = focusAndSnack[0] && !focusAndSnack[1];
                     });
                     if (clean[0]) {
                         if (cleanSince == 0) cleanSince = SystemClock.elapsedRealtime();
                         if (SystemClock.elapsedRealtime() - cleanSince >= 500) break;
-                    } else cleanSince = 0;
+                    } else {
+                        cleanSince = 0;
+                        // Returning from settings can put the Wear onboarding task in front
+                        // a second time. Select only our own task, once, as at settings launch.
+                        if (!focusAndSnack[0] && !selectedFeedTask && Build.VERSION.SDK_INT == 30)
+                            selectedFeedTask = foregroundFromWearStart(feed);
+                    }
                     SystemClock.sleep(100);
                 }
                 require(cleanSince != 0 && SystemClock.elapsedRealtime() - cleanSince >= 500,
-                        "feed still obscured; not a valid layout screenshot");
+                        "feed still obscured; focus=" + focusAndSnack[0] + " snackbar=" + focusAndSnack[1]
+                                + " destroyed=" + feed.isDestroyed() + " " + activeWindow());
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
                 i.waitForIdleSync(); SystemClock.sleep(150);
                 Bitmap shot = i.getUiAutomation().takeScreenshot();

@@ -546,11 +546,15 @@ public class SearchActivity extends InstanceActivity {
             View decor = getWindow().getDecorView();
             int width = getScreenProfile().widthPx;
             int height = getScreenProfile().heightPx;
-            int[] rowLocation = new int[2];
+            int[] parentLocation = new int[2];
             int[] decorLocation = new int[2];
-            searchBar.getLocationInWindow(rowLocation);
+            View parent = (View) searchHeader.getParent();
+            parent.getLocationInWindow(parentLocation);
             decor.getLocationInWindow(decorLocation);
-            int rowTop = rowLocation[1] - decorLocation[1];
+            // The circle inset belongs to the expanded layout, not the header's animated Y.
+            // Translation does not request layout again when the animation finishes.
+            int rowTop = parentLocation[1] - decorLocation[1] - parent.getScrollY()
+                    + searchHeader.getTop() - searchHeader.getScrollY() + searchBar.getTop();
             double radius = Math.min(width, height) / 2d;
             double farthestY = Math.max(Math.abs(rowTop - height / 2d),
                     Math.abs(rowTop + searchBar.getHeight() - height / 2d));

@@ -89,11 +89,13 @@ public class SettingSchemaTest {
     }
 
     @Test public void rejectedValuesDoNotReplaceGoodOnesOrGrantConsent() {
-        prefs.edit().putFloat("dpi", 1.8f).putInt("play_qn_wifi", 112).commit();
+        prefs.edit().putFloat("dpi", 1.8f).putInt("play_qn_wifi", 112)
+                .putBoolean(SharedPreferencesUtil.CRASH_REPORT_ENABLE, false)
+                .putBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, false).commit();
         int[] skipped = {0};
         assertEquals(0, SettingsBackupUtil.importFromJson("{\"dpi\":0,\"play_qn_wifi\":34,"
                 + "\"player_dash_manual_v2\":1,\"player_dash_core\":0.5,"
-                + "\"usage_stats_opt_in\":true,\"crash_report_opt_in\":true}", skipped));
+                + "\"usage_stats_enabled_v2\":true,\"crash_report_enabled_v2\":true}", skipped));
         assertEquals(6, skipped[0]);
         assertEquals(1.8f, prefs.getFloat("dpi", 0), 0);
         assertEquals(112, prefs.getInt("play_qn_wifi", -1));
@@ -138,7 +140,7 @@ public class SettingSchemaTest {
 
     @Test public void malformedValuesFailClosedWithoutDestroyingEvidence() {
         prefs.edit().putFloat("dpi", Float.NaN).putString("player_codec", "bad")
-                .putLong("play_qn", 4294967312L).putString("crash_report_opt_in", "true").commit();
+                .putLong("play_qn", 4294967312L).putString("crash_report_enabled_v2", "true").commit();
         SettingsBackupUtil.repairTypes(prefs);
         assertEquals(1f, SharedPreferencesUtil.getFloat("dpi", 1f), 0);
         assertTrue(SharedPreferencesUtil.getBoolean("player_codec", true));

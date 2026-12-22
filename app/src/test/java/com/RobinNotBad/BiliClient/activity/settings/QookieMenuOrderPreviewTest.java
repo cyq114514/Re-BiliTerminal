@@ -29,6 +29,29 @@ public class QookieMenuOrderPreviewTest {
     }
 
     @Test
+    public void shortScreenKeepsRoomForListWithOrWithoutPreview() {
+        android.view.View root = android.view.LayoutInflater.from(
+                org.robolectric.RuntimeEnvironment.getApplication())
+                .inflate(R.layout.activity_sort_preview, null);
+        android.view.View preview = root.findViewById(R.id.menu_preview);
+        android.view.View list = root.findViewById(R.id.recyclerView);
+        int size = android.view.View.MeasureSpec.makeMeasureSpec(240,
+                android.view.View.MeasureSpec.EXACTLY);
+
+        assertEquals(android.view.View.GONE, preview.getVisibility());
+        root.measure(size, size);
+        int fullHeight = list.getMeasuredHeight();
+        org.junit.Assert.assertTrue("普通菜单应保留原列表高度", fullHeight >= 120);
+
+        preview.setVisibility(android.view.View.VISIBLE);
+        root.measure(size, size);
+        int listHeight = list.getMeasuredHeight();
+        org.junit.Assert.assertTrue("轮盘应可见", preview.getMeasuredHeight() >= 45);
+        org.junit.Assert.assertTrue("轮盘下方必须仍有可滚动列表", listHeight > fullHeight / 2);
+        assertEquals(fullHeight, listHeight + preview.getMeasuredHeight());
+    }
+
+    @Test
     public void previewItemsMapKeysToIconsAndShortLabels() {
         //预览把 key 映射为图标与短名（与轮盘第一页一致）
         org.junit.Assert.assertTrue(MenuActivity.menuIconRes("recommend") > 0);

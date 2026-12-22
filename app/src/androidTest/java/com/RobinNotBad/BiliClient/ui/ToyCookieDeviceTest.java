@@ -44,9 +44,9 @@ public class ToyCookieDeviceTest {
                 "1".equals(InstrumentationRegistry.getArguments().getString("toy_fixture")));
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
-        prefs.edit().putBoolean("setup", true).putBoolean("crash_report_asked", true)
-                .putBoolean("crash_report_notice_121", true).putBoolean("crash_report_enable", false)
-                .putBoolean("usage_stats_enable", false)
+        prefs.edit().putBoolean("setup", true).putBoolean("crash_report_notice_v2", true)
+                .putBoolean("crash_report_notice_121", true).putBoolean("crash_report_enabled_v2", false)
+                .putBoolean("usage_stats_enabled_v2", false)
                 .putBoolean(SharedPreferencesUtil.PRIVACY_MODE, false)
                 .putString(SharedPreferencesUtil.cookies, MARKER).commit();
 

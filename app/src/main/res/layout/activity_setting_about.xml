@@ -424,6 +424,42 @@
 
                     </com.google.android.material.card.MaterialCardView>
 
+
+                    <!-- GitHub-only contributor; does not request a Bilibili profile. -->
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/yueqianxinxu_card"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingStart="8dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="8dp"
+                            android:paddingBottom="6dp">
+
+                            <TextView
+                                android:id="@+id/yueqianxinxu_name"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="@string/about_yueqianxinxu_name" />
+
+                            <TextView
+                                android:id="@+id/yueqianxinxu_role"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:alpha="0.7"
+                                android:text="@string/about_yueqianxinxu_role"
+                                android:textSize="11sp" />
+
+                        </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
+
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/ijk_contributor_card"
                         android:layout_width="match_parent"

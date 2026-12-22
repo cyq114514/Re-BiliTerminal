@@ -10,4 +10,10 @@
     <string name="builtin_picker_limit_reached">已达到可选图片数量上限</string>
     <string name="builtin_picker_launch_error">图片选择器无法打开</string>
     <string name="builtin_picker_photo">图片 %1$d</string>
+    <string name="builtin_video_title">选择本机视频</string>
+    <string name="builtin_video_item">视频 %1$d</string>
+    <string name="builtin_video_empty">媒体库中没有视频。未收录的文件不会显示；应用内下载请到缓存列表播放。</string>
+    <string name="builtin_video_read_error">无法读取本机视频，请检查存储是否可用后重试。</string>
+    <string name="builtin_video_permission">需要允许读取本机视频。若已拒绝，可在系统的应用权限中开启。</string>
+    <string name="builtin_video_grant">授权读取视频</string>
 </resources>

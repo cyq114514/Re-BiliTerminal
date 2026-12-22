@@ -205,7 +205,7 @@ public class VideoInfoFragment extends BaseFragment {
             heroTopStablePx = -1;
             LinearLayout column = rootview.findViewById(R.id.video_detail_column);
             View coverFrame = rootview.findViewById(R.id.video_detail_cover_frame);
-            View title = rootview.findViewById(R.id.text_title);
+            TextView title = rootview.findViewById(R.id.text_title);
             if (column != null && coverFrame != null && title != null) {
                 column.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) ->
                         fitDetailHero(column, coverFrame, title));
@@ -233,27 +233,7 @@ public class VideoInfoFragment extends BaseFragment {
         }));
     }
 
-    /**
-     * 英雄区（封面/标题）已经应用的目标宽度。用于打断布局反馈循环：
-     * 本方法挂在 column 的 OnLayoutChangeListener 上，setLayoutParams 会再次触发布局回调；
-     * 若每次都依据「当前实测尺寸」重算，标题越窄→越高→titleBlock 越大→算出的宽度更窄，
-     * 形成正反馈，最终把封面/标题压到极窄并反复抽搐（用户截图反馈）。
-     * 因此：①标题块高度用与宽度无关的固定估算；②封面顶部位置只采样一次并锁定；
-     * ③新宽度未显著变化就不再 setLayoutParams。
-     */
-    private int appliedHeroWidth = -1;
-
-    /**
-     * 封面顶部相对屏幕的 y，<b>只采样一次并锁定</b>（-1 表示未采样）。
-     *
-     * <p>这是 fitDetailHero 里唯一会随布局变化的输入：实时读 getLocationOnScreen 会随
-     * 「改宽度→标题换行数变→列高变→滚动内缩重算→封面位置微变」形成正反馈（用户反馈的抽搐）。
-     * 锁定后宽度成为输入的纯函数，输出恒定→setLayoutParams 幂等→不再触发布局→震荡消失。
-     * 视图重建（旋转）时由 onViewCreated 重置为 -1 重新采样。
-     */
-    private int heroTopStablePx = -1;
-
-    private void fitDetailHero(LinearLayout column, View coverFrame, View title) {
+    private void fitDetailHero(LinearLayout column, View coverFrame, TextView title) {
         if (!isAdded()) return;
         int available = column.getWidth() - column.getPaddingLeft() - column.getPaddingRight();
         if (available <= 0) return;
@@ -263,30 +243,41 @@ public class VideoInfoFragment extends BaseFragment {
         int width;
         int gravity;
         if (profile.roundUi && safeWidth > 0) {
-            width = Math.min(available, safeWidth);
-            //兜底：按封面实际顶部位置反解出「封面/时长/标题四角仍在圆内」的最大列宽并收口，
-            //保证 videoDetailPage 圆屏可见性断言成立。分区内缩后顶部不再有 padding 下推，
-            //该收口通常不限制宽度；但若顶栏/边距占用导致封面下移，仍能自动兜住标题不出圆。
-            if (ScreenCenterScroll.shouldInset(requireContext())) {
-                //封面顶部位置只采样一次并锁定：它是布局回调里唯一的动态输入，实时读会随
-                //「改宽度→标题换行数变→列高变→滚动内缩重算→封面位置微变」正反馈而抽搐。
-                //首次采样时封面尚未被收窄（match_parent 满宽）、scrollView 内缩已施加，
-                //此刻的 coverTop 是稳定真值；锁定后所有回调复用，不再读实时位置。
-                if (heroTopStablePx < 0) {
-                    int[] loc = new int[2];
-                    coverFrame.getLocationOnScreen(loc);
-                    if (loc[1] > 0) heroTopStablePx = loc[1];
+            int width = Math.min(available, safeWidth);
+            View scroll = column.getParent() instanceof View ? (View) column.getParent() : null;
+            if (scroll != null && ScreenCenterScroll.shouldInset(requireContext())) {
+                // Anchor the picture at scroll position zero, not wherever the last layout
+                // happened to put it while scrolling. The image has its own top margin.
+                int[] loc = new int[2];
+                coverFrame.getLocationInWindow(loc);
+                int coverTop = loc[1] + scroll.getScrollY() + coverFrame.findViewById(R.id.img_cover).getTop();
+                int tol = Math.round(2 * getResources().getDisplayMetrics().density);
+                int margin = ((LinearLayout.LayoutParams) title.getLayoutParams()).topMargin;
+                android.graphics.Paint.FontMetricsInt fm = title.getPaint().getFontMetricsInt();
+                int firstLine = (title.getIncludeFontPadding() ? fm.bottom - fm.top : fm.descent - fm.ascent)
+                        + title.getCompoundPaddingTop() + title.getCompoundPaddingBottom();
+                int one = RoundGeometry.heroWidthForInset(profile.widthPx, profile.heightPx,
+                        coverTop, 1.6f, margin + firstLine, tol);
+                // On a highly zoomed watch a mathematically fitting sliver is unusable.
+                // Let the content scroll rather than reducing it below four characters.
+                int readable = Math.min(width, (int) Math.ceil(4 * title.getTextSize()));
+                if (one >= readable && one > 0) {
+                    width = Math.min(width, one);
+                    // A long title is scrollable. Reserve a second line when useful, but NEVER
+                    // size the cover from the title's measured height at our previous width.
+                    // Otherwise narrowing wraps more lines until there is no fitting width,
+                    // the fallback widens the column, and the whole layout cycles forever.
+                    CharSequence text = title.getText();
+                    int textSpace = width - title.getCompoundPaddingLeft() - title.getCompoundPaddingRight();
+                    if (android.text.TextUtils.indexOf(text, '\n') >= 0
+                            || android.text.Layout.getDesiredWidth(text, title.getPaint()) > textSpace) {
+                        int two = RoundGeometry.heroWidthForInset(profile.widthPx, profile.heightPx,
+                                coverTop, 1.6f, margin + firstLine + title.getLineHeight(), tol);
+                        // If two lines cannot practically fit, preserve a readable column;
+                        // don't squeeze the title to a few pixels on a high-zoom watch.
+                        if (two >= readable && two > 0) width = Math.min(width, two);
+                    }
                 }
-                float density = getResources().getDisplayMetrics().density;
-                int tol = Math.round(2 * density);
-                //关键修复：标题块高度用固定估算（6dp 上边距 + 2 行标题 ≈ 2*16sp），
-                //绝不读标题控件的当前实测高度——后者是当前宽度的函数，读它会产生正反馈振荡。
-                int titleBlock = Math.round(6 * density) + Math.round(32 * density);
-                int capped = heroTopStablePx > 0
-                        ? RoundGeometry.heroWidthForInset(profile.widthPx, profile.heightPx,
-                                heroTopStablePx, 1.6f, titleBlock, tol)
-                        : 0;
-                if (capped > 0) width = Math.min(width, capped);
             }
             //数值下限保护：几何兜底异常时也不能把英雄区压成一条竖线。
             int minWidth = Math.round(120 * getResources().getDisplayMetrics().density);

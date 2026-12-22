@@ -1,0 +1,70 @@
+# Test-only: verify pre-M IJK's direct HTTP transport on a disposable 240px KitKat AVD.
+name: KitKat short-video playback
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/src/main/java/**/shortvideo/ShortVideoFeedFragment.java'
+      - 'app/src/main/java/**/shortvideo/ShortVideoStreamRequests.java'
+      - 'app/src/main/java/**/api/ShortVideoFeedApi.java'
+      - 'app/src/androidTest/java/**/ShortVideoLoadDeviceTest.java'
+      - '.github/workflows/short-video-legacy.yml'
+permissions:
+  contents: read
+concurrency:
+  group: short-media-kitkat-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  first-frame:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - name: Assemble unsigned Debug and legacy instrumentation
+        run: bash scripts/ci-prepare-sdk.sh && ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Prepare anonymous local fixture
+        run: |
+          sudo chmod 666 /dev/kvm
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get -y -qq install ffmpeg)
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=240x180:rate=12 -f lavfi -i sine=frequency=440 -t 10 -c:v libx264 -preset ultrafast -crf 31 -pix_fmt yuv420p -c:a aac -b:a 32k -movflags +faststart "$RUNNER_TEMP/clip.mp4"
+          cat > "$RUNNER_TEMP/media-check.sh" <<'CHECK'
+          set -euo pipefail
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 19
+          adb shell wm size | grep -F '240x240' || adb shell wm size 240x240
+          adb shell wm size | grep -F '240x240'
+          app=com.RobinNotBad.BiliClient.re.test
+          adb shell svc wifi disable; adb shell svc data disable
+          adb shell input keyevent 82
+          adb install -r app/build/outputs/apk/debug/app-debug.apk
+          adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          # Dalvik's adb predates shell-v2 (-T). Keep binary bytes inside the device pipe.
+          adb push "$RUNNER_TEMP/clip.mp4" /data/local/tmp/short-offline-clip.mp4
+          adb shell run-as "$app" mkdir -p files
+          adb shell "cat /data/local/tmp/short-offline-clip.mp4 | run-as $app sh -c 'cat > files/player-battery-audio-fixture.mp4'"
+          for c in expiry manual; do
+            timeout 90 adb shell am instrument -w -e suite short-media -e case "$c" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tee "$RUNNER_TEMP/short-result-$c"
+            grep -F "PASS short-media $c SDK 19" "$RUNNER_TEMP/short-result-$c"
+          done
+          CHECK
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 19
+          target: default
+          arch: x86
+          profile: Nexus One
+          ram-size: 768M
+          emulator-boot-timeout: 720
+          emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: bash "$RUNNER_TEMP/media-check.sh"
+      - name: Save short-video instrumentation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-video-api19-evidence
+          path: ${{ runner.temp }}/short-result-*
+          if-no-files-found: warn
+          retention-days: 3

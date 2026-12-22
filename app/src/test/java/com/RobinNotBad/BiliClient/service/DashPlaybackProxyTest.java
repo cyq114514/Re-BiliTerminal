@@ -88,6 +88,43 @@ public class DashPlaybackProxyTest {
         }
     }
 
+    @Test public void closeInterruptsBodyReadAfterDispatcherHasFinishedExecute() throws Exception {
+        try (ServerSocket cdn = new ServerSocket(0, 2, java.net.InetAddress.getByName("127.0.0.1"))) {
+            cdn.setSoTimeout(5000);
+            FutureTask<Void> origin = new FutureTask<>(() -> {
+                try (Socket peer = cdn.accept()) {
+                    peer.setSoTimeout(4000); // fail before OkHttp's normal read timeout
+                    BufferedReader request = new BufferedReader(new InputStreamReader(
+                            peer.getInputStream(), StandardCharsets.US_ASCII));
+                    assertEquals("GET /slow HTTP/1.1", request.readLine());
+                    String line;
+                    do { line = request.readLine(); } while (line != null && !line.isEmpty());
+                    peer.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\nx")
+                            .getBytes(StandardCharsets.US_ASCII));
+                    try {
+                        assertEquals("release must disconnect a stalled body", -1, peer.getInputStream().read());
+                    } catch (java.net.SocketException disconnected) { /* a reset is also closed */ }
+                }
+                return null;
+            });
+            Thread sender = new Thread(origin, "test-stalled-origin");
+            sender.setDaemon(true);
+            sender.start();
+            try (DashPlaybackProxy proxy = new DashPlaybackProxy(
+                    "http://127.0.0.1:" + cdn.getLocalPort() + "/slow", null, 0)) {
+                HttpURLConnection loop = (HttpURLConnection) new URL(proxy.url()).openConnection();
+                loop.setReadTimeout(5000);
+                try {
+                    assertEquals(200, loop.getResponseCode());
+                    assertEquals('x', loop.getInputStream().read());
+                    proxy.close();
+                    proxy.close();
+                    origin.get(5, TimeUnit.SECONDS);
+                } finally { loop.disconnect(); }
+            }
+        }
+    }
+
     private static void respond(ServerSocket server, String path, int value) throws Exception {
         String status = value < 0 ? "403 Forbidden\r\nContent-Length: 0"
                 : "206 Partial Content\r\nContent-Range: bytes 2-2/3\r\nContent-Length: 1";

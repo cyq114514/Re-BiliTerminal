@@ -38,8 +38,8 @@ android {
         minSdk 19
         //noinspection ExpiredTargetSdkVersion
         targetSdk 26
-        versionCode 20261220
-        versionName "1.6.0"
+        versionCode 20261221
+        versionName "1.6.1"
 
         if (betaVer) {
             versionName += "-BETA" + betaVer
@@ -51,6 +51,9 @@ android {
                 : (project.hasProperty('kitkatIjkTest')
                    ? "com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest"
                    : "androidx.test.runner.AndroidJUnitRunner")
+        if (project.hasProperty('watchVideoPickerTest')) {
+            testInstrumentationRunner 'com.RobinNotBad.BiliClient.ui.WatchVideoPickerRunner'
+        }
         if (project.hasProperty('mySpaceGridTest')) {
             testInstrumentationRunner "com.RobinNotBad.BiliClient.ui.MySpaceGridAcceptance"
         }

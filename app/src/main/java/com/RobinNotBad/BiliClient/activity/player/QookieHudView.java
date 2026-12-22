@@ -271,14 +271,6 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         return new int[]{2 * cx - (rect[0] + rect[2]), rect[1], rect[2], rect[3]};
     }
 
-    /**
-     * 展开区滚动方向左右镜像（纯函数）：右侧手指上滑(delta<0)让列表往后滚；
-     * 镜像到左侧后视觉方向相反，需把 delta 取反才符合用户在左侧的直觉。
-     */
-    static float scrollDeltaForSide(float delta, boolean sideLeft) {
-        return sideLeft ? -delta : delta;
-    }
-
     private ImageButton[] moreSlots;
     //左侧进度面板：与右侧弧槽镜像的 2 个按钮（快进/快退 n 秒），只有两项、不滚动。
     //测32：移到锁定按钮（180°）两侧 ±17°，展开时盖住锁头——即 163°/-163°（等价于 197°）。
@@ -1349,12 +1341,15 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         //展开轨道描边必须同时满足「已展开 且 未锁定」：只判 moreOpened 会在锁屏后留下弧边。
         //更多列表左右显示：左侧时把弧段以竖直轴镜像（-38~38 → 142~218）。
         if (moreOpened && !isLocked) {
-            double arcStart = mirrorAngleIfLeft(-38f, moreSideLeft);
-            double arcEnd = mirrorAngleIfLeft(38f, moreSideLeft);
-            //drawArcCap 要求 a1<a2，镜像后顺序会反转，取小到大即可。
+            double center = moreTrackCenter(moreSideLeft);
             drawArcCap(canvas, cx, cy, orbitR, btnR * 2f,
-                    Math.min(arcStart, arcEnd), Math.max(arcStart, arcEnd), arcStrokePaint, false);
+                    center - 38, center + 38, arcStrokePaint, false);
         }
+    }
+
+    // Keep the endpoints on a single unwrapped sweep: 142° to 218°, not −142° to 142°.
+    static double moreTrackCenter(boolean left) {
+        return left ? 180d : 0d;
     }
 
     private static void drawArcCap(Canvas c, int cx, int cy, float rMid, float thick,
@@ -1438,9 +1433,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     /** 表冠（旋转编码器）滚动更多展开区：一格对应一个槽位；返回 true 表示已消费。 */
     public boolean onCrownScroll(float axisValue) {
         if (!moreOpened || isLocked || getVisibility() != VISIBLE) return false;
-        //AXIS_SCROLL 正值/负值对应上下；把一格映射成约一个槽位的滚动量。
-        //更多列表在左侧时视觉方向相反，取反以保持与右侧一致的手感。
-        setScrollOffset(moreScroll - scrollDeltaForSide(axisValue, moreSideLeft));
+        // 镜像只改变 X，不改变纵向位置或表冠滚动方向。
+        setScrollOffset(moreScroll - axisValue);
         call(host -> host.qookieScrollActive(true));
         removeCallbacks(crownIdle);
         postDelayed(crownIdle, 400);

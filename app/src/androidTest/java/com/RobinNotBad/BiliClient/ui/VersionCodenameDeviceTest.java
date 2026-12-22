@@ -111,9 +111,9 @@ public class VersionCodenameDeviceTest {
         //只重置本类用例依赖的几项；隔离上报、跳过引导由 host 脚本与 UiSmokeTest 准备
         prefs.edit()
                 .putBoolean("setup", true)
-                .putBoolean("crash_report_enable", false)
-                .putBoolean("crash_report_asked", true)
-                .putBoolean("usage_stats_enable", false)
+                .putBoolean("crash_report_enabled_v2", false)
+                .putBoolean("crash_report_notice_v2", true)
+                .putBoolean("usage_stats_enabled_v2", false)
                 .putBoolean("disclaimer_shown", true)
                 .putBoolean("night_reminder_enable", false)
                 .putBoolean("developer", false)

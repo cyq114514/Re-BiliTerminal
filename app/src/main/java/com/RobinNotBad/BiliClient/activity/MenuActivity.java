@@ -79,8 +79,12 @@ public class MenuActivity extends BaseActivity {
     /** 测33：本页实际使用 qookie 环形菜单时参与「qookie 主题全局豁免」。 */
     @Override
     protected boolean isQookieStyledPage() {
+        return shouldUseQookieWheel(this);
+    }
+
+    public static boolean shouldUseQookieWheel(android.content.Context context) {
         android.view.accessibility.AccessibilityManager am =
-                (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+                (android.view.accessibility.AccessibilityManager) context.getSystemService(ACCESSIBILITY_SERVICE);
         boolean touchExploration = am != null && am.isTouchExplorationEnabled();
         return QookieWheelPaging.shouldUseWheel(
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, false),
@@ -427,7 +431,7 @@ public class MenuActivity extends BaseActivity {
             int mode = normalizeCrownMode(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE, CROWN_MODE_OFF));
             if (mode != CROWN_MODE_OFF) {
-                int dir = crownAxisDir(ev.getAxisValue(android.view.MotionEvent.AXIS_SCROLL));
+                int dir = crownAxisDir(com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(ev));
                 if (dir != 0) {
                     long now = SystemClock.uptimeMillis();
                     long throttle = mode == CROWN_MODE_PAGE ? CROWN_PAGE_THROTTLE_MS : CROWN_BUTTON_THROTTLE_MS;

@@ -335,7 +335,7 @@ public class PlayerBatteryAudioDeviceTest {
                 .body(ResponseBody.create(MediaType.parse("application/json"), body)).build();
     }
 
-    private static MockResponse serveMedia(RecordedRequest req, byte[] media) {
+    static MockResponse serveMedia(RecordedRequest req, byte[] media) {
         String range = req.getHeader("Range");
         int first = 0, last = media.length - 1;
         MockResponse result = new MockResponse().setHeader("Content-Type", "video/mp4")
@@ -355,7 +355,7 @@ public class PlayerBatteryAudioDeviceTest {
         return result.setHeader("Content-Length", length);
     }
 
-    private static byte[] readFixture(File file) throws IOException {
+    static byte[] readFixture(File file) throws IOException {
         assertTrue("Missing generated H.264+AAC fixture", file.isFile() && file.length() > 0
                 && file.length() <= 8 * 1024 * 1024);
         try (FileInputStream input = new FileInputStream(file);
@@ -367,7 +367,7 @@ public class PlayerBatteryAudioDeviceTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static AtomicReference<OkHttpClient> networkClient() throws Exception {
+    static AtomicReference<OkHttpClient> networkClient() throws Exception {
         Field field = NetWorkUtil.class.getDeclaredField("INSTANCE");
         field.setAccessible(true);
         return (AtomicReference<OkHttpClient>) field.get(null);

@@ -297,15 +297,21 @@ public class PlayerApi {
      * 内置播放器与短视频此前漏了这一层，这里收口成一处，避免再各写一套。
      */
     public static Map<String, String> mediaHeadersFor(String url) {
+        Map<String, String> headers = anonymousMediaHeaders();
+        if (isTrustedMediaHost(url)) {
+            headers.put("Cookie", CookieGenerator.getCookieString(true));
+        }
+        return headers;
+    }
+
+    /** Native IJK may follow redirects itself. Never attach session credentials to a mirror retry. */
+    public static Map<String, String> anonymousMediaHeaders() {
         Map<String, String> headers = new HashMap<>();
         headers.put("Referer", "https://www.bilibili.com/");
         headers.put("Origin", "https://www.bilibili.com");
         //B 站 CDN（尤其 bcache 与移动节点）会对非浏览器 UA 直接返回 403；
         //拉流必须与领取 playurl 用同一套 UA，否则签名校验也可能失败
         headers.put("User-Agent", NetWorkUtil.USER_AGENT_WEB);
-        if (isTrustedMediaHost(url)) {
-            headers.put("Cookie", CookieGenerator.getCookieString(true));
-        }
         return headers;
     }
 

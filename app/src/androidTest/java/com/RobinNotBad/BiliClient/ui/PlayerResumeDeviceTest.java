@@ -170,7 +170,16 @@ public class PlayerResumeDeviceTest {
                 assertTrue(prefs.edit().putInt(styleKey, style).putBoolean(qookieKey, style == 2).commit());
                 try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
                     awaitFrames(player, 0, 0);
-                    player.onActivity(activity -> invokeControl(activity, "showcon"));
+                    player.onActivity(activity -> {
+                        invokeControl(activity, "showcon");
+                        if (layout != 2) {
+                            // The offline fixture does not request viewer counts. Give the real
+                            // label a representative value so both corners are exercised.
+                            TextView viewers = activity.findViewById(R.id.text_online);
+                            viewers.setText("1234人在看");
+                            viewers.setVisibility(View.VISIBLE);
+                        }
+                    });
                     Thread.sleep(265);
                     CountDownLatch done = new CountDownLatch(1);
                     AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -223,6 +232,12 @@ public class PlayerResumeDeviceTest {
                     });
                     assertTrue("Timed out waiting for control fade", done.await(4, TimeUnit.SECONDS));
                     if (failure.get() != null) throw new AssertionError("style=" + style, failure.get());
+                    if (layout != 2) {
+                        // The footer and right-side controls animate in parallel. Read actual
+                        // translated View positions after both callbacks have had a frame.
+                        Thread.sleep(80);
+                        player.onActivity(PlayerResumeDeviceTest::assertCollapsedFooter);
+                    }
                     player.onActivity(activity -> {
                         invokeControl(activity, "showcon");
                         assertEquals(View.VISIBLE, activity.findViewById(R.id.text_speed).getVisibility());
@@ -236,6 +251,44 @@ public class PlayerResumeDeviceTest {
             if (saved.containsKey(qookieKey)) restore.putBoolean(qookieKey, (Boolean) saved.get(qookieKey));
             else restore.remove(qookieKey);
             restore.commit();
+        }
+    }
+
+    private static void assertCollapsedFooter(PlayerActivity activity) {
+        View container = activity.findViewById(R.id.control_layout);
+        View progress = activity.findViewById(R.id.text_progress);
+        View online = activity.findViewById(R.id.text_online);
+        View bar = activity.findViewById(R.id.bottom_text_bar);
+        View anchor = bar != null ? bar : progress;
+        assertTrue("both labels must remain visible", progress.isShown() && online.isShown());
+        assertTrue(progress.getHeight() > 0 && online.getHeight() > 0);
+        int[] origin = new int[2], where = new int[2];
+        container.getLocationOnScreen(origin);
+        anchor.getLocationOnScreen(where);
+        int bottom = where[1] - origin[1] + anchor.getHeight();
+        final boolean round;
+        try {
+            round = field("screen_round").getBoolean(activity);
+        } catch (ReflectiveOperationException err) {
+            throw new AssertionError(err);
+        }
+        if (!round) {
+            int inset = Math.round(6 * activity.getResources().getDisplayMetrics().density);
+            assertEquals("square footer still sticks to the original bottom edge",
+                    container.getHeight() - inset, bottom, 2f);
+            return;
+        }
+        double cx = container.getWidth() / 2.0;
+        double cy = container.getHeight() / 2.0;
+        double radius = Math.min(cx, cy);
+        for (View label : new View[]{progress, online}) {
+            label.getLocationOnScreen(where);
+            double edge = label == progress
+                    ? where[0] - origin[0] + progress.getPaddingLeft()
+                    : where[0] - origin[0] + online.getWidth() - online.getPaddingRight();
+            double lowCorner = where[1] - origin[1] + label.getHeight();
+            assertTrue("collapsed progress/viewer label crosses the circular display mask",
+                    Math.hypot(edge - cx, lowCorner - cy) <= radius + 1);
         }
     }
 

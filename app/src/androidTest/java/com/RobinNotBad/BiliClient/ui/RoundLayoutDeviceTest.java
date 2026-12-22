@@ -12,6 +12,7 @@ import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ScrollView;
@@ -26,6 +27,9 @@ import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.video.BgmSubjectActivity;
+import com.RobinNotBad.BiliClient.activity.video.info.BangumiInfoFragment;
+import com.RobinNotBad.BiliClient.api.BgmCache;
 import com.RobinNotBad.BiliClient.activity.settings.UIPreviewActivity;
 import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -58,8 +62,8 @@ public class RoundLayoutDeviceTest {
         //host 脚本已注入，这里再兜底一次，避免单独跑本类时被首次启动引导挡住
         context.getSharedPreferences("default", Context.MODE_PRIVATE).edit()
                 .putBoolean("setup", true)
-                .putBoolean("crash_report_enable", false)
-                .putBoolean("crash_report_asked", true)
+                .putBoolean("crash_report_enabled_v2", false).putBoolean("usage_stats_enabled_v2", false)
+                .putBoolean("crash_report_notice_v2", true)
                 .apply();
         SystemClock.sleep(500);
     }
@@ -110,6 +114,63 @@ public class RoundLayoutDeviceTest {
             if (hadSetting) editor.putBoolean(pref, previous);
             else editor.remove(pref);
             editor.apply();
+        }
+    }
+
+    @Test
+    public void bothBangumiDetailsApplyAndRestoreVerticalInsets() {
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        String key = SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE;
+        String gapKey = SharedPreferencesUtil.SCREEN_CENTER_GAP_DP;
+        boolean hadEnable = prefs.contains(key);
+        boolean hadGap = prefs.contains(gapKey);
+        boolean oldEnable = prefs.getBoolean(key, false);
+        int oldGap = prefs.getInt(gapKey, ScreenCenterScroll.DEFAULT_INSET_DP);
+        long fixtureId = 2_000_000_023L;
+        String cacheKey = "subject_" + fixtureId;
+        BgmCache.put(cacheKey, "{\"id\":2000000023,\"name\":\"Round inset fixture\",\"type\":2}");
+        prefs.edit().putBoolean(key, true).putInt(gapKey, 20).commit();
+        try {
+            Intent launch = new Intent(context, BgmSubjectActivity.class).putExtra("bgmId", fixtureId);
+            try (ActivityScenario<BgmSubjectActivity> scenario = ActivityScenario.launch(launch)) {
+                scenario.onActivity(activity -> {
+                    // Start the public subject Activity using its real cached data. The official
+                    // Fragment is inflated through the production ViewPager view factory without
+                    // starting its authenticated network/data path.
+                    ViewGroup bgm = activity.findViewById(R.id.bgmSubjectScroll);
+                    ViewGroup official = (ViewGroup) BangumiInfoFragment.newInstance(fixtureId)
+                            .onCreateView(LayoutInflater.from(activity), null, null);
+                    assertNotNull(bgm);
+                    assertNotNull(official);
+                    for (ViewGroup scroll : new ViewGroup[]{bgm, official}) {
+                        layoutCenterInsetTestView(scroll);
+                        int gap = ScreenCenterScroll.gapPixels(scroll.getResources());
+                        assertTrue("fixture requires a nonzero user-configured inset", gap > 0);
+                        assertEquals(gap, scroll.getPaddingTop());
+                        assertEquals(gap, scroll.getPaddingBottom());
+                        assertNotNull(scroll.getTag(R.id.screen_center_applied));
+                        // Applying twice, including layout changes, may not accumulate padding.
+                        ScreenCenterScroll.applyDetailScrollView(scroll);
+                        layoutCenterInsetTestView(scroll);
+                        assertEquals(gap, scroll.getPaddingTop());
+                        assertEquals(gap, scroll.getPaddingBottom());
+                        ScreenCenterScroll.restore(scroll);
+                        assertEquals(0, scroll.getPaddingTop());
+                        assertEquals(0, scroll.getPaddingBottom());
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            assertTrue(scroll.getClipToPadding());
+                        }
+                    }
+                });
+            }
+        } finally {
+            BgmCache.remove(cacheKey);
+            SharedPreferences.Editor editor = prefs.edit();
+            if (hadEnable) editor.putBoolean(key, oldEnable);
+            else editor.remove(key);
+            if (hadGap) editor.putInt(gapKey, oldGap);
+            else editor.remove(gapKey);
+            editor.commit();
         }
     }
 

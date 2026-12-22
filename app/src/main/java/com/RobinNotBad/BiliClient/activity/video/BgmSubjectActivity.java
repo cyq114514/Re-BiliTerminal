@@ -46,6 +46,8 @@ public class BgmSubjectActivity extends InstanceActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_bgm_subject);
+        com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll
+                .applyDetailScrollView(findViewById(R.id.bgmSubjectScroll));
         //从热门网格进来的子页面：点标题栏直接返回上一级（原先 setMenuClick 只弹菜单，
         //用户只能靠左滑返回）
         setTopbarExit();

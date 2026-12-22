@@ -414,13 +414,31 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
         //记录里的 cid 必须还在当前已加载列表里才定位，否则静默从头，不会 seek 到别的歌上。
         int startIndex = 0;
         int startPosition = 0;
+        int firstAudioIndex = -1;
+        for (int i = 0; i < items.size(); i++) {
+            if ("audio".equals(items.get(i).type)) {
+                firstAudioIndex = i;
+                break;
+            }
+        }
         AudioProgressStore.Progress saved = AudioProgressStore.load();
         if (saved != null && saved.mediaId == mediaId && saved.cid > 0) {
+            int matched = -1;
             for (int i = 0; i < items.size(); i++) {
                 if (items.get(i).cid == saved.cid) {
-                    startIndex = i;
-                    startPosition = saved.positionMs;
+                    matched = i;
                     break;
+                }
+            }
+            if (matched >= 0) {
+                //混排收藏夹：列表前面新纳入的音频条目优先于旧的视频续播位置，
+                //否则点「听全部（纯音频）」会直接跳到后面的视频，音乐要手动上一首才播
+                if (firstAudioIndex >= 0 && firstAudioIndex < matched) {
+                    startIndex = firstAudioIndex;
+                    startPosition = 0;
+                } else {
+                    startIndex = matched;
+                    startPosition = saved.positionMs;
                 }
             }
         }
@@ -429,6 +447,17 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
             MsgUtil.showMsg("从上次 " + AudioProgressStore.formatTime(startPosition) + " 继续");
         }
         startActivity(new Intent(this, AudioPlayerActivity.class));
+    }
+
+    /** 取消收藏时按卡片类型选资源类型：音频必须传 12，视频传 2 */
+    private int resourceTypeOf(long id) {
+        for (VideoCard card : videoList) {
+            if (card != null && card.aid == id) {
+                return "audio".equals(card.type)
+                        ? FavoriteApi.RESOURCE_TYPE_AUDIO : FavoriteApi.RESOURCE_TYPE_VIDEO;
+            }
+        }
+        return FavoriteApi.RESOURCE_TYPE_VIDEO;
     }
 
     private int dp(int value) {
@@ -537,7 +566,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
             int ok = 0, fail = 0, lastCode = 0;
             for (long aid : aids) {
                 try {
-                    int result = FavoriteApi.deleteFavorite(aid, mediaId);
+                    int result = FavoriteApi.deleteFavorite(aid, resourceTypeOf(aid), mediaId);
                     if (result == 0) ok++;
                     else {
                         fail++;
@@ -634,7 +663,7 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
                 lastDeleteAid = -1;
                 CenterThreadPool.run(() -> {
                     try {
-                        int delResult = FavoriteApi.deleteFavorite(aid, mediaId);
+                        int delResult = FavoriteApi.deleteFavorite(aid, resourceTypeOf(aid), mediaId);
                         runOnUiThread(() -> {
                             if (isFinishing() || isDestroyed()) return;
                             if (delResult != 0) {

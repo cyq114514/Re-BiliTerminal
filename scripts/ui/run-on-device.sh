@@ -108,10 +108,10 @@ cat > "$REPORT/prefs.xml" <<XML
          的稳定误判。预置为 false 让菜单维持标准形态；此处键已存在，setStyle 不会覆盖。
          播放器 qookie 主题仍按冷启动流程正常写入，不改变任何产品行为。 -->
     <boolean name="qookie_menu_enable" value="false" />
-    <boolean name="crash_report_enable" value="false" />
-    <boolean name="crash_report_asked" value="true" />
+    <boolean name="crash_report_enabled_v2" value="false" />
+    <boolean name="crash_report_notice_v2" value="true" />
     <boolean name="crash_report_notice_121" value="true" />
-    <boolean name="usage_stats_enable" value="false" />
+    <boolean name="usage_stats_enabled_v2" value="false" />
     <boolean name="player_ui_round" value="$ROUND_BOOL" />
     <float name="dpi" value="1.0" />
     <!-- 避免首次菜单自动打开 UpdateLogActivity -->
@@ -213,7 +213,7 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     adb shell -T "run-as $PKG sh -c 'cat > files/player-battery-audio-fixture.mp4'" \
         < "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
     rm -rf -- "$FIXTURE_DIR"
-    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest PlayerResourceGrowthDeviceTest)
+    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest PlayerResourceGrowthDeviceTest ShortVideoLoadDeviceTest)
     if [[ "${GITHUB_HEAD_REF:-}" == fix/live-verified-java-recovery && "$UI_DEVICE_ID" == small-phone ]]; then
         stage "play live FLV and sliding HLS through verified Java recovery"
         bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-recovery"

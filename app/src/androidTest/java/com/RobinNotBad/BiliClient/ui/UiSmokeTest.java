@@ -11,8 +11,11 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.Layout;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -33,6 +36,7 @@ import androidx.test.uiautomator.Until;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.CopyTextActivity;
 import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.cast.CastSession;
 import com.RobinNotBad.BiliClient.cast.DlnaDevice;
@@ -56,6 +60,7 @@ import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.model.Stats;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
 import com.RobinNotBad.BiliClient.util.RoundQookie;
+import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
@@ -79,6 +84,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -86,7 +92,7 @@ import static org.junit.Assert.assertTrue;
  * 多屏幕 UI 冒烟：只验证页面能启动、根视图可见且未越界、重建后不崩，并收集截图。
  *
  * <p>测试不登录、不写任何业务数据；启动前由 host 脚本写入：
- * setup=true（跳过首次设置）、crash_report_enable=false、usage_stats_enable=false，
+ * setup=true（跳过首次设置）、crash_report_enabled_v2=false、usage_stats_enabled_v2=false，
  * 圆屏设备额外 player_ui_round=true。这里再兜底设置一次，避免 host 注入失败时污染生产上报。
  *
  * <p>为什么用 ActivityScenario 而不是从桌面一路点进去：本仓库入口依赖网络/登录态，
@@ -119,13 +125,14 @@ public class UiSmokeTest {
         String today = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date());
         SharedPreferences.Editor edit = prefs.edit()
                 .putBoolean("setup", true)
-                .putBoolean("crash_report_enable", false)
-                .putBoolean("crash_report_asked", true)
+                .putBoolean("crash_report_enabled_v2", false)
+                .putBoolean("crash_report_notice_v2", true)
                 .putBoolean("crash_report_notice_121", true)
                 .putBoolean("tutorial_pager_SearchActivity", false)
+                .putBoolean("search_suggestions_enable", false)
                 .putBoolean("tutorial_pager_VideoInfoActivity", false)
                 .putBoolean("tutorial_pager_BangumiActivity", false)
-                .putBoolean("usage_stats_enable", false)
+                .putBoolean("usage_stats_enabled_v2", false)
                 //隔离启动弹窗：免责声明/深夜提醒在圆屏深夜时段会压住目标页导致误判不可见，
                 //标记已展示 + 关闭深夜提醒，保留各页面自身的可见性验证目标。
                 .putBoolean("disclaimer_shown", true)
@@ -176,6 +183,75 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     @Test(timeout = 180000)
     public void menuPage() {
         smokePage("menu", MenuActivity.class, new Intent(context, MenuActivity.class));
+    }
+
+    @Test(timeout = 30000)
+    public void crownDispatchKeepsEditorFocusAndScrollsCopyPage() {
+        final String rotaryKey = "ui_rotatory_enable";
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        boolean hadSetting = prefs.contains(rotaryKey);
+        boolean oldValue = prefs.getBoolean(rotaryKey, true);
+        assertTrue(prefs.edit().putBoolean(rotaryKey, true).commit());
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 100; i++) text.append("离线表冠测试 ").append(i).append('\n');
+        Intent intent = new Intent(context, CopyTextActivity.class).putExtra("content", text.toString());
+        try (ActivityScenario<CopyTextActivity> scenario = ActivityScenario.launch(intent)) {
+            scenario.onActivity(activity -> {
+                EditText editor = activity.findViewById(R.id.content);
+                assertNotNull(editor);
+                View current = editor;
+                while (current != null && !(current instanceof ScrollView)) {
+                    current = current.getParent() instanceof View ? (View) current.getParent() : null;
+                }
+                assertNotNull("copy editor must be inside the page's ScrollView", current);
+                ScrollView page = (ScrollView) current;
+                assertTrue("multiline editor focus", editor.requestFocus());
+                editor.setSelection(0);
+                page.scrollTo(0, 0);
+                assertTrue("copy page must have vertically overflowing content",
+                        page.canScrollVertically(1));
+                MotionEvent rotary = copyScrollEvent(InputDevice.SOURCE_ROTARY_ENCODER,
+                        MotionEvent.AXIS_SCROLL, -1f);
+                MotionEvent mouse = copyScrollEvent(InputDevice.SOURCE_MOUSE,
+                        MotionEvent.AXIS_VSCROLL, -1f);
+                try {
+                    assertTrue("real Activity rotary dispatch", activity.dispatchGenericMotionEvent(rotary));
+                    assertTrue("crown moved the outer copy page", page.getScrollY() > 0);
+                    assertTrue("the editor kept its focus", editor.isFocused());
+                    assertTrue("anonymous mouse wheel is not a crown",
+                            !RotaryScrollHelper.isRotaryScroll(mouse));
+                    EditText number = activity.findViewById(R.id.begin_index);
+                    assertNotNull(number);
+                    assertTrue("single-line number field focus", number.requestFocus());
+                    activity.dispatchGenericMotionEvent(rotary);
+                    assertTrue("system dispatch kept the number field focused", number.isFocused());
+                    assertTrue(prefs.edit().putBoolean(rotaryKey, false).commit());
+                    activity.dispatchGenericMotionEvent(mouse);
+                    activity.dispatchGenericMotionEvent(rotary);
+                    assertTrue("disabled setting didn't crash or move focus", number.isFocused());
+                } finally {
+                    rotary.recycle();
+                    mouse.recycle();
+                }
+            });
+        } finally {
+            SharedPreferences.Editor undo = prefs.edit();
+            if (hadSetting) undo.putBoolean(rotaryKey, oldValue);
+            else undo.remove(rotaryKey);
+            undo.commit();
+        }
+    }
+
+    private static MotionEvent copyScrollEvent(int source, int axis, float delta) {
+        MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
+        props.id = 0;
+        props.toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
+        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        coords.setAxisValue(axis, delta);
+        long now = SystemClock.uptimeMillis();
+        return MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[]{props}, new MotionEvent.PointerCoords[]{coords},
+                0, 0, 1f, 1f, 0, 0, source, 0);
     }
 
     /** The standard-menu fixture leaves the wheel disabled. Exercise a new theme selection separately. */
@@ -593,6 +669,87 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     @Test(timeout = 180000)
     public void searchPage() {
         smokePage("search", new Intent(context, SearchActivity.class), false);
+    }
+
+    @Test(timeout = 30000)
+    public void searchHeaderKeepsInputReachableAfterTranslatedLayout() throws Exception {
+        java.lang.reflect.Method fit = SearchActivity.class.getDeclaredMethod("fitRoundSearchRow");
+        fit.setAccessible(true);
+        try (ActivityScenario<SearchActivity> scenario = ActivityScenario.launch(SearchActivity.class)) {
+            assertRootVisible("search-header-reopen", scenario, 8000);
+            assertTrue("Search input did not finish inflating", device.wait(Until.hasObject(
+                    By.res(context.getPackageName(), "keywordInput")), 8000));
+            device.waitForIdle(1500);
+            AtomicReference<Rect> tap = new AtomicReference<>();
+            int[] expandedWidth = new int[1];
+            scenario.onActivity(activity -> {
+                // Wear's stock IME opens a first-use PermissionsActivity after the
+                // editor takes focus. Use hardware-key injection in this test window
+                // without letting the system IME take over; keep the real tap handler.
+                activity.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+                View header = activity.findViewById(R.id.search_header);
+                View row = activity.findViewById(R.id.searchbar);
+                activity.findViewById(R.id.history_recyclerview).setVisibility(View.GONE);
+                activity.findViewById(R.id.clear_history).setVisibility(View.GONE);
+                activity.findViewById(R.id.suggestions_recyclerview).setVisibility(View.GONE);
+                assertTrue("Search row not laid out", row.getWidth() > 0 && row.getHeight() > 0);
+                ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) row.getLayoutParams();
+                int expandedInset = margins.leftMargin;
+                expandedWidth[0] = row.getWidth();
+                // Force the layout callback at the most vulnerable phase. Waiting for a
+                // real animation frame to coincide with a relayout makes this test flaky.
+                header.setTranslationY(-header.getHeight());
+                try {
+                    fit.invoke(activity);
+                    assertEquals("Mid-animation layout overwrote the expanded circle inset",
+                            expandedInset, margins.leftMargin);
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError(e);
+                } finally {
+                    header.setTranslationY(0);
+                }
+                activity.onScrolled(256, true);
+            });
+            awaitSearchHeader(scenario, View.GONE);
+            scenario.onActivity(SearchActivity::showHeaderOnPull);
+            awaitSearchHeader(scenario, View.VISIBLE);
+            scenario.onActivity(activity -> {
+                View row = activity.findViewById(R.id.searchbar);
+                View input = activity.findViewById(R.id.keywordInput);
+                assertEquals("Search row should keep its expanded width", expandedWidth[0], row.getWidth());
+                int[] location = new int[2];
+                input.getLocationOnScreen(location);
+                View submit = activity.findViewById(R.id.search);
+                int editableWidth = input.getWidth() - submit.getWidth();
+                assertTrue("Submit overlay covers the editable area", editableWidth > 0);
+                int x = location[0] + (input.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+                        ? submit.getWidth() : 0);
+                tap.set(new Rect(x, location[1], x + editableWidth, location[1] + input.getHeight()));
+            });
+            Rect editable = tap.get();
+            assertTrue("Could not tap the search input", device.click(editable.centerX(), editable.centerY()));
+            assertTrue("Search input did not take focus after expansion", device.wait(Until.hasObject(
+                    By.res(context.getPackageName(), "keywordInput").focused(true)), 3000));
+            assertTrue("Could not inject a printable key", device.pressKeyCode(android.view.KeyEvent.KEYCODE_A));
+            assertTrue("The focused input did not receive the key", device.wait(Until.hasObject(
+                    By.res(context.getPackageName(), "keywordInput").text(java.util.regex.Pattern.compile("(?i)a"))), 3000));
+        }
+    }
+
+    private void awaitSearchHeader(ActivityScenario<SearchActivity> scenario, int visibility) {
+        long deadline = SystemClock.elapsedRealtime() + 5000L;
+        AtomicBoolean settled = new AtomicBoolean();
+        do {
+            scenario.onActivity(activity -> {
+                View header = activity.findViewById(R.id.search_header);
+                settled.set(header.getVisibility() == visibility
+                        && (visibility == View.GONE || (Math.abs(header.getTranslationY()) < .01f
+                        && !header.isLayoutRequested())));
+            });
+            if (settled.get()) return;
+            SystemClock.sleep(50L);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        assertTrue("Search header did not settle at visibility " + visibility, settled.get());
     }
 
     @Test(timeout = 180000)

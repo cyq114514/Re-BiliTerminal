@@ -37,18 +37,25 @@
 
     </RelativeLayout>
 
-    <!-- A4：菜单顺序调整时的轮盘实时预览。固定高度，居中；拖动列表即刷新。 -->
-    <com.RobinNotBad.BiliClient.ui.widget.WheelMenuView
-        android:id="@+id/menu_preview"
-        android:layout_width="match_parent"
-        android:layout_height="260dp"
-        android:layout_below="@id/top"
-        android:layout_centerHorizontal="true" />
-
-    <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView
-        android:id="@+id/recyclerView"
+    <!-- Keep a scrollable list even on a 240 px watch or at a large UI scale. -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_below="@id/menu_preview" />
+        android:layout_below="@id/top"
+        android:orientation="vertical">
+
+        <com.RobinNotBad.BiliClient.ui.widget.WheelMenuView
+            android:id="@+id/menu_preview"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="2"
+            android:visibility="gone" />
+
+        <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView
+            android:id="@+id/recyclerView"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="3" />
+    </LinearLayout>
 
 </RelativeLayout>

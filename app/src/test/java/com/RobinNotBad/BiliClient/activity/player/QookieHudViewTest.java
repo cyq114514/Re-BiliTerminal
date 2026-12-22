@@ -1081,16 +1081,18 @@ public class QookieHudViewTest {
     }
 
     @Test
-    public void moreSideLeftRectAndScrollMirror() {
+    public void moreSideLeftRectMirrorKeepsVerticalPosition() {
         //判定矩形左右镜像：以 cx=100 为例，右侧 [120,50,40,20] → 左侧 [40,50,40,20]
         int[] right = {120, 50, 40, 20};
         int[] left = QookieHudView.mirrorRectX(right, 100, true);
         assertArrayEquals(new int[]{40, 50, 40, 20}, left);
         //false 原样返回（同一引用）
         assertTrue(QookieHudView.mirrorRectX(right, 100, false) == right);
-        //滚动方向：右侧原样，左侧取反
-        assertEquals(2f, QookieHudView.scrollDeltaForSide(2f, false), 0.001f);
-        assertEquals(-2f, QookieHudView.scrollDeltaForSide(2f, true), 0.001f);
+        // 左右镜像保留 Y，所以同一方向的滑动不应在左边反过来。
+        for (float angle : new float[]{-38f, -19f, 0f, 19f, 38f}) {
+            assertEquals(Math.sin(Math.toRadians(angle)),
+                    Math.sin(Math.toRadians(QookieHudView.mirrorAngleIfLeft(angle, true))), 0.0001);
+        }
     }
 
     @Test
@@ -1125,5 +1127,15 @@ public class QookieHudViewTest {
     private void assertNotNullRes(int resId) {
         assertTrue(ApplicationProvider.getApplicationContext().getResources() != null);
         assertTrue(resId != 0);
+    }
+
+    @Test
+    public void leftMoreTrackKeepsShortSweepAcrossAngleBoundary() {
+        double left = QookieHudView.moreTrackCenter(true);
+        double right = QookieHudView.moreTrackCenter(false);
+        assertEquals(142d, left - 38d, 0d);
+        assertEquals(218d, left + 38d, 0d);
+        assertEquals(-38d, right - 38d, 0d);
+        assertEquals(38d, right + 38d, 0d);
     }
 }

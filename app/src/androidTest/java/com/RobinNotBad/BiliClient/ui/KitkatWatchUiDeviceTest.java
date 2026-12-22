@@ -25,6 +25,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private Bundle recommendCardsArgs;
     private Bundle codenameArgs;
     private Bundle pullArgs;
+    private String shortMediaCase;
 
     @Override public void onCreate(Bundle args) {
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
@@ -35,7 +36,8 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         if (codename) codenameArgs = args;
         if (recommendCards) recommendCardsArgs = args;
         if (args != null && "compactRefresh".equals(args.getString("suite"))) pullArgs = args;
-        if (settings || codename || recommendCards || pullArgs != null) {
+        if (args != null && "short-media".equals(args.getString("suite"))) shortMediaCase = args.getString("case");
+        if (settings || codename || recommendCards || pullArgs != null || shortMediaCase != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -52,6 +54,14 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (shortMediaCase != null) {
+                if (!"expiry".equals(shortMediaCase) && !"manual".equals(shortMediaCase))
+                    throw new IllegalArgumentException("unknown short-media case");
+                ShortVideoLoadDeviceTest.run(this, "manual".equals(shortMediaCase));
+                result.putString("stream", "PASS short-media " + shortMediaCase + " SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (recommendCardsArgs != null) {
                 new RecommendCardsAcceptance(this).run(recommendCardsArgs);
                 result.putString("stream", "PASS recommendation cards SDK " + Build.VERSION.SDK_INT);

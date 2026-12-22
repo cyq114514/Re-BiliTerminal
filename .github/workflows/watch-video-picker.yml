@@ -1,0 +1,112 @@
+name: Watch local video picker
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/watch-video-picker.yml'
+      - 'app/src/main/java/**/BuiltinImagePickerActivity.java'
+      - 'app/src/main/java/**/LocalListActivity.java'
+      - 'app/src/androidTest/java/**/WatchVideoPickerRunner.java'
+      - 'scripts/ui/watch-video-picker.sh'
+permissions:
+  contents: read
+concurrency:
+  group: watch-video-picker-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh && ./gradlew -PwatchVideoPickerTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-picker-debug
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          retention-days: 3
+          if-no-files-found: error
+  picker:
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 19, target: default, profile: 'Nexus One', shape: square}
+          - {api: 21, target: default, profile: 'Nexus One', shape: square}
+          - {api: 28, target: android-wear, profile: wearos_small_round, shape: round}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: video-picker-debug, path: picker-apk}
+      - name: Prepare offline test fixture
+        run: |
+          sudo chmod 666 /dev/kvm
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12 -t 12 -an -c:v libx264 -bf 0 -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/RePicker-fixture.mp4"
+      # API 28 Wear has left the action's unbounded 'adb emu kill' running after
+      # a finished assertion. Use the repository's qookie-159 isolated-AVD pattern;
+      # only terminate the child emulator started here, keeping the test's exit status.
+      - name: Boot and exercise bounded Android 9 Wear AVD
+        if: matrix.api == 28
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/picker-avd"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager --install emulator 'system-images;android-28;android-wear;x86'
+          echo no | avdmanager create avd -n picker-round -k 'system-images;android-28;android-wear;x86' -d wearos_small_round
+          test -s "$ANDROID_AVD_HOME/picker-round.ini"
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd picker-round -port 5556 -memory 1536 -cores 2 \
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot \
+            -camera-back none -camera-front none > "$RUNNER_TEMP/picker-round-emulator.log" 2>&1 &
+          pid=$!
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            kill -TERM "$pid" 2>/dev/null || true
+            for i in {1..12}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+            kill -KILL "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            exit "$status"
+          }
+          trap cleanup EXIT
+          deadline=$((SECONDS + 240))
+          until timeout -k 2 8 adb -s emulator-5556 shell getprop sys.boot_completed | grep -q 1; do
+            kill -0 "$pid"
+            (( SECONDS < deadline ))
+            sleep 2
+          done
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            timeout -k 2 8 adb -s emulator-5556 shell settings put global "$setting" 0
+          done
+          timeout -k 15 700 bash scripts/ui/watch-video-picker.sh 28 round
+      - uses: reactivecircus/android-emulator-runner@v2
+        if: matrix.api != 28
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          profile: ${{ matrix.profile }}
+          arch: x86
+          sdcard-path-or-size: 256M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash scripts/ui/watch-video-picker.sh ${{ matrix.api }} ${{ matrix.shape }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: video-picker-api${{ matrix.api }}-${{ matrix.shape }}
+          path: picker-evidence/
+          if-no-files-found: warn
+          retention-days: 7

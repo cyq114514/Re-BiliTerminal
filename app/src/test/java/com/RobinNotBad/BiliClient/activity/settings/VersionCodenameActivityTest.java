@@ -82,7 +82,7 @@ public class VersionCodenameActivityTest {
         Context app = ApplicationProvider.getApplicationContext();
         BiliTerminal.context = app;
         prefs = app.getSharedPreferences("test_version_codename", Context.MODE_PRIVATE);
-        prefs.edit().clear().putBoolean("crash_report_asked", true).commit();
+        prefs.edit().clear().putBoolean("crash_report_enabled_v2", false).commit();
         SharedPreferencesUtil.sharedPreferences = prefs;
     }
 

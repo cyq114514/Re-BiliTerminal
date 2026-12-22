@@ -69,6 +69,52 @@ public class SettingsBackupTypesTest {
     }
 
     @Test
+    public void legacyRotaryRestoreUsesOnlyImportedKeysAndIsIdempotent() {
+        sp.edit().putInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 80)
+                .putFloat("ui_rotatory_recycler", 2f).commit();
+        assertEquals(1, SettingsBackupUtil.importFromJson(
+                "{\"ui_rotatory_scroll\":1.2}"));
+        assertEquals(120, RotaryScrollHelper.sensitivityPercent());
+        assertEquals(1, SettingsBackupUtil.importFromJson(
+                "{\"ui_rotatory_scroll\":1.2}"));
+        assertEquals(120, RotaryScrollHelper.sensitivityPercent());
+    }
+
+    @Test
+    public void legacyRotaryRestoreUsesRecyclerThenPageAndClamps() {
+        assertEquals(2, SettingsBackupUtil.importFromJson(
+                "{\"ui_rotatory_scroll\":0.75,\"ui_rotatory_recycler\":2}"));
+        assertEquals(150, RotaryScrollHelper.sensitivityPercent());
+        assertEquals(2, SettingsBackupUtil.importFromJson(
+                "{\"ui_rotatory_recycler\":0,\"ui_rotatory_scroll\":0.75}"));
+        assertEquals(75, RotaryScrollHelper.sensitivityPercent());
+        assertEquals(1, SettingsBackupUtil.importFromJson(
+                "{\"ui_rotatory_recycler\":\"NaN\",\"ui_rotatory_scroll\":0.25}"));
+        assertEquals(50, RotaryScrollHelper.sensitivityPercent());
+    }
+
+    @Test
+    public void legacyRotaryRestoreDoesNotReplaceExplicitModernKey() {
+        assertEquals(3, SettingsBackupUtil.importFromJson(
+                "{\"ui_rotatory_sensitivity\":85,\"ui_rotatory_recycler\":1.2,\"ui_rotatory_scroll\":1.5}"));
+        assertEquals(85, RotaryScrollHelper.sensitivityPercent());
+        assertEquals(1, SettingsBackupUtil.importFromJson(
+                "{\"ui_rotatory_recycler\":1.2,\"ui_rotatory_sensitivity\":\"invalid\"}"));
+        assertEquals(85, RotaryScrollHelper.sensitivityPercent());
+    }
+
+    @Test
+    public void absentOrUnusableLegacyRotarySettingsKeepCurrentChoice() {
+        sp.edit().putInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 90).commit();
+        assertEquals(1, SettingsBackupUtil.importFromJson(
+                "{\"ui_rotatory_recycler\":0,\"ui_rotatory_scroll\":21}"));
+        assertEquals(90, RotaryScrollHelper.sensitivityPercent());
+        assertEquals(1, SettingsBackupUtil.importFromJson(
+                "{\"snackbar_enable\":true}"));
+        assertEquals(90, RotaryScrollHelper.sensitivityPercent());
+    }
+
+    @Test
     public void repairTypesFixesAlreadyDamagedInstallation() {
         //模拟用户已经导入过旧备份：dpi / baseline 都被写成了 Integer
         sp.edit().putInt("dpi", 1).putInt("dynamic_update_baseline", 0).commit();

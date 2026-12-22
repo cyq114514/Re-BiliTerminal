@@ -147,6 +147,7 @@ public class WheelMenuView extends View {
     // —— A5 修订：表冠「滚动按钮」= 整盘绕中心旋转（按钮跟着转，不再只挪高亮）——
     // wheelRotation 为当前旋转角(度)，绘制/命中/名称都带它；中心关闭键固定在圆心不旋转。
     private float wheelRotation = 0f;
+    private float wheelRotationTarget;
     private ValueAnimator rotationAnimator;
     /** 表冠每拨一格旋转的角度：与槽位夹角一致，按钮正好转到相邻按钮的位置。 */
     public static final float CROWN_ROLL_STEP = STEP_ANGLE;
@@ -428,11 +429,8 @@ public class WheelMenuView extends View {
         if (n <= 0) return false;
         //在连续角上 +/− 一整格，绝不经 snapRotation/归一化折返，避免跨 360° 时反向跳回。
         float from = wheelRotation;
-        float to = wheelRotation + (dir > 0 ? CROWN_ROLL_STEP : -CROWN_ROLL_STEP);
-        if (rotationAnimator != null) {
-            rotationAnimator.cancel();
-            rotationAnimator = null;
-        }
+        float to = wheelRotationTarget += (dir > 0 ? CROWN_ROLL_STEP : -CROWN_ROLL_STEP);
+        cancelCrownAnimation();
         int dur = DesignTokens.duration(200);
         if (dur <= 0) {
             wheelRotation = to;
@@ -449,7 +447,9 @@ public class WheelMenuView extends View {
             });
             rotationAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
                 @Override public void onAnimationEnd(android.animation.Animator a) {
-                    wheelRotation = to; //落在连续整格角，按钮永远对齐槽位
+                    if (rotationAnimator != a) return;
+                    rotationAnimator = null;
+                    wheelRotation = to;
                     invalidate();
                 }
             });
@@ -459,6 +459,12 @@ public class WheelMenuView extends View {
             invalidate();
         }
         return true;
+    }
+
+    private void cancelCrownAnimation() {
+        ValueAnimator old = rotationAnimator;
+        rotationAnimator = null;
+        if (old != null) old.cancel();
     }
 
     /**
@@ -825,10 +831,8 @@ public class WheelMenuView extends View {
             pageTurnAnimator = null;
         }
         pageTurnProgress = 1f;
-        if (rotationAnimator != null) {
-            rotationAnimator.cancel();
-            rotationAnimator = null;
-        }
+        cancelCrownAnimation();
+        wheelRotationTarget = 0f;
         wheelRotation = 0f; // 退出归零，下次进入是初始朝向
         super.onDetachedFromWindow();
     }
