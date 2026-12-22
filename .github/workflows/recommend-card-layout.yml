@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/recommend-card-layout.yml'
       - 'scripts/ui/recommend-cards.sh'
+      - 'scripts/ui/seal-recommend-proof.py'
+      - 'scripts/ui/test_seal_recommend_proof.py'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RecommendVisualEvidence.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/RecommendActivity.java'
       - 'app/src/main/res/layout/cell_recommend_grid.xml'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/info/VideoInfoFragment.java'
@@ -31,6 +34,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: python3 -B scripts/ui/test_seal_recommend_proof.py -v
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -52,6 +56,18 @@ jobs:
           pre-emulator-launch-script: bash scripts/ui/recommend-cards.sh prepare
           emulator-options: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/recommend-cards.sh ${{ matrix.api }} ${{ matrix.shape }}
+      - name: Seal the device coordinate test and raw grid frame (no visual baseline)
+        env:
+          # GitHub.com job context, not a PR-controlled job label or a matrix index.
+          RECOMMEND_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REC_API: ${{ matrix.api }}
+          REC_SHAPE: ${{ matrix.shape }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          shape="$REC_SHAPE"
+          if [[ "$shape" == round ]]; then shape=native-round; fi
+          python3 -B scripts/ui/seal-recommend-proof.py recommend-evidence/visual-180 "$GITHUB_SHA" "$REC_API" "$shape"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

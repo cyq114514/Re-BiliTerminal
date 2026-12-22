@@ -495,6 +495,9 @@ final class RecommendCardsAcceptance {
                 try (Base64OutputStream out = new Base64OutputStream(new FileOutputStream(file), Base64.NO_WRAP)) {
                     require(shot.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot");
                 } finally { shot.recycle(); }
+                if (scale == 180 && mode == 2 && "yes".equals(args.getString("visualReceipt"))) {
+                    RecommendVisualEvidence.collect(i, feed);
+                }
             }
         }
         try {

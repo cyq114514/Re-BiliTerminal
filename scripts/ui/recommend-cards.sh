@@ -77,7 +77,7 @@ for scale in 100 150 180; do
     if ((api >= 21)); then a shell input keyevent 224; fi
     if ((api >= 26)); then a shell wm dismiss-keyguard; fi
     a shell am force-stop "$app"
-    if ! a shell am instrument -w -e suite recommend-cards -e scale "$scale" -e shape "$shape" \
+    if ! a shell am instrument -w -e suite recommend-cards -e scale "$scale" -e shape "$shape" -e visualReceipt yes \
         "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "recommend-evidence/result-$scale.txt" ||
             ! grep -Fq "PASS recommendation cards SDK $api" "recommend-evidence/result-$scale.txt"; then
         # This is the verified disposable, offline, empty-account AVD. Preserve the actual
@@ -105,3 +105,10 @@ for scale in 100 150 180; do
         test -s "recommend-evidence/$scale-$mode.png"
     done
 done
+
+# Collected by the named JUnit case, not reconstructed from a PASS log or hand-selected screenshots.
+sample=recommend-evidence/visual-180
+mkdir "$sample"  # refuse an older sample
+a shell run-as "$app" cat files/recommend-proof-v1/device.json | tr -d '\r' > "$sample/device.json"
+a shell run-as "$app" cat files/recommend-proof-v1/results.xml | tr -d '\r' > "$sample/results.xml"
+a shell run-as "$app" cat files/recommend-proof-v1/grid.png.b64 | tr -d '\r\n' | base64 -d > "$sample/grid.png"

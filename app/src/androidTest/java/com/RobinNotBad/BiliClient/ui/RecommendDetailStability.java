@@ -40,8 +40,13 @@ final class RecommendDetailStability {
         if (!ok) throw new AssertionError(message);
     }
 
-    @SuppressWarnings("unchecked")
     void check(RecommendActivity feed, boolean round) throws Exception {
+        check(feed, round, null);
+    }
+
+    // Same offline lookup, activity, and bound title; only the input is different.
+    @SuppressWarnings("unchecked")
+    void check(RecommendActivity feed, boolean round, Runnable tap) throws Exception {
         feed.getSharedPreferences("default", Context.MODE_PRIVATE).edit()
                 .putBoolean("screen_center_scroll_enable", true)
                 .putInt("tutorial_ver_video", 999).putBoolean("tutorial_pager_VideoInfoActivity", false)
@@ -71,12 +76,16 @@ final class RecommendDetailStability {
         Instrumentation.ActivityMonitor monitor = i.addMonitor(VideoInfoActivity.class.getName(), null, false);
         VideoInfoActivity detail;
         try {
-            boolean[] clicked = {false};
-            i.runOnMainSync(() -> {
-                View row = feed.recyclerView.getLayoutManager().findViewByPosition(0);
-                clicked[0] = row != null && row.isShown() && row.performClick();
-            });
-            require(clicked[0], "recommendation row not clickable");
+            if (tap != null) {
+                tap.run();
+            } else {
+                boolean[] clicked = {false};
+                i.runOnMainSync(() -> {
+                    View row = feed.recyclerView.getLayoutManager().findViewByPosition(0);
+                    clicked[0] = row != null && row.isShown() && row.performClick();
+                });
+                require(clicked[0], "recommendation row not clickable");
+            }
             detail = (VideoInfoActivity) i.waitForMonitorWithTimeout(monitor, 12000);
         } finally { i.removeMonitor(monitor); }
         require(detail != null, "recommendation did not open video detail");
@@ -92,12 +101,26 @@ final class RecommendDetailStability {
                 if (label[0] == null) SystemClock.sleep(40);
             } while (label[0] == null && SystemClock.uptimeMillis() < until);
             require(label[0] != null, "detail failed to bind the selected recommendation");
+            if (tap != null) {
+                require(detail.getIntent().getLongExtra("aid", -1L) == info.aid && detail.hasWindowFocus(),
+                        "touch did not reach the expected focused fixture detail");
+                i.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                long endedBy = SystemClock.uptimeMillis() + 5000;
+                while (!detail.isFinishing() && !detail.isDestroyed() && SystemClock.uptimeMillis() < endedBy)
+                    SystemClock.sleep(50);
+                require(detail.isFinishing() || detail.isDestroyed(), "system back did not close detail");
+                i.waitForIdleSync();
+                return;
+            }
             // Check the actual loaded title first, then rebinding across wrapping thresholds.
             for (int length : new int[]{60, 12, 24, 36, 48, 72, 96}) {
                 if (length != 60) i.runOnMainSync(() -> label[0].setText(title(length)));
                 sample(detail, label[0], length);
             }
-        } finally { i.runOnMainSync(detail::finish); cache.remove(key); }
+        } finally {
+            if (tap == null || !detail.isFinishing()) i.runOnMainSync(detail::finish);
+            cache.remove(key);
+        }
     }
 
     private void sample(VideoInfoActivity activity, TextView title, int length) throws Exception {
