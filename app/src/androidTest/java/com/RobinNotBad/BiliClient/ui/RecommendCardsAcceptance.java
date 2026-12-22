@@ -392,6 +392,23 @@ final class RecommendCardsAcceptance {
         }
     }
 
+    // Capture exact local, transformed and clipped geometry for the empty label and its parents.
+    // Do not log content, URLs, or the full window tree.
+    private static String emptyBounds(View tip) {
+        StringBuilder report = new StringBuilder();
+        for (View v = tip; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+            Rect visible = new Rect();
+            boolean shown = v.getGlobalVisibleRect(visible);
+            report.append(" ").append(v.getClass().getSimpleName()).append(" layout=")
+                    .append(new Rect(v.getLeft(), v.getTop(), v.getRight(), v.getBottom()))
+                    .append(" measured=").append(v.getMeasuredWidth()).append('x').append(v.getMeasuredHeight())
+                    .append(" translation=").append(v.getTranslationX()).append(',').append(v.getTranslationY())
+                    .append(" scale=").append(v.getScaleX()).append(',').append(v.getScaleY())
+                    .append(" visible=").append(shown ? visible : "none");
+        }
+        return report.toString();
+    }
+
     /** Exercise real error/empty callbacks on the same scoped fixture; do not depend on a live outage. */
     private void checkEmptyStates(RecommendActivity feed, boolean round) {
         String normal = feedFixture;
@@ -412,8 +429,9 @@ final class RecommendCardsAcceptance {
                                 || tip.getWidth() == 0 || tip.getLayout() == null || tip.isLayoutRequested()) return;
                         ready[0] = true;
                         Rect bounds = new Rect();
-                        require(tip.getGlobalVisibleRect(bounds) && bounds.width() == tip.getWidth()
-                                && bounds.height() == tip.getHeight(), "empty tip clipped by parent: " + bounds);
+                        if (!tip.getGlobalVisibleRect(bounds) || bounds.width() != tip.getWidth()
+                                || bounds.height() != tip.getHeight())
+                            throw new AssertionError("empty tip clipped by parent: " + bounds + emptyBounds(tip));
                         android.text.Layout text = tip.getLayout();
                         int last = text.getLineCount() - 1;
                         require(last >= 0 && text.getLineEnd(last) == expected.length()
