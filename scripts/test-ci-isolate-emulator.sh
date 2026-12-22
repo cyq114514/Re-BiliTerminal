@@ -12,9 +12,11 @@ set -eu
 iptables() { mock iptables "$@"; }
 ip6tables() { mock ip6tables "$@"; }
 sleep() { :; }
+# Android 4.4 toolbox does not provide printf. Flag accidental use by the guest.
+printf() { : >"$TEST_TMP/printf-used"; return 127; }
 mock() {
     key="$*"
-    printf '%s\n' "$key" >>"$TEST_TMP/calls"
+    echo "$key" >>"$TEST_TMP/calls"
     if [ "$key" = "ip6tables -I OUTPUT 1 -j REBILI_QA_OUT" ]; then
         case "$CASE" in
             once) if [ ! -e "$TEST_TMP/locked" ]; then
@@ -48,6 +50,7 @@ for CASE in once forever other4 wrongcode badorder badtail; do
     fi
     case $CASE in once) n=2;; forever) n=6;; *) n=1;; esac
     [[ $(grep -Fxc 'ip6tables -I OUTPUT 1 -j REBILI_QA_OUT' "$tmp/calls") == "$n" ]]
+    [[ ! -e "$tmp/printf-used" ]]
     for family in iptables ip6tables; do
         [[ $(grep -Fxc "$family -N REBILI_QA_OUT" "$tmp/calls") == 1 ]]
     done
