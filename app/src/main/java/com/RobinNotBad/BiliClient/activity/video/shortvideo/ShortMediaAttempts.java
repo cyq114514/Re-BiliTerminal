@@ -2,19 +2,20 @@ package com.RobinNotBad.BiliClient.activity.video.shortvideo;
 
 /** Finite startup-only transport plan for one resolved playurl. No account or player state. */
 final class ShortMediaAttempts {
-    private final boolean preferredProxy, hardwareInitiallyEnabled;
+    private final int nativePasses, decoderPasses;
     private int phase, candidate;
     private boolean exhausted;
 
     ShortMediaAttempts(boolean preferredProxy, boolean hardwareInitiallyEnabled) {
-        this.preferredProxy = preferredProxy;
-        this.hardwareInitiallyEnabled = hardwareInitiallyEnabled;
+        decoderPasses = hardwareInitiallyEnabled ? 2 : 1;
+        // Marshmallow+ used only the checked relay. Do not add a native path there.
+        nativePasses = preferredProxy ? 0 : decoderPasses;
     }
 
-    // Keep the existing SDK default. Try the other transport once, even if hardware decode is off.
-    // Last resort: one anonymous relay pass with software decoding. A relay itself walks every URL.
-    boolean proxy() { return phase == 2 || (phase == 0 ? preferredProxy : !preferredProxy); }
-    boolean soft() { return phase == 2; }
+    // Maintain the legacy native+SW path before *any* relay pass: a refused redirect
+    // is never followed by trying that URL with the native stack. Relay walks its own list.
+    boolean proxy() { return phase >= nativePasses; }
+    boolean soft() { return decoderPasses == 2 && phase % 2 == 1; }
     int candidate() { return candidate; }
 
     boolean advance(boolean rendered, int candidateCount) {
@@ -26,7 +27,7 @@ final class ShortMediaAttempts {
             candidate++;
             return true;
         }
-        if (phase == 2 || (phase == 1 && !hardwareInitiallyEnabled)) {
+        if (phase + 1 >= nativePasses + decoderPasses) {
             exhausted = true;
             return false;
         }

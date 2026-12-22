@@ -37,15 +37,17 @@ public class ShortVideoLoadDeviceTest {
     @Test(timeout=65000) public void expiredSourceIsReacquiredThenRenders() throws Exception { run(InstrumentationRegistry.getInstrumentation(), false); }
     @Test(timeout=65000) public void repeatedExpiredAddressStopsUntilUserRetries() throws Exception { run(InstrumentationRegistry.getInstrumentation(), true); }
 
-    @Test(timeout=65000) public void softwareOnlyChangesTransportAndRenders() throws Exception {
-        run(InstrumentationRegistry.getInstrumentation(), false, true);
+    @Test(timeout=65000) public void softwareOnlyRecoversAndRendersUsingAllowedTransport() throws Exception {
+        run(InstrumentationRegistry.getInstrumentation(), false, Build.VERSION.SDK_INT < 23);
     }
 
     // Entry for the existing API 19/21/28 IJK matrix; apply the same pixel/clock checks on all three.
     public static String run(Instrumentation runner, Bundle args) throws Exception {
         assertEquals(Integer.parseInt(args.getString("expectedSdk")), Build.VERSION.SDK_INT);
-        run(runner, false, true);
-        return "PASS SHORT-TRANSPORT api=" + Build.VERSION.SDK_INT + " pixels+clock credentials=0";
+        boolean legacySoft = "native-soft".equals(args.getString("shortTransport"));
+        if (legacySoft) assertTrue(Build.VERSION.SDK_INT < 23);
+        run(runner, false, Build.VERSION.SDK_INT < 23, legacySoft);
+        return "PASS SHORT-TRANSPORT api=" + Build.VERSION.SDK_INT + " pixels+clock credentials=0 mode=" + (legacySoft ? "native-soft" : Build.VERSION.SDK_INT < 23 ? "transport" : "relay-refresh");
     }
 
     static void run(Instrumentation runner, boolean sameOnRefresh) throws Exception {
@@ -53,6 +55,10 @@ public class ShortVideoLoadDeviceTest {
     }
 
     private static void run(Instrumentation runner, boolean sameOnRefresh, boolean transport) throws Exception {
+        run(runner, sameOnRefresh, transport, false);
+    }
+
+    private static void run(Instrumentation runner, boolean sameOnRefresh, boolean transport, boolean legacySoft) throws Exception {
         Context ctx = runner.getTargetContext();
         SharedPreferences prefs = ctx.getSharedPreferences("default", Context.MODE_PRIVATE);
         Map<String, ?> before = prefs.getAll();
@@ -81,7 +87,17 @@ public class ShortVideoLoadDeviceTest {
                                 if (fragment == null) return;
                                 java.lang.reflect.Field proxy = fragment.getClass().getDeclaredField("activeProxy");
                                 proxy.setAccessible(true);
-                                switched.set((proxy.get(fragment) != null) != (Build.VERSION.SDK_INT >= 23));
+                                boolean relayed = proxy.get(fragment) != null;
+                                if (legacySoft) {
+                                    // Deliberately reject working-from-Java. The original native+SW
+                                    // path must survive even when the other transport cannot open.
+                                    java.lang.reflect.Field attempts = fragment.getClass().getDeclaredField("attempts");
+                                    attempts.setAccessible(true);
+                                    Object plan = attempts.get(fragment);
+                                    java.lang.reflect.Method soft = plan.getClass().getDeclaredMethod("soft");
+                                    soft.setAccessible(true);
+                                    switched.set(!relayed && Boolean.TRUE.equals(soft.invoke(plan)));
+                                } else switched.set(relayed != (Build.VERSION.SDK_INT >= 23));
                             } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
                         });
                         if (!switched.get()) { rejects.incrementAndGet(); return new MockResponse().setResponseCode(403); }
@@ -123,7 +139,7 @@ public class ShortVideoLoadDeviceTest {
             OkHttpClient saved = process.getAndSet(fixture);
             try {
                 assertTrue(prefs.edit().putBoolean(keys[0], false).putBoolean(keys[1], false)
-                        .putBoolean(keys[2], false).remove(keys[3])
+                        .putBoolean(keys[2], legacySoft).remove(keys[3])
                         .putString(keys[4], "01234567890123456789012345678901")
                         .putLong(keys[5], System.currentTimeMillis()).commit());
                 Intent intent = new Intent(ctx, ShortVideoPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -165,6 +181,16 @@ public class ShortVideoLoadDeviceTest {
                         start.compareAndSet(-1,progress.getProgress());
                         return progress.getProgress() > start.get();
                     }));
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        AtomicBoolean relay = new AtomicBoolean();
+                        runner.runOnMainSync(() -> { try {
+                            java.lang.reflect.Field ff = ShortVideoPlayerActivity.class.getDeclaredField("feedFragment");
+                            ff.setAccessible(true); Object fragment = ff.get(activity);
+                            java.lang.reflect.Field pf = fragment.getClass().getDeclaredField("activeProxy");
+                            pf.setAccessible(true); relay.set(pf.get(fragment) != null);
+                        } catch (ReflectiveOperationException e) { throw new AssertionError(e); } });
+                        assertTrue("modern devices must render using the checked relay",relay.get());
+                    }
                     assertEquals(0, credentials.get());
                     assertTrue(rejects.get()>0 && reads.get()>0);
                     assertEquals(transport ? 1 : sameOnRefresh ? 3 : 2, queries.get());
