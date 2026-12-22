@@ -131,6 +131,7 @@ import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
+import com.RobinNotBad.BiliClient.util.MediaStreamVolume;
 import com.RobinNotBad.BiliClient.util.VolumeKeyHelper;
 import com.google.android.material.snackbar.Snackbar;
 
@@ -5923,19 +5924,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     @SuppressLint("SetTextI18n")
     public void changeVolume(Boolean add_or_cut) {
-        //用户主动调音量即视为接管音量控制：放弃"退出时还原静音前音量"，尊重用户这次的调整。
-        //落盘记录也要一起清，否则下次冷启动会把用户这次的调整又还原掉
+        MediaStreamVolume result = MediaStreamVolume.step(this, add_or_cut ? 1 : -1);
+        if (result == null) return;
+        // Only a confirmed adjustment takes over from mute-on-start's pending restore.
         savedMediaVolumeForMute = -1;
         MediaVolumeRestorer.clear();
-        int volumeNow = audioManager.getStreamVolume(STREAM_MUSIC);
-        int volumeMax = audioManager.getStreamMaxVolume(STREAM_MUSIC);
-        int volumeNew = volumeNow + (add_or_cut ? 1 : -1);
-        if (volumeNew >= 0 && volumeNew <= volumeMax) {
-            audioManager.setStreamVolume(STREAM_MUSIC, volumeNew, 0);
-            volumeNow = volumeNew;
-        }
-        int show = (int) ((float) volumeNow / (float) volumeMax * 100);
-
+        int show = (int) (result.level / (float) result.max * 100);
         flashCenterText("音量：" + show + "%");
         autohideReset();
     }
