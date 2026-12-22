@@ -16,7 +16,7 @@ check_network | tee isolation.txt
 adb start-server
 args=()
 case $lane in
-  settings-19|short-*|pull-*|recommend-*|myspace-*) args=(-skin 240x240 -dpi-device 160) ;;
+  settings-19|short-*|pull-*|recommend-*|myspace*-*) args=(-skin 240x240 -dpi-device 160) ;;
 esac
 if [[ $api == 19 ]]; then args+=(-memory 512); fi
 if [[ $api == 21 ]]; then args+=(-memory 768); fi
@@ -141,6 +141,9 @@ case $suite in
     ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x120:rate=12 -t 12 -an -c:v libx264 -bf 0 -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/RePicker-fixture.mp4"
     bash scripts/ui/watch-video-picker.sh "$api" "${shape:-square}" ;;
   recommend)
+    adb shell dumpsys battery unplug
+    adb shell input keyevent 224
+    adb shell wm dismiss-keyguard
     # The three detail transitions passed. Reproduce only the blocked layout suite.
     adb shell settings put secure doze_always_on 0
     adb shell settings put secure ambient_enabled 0
@@ -148,6 +151,13 @@ case $suite in
     adb shell settings put secure immersive_mode_confirmations confirmed
     sed -n '1,/^shapes=/p; /^# Restore the untouched layout/,$p' scripts/ui/recommend-cards.sh > "$RUNNER_TEMP/cards-only.sh"
     bash "$RUNNER_TEMP/cards-only.sh" "$api" "$shape" ;;
+  myspace150|myspace180)
+    # The 100% failure stopped the original loop. Start a fresh AVD for each untouched scale.
+    cp pairs/mySpaceGridTest.apk "$apk/androidTest/debug/app-debug-androidTest.apk"
+    scale=${suite#myspace}
+    sed "s/^for scale in 100 150 180; do$/for scale in $scale; do/" scripts/ui/myspace-kitkat.sh > "$RUNNER_TEMP/one-scale.sh"
+    grep -Fx "for scale in $scale; do" "$RUNNER_TEMP/one-scale.sh"
+    bash "$RUNNER_TEMP/one-scale.sh" ;;
   myspace)
     adb shell settings put global airplane_mode_on 1
     adb shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true

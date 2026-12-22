@@ -1,0 +1,82 @@
+name: Finish offline small screens and extract selected fixture evidence
+on:
+  push:
+    branches: [test/regression-c28c78a2]
+    paths: [.github/workflows/regression-c28-screens.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: isolated-c28-screens
+  cancel-in-progress: false
+env:
+  BASE: c28c78a25934e02f712fb3642e49658c6d519606
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    name: ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [myspace150-19, myspace180-19, recommend-30-round]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        if: matrix.lane == 'recommend-30-round'
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh
+        if: matrix.lane == 'recommend-30-round'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50979740115
+          name: disposable-debug-pairs
+          github-token: ${{ github.token }}
+          path: pairs
+      - run: bash scripts/regression-c28/host.sh "${{ matrix.lane }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.lane }}
+          retention-days: 10
+          if-no-files-found: error
+          path: |
+            isolation.txt
+            results/
+            myspace-evidence/
+            recommend-evidence/
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50982527818
+          name: evidence-settings-19
+          path: focus/evidence-settings-19
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50979740115
+          pattern: evidence-anime-*
+          path: initial
+      - name: Collect only selected offline fixture screenshots
+        run: |
+          python3 - <<'PY'
+          import hashlib, base64
+          from pathlib import Path
+          for lane in sorted(Path('.').glob('*/evidence-*')):
+              assert (lane / 'isolation.txt').is_file()
+              print('IMAGES',lane,len(list(lane.rglob('*.png'))))
+              for f in sorted(lane.rglob('*.png')):
+                  if f.name not in {'manual.png','codename-180-page.png','after-150-home.png'}: continue
+                  if f.stat().st_size>120000: continue
+                  raw=f.read_bytes()
+                  assert raw[:8]==b'\x89PNG\r\n\x1a\n'
+                  print('SHOT',lane,f.name,hashlib.sha256(raw).hexdigest())
+                  data=base64.b64encode(raw).decode()
+                  for i in range(0,len(data),3600):
+                      print('PNG',lane,f.name,i,data[i:i+3600])
+          PY
