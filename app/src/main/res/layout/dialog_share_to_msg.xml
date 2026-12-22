@@ -71,7 +71,7 @@
                 android:layout_gravity="center"
                 android:importantForAccessibility="no"
                 android:rotation="45"
-                app:srcCompat="@drawable/icon_plus_qookie" />
+                android:src="@drawable/icon_plus_qookie" />
         </FrameLayout>
     </LinearLayout>
 
@@ -112,7 +112,7 @@
                     android:background="@drawable/bg_share_more"
                     android:importantForAccessibility="no"
                     android:scaleType="center"
-                    app:srcCompat="@drawable/icon_plus_qookie" />
+                    android:src="@drawable/icon_plus_qookie" />
             </FrameLayout>
 
             <TextView

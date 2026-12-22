@@ -1177,9 +1177,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginHorizontal="8dp"
                     android:minHeight="40dp"
-                    android:gravity="center_vertical"
+                    android:gravity="center_vertical|start"
                     android:text="@string/about_wolfssl_title"
-                    android:textAlignment="textStart"
+                    android:textAlignment="gravity"
                     android:textSize="13sp"
                     app:drawableEndCompat="@drawable/arrow_forward" />
             </com.google.android.material.card.MaterialCardView>
@@ -1194,9 +1194,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="35dp"
                     android:layout_marginHorizontal="8dp"
-                    android:gravity="center_vertical"
+                    android:gravity="center_vertical|start"
                     android:text="开源图标的信息"
-                    android:textAlignment="textStart"
+                    android:textAlignment="gravity"
                     android:textSize="13sp"
                     app:drawableEndCompat="@drawable/arrow_forward" />
             </com.google.android.material.card.MaterialCardView>

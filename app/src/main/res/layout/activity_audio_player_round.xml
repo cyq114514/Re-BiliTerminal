@@ -276,11 +276,11 @@
         <TextView android:id="@+id/btnLockScreen" android:layout_width="1dp" android:layout_height="1dp" />
         <TextView android:id="@+id/volPercent" android:layout_width="1dp" android:layout_height="1dp" />
 
-        <LinearLayout android:id="@+id/speedBtn" android:layout_width="1dp" android:layout_height="1dp" />
+        <LinearLayout android:id="@+id/speedBtn" android:orientation="horizontal" android:layout_width="1dp" android:layout_height="1dp" />
         <ImageView android:id="@+id/speedIcon" android:layout_width="1dp" android:layout_height="1dp" />
-        <LinearLayout android:id="@+id/queueBtn" android:layout_width="1dp" android:layout_height="1dp" />
+        <LinearLayout android:id="@+id/queueBtn" android:orientation="horizontal" android:layout_width="1dp" android:layout_height="1dp" />
         <ImageView android:id="@+id/queueIcon" android:layout_width="1dp" android:layout_height="1dp" />
-        <LinearLayout android:id="@+id/stopBtn" android:layout_width="1dp" android:layout_height="1dp" />
+        <LinearLayout android:id="@+id/stopBtn" android:orientation="horizontal" android:layout_width="1dp" android:layout_height="1dp" />
         <ImageView android:id="@+id/stopIcon" android:layout_width="1dp" android:layout_height="1dp" />
 
         <ImageButton android:id="@+id/volDown" android:layout_width="1dp" android:layout_height="1dp" />
