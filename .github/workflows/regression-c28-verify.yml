@@ -1,0 +1,68 @@
+name: Verify c28 lint and main results
+on:
+  push:
+    branches: [test/regression-c28c78a2]
+    paths: [.github/workflows/regression-c28-verify.yml]
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: c28-read-results
+  cancel-in-progress: false
+jobs:
+  reports:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50978533316
+          name: lint-debug
+          path: lint
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50951018918
+          pattern: ui-report-*
+          path: main
+      - name: List rule IDs, source locations and test results only
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, collections, xml.etree.ElementTree as ET
+          src=next(Path('lint').rglob('lint-results-debug.xml'))
+          issues=ET.parse(src).findall('issue')
+          errors=[x for x in issues if x.get('severity') in ('Fatal','Error')]
+          print('LINT',collections.Counter(x.get('id') for x in errors))
+          for issue in errors:
+              loc=issue.find('location')
+              print('ISSUE',issue.get('id'),loc.get('file').split('/Re-BiliTerminal/')[-1],loc.get('line'),issue.get('message').splitlines()[0][:170])
+          assert len(errors)==51
+          for path in Path('main').glob('*/status.json'):
+              r=json.loads(path.read_text())
+              assert r['commit']=='c28c78a25934e02f712fb3642e49658c6d519606'
+              print("MAIN_UI",r['device_id'],r['tests'],r['failures'],r['errors'],r['skipped'],len(r['screenshots']))
+              for xml in list(path.parent.rglob('TEST-ui-smoke.xml'))[:1]:
+                  for t in ET.parse(xml).iter('testcase'):
+                      print('MAIN_TEST',r['device_id'],t.get('classname').split('.')[-1],t.get('name'),','.join(x.tag for x in t) or 'pass')
+          PY
+  libraries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c28c78a25934e02f712fb3642e49658c6d519606
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh
+      - run: ./gradlew :ijkplayer-java:lintDebug :DanmakuFlameMaster:lintDebug :brotlij:lintDebug --continue --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: library-lint
+          path: '*/build/reports/lint-results-debug.*'
+          retention-days: 7
+          if-no-files-found: error
