@@ -63,8 +63,11 @@ tests=pairs/app-debug-androidTest.apk
 apk=app/build/outputs/apk
 mkdir -p "$apk"/{debug,androidTest/debug}
 cp "$debug" "$apk/debug/"
-cp pairs/kitkatWatchUiTest.apk "$apk/androidTest/debug/app-debug-androidTest.apk"
 case $suite in
+  settings|recommend|pull|short) cp pairs/kitkatWatchUiTest.apk "$apk/androidTest/debug/app-debug-androidTest.apk" ;;
+esac
+case $suite in
+  consent|interaction|native|wallpaper) bash scripts/regression-c28/extra.sh "$suite" "$api" "$shape" ;;
   dash) bash scripts/dash-core-qa/run-device.sh "$api" "$debug" pairs/kitkatIjkTest.apk ;;
   anime)
     mkdir third-qa-apks
