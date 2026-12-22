@@ -1,66 +1,147 @@
-name: Legacy regression diagnosis
+name: Isolated legacy compatibility checks
 on:
   push:
     branches: [test/legacy-compat-evidence]
-concurrency: legacy-compat-diagnosis
 permissions:
-  actions: read
   contents: read
+  actions: read
+concurrency: legacy-compat-diagnosis
+env:
+  BASE: 8a6855db8b86c4e5b5fd4ebc11ead9cf2c3cb45c
 jobs:
-  original:
+  lint:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 51031050929
-          name: main-lint
-          path: baseline
-      - run: |
-          python3 - <<'PY'
-          import xml.etree.ElementTree as E
-          import pathlib,json
-          issues=E.parse(next(pathlib.Path('baseline').rglob('lint-results-debug.xml'))).findall('issue')
-          for issue in issues:
-              l=issue.find('location')
-              print('ORIGINAL',json.dumps([issue.get('severity'),issue.get('id'),l.get('file').split('/Re-BiliTerminal/')[-1],l.get('line'),issue.get('message')[:200]],ensure_ascii=False))
-          PY
-  square:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.BASE }}
           persist-credentials: false
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-      - run: bash scripts/ci-prepare-sdk.sh && ./gradlew -PmySpaceGridTest :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Enable KVM
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test ! -e local.properties
+          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              google()
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          INIT
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:lintDebug
+      - name: Read lint counts and locations
+        if: always()
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 19
-          arch: x86
-          target: default
-          profile: Nexus One
-          avd-name: myspace-square
-          pre-emulator-launch-script: |
-            test -f "$ANDROID_AVD_HOME/myspace-square.avd/config.ini"
-            sed -i -E '/^(hw\.lcd\.(width|height|density)|skin\.(name|path))[[:space:]]*=/d' "$ANDROID_AVD_HOME/myspace-square.avd/config.ini"
-            printf '%s\n' 'hw.lcd.width=240' 'hw.lcd.height=240' 'hw.lcd.density=160' 'skin.name=240x240' 'skin.path=_no_skin' >> "$ANDROID_AVD_HOME/myspace-square.avd/config.ini"
-          ram-size: 512M
-          disable-animations: true
-          emulator-options: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/myspace-kitkat.sh
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET, collections
+          data=ET.parse('app/build/reports/lint-results-debug.xml').findall('issue')
+          print('INSPECT lint',collections.Counter(i.get('severity') for i in data))
+          for item in data:
+              loc=item.find("location")
+              import json
+              print("FINDING",json.dumps([item.get("severity"),item.get("id"),loc.get("file").split("/Re-BiliTerminal/")[-1],loc.get("line"),item.get("message")[:200]],ensure_ascii=False))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: myspace-api19-square-240
-          path: myspace-evidence/
+          name: main-lint
+          path: app/build/reports/lint-results-debug.*
+          retention-days: 10
+          if-no-files-found: error
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test ! -e local.properties
+          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              google()
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          INIT
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+          mkdir pairs
+          cp app/build/outputs/apk/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
+          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with: {name: pair, path: pairs/, retention-days: 7}
+  resources:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [19, 21, 28]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, ref: "${{ env.BASE }}", path: code}
+      - uses: actions/download-artifact@v4
+        with: {name: pair, path: code/pairs}
+      - run: |
+          cp -r scripts/compat-qa code/scripts/
+          cd code
+          test "$(git rev-parse HEAD)" = "$BASE"
+          timeout 1200 bash scripts/compat-qa/host.sh compat-${{ matrix.api }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resources-${{ matrix.api }}
+          path: |
+            code/isolation.txt
+            code/results/
+          retention-days: 7
+  namespace-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e local.properties
+          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              google()
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          INIT
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" -PmySpaceGridTest :app:assembleDebug :app:assembleDebugAndroidTest
+          mkdir pairs
+          cp app/build/outputs/apk/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
+          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
+          BASE=06e69fb17e54722a521fb78d32397894e1dd8182 timeout 1150 bash scripts/compat-qa/host.sh myspace-19
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: namespace-control
+          path: |
+            isolation.txt
+            myspace-evidence/
           retention-days: 7
