@@ -422,6 +422,11 @@ final class RecommendCardsAcceptance {
                         for (int line = 0; line <= last; line++)
                             require(text.getEllipsisCount(line) == 0, "empty tip ellipsized");
                         if (round) {
+                            View header = feed.findViewById(R.id.top);
+                            Rect headerBounds = new Rect();
+                            require(header != null && header.getGlobalVisibleRect(headerBounds)
+                                    && bounds.top >= headerBounds.bottom,
+                                    "empty tip overlaps recommendation title: " + bounds + " / " + headerBounds);
                             View decor = feed.getWindow().getDecorView();
                             // getGlobalVisibleRect reports root-view coordinates, as in UiSmokeTest.
                             float cx = decor.getWidth() / 2f, cy = decor.getHeight() / 2f;

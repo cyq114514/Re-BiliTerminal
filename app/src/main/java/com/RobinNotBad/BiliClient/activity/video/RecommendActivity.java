@@ -69,7 +69,7 @@ public class RecommendActivity extends RefreshMainActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        fitRoundEmptyTip();
+        positionRoundEmptyTip();
         setMenuClick();
         Log.e("debug", "进入推荐页");
 
@@ -83,6 +83,25 @@ public class RecommendActivity extends RefreshMainActivity {
         TutorialHelper.showTutorialList(this, R.array.tutorial_recommend, 0);
 
         refreshRecommend();
+    }
+
+    /** The feed frame starts below the title, so its centre is not the centre of a round display. */
+    private void positionRoundEmptyTip() {
+        if (!screenProfile.roundUi || emptyView == null) return;
+        fitRoundEmptyTip();
+        final View decor = getWindow().getDecorView();
+        final int[] location = new int[2];
+        emptyView.addOnLayoutChangeListener((tip, left, top, right, bottom, ol, ot, or, ob) -> {
+            View frame = (View) tip.getParent();
+            decor.getLocationInWindow(location);
+            float windowCenter = location[1] + decor.getHeight() / 2f;
+            frame.getLocationInWindow(location);
+            float targetTop = windowCenter - location[1] - tip.getHeight() / 2f;
+            // Keep every line and the icon in this frame; do not overlap the header or size text down.
+            int lastTop = frame.getHeight() - frame.getPaddingBottom() - tip.getHeight();
+            float topInFrame = Math.max(frame.getPaddingTop(), Math.min(targetTop, lastTop));
+            tip.setTranslationY(topInFrame - top);
+        });
     }
 
     @Override
