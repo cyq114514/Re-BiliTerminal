@@ -73,15 +73,27 @@ for f in "${files[@]}"; do
     # 3. 效率与并发
     if grep -qE '^concurrency:' "$f"; then ok "有 concurrency"; else bad "缺少 concurrency（连推会并行跑，release 可能互踩）"; fi
     if grep -qE 'timeout-minutes:' "$f"; then ok "有 timeout-minutes"; else bad "缺少 timeout-minutes（卡死会占满额度）"; fi
-    if grep -qE 'cache:[[:space:]]*gradle|gradle/actions/setup-gradle' "$f"; then ok "配置了 Gradle 缓存"; else bad "未配置 Gradle 缓存（每次重新下载依赖）"; fi
-    if grep -qE 'retention-days:' "$f"; then ok "artifact 设置了 retention-days"; else bad "artifact 未设 retention-days（默认保留 90 天）"; fi
+    case "$f" in
+        .github/workflows/ci-scope-advisory.yml|.github/workflows/visual-contract-selftest.yml)
+            # No Gradle, SDK or AVD for these exact host-only jobs. Fail if their contract changes.
+            if python3 -B scripts/ci_scope/host_policy.py "$f"; then
+                ok "纯宿主检查：只读、限时，无 Android 构建"
+            else
+                bad "纯宿主 workflow 契约不符或验证器无法运行"
+            fi
+            ;;
+        *)
+            if grep -qE 'cache:[[:space:]]*gradle|gradle/actions/setup-gradle' "$f"; then ok "配置了 Gradle 缓存"; else bad "未配置 Gradle 缓存（每次重新下载依赖）"; fi
+            if grep -qE 'retention-days:' "$f"; then ok "artifact 设置了 retention-days"; else bad "artifact 未设 retention-days（默认保留 90 天）"; fi
 
-    # 4. 环境显式化
-    if grep -qE 'android-actions/setup-android|sdkmanager|ci-prepare-sdk' "$f"; then
-        ok "显式安装/声明 Android SDK"
-    else
-        no "未显式安装 Android SDK（依赖 runner 预装 ANDROID_HOME）"
-    fi
+            # 4. 环境显式化
+            if grep -qE 'android-actions/setup-android|sdkmanager|ci-prepare-sdk' "$f"; then
+                ok "显式安装/声明 Android SDK"
+            else
+                no "未显式安装 Android SDK（依赖 runner 预装 ANDROID_HOME）"
+            fi
+            ;;
+    esac
 
     # 5. 依赖供应链
     unpinned=$(grep -cE 'uses:[[:space:]]*[^#]+@v[0-9]' "$f" 2>/dev/null || true)
