@@ -1,0 +1,113 @@
+name: Isolated devices c28c78a2
+on:
+  push:
+    branches: [test/regression-c28c78a2]
+    paths: [.github/workflows/regression-c28-device.yml]
+permissions:
+  contents: read
+concurrency:
+  group: isolated-c28-devices
+  cancel-in-progress: false
+env:
+  BASE: c28c78a25934e02f712fb3642e49658c6d519606
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Verify only this isolated test harness differs
+        run: |
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --exit-code "$BASE" HEAD -- . ':(exclude).github/workflows/regression-c28-*.yml' ':(exclude)scripts/regression-c28/*'
+          test ! -e local.properties
+      - uses: actions/checkout@v4
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+          path: settings-baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh
+      - name: Build matching Debug pairs and local episode asset
+        run: |
+          set -euo pipefail
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get -y -qq install ffmpeg)
+          mkdir -p pairs
+          test ! -e settings-baseline/local.properties
+          (cd settings-baseline && ./gradlew :app:assembleDebug)
+          cp settings-baseline/app/build/outputs/apk/debug/app-debug.apk pairs/old.apk
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+          python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/debug/app-debug.apk armeabi-v7a x86
+          cp app/build/outputs/apk/debug/app-debug.apk pairs/app-debug.apk
+          t=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          cp "$t" pairs/app-debug-androidTest.apk
+          for prop in kitkatWatchUiTest mySpaceGridTest watchVideoPickerTest kitkatIjkTest; do
+            if [[ $prop == kitkatIjkTest ]]; then
+              mkdir -p app/src/androidTest/assets
+              ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=lime:s=256x144:r=12 -f lavfi -i sine=frequency=440 -t 4 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 12 -c:a aac -f mpegts app/src/androidTest/assets/owned-episode.ts
+            fi
+            ./gradlew -P"$prop" :app:assembleDebugAndroidTest
+            cp "$t" "pairs/$prop.apk"
+          done
+          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: disposable-debug-pairs
+          path: pairs/
+          if-no-files-found: error
+          retention-days: 3
+  regression:
+    needs: fixtures
+    runs-on: ubuntu-latest
+    name: ${{ matrix.lane }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        lane: [dash-19, dash-21, dash-28, anime-19, anime-21, anime-28, anime-28-round, anime-28-square,
+               watch-19, watch-28-round, watch-28-square, ui-26, ui-30-round, ui-30-square,
+               settings-19, settings-21, settings-28-round, settings-30-square,
+               qookie-19, qookie-21, qookie-28-round, qookie-28-square,
+               picker-19, picker-21, picker-28-round, recommend-19, recommend-30-round,
+               myspace-19, pull-19, short-19, cache-28, live-28]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        if: startsWith(matrix.lane, 'settings-')
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+          path: settings-baseline
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: {name: disposable-debug-pairs, path: pairs}
+      - run: bash scripts/regression-c28/host.sh "${{ matrix.lane }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.lane }}
+          retention-days: 10
+          if-no-files-found: error
+          path: |
+            isolation.txt
+            results/
+            evidence/
+            ui-report/**/*.png
+            ui-report/**/TEST-*.xml
+            ui-report/acceptance-phase.tsv
+            ui-report/status.json
+            ui-report/stages.txt
+            ui-report/job-summary.md
+            ui-report/device-info.json
+            ui-report/external-mp4/frame-metrics.txt
+            *-evidence/*.png
+            *-evidence/*.txt
+            settings-evidence/diff/
+            picker-evidence/
+            recommend-evidence/
+            third-qa-results/
+            dash-core-qa-device/
+            !dash-core-qa-device/*logcat*
