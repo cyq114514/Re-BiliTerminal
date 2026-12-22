@@ -122,6 +122,12 @@ public final class DownloadCacheAcceptance {
     }
     private static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
     private static void line(String value){System.out.println("CACHE_QA "+value);android.util.Log.i("CacheQA",value);}
+    // Additional instrumentation status, not a JUnit start/end, and only after real assertions.
+    private void evidence(String name, String outcome) {
+        android.os.Bundle row = new android.os.Bundle();
+        row.putString("cacheCase", name + ":" + outcome);
+        test.sendStatus(2, row);
+    }
     private static Response respond(Request req, int code, String type,String text) {
         return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code)
                 .message("synthetic").body(ResponseBody.create(MediaType.parse(type),text)).build();
@@ -273,6 +279,7 @@ public final class DownloadCacheAcceptance {
                 boolean retained=containsRange(new ArrayList<>(origin.gets).subList(phase1,origin.gets.size()));
                 line(name+" after-worker-restart range="+retained+" requests="+origin.gets);
                 check(retained==expectedResume,name+" over-budget offset was not retained as expected");
+                evidence(name,"PREFIX_ONLY");
                 return;
             }
             origin.phase.set(1);
@@ -302,7 +309,9 @@ public final class DownloadCacheAcceptance {
             if(playback){
                 wire.set(null);
                 verifyPlayback(local);
+                evidence("offline-long","PIXELS_CLOCK");
             }
+            evidence(name,"COMPLETE_HASH");
         } finally {
             wire.set(null);
             stop();
@@ -348,6 +357,7 @@ public final class DownloadCacheAcceptance {
                     +" audioResumed="+audioResumed+" originRequests="+origin.gets);
             wire.set(null);
             verifyPlayback(local);
+            evidence("dash-cache","MUX_PIXELS_CLOCK");
         } finally {
             wire.set(null);
             stop();
@@ -413,6 +423,9 @@ public final class DownloadCacheAcceptance {
 
     /** baseline-only rows intentionally assert known failures; candidate rows assert the fix. */
     public void run(String suite)throws Exception {
+        android.os.Bundle meta = new android.os.Bundle();
+        meta.putString("cacheRun", suite + ":" + android.os.Build.VERSION.SDK_INT);
+        test.sendStatus(2, meta);
         boolean baseline="baseline".equals(suite);
         try {
             runCase("short-default","short",null,Mode.NORMAL,!baseline,baseline,false);
@@ -423,10 +436,13 @@ public final class DownloadCacheAcceptance {
             runCase("long-wrong206","long",true,Mode.WRONG206,true,baseline,false);
             runCase("long-changed-representation","long",true,Mode.CHANGED,true,baseline,false);
             runCase("long-270MiB","long",true,Mode.NORMAL,!baseline,baseline,false,true);
-            if (android.os.Build.VERSION.SDK_INT >= 25
-                    && new File(fixtures,"dv.mp4").isFile() && new File(fixtures,"da.mp4").isFile()) {
+            if (android.os.Build.VERSION.SDK_INT >= 25) {
+                check(new File(fixtures,"dv.mp4").isFile() && new File(fixtures,"da.mp4").isFile(),
+                        "Missing required split fixtures");
                 runDash(baseline);
-            } else line("dash_cache NOT_RUN: requires API25+ and both split fixtures");
+            } else {
+                evidence("dash-cache","NOT_RUN_API_LT25");
+            }
             line("SUMMARY suite="+suite+" all cases observed");
         } finally {
             stop();
