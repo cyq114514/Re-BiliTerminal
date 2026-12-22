@@ -113,9 +113,9 @@ final class SettingsAcceptance {
         check(prefs.getLong("mid", 0L) == 0L, "requires empty account");
         if (before && scale == 100) {
             check(!prefs.contains(DASH), "fresh DASH must be unset");
-            check(prefs.edit().putBoolean("setup", true).putBoolean("crash_report_enable", false)
-                    .putBoolean("crash_report_asked", true).putBoolean("crash_report_notice_121", true)
-                    .putBoolean("usage_stats_enable", false).putBoolean("disclaimer_shown", true)
+            check(prefs.edit().putBoolean("setup", true).putBoolean("crash_report_enabled_v2", false)
+                    .putBoolean("crash_report_notice_v2", true).putBoolean("crash_report_notice_121", true)
+                    .putBoolean("usage_stats_enabled_v2", false).putBoolean("disclaimer_shown", true)
                     .putBoolean("update_check_on_start", false)
                     .putBoolean("night_reminder_enable", false).putBoolean("ui_rotatory_enable", true)
                     .putInt("update_log_seen_code", Integer.MAX_VALUE).putString("menu_sort", "settings")

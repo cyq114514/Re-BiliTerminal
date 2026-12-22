@@ -151,12 +151,12 @@
 |`cover_play_enable`|Boolean|true|布尔|SettingInfoActivity:42 点击封面播放|VideoInfoFragment:420,944|—|接受|保留|
 |`cover_play_enabled`|—|—|未确认|—|—|—|未列|仅兼容，未定位有效存取，不清除|
 |`crash_fp_index`|String|""|字符串|—|CrashFilter:188|CrashFilter:198|接受|保留|
-|`crash_report_asked`|Boolean|false|布尔|—|CrashReportUtil:108|—|接受|仅旧提示兼容，不能授权|
+|`crash_report_asked`|Boolean|false|布尔|—|—|—|接受|旧键，已停用|
 |`crash_report_device_id`|String|null|字符串|—|CrashUploader:734|CrashUploader:737|接受|保留|
-|`crash_report_enable`|Boolean|false|布尔|—|CrashReportUtil:106,107|—|接受|仅旧拒绝判断，不能授权|
+|`crash_report_enable`|Boolean|false|布尔|—|—|—|接受|旧键，已停用|
 |`crash_report_notice_121`|—|—|未确认|—|—|—|接受|仅兼容，未定位有效存取，不清除|
-|`crash_report_opt_in`|Boolean|false|布尔|SettingPrefActivity:52 崩溃上报|CrashReportUtil:52,105|CrashReportUtil:67,131|本机|本机专用，禁止从备份授权|
-|`crash_report_opt_in_asked`|Boolean|false|布尔|—|CrashReportUtil:99|CrashReportUtil:132|本机|本机专用，禁止从备份授权|
+|`crash_report_enabled_v2`|Boolean|true|布尔|SettingPrefActivity:52 崩溃上报|CrashReportUtil:52,105|CrashReportUtil:67,131|本机|本机专用，禁止从备份授权|
+|`crash_report_notice_v2`|Boolean|false|布尔|—|CrashReportUtil:99|CrashReportUtil:132|本机|本机专用，禁止从备份授权|
 |`creative_enable`|Boolean|true|布尔|SettingPrefActivity:70 创作中心|MySpaceActivity:118|—|接受|保留|
 |`csrf`|String|""|字符串|—|EmoteApi:50,90,116,152、LoginApi:97、NetWorkUtil:693|AccountManager:128,229、NetWorkUtil:841|敏感|保留受限键，沿用授权与账号隔离|
 |`current_account_mid`|Long|0|长整型|—|AccountManager:300|AccountManager:129,231,257,302|敏感|保留受限键，沿用授权与账号隔离|
@@ -508,7 +508,7 @@
 |`url`|—|—|未确认|—|—|—|接受|仅兼容，未定位有效存取，不清除|
 |`usage_stats_enable`|—|—|未确认|—|—|—|接受|仅兼容，未定位有效存取，不清除|
 |`usage_stats_last_day`|String|""|字符串|—|LaunchPing:35|LaunchPing:39|接受|保留|
-|`usage_stats_opt_in`|Boolean|false|布尔|SettingPrefActivity:54 活跃设备统计|CrashReportUtil:52|—|本机|本机专用，禁止从备份授权|
+|`usage_stats_enabled_v2`|Boolean|true|布尔|SettingPrefActivity:54 活跃设备统计|CrashReportUtil:52|—|本机|本机专用，禁止从备份授权|
 |`video_summary_note_enable`|Boolean|true|布尔|SettingPrefActivity:68 显示视频摘要/笔记入口|VideoInfoFragment:702|—|接受|保留|
 |`wallpaper_library_included`|Int|31|0…31 位掩码|—|WallpaperLibrary:66|WallpaperLibrary:74|未列|保留，依赖本机槽位文件|
 |`wallpaper_library_last`|Int|0|0…5|—|WallpaperLibrary:37|WallpaperLibrary:39|未列|保留，依赖本机槽位文件|

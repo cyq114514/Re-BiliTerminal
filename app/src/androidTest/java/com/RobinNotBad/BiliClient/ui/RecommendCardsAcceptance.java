@@ -141,9 +141,9 @@ final class RecommendCardsAcceptance {
         SharedPreferences p = target.getSharedPreferences("default", Context.MODE_PRIVATE);
         require(!p.contains("mid") || p.getLong("mid", 0L) == 0, "empty account required");
         require(p.edit().putFloat("dpi", scale/100f).putBoolean("player_ui_round", "round".equals(args.getString("shape")))
-                .putBoolean("setup", true).putBoolean("crash_report_enable", false).putBoolean("crash_report_asked", true)
+                .putBoolean("setup", true).putBoolean("crash_report_enabled_v2", false).putBoolean("crash_report_notice_v2", true)
                 .putBoolean("crash_report_notice_121", true).putBoolean("update_check_on_start", false)
-                .putBoolean("night_reminder_enable", false).putBoolean("usage_stats_enable", false)
+                .putBoolean("night_reminder_enable", false).putBoolean("usage_stats_enabled_v2", false)
                 .putBoolean("disclaimer_shown", true).putInt("tutorial_ver_recommend", 999)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).remove(RecommendationLayout.KEY)
                 .putBoolean("home_app_recommend", true).putBoolean("home_app_recommend_sign", false)

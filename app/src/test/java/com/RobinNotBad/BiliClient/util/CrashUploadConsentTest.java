@@ -56,34 +56,52 @@ public class CrashUploadConsentTest {
         client.set(null, previousClient);
     }
 
-    @Test public void freshInstallAndLegacyAutoEnableDoNotAuthorizeDiagnostics() throws Exception {
+    @Test public void freshInstallEnablesBothUploads() throws Exception {
         JSONObject report = new JSONObject();
-        assertFalse(CrashReportUtil.isEnabled());
-        assertFalse(CrashReportUtil.isUsageStatsEnabled());
+        assertTrue(CrashReportUtil.isEnabled());
+        assertTrue(CrashReportUtil.isUsageStatsEnabled());
+        assertTrue(CrashUploader.submit(context, report));
+        assertTrue(CrashUploader.postUsageStats(context, report));
+        assertEquals(2, posts.get());
+    }
 
-        prefs.edit().putBoolean("crash_report_enable", true)
+    @Test public void upgradeIgnoresOldSwitchesButKeepsNewOptOut() throws Exception {
+        JSONObject report = new JSONObject();
+        prefs.edit().putBoolean("crash_report_enable", false)
+                .putBoolean("crash_report_opt_in", false)
                 .putBoolean("crash_report_notice_121", true)
-                .putBoolean("usage_stats_enable", true).commit();
+                .putBoolean("usage_stats_enable", false)
+                .putBoolean("usage_stats_opt_in", false).commit();
+        assertTrue(CrashReportUtil.isUsageStatsEnabled());
+        assertTrue(CrashReportUtil.isEnabled());
+        prefs.edit().putBoolean(KEY, false).commit();
         assertFalse(CrashUploader.submit(context, report));
+        prefs.edit().putBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, false)
+                .putBoolean("usage_stats_enable", true)
+                .putBoolean("usage_stats_opt_in", true).commit();
         assertFalse(CrashUploader.postUsageStats(context, report));
         assertEquals(0, posts.get());
         assertEquals(0, CrashUploader.pendingCount(context));
     }
 
     @Test public void settingsImportAndMalformedPreferenceCannotGrantConsent() throws Exception {
+        prefs.edit().putBoolean(KEY, false).putBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, false).commit();
         JSONObject backup = new JSONObject().put(KEY, true)
                 .put(SharedPreferencesUtil.USAGE_STATS_ENABLE, true)
                 .put(CrashReportUtil.KEY_NOTICE_SHOWN, true);
         assertEquals(0, SettingsBackupUtil.importFromJson(backup.toString()));
         assertFalse(prefs.contains(CrashReportUtil.KEY_NOTICE_SHOWN));
-        prefs.edit().putString(KEY, "true").commit();
+        assertFalse(CrashReportUtil.isEnabled());
+        assertFalse(CrashReportUtil.isUsageStatsEnabled());
+        prefs.edit().putString(KEY, "true")
+                .putString(SharedPreferencesUtil.USAGE_STATS_ENABLE, "true").commit();
         assertFalse(CrashReportUtil.isEnabled());
         assertFalse(CrashReportUtil.isUsageStatsEnabled());
     }
 
-    @Test public void statisticsAndCrashUploadsRequireSeparateConsent() throws Exception {
+    @Test public void statisticsAndCrashSwitchesAreIndependent() throws Exception {
         JSONObject report = new JSONObject();
-        prefs.edit().putBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, true).commit();
+        prefs.edit().putBoolean(KEY, false).putBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, true).commit();
         assertTrue(CrashUploader.postUsageStats(context, report));
         assertFalse(CrashUploader.submit(context, report));
         assertEquals(1, posts.get());

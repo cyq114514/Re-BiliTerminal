@@ -51,7 +51,7 @@ public class SettingsNavigationTest {
         BiliTerminal.context = ApplicationProvider.getApplicationContext();
         prefs = BiliTerminal.context.getSharedPreferences("settings_navigation", Context.MODE_PRIVATE);
         SharedPreferencesUtil.sharedPreferences = prefs;
-        prefs.edit().clear().putBoolean("setup", true).putBoolean("crash_report_asked", true)
+        prefs.edit().clear().putBoolean("setup", true).putBoolean("crash_report_enabled_v2", false)
                 .putString("last_version", BuildConfig.VERSION_NAME)
                 .putBoolean(SharedPreferencesUtil.ASYNC_INFLATE_ENABLE, false).commit();
     }

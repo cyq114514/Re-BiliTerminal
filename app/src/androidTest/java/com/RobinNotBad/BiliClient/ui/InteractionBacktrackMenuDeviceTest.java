@@ -26,9 +26,9 @@ public class InteractionBacktrackMenuDeviceTest {
         String expected = InstrumentationRegistry.getArguments().getString("interaction_watch_shape");
         assumeTrue("round".equals(expected) || "square".equals(expected));
         SharedPreferencesUtil.getSharedPreferences().edit()
-                .putBoolean("setup", true).putBoolean("crash_report_asked", true)
-                .putBoolean("crash_report_enable", false).putBoolean("crash_report_notice_121", true)
-                .putBoolean("usage_stats_enable", false).commit();
+                .putBoolean("setup", true).putBoolean("crash_report_notice_v2", true)
+                .putBoolean("crash_report_enabled_v2", false).putBoolean("crash_report_notice_121", true)
+                .putBoolean("usage_stats_enabled_v2", false).commit();
         try (ActivityScenario<DownloadListActivity> screen = ActivityScenario.launch(DownloadListActivity.class)) {
             screen.onActivity(activity -> {
                 assertEquals("round".equals(expected), activity.getResources().getConfiguration().isScreenRound());

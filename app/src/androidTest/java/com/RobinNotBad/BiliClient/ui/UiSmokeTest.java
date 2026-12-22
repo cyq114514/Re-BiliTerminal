@@ -92,7 +92,7 @@ import static org.junit.Assert.assertTrue;
  * 多屏幕 UI 冒烟：只验证页面能启动、根视图可见且未越界、重建后不崩，并收集截图。
  *
  * <p>测试不登录、不写任何业务数据；启动前由 host 脚本写入：
- * setup=true（跳过首次设置）、crash_report_enable=false、usage_stats_enable=false，
+ * setup=true（跳过首次设置）、crash_report_enabled_v2=false、usage_stats_enabled_v2=false，
  * 圆屏设备额外 player_ui_round=true。这里再兜底设置一次，避免 host 注入失败时污染生产上报。
  *
  * <p>为什么用 ActivityScenario 而不是从桌面一路点进去：本仓库入口依赖网络/登录态，
@@ -125,14 +125,14 @@ public class UiSmokeTest {
         String today = new SimpleDateFormat("yyyyMMdd", Locale.CHINA).format(new Date());
         SharedPreferences.Editor edit = prefs.edit()
                 .putBoolean("setup", true)
-                .putBoolean("crash_report_enable", false)
-                .putBoolean("crash_report_asked", true)
+                .putBoolean("crash_report_enabled_v2", false)
+                .putBoolean("crash_report_notice_v2", true)
                 .putBoolean("crash_report_notice_121", true)
                 .putBoolean("tutorial_pager_SearchActivity", false)
                 .putBoolean("search_suggestions_enable", false)
                 .putBoolean("tutorial_pager_VideoInfoActivity", false)
                 .putBoolean("tutorial_pager_BangumiActivity", false)
-                .putBoolean("usage_stats_enable", false)
+                .putBoolean("usage_stats_enabled_v2", false)
                 //隔离启动弹窗：免责声明/深夜提醒在圆屏深夜时段会压住目标页导致误判不可见，
                 //标记已展示 + 关闭深夜提醒，保留各页面自身的可见性验证目标。
                 .putBoolean("disclaimer_shown", true)

@@ -208,14 +208,14 @@ public class SharedPreferencesUtil {
     //允许单独关掉回到旧版纯黑+文字，而不影响其它页面的新版美学（仅在新版美学开启时生效）
     public static final String SPLASH_NEW_UI = "splash_new_ui";
     public static final String SHORT_VIDEO_HOME_FEED = "short_video_home_feed";
-    //崩溃上报授权：默认关闭，未获明确授权前不发送（见 CrashReportUtil）
-    public static final String CRASH_REPORT_ENABLE = "crash_report_opt_in";
-    static final String LEGACY_CRASH_REPORT_ENABLE = "crash_report_enable";
-    //是否已就崩溃上报征求过意见，避免每次进引导页都弹窗
-    public static final String CRASH_REPORT_ASKED = "crash_report_asked";
+    // 与活跃统计一样，仅首次采用新键时重置旧版选择。
+    public static final String CRASH_REPORT_ENABLE = "crash_report_enabled_v2";
+    public static final boolean CRASH_REPORT_DEFAULT = true;
     //活跃设备统计：每天最多上报一次「匿名安装标识 + 版本 + 机型」，用于统计日活/月活。
-    //与崩溃上报分开授权（同一张表、同一通道，crash_type=launch），默认关闭，可单独开启
-    public static final String USAGE_STATS_ENABLE = "usage_stats_opt_in";
+    //与崩溃上报分开授权（同一张表、同一通道，crash_type=launch），默认开启，可单独关闭
+    // 本次升级统一恢复默认开启。忽略 usage_stats_enable 和 usage_stats_opt_in，之后保留用户的新选择。
+    public static final String USAGE_STATS_ENABLE = "usage_stats_enabled_v2";
+    public static final boolean USAGE_STATS_DEFAULT = true;
     //上次上报活跃统计的日期（yyyyMMdd），用于每天只报一次
     public static final String USAGE_STATS_LAST_DAY = "usage_stats_last_day";
     //关闭界面过渡动画：关掉 Activity 转场与页面渐入渐出（低配设备/晕动症用户），默认关闭（动画照常）
