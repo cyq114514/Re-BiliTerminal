@@ -43,19 +43,6 @@ public final class IjkBackend {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
     }
 
-    /**
-     * 短视频单文件是否走 OkHttp 本地代理。
-     *
-     * <p>与 {@link #proxySingleFile()} 不同：短视频的官方 CDN（upos-sz-*.bilivideo.com）
-     * 在老系统（实测 Android 5.0 / API21）上由 IJK native 直连会全部 open 失败（-10000），
-     * 而工程网络层本就为 minSdk19 做了 OkHttp + TLS 兼容（见 NetWorkUtil.setOkHttpSsl），
-     * 代理链路在这些老设备上可用。因此短视频一律走代理，让 IJK 只连 127.0.0.1，
-     * 由 OkHttp 承担 https 取流与跨 CDN 重试，绕开 native 栈对老设备 CDN 的不兼容。
-     */
-    public static boolean proxyForShorts() {
-        return true;
-    }
-
     /** Coordinate the first decoded audio/video samples after a video seek, not live/audio playback. */
     public static void configureVideoSeek(IjkMediaPlayer player) {
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 1);

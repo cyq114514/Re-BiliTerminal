@@ -254,10 +254,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     };
     private String video_url, danmaku_url;
     private String dashAudio;
-    //native ijk 直连单文件在个别视频上 open 失败（-10000）：实测是 HTTPS 拉流未携带
-    //User-Agent 导致 CDN 签名校验 403。此标志让该类视频在 native 失败后改走 OkHttp
-    //单文件代理重试一次（OkHttp 会正确带 UA/Referer/Cookie）。每次 adopt 新源时清零。
-    private boolean nativeProxyFallbackTried = false;
     private java.util.List<String> videoCandidates, audioCandidates;
     // Per resolved representation, not per IJK instance: decoder retry must not reset this.
     private final LegacyUgcMirror legacyUgcMirror = new LegacyUgcMirror();
@@ -266,7 +262,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void adoptVideoSource(PlayerData data) {
         nativeSingleFileFallback.sourceChanged();
-        nativeProxyFallbackTried = false;
         video_url = data.videoUrl;
         actualQuality = data.actualQn;
         currentQuality = actualQuality > 0 ? actualQuality : data.qn;
@@ -3575,7 +3570,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     if (flv) ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "seekable", 0L);
                     ijkPlayer.setDataSource(liveRelay.url());
                 } else if (!isLiveMode && !isThirdPartyPlayback && (dashAudio != null
-                        || nativeProxyFallbackTried
                         || (IjkBackend.proxySingleFile() && (epid > 0 || (aid > 0 && cid > 0))))) {
                     final boolean chooseIndexed = dashAudio != null && IjkBackend.useIndexedDash();
                     if (dashAudio != null && SharedPreferencesUtil.getBoolean(DashCoreTrace.KEY_DIAGNOSTICS, false)) {
@@ -3759,22 +3753,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 return true;
             }
             if (isLiveMode && liveRelay != null) closeLiveRelay();
-            //native 直连单文件 open 失败（-10000）：这类失败发生在解码之前，降级软解无效。
-            //实测个别视频的签名 CDN 强依赖 User-Agent，native ijk 的 HTTPS 直连偶尔带不上 UA
-            //而 403（只带 Referer、不带 UA 同样 403）。用 OkHttp 单文件代理重试一次——
-            //OkHttp 会正确带 UA/Referer/Cookie，走本地回环地址也绕开 native 的 HTTPS 兼容问题。
-            //必须放在固定画质 onSourceFailure 分支之前：否则固定画质用户（fixedOnlineQuality>0）
-            //会被 onSourceFailure 抢先拦截并 return，回退永远不执行。只回退一次、排除 DASH/直播/
-            //第三方，正常视频 native 成功则完全不受影响。
-            if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
-                    && !isLiveMode && !isThirdPartyPlayback && !isAudioOnlyMode
-                    && dashProxy == null && indexedDashCore == null
-                    && !nativeProxyFallbackTried && canRefreshSource()) {
-                nativeProxyFallbackTried = true;
-                Logu.w("ijk-load", "native 取流失败，改用 OkHttp 单文件代理重试");
-                retryAfterPlayerError();
-                return true;
-            }
             if (canRefreshSource() && (fixedOnlineQuality > 0
                     || ((dashProxy != null || indexedDashCore != null) && dashAudio != null))) {
                 onSourceFailure(dashAudio == null ? "所选画质播放失败" : "DASH 播放失败");
@@ -4468,8 +4446,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         lastAppliedVideoHeight = video_height;
         lastAppliedScreenWidth = screen_width;
         lastAppliedScreenHeight = screen_height;
-        //进入视频默认缩放倍率（仅首次就绪应用一次，之后用户手动缩放/复位不覆盖）
-        applyDefaultZoomOnce();
     }
 
     /** 视频首次尺寸确定后按设置应用一次默认缩放倍率；1.0（默认）时不动画面。 */

@@ -271,14 +271,6 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         return new int[]{2 * cx - (rect[0] + rect[2]), rect[1], rect[2], rect[3]};
     }
 
-    /**
-     * 展开区滚动方向左右镜像（纯函数）：右侧手指上滑(delta<0)让列表往后滚；
-     * 镜像到左侧后视觉方向相反，需把 delta 取反才符合用户在左侧的直觉。
-     */
-    static float scrollDeltaForSide(float delta, boolean sideLeft) {
-        return sideLeft ? -delta : delta;
-    }
-
     private ImageButton[] moreSlots;
     //左侧进度面板：与右侧弧槽镜像的 2 个按钮（快进/快退 n 秒），只有两项、不滚动。
     //测32：移到锁定按钮（180°）两侧 ±17°，展开时盖住锁头——即 163°/-163°（等价于 197°）。
@@ -1146,8 +1138,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                     }
                     float pxPerSlot = Math.max(1f, (float) (orbitR * Math.toRadians(SLOT_STEP_DEG)));
                     float delta = -dy / pxPerSlot;
-                    //更多列表在左侧时，视觉滚动方向相反，取反 delta 才符合手指直觉。
-                    delta = scrollDeltaForSide(delta, moreSideLeft);
+                    // Left/right mirrors X only; the slots retain their vertical order.
                     setScrollOffset(moreScroll + delta);
                     scrollDownY = event.getRawY();  // 逐帧以当前位置为基准，跟手无跳动
                     return true;                 // 已消费滑动，不触发点击

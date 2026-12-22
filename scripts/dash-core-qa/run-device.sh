@@ -90,3 +90,12 @@ for lane in "${lanes[@]}"; do
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"
     grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$evidence"
 done
+
+# Reuse the already-running isolated AVD on each SDK rather than starting three more.
+ffmpeg -nostdin -loglevel error -f lavfi -i testsrc2=size=240x180:rate=12 -f lavfi -i sine=frequency=440 \
+    -t 10 -c:v libx264 -preset ultrafast -crf 31 -pix_fmt yuv420p -c:a aac -b:a 32k -movflags +faststart "$priv/short.mp4"
+adb push "$priv/short.mp4" /data/local/tmp/short-offline-clip.mp4 >/dev/null
+adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/short-offline-clip.mp4 > files/player-battery-audio-fixture.mp4'"
+timeout 100 adb shell am instrument -w -e shortTransport 1 -e expectedSdk "$api" \
+    "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/short-transport.txt"
+grep -F "PASS SHORT-TRANSPORT api=$api pixels+clock credentials=0" "$out/short-transport.txt"

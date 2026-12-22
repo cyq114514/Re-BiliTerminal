@@ -81,7 +81,7 @@ public final class ShortVideoFeedApi {
 
         /** 完整候选地址列表（已按官方 CDN 优先排序），供单文件代理在内部跨 CDN 重试。 */
         public List<String> candidateUrls() {
-            return candidates;
+            return java.util.Collections.unmodifiableList(candidates);
         }
 
         public void applyTo(ShortVideoItem item) {
@@ -131,7 +131,7 @@ public final class ShortVideoFeedApi {
      * 把 B 站媒体地址升级成 https（照抄播放页的 upgradeMediaUrlToHttps）。
      *
      * <p>ijkplayer 走 native 网络栈，不受 networkSecurityConfig 约束：http 地址会明文拉流，
-     * 而请求头里带着全量登录 Cookie。B 站媒体 CDN 都支持 https，统一升级即可。
+     * 即使仅携带匿名媒体头，平台自有 CDN 仍须统一升级为 https。
      */
     public static String upgradeMediaUrl(String url) {
         if (url == null) return null;

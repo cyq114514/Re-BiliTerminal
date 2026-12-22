@@ -255,7 +255,7 @@ jobs:
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -no-snapshot -camera-back none -camera-front none
-          script: bash scripts/ui/run-on-device.sh
+          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/run-on-device.sh
 
       - name: 补写基础设施失败报告
         if: always()

@@ -35,6 +35,8 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.ui.theme.UiAlpha;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver;
+import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.RobinNotBad.BiliClient.util.TerminalContext;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.bumptech.glide.Glide;
@@ -170,7 +172,7 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
     }
 
     /** 链接点击：B站视频链接走应用内详情页，其余弹窗「复制 / 浏览器跳转」。 */
-    private static final class LinkClickSpan extends ClickableSpan {
+    static final class LinkClickSpan extends ClickableSpan {
         private final String raw;
         private final Context ctx;
 
@@ -178,86 +180,35 @@ public class PrivateMsgAdapter extends RecyclerView.Adapter<PrivateMsgAdapter.Vi
 
         @Override
         public void onClick(View widget) {
-            try {
-                final com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.Result video =
-                        com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.resolve(raw);
-                if (video != null) {
-                    //视频链接/BV号：联网取标题后弹窗显示「标题 + 取消/去看看」，
-                    //避免误触离开私信页；标题请求失败用兜底标题，绝不影响跳转。
-                    showVideoLinkDialog(video);
-                } else {
-                    //普通链接：醒目安全提示 + 取消/用浏览器打开，不再提供随意跳转。
-                    showUnknownLinkDialog();
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-
-        /** 视频链接：后台取标题 → 主线程弹窗「取消 / 去看看」。 */
-        private void showVideoLinkDialog(
-                final com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.Result video) {
-            CenterThreadPool.run(() -> {
-                String title = fetchVideoTitle(video);
-                final String shownTitle = title == null || title.isEmpty()
-                        ? com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.VIDEO_TITLE_FALLBACK
-                        : title;
-                CenterThreadPool.runOnUiThread(() -> {
-                    try {
-                        new AdaptiveDialog.Builder(ctx)
-                                .setTitle(shownTitle)
-                                .setMessage(raw)
-                                .setPositiveButton(
-                                        com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.ACTION_GO_WATCH,
-                                        (d, w) -> {
-                                            try {
-                                                if (video.isBvid())
-                                                    TerminalContext.getInstance().enterVideoDetailPage(ctx, video.bvid);
-                                                else TerminalContext.getInstance().enterVideoDetailPage(ctx, video.aid);
-                                            } catch (Throwable t) {
-                                                MsgUtil.showMsg("无法打开视频");
-                                            }
-                                        })
-                                .setNegativeButton(
-                                        com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.ACTION_CANCEL, null)
-                                .show();
-                    } catch (Throwable ignored) {
-                    }
-                });
-            });
-        }
-
-        /** 后台读取视频标题；任何异常返回 null（调用方兜底），不阻塞、不影响跳转。 */
-        private String fetchVideoTitle(
-                com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.Result video) {
-            try {
-                com.RobinNotBad.BiliClient.model.VideoInfo info = video.isBvid()
-                        ? com.RobinNotBad.BiliClient.api.VideoInfoApi.getVideoInfo(video.bvid)
-                        : com.RobinNotBad.BiliClient.api.VideoInfoApi.getVideoInfo(video.aid);
-                return info != null ? info.title : null;
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-
-        /** 普通链接：显示安全警告，动作「取消 / 用浏览器打开」。 */
-        private void showUnknownLinkDialog() {
-            final String full = raw.startsWith("http") ? raw : "https://" + raw;
+            final MsgVideoLinkResolver.Result video = MsgVideoLinkResolver.resolve(raw);
+            // Show all actions immediately, including offline. Don't fetch metadata
+            // or touch the external URL before the reader chooses to open it.
             new AdaptiveDialog.Builder(ctx)
-                    .setTitle(com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.WARN_UNKNOWN_LINK)
+                    .setTitle(video != null ? "打开视频" : MsgVideoLinkResolver.WARN_UNKNOWN_LINK)
                     .setMessage(raw)
-                    .setPositiveButton(
-                            com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.ACTION_OPEN_BROWSER,
-                            (d, w) -> {
-                                try {
-                                    Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(full));
-                                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                    ctx.startActivity(intent);
-                                } catch (Throwable t) {
-                                    MsgUtil.showMsg("无法打开链接");
-                                }
-                            })
-                    .setNegativeButton(
-                            com.RobinNotBad.BiliClient.util.MsgVideoLinkResolver.ACTION_CANCEL, null)
+                    .setPositiveButton(video != null ? MsgVideoLinkResolver.ACTION_GO_WATCH
+                            : MsgVideoLinkResolver.ACTION_OPEN_BROWSER, (dialog, which) -> {
+                        try {
+                            if (video != null) {
+                                if (video.isBvid()) TerminalContext.getInstance().enterVideoDetailPage(ctx, video.bvid);
+                                else TerminalContext.getInstance().enterVideoDetailPage(ctx, video.aid);
+                            } else {
+                                String full = raw.regionMatches(true, 0, "http://", 0, 7)
+                                        || raw.regionMatches(true, 0, "https://", 0, 8)
+                                        ? raw : "https://" + raw;
+                                Intent browser = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(full));
+                                browser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                ctx.startActivity(browser);
+                            }
+                        } catch (RuntimeException e) {
+                            MsgUtil.showMsg("无法打开链接");
+                        }
+                    })
+                    .setNegativeButton("复制", (dialog, which) -> {
+                        StringUtil.copyText(ctx, raw);
+                        MsgUtil.showMsg("已复制链接");
+                    })
+                    .setNeutralButton(MsgVideoLinkResolver.ACTION_CANCEL, null)
                     .show();
         }
     }
