@@ -89,6 +89,37 @@ class JunitEvidenceCLI(unittest.TestCase):
     def test_failed_named_method_is_a_failed_gate_even_without_required_flag(self):
         self.assertEqual(self.call("jvm", suite(FAIL), "--expect-method", "watch.Audio#gain"), (1, "FAIL"))
 
+    def test_unsupported_or_incomplete_explicit_status_never_counts_as_pass(self):
+        for kind in ("jvm", "ui"):
+            for status in ("failed", "notexecuted", "made-up", "error", "disabled", "run", "", "  "):
+                case = f'<testcase classname="watch.Controls" name="tap" status="{status}"/>'
+                with self.subTest(kind=kind, status=status):
+                    code, result = self.call(kind, suite(case), "--expect-method", TAP_ID)
+                    self.assertEqual(code, 2)
+                    self.assertNotEqual(result, "PASS")
+
+    def test_conflicting_status_is_invalid_even_with_an_outcome_or_allowed_skip(self):
+        contract = self.contract([TAP_ID], {SKIP_ID: "rotation not applicable"})
+        for kind in ("jvm", "ui"):
+            for status, tag in (("passed", "failure"), ("passed", "skipped"), ("failed", "error"),
+                                ("error", "failure"), ("ignored", "error"), ("made-up", "skipped")):
+                extra = f'<testcase classname="watch.Controls" name="rotate" status="{status}"><{tag}/></testcase>'
+                with self.subTest(kind=kind, status=status, tag=tag):
+                    self.assertEqual(self.call(kind, suite(PASS, extra), "--contract", contract)[0], 2)
+
+    def test_explicit_status_agrees_with_standard_outcome_and_skip_contract_still_applies(self):
+        for kind in ("jvm", "ui"):
+            passed = PASS.replace('time=".05"', 'time=".05" status="Passed"')
+            for status in ("skipped", "disabled", "ignored", "notrun", "notexecuted"):
+                skip = SKIP.replace('name="rotate"', f'name="rotate" status="{status}"')
+                with self.subTest(kind=kind, status=status):
+                    contract = self.contract([TAP_ID], {SKIP_ID: "rotation not applicable"})
+                    self.assertEqual(self.call(kind, suite(passed, skip), "--contract", contract), (0, "PASS"))
+                    self.assertEqual(self.call(kind, suite(passed, skip), "--required")[0], 2)
+            for status, tag in (("failed", "failure"), ("ERROR", "error")):
+                failed = f'<testcase classname="watch.Controls" name="tap" status="{status}"><{tag}/></testcase>'
+                self.assertEqual(self.call(kind, suite(failed), "--required"), (1, "FAIL"))
+
     def test_unknown_counts_are_distinct_from_observed_skips(self):
         self.call("ui", "<truncated")
         status = json.loads((self.root / "status.json").read_text())
