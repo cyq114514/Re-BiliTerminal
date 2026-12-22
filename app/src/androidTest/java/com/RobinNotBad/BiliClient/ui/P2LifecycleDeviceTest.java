@@ -60,8 +60,8 @@ public class P2LifecycleDeviceTest {
     @Before public void setup() {
         assumeTrue("1".equals(InstrumentationRegistry.getArguments().getString("p2_fixture")));
         SharedPreferencesUtil.getSharedPreferences().edit().putBoolean("setup", true)
-                .putBoolean("crash_report_asked", true).putBoolean("crash_report_notice_121", true)
-                .putBoolean("crash_report_enable", false).putBoolean("usage_stats_enable", false)
+                .putBoolean("crash_report_notice_v2", true).putBoolean("crash_report_notice_121", true)
+                .putBoolean("crash_report_enabled_v2", false).putBoolean("usage_stats_enabled_v2", false)
                 .putBoolean("search_hot_enable", false).putBoolean("search_suggestions_enable", false)
                 .putBoolean("search_default_content_enable", false).putInt("tutorial_ver_search", 999).commit();
     }

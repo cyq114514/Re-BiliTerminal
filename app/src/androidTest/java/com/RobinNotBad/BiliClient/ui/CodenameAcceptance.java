@@ -63,8 +63,8 @@ final class CodenameAcceptance {
 
         SharedPreferences prefs = target.getSharedPreferences("default", Context.MODE_PRIVATE);
         //开发者模式：当前版本还没走到登记的版本周期时，关于页据此预览最新一条代号
-        check(prefs.edit().putBoolean("setup", true).putBoolean("crash_report_enable", false)
-                .putBoolean("crash_report_asked", true).putBoolean("usage_stats_enable", false)
+        check(prefs.edit().putBoolean("setup", true).putBoolean("crash_report_enabled_v2", false)
+                .putBoolean("crash_report_notice_v2", true).putBoolean("usage_stats_enabled_v2", false)
                 .putBoolean("disclaimer_shown", true).putBoolean("night_reminder_enable", false)
                 .putBoolean("developer", true).putFloat("dpi", scale / 100f).commit(), "seed");
 

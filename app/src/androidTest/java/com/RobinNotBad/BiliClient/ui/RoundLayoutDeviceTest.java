@@ -62,8 +62,8 @@ public class RoundLayoutDeviceTest {
         //host 脚本已注入，这里再兜底一次，避免单独跑本类时被首次启动引导挡住
         context.getSharedPreferences("default", Context.MODE_PRIVATE).edit()
                 .putBoolean("setup", true)
-                .putBoolean("crash_report_enable", false)
-                .putBoolean("crash_report_asked", true)
+                .putBoolean("crash_report_enabled_v2", false).putBoolean("usage_stats_enabled_v2", false)
+                .putBoolean("crash_report_notice_v2", true)
                 .apply();
         SystemClock.sleep(500);
     }

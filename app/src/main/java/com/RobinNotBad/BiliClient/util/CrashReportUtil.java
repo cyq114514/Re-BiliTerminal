@@ -11,8 +11,7 @@ import com.RobinNotBad.BiliClient.R;
 /**
  * 崩溃上报的「开关 + 说明」入口。
  *
- * <p>上报默认关闭。旧版本的开启状态可能由应用自动写入，不能当作用户授权。
- * 新授权仅由本机首次询问或偏好设置中的明确操作写入。
+ * <p>崩溃上报和活跃统计默认开启，分别读取本机开关。
  *
  * <p>真正的捕获在 {@link com.RobinNotBad.BiliClient.ErrorCatch}，组装与发送在 {@link CrashUploader}。
  */
@@ -23,7 +22,7 @@ public final class CrashReportUtil {
      */
     public static final String KEY_DEBUG_CRASH = "debug_crash_test";
 
-    static final String KEY_NOTICE_SHOWN = "crash_report_opt_in_asked";
+    static final String KEY_NOTICE_SHOWN = "crash_report_notice_v2";
 
     /**
      * 偏好监听器必须保持强引用：SharedPreferences 只持弱引用，局部变量注册完就会被回收。
@@ -36,26 +35,26 @@ public final class CrashReportUtil {
     private CrashReportUtil() {
     }
 
-    /** 未明确开启、偏好未初始化，或值损坏时均不发送。 */
+    /** 开关已关闭、偏好未初始化，或值损坏时均不发送。 */
     public static boolean isEnabled() {
-        return hasExplicitOptIn(SharedPreferencesUtil.CRASH_REPORT_ENABLE);
+        return readSwitch(SharedPreferencesUtil.CRASH_REPORT_ENABLE, SharedPreferencesUtil.CRASH_REPORT_DEFAULT);
     }
 
     static boolean isUsageStatsEnabled() {
-        return hasExplicitOptIn(SharedPreferencesUtil.USAGE_STATS_ENABLE);
+        return readSwitch(SharedPreferencesUtil.USAGE_STATS_ENABLE, SharedPreferencesUtil.USAGE_STATS_DEFAULT);
     }
 
-    private static boolean hasExplicitOptIn(String key) {
+    private static boolean readSwitch(String key, boolean defaultValue) {
         SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
         if (prefs == null) return false;
         try {
-            return prefs.getBoolean(key, false);
+            return prefs.getBoolean(key, defaultValue);
         } catch (ClassCastException malformed) {
             return false;
         }
     }
 
-    /** 授权只能来自本机操作，不能由设置备份带入其他安装。 */
+    /** 两个开关和提示状态仅在本机管理，不能由备份覆盖。 */
     static boolean isDeviceConsentKey(String key) {
         return SharedPreferencesUtil.CRASH_REPORT_ENABLE.equals(key)
                 || SharedPreferencesUtil.USAGE_STATS_ENABLE.equals(key)
@@ -89,7 +88,7 @@ public final class CrashReportUtil {
     }
 
     /**
-     * 首次安装或升级后询问是否授权。过去已经关闭过的用户不重复打扰。
+     * 首次安装或升级后说明默认值，并提供直接关闭崩溃上报的入口。
      *
      * <p>挂在 {@code BaseActivity} 上：引导页只有新用户经过，老用户升级后走不到。
      * 宿主 Activity 在弹出前被销毁时，用弱引用判重，避免"标志位卡死"。
@@ -103,10 +102,6 @@ public final class CrashReportUtil {
 
         SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
         if (prefs == null || prefs.contains(SharedPreferencesUtil.CRASH_REPORT_ENABLE)) return;
-        boolean legacyOptOut = prefs.contains(SharedPreferencesUtil.LEGACY_CRASH_REPORT_ENABLE)
-                ? !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.LEGACY_CRASH_REPORT_ENABLE, false)
-                : SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.CRASH_REPORT_ASKED, false);
-        if (legacyOptOut) return;
 
         hostRef = new java.lang.ref.WeakReference<>(activity);
         try {

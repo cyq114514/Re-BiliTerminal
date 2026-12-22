@@ -48,8 +48,8 @@ public final class MySpaceGridAcceptance extends Instrumentation {
         SharedPreferences prefs = target.getSharedPreferences("default", 0);
         require(prefs.getLong("mid", 0L) == 0L, "requires an empty test account");
         require(prefs.edit().putBoolean("setup", true).putBoolean("disclaimer_shown", true)
-                .putBoolean("crash_report_enable", false).putBoolean("crash_report_asked", true)
-                .putBoolean("usage_stats_enable", false).putBoolean("update_check_on_start", false)
+                .putBoolean("crash_report_enabled_v2", false).putBoolean("crash_report_notice_v2", true)
+                .putBoolean("usage_stats_enabled_v2", false).putBoolean("update_check_on_start", false)
                 .putBoolean("async_inflate_enable", false).putBoolean("ui_disable_animation", true)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).putFloat("dpi", scale / 100f)
                 .putBoolean("myspace_round_buttons", true).putInt("myspace_grid_columns", 2)
