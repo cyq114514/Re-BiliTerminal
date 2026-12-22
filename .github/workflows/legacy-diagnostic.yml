@@ -1,4 +1,4 @@
-name: Isolated legacy compatibility checks
+name: Verify visible badges after RecyclerView rebind
 on:
   push:
     branches: [test/legacy-compat-evidence]
@@ -7,125 +7,50 @@ permissions:
   actions: read
 concurrency: legacy-compat-diagnosis
 env:
-  BASE: ff0072d8c717cd00e2995bd3c675e4d59fce94b6
+  BASE: 73b8b8c0090345da854c289674d40d5df923c218
 jobs:
-  lint:
+  grid:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BASE }}
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '17', cache: gradle}
-      - run: bash scripts/ci-prepare-sdk.sh
-      - run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$BASE"
-          test ! -e local.properties
-          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
-          beforeSettings { settings ->
-            settings.pluginManagement.repositories {
-              google()
-              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-            }
-          }
-          INIT
-          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:lintDebug
-          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:testDebugUnitTest --tests 'com.RobinNotBad.BiliClient.ui.theme.*'
-          python3 - <<'PY'
-          from pathlib import Path
-          import xml.etree.ElementTree as ET
-          cases=[]
-          for f in Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml'):
-              for t in ET.parse(f).iter('testcase'):
-                  assert all(t.find(k) is None for k in ['failure','error','skipped'])
-                  print('QA_CASE',t.attrib['classname'],t.attrib['name'],'pass')
-                  cases.append(t.attrib['name'])
-          assert {'themeTonesMatchPreviousMaterial190Output','imageFallbackPreservesPopulationsAndRanking'} <= set(cases)
-          print('QA_REVIEW theme tests',len(cases))
-          PY
-      - name: Read lint counts and locations
-        if: always()
-        run: |
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET, collections
-          data=ET.parse('app/build/reports/lint-results-debug.xml').findall('issue')
-          print('INSPECT lint',collections.Counter(i.get('severity') for i in data))
-          import hashlib
-          from pathlib import Path
-          print('XML_SHA',hashlib.sha256(Path('app/build/reports/lint-results-debug.xml').read_bytes()).hexdigest())
-          assert data and all(i.get("severity") not in ["Error","Fatal"] for i in data)
-          for item in data:
-              loc=item.find("location")
-              import json
-              print("FINDING",json.dumps([item.get("severity"),item.get("id"),loc.get("file").split("/Re-BiliTerminal/")[-1],loc.get("line"),item.get("message")[:200]],ensure_ascii=False))
-          PY
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: main-lint
-          path: |
-            app/build/reports/lint-results-debug.*
-            app/build/test-results/testDebugUnitTest/TEST-*.xml
-          retention-days: 10
-          if-no-files-found: error
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BASE }}
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '17', cache: gradle}
-      - run: bash scripts/ci-prepare-sdk.sh
-      - run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$BASE"
-          test ! -e local.properties
-          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
-          beforeSettings { settings ->
-            settings.pluginManagement.repositories {
-              google()
-              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-            }
-          }
-          INIT
-          ./gradlew -I "$RUNNER_TEMP/central.gradle" -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
-          mkdir pairs
-          cp app/build/outputs/apk/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
-          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
-      - uses: actions/upload-artifact@v4
-        with: {name: pair, path: pairs/, retention-days: 7}
-  resources:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 24
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [19, 21]
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {persist-credentials: false, ref: "${{ env.BASE }}", path: code}
-      - uses: actions/download-artifact@v4
-        with: {name: pair, path: code/pairs}
+        with:
+          path: code
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: cd code && bash scripts/ci-prepare-sdk.sh
       - run: |
+          set -euo pipefail
           cp -r scripts/compat-qa code/scripts/
           cd code
+          cp scripts/compat-qa/DefaultGridBadgeAcceptance.java app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/
           test "$(git rev-parse HEAD)" = "$BASE"
-          set -euo pipefail
-          timeout 1200 bash scripts/compat-qa/host.sh compat-${{ matrix.api }}
+          test ! -e local.properties
+          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              google()
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          INIT
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
+          git diff --exit-code -- app/src/main
+          mkdir pairs
+          cp app/build/outputs/apk/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
+          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
+          timeout 1150 bash scripts/compat-qa/host.sh grid-28-square
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: resources-${{ matrix.api }}
+          name: grid-28-square
           path: |
             code/isolation.txt
             code/results/
-          retention-days: 7
+            code/pairs/SHA256SUMS
+          retention-days: 10
+          if-no-files-found: error

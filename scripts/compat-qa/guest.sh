@@ -49,18 +49,22 @@ app=com.RobinNotBad.BiliClient.re.test
 for key in window_animation_scale transition_animation_scale animator_duration_scale; do
     adb shell settings put global "$key" 0
 done
-  bash scripts/ci-isolate-emulator.sh | tee -a isolation.txt
-  adb shell input keyevent 82
-  adb shell svc power stayon true
-  adb shell settings put system screen_off_timeout 1800000
-  if ((api >= 21)); then adb shell wm density 160; fi
-  adb install -t pairs/app-debug.apk | grep Success
-  adb install -t pairs/app-debug-androidTest.apk | grep Success
-  runner="$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest"
-  for section in legacy-resources; do
-    adb shell am force-stop "$app"
-    adb shell am instrument -w -e suite "$section" -e scale 100 -e shape phone "$runner" | tr -d '\r' | tee "results/$section.txt"
-    if grep -Eq 'FAIL|INSTRUMENTATION_FAILED|Process crashed' "results/$section.txt"; then exit 1; fi
-    grep -F "PASS ${section/-/ } SDK $api" "results/$section.txt"
-  done
+bash scripts/ci-isolate-emulator.sh | tee -a isolation.txt
+adb shell dumpsys battery unplug
+adb shell settings put secure doze_always_on 0
+adb shell settings put system ambient_enabled 0
+adb shell wm dismiss-keyguard
+adb shell input keyevent 82
+adb shell svc power stayon true
+adb install -t pairs/app-debug.apk | grep Success
+adb install -t pairs/app-debug-androidTest.apk | grep Success
+adb logcat -c
+testpkg="$app.test/androidx.test.runner.AndroidJUnitRunner"
+method=com.RobinNotBad.BiliClient.ui.DefaultGridBadgeAcceptance
+timeout 120 adb shell am instrument -w -r -e class "$method" "$testpkg" | tr -d '\r' | tee results/grid.txt
+adb logcat -d -s WearProbe:I | tee results/grid-observations.txt
+grep -Fx 'OK (1 test)' results/grid.txt
+grep -Fx "INSTRUMENTATION_STATUS: class=$method" results/grid.txt
+test "$(grep -c 'INSTRUMENTATION_STATUS_CODE: 0$' results/grid.txt)" = 1
+! grep -Eq 'INSTRUMENTATION_STATUS_CODE: -|FAILURES!!!' results/grid.txt || exit 1
 check_network | tee -a isolation.txt

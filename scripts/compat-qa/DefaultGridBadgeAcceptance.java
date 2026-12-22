@@ -102,6 +102,19 @@ public class DefaultGridBadgeAcceptance {
 
     private static void expectBadge(ActivityScenario<MenuActivity> menu, String label, String expected) {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        // An idle message queue does not imply RecyclerView has consumed notifyItemChanged.
+        // Wait only for outstanding layout/binding work, never poll until a desired value appears.
+        boolean[] pending = {true};
+        long start = android.os.SystemClock.uptimeMillis();
+        while (pending[0] && android.os.SystemClock.uptimeMillis() - start < 2000) {
+            menu.onActivity(a -> {
+                RecyclerView grid = a.findViewById(R.id.menu_grid);
+                pending[0] = grid.hasPendingAdapterUpdates() || grid.isLayoutRequested();
+                if (pending[0]) android.util.Log.i("WearProbe", "grid rebind pending " + label);
+            });
+            if (pending[0]) android.os.SystemClock.sleep(16);
+        }
+        assertTrue("grid layout never settled", !pending[0]);
         menu.onActivity(a -> {
             RecyclerView grid = a.findViewById(R.id.menu_grid);
             assertTrue("grid hidden", grid.isShown());
