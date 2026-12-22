@@ -28,7 +28,14 @@ jobs:
           path: settings-baseline
           persist-credentials: false
       - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '17', cache: gradle}
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            *.gradle
+            app/build.gradle
+            gradle/wrapper/gradle-wrapper.properties
       - run: bash scripts/ci-prepare-sdk.sh
       - name: Build matching Debug pairs and local episode asset
         run: |
@@ -36,9 +43,18 @@ jobs:
           command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get -y -qq install ffmpeg)
           mkdir -p pairs
           test ! -e settings-baseline/local.properties
-          (cd settings-baseline && ./gradlew :app:assembleDebug)
+          # Use the repository's existing Central mirror for the plugin classpath too.
+          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              google()
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          INIT
+          (cd settings-baseline && ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:assembleDebug)
           cp settings-baseline/app/build/outputs/apk/debug/app-debug.apk pairs/old.apk
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
           python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/debug/app-debug.apk armeabi-v7a x86
           cp app/build/outputs/apk/debug/app-debug.apk pairs/app-debug.apk
           t=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -48,7 +64,7 @@ jobs:
               mkdir -p app/src/androidTest/assets
               ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=lime:s=256x144:r=12 -f lavfi -i sine=frequency=440 -t 4 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 12 -c:a aac -f mpegts app/src/androidTest/assets/owned-episode.ts
             fi
-            ./gradlew -P"$prop" :app:assembleDebugAndroidTest
+            ./gradlew -I "$RUNNER_TEMP/central.gradle" -P"$prop" :app:assembleDebugAndroidTest
             cp "$t" "pairs/$prop.apk"
           done
           (cd pairs && sha256sum *.apk | tee SHA256SUMS)
