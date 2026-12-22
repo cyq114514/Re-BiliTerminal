@@ -314,6 +314,11 @@ public class RefreshListFragment extends BaseFragment {
         runOnUiThread(this::renderLoadMoreTipNow);
     }
 
+    /** 预取时可只保留刷新动画，不影响失败重试和末页提示。 */
+    protected boolean showLoadingFooter() {
+        return true;
+    }
+
     private void renderLoadMoreTipNow() {
         LoadMoreTipController controller = loadMoreTip;
         if (controller == null) return;
@@ -324,6 +329,9 @@ public class RefreshListFragment extends BaseFragment {
             } else {
                 state = LoadMoreTipPolicy.stateOf(loadingMore, loadFailed, bottom, emptyShowing);
             }
+        }
+        if (state == LoadMoreTipPolicy.State.LOADING && !showLoadingFooter()) {
+            state = LoadMoreTipPolicy.State.HIDDEN;
         }
         controller.render(state);
     }
