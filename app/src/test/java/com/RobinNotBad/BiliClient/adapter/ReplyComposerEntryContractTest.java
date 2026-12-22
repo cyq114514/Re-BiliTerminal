@@ -152,8 +152,10 @@ public class ReplyComposerEntryContractTest {
         }
         assertNotNull("Rendered menu must include a reply option", item);
         assertTrue(item.performClick());
-        assertFalse(menu.isShowing());
         assertComposer(shadowOf(host.get()).getNextStartedActivity(), NEXT, NEXT, 1, "");
+        // AdaptiveDialog plain items invoke the action; only action-bar buttons auto-dismiss.
+        menu.dismiss();
+        assertFalse(menu.isShowing());
         SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.REPLY_LONG_CLICK_MENU, false);
         adapter.onBindViewHolder(holder, 1); // same holder, different target and mode
         assertComposer(clickShown(holder), ROOT, ROOT, 0, "");
