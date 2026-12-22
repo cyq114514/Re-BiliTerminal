@@ -5,9 +5,12 @@ import html
 import json
 import os
 import sys
-import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from junit_evidence import EvidenceError, add_contract_options, check_contract, read_reports
 
 
 def esc(s):
@@ -25,6 +28,7 @@ def main():
     ap.add_argument("--instrumentation-exit", type=int, default=0)
     ap.add_argument("--expect-class", action="append", default=[])
     ap.add_argument("--cold-start-failed", action="store_true")
+    add_contract_options(ap)
     args = ap.parse_args()
     rd = Path(args.report_dir)
 
@@ -35,56 +39,30 @@ def main():
     if (rd / "diff" / "summary.json").is_file():
         frames = json.loads((rd / "diff" / "summary.json").read_text(encoding="utf-8"))
 
-    tests = []
-    failures = 0
-    errors = 0
-    skipped = 0
-    total = 0
-    suite_time = 0.0
-    xml_file = rd / "TEST-ui-smoke.xml"
-    result = "INFRA_FAILED"
+    cases, suite_time = {}, 0.0
     infra_reason = ""
-    if xml_file.is_file():
-        try:
-            root = ET.parse(xml_file).getroot()
-            suite = root.find("testsuite") if root.tag == "testsuites" else root
-            if suite is None or suite.tag != "testsuite":
-                raise ValueError("缺少 testsuite")
-            total = int(suite.get("tests", "0"))
-            failures = int(suite.get("failures", "0"))
-            errors = int(suite.get("errors", "0"))
-            skipped = int(suite.get("skipped", "0"))
-            suite_time = float(suite.get("time", "0") or 0)
-            for tc in suite.findall("testcase"):
-                f = tc.find("failure")
-                e = tc.find("error")
-                sk = tc.find("skipped")
-                tests.append({
-                    "classname": tc.get("classname", ""),
-                    "name": tc.get("name", ""),
-                    "time": tc.get("time", ""),
-                    "status": "FAIL" if (f is not None or e is not None) else ("SKIP" if sk is not None else "PASS"),
-                    "message": (f.get("message", "") if f is not None else (e.get("message", "") if e is not None else "")),
-                })
-            executed = {t["classname"] for t in tests if t["status"] != "SKIP"}
-            missing = sorted(set(args.expect_class) - executed)
-            if args.cold_start_failed:
-                result = "FAIL"
-                infra_reason = "启动入口失败，见 cold-start.txt"
-            elif failures or errors or any(t["status"] == "FAIL" for t in tests):
-                result = "FAIL"
-            elif args.instrumentation_exit:
-                infra_reason = f"仪器化退出码 {args.instrumentation_exit}"
-            elif not executed or total != len(tests):
-                infra_reason = "报告无实际用例，或用例数不完整"
-            elif missing:
-                infra_reason = "专项未执行：" + ", ".join(missing)
-            else:
-                result = "PASS"
-        except (ET.ParseError, OSError, ValueError) as e:
-            infra_reason = f"无法读取 JUnit XML：{e}"
+    try:
+        cases, suite_time = read_reports([rd / "TEST-ui-smoke.xml"])
+        check_contract(cases, args, args.expect_class)
+    except EvidenceError as exc:
+        infra_reason = str(exc)
+
+    counts = Counter(row.status for row in cases.values())
+    total, failures, errors, skipped = len(cases), counts["FAIL"], counts["ERROR"], counts["SKIP"]
+    tests = [{"classname": row.classname, "name": row.name, "time": row.time,
+              "status": "FAIL" if row.status == "ERROR" else row.status,
+              "message": row.message} for row in sorted(cases.values(), key=lambda r: r.id)]
+    if args.cold_start_failed:
+        result = "FAIL"
+        infra_reason = "启动入口失败，见 cold-start.txt" + ("; " + infra_reason if infra_reason else "")
+    elif failures or errors:
+        result = "FAIL"
+    elif infra_reason or args.instrumentation_exit:
+        result = "INFRA_FAILED"
+        if args.instrumentation_exit:
+            infra_reason += ("; " if infra_reason else "") + f"仪器化退出码 {args.instrumentation_exit}"
     else:
-        infra_reason = "缺少 TEST-ui-smoke.xml"
+        result = "PASS"
 
     screenshots = sorted(p.name for p in (rd / "screenshots").glob("*.png")) if (rd / "screenshots").is_dir() else []
     diff_pages = frames.get("pages", []) if frames else []
@@ -102,6 +80,9 @@ def main():
         "errors": errors,
         "skipped": skipped,
         "duration_seconds": suite_time,
+        "executed": total - skipped,
+        "skipped_methods": sorted(row.id for row in cases.values() if row.status == "SKIP"),
+        "strict_skip_contract": args.required or args.contract is not None,
         "instrumentation_exit": args.instrumentation_exit,
         "device": device,
         "screenshots": screenshots,
