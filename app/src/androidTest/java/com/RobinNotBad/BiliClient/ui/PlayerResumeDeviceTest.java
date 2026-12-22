@@ -374,7 +374,10 @@ public class PlayerResumeDeviceTest {
                     && uri.encodedPath().endsWith("/playurl")
                     && Long.toString(testAid).equals(uri.queryParameter("avid"))
                     && Long.toString(testCid).equals(uri.queryParameter("cid"))) {
-                if ("116".equals(uri.queryParameter("qn"))) manualRequest.countDown();
+                if ("116".equals(uri.queryParameter("qn"))) {
+                    android.util.Log.i("WearProbe", "quality request 116 at " + SystemClock.uptimeMillis());
+                    manualRequest.countDown();
+                }
                 if ("32".equals(uri.queryParameter("qn"))) compatibleRequest.countDown();
                 response = "{\"code\":0,\"data\":{\"timelength\":45000,\"quality\":32,"
                         + "\"durl\":[{\"url\":" + localUrl + "}]}}";
@@ -470,7 +473,11 @@ public class PlayerResumeDeviceTest {
     }
 
     private static void tapQualityText(UiDevice device, String text) {
+        long start = SystemClock.uptimeMillis();
         UiObject2 button = device.wait(Until.findObject(By.text(text)), 5000L);
+        android.util.Log.i("WearProbe", "quality target=" + text + " at " + SystemClock.uptimeMillis()
+                + " waited=" + (SystemClock.uptimeMillis() - start)
+                + " bounds=" + (button == null ? "absent" : button.getVisibleBounds()));
         assertNotNull("没有找到并显示按钮：" + text, button);
         button.click();
     }

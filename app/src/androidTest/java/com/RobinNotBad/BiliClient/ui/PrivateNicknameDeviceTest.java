@@ -40,9 +40,15 @@ public class PrivateNicknameDeviceTest {
 
             // The explicit pause before moving is part of the UI behavior.
             boolean[] moved = {false};
-            long deadline = SystemClock.uptimeMillis() + 6000;
+            long start = SystemClock.uptimeMillis();
+            long deadline = start + 6000;
             while (!moved[0] && SystemClock.uptimeMillis() < deadline) {
-                scenario.onActivity(activity -> moved[0] = text[0].getTranslationX() < -1f);
+                scenario.onActivity(activity -> {
+                    moved[0] = text[0].getTranslationX() < -1f;
+                    android.util.Log.i("WearProbe", "nickname ms=" + (SystemClock.uptimeMillis() - start)
+                            + " focus=" + activity.hasWindowFocus() + " attached=" + clip[0].isAttachedToWindow()
+                            + " shown=" + clip[0].isShown() + " dx=" + text[0].getTranslationX());
+                });
                 if (!moved[0]) SystemClock.sleep(120);
             }
             String[] diagnostic = new String[1];
