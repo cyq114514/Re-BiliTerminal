@@ -104,6 +104,9 @@ final class RecommendCardsAcceptance {
     private java.util.concurrent.atomic.AtomicReference<okhttp3.OkHttpClient> clients;
     private okhttp3.OkHttpClient previous;
 
+    // Override only the anonymous feed fixture body, never the network or its policy.
+    private volatile String feedFixture;
+
     @SuppressWarnings("unchecked")
     private void installFeed() throws Exception {
         // Let the real RecommendApi, callback, adapter, and row binding run. Inject at
@@ -115,7 +118,7 @@ final class RecommendCardsAcceptance {
                 .put("args", new org.json.JSONObject().put("aid", n + 1).put("up_name", "作者 " + n))
                 .put("player_args", new org.json.JSONObject().put("duration", 123))
                 .put("cover_left_text_1", "1.6 万观看"));
-        final String body = new org.json.JSONObject().put("code", 0)
+        feedFixture = new org.json.JSONObject().put("code", 0)
                 .put("data", new org.json.JSONObject().put("items", cards)).toString();
         java.lang.reflect.Field client = com.RobinNotBad.BiliClient.util.NetWorkUtil.class.getDeclaredField("INSTANCE");
         client.setAccessible(true);
@@ -124,7 +127,7 @@ final class RecommendCardsAcceptance {
             new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
                 .code(200).message("fixture")
                 .body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse("application/json"),
-                    "/x/v2/feed/index".equals(chain.request().url().encodedPath()) ? body : "{\"code\":0,\"data\":{}}"))
+                    "/x/v2/feed/index".equals(chain.request().url().encodedPath()) ? feedFixture : "{\"code\":0,\"data\":{}}"))
                 .build()).build();
         previous = clients.getAndSet(fixture);
     }
@@ -382,7 +385,64 @@ final class RecommendCardsAcceptance {
                 } finally { shot.recycle(); }
             }
         }
-        ui(feed::finish);
+        try {
+            checkEmptyStates(feed, "round".equals(args.getString("shape")));
+        } finally {
+            ui(feed::finish);
+        }
+    }
+
+    /** Exercise real error/empty callbacks on the same scoped fixture; do not depend on a live outage. */
+    private void checkEmptyStates(RecommendActivity feed, boolean round) {
+        String normal = feedFixture;
+        try {
+            String[] responses = {"invalid-json", "{\"code\":0,\"data\":{\"items\":[]}}"};
+            String[] messages = {"推荐加载失败，下拉重试", "暂无推荐内容\n下拉刷新重试"};
+            for (int n = 0; n < responses.length; n++) {
+                feedFixture = responses[n];
+                String expected = messages[n];
+                ui(feed::refreshRecommend);
+                boolean[] ready = {false};
+                long deadline = SystemClock.elapsedRealtime() + 10000;
+                do {
+                    i.waitForIdleSync();
+                    ui(() -> {
+                        TextView tip = feed.findViewById(R.id.emptyTip);
+                        if (!tip.isShown() || !expected.contentEquals(tip.getText())
+                                || tip.getWidth() == 0 || tip.getLayout() == null || tip.isLayoutRequested()) return;
+                        ready[0] = true;
+                        Rect bounds = new Rect();
+                        require(tip.getGlobalVisibleRect(bounds) && bounds.width() == tip.getWidth()
+                                && bounds.height() == tip.getHeight(), "empty tip clipped by parent: " + bounds);
+                        android.text.Layout text = tip.getLayout();
+                        int last = text.getLineCount() - 1;
+                        require(last >= 0 && text.getLineEnd(last) == expected.length()
+                                && text.getLineBottom(last) <= tip.getHeight() - tip.getCompoundPaddingTop()
+                                        - tip.getCompoundPaddingBottom(), "empty tip text cut off");
+                        for (int line = 0; line <= last; line++)
+                            require(text.getEllipsisCount(line) == 0, "empty tip ellipsized");
+                        if (round) {
+                            View decor = feed.getWindow().getDecorView();
+                            // getGlobalVisibleRect reports root-view coordinates, as in UiSmokeTest.
+                            float cx = decor.getWidth() / 2f, cy = decor.getHeight() / 2f;
+                            double dx = Math.max(Math.abs(bounds.left - cx), Math.abs(bounds.right - cx));
+                            double dy = Math.max(Math.abs(bounds.top - cy), Math.abs(bounds.bottom - cy));
+                            require(Math.hypot(dx,dy) <= Math.min(decor.getWidth(),decor.getHeight())/2f
+                                    + 2f * feed.getResources().getDisplayMetrics().density,
+                                    "empty tip outside round safe area: " + bounds);
+                        } else {
+                            View parent = (View)tip.getParent();
+                            require(tip.getWidth() == parent.getWidth() - parent.getPaddingLeft()
+                                    - parent.getPaddingRight(), "square empty tip lost full width");
+                        }
+                    });
+                    if (!ready[0]) SystemClock.sleep(50);
+                } while (!ready[0] && SystemClock.elapsedRealtime() < deadline);
+                require(ready[0], "real feed did not render: " + expected);
+            }
+        } finally {
+            feedFixture = normal;
+        }
     }
 
 }

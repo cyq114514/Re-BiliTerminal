@@ -69,6 +69,7 @@ public class RecommendActivity extends RefreshMainActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        fitRoundEmptyTip();
         setMenuClick();
         Log.e("debug", "进入推荐页");
 
