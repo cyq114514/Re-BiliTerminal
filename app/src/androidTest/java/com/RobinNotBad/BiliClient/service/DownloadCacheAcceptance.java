@@ -128,6 +128,11 @@ public final class DownloadCacheAcceptance {
         row.putString("cacheCase", name + ":" + outcome);
         test.sendStatus(2, row);
     }
+    private void evidenceNormalResume(String name) {
+        android.os.Bundle row = new android.os.Bundle();
+        row.putString("cacheResume", name);
+        test.sendStatus(2, row);
+    }
     private static Response respond(Request req, int code, String type,String text) {
         return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code)
                 .message("synthetic").body(ResponseBody.create(MediaType.parse(type),text)).build();
@@ -326,6 +331,14 @@ public final class DownloadCacheAcceptance {
             check(ranged==expectedResume,name+" unexpected Range decision: "+retry);
             if(ranged){
                 check(actualRequest.offset>0 && actualRequest.offset<=prefix,name+" wrong range or marker "+actualRequest);
+            }
+            // Only a stable, validated normal response is required to use the actual range end to end.
+            // A replacement representation may return 200; wrong 206 must be discarded and restarted.
+            if(expectedResume && scenario==Mode.NORMAL) {
+                CacheRangeEvidence.NormalResume body=new CacheRangeEvidence.NormalResume(prefix,total);
+                for(Hit hit:retry) body.record(hit.range,hit.ifRange,hit.served.get());
+                check(body.finished(),name+" did not receive a contiguous resumed suffix or retried from zero");
+                evidenceNormalResume(name);
             }
             if(scenario==Mode.WRONG206) {
                 check(retry.size()>=2 && retry.get(retry.size()-1).offset==0,name+" must restart replacement from byte zero");

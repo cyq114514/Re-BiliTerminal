@@ -9,6 +9,10 @@ METHOD = "realServicePersistsValidatedRangesAndRendersLongOfflineFile"
 COMPLETE = ("short-default", "long-default", "long-explicit-on", "long-explicit-off",
             "long-no-validator", "long-wrong206", "long-changed-representation")
 
+NORMAL_RESUME = {"candidate": {"short-default", "long-default", "long-explicit-on"},
+                 "baseline": {"long-explicit-on"}}
+FAILURE_FIELDS = {"stack", "error", "failure", "failed", "shortmsg", "longmsg"}
+
 
 def diagnostic(raw):
     # The raw protocol's stream/stack may include a URL, account data or device paths.
@@ -21,12 +25,16 @@ def diagnostic(raw):
             name, _, result = line.split("=", 1)[1].partition(":")
             events.append("case " + (name if name in allowed_cases else "unknown") + " " +
                           (result if result in allowed_outcomes else "unknown"))
+        elif line.startswith("INSTRUMENTATION_STATUS: cacheResume="):
+            name = line.partition("=")[2]
+            events.append("resume " + (name if name in NORMAL_RESUME["candidate"] else "unknown"))
         elif re.fullmatch(r"INSTRUMENTATION_STATUS: cacheRun=(baseline|candidate):[0-9]{2,3}", line):
             events.append("device-suite " + line.split("=", 1)[1])
         elif re.fullmatch(r"INSTRUMENTATION_(STATUS_)?CODE: -?[0-9]{1,3}", line):
             events.append(line)
-        elif line.startswith(("INSTRUMENTATION_FAILED:", "INSTRUMENTATION_ABORTED:",
-                              "INSTRUMENTATION_RESULT: shortMsg=", "INSTRUMENTATION_STATUS: stack=")):
+        elif (line.startswith(("INSTRUMENTATION_FAILED:", "INSTRUMENTATION_ABORTED:")) or
+              (line.startswith(("INSTRUMENTATION_STATUS: ", "INSTRUMENTATION_RESULT: ")) and
+               line.partition(": ")[2].partition("=")[0].casefold() in FAILURE_FIELDS)):
             events.append(line.split(":", 1)[0] + " failure-detail-redacted")
     return events
 
@@ -37,7 +45,7 @@ def verdict(raw, sdk, suite):
     expected = {k: "COMPLETE_HASH" for k in COMPLETE}
     expected.update({"long-270MiB": "PREFIX_ONLY", "offline-long": "PIXELS_CLOCK",
                      "dash-cache": "MUX_PIXELS_CLOCK" if sdk >= 25 else "NOT_RUN_API_LT25"})
-    data, cases = {}, {}
+    data, cases, resumed = {}, {}, set()
     starts = ends = done = summary = run_header = result_stream = 0
     for line in raw.splitlines():
         if done and line.strip():
@@ -47,6 +55,8 @@ def verdict(raw, sdk, suite):
             raise ValueError("instrumentation failed or aborted")
         if line.startswith("INSTRUMENTATION_STATUS: "):
             k, sep, v = line[len("INSTRUMENTATION_STATUS: "):].partition("=")
+            if k.casefold() in FAILURE_FIELDS:
+                raise ValueError("instrumentation failure field contradicts success")
             if not sep or k in data or ends:
                 raise ValueError("malformed/duplicate status field")
             data[k] = v
@@ -58,6 +68,11 @@ def verdict(raw, sdk, suite):
                 raise ValueError("status after termination")
             if code == 2 and data == {"cacheRun": f"{suite}:{sdk}"} and starts == 1 and not ends and not run_header:
                 run_header += 1
+            elif code == 2 and set(data) == {"cacheResume"} and run_header and starts == 1 and not ends:
+                name = data["cacheResume"]
+                if name not in NORMAL_RESUME[suite] or name in resumed or name in cases:
+                    raise ValueError("unexpected, duplicate or late normal resume witness")
+                resumed.add(name)
             elif code == 2 and set(data) == {"cacheCase"} and run_header:
                 k, sep, v = data["cacheCase"].partition(":")
                 if not sep or expected.get(k) != v or k in cases or starts != 1 or ends:
@@ -68,7 +83,7 @@ def verdict(raw, sdk, suite):
                     raise ValueError("expected exactly one test")
                 if code == 1 and not starts and not ends:
                     starts += 1
-                elif code == 0 and starts == 1 and not ends and cases == expected:
+                elif code == 0 and starts == 1 and not ends and cases == expected and resumed == NORMAL_RESUME[suite]:
                     ends += 1
                 else:
                     raise ValueError("out of order test lifecycle or missing case")
@@ -89,7 +104,8 @@ def verdict(raw, sdk, suite):
             done += 1
     if (starts, ends, done, summary) != (1, 1, 1, 1) or data:
         raise ValueError("incomplete or ambiguous instrumentation result")
-    return {"sdk": sdk, "suite": suite, "executed_methods": 1, "scenarios": cases}
+    return {"sdk": sdk, "suite": suite, "executed_methods": 1, "scenarios": cases,
+            "verified_normal_resume": sorted(resumed)}
 
 
 if __name__ == "__main__":
