@@ -1,0 +1,34 @@
+name: Visual evidence contract self-test
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/visual-contract-selftest.yml'
+      - 'scripts/ui/visual-contract.py'
+      - 'scripts/ui/visual_contract_selftest.py'
+      - 'docs/ci-visual-contract.md'
+permissions:
+  contents: read
+concurrency:
+  group: visual-contract-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  visual-contract:
+    name: Offline PNG and JUnit contract (synthetic fixtures only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install verified Pillow wheel for Linux x86_64 / CPython 3.12
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'Pillow==13.0.0 --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca' |
+            python -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r /dev/stdin
+      - name: Exercise required and report-only paths on local synthetic PNGs
+        run: python -B scripts/ui/visual_contract_selftest.py -v

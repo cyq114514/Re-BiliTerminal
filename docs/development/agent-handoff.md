@@ -29,7 +29,8 @@ Issue 或草稿 PR / 远程分支 / 已推送完整 SHA：
 已完成 / 未完成：
 验证（PASS / FAIL / PARTIAL / BLOCKED / NOT RUN，设备与链接）：
 关键技术决策 / 已知问题 / 下一步：
-相关 diff、脱敏日志、短期产物：
+复核者 / 被审 SHA / 尚待复核：
+已验 base、head、实际 checkout、run/attempt / 相关 diff、脱敏产物：
 ```
 
 ## GitHub 与 CI
