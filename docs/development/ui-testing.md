@@ -116,18 +116,15 @@ Artifact 名：`ui-report-<device-id>-api<API>-<run_number>`，保留 14 天；�
 
 - 不登录、不使用真实账号/Cookie/API Key；不做点赞/收藏/投币/删除等写操作。
 - 测试启动前注入 prefs：`crash_report_enable=false`、`usage_stats_enable=false`、`crash_report_asked=true`，避免启动补发向生产 Supabase 写数据；测试内再次兜底设置。
-- 只使用 B 站游客只读接口；接口失败/空数据不阻断布局冒烟。
+- 普通 PR 应使用离线 fixture 和显式套件；标准 `ci.yml` 的 `ui-smoke` 在首次安装/启动前隔离生产网络。其他专项须逐一核验，不从标准流水线推断。游客接口、关 Wi-Fi 或事后改偏好不能代替网络隔离。真实站点或账号行为未测时应单列，不能从离线结果推断。
 - 不修改网络安全配置，不放宽 `UrlGuard`/`RuleLimits`/`SafeRegex`/HLS 代理校验。
-- 日志中不输出 secret；release secrets 只在 tag release job 注入，UI job 不接触。
+- 日志和产物中不输出凭据；普通 UI 作业无需签名或业务凭据。手动 `CI` 是例外入口，会另跑签名测试包，不用于不受信任的候选分支。
 
 ## 9. 本地执行与 GitHub 查看
 
 本机（ARM64/PRoot）**无法启动 x86 模拟器**，UI 冒烟本地状态为 **NOT RUN**，只能云端执行：
 
 ```bash
-# 手动触发（需已登录 gh；设备可选 all/round-watch/small-phone/standard-phone/square-watch）
-gh workflow run ci.yml -f ui_devices=all
-
 # 查看最近一次 UI run（示例）
 gh run list --workflow=ci.yml --limit 10
 gh run view <run-id>
@@ -140,5 +137,5 @@ GitHub UI：Actions → CI → 对应 run → Job `UI 冒烟（…）` → Job S
 1. 从 artifact 下载 `index.html` / `status.json` / `screenshots/` / `logcat/crash-buffer.txt`；
 2. 失败用例名 → `UiSmokeTest` 对应页面与断言；`stages.txt` 判断是否基础设施失败；
 3. 截图差异图 `diff/` 指向具体页面；`device-info.json` 确认设备/API/密度；
-4. 修复后只重跑相关设备（workflow_dispatch `ui_devices=round-watch`）；
+4. 修复后在新提交上核查自动 PR 测试，需额外设备时只使用经审核、无签名及部署的隔离专项；
 5. 不得用「跳过/放宽断言/删测试」让 UI job 变绿；基础设施失败与 UI 失败分开记录。

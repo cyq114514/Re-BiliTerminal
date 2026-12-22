@@ -24,6 +24,7 @@ build      Debug 编译            产物 app-debug.apk
 unit-test  JVM 单元测试           JUnit XML + HTML 报告
 ui-prepare 生成 UI 设备矩阵        PR 2 台 / main 2 台 / 定时或手动 4 台
 ui-smoke   多屏幕 UI 冒烟          AVD + 安装 APK + UiSmokeTest + 截图/日志/报告
+test-apk   workflow_dispatch    签名测试包，不是无凭据的普通 PR 测试
 release    仅 tag v*              原有发布链（签名/资源冒烟/Release/update.json）
 deploy-site   仅 tag v*（每 4 个 release）  Netlify 主站部署（记录器闸门见 §5.1）
 pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发版都部署）
@@ -49,7 +50,7 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 - `push` → tag `v*`：日常 CI + 发布链。
 - `pull_request` → `main`：完整日常 CI；`docs/**`、`**.md`、`site/**` 纯文档变更跳过（避免无意义的 APK 构建）。
 - `schedule`（周日 18:00 UTC）：完整 4 设备 UI 矩阵；独立 concurrency group，不被 main push 取消。
-- `workflow_dispatch`：手动触发；`ui_devices=all/round-watch/small-phone/standard-phone/square-watch` 可只跑指定设备；选 tag ref 时仍会走发布链（原有行为）。
+- `workflow_dispatch`：手动启动 `CI` 会运行带签名与业务凭据的 `test-apk`。`ui_devices` 只筛 UI 作业，不关闭签名；不要对不受信任分支使用此入口。选 `v*` tag 还会进入发布链。普通候选走自动 PR 检查或经审核的无凭据专项。
   另有布尔输入 `deploy_netlify`：勾选后跳过「每 4 个 release」的闸门，直接部署 Netlify 官网（取 `releases/latest` 的 tag），用于错别字等紧急文案修正。
   以及 `deploy_pages`：手动部署 GitHub Pages 备用站（同样取 `releases/latest` 的 tag）。
 
@@ -59,7 +60,7 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 - `actions/setup-java@v4` 的 `cache: gradle` 复用 `~/.gradle/caches`；SDK 由 runner 预装 + `scripts/ci-prepare-sdk.sh` 补齐 platform 33。
 - 顶层 `permissions: contents: read`；只有 tag-only 的 `release` job 单独申请 `contents: write`，
   `pages-deploy` 单独申请 `pages: write` + `id-token: write`（其余 job 仍只读）。
-- 普通 PR/main push **不注入任何 secrets**；release secrets 只出现在 `release` job 的 `env` 中。
+- 普通 PR/main push 的测试不注入签名、部署或业务凭据。签名与业务凭据同时用于 `release` 和手动 `test-apk`；不要向 fork、普通 PR、不受信任的构建脚本、日志或 QA 产物传递凭据。
 
 ### 2.3 产物与日志
 
@@ -125,8 +126,7 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
   - 新 tag 的 `versionCode` 必须大于当前最新 Release；同 tag 补发跳过递增检查；
   - 签名 4 个 secrets 必须齐全，正式 tag **禁止 unsigned 发布**。
 - 构建后额外硬校验：`apksigner verify` 必须通过，且 APK `versionCode` 与 `build.gradle` 一致。
-- 8 个 secrets（签名 4 键 + `BGM_RB_SECRET`（新通道 `/rbp` enroll 密钥）+ `BGM_PROXY_AUTH`（旧通道降级）+ `DANDAN_APP_ID/SECRET`）只在 release job 注入；
-  debug/unit-test job 在任何凭据写入之前完成。
+- 8 个 secrets（签名 4 键 + `BGM_RB_SECRET`（新通道 `/rbp` enroll 密钥）+ `BGM_PROXY_AUTH`（旧通道降级）+ `DANDAN_APP_ID/SECRET`）供 tag `release` 与手动 `test-apk` 使用；普通 `build`、`unit-test`、`ui-smoke` 不需要它们。
 - `versionCode` 优先从已构建 APK 的 `aapt2 dump badging` 读取；Release 资源冒烟（教程插图 ≥6）保留。
 - `update.json` 生成/上传逻辑未改；签名缺失不再是“降级发布”，而是直接失败。
 - **不要**在普通测试 job 里执行发布动作，也不要把 release secrets 提升到 workflow 级 `env`。
