@@ -300,8 +300,13 @@ public class MusicPlayerActivity extends BaseActivity {
     }
 
     // The service is not the owner of AU playback: apply gain on this Activity's IJK.
-    void applyPlaybackGain(IjkMediaPlayer target, float gain) {
-        target.setVolume(gain, gain);
+    protected void applyPlaybackGain(IjkMediaPlayer target, float gain) {
+        try {
+            target.setVolume(gain, gain);
+        } catch (IllegalStateException retired) {
+            // Never start a player at an unknown gain if its native state was retired.
+            handlePlaybackFailure(0, 0, "音频输出已失效");
+        }
     }
 
     private void togglePlayMode() {
@@ -661,6 +666,7 @@ public class MusicPlayerActivity extends BaseActivity {
                 float gain = fineGainDialog != null && fineGainDialog.isShowing()
                         ? editingGain : VolumeGainPanel.currentGain();
                 applyPlaybackGain(thisPlayer, gain);
+                if (player != thisPlayer) return;
                 try {
                     long duration = mediaPlayer.getDuration();
                     seekBar.setMax((int) Math.max(1, duration));

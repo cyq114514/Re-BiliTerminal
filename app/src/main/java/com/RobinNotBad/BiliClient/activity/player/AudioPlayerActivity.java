@@ -891,14 +891,14 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (volDown != null) {
             volDown.setOnClickListener(v -> stepSystemVolumeUi(-1));
             volDown.setOnLongClickListener(v -> {
-                VolumeGainPanel.show(AudioPlayerActivity.this, gain -> AudioPlayerService.setGain(AudioPlayerActivity.this, gain));
+                showFineGain();
                 return true;
             });
         }
         if (volUp != null) {
             volUp.setOnClickListener(v -> stepSystemVolumeUi(1));
             volUp.setOnLongClickListener(v -> {
-                VolumeGainPanel.show(AudioPlayerActivity.this, gain -> AudioPlayerService.setGain(AudioPlayerActivity.this, gain));
+                showFineGain();
                 return true;
             });
         }
@@ -913,7 +913,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
             @Override
             public void showVolumePanel() {
-                VolumeGainPanel.show(AudioPlayerActivity.this, gain -> AudioPlayerService.setGain(AudioPlayerActivity.this, gain));
+                showFineGain();
             }
         });
     }

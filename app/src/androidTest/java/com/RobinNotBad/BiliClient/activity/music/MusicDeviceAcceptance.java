@@ -34,6 +34,13 @@ public final class MusicDeviceAcceptance {
     static volatile FixturePage opened;
     static final AtomicInteger remaps=new AtomicInteger();
     public static final class FixturePage extends MusicPlayerActivity {
+        volatile IjkMediaPlayer gainTarget;
+        volatile int appliedPercent = -1;
+        @Override protected void applyPlaybackGain(IjkMediaPlayer target, float gain) {
+            super.applyPlaybackGain(target, gain); // real JNI setVolume, not a fake backend
+            gainTarget = target;
+            appliedPercent = Math.round(gain * 100f);
+        }
         @Override protected void onCreate(Bundle b) {
             super.onCreate(b);
             opened=this;
@@ -115,7 +122,11 @@ public final class MusicDeviceAcceptance {
         SharedPreferences prefs=ctx.getSharedPreferences("default",Context.MODE_PRIVATE);
         java.util.Map<String,?> prior=prefs.getAll();
         try {
-            check(prefs.edit().putBoolean(ScreenProfile.KEY_ROUND_ENABLED,round)
+            check(prefs.edit().putFloat("player_volume_gain", 41f)
+                    .putInt("ui_rotatory_sensitivity", 100).putBoolean("ui_rotatory_enable", true)
+                    .putFloat("dpi", round ? 1.8f : 1.0f)
+                    .putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED,true)
+                    .putBoolean(ScreenProfile.KEY_ROUND_ENABLED,round)
                     .putString(ScreenProfile.KEY_MODE,round?"round":"square").commit(),"save shape");
             ctx.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("bilibili://music/detail/123456"))
                     .setClass(ctx,GetIntentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -161,13 +172,19 @@ public final class MusicDeviceAcceptance {
                     a.onBackPressed(); check(a.findViewById(R.id.pagePlay).isShown() && !a.isFinishing(),"more -> play");
                 }else check(a.findViewById(R.id.btnPlay) instanceof android.widget.TextView,"square controls");
             });
-            return String.format(Locale.ROOT,"PASS AU api=%d shape=%s first=403 fallback=true clockMs=%d credentials=0",api,shape,clock);
+            AudioGainDeviceChecks.run(inst, round, prefs, ctx);
+            check(first.get() >= 2 && second.get() >= 2 && leaks.get() == 0, "second song fallback/privacy");
+            return String.format(Locale.ROOT,"PASS AU api=%d shape=%s first=403 fallback=true clockMs=%d credentials=0 gain=41:42 cache=true next=true",api,shape,clock);
         } finally {
             if(opened!=null)inst.runOnMainSync(()->opened.finish());
             inst.waitForIdleSync();slot.set(old);origin.shutdown();
             SharedPreferences.Editor e=prefs.edit();
-            for(String key:new String[]{ScreenProfile.KEY_ROUND_ENABLED,ScreenProfile.KEY_MODE}){
+            for(String key:new String[]{ScreenProfile.KEY_ROUND_ENABLED,ScreenProfile.KEY_MODE,
+                    "player_volume_gain", "ui_rotatory_enable", "ui_rotatory_sensitivity", "dpi",
+                    com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED}){
                 Object v=prior.get(key);if(v instanceof Boolean)e.putBoolean(key,(Boolean)v);
+                else if(v instanceof Integer)e.putInt(key,(Integer)v);
+                else if(v instanceof Float)e.putFloat(key,(Float)v);
                 else if(v instanceof String)e.putString(key,(String)v);else e.remove(key);
             } e.commit();
         }
