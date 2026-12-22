@@ -28,20 +28,40 @@ fixture_port=0
 # one fixture port only in the DASH lane; emulator DNS and public routes remain blocked.
 guard=$(timeout 50 "${device[@]}" shell "sh -s $fixture_port" <<'GUEST' | tr -d '\r'
 set -e
+# KitKat cannot rely on iptables -w. Android netd also configures the fresh
+# guest: retry only a reported xtables lock, and only the individual operation.
+xt() {
+    xt_tries=0
+    while :; do
+        if xt_msg=$("$@" 2>&1); then
+            [ -z "$xt_msg" ] || printf '%s\n' "$xt_msg"
+            return 0
+        else
+            xt_rc=$?
+        fi
+        xt_tries=$((xt_tries + 1))
+        case "$xt_rc:$xt_msg" in
+            4:*"holding the xtables lock"*|4:*"xtables lock"*"Resource temporarily unavailable"*)
+                if [ "$xt_tries" -lt 6 ]; then sleep 1 || return 1; continue; fi ;;
+        esac
+        printf '%s\n' "$xt_msg" >&2
+        return "$xt_rc"
+    done
+}
 chain=REBILI_QA_OUT
 for family in iptables ip6tables; do
     # If the kernel has no IPv6 stack at all there is no IPv6 path to isolate.
     if [ "$family" = ip6tables ] && [ ! -d /proc/sys/net/ipv6 ]; then continue; fi
-    "$family" -N "$chain"
-    "$family" -A "$chain" -o lo -j ACCEPT
+    xt "$family" -N "$chain"
+    xt "$family" -A "$chain" -o lo -j ACCEPT
     if [ "$family" = iptables ] && [ "$1" = 18726 ]; then
-        "$family" -A "$chain" -p tcp -d 10.0.2.2 --dport 18726 -j ACCEPT
+        xt "$family" -A "$chain" -p tcp -d 10.0.2.2 --dport 18726 -j ACCEPT
     fi
-    "$family" -A "$chain" -j DROP
-    "$family" -I OUTPUT 1 -j "$chain"
+    xt "$family" -A "$chain" -j DROP
+    xt "$family" -I OUTPUT 1 -j "$chain"
     # The jump must precede system allow rules; -S works on KitKat's iptables.
     # Only shell built-ins in the guest: old toolbox may not ship grep/head.
-    output=$("$family" -S OUTPUT)
+    output=$(xt "$family" -S OUTPUT)
     first=
     while IFS= read -r rule; do
         case "$rule" in "-A OUTPUT "*) first=$rule; break ;; esac
@@ -49,7 +69,7 @@ for family in iptables ip6tables; do
 $output
 EOF
     [ "$first" = "-A OUTPUT -j $chain" ]
-    rules=$("$family" -S "$chain")
+    rules=$(xt "$family" -S "$chain")
     last=
     while IFS= read -r rule; do last=$rule; done <<EOF
 $rules
