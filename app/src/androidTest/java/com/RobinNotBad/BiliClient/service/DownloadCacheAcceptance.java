@@ -122,6 +122,12 @@ public final class DownloadCacheAcceptance {
     }
     private static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
     private static void line(String value){System.out.println("CACHE_QA "+value);android.util.Log.i("CacheQA",value);}
+    // Additional instrumentation status, not a JUnit start/end, and only after real assertions.
+    private void evidence(String name, String outcome) {
+        android.os.Bundle row = new android.os.Bundle();
+        row.putString("cacheCase", name + ":" + outcome);
+        test.sendStatus(2, row);
+    }
     private static Response respond(Request req, int code, String type,String text) {
         return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code)
                 .message("synthetic").body(ResponseBody.create(MediaType.parse(type),text)).build();
@@ -236,13 +242,33 @@ public final class DownloadCacheAcceptance {
         check(result.isFile()&&result.length()>10000,"missing "+name+" media fixture");
         return result;
     }
-    private String checkpoint(long id) {
-        File file=new File(context.getCacheDir(),"ugc-mp4-"+id+".part");
-        return "legacyPrefix="+(file.isFile()?file.length():0);
+    // Verify the saved body against the original fixture rather than treating the
+    // .part length (which includes its 32-byte representation key and UTF tag) as payload.
+    private long verifiedPrefix(long id, File source, long sent) throws IOException {
+        File part = new File(context.getCacheDir(), "ugc-mp4-"+id+".part");
+        try (RandomAccessFile saved=new RandomAccessFile(part,"r");
+             RandomAccessFile original=new RandomAccessFile(source,"r")) {
+            saved.seek(32);
+            check("\"orig\"".equals(saved.readUTF()), "unexpected checkpoint validator");
+            long n=saved.length()-saved.getFilePointer();
+            check(n>0 && n<=sent && n<=source.length(),"unverified prefix length");
+            byte[] a=new byte[8192], b=new byte[8192];
+            for(long remaining=n;remaining>0;){
+                int count=(int)Math.min(remaining,a.length);
+                saved.readFully(a,0,count);original.readFully(b,0,count);
+                for(int j=0;j<count;j++)check(a[j]==b[j],"checkpoint bytes differ");
+                remaining-=count;
+            }
+            return n;
+        }
     }
-    private static boolean containsRange(List<Hit> requests) {
-        for(Hit request:requests)if(request.range!=null) return true;
-        return false;
+    private static Hit firstPayload(List<Hit> attempts,long prefix,long total) {
+        for(Hit hit:attempts) {
+            CacheRangeEvidence.Kind kind=CacheRangeEvidence.kind(hit.range,hit.ifRange,prefix,total);
+            check(kind!=CacheRangeEvidence.Kind.INVALID, "malformed/unverified retry");
+            if(kind!=CacheRangeEvidence.Kind.PROBE)return hit;
+        }
+        throw new AssertionError("no payload request (probe alone is insufficient)");
     }
     private void runCase(String name,String fixture,Boolean enable,Mode scenario,
                          boolean expectedResume,boolean baseline, boolean playback)throws Exception {
@@ -263,16 +289,24 @@ public final class DownloadCacheAcceptance {
             start(id);
             stopped(origin,1,35_000);
             check(!local.exists()&&!state(id).equals("published"),name+" partial unexpectedly published");
-            String before=state(id), saved=checkpoint(id);
+            String before=state(id);
+            long prefix=expectedResume ? verifiedPrefix(id,source,origin.sentVideo.get()) : 0;
+            String saved="verifiedPrefix="+prefix;
             int phase1=origin.gets.size();
             if(oversized){
                 line(name+" resume="+choice+" total="+total+" initial="+before+" "+saved+" bodyBytes="+origin.sent.get());
                 // Force a second interrupted attempt, so it is unnecessary to stream 270 MiB.
                 restart(id, baseline);
                 stopped(origin,phase1+1,35_000);
-                boolean retained=containsRange(new ArrayList<>(origin.gets).subList(phase1,origin.gets.size()));
+                List<Hit> retry=new ArrayList<>(origin.gets).subList(phase1,origin.gets.size());
+                Hit request=firstPayload(retry,prefix,total);
+                CacheRangeEvidence.Kind kind=CacheRangeEvidence.kind(request.range,request.ifRange,prefix,total);
+                boolean retained=kind==CacheRangeEvidence.Kind.RESUME;
+                check(CacheRangeEvidence.payloadWitness(kind,expectedResume,request.served.get()),
+                        "oversized retry lacked required resumed/zero-start payload");
                 line(name+" after-worker-restart range="+retained+" requests="+origin.gets);
                 check(retained==expectedResume,name+" over-budget offset was not retained as expected");
+                evidence(name,"PREFIX_ONLY");
                 return;
             }
             origin.phase.set(1);
@@ -283,15 +317,15 @@ public final class DownloadCacheAcceptance {
             restart(id, baseline);
             stopped(origin,phase1+1,35_000);
             List<Hit> retry=new ArrayList<>(origin.gets).subList(phase1,origin.gets.size());
-            boolean ranged=containsRange(retry);
+            Hit actualRequest=firstPayload(retry,prefix,total);
+            boolean ranged=CacheRangeEvidence.kind(actualRequest.range,actualRequest.ifRange,prefix,total)==CacheRangeEvidence.Kind.RESUME;
             check(finished(local,changed.length())&&"published".equals(state(id)),name+" not atomically published; state="+state(id));
             String expected=hash(changed), actual=hash(local);
             check(expected.equals(actual),name+" corrupt bytes at resume");
             check(playurls.get()-calls>=2,name+" did not refresh playurl on worker restart");
             check(ranged==expectedResume,name+" unexpected Range decision: "+retry);
             if(ranged){
-                Hit first=retry.get(0);
-                check(first.offset>0 && first.offset<=origin.cut && "\"orig\"".equals(first.ifRange),name+" wrong range or marker "+first);
+                check(actualRequest.offset>0 && actualRequest.offset<=prefix,name+" wrong range or marker "+actualRequest);
             }
             if(scenario==Mode.WRONG206) {
                 check(retry.size()>=2 && retry.get(retry.size()-1).offset==0,name+" must restart replacement from byte zero");
@@ -302,7 +336,9 @@ public final class DownloadCacheAcceptance {
             if(playback){
                 wire.set(null);
                 verifyPlayback(local);
+                evidence("offline-long","PIXELS_CLOCK");
             }
+            evidence(name,"COMPLETE_HASH");
         } finally {
             wire.set(null);
             stop();
@@ -348,6 +384,7 @@ public final class DownloadCacheAcceptance {
                     +" audioResumed="+audioResumed+" originRequests="+origin.gets);
             wire.set(null);
             verifyPlayback(local);
+            evidence("dash-cache","MUX_PIXELS_CLOCK");
         } finally {
             wire.set(null);
             stop();
@@ -413,6 +450,9 @@ public final class DownloadCacheAcceptance {
 
     /** baseline-only rows intentionally assert known failures; candidate rows assert the fix. */
     public void run(String suite)throws Exception {
+        android.os.Bundle meta = new android.os.Bundle();
+        meta.putString("cacheRun", suite + ":" + android.os.Build.VERSION.SDK_INT);
+        test.sendStatus(2, meta);
         boolean baseline="baseline".equals(suite);
         try {
             runCase("short-default","short",null,Mode.NORMAL,!baseline,baseline,false);
@@ -423,10 +463,13 @@ public final class DownloadCacheAcceptance {
             runCase("long-wrong206","long",true,Mode.WRONG206,true,baseline,false);
             runCase("long-changed-representation","long",true,Mode.CHANGED,true,baseline,false);
             runCase("long-270MiB","long",true,Mode.NORMAL,!baseline,baseline,false,true);
-            if (android.os.Build.VERSION.SDK_INT >= 25
-                    && new File(fixtures,"dv.mp4").isFile() && new File(fixtures,"da.mp4").isFile()) {
+            if (android.os.Build.VERSION.SDK_INT >= 25) {
+                check(new File(fixtures,"dv.mp4").isFile() && new File(fixtures,"da.mp4").isFile(),
+                        "Missing required split fixtures");
                 runDash(baseline);
-            } else line("dash_cache NOT_RUN: requires API25+ and both split fixtures");
+            } else {
+                evidence("dash-cache","NOT_RUN_API_LT25");
+            }
             line("SUMMARY suite="+suite+" all cases observed");
         } finally {
             stop();
@@ -457,6 +500,7 @@ public final class DownloadCacheAcceptance {
     private enum Mode {NORMAL,NO_TAG,WRONG206,CHANGED}
     private static final class Hit {
         final String range,ifRange;
+        final AtomicLong served=new AtomicLong();
         final long offset;
         final int stage;
         final boolean audio;
@@ -509,7 +553,8 @@ public final class DownloadCacheAcceptance {
                 }
                 int stage=phase.get(), nth=0;
                 for(Hit hit:gets)if(hit.audio==sound)nth++;
-                gets.add(new Hit(range,ifRange,offset,stage,sound));
+                Hit request=new Hit(range,ifRange,offset,stage,sound);
+                gets.add(request);
                 OutputStream out=peer.getOutputStream();
                 // On first attempt, deliberately lose the body midway. A bounded in-worker retry
                 // may try again; keep the origin offline until the service actually stops.
@@ -533,7 +578,7 @@ public final class DownloadCacheAcceptance {
                     while(budget>0){
                         int n=f.read(buf,0,(int)Math.min(buf.length,budget));
                         if(n<0)break;
-                        out.write(buf,0,n);sent.addAndGet(n);if(!sound)sentVideo.addAndGet(n);budget-=n;
+                        out.write(buf,0,n);request.served.addAndGet(n);sent.addAndGet(n);if(!sound)sentVideo.addAndGet(n);budget-=n;
                     }
                     out.flush();
                 }
