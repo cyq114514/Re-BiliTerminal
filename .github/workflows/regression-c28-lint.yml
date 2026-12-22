@@ -1,0 +1,37 @@
+name: Offline regression - Android lint
+on:
+  push:
+    branches: [test/regression-c28c78a2]
+    paths: [.github/workflows/regression-c28-lint.yml]
+concurrency:
+  group: regression-c28-lint
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          test "$(git rev-parse HEAD^)" = c28c78a25934e02f712fb3642e49658c6d519606
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude).github/workflows/regression-c28-lint.yml'
+          test ! -e local.properties
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: bash scripts/ci-prepare-sdk.sh
+      - run: ./gradlew :app:lintDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lint-debug
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: error
+          retention-days: 7
