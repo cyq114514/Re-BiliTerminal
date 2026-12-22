@@ -2,6 +2,8 @@
 
 `scripts/summarize-tests.py DIR` reads all `DIR/TEST-*.xml`; `scripts/ui/make-report.py --report-dir DIR --device-id ID` reads `DIR/TEST-ui-smoke.xml`. They support the repository's Gradle and on-device UiReportListener JUnit XML: one suite, a suite wrapper, or multiple nested suites. Counts are derived from concrete, uniquely identified `classname#name` entries and checked against declared aggregates. They reject missing, malformed, truncated, duplicate, all-empty and all-skipped evidence. A report cannot detect a wholly absent class or method without a contract naming it.
 
+**Testcase status:** Gradle and UiReportListener normally omit the optional `status` attribute: no outcome node means passed; `<failure/>`, `<error/>` or `<skipped/>` describes the respective non-pass result. When `status` is supplied its declared verdict must match that structure. Accepted spellings (case-insensitive, trimmed) are `pass/passed/success`, `fail/failed/failure`, `error`, and `skip/skipped/ignored/disabled/notrun/notexecuted`. A bare `failed` or `notexecuted` is not an execution; a conflicting, blank, or unfamiliar status (including ambiguous `run`) invalidates the evidence. A valid skip still needs the required lane’s exact allowance.
+
 ## Optional lane contract
 
 Pass `--contract PATH` to either command. The manifest is for **one selected device/lane**; choose its path from trusted CI configuration, not a file provided by a test run. For example:
