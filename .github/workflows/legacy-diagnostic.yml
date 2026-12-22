@@ -7,7 +7,7 @@ permissions:
   actions: read
 concurrency: legacy-compat-diagnosis
 env:
-  BASE: 8a6855db8b86c4e5b5fd4ebc11ead9cf2c3cb45c
+  BASE: a64f63aade6164c82e4b85388884b145fd73b9ea
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -52,77 +52,76 @@ jobs:
           path: app/build/reports/lint-results-debug.*
           retention-days: 10
           if-no-files-found: error
-  build:
+  wear:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BASE }}
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '17', cache: gradle}
-      - run: bash scripts/ci-prepare-sdk.sh
-      - run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$BASE"
-          test ! -e local.properties
-          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
-          beforeSettings { settings ->
-            settings.pluginManagement.repositories {
-              google()
-              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-            }
-          }
-          INIT
-          ./gradlew -I "$RUNNER_TEMP/central.gradle" -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
-          mkdir pairs
-          cp app/build/outputs/apk/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
-          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
-      - uses: actions/upload-artifact@v4
-        with: {name: pair, path: pairs/, retention-days: 7}
-  resources:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 24
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        api: [19, 21, 28]
+        include:
+          - {lane: compat-28-square, sha: 8a6855db8b86c4e5b5fd4ebc11ead9cf2c3cb45c, run: 51037302169}
+          - {lane: probes-28-square, sha: a64f63aade6164c82e4b85388884b145fd73b9ea, run: 51038342178}
+          - {lane: probes-28-round, sha: a64f63aade6164c82e4b85388884b145fd73b9ea, run: 51038342178}
+          - {lane: probes-30-round, sha: a64f63aade6164c82e4b85388884b145fd73b9ea, run: 51038342178}
+    env:
+      BASE: ${{ matrix.sha }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {persist-credentials: false, ref: "${{ env.BASE }}", path: code}
+        with: {persist-credentials: false, ref: "${{ matrix.sha }}", path: code}
       - uses: actions/download-artifact@v4
-        with: {name: pair, path: code/pairs}
+        with:
+          name: ${{ matrix.run == 51037302169 && 'pair' || 'Re-BiliTerminal-debug' }}
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          path: ak
       - run: |
+          set -euo pipefail
           cp -r scripts/compat-qa code/scripts/
           cd code
           test "$(git rev-parse HEAD)" = "$BASE"
-          timeout 1200 bash scripts/compat-qa/host.sh compat-${{ matrix.api }}
+          if [[ ${{ matrix.run }} == 51037302169 ]]; then
+            cp -r ../ak pairs
+          else
+            mkdir pairs
+            cp ../ak/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
+            (cd pairs && sha256sum *.apk | tee SHA256SUMS)
+          fi
+          timeout 1300 bash scripts/compat-qa/host.sh ${{ matrix.lane }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: resources-${{ matrix.api }}
+          name: evidence-${{ matrix.lane }}
           path: |
             code/isolation.txt
             code/results/
-          retention-days: 7
-  namespace-control:
+            code/pairs/SHA256SUMS
+          retention-days: 10
+  before-badge:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: 06e69fb17e54722a521fb78d32397894e1dd8182
+          path: code
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, ref: "${{ env.BASE }}", path: after}
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, path: harness}
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '17', cache: gradle}
-      - run: bash scripts/ci-prepare-sdk.sh
+      - run: cd code && bash scripts/ci-prepare-sdk.sh
       - run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd code
+          test "$(git rev-parse HEAD)" = 06e69fb17e54722a521fb78d32397894e1dd8182
+          m=app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/MenuBadgeRefreshTest.java
+          cp "../after/$m" "$m"
+          git diff --exit-code -- app/src/main
+          cp -r ../harness/scripts/compat-qa scripts/
           test ! -e local.properties
           cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
           beforeSettings { settings ->
@@ -132,16 +131,8 @@ jobs:
             }
           }
           INIT
-          ./gradlew -I "$RUNNER_TEMP/central.gradle" -PmySpaceGridTest :app:assembleDebug :app:assembleDebugAndroidTest
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
           mkdir pairs
           cp app/build/outputs/apk/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
           (cd pairs && sha256sum *.apk | tee SHA256SUMS)
-          BASE=06e69fb17e54722a521fb78d32397894e1dd8182 timeout 1150 bash scripts/compat-qa/host.sh myspace-19
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: namespace-control
-          path: |
-            isolation.txt
-            myspace-evidence/
-          retention-days: 7
+          BASE=06e69fb17e54722a521fb78d32397894e1dd8182 timeout 1050 bash scripts/compat-qa/host.sh before-28-square
