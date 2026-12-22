@@ -1,5 +1,4 @@
 """python3 scripts/dash-core-qa/test_player_evidence.py (Python stdlib and ffmpeg)."""
-import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -46,36 +45,25 @@ class MetricReport(unittest.TestCase):
                 f"PASS DASH-PIXELS lane={lane} api=21 observation=surface-pixel decoder=software fixture=320x180 "
                 f"p2WarmFixture={'true' if lane.startswith('p2') else 'false'} "+" ".join(
                 f"{k}={320 if k=='clockAdvanceMs' else (-1 if k=='rssBeforeKiB' else 100)}" for k in metrics.KEYS)+"\n")
-        self.meta={k:"example" for k in metrics.ENV_KEYS}
-    def extract(self,i=1):
-        return metrics.extract(self.root,21,"a"*40,f"{i}-1",self.meta)
+    def extract(self):
+        return metrics.extract(self.root, 21)
+
     def test_missing_duplicate_mislabeled_and_missing_counter_fail(self):
         p=self.root/"old.txt";s=p.read_text()
         for broken in ("",s+s,s.replace("lane=old","lane=p2"),s.replace("procCpuMs=","absent=")):
             p.write_text(broken)
             with self.assertRaises((ValueError,KeyError)): self.extract()
-    def test_matched_vs_unknown_profiles(self):
-        a=self.extract();b=self.extract(2)
-        for field in ("sdk","environment","fixtureSha256"):
-            changed=copy.deepcopy(b)
-            if field=="sdk": changed[field]=19
-            elif field=="environment": changed[field]["renderer"]="another"
-            else: changed[field]["video"]="b"*64
-            self.assertTrue(all(not c["metrics"] for c in metrics.compare([a],[changed])["comparisons"]))
-        b["environment"]=None
-        with self.assertRaises(ValueError): metrics.compare([a],[b])
-        with self.assertRaises(ValueError): metrics.compare([a],[a])
-        retry=copy.deepcopy(a); retry["run"]="1-2"
-        with self.assertRaises(ValueError): metrics.compare([a],[retry])
-    def test_repeated_lane_is_one_run_and_missing_rss_is_not_zero(self):
-        a,b=([self.extract(i) for i in grp] for grp in (range(1,6),range(6,11)))
-        out=metrics.compare(a,b)["comparisons"]
-        self.assertEqual(len(out),6)
-        for c in out:
-            self.assertEqual(c["baselineRuns"],5)
-            self.assertEqual(c["metrics"]["startPixelMs"]["delta"],0)
-            self.assertNotIn("rssBeforeKiB",c["metrics"])
-        self.assertTrue(all(c["status"]=="insufficient_matched_samples" for c in metrics.compare(a[:4],b)["comparisons"]))
+    def test_observations_only_no_shas_conclusions_or_comparisons(self):
+        report = self.extract()
+        self.assertEqual(report["provenance"], "local_files_unattested")
+        self.assertEqual(report["job_conclusion"], "not_verified")
+        self.assertFalse(report["comparison_eligible"])
+        self.assertNotIn("sha", report)
+        samples = report["samples"]
+        self.assertEqual([s["lane"] for s in samples].count("p2rapid"), 2)
+        for s in samples:
+            self.assertIsNone(s["values"]["rssBeforeKiB"])
+            self.assertEqual(s["values"]["clockAdvanceMs"], 320)
 
 
 if __name__=="__main__": unittest.main()
