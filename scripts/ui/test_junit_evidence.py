@@ -86,6 +86,23 @@ class JunitEvidenceCLI(unittest.TestCase):
         for extra in ("<broken", suite(PASS)):
             self.assertEqual(self.call("jvm", suite(PASS), additional=extra)[0], 2)
 
+    def test_failed_named_method_is_a_failed_gate_even_without_required_flag(self):
+        self.assertEqual(self.call("jvm", suite(FAIL), "--expect-method", "watch.Audio#gain"), (1, "FAIL"))
+
+    def test_unknown_counts_are_distinct_from_observed_skips(self):
+        self.call("ui", "<truncated")
+        status = json.loads((self.root / "status.json").read_text())
+        self.assertFalse(status["counts_known"])
+        self.assertFalse(status["evidence_valid"])
+        self.assertIn("未知", (self.root / "job-summary.md").read_text())
+        self.call("ui", suite(SKIP))
+        status = json.loads((self.root / "status.json").read_text())
+        self.assertTrue(status["counts_known"])
+        self.assertFalse(status["evidence_valid"])
+        self.assertEqual((status["tests"], status["skipped"], status["executed"]), (1, 1, 0))
+        self.call("jvm", "<truncated")
+        self.assertIn("未知", (self.root / "summary.md").read_text())
+
     def test_expected_method_in_class_must_actually_run(self):
         for kind in ("jvm","ui"):
             for xml in (suite(PASS), suite(PASS,SKIP)):

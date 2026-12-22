@@ -40,9 +40,11 @@ def main():
         frames = json.loads((rd / "diff" / "summary.json").read_text(encoding="utf-8"))
 
     cases, suite_time = {}, 0.0
+    parsed = False
     infra_reason = ""
     try:
         cases, suite_time = read_reports([rd / "TEST-ui-smoke.xml"])
+        parsed = True
         check_contract(cases, args, args.expect_class)
     except EvidenceError as exc:
         infra_reason = str(exc)
@@ -70,6 +72,10 @@ def main():
     diff_changed = [p["page"] for p in diff_pages if p.get("status") == "OK" and (p.get("diff_ratio") or 0) > 0]
 
     status = {
+        # Keep existing numeric fields for older consumers; they are not measurement
+        # results if counts_known is false. Human-facing reports say unknown in that case.
+        "counts_known": parsed,
+        "evidence_valid": parsed and not infra_reason and not args.instrumentation_exit,
         "device_id": args.device_id,
         "label": args.label,
         "api": args.api,
@@ -112,6 +118,10 @@ def main():
         f'<tr class="{"bad" if t["status"]=="FAIL" else ""}"><td>{esc(t["classname"])}</td>'
         f'<td>{esc(t["name"])}</td><td>{esc(t["status"])}</td><td>{esc(t["time"])}</td>'
         f'<td>{esc(t["message"])}</td></tr>' for t in tests)
+    stats = (f"tests={total} failures={failures} errors={errors} skipped={skipped} · {suite_time:.1f}s"
+             if parsed else "counts/time unknown: incomplete XML")
+    md_stats = (f"用例 {total}，失败 {failures}，错误 {errors}，跳过 {skipped}" if parsed
+                else "用例数、失败、错误、跳过及耗时未知（证据不完整）")
     doc = f"""<!doctype html><html lang="zh"><meta charset="utf-8">
 <title>UI 冒烟 · {esc(args.device_id)} · {esc(result)}</title>
 <style>
@@ -122,7 +132,7 @@ figure{{display:inline-block;margin:6px;width:220px;vertical-align:top}} img{{ma
 code{{background:#222;padding:2px 4px}}
 </style>
 <h1>UI 冒烟 · {esc(args.label)} ({esc(args.device_id)})</h1>
-<p class="{'ok' if result=='PASS' else 'bad'}"><b>{esc(result)}</b> · tests={total} failures={failures} errors={errors} skipped={skipped} · {suite_time:.1f}s</p>
+<p class="{'ok' if result=='PASS' else 'bad'}"><b>{esc(result)}</b> · {stats}</p>
 {f"<p>{esc(infra_reason)}</p>" if infra_reason else ""}
 <p>API {esc(args.api)} · model {esc(device.get('model'))} · sdk {esc(device.get('sdk'))} · {esc(device.get('wm_size'))} / {esc(device.get('wm_density'))} · commit <code>{esc(args.commit[:7])}</code> · <a href="{esc(args.run_url)}">run</a></p>
 <h2>用例</h2><table><tr><th>class</th><th>case</th><th>status</th><th>time</th><th>message</th></tr>{test_rows}</table>
@@ -134,7 +144,7 @@ code{{background:#222;padding:2px 4px}}
 
     md = [f"## UI 冒烟 · {args.label} ({args.device_id})",
           "",
-          f"- 结果：**{result}**；用例 {total}，失败 {failures}，错误 {errors}，跳过 {skipped}",
+          f"- 结果：**{result}**；{md_stats}",
           f"- 设备：API {args.api}，model {device.get('model','?')}，{device.get('wm_size','?')} @ {device.get('wm_density','?')}",
           f"- 截图：{len(screenshots)} 张；视觉差异：{len(diff_changed)} 页有像素变化，{len(diff_missing)} 页缺基线",
           f"- run：{args.run_url}"]
@@ -147,7 +157,7 @@ code{{background:#222;padding:2px 4px}}
             if t["status"] == "FAIL":
                 md.append(f"- `{t['classname']}#{t['name']}`：{t['message']}")
     (rd / "job-summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
-    print(f"report: {result} tests={total} failures={failures} screenshots={len(screenshots)}")
+    print(f"report: {result} {stats} screenshots={len(screenshots)}")
     if infra_reason:
         print(infra_reason)
     return 0 if result == "PASS" else (2 if result == "INFRA_FAILED" else 1)
