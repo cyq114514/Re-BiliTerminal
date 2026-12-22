@@ -1,0 +1,139 @@
+name: Read candidate evidence and check unresolved Wear 28 cases
+on:
+  push:
+    branches: [test/regression-06e69fb1]
+    paths: [.github/workflows/regression-06.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: regression-06
+  cancel-in-progress: false
+env:
+  BASE: 06e69fb17e54722a521fb78d32397894e1dd8182
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51019967970
+          pattern: ui-report-*
+          path: data/51019967970
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51022319598
+          pattern: ui-report-*
+          path: data/51022319598
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51023834749
+          pattern: ui-report-*
+          path: data/51023834749
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51026114871
+          pattern: ui-report-*
+          path: data/51026114871
+      - name: Inspect actual device test names and skips
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, xml.etree.ElementTree as ET
+          reports=sorted(Path('data').glob('*/*/status.json'))
+          for f in reports:
+              d=json.loads(f.read_text())
+              run=f.parts[1]
+              device=d['device_id']
+              print('QA_REVIEW',run,device,d['commit'],d['tests'],d['failures'],d['errors'],d['skipped'],len(d['screenshots']))
+              tests=list(ET.parse(next(f.parent.rglob('TEST-ui-smoke.xml'))).iter('testcase'))
+              for t in tests:
+                  print('QA_CASE',run,device,t.get('classname').split('.')[-1],t.get('name'),','.join(x.tag for x in t) or 'pass')
+              assert len(tests)==d['tests']
+          assert len(reports)==8
+          PY
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 06e69fb17e54722a521fb78d32397894e1dd8182
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - run: bash scripts/ci-prepare-sdk.sh
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test ! -e local.properties
+          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              google()
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          INIT
+          ./gradlew -I "$RUNNER_TEMP/central.gradle" :app:lintDebug
+      - name: Read lint counts and locations
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET, collections
+          data=ET.parse('app/build/reports/lint-results-debug.xml').findall('issue')
+          print('INSPECT lint',collections.Counter(i.get('severity') for i in data))
+          for item in data:
+              if item.get('severity') in {'Fatal','Error'}:
+                  loc=item.find('location')
+                  print('INSPECT error',item.get('id'),loc.get('file').split('/Re-BiliTerminal/')[-1],loc.get('line'))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: main-lint
+          path: app/build/reports/lint-results-debug.*
+          retention-days: 10
+          if-no-files-found: error
+  focus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    name: ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [focus-28-round, focus-28-square, nickname-28-square]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51026114871
+          name: Re-BiliTerminal-debug
+          path: apk
+      - name: Use exact main APK pair and check test branch scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          git diff --exit-code "$BASE" HEAD -- . ':(exclude).github/workflows/regression-06.yml' ':(exclude)scripts/regression-06/*'
+          mkdir pairs
+          cp apk/debug/app-debug.apk apk/androidTest/debug/app-debug-androidTest.apk pairs/
+          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
+          timeout 1100 bash scripts/regression-06/host.sh "${{ matrix.lane }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.lane }}
+          retention-days: 10
+          if-no-files-found: error
+          path: |
+            isolation.txt
+            pairs/SHA256SUMS
+            results/
+            ui-report/device-info.json
