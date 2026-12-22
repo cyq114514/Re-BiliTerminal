@@ -72,9 +72,9 @@ def cohort(reports):
     seen = set()
     grouped = collections.defaultdict(list)
     for r in reports:
-        identity = (r["run"], r["sdk"])
+        identity = (r["run"].split("-")[0], r["sdk"])
         if identity in seen:
-            raise ValueError("duplicate run/attempt/SDK")
+            raise ValueError("duplicate run ID/SDK (retries are not independent runs)")
         seen.add(identity)
         meta = env_meta(r["environment"])
         if r["schema"] != 1 or meta is None:
@@ -93,7 +93,7 @@ def cohort(reports):
 def compare(base, candidate):
     if len({r["sha"] for r in base}) != 1 or len({r["sha"] for r in candidate}) != 1:
         raise ValueError("do not pool different commits within a cohort")
-    if {r["run"] for r in base} & {r["run"] for r in candidate}:
+    if {r["run"].split("-")[0] for r in base} & {r["run"].split("-")[0] for r in candidate}:
         raise ValueError("baseline and candidate are not independent runs")
     a, b = cohort(base), cohort(candidate)
     result = []

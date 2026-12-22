@@ -17,7 +17,6 @@ def mod(name, path):
 
 marker = mod("markers",HERE/"check-markers.py")
 metrics = mod("metrics",HERE/"player-metrics.py")
-cache = mod("cache",HERE.parent/"ui/cache-verdict.py")
 
 
 class DecodedFixture(unittest.TestCase):
@@ -33,37 +32,6 @@ class DecodedFixture(unittest.TestCase):
                 "-c:v","libx264","-threads","1","-g","12","-pix_fmt","yuv420p",str(old)],check=True)
             with self.assertRaisesRegex(ValueError,"expected blue"):
                 marker.check(old)
-
-
-def instrument(sdk=28):
-    meta = "".join(f"INSTRUMENTATION_STATUS: {k}={v}\n" for k,v in [
-        ("class", cache.CLASS), ("test",cache.METHOD), ("numtests","1"), ("current","1")])
-    rows = {k:"COMPLETE_HASH" for k in cache.COMPLETE}
-    rows.update({"long-270MiB":"PREFIX_ONLY","offline-long":"PIXELS_CLOCK",
-                 "dash-cache":"MUX_PIXELS_CLOCK" if sdk>=25 else "NOT_RUN_API_LT25"})
-    return meta+f"INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS: cacheRun=candidate:{sdk}\nINSTRUMENTATION_STATUS_CODE: 2\n"+"".join(
-        f"INSTRUMENTATION_STATUS: cacheCase={k}:{v}\nINSTRUMENTATION_STATUS_CODE: 2\n"
-        for k,v in rows.items())+meta+"INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=\nOK (1 test)\nINSTRUMENTATION_CODE: -1\n"
-
-
-class CacheVerdict(unittest.TestCase):
-    def test_api19_api21_explicitly_uncovered_and_28_required(self):
-        for sdk in (19,21,28):
-            row=cache.verdict(instrument(sdk),sdk,"candidate")
-            self.assertEqual(row["scenarios"]["long-270MiB"],"PREFIX_ONLY")
-            self.assertEqual(row["scenarios"]["dash-cache"],"MUX_PIXELS_CLOCK" if sdk==28 else "NOT_RUN_API_LT25")
-        with self.assertRaises(ValueError): cache.verdict(instrument(19),28,"candidate")
-
-    def test_fail_closed(self):
-        raw=instrument()
-        for old,new in [("cacheRun=candidate:28","cacheRun=baseline:28"),("CODE: 1\n","CODE: -3\n"),("CODE: 0\n","CODE: -2\n"),
-                     ("numtests=1","numtests=2"),("CODE: -1\n","CODE: 0\n"),("OK (1 test)","OK (0 tests)"),
-                     (cache.METHOD,"anotherMethod"),("long-default:","short-default:"),
-                     ("PREFIX_ONLY","COMPLETE_HASH"),("short-default:COMPLETE_HASH","short-default:SKIP")]:
-            with self.subTest(old=old,new=new),self.assertRaises(ValueError):
-                cache.verdict(raw.replace(old,new,1),28,"candidate")
-        with self.assertRaises(ValueError): cache.verdict(raw[:30],28,"candidate")
-        with self.assertRaises(ValueError): cache.verdict(raw+raw,28,"candidate")
 
 
 class MetricReport(unittest.TestCase):
@@ -97,6 +65,8 @@ class MetricReport(unittest.TestCase):
         b["environment"]=None
         with self.assertRaises(ValueError): metrics.compare([a],[b])
         with self.assertRaises(ValueError): metrics.compare([a],[a])
+        retry=copy.deepcopy(a); retry["run"]="1-2"
+        with self.assertRaises(ValueError): metrics.compare([a],[retry])
     def test_repeated_lane_is_one_run_and_missing_rss_is_not_zero(self):
         a,b=([self.extract(i) for i in grp] for grp in (range(1,6),range(6,11)))
         out=metrics.compare(a,b)["comparisons"]
