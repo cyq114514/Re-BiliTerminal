@@ -1,90 +1,84 @@
-name: Offline loading timing controls
+name: Collect offline UI reports
 on:
   push:
     branches: [test/legacy-compat-evidence]
 permissions:
   contents: read
   actions: read
-concurrency: legacy-compat-diagnosis
-env:
-  BASE: a64f63aade6164c82e4b85388884b145fd73b9ea
+concurrency: legacy-ui-reports
 jobs:
-  wear:
+  collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {lane: timeout-28-square, sha: a64f63aade6164c82e4b85388884b145fd73b9ea, run: 51038342178}
-    env:
-      BASE: ${{ matrix.sha }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false, ref: "${{ matrix.sha }}", path: code}
-      - uses: actions/download-artifact@v4
-        with:
-          name: ${{ matrix.run == 51037302169 && 'pair' || 'Re-BiliTerminal-debug' }}
-          github-token: ${{ github.token }}
-          run-id: ${{ matrix.run }}
-          path: ak
-      - run: |
-          set -euo pipefail
-          cp -r scripts/compat-qa code/scripts/
-          cd code
-          test "$(git rev-parse HEAD)" = "$BASE"
-          if [[ ${{ matrix.run }} == 51037302169 ]]; then
-            cp -r ../ak pairs
-          else
-            mkdir pairs
-            cp ../ak/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
-            (cd pairs && sha256sum *.apk | tee SHA256SUMS)
-          fi
-          timeout 1300 bash scripts/compat-qa/host.sh ${{ matrix.lane }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: evidence-${{ matrix.lane }}
-          path: |
-            code/isolation.txt
-            code/results/
-            code/pairs/SHA256SUMS
-          retention-days: 10
-  namespace-control:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '17', cache: gradle}
-      - run: bash scripts/ci-prepare-sdk.sh
-      - run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test ! -e local.properties
-          cat > "$RUNNER_TEMP/central.gradle" <<'INIT'
-          beforeSettings { settings ->
-            settings.pluginManagement.repositories {
-              google()
-              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-            }
-          }
-          INIT
-          ./gradlew -I "$RUNNER_TEMP/central.gradle" -PmySpaceGridTest :app:assembleDebug :app:assembleDebugAndroidTest
-          mkdir pairs
-          cp app/build/outputs/apk/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk} pairs/
-          (cd pairs && sha256sum *.apk | tee SHA256SUMS)
-          BASE=06e69fb17e54722a521fb78d32397894e1dd8182 timeout 1150 bash scripts/compat-qa/host.sh myspace-19
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - uses: actions/download-artifact@v4
         with:
-          name: namespace-control
+          github-token: ${{ github.token }}
+          run-id: 51037142595
+          pattern: ui-report-*
+          path: data/51037142595
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51038342178
+          pattern: ui-report-*
+          path: data/51038342178
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51038342142
+          pattern: recommend-cards-*
+          path: data/51038342142
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51038342392
+          pattern: myspace-*
+          path: data/51038342392
+      - name: Read test results and allowlisted offline screenshots
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, xml.etree.ElementTree as ET,base64,hashlib
+          reports=sorted(Path('data').glob('*/*/status.json'))
+          for f in reports:
+              d=json.loads(f.read_text())
+              run=f.parts[1]
+              device=d['device_id']
+              print('QA_REVIEW',run,device,d['commit'],d['tests'],d['failures'],d['errors'],d['skipped'],len(d['screenshots']))
+              tests=list(ET.parse(next(f.parent.rglob('TEST-ui-smoke.xml'))).iter('testcase'))
+              for t in tests:
+                  print('QA_CASE',run,device,t.get('classname').split('.')[-1],t.get('name'),','.join(x.tag for x in t) or 'pass')
+                  for x in t:
+                      if x.tag in ('failure','error'):
+                          message=x.get('message','') + ' ' + (x.text or '')
+                          print('QA_FAIL',run,device,t.get('name'),message.replace('\n',' ')[:700])
+              assert len(tests)==d['tests']
+              for log in f.parent.rglob('*.txt'):
+                  if 'logcat' not in str(log):continue
+                  for line in log.read_text(errors='replace').splitlines():
+                      if 'WearProbe' in line and ('quality target=' in line or 'quality request' in line or 'feed t=' in line):print('QA_TRACE',run,device,line[:240])
+          assert len(reports)==4
+          for f in sorted(Path('data').glob('*/*/*.png')):
+              if f.name not in ('100.png','150.png','180.png','180-1.png','180-2.png'):continue
+              assert f.stat().st_size<120000
+              name=f.parent.name
+              raw=f.read_bytes()
+              assert raw.startswith(b'\x89PNG')
+              print('SHOT',name,f.name,hashlib.sha256(raw).hexdigest())
+              data=base64.b64encode(raw).decode()
+              for i in range(0,len(data),3600):print('PNG',name,f.name,i,data[i:i+3600])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-xml
           path: |
-            isolation.txt
-            myspace-evidence/
+            data/*/*/status.json
+            data/*/*/TEST-ui-smoke.xml
+            data/*/*/ui-report/TEST-ui-smoke.xml
           retention-days: 7
+          if-no-files-found: error
