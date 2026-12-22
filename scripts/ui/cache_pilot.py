@@ -29,6 +29,8 @@ TESTS = ("service/Download", "service/dashqa/")
 METHOD = JAVA.replace("/", ".") + "service.DownloadCacheAcceptanceDeviceTest#realServicePersistsValidatedRangesAndRendersLongOfflineFile"
 HASH_CASES = ("short-default", "long-default", "long-explicit-on", "long-explicit-off",
               "long-no-validator", "long-wrong206", "long-changed-representation")
+# A complete hash also occurs after a fallback/redownload; it is not a resume witness.
+NORMAL_RESUME = ("long-default", "long-explicit-on", "short-default")
 EXPECTED = {**dict.fromkeys(HASH_CASES, "COMPLETE_HASH"), "long-270MiB": "PREFIX_ONLY",
             "offline-long": "PIXELS_CLOCK", "dash-cache": "MUX_PIXELS_CLOCK"}
 
@@ -62,7 +64,11 @@ def verified(data):
             type(data.get("executed_methods")) is not int or data["executed_methods"] != 1 or
             data.get("scenarios") != EXPECTED):
         raise ValueError("no complete API26 candidate verdict")
-    return EXPECTED
+    witnessed = data.get("verified_normal_resume")
+    if (not isinstance(witnessed, list) or len(witnessed) != len(NORMAL_RESUME) or
+            not all(isinstance(x, str) for x in witnessed) or set(witnessed) != set(NORMAL_RESUME)):
+        raise ValueError("missing, duplicate or unexpected normal-resume witness")
+    return EXPECTED, list(NORMAL_RESUME)  # reconstruct from the independent allowlist
 
 
 def build_subject(env, directory):
@@ -129,15 +135,17 @@ def report(env, directory):
     if env.get("EMULATOR_OUTCOME") == "success" and "verified_build" in payload:
         try:
             raw = Path(env["PILOT_VERDICT"]).read_text(encoding="utf-8")
-            scenarios = verified(json.loads(raw))
+            scenarios, resumed = verified(json.loads(raw))
         except (KeyError, OSError, ValueError):
             pass
         else:
-            payload.update(status="PASS", measured_sdk=26, executed_methods=[METHOD], scenarios=scenarios)
+            payload.update(status="PASS", measured_sdk=26, executed_methods=[METHOD], scenarios=scenarios,
+                           verified_normal_resume=resumed)
     # Exact terminal event codes only (the parser already redacts remote details).
     trace = Path(env.get("PILOT_TRACE", ""))
     allowed = set()
     allowed.update("case " + k + " " + v for k, v in EXPECTED.items())
+    allowed.update("resume " + name for name in payload.get("verified_normal_resume", ()))
     allowed.update(("device-suite candidate:26",
                     "INSTRUMENTATION_FAILED failure-detail-redacted", "INSTRUMENTATION_ABORTED failure-detail-redacted"))
     logs = []
@@ -160,7 +168,8 @@ def report(env, directory):
         print("## API26 cache pilot · " + payload["status"], file=summary)
         print(f"Tested `{subject['GITHUB_SHA']}`; elapsed from checkout: {elapsed}s. ", file=summary)
         if payload["status"] == "PASS":
-            print(f"1 method; seven complete-hash cases; 270 MiB is **prefix only**, not a completed download. "
+            print("1 method; seven complete-hash cases; three independently witnessed suffix resumes "
+                  "(short-default, long-default, long-explicit-on). 270 MiB is **prefix only**, not a completed download. "
                   "Offline playback pixels/clock and muxed DASH pixels/clock verified (synthetic media).", file=summary)
         else:
             print("No validated terminal success. Inspect failed Actions step and redacted protocol events; "

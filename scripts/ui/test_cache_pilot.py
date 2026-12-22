@@ -67,6 +67,24 @@ class CachePilotTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pilot.build_subject(dict(env, GITHUB_SHA="0" * 40), tmp)
 
+    def test_real_protocol_parser_output_is_accepted_only_for_candidate_witnesses(self):
+        # Synthetic protocol tests the wiring, not a replacement for an emulator run.
+        from test_cache_verdict import instrument
+        parser = Path(__file__).with_name("cache-verdict.py")
+        raw = instrument(26, "candidate")
+        def parse(text, suite):
+            return subprocess.run([sys.executable, "-B", str(parser), "26", suite],
+                                  input=text, capture_output=True, text=True)
+        success = parse(raw, "candidate")
+        self.assertEqual(0, success.returncode)
+        self.assertEqual((pilot.EXPECTED, list(pilot.NORMAL_RESUME)), pilot.verified(json.loads(success.stdout)))
+        missing = raw.replace("INSTRUMENTATION_STATUS: cacheResume=long-default\nINSTRUMENTATION_STATUS_CODE: 2\n", "")
+        self.assertNotEqual(0, parse(missing, "candidate").returncode)
+        baseline = parse(instrument(26, "baseline"), "baseline")
+        self.assertEqual(0, baseline.returncode)
+        with self.assertRaises(ValueError):
+            pilot.verified(json.loads(baseline.stdout))
+
     def test_terminal_positive_and_fail_closed_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -82,9 +100,10 @@ class CachePilotTests(unittest.TestCase):
             measured = pilot.build_subject(env, root)
             receipt = root / "ci-debug-subject.json"
             receipt.write_text(json.dumps(measured))
-            positive = dict(sdk=26, suite="candidate", executed_methods=1, scenarios=pilot.EXPECTED.copy())
-            trace = ["device-suite candidate:26","case offline-long PIXELS_CLOCK","INSTRUMENTATION_CODE: -1"]
-            (root/"trace").write_text("UNFILTERED_DATA\n"+json.dumps({"cache_protocol":trace+["UNFILTERED_DATA"]})+"\n")
+            positive = dict(sdk=26, suite="candidate", executed_methods=1, scenarios=pilot.EXPECTED.copy(),
+                            verified_normal_resume=list(reversed(pilot.NORMAL_RESUME)))
+            trace = ["device-suite candidate:26","case offline-long PIXELS_CLOCK","resume long-default","INSTRUMENTATION_CODE: -1"]
+            (root/"trace").write_text("UNFILTERED_DATA\n"+json.dumps({"cache_protocol":trace+["UNFILTERED_DATA", "resume long-wrong206", "resume UNFILTERED_DATA"]})+"\n")
             def evidence(rc):
                 self.assertEqual(rc, pilot.report(env, root))
                 artifact = (root/"evidence.json").read_text(encoding="utf-8")
@@ -94,13 +113,22 @@ class CachePilotTests(unittest.TestCase):
             got=evidence(0)
             self.assertEqual(measured, got["verified_build"])
             self.assertEqual(trace, got["protocol_events"])
+            self.assertEqual(list(pilot.NORMAL_RESUME),got["verified_normal_resume"])
             self.assertEqual([pilot.METHOD], got["executed_methods"])
             self.assertEqual("PREFIX_ONLY",got["scenarios"]["long-270MiB"])
-            for invalid in (dict(positive, sdk=19), dict(positive, suite="baseline"),
+            for invalid in ({k:v for k,v in positive.items() if k!="verified_normal_resume"},
+                            dict(positive, verified_normal_resume=["long-default","short-default"]),
+                            dict(positive, verified_normal_resume=["long-default","short-default","short-default"]),
+                            dict(positive, verified_normal_resume=["long-default","long-wrong206","short-default"]),
+                            dict(positive, verified_normal_resume=["long-default",{},"short-default"]),
+                            dict(positive, sdk=19), dict(positive, suite="baseline"),
                             dict(positive, executed_methods=True), dict(positive, scenarios={}),
                             dict(positive, scenarios=dict(pilot.EXPECTED, **{"long-270MiB":"COMPLETE_HASH"}))):
                 (root/"verdict").write_text(json.dumps(invalid))
-                self.assertIsNone(evidence(1)["executed_methods"])
+                rejected = evidence(1)
+                self.assertIsNone(rejected["executed_methods"])
+                self.assertNotIn("verified_normal_resume", rejected)
+                self.assertFalse(any(evt.startswith("resume ") for evt in rejected["protocol_events"]))
             (root/"verdict").write_text(json.dumps(positive))
             for outcome in ("failure","cancelled","skipped"):
                 env["EMULATOR_OUTCOME"]=outcome
@@ -117,7 +145,8 @@ class CachePilotTests(unittest.TestCase):
             for name in ("debug/app-debug.apk", "androidTest/debug/app-debug-androidTest.apk"):
                 p=root/name; p.parent.mkdir(parents=True); p.write_bytes(b"fixture")
             good = pilot.build_subject(env, tmp)
-            (root/"verdict").write_text(json.dumps(dict(sdk=26,suite="candidate",executed_methods=1,scenarios=pilot.EXPECTED)))
+            (root/"verdict").write_text(json.dumps(dict(sdk=26,suite="candidate",executed_methods=1,scenarios=pilot.EXPECTED,
+                                                       verified_normal_resume=list(pilot.NORMAL_RESUME))))
             receipt = root/"ci-debug-subject.json"
             for raw in (json.dumps(dict(good, extra_field="FORBIDDEN_MARKER")), "not-json FORBIDDEN_MARKER",
                         '{"tree":"FORBIDDEN_MARKER",'+json.dumps(good)[1:], json.dumps(dict(good, schema=True))):
