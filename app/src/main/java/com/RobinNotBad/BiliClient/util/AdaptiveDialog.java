@@ -89,6 +89,7 @@ public final class AdaptiveDialog {
                 SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.DIALOG_CANCEL_ON_TOUCH_OUTSIDE, true);
         private String[] items;
         private boolean plainItems;
+        private boolean compactControlTitle;
         private ChoiceAdapter choiceAdapter;
         private int checkedIndex = -1;
         private DialogInterface.OnClickListener itemPickListener;
@@ -146,6 +147,12 @@ public final class AdaptiveDialog {
                 if (parent != null) parent.removeView(view);
                 customContainer.addView(view);
             }
+            return this;
+        }
+
+        /** Only opt in for a custom touch control which needs a real viewport even at very high zoom. */
+        Builder allowScrollingControlTitle(boolean allow) {
+            this.compactControlTitle = allow;
             return this;
         }
 
@@ -386,19 +393,27 @@ public final class AdaptiveDialog {
             // 借用固定标题的高度，收起装饰留白，但保留常驻取消/关闭按钮。
             int initialSpace = maxHeight - chromeHeight - contentMarginTop;
             boolean compactChoice = listMode && !plainItems && initialSpace < dp(68);
-            if (compactChoice) {
+            boolean compactControl = compactControlTitle && !listMode && customContainer.getChildCount() > 0
+                    && (message == null || message.length() == 0) && initialSpace < dp(68);
+            if (compactChoice || compactControl) {
                 int gap = dp(2);
                 root.setPadding(gap, gap, gap, gap);
                 View column = (View) titleView.getParent();
                 column.setPadding(dp(6), gap, dp(6), gap);
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
-                    // API 19/20 的兼容阴影在卡片内部占高度。只在小窗单选上去掉它，
+                    // API 19/20 的兼容阴影在卡片内部占高度。只在小窗单选 / 显式需要滑动控件的弹窗去掉它，
                     // 给列表让位；保留圆角安全留白、描边和取消按钮原有触控高度。
                     MaterialCardView card = root.findViewById(R.id.dialog_card);
                     card.setCardElevation(0f);
                     card.setMaxCardElevation(0f);
                 }
-                choiceAdapter.useCompactRows(titleView.getVisibility() == View.VISIBLE ? title : null);
+                if (compactChoice) {
+                    choiceAdapter.useCompactRows(titleView.getVisibility() == View.VISIBLE ? title : null);
+                } else {
+                    // Keep the heading but let it scroll rather than squeeze a slider down to one pixel.
+                    messageView.setText(title);
+                    messageView.setVisibility(title == null || title.length() == 0 ? View.GONE : View.VISIBLE);
+                }
                 titleView.setVisibility(View.GONE);
                 root.measure(exactly(maxWidth), unspecified());
                 chromeHeight = root.getMeasuredHeight();

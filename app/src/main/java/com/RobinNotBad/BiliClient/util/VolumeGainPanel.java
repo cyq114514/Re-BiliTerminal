@@ -119,6 +119,7 @@ public final class VolumeGainPanel {
 
         Dialog dialog = new AdaptiveDialog.Builder(activity)
                 .setTitle(title)
+                .allowScrollingControlTitle(fineControl)
                 .setView(box)
                 .setPositiveButton("完成", (d, which) -> {
                 })

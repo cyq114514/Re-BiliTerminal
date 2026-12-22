@@ -8,7 +8,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
@@ -17,6 +19,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.Api28DebugWarning;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
 import com.RobinNotBad.BiliClient.model.AudioSong;
 import com.RobinNotBad.BiliClient.model.MusicQueue;
@@ -74,9 +77,57 @@ final class AudioGainDeviceChecks {
         finally { ev.recycle(); }
     }
 
+    /** Offline diagnostic only: capture focused window identity, never whole dumps or node text. */
+    private static String focusOwner(Instrumentation inst, View target) {
+        StringBuilder result = new StringBuilder();
+        AccessibilityNodeInfo active = inst.getUiAutomation().getRootInActiveWindow();
+        if (active != null) {
+            try {
+                Rect bounds = new Rect(); active.getBoundsInScreen(bounds);
+                result.append(" active=").append(active.getPackageName()).append("/")
+                        .append(active.getClassName()).append(" bounds=").append(bounds.toShortString());
+            } finally { active.recycle(); }
+        }
+        int[] xy = new int[2]; target.getLocationOnScreen(xy);
+        result.append(" targetXY=").append(xy[0]).append(",").append(xy[1])
+                .append(" size=").append(target.getWidth()).append("x").append(target.getHeight())
+                .append(" rotation=").append(target.getDisplay() == null ? -1 : target.getDisplay().getRotation());
+        if (Build.VERSION.SDK_INT >= 21) {
+            try (java.io.BufferedReader lines = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                            inst.getUiAutomation().executeShellCommand("dumpsys window windows"))))) {
+                String line;
+                while ((line = lines.readLine()) != null) {
+                    line = line.trim();
+                    if (line.startsWith("mCurrentFocus=") || line.startsWith("mFocusedApp="))
+                        result.append(" ").append(line);
+                }
+            } catch (java.io.IOException | RuntimeException e) { result.append(" dump unavailable"); }
+        }
+        return result.toString();
+    }
+
+    private static void awaitTargetFocus(Instrumentation inst, View v) throws Exception {
+        require(v != null, "missing control");
+        boolean[] focused = {false};
+        boolean warned = false;
+        long end = SystemClock.elapsedRealtime() + 4500L;
+        do {
+            ui(inst, () -> focused[0] = v.hasWindowFocus());
+            if (focused[0]) return;
+            if (!warned && Api28DebugWarning.acknowledge(inst)) {
+                warned = true;
+                android.util.Log.i("AU-QA", "recognized and acknowledged exact AOSP API28 Debug warning");
+            }
+            SystemClock.sleep(120);
+        } while (SystemClock.elapsedRealtime() < end);
+        throw new AssertionError("target window never focused id=" + v.getId() + focusOwner(inst, v));
+    }
+
     /** Inject a real display-coordinate gesture into the focused window, never View.performClick(). */
     private static void tap(Instrumentation inst, View v, boolean hold, float fraction) throws Exception {
         int[] xy = new int[2];
+        awaitTargetFocus(inst, v);
         ui(inst, () -> {
             require(v != null && v.isShown() && v.isEnabled(), "control not shown");
             require(v.hasWindowFocus(), "different window has input focus for " + v.getId());
@@ -144,8 +195,11 @@ final class AudioGainDeviceChecks {
             turn(d, 42 - touched);
             require(bar.getProgress() == 42, "crown restore");
             require(am.getStreamVolume(AudioManager.STREAM_MUSIC) == systemLevel, "fine adjustment changed system volume");
-            d.dismiss();
         });
+        ViewGroup buttons = dlg[0].getWindow().getDecorView().findViewById(R.id.dialog_buttons);
+        require(buttons != null && buttons.getChildCount() == 1, "missing persistent Done button");
+        tap(inst, buttons.getChildAt(0), false, .5f);
+        ui(inst, () -> require(!dlg[0].isShowing(), "Done not coordinate reachable"));
         inst.waitForIdleSync();
     }
 
