@@ -18,7 +18,6 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -294,36 +293,10 @@ final class CodenameAcceptance {
         }
     }
 
-    // AOSP android-9.0.0_r1 Activity.performStart：Debug 包每进程一次的非 SDK API 提示。
-    // 只认这一条原样文案的 OK 按钮，其余弹窗（权限等）一概不碰。
     private void acknowledgeApi28DebugWarning() {
-        if (Build.VERSION.SDK_INT != 28 || acknowledgedApiWarning
-                || (target.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
-        AccessibilityNodeInfo root = runner.getUiAutomation().getRootInActiveWindow();
-        if (root == null) return;
-        try {
-            if (!target.getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) return;
-            String message = "Detected problems with API compatibility\n(visit g.co/dev/appcompat for more info)";
-            boolean match = false;
-            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("Detected problems with API compatibility")) {
-                match |= message.contentEquals(node.getText() == null ? "" : node.getText());
-                node.recycle();
-            }
-            if (!match) return;
-            boolean clicked = false;
-            String ok = target.getString(android.R.string.ok);
-            for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId("android:id/button1")) {
-                boolean label = ok.equalsIgnoreCase(String.valueOf(button.getText()))
-                        || ok.equalsIgnoreCase(String.valueOf(button.getContentDescription()));
-                if (!clicked && label && button.isEnabled() && button.isClickable()) {
-                    clicked = button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                }
-                button.recycle();
-            }
-            acknowledgedApiWarning = clicked;
-            if (clicked) status("acknowledged exact AOSP Debug diagnostic");
-        } finally {
-            root.recycle();
+        if (!acknowledgedApiWarning && Api28DebugWarning.acknowledge(runner)) {
+            acknowledgedApiWarning = true;
+            status("acknowledged exact AOSP Debug diagnostic");
         }
     }
 
