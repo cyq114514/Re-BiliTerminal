@@ -14,6 +14,8 @@ import android.view.WindowManager;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
+import com.RobinNotBad.BiliClient.R;
+
 import com.RobinNotBad.BiliClient.activity.base.RefreshListFragment;
 import com.RobinNotBad.BiliClient.adapter.ReplyAdapter;
 import com.RobinNotBad.BiliClient.api.ReplyApi;
@@ -73,6 +75,9 @@ public class ReplyFragment extends RefreshListFragment {
     private static final int[] FALLBACK_REPLY_TYPES = {17, 12, 1};
     //"有计数却一条没拉到"的提示只弹一次，避免下拉刷新时反复打扰
     private boolean emptyHintShown = false;
+    //折叠评论数量提示只弹一次：按评论区 oid 去重，避免下拉刷新反复打扰
+    private long foldedHintAid = -1;
+    private boolean foldedHintShown = false;
     //刷新/翻页世代号：refresh 时自增，旧任务的所有回调按世代丢弃，防止旧数据写进新列表造成通知错位
     private int loadGeneration = 0;
     //连续加载空页的总时长上限：弱网+重试瀑布下防止"翻页无反应"无限拖延，超时静默停在当前游标，下次下滑可续传
@@ -347,6 +352,7 @@ public class ReplyFragment extends RefreshListFragment {
                 //B站对某些游标值可能只返回 cursor 不返回 replies，这里自动连续加载直到拿到评论或到底，避免用户看到"翻页无反应"
                 int emptyPages = 0;
                 boolean endReached = false;
+                long lastAllCount = -1;
                 String cursor = pagination;   //游标先在局部推进，提交回字段统一走主线程，避免与 refresh 并发写
                 while (!isEnd && !bottom && !endReached && emptyPages < 5 && System.currentTimeMillis() < deadline) {
                     if (generation != loadGeneration) return;   //已被刷新作废
@@ -365,6 +371,7 @@ public class ReplyFragment extends RefreshListFragment {
                     }
                     //仅当本次请求成功时才推进游标
                     cursor = result.nextOffset;
+                    lastAllCount = result.allCount;
                     //兜底去重：过滤掉 rpid 已存在的评论
                     ReplyApi.filterDuplicateReplies(list, loadedRpids);
                     if (result.isEnd()) endReached = true;
@@ -372,6 +379,7 @@ public class ReplyFragment extends RefreshListFragment {
                         final List<Reply> unique = list;
                         final String next = cursor;
                         final boolean finalEnd = endReached;
+                        final long allCountSnapshot = lastAllCount;
                         runOnUiThread(() -> {
                             if (generation != loadGeneration) return;
                             this.pagination = next;
@@ -381,6 +389,7 @@ public class ReplyFragment extends RefreshListFragment {
                             //isEnd/bottom 的写入收敛到主线程的世代守卫内：
                             //后台直接写会在新一代 refresh 重置之后到达，把新列表污染成"已到底"
                             if (finalEnd) {
+                                maybeShowFoldedHint(allCountSnapshot);
                                 isEnd = true;
                                 bottom = true;
                             }
@@ -395,10 +404,12 @@ public class ReplyFragment extends RefreshListFragment {
                 //空页耗尽或超时：把已推进的游标落回字段，下次下滑从断点续传
                 final String finalCursor = cursor;
                 final boolean finalEnd = endReached;
+                final long allCountSnapshot = lastAllCount;
                 runOnUiThread(() -> {
                     if (generation != loadGeneration) return;
                     this.pagination = finalCursor;
                     if (finalEnd) {
+                        maybeShowFoldedHint(allCountSnapshot);
                         isEnd = true;
                         bottom = true;
                     }
@@ -420,6 +431,33 @@ public class ReplyFragment extends RefreshListFragment {
                 }
             }
         });
+    }
+
+    /**
+     * 评论区到底时：若 B 站声明的评论总数明显大于本终端实际能拿到的评论数，
+     * 弹窗告知被折叠的评论数量与原因（A 方案：只做诚实提示，不尝试绕过折叠）。
+     *
+     * <p>all_count 含楼中楼与折叠评论；可见量按「主楼数 + 各主楼 childCount」估算，
+     * 其中 childCount 是接口给出的楼中楼总数（即便终端只加载了预览回复）。
+     * 留 3 条容差，避免 B 站自身计数冗余误差导致误报。
+     */
+    private void maybeShowFoldedHint(long allCount) {
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)) return;
+        if (foldedHintShown || seek > 0 || !isAdded()) return;
+        if (replyList == null || replyList.isEmpty()) return;
+        long total = allCount > 0 ? allCount : count;
+        if (total <= 0) return;
+        long visible = replyList.size();
+        for (Reply r : replyList) {
+            if (r.childCount > 0) visible += r.childCount;
+        }
+        long folded = total - visible;
+        if (folded < 3) return;
+        foldedHintShown = true;
+        String body = "该评论区显示共 " + total + " 条评论，但公开接口仅返回了 " + visible
+                + " 条（含楼中楼），约 " + folded + " 条被 B 站折叠，未对第三方客户端开放。";
+        MsgUtil.showDialogWithWhy(getString(R.string.folded_reply_hint_title), body,
+                getString(R.string.folded_reply_hint_reason));
     }
 
     /** 首屏失败留在评论页内，诊断信息只送日志和用户主动开启的详情页。 */
@@ -568,6 +606,10 @@ public class ReplyFragment extends RefreshListFragment {
             return;
         }
         hideEmptyView();
+        if (aid != foldedHintAid) {
+            foldedHintAid = aid;
+            foldedHintShown = false;
+        }
         //切换/下拉刷新时重置全部分页状态，确保不残留旧数据与旧游标
         pagination = "";
         isEnd = false;
@@ -674,6 +716,9 @@ public class ReplyFragment extends RefreshListFragment {
                         replyList.addAll(unique);
                         //服务端还没返回的那几条本地评论补回顶部（见 mergeLocalReplies 注释）
                         mergeLocalReplies();
+                        if (finalResult.isEnd()) {
+                            maybeShowFoldedHint(finalResult.allCount);
+                        }
                         //仍然是空的、但头部说有 N 条：把这次请求的接口与返回原样抛给用户（开关打开时）
                         if (replyList.isEmpty() && count > 0) {
                             String detail = "评论区一条都没拉到，但接口说共有 " + count + " 条。\n\n"

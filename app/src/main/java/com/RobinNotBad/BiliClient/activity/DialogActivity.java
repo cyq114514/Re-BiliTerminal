@@ -3,11 +3,19 @@ package com.RobinNotBad.BiliClient.activity;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextPaint;
+import android.text.style.ClickableSpan;
+import android.text.style.ForegroundColorSpan;
+import android.view.View;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.Timer;
@@ -32,7 +40,17 @@ public class DialogActivity extends BaseActivity {
         markShownKey = intent.getStringExtra("mark_shown_key");
 
         ((TextView) findViewById(R.id.tip_title)).setText(intent.getStringExtra("title"));
-        ((TextView) findViewById(R.id.content)).setText(intent.getStringExtra("content"));
+        TextView contentView = findViewById(R.id.content);
+        String content = intent.getStringExtra("content");
+        String whyContent = intent.getStringExtra("why_content");
+        //可选的「为什么会这样」：正文末尾追加可点击链接，点击后把正文切换成原因说明，再点可切回。
+        //只用于折叠评论提示这类需要解释成因的弹窗；不传 why_content 时行为与原来完全一致。
+        if (whyContent != null && !whyContent.isEmpty() && content != null) {
+            contentView.setText(buildWhyLink(content, whyContent, true));
+            contentView.setOnTouchListener(StringUtil.CLICKABLE_SPAN_TOUCH_LISTENER);
+        } else {
+            contentView.setText(content);
+        }
 
         if (intent.getIntExtra("wait_time", -1) > 0) {
             close_btn.setEnabled(false);
@@ -57,6 +75,36 @@ public class DialogActivity extends BaseActivity {
             }, 0, 1000);
         } else close_btn.setEnabled(true);
         close_btn.setOnClickListener(view -> finish());
+    }
+
+    /**
+     * 在正文后拼接「为什么会这样」/「返回正文」的可点击链接。
+     * showReason=true 时正文是简短说明、链接指向原因；false 时正文是原因、链接指回简短说明。
+     */
+    private CharSequence buildWhyLink(String body, final String reason, final boolean showReason) {
+        final String linkText = getString(showReason ? R.string.folded_reply_hint_why : R.string.folded_reply_hint_back);
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        sb.append(body).append("\n\n");
+        int start = sb.length();
+        sb.append(linkText);
+        int color = ThemeManager.getPrimary();
+        sb.setSpan(new ForegroundColorSpan(color), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new ClickableSpan() {
+            @Override
+            public void onClick(View widget) {
+                TextView tv = findViewById(R.id.content);
+                if (tv != null) {
+                    tv.setText(buildWhyLink(showReason ? reason : body, reason, !showReason));
+                }
+            }
+
+            @Override
+            public void updateDrawState(TextPaint ds) {
+                super.updateDrawState(ds);
+                ds.setUnderlineText(false);
+            }
+        }, start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return sb;
     }
 
     @Override

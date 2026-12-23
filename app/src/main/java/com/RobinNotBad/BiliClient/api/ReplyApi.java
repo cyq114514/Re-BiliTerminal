@@ -129,6 +129,8 @@ public class ReplyApi {
         public int apiCode = 0;
         /** 可向用户展示的错误描述 */
         public String message = "";
+        /** cursor.all_count：评论区声明的评论总数（含楼中楼与折叠），-1 表示接口未提供 */
+        public long allCount = -1;
         /** 实际走的接口（wbi/main、main 或降级链），排查用 */
         public String endpoint = "";
         /** 调试详情：原始返回片段、游标、条数等，只在「显示详细接口错误」开关打开时展示 */
@@ -254,6 +256,7 @@ public class ReplyApi {
             if (topReplies != null) analyzeReplyArray(true, topReplies, replyArrayList);
         }
         ReplyResult ok = (isEnd || TextUtils.isEmpty(nextOffset)) ? ReplyResult.end() : ReplyResult.hasMore(nextOffset);
+        ok.allCount = cursor.optLong("all_count", -1);
         ok.endpoint = endpoint;
         ok.detail = "endpoint=" + endpoint
                 + "\n本次解析到 " + replyArrayList.size() + " 条"

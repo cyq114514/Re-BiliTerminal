@@ -523,4 +523,9 @@
     <string name="audio_ab_set_a">A–B 复读：设 A 点</string>
     <string name="audio_ab_set_b">A %1$s · 设 B 点（长按取消）</string>
     <string name="audio_ab_stop">%1$s–%2$s · 关闭复读</string>
+    <string name="desc_folded_reply_hint">开启后，评论区加载到底时若发现 B 站折叠了部分评论，会弹窗告知被折叠的评论数量与原因。仅作说明提示，不尝试绕过折叠</string>
+    <string name="folded_reply_hint_title">部分评论未显示</string>
+    <string name="folded_reply_hint_why">为什么会这样</string>
+    <string name="folded_reply_hint_back">返回正文</string>
+    <string name="folded_reply_hint_reason">B 站会把一部分评论（含疑似违规或命中展示策略的评论）折叠起来，只在官方 App 里通过「展开更多评论」加载，这部分评论不会通过公开的评论接口下发。\n\n本终端只调用 B 站公开的评论接口，因此列表条数会少于评论区显示的总数，这是 B 站的折叠机制造成的，并非评论加载失败。如需查看完整评论，请使用官方 B 站 App。</string>
 </resources>
