@@ -4,7 +4,6 @@
   否则用户自定义主题色时弹窗仍是粉色）。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="?attr/selectableItemBackground"
@@ -37,5 +36,5 @@
         android:layout_marginStart="8dp"
         android:contentDescription="@null"
         android:visibility="gone"
-        app:srcCompat="@drawable/icon_check" />
+        android:src="@drawable/icon_check" />
 </LinearLayout>

@@ -124,6 +124,7 @@ public class QookieQuickPanelView extends FrameLayout {
     /** 最近一次弧槽判定区矩形（局部坐标），供宿主判断触摸是否落在面板交互区内。 */
     private int hitLeft, hitTop, hitRight, hitBottom;
     private Paint trackPaint;
+    private final RectF trackBounds = new RectF();
     private Paint badgePaint;                // 本轮：消息未读角标（红底）
     private Paint badgeTextPaint;            // 本轮：角标数字
     private boolean labelsEnabled = true;   // 测39：按钮名称是否显示，默认开
@@ -544,13 +545,13 @@ public class QookieQuickPanelView extends FrameLayout {
         int cx = orbitCenterX(getWidth(), radiusPx, offsetPx);
         int cy = getHeight() / 2;
         trackPaint.setColor(trackColor(ThemeManager.getPrimary()));
-        RectF oval = new RectF(cx - radiusPx, cy - radiusPx, cx + radiusPx, cy + radiusPx);
+        trackBounds.set(cx - radiusPx, cy - radiusPx, cx + radiusPx, cy + radiusPx);
         //slotPosition: angle=0→圆心正左(Canvas 180°)，正角向上→Canvas 角度减小。
         //可见弧 = 槽位[-FADE_END, +FADE_END] → Canvas [180-FADE_END, 180+FADE_END]，
         //顺时针 sweep=+2*FADE_END，正好覆盖左上→正左→左下这段按钮轨道。
         float startAngle = 180f - FADE_END_DEG;
         float sweepAngle = 2f * FADE_END_DEG;
-        canvas.drawArc(oval, startAngle, sweepAngle, false, trackPaint);
+        canvas.drawArc(trackBounds, startAngle, sweepAngle, false, trackPaint);
     }
 
     /**

@@ -55,7 +55,7 @@
                 app:layout_constraintBottom_toBottomOf="@+id/keywordInput"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="@+id/keywordInput"
-                app:srcCompat="@drawable/icon_sort" />
+                android:src="@drawable/icon_sort" />
 
             <EditText
                 android:id="@+id/keywordInput"

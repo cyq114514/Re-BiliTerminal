@@ -54,6 +54,7 @@ public class ColorPickerView extends View {
     private final RectF svRect = new RectF();
     private final RectF hueRect = new RectF();
 
+    private final float[] pureHue = {0f, 1f, 1f};
     private final float[] hsv = new float[]{0f, 1f, 1f};
     private int dragTarget = DRAG_NONE;
     /** 上一次的色相：纯灰/纯黑时 HSV 会丢掉色相，用它兜住，拖回来不会突然变红 */
@@ -92,7 +93,7 @@ public class ColorPickerView extends View {
         //纯灰/纯黑时 HSV 的 hue 恒为 0，用上次的色相兜住，拖回来不会突然跳成红色
         if (hsv[1] > 0.0001f) lastHue = hsv[0];
         else hsv[0] = lastHue;
-        lastHueForShader = -1f;
+        updateSaturationShader();
         invalidate();
     }
 
@@ -114,7 +115,10 @@ public class ColorPickerView extends View {
         hueRect.set(left, hueTop, Math.max(left + 1f, right), bottom);
         svRect.set(left, handleRadius, Math.max(left + 1f, right), Math.max(handleRadius + 1f, hueTop - gap));
         buildHueShader();
+        svShadowPaint.setShader(new LinearGradient(svRect.left, svRect.top, svRect.left, svRect.bottom,
+                0x00000000, 0xFF000000, Shader.TileMode.CLAMP));
         lastHueForShader = -1f;
+        updateSaturationShader();
     }
 
     /** 色相条的 7 段渐变；尺寸变化时重建一次 */
@@ -127,23 +131,26 @@ public class ColorPickerView extends View {
                 colors, null, Shader.TileMode.CLAMP));
     }
 
+    private void updateSaturationShader() {
+        if (svRect.width() <= 1f) return;
+        if (Math.abs(hsv[0] - lastHueForShader) > 0.01f) {
+            pureHue[0] = hsv[0];
+            int pure = Color.HSVToColor(pureHue);
+            svBasePaint.setShader(new LinearGradient(svRect.left, svRect.top, svRect.right, svRect.top,
+                    Color.WHITE, pure, Shader.TileMode.CLAMP));
+            lastHueForShader = hsv[0];
+        }
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (svRect.width() <= 1f || svRect.height() <= 1f) return;
 
         //1. 饱和度：左白 → 右纯色（纯色的色相就是当前 H）
-        if (Math.abs(hsv[0] - lastHueForShader) > 0.01f) {
-            int pure = Color.HSVToColor(new float[]{hsv[0], 1f, 1f});
-            svBasePaint.setShader(new LinearGradient(svRect.left, svRect.top, svRect.right, svRect.top,
-                    Color.WHITE, pure, Shader.TileMode.CLAMP));
-            lastHueForShader = hsv[0];
-        }
         canvas.drawRect(svRect, svBasePaint);
 
         //2. 明度：上透明 → 下黑（叠在饱和度渐变之上，等价于 ComposeShader 的效果）
-        svShadowPaint.setShader(new LinearGradient(svRect.left, svRect.top, svRect.left, svRect.bottom,
-                0x00000000, 0xFF000000, Shader.TileMode.CLAMP));
         canvas.drawRect(svRect, svShadowPaint);
 
         //3. 色相条
@@ -207,6 +214,7 @@ public class ColorPickerView extends View {
             float ratio = clamp01((x - hueRect.left) / Math.max(1f, hueRect.width()));
             hsv[0] = ratio * 360f;
             lastHue = hsv[0];
+            updateSaturationShader();
         } else if (dragTarget == DRAG_SV) {
             hsv[1] = clamp01((x - svRect.left) / Math.max(1f, svRect.width()));
             hsv[2] = 1f - clamp01((y - svRect.top) / Math.max(1f, svRect.height()));

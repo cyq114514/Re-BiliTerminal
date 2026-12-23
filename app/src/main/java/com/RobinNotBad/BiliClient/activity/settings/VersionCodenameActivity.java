@@ -161,7 +161,7 @@ public class VersionCodenameActivity extends BaseActivity {
 
     /** 主标题拉开字距；API 21 起用真正的 letterSpacing，更早的系统没有这个属性，退回用空格撑开。 */
     static void spreadTitleTracking(TextView title, boolean letterSpacingSupported) {
-        if (letterSpacingSupported) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && letterSpacingSupported) {
             title.setLetterSpacing(TITLE_LETTER_SPACING);
             return;
         }

@@ -21,6 +21,7 @@ import android.graphics.drawable.Drawable;
  */
 public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private boolean wheelOnly;
+    private boolean legacyResources;
     private Bundle settingsArgs;
     private Bundle recommendCardsArgs;
     private Bundle codenameArgs;
@@ -37,7 +38,8 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         if (recommendCards) recommendCardsArgs = args;
         if (args != null && "compactRefresh".equals(args.getString("suite"))) pullArgs = args;
         if (args != null && "short-media".equals(args.getString("suite"))) shortMediaCase = args.getString("case");
-        if (settings || codename || recommendCards || pullArgs != null || shortMediaCase != null) {
+        legacyResources = args != null && "legacy-resources".equals(args.getString("suite"));
+        if (legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -54,6 +56,12 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (legacyResources) {
+                new LegacyResourcesAcceptance(this).run();
+                result.putString("stream", "PASS legacy resources SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (shortMediaCase != null) {
                 if (!"expiry".equals(shortMediaCase) && !"manual".equals(shortMediaCase))
                     throw new IllegalArgumentException("unknown short-media case");
