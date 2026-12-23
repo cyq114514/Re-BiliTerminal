@@ -17,7 +17,7 @@ import java.util.List;
 
 /** Execute production parsing/tally on returned objects, not source strings or rcount estimates. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 28, application = Application.class)
+@Config(sdk = 33, application = Application.class)
 public class FoldedReplyHintTest {
     private static Reply row(long id, long... previewIds) {
         Reply r = new Reply(); r.rpid = id; r.childCount = 99;

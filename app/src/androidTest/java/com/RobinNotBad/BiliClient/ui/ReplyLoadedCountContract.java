@@ -115,7 +115,7 @@ final class ReplyLoadedCountContract {
                 assertEquals(1,firstReads.get()); assertEquals(0,secondReads.get());
                 assertTrue(prefs.edit().putBoolean(KEY, true).commit());
                 screen.onActivity(activity -> fragment.get().refresh(OID));
-                label = count(device,pkg,"1 条主评论、2 条子回复预览");
+                label = count(device,pkg,"共104条评论","1 条主评论、2 条子回复预览");
                 assertEquals(2,firstReads.get()); assertEquals("never scan the next page for statistics",0,secondReads.get());
                 assertNull("enabling should not pop up a dialog", dialogMonitor.getLastActivity());
                 Rect visible = label.getVisibleBounds(); assertFalse(visible.isEmpty());
@@ -123,31 +123,28 @@ final class ReplyLoadedCountContract {
                 DialogActivity dialog = (DialogActivity) inst.waitForMonitorWithTimeout(dialogMonitor,5000);
                 assertNotNull("tap the displayed counter",dialog);
                 try {
-                    UiObject2 body = device.wait(Until.findObject(By.res(pkg,"content")
-                            .textContains("1 条主评论、2 条子回复预览")),5000);
-                    assertNotNull(body);
-                    String originalBody = body.getText();
+                    String originalBody = "共104条评论\n已加载：1 条主评论、2 条子回复预览\n\n"
+                            + ctx.getString(R.string.folded_reply_hint_why);
+                    exactText(device,pkg,"content",originalBody,5000);
                     tapLink(inst,device,dialog);
-                    assertTrue(device.wait(Until.hasObject(By.res(pkg,"content").textContains("差额不能说明")),5000));
+                    String why = ctx.getString(R.string.folded_reply_hint_reason);
+                    assertTrue("explanation must not infer hidden comments",why.contains("差额不能说明"));
+                    exactText(device,pkg,"content",why + "\n\n" + ctx.getString(R.string.folded_reply_hint_back),5000);
                     tapLink(inst,device,dialog);
-                    assertTrue("why/back must restore the original body",device.wait(
-                            Until.hasObject(By.res(pkg,"content").text(originalBody)),5000));
+                    exactText(device,pkg,"content",originalBody,5000);
                 } finally { inst.runOnMainSync(dialog::finish); }
                 device.waitForIdle(1000);
                 // Call the same listener used by the real scrolling list with the stored next-page cursor.
                 screen.onActivity(activity -> fragment.get().listener.onLoad(2));
-                count(device,pkg,"2 条主评论、4 条子回复预览");
+                count(device,pkg,"共104条评论","2 条主评论、4 条子回复预览");
                 assertEquals(1,secondReads.get());
                 screen.onActivity(activity -> fragment.get().requireView().findViewById(R.id.sort).performClick());
-                count(device,pkg,"1 条主评论、0 条子回复预览");
+                count(device,pkg,"共104条评论","1 条主评论、0 条子回复预览");
                 assertEquals("no scan on sort change",1,secondReads.get());
                 screen.onActivity(activity -> fragment.get().refresh(OID + 1));
-                assertNotNull("a successful nonempty page with optional all_count absent is not zero",
-                        device.wait(Until.findObject(By.res(pkg,"count_label").textContains("平台未提供总数")),8000));
-                assertTrue(count(device,pkg,"1 条主评论、0 条子回复预览").getText().contains("平台未提供总数"));
+                count(device,pkg,"平台未提供总数","1 条主评论、0 条子回复预览");
                 screen.onActivity(activity -> fragment.get().refresh(OID + 2));
-                assertNotNull("a real, explicit zero remains distinguishable from missing",
-                        device.wait(Until.findObject(By.res(pkg,"count_label").textContains("共0条评论\n已加载")),8000));
+                count(device,pkg,"共0条评论","1 条主评论、0 条子回复预览");
                 assertEquals("no account write",0,writes.get());
             }
         } finally {
@@ -158,10 +155,21 @@ final class ReplyLoadedCountContract {
             restore.commit();
         }
     }
-    private static UiObject2 count(UiDevice device,String pkg,String needle) {
-        UiObject2 label = device.wait(Until.findObject(By.res(pkg,"count_label").textContains(needle)), 8000);
-        assertNotNull("real header: " + needle, label);
+    private static UiObject2 count(UiDevice device,String pkg,String total,String count) {
+        UiObject2 label = exactText(device,pkg,"count_label",total + "\n已加载：" + count + " · 说明",8000);
         assertTrue(label.isClickable()); return label;
+    }
+
+    // By.textContains in UIAutomator 2.2 uses ^.*….*$ without DOTALL. A correctly displayed
+    // multiline label will not match the old selector. Compare the full accessibility value instead.
+    private static UiObject2 exactText(UiDevice device,String pkg,String id,String expected,long timeout) {
+        UiObject2 match = device.wait(Until.findObject(By.res(pkg,id).text(expected)),timeout);
+        if (match == null) {
+            UiObject2 current = device.findObject(By.res(pkg,id));
+            fail("Expected " + id + " <" + expected + ">; observed <"
+                    + (current == null ? "not visible" : current.getText()) + ">");
+        }
+        return match;
     }
     private static void tapLink(Instrumentation inst, UiDevice device, DialogActivity dialog) {
         // Locate a real glyph in the explanation link. Scroll it into view, then tap the point
