@@ -186,6 +186,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
     }
 
     @Test(timeout = 45000)
+    public void switchingEpisodeNeverWritesToPreviousCommentTarget() throws Exception {
+        ReplyEpisodeTargetContract.run();
+    }
+
+    @Test(timeout = 45000)
     public void replyComposerEntryByTouch() throws Exception {
         ReplyComposerTouchContract.run();
     }
