@@ -3,7 +3,7 @@
 # A radio toggle or a post-launch preference cannot isolate the first Application.onCreate.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
-[[ ${1:-} == '' || ${1:-} == dash-fixture ]]
+(( $# == 0 )) || [[ $# == 1 && $1 == dash-fixture ]]
 serial=$(adb get-serialno)
 [[ $serial =~ ^emulator-[0-9]+$ ]]
 device=(adb -s "$serial")
@@ -18,7 +18,17 @@ fi
 
 # Permission is used ONLY to add an egress fence in a fresh emulator. Never flush netd
 # chains, disable SELinux, change TLS trust or touch the host/physical device firewall.
-"${device[@]}" root
+# A newly booted adbd can close the root transport. Retry only this error,
+# once on the pinned serial, before creating any firewall state.
+if ! root_msg=$(timeout 15 "${device[@]}" root 2>&1); then
+    if [[ $root_msg != 'adb: unable to connect for root: closed' ]]; then
+        echo "::error::adb root failed; refusing to install/launch" >&2
+        exit 1
+    fi
+    sleep 1
+    timeout 30 "${device[@]}" wait-for-device
+    timeout 15 "${device[@]}" root
+fi
 timeout 30 "${device[@]}" wait-for-device
 "${device[@]}" shell id | grep -q 'uid=0('
 fixture_port=0
@@ -87,11 +97,26 @@ $output
 EOF
     [ "$first" = "-A OUTPUT -j $chain" ]
     rules=$(xt "$family" -S "$chain")
-    last=
-    while IFS= read -r rule; do last=$rule; done <<EOF
+    # The terminal DROP alone is not proof: verify the complete allowlist as read
+    # back, including order and absence of an unexpected earlier ACCEPT. Old and
+    # new xtables may spell a single address with /32 and/or the implicit tcp module.
+    step=0
+    while IFS= read -r rule; do
+        case "$step:$rule" in
+            "0:-N $chain") step=1 ;;
+            "0:-A $chain -o lo -j ACCEPT"|"1:-A $chain -o lo -j ACCEPT")
+                if [ "$family:$1" = iptables:18726 ]; then step=2; else step=3; fi ;;
+            "2:-A $chain -d 10.0.2.2/32 -p tcp -m tcp --dport 18726 -j ACCEPT"|\
+            "2:-A $chain -d 10.0.2.2 -p tcp -m tcp --dport 18726 -j ACCEPT"|\
+            "2:-A $chain -d 10.0.2.2/32 -p tcp --dport 18726 -j ACCEPT"|\
+            "2:-A $chain -d 10.0.2.2 -p tcp --dport 18726 -j ACCEPT") step=3 ;;
+            "3:-A $chain -j DROP") step=4 ;;
+            *) exit 1 ;;
+        esac
+    done <<EOF
 $rules
 EOF
-    [ "$last" = "-A $chain -j DROP" ]
+    [ "$step" = 4 ]
 done
 echo REBILI_OFFLINE_GUARD_OK
 exit 0

@@ -2,9 +2,17 @@
 set -euo pipefail
 # Only on empty, disposable hosted AVDs, never on a maintainer's device.
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
-a() { timeout 150 adb -e "$@"; }
-p() { a shell getprop "$1" | tr -d '\r'; }
 api=${1:?}; shape=${2:?}; app=com.RobinNotBad.BiliClient.re.test
+# When the job starts a Wear guest on a non-default port, reuse its serial
+# for the guard and ALL later package/fixture commands (never switch to -e).
+if [[ $api/$shape == 28/round ]]; then
+    export ANDROID_SERIAL=emulator-5556  # Port owned by this workflow's manual Wear AVD.
+else
+    serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
+fi
+bash scripts/ci-isolate-emulator.sh
+a() { timeout 150 adb -s "$ANDROID_SERIAL" "$@"; }
+p() { a shell getprop "$1" | tr -d '\r'; }
 [[ "$(p ro.kernel.qemu)" == 1 || "$(p ro.boot.qemu)" == 1 ]]
 [[ "$(p ro.build.version.sdk)" == "$api" ]]
 a shell svc wifi disable; a shell svc data disable; a shell input keyevent 82
