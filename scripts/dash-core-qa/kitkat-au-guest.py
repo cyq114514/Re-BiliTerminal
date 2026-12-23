@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 
-STAGES = {"boot", "pre-square", "post-square", "pre-round", "post-round", "restore", "final"}
+STAGES = {"au-boot", "core-boot", "pre-square", "post-square", "pre-round", "post-round", "au-end", "core-end"}
 PROCESS = "android.process.acore"
 FOCUS = re.compile(r"^\s*mCurrentFocus=Window\{[0-9a-fA-F]+ (?:u\d+ )?Application Error: android\.process\.acore\}\s*$")
 LOG = re.compile(r"^E/AndroidRuntime\(\s*(\d+)\):\s?(.*)$")
@@ -38,9 +38,9 @@ def metric(raw, name):
 def geometry(run=adb):
     return (metric(run("shell", "wm", "size"), "size"), metric(run("shell", "wm", "density"), "density"))
 
-def check_geometry(g, resized=False):
+def check_geometry(g, core=False):
     size, density = g
-    if size != ({"Physical":"240x240","Override":"320x640"} if resized else {"Physical":"240x240"}) or density != {"Physical":"160"}:
+    if size != {"Physical": "320x640" if core else "240x240"} or density != {"Physical":"160"}:
         raise ValueError("unexpected KitKat AU geometry")
 
 def os_evidence(window, logs):
@@ -80,15 +80,18 @@ def main(stage, out, run=adb):
     if stage not in STAGES:
         raise ValueError("invalid stage")
     observe(stage, out, run)
-    if stage in ("boot","restore","final"):
-        if stage == "restore":
-            check_geometry(geometry(run))
-            run("shell", "wm", "size", "320x640") # ONLY change; density remains 160.
-            observe("after-restore", out, run)
+    if stage.endswith(("-boot", "-end")):
+        shard = stage.split("-")[0]
+        avd = "dash_" + shard + "19"
+        # "adb emu avd name" queries the host emulator console, not a user device.
+        serial = "emulator-" + ("5554" if shard == "au" else "5556")
+        if run("get-serialno").strip() != serial or run("emu", "avd", "name").split() != [avd, "OK"]:
+            raise ValueError("wrong KitKat AVD name")
         g = geometry(run)
-        (out / ("kitkat-geometry-" + stage + ".json")).write_text(json.dumps(g) + "\n")
-        check_geometry(g, stage != "boot")
-    if stage in ("restore","final") and (out / "kitkat-os-failed.txt").exists():
+        evidence = {"avd":avd,"serial":serial,"geometry":g,"stage":stage}
+        (out / ("kitkat-geometry-" + stage + ".json")).write_text(json.dumps(evidence) + "\n")
+        check_geometry(g, shard == "core")
+    if stage.endswith("-end") and (out / "kitkat-os-failed.txt").exists():
         raise ValueError("API19 infrastructure crash; see scoped OS evidence")
 
 if __name__ == "__main__":

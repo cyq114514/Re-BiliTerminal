@@ -37,7 +37,7 @@ jobs:
           cache: gradle
       - name: Verify KitKat guest evidence parser and prepare SDK
         run: |
-          python3 -B -m unittest discover -s scripts/dash-core-qa -p 'test_kitkat_au_guest.py'
+          python3 -B -m unittest discover -s scripts/dash-core-qa -p 'test_kitkat*.py'
           bash scripts/ci-prepare-sdk.sh
       - name: Build ordinary Release and emulator Debug without publisher credentials
         run: |
@@ -82,15 +82,54 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
-      - uses: reactivecircus/android-emulator-runner@v2
+      - name: Existing complete Android 5/9 device acceptance
+        if: matrix.api != 19
+        uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           target: default
           arch: x86
           emulator-boot-timeout: 900
-          # Boot the KitKat guest at the AU size; avoid resizing its live Contacts/Launcher before AU.
-          emulator-options: ${{ matrix.api == 19 && '-skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot' || '-no-window -gpu swiftshader_indirect -noaudio -no-snapshot' }}
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
           script: bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk
+      # API19 clamps wm size to <=2x each native dimension. Keep both actual stock
+      # and watch viewports with two new disposable guests on this SAME job/SDK/APK.
+      - name: KitKat native watch guest (both AU shapes)
+        id: kitkat-au
+        if: matrix.api == 19
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 19
+          target: default
+          arch: x86
+          avd-name: dash_au19
+          emulator-port: 5554
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh 19 dash-compat-apks/debug.apk dash-compat-apks/tests.apk au
+      - name: KitKat fresh stock guest (all UGC, DASH and short-video cases)
+        id: kitkat-core
+        if: ${{ !cancelled() && matrix.api == 19 && (steps.kitkat-au.outcome == 'success' || steps.kitkat-au.outcome == 'failure') }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 19
+          target: default
+          arch: x86
+          avd-name: dash_core19
+          emulator-port: 5556
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: export ANDROID_SERIAL=emulator-5556 && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh 19 dash-compat-apks/debug.apk dash-compat-apks/tests.apk core
+      - name: Require both terminal KitKat shards before exporting unified evidence
+        if: ${{ !cancelled() && matrix.api == 19 }}
+        env:
+          AU: ${{ steps.kitkat-au.outcome }}
+          CORE: ${{ steps.kitkat-core.outcome }}
+        run: |
+          test "$AU/$CORE" = success/success
+          python3 scripts/dash-core-qa/kitkat-shards.py dash-core-qa-device
       - uses: actions/upload-artifact@v4
         if: always()
         with:

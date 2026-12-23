@@ -2,7 +2,8 @@
 # CI-only: exercise Debug and its instrumentation APK on a disposable emulator. No production installation or signing.
 set -euo pipefail
 api=${1:?19/21/28}; debug=${2:?Debug APK}; tests=${3:?instrumentation APK}
-case "$api" in 19|21|28) ;;*) exit 2;;esac
+mode=${4:-all}
+case "$api/$mode" in 19/au|19/core|21/all|28/all) ;;*) echo 'unexpected API/shard'; exit 2;;esac
 script="$(cd "$(dirname "$0")" && pwd)"
 case "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" in 1) ;;*) echo 'A disposable emulator is required'; exit 2;;esac
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
@@ -10,9 +11,16 @@ aapt="${AAPT:-$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}/build-tools" -name 
 pkg(){ "$aapt" dump badging "$1" | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
 dp=$(pkg "$debug"); tp=$(pkg "$tests")
 test "$dp" = "com.RobinNotBad.BiliClient.re.test"; test "$tp" = "$dp.test"
-out="${DASH_REWRITE_OUTPUT:-dash-core-qa-device}"; test ! -e "$out"; mkdir -p "$out"; priv=$(mktemp -d);server=''
+out="${DASH_REWRITE_OUTPUT:-dash-core-qa-device}"
+if [[ "$api" == 19 ]]; then out="$out/$mode"; fi
+test ! -e "$out"; mkdir -p "$out"; priv=$(mktemp -d);server=''
 cleanup(){ if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || :;wait "$server" 2>/dev/null || :; fi; rm -rf "$priv"; }
 trap cleanup EXIT
+if [[ "$api" == 19 ]]; then
+    # Never accept a previous shard, an override, or an unknown guest. Fence already verified by workflow.
+    python3 "$script/kitkat-au-guest.py" "$mode-boot" "$out"
+    sha256sum "$debug" "$tests" | cut -d' ' -f1 > "$out/apk-sha256.txt"
+fi
 bash "$script/fixture.sh" "$priv/media" > "$out/fixture.json"
 openssl req -new -newkey rsa:2048 -x509 -sha256 -nodes -days 2 -subj /CN=QA-DASH-Ephemeral-CA -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$priv/ca.key" -out "$priv/ca.crt" 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj /CN=10.0.2.2 -keyout "$priv/s.key" -out "$priv/s.csr" 2>/dev/null
@@ -45,6 +53,7 @@ for t in ('video','audio'):
   print(x[t][k])
 PY
 )
+run_au() {
 # Same offline AU link -> Activity -> IJK pipeline on API 19/21/28, no external accounts or APIs.
 # Use an ordinary seekable AAC/M4A (AU CDN shape), not the fragmented/indexed DASH fixture.
 ffmpeg -nostdin -loglevel error -i "$priv/media/audio.mp4" -map 0:a:0 \
@@ -53,10 +62,7 @@ adb push "$priv/au.m4a" /data/local/tmp/rebili-au-qa.m4a >/dev/null
 adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-au-qa.m4a > files/au-qa.m4a'"
 au_bytes=$(wc -c < "$priv/au.m4a")
 # Small watch fixture for AU only. The rest of the compatibility matrix keeps its original viewport.
-# For API19 restore the baseline EFFECTIVE 320x640 / 160 for non-AU tests, not the new 240 skin.
-if [[ "$api" == 19 ]]; then
-    python3 "$script/kitkat-au-guest.py" boot "$out"
-else
+if [[ "$api" != 19 ]]; then
     old_size=$(adb shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')
     old_density=$(adb shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')
     adb shell wm size 240x240
@@ -82,13 +88,17 @@ for shape in square round; do
         au_failed=1
     fi
 done
-if [[ "$api" == 19 ]]; then
-    python3 "$script/kitkat-au-guest.py" restore "$out"
-else
+if [[ "$api" != 19 ]]; then
     adb shell wm size "${old_size:-reset}"
     adb shell wm density "${old_density:-reset}"
 fi
 test "$au_failed" -eq 0
+}
+if [[ "$mode" != core ]]; then run_au; fi
+if [[ "$mode" == au ]]; then
+    python3 "$script/kitkat-au-guest.py" au-end "$out"
+    exit 0  # Terminal only for this AU guest; same workflow separately requires stock core.
+fi
 # Real ordinary-UGC PlayerActivity on the pre-Marshmallow native single-file path.
 if [[ "$api" == 19 || "$api" == 21 ]]; then
     ffmpeg -nostdin -loglevel error -i "$priv/media/video.mp4" -i "$priv/media/audio.mp4" -map 0:v -map 1:a \
@@ -139,4 +149,4 @@ for mode in "${modes[@]}"; do
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/short-$mode.txt"
     grep -F "PASS SHORT-TRANSPORT api=$api pixels+clock credentials=0 mode=$mode" "$out/short-$mode.txt"
 done
-if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" final "$out"; fi
+if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" core-end "$out"; fi

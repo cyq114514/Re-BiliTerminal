@@ -7,6 +7,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
+import android.graphics.Point;
+import android.view.View;
+import android.view.ViewConfiguration;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.text.Spanned;
@@ -14,6 +17,7 @@ import android.text.style.ClickableSpan;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.By;
@@ -180,19 +184,25 @@ final class ReplyLoadedCountContract {
                     assertEquals("no next-page fetch on dialog return",0,secondReads.get());
                     // Only an actual touch scroll may drive the production load-more listener.
                     for (int n = 0; n < 6 && secondReads.get() == 0; n++) {
-                        swipeList(device,pkg,true);
+                        swipeForward(inst,device,fragment.get());
                         if (secondServed.await(300,TimeUnit.MILLISECONDS)) break;
                     }
                     assertTrue("user scroll did not serve the expected cursor",secondServed.await(3,TimeUnit.SECONDS));
                     assertEquals("exactly one next-page read",1,secondReads.get());
                     assertEquals("no refresh or scan",2,firstReads.get());
                     // Prove a new rendered row, not just a successful HTTP response / changed counter.
-                    reach(device,pkg,"replyText","fixture 21",true);
+                    for (int n=0; ; n++) {
+                        assertNormalReads(firstReads.get(),secondReads.get());
+                        if (device.hasObject(By.res(pkg,"replyText").text("fixture 21"))) break;
+                        assertTrue("new reply was not reachable by touch",n<16);
+                        swipeForward(inst,device,fragment.get());
+                    }
                     // The count is a RecyclerView row at position zero, not a fixed toolbar.
-                    reach(device,pkg,"count_label",null,false);
+                    returnToHeader(inst,device,fragment.get(),firstReads,secondReads);
                     count(device,pkg,"共104条评论","2 条主评论、4 条子回复预览");
                     assertEquals("returning to header must not trigger a refresh",2,firstReads.get());
                     assertEquals("must not load another page",1,secondReads.get());
+                    System.out.println("REPLY_PAGING_WITNESS gesture=touch newRow=21 header=2+4 page1=2 page2=1");
                 } catch (AssertionError failure) {
                     recordFailure(ctx,device,pkg,screen,fragment.get(),firstReads.get(),secondReads.get(),writes.get());
                     throw failure;
@@ -217,23 +227,72 @@ final class ReplyLoadedCountContract {
             restore.commit();
         }
     }
-    // Keep both ends within the circular face and away from system edges.
-    private static void swipeList(UiDevice device,String pkg,boolean forward) {
-        UiObject2 list = device.wait(Until.findObject(By.res(pkg,"recyclerView")),2000);
-        assertNotNull("comment list not visible",list);
-        Rect r = list.getVisibleBounds(); assertFalse("empty list bounds",r.isEmpty());
-        int top = r.top + r.height()/4, bottom = r.bottom - r.height()/4;
-        assertTrue("list swipe not injected",device.swipe(r.centerX(),forward ? bottom : top,
-                r.centerX(),forward ? top : bottom,26));
+    // Read geometry only; never drive the RecyclerView or its load callback directly. Wear can
+    // omit this container ID from its accessibility tree even while its children are visible.
+    private static Rect visible(View view) {
+        Rect r = new Rect();
+        if (view == null || !view.isShown() || !view.getLocalVisibleRect(r)) return new Rect();
+        int[] xy = new int[2]; view.getLocationOnScreen(xy); r.offset(xy[0],xy[1]); return r;
     }
-    private static void reach(UiDevice device,String pkg,String id,String text,boolean forward) {
-        androidx.test.uiautomator.BySelector target = By.res(pkg,id);
-        if (text != null) target = target.text(text);
-        for (int i=0; i<=16; i++) {
-            if (device.hasObject(target)) return;
-            if (i<16) swipeList(device,pkg,forward);
+    private static void swipeForward(Instrumentation inst,UiDevice device,ReplyFragment fragment) {
+        Rect r = new Rect();
+        inst.runOnMainSync(() -> {
+            RecyclerView rv = fragment.recyclerView;
+            if (rv != null && rv.hasWindowFocus()) r.set(visible(rv));
+        });
+        assertFalse("comment list is not visible or focused",r.isEmpty());
+        assertTrue("forward swipe not injected",device.swipe(r.centerX(),r.bottom-r.height()/4,
+                r.centerX(),r.top+r.height()/4,26));
+    }
+    private static void assertNormalReads(int first,int second) {
+        assertEquals("scrolling comments must never pull-to-refresh the fixture",2,first);
+        assertEquals("only one next-page request",1,second);
+    }
+    private static void returnToHeader(Instrumentation inst,UiDevice device,ReplyFragment fragment,
+                                       AtomicInteger first,AtomicInteger second) {
+        // A half-screen reverse fling may overshoot the top: that is an intentional refresh and
+        // correctly starts a NEW count. Return gently by real touch, retiring each gesture before
+        // the next. Read item 0's geometry; assert product output later via independent UIAutomator.
+        for (int n=0; n<=80; n++) {
+            assertNormalReads(first.get(),second.get());
+            Rect list = new Rect();
+            boolean[] reached = {false};
+            int[] travel = {0};
+            inst.runOnMainSync(() -> {
+                RecyclerView rv = fragment.recyclerView;
+                if (rv == null || !rv.hasWindowFocus()) return;
+                list.set(visible(rv));
+                if (list.isEmpty()) return;
+                LinearLayoutManager lm = (LinearLayoutManager)rv.getLayoutManager();
+                if (lm == null) return;
+                View header = lm.findViewByPosition(0);
+                if (header != null) {
+                    View label = header.findViewById(R.id.count_label);
+                    Rect text = visible(label);
+                    // One pixel of an entering row is not a readable/tappable header.
+                    float density = rv.getResources().getDisplayMetrics().density;
+                    if (text.intersect(list) && text.height() >= Math.min(label.getHeight(),Math.round(12*density))
+                            && text.width() >= Math.min(label.getWidth(),Math.round(16*density))) {
+                        reached[0]=true; return;
+                    }
+                }
+                if (!rv.canScrollVertically(-1)) return;
+                // <64dp AndroidX threshold on these API26+ profiles, even if ALL remaining
+                // motion reaches the top. Also cap to visible height / real remaining pixels.
+                int distance = Math.min(Math.round(32*rv.getResources().getDisplayMetrics().density),list.height()/3);
+                if (header != null) distance = Math.min(distance,Math.max(0,rv.getPaddingTop()-lm.getDecoratedTop(header))
+                        + ViewConfiguration.get(rv.getContext()).getScaledTouchSlop());
+                travel[0]=distance;
+            });
+            assertFalse("comment list is not visible or focused",list.isEmpty());
+            if (reached[0]) { assertNormalReads(first.get(),second.get()); return; }
+            assertTrue("visible count was not reachable by bounded return gestures",n<80 && travel[0]>0);
+            int x=list.centerX(), y=list.centerY()-travel[0]/2;
+            Point start=new Point(x,y), end=new Point(x,y+travel[0]);
+            // Repeated final coordinate keeps real touch stationary for ~140 ms before UP;
+            // releasing continuously moving input can fling into the refresh boundary.
+            assertTrue("short return drag not injected",device.swipe(new Point[]{start,end,end},28));
         }
-        fail("not reachable by normal list scrolling: " + id);
     }
     private static void recordFailure(Context ctx,UiDevice device,String pkg,
                                       ActivityScenario<SettingRepliesActivity> screen,ReplyFragment fragment,

@@ -19,15 +19,15 @@ class Guest:
         self.window = "mCurrentFocus=Window{42 u0 com.example/Fake}"
         self.logs = ""
         self.calls = []
-        self.ignore_write = False
+        self.shard = "au"
     def __call__(self, *a):
         self.calls.append(a)
         if a == ("shell", "wm", "size"):
             return RELOC + "Physical size: " + self.size + "\r\n" + ( "Override size: " + self.override + "\r\n" if self.override else "")
-        if a == ("shell", "wm", "size", "320x640"):
-            if not self.ignore_write:
-                self.override = "320x640"
-            return ""
+        if a == ("get-serialno",):
+            return "emulator-" + ("5554" if self.shard == "au" else "5556") + "\n"
+        if a == ("emu", "avd", "name"):
+            return "dash_" + self.shard + "19\nOK\n"
         if a == ("shell", "wm", "density"):
             return RELOC + "Physical density: " + str(self.scale) + "\r\n"
         if a == ("shell", "dumpsys", "window", "windows"):
@@ -43,17 +43,19 @@ class Test(unittest.TestCase):
         self.out = Path(self.tmp.name)
         self.adb = Guest()
     def stage(self, stage): guest.main(stage, self.out, self.adb)
-    def test_unchanged_au_and_restored_baseline(self):
-        for s in ("boot","pre-square","post-square","pre-round","post-round", "restore","final"):
+    def test_unchanged_au_and_stock_core_guests(self):
+        for s in ("au-boot","pre-square","post-square","pre-round","post-round", "au-end"):
             self.stage(s)
-        self.assertEqual([a for a in self.adb.calls if len(a)==4 and a[:2]==("shell","wm")], [("shell","wm","size","320x640")])
-        self.assertEqual(json.loads((self.out/"kitkat-geometry-final.json").read_text()),[{"Physical":"240x240","Override":"320x640"},{"Physical":"160"}])
+        self.adb.shard = "core"; self.adb.size = "320x640"
+        for s in ("core-boot","core-end"): self.stage(s)
+        self.assertFalse(any(len(a)>3 and a[:2]==("shell","wm") for a in self.adb.calls))
+        self.assertEqual(json.loads((self.out/"kitkat-geometry-core-end.json").read_text())["geometry"],[{"Physical":"320x640"},{"Physical":"160"}])
     def test_existing_failed_run_start_cannot_pass_as_native(self):
         self.adb.size, self.adb.override = "320x640", "240x240"
-        with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("boot")
+        with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("au-boot")
     def test_density_and_ambiguous_reporting_fail_closed(self):
         self.adb.scale = 320
-        with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("boot")
+        with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("au-boot")
         for raw in ("", "Override size: 240x240", "Physical size: 240x240\nPhysical size: 320x640", "Physical size: 240x240\nunsupported"):
             with self.subTest(raw=raw), self.assertRaises(ValueError):guest.metric(raw,"size")
     def test_old_adb_line_endings_but_not_embedded_control_characters(self):
@@ -65,14 +67,16 @@ class Test(unittest.TestCase):
                     "Physical size: 240x240\r", "Physical size: 240x240\r\r\n\r\r\nOverride size: 320x640\n",
                     "Physical size: 240x240\r\r\nPhysical size: 320x640\n", "Override size: 240x240\r\r\n"):
             with self.subTest(raw=repr(bad)), self.assertRaises(ValueError): guest.metric(bad, "size")
-    def test_old_shell_exit_success_is_not_readback(self):
-        self.adb.ignore_write = True
-        with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("restore")
+    def test_no_override_stale_second_guest_or_wrong_serial(self):
+        with self.assertRaisesRegex(ValueError,"wrong KitKat AVD"): self.stage("core-boot")
+        self.adb.shard = "core"
+        self.adb.override = "320x480"
+        with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("core-end")
     def test_scoped_acore_from_original_os_window_is_visible_and_red(self):
         self.adb.window = "  mCurrentFocus=Window{a91b7d28 u0 Application Error: android.process.acore}\r\n"
         self.stage("pre-square")
         self.adb.window = ""
-        with self.assertRaisesRegex(ValueError,"infrastructure crash"):self.stage("restore")
+        with self.assertRaisesRegex(ValueError,"infrastructure crash"):self.stage("au-end")
         self.assertTrue(json.loads((self.out / "kitkat-os-pre-square.json").read_text())["os_dialog"])
     def test_pid_bound_frames_only_no_message_data(self):
         lines = [
@@ -89,7 +93,7 @@ class Test(unittest.TestCase):
         self.assertEqual(json.loads((self.out / "kitkat-os-post-round.json").read_text()),
                          {"os_dialog":False,"acore_crash":True,"acore_frames":["java.lang.IllegalArgumentException","com.android.providers.contacts.Fake.load"]})
         self.adb.logs = ""
-        with self.assertRaises(ValueError):self.stage("restore")
+        with self.assertRaises(ValueError):self.stage("au-end")
     def test_unknown_and_product_not_mislabeled_as_os_and_never_clicked(self):
         for pkg in ("com.RobinNotBad.BiliClient.re.test", "android.process.acoreX"):
             self.adb.window = "mCurrentFocus=Window{a91b7d28 u0 Application Error: " + pkg + "}"
