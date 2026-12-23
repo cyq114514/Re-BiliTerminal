@@ -1049,20 +1049,20 @@ public class QookieHudViewTest {
 
     @Test
     public void defaultHalfSlotOffsetClearsFixedButton() throws Exception {
-        //测36：默认展开按钮停在 ±11.5°，最外可见槽到 ±38° 固定键的弧距须大于按钮直径，
+        //测36：默认展开按钮停在半槽偏移处（±10.5°），最外可见槽到 ±38° 固定键的弧距须大于按钮直径，
         //否则最上按钮会压住上方固定键。用轨道/按钮基准尺寸按纯几何核对。
         java.lang.reflect.Field angF = QookieHudView.class.getDeclaredField("MORE_SLOT_ANGLES");
         angF.setAccessible(true);
         float[] angles = (float[]) angF.get(null);
-        assertEquals("默认最外可见槽角度应为 11.5°", 11.5f, Math.abs(angles[2]), 0.001f);
+        assertEquals("默认最外可见槽角度应为 10.5°", 10.5f, Math.abs(angles[2]), 0.001f);
         java.lang.reflect.Field orbF = QookieHudView.class.getDeclaredField("DORBIT");
         orbF.setAccessible(true);
         float orbitR = orbF.getFloat(null);
         java.lang.reflect.Field btnF = QookieHudView.class.getDeclaredField("DBTN");
         btnF.setAccessible(true);
         float btnR = btnF.getFloat(null);
-        // 固定键 38° 与最外可见槽 11.5° 的直线中心距（弦长）
-        double dRad = Math.toRadians(38f - 11.5f);
+        // 固定键 38° 与最外可见槽 10.5° 的直线中心距（弦长）
+        double dRad = Math.toRadians(38f - 10.5f);
         double chord = 2 * orbitR * Math.sin(dRad / 2);
         assertTrue("默认最外按钮不应压住固定键：弦距=" + chord + " 直径=" + (2 * btnR),
                 chord > 2 * btnR);
@@ -1070,18 +1070,82 @@ public class QookieHudViewTest {
 
     @Test
     public void moreSlotFadeEndsLaterNearFixedButton() {
-        //测35b：可见槽（23°）及渐隐起点（26°）必须完全不透明——按钮一滚动就淡出是旧问题
+        //测35b：可见槽及渐隐起点必须完全不透明——按钮一滚动就淡出是旧问题
+        //本轮步距 23°→21°，渐隐窗口同步 26~33°→25~31°。
         assertEquals(1f, QookieHudView.slotFadeAlpha(0f), 0.001f);
-        assertEquals(1f, QookieHudView.slotFadeAlpha(23f), 0.001f);
-        assertEquals(1f, QookieHudView.slotFadeAlpha(26f), 0.001f);
-        //26°~33° 之间线性渐隐，中点约半透明
-        float mid = QookieHudView.slotFadeAlpha(29.5f);
+        assertEquals(1f, QookieHudView.slotFadeAlpha(21f), 0.001f);
+        assertEquals(1f, QookieHudView.slotFadeAlpha(25f), 0.001f);
+        //25°~31° 之间线性渐隐，中点约半透明
+        float mid = QookieHudView.slotFadeAlpha(28f);
         assertTrue("渐隐区间应线性过渡，实际=" + mid, mid > 0.4f && mid < 0.6f);
-        //滚到 33° 才完全消失，比旧版 28° 更靠边；固定键 38° 处早已不可见
-        assertEquals(0f, QookieHudView.slotFadeAlpha(33f), 0.001f);
+        //滚到 31° 才完全消失；固定键 38° 处早已不可见
+        assertEquals(0f, QookieHudView.slotFadeAlpha(31f), 0.001f);
         assertEquals(0f, QookieHudView.slotFadeAlpha(38f), 0.001f);
         //对称性：上下两侧渐隐一致
-        assertEquals(QookieHudView.slotFadeAlpha(30f), QookieHudView.slotFadeAlpha(-30f), 0.001f);
+        assertEquals(QookieHudView.slotFadeAlpha(28f), QookieHudView.slotFadeAlpha(-28f), 0.001f);
+    }
+
+    @Test
+    public void moreSlotGapTightenedButStillSeparated() throws Exception {
+        // 用户反馈：右侧「更多」列表按钮间空隙小一些，但不要贴上。
+        java.lang.reflect.Field stepF = QookieHudView.class.getDeclaredField("SLOT_STEP_DEG");
+        stepF.setAccessible(true);
+        float step = stepF.getFloat(null);
+        java.lang.reflect.Field angF = QookieHudView.class.getDeclaredField("MORE_SLOT_ANGLES");
+        angF.setAccessible(true);
+        float[] angles = (float[]) angF.get(null);
+        java.lang.reflect.Field orbF = QookieHudView.class.getDeclaredField("DORBIT");
+        orbF.setAccessible(true);
+        float orbit = orbF.getFloat(null);
+        java.lang.reflect.Field btnF = QookieHudView.class.getDeclaredField("DBTN");
+        btnF.setAccessible(true);
+        float btnR = btnF.getFloat(null);
+        // 相邻槽角度差即步距（滚动时槽位等距平移）
+        for (int i = 1; i < angles.length; i++) {
+            assertEquals("相邻槽角度差应为步距", step, angles[i] - angles[i - 1], 0.001f);
+        }
+        // 步距较原 23° 收紧
+        assertTrue("步距应小于原 23°", step < 23f);
+        // 弧长仍须大于按钮直径，避免贴上
+        float arc = (float) (orbit * Math.toRadians(step));
+        assertTrue("相邻槽弧长应大于按钮直径（不贴上）：arc=" + arc + " 直径=" + (2 * btnR),
+                arc > 2 * btnR);
+        // 且空隙明显小于原 23° 时（原约 9.4 单位）
+        assertTrue("空隙应比原 23° 更紧凑", arc - 2 * btnR < orbit * Math.toRadians(23f) - 2 * btnR);
+    }
+
+    @Test
+    public void progressBlockSitsLowerAndTighter() throws Exception {
+        // 用户反馈：进度条、进度数字、观看人数整体下移一些，紧凑一些。
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        float scale = 480f / QookieHudView.DSIDE;
+        Field sbF = QookieHudView.class.getDeclaredField("seekBar");
+        sbF.setAccessible(true);
+        View seekBar = (View) sbF.get(hud);
+        Field tpF = QookieHudView.class.getDeclaredField("textProgress");
+        tpF.setAccessible(true);
+        android.widget.TextView tp = (android.widget.TextView) tpF.get(hud);
+        Field toF = QookieHudView.class.getDeclaredField("textOnline");
+        toF.setAccessible(true);
+        android.widget.TextView to = (android.widget.TextView) toF.get(hud);
+        int cy = 240;
+        int barCy = (seekBar.getTop() + seekBar.getBottom()) / 2;
+        int tpCy = (tp.getTop() + tp.getBottom()) / 2;
+        int toCy = (to.getTop() + to.getBottom()) / 2;
+        // 进度条较原 50 下移
+        assertTrue("进度条应下移到 cy+62 附近", barCy > cy + (int) (55 * scale));
+        // 三者间距较原 24/20 收紧
+        assertTrue("进度条与时间码间距应收紧", tpCy - barCy < (int) (24 * scale));
+        assertTrue("时间码与人数间距应收紧", toCy - tpCy < (int) (20 * scale));
+        // 人数仍在播放键上缘之上，不压住播放键
+        java.lang.reflect.Field obF = QookieHudView.class.getDeclaredField("orbitButtons");
+        obF.setAccessible(true);
+        android.widget.ImageButton[] orbitButtons = (android.widget.ImageButton[]) obF.get(hud);
+        android.widget.ImageButton play = orbitButtons[4];
+        assertTrue("观看人数下缘不应压住播放键", to.getBottom() < play.getTop());
     }
 
     @Test
@@ -1123,7 +1187,7 @@ public class QookieHudViewTest {
         assertEquals(142f, QookieHudView.mirrorAngleIfLeft(38f, true), 0.001f);
         assertEquals(-142f, QookieHudView.mirrorAngleIfLeft(-38f, true), 0.001f);
         //镜像两次回到原角（对合性）
-        for (float a : new float[]{-34.5f, -11.5f, 11.5f, 57.5f}) {
+        for (float a : new float[]{-31.5f, -10.5f, 10.5f, 52.5f}) {
             assertEquals(a, QookieHudView.mirrorAngleIfLeft(
                     QookieHudView.mirrorAngleIfLeft(a, true), true), 0.001f);
         }
