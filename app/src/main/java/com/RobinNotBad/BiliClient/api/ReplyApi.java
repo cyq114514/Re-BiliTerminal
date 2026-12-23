@@ -311,6 +311,159 @@ public class ReplyApi {
         return s.length() <= 800 ? s : s.substring(0, 800) + "…（共 " + s.length() + " 字符）";
     }
 
+    /** 旧版分页评论接口的游标前缀：p:页码。旧接口 /x/v2/reply 仍完整下发被折叠的评论。 */
+    static final String LEGACY_CURSOR_PREFIX = "p:";
+
+    /** 旧版排序口径：2=时间→0，其余（3=热度）→1。经实测新旧排序结果顺序一一对应。 */
+    static int legacySortFor(int sort) {
+        return sort == 2 ? 0 : 1;
+    }
+
+    /** 该次请求是否走旧版分页接口：非 seek 定位（rpid<=0），且游标为空或为旧版页码游标。 */
+    static boolean usesLegacyPaging(long rpid, String pagination) {
+        return rpid <= 0 && (TextUtils.isEmpty(pagination)
+                || (pagination != null && pagination.startsWith(LEGACY_CURSOR_PREFIX)));
+    }
+
+    /** 从游标取页码：空游标=第 1 页，非法值也退回第 1 页。 */
+    static int legacyPageFromCursor(String pagination) {
+        if (TextUtils.isEmpty(pagination)) return 1;
+        String s = pagination.startsWith(LEGACY_CURSOR_PREFIX)
+                ? pagination.substring(LEGACY_CURSOR_PREFIX.length()) : pagination;
+        try {
+            return Math.max(1, Integer.parseInt(s.trim()));
+        } catch (Exception e) {
+            return 1;
+        }
+    }
+
+    /**
+     * 旧版分页评论接口（/x/v2/reply?pn=）。
+     *
+     * <p>2026-12 抓包实测（开发者动态 oid=419790071 type=11 及视频 BV1PSC9zDEvc）：
+     * 新版 /x/v2/reply/main（含 wbi/main）不下发被折叠的评论，all_count 却把它们算进去，
+     * 于是头部总数与能看到、能翻到的条数永远对不上；旧版分页接口仍完整下发（主楼 + 楼中楼 + 被折叠），
+     * page.count 与总数一致，因此主评论区改走旧接口。旧接口不返回 is_folded 标记（无法区分哪条被折叠），
+     * 排序只有 0=时间 / 1=热度 两档，分别对应新接口 mode=2 / 3。
+     */
+    public static ReplyResult getRepliesLegacy(long oid, String pagination, int type, int sort, List<Reply> replyArrayList) throws IOException, JSONException {
+        int pn = legacyPageFromCursor(pagination);
+        int legacySort = legacySortFor(sort);
+        String endpoint = "/x/v2/reply?pn=" + pn;
+        String url = "https://api.bilibili.com" + endpoint + "&type=" + type + "&oid=" + oid
+                + "&sort=" + legacySort + "&ps=20";
+        JSONObject root = NetWorkUtil.getJson(url, NetWorkUtil.webHeaders, 2);
+        Logu.d("ReplyApi", "getRepliesLegacy pn=" + pn + " type=" + type + " oid=" + oid + " sort=" + legacySort);
+        int code = root.optInt("code", -1);
+        if (code != 0) {
+            String msg = root.optString("message", "");
+            Logu.w("ReplyApi", "getRepliesLegacy api error code=" + code + " msg=" + msg);
+            ReplyResult err = ReplyResult.apiError(code, msg);
+            err.endpoint = endpoint;
+            err.detail = "endpoint=" + endpoint + "\n\nB站返回：\n" + truncateForDetail(root.toString());
+            return err;
+        }
+        return parseLegacyReplyPage(root, pn, replyArrayList);
+    }
+
+    /** 解析旧版分页接口响应（独立出来便于单测直接喂 JSON）。 */
+    static ReplyResult parseLegacyReplyPage(JSONObject root, int pn, List<Reply> replyArrayList) {
+        String endpoint = "/x/v2/reply?pn=" + pn;
+        JSONObject data = root.optJSONObject("data");
+        if (data == null) {
+            ReplyResult err = ReplyResult.netError("data 字段缺失");
+            err.endpoint = endpoint;
+            err.detail = "endpoint=" + endpoint + "\n\nB站返回：\n" + truncateForDetail(root.toString());
+            return err;
+        }
+        //置顶只在第一页下发；个别分页下也会混进 replies，交给上层按 rpid 去重
+        if (pn == 1) {
+            JSONArray topReplies = data.optJSONArray("top_replies");
+            if (topReplies != null) analyzeReplyArray(true, topReplies, replyArrayList);
+        }
+        JSONArray replies = data.optJSONArray("replies");
+        int returned = replies == null ? 0 : replies.length();
+        if (returned > 0) analyzeReplyArray(true, replies, replyArrayList);
+        JSONObject page = data.optJSONObject("page");
+        long total = page != null && page.has("count") ? page.optLong("count", -1) : -1;
+        //到底判断：本页无数据；或已翻到 page.num * page.size >= count。
+        //不按「本页不足 20 条」提前判到底——旧接口按根评论分页且部分楼层会被服务端过滤，
+        //中间页也可能不满，宁可多要一次空页，也不要提前截断后面的评论。
+        boolean isEnd = returned == 0;
+        if (!isEnd && page != null) {
+            int num = page.optInt("num", pn);
+            int size = page.optInt("size", 0);
+            if (size > 0 && total > 0 && num > 0 && (long) num * size >= total) isEnd = true;
+        }
+        ReplyResult ok = isEnd ? ReplyResult.end()
+                : ReplyResult.hasMore(LEGACY_CURSOR_PREFIX + (pn + 1));
+        ok.allCount = total;
+        ok.endpoint = endpoint;
+        ok.detail = "endpoint=" + endpoint
+                + "\n本次解析到 " + replyArrayList.size() + " 条"
+                + "\npage=" + (page == null ? "(null)" : page.toString())
+                + "\n\nB站返回（截断）：\n" + truncateForDetail(root.toString());
+        return ok;
+    }
+
+    /** 旧版分页接口的重试包装：网络/解析异常时重试一次。 */
+    private static ReplyResult tryLegacyWithRetry(long oid, String pagination, int type, int sort, List<Reply> replyArrayList) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return getRepliesLegacy(oid, pagination, type, sort, replyArrayList);
+            } catch (Exception e) {
+                Logu.w("ReplyApi", "getRepliesLegacy attempt " + (attempt + 1) + " failed: "
+                        + e.getClass().getSimpleName() + ": " + e.getMessage());
+                if (attempt >= 1) {
+                    return ReplyResult.netError(e.getClass().getSimpleName() + ": " + e.getMessage());
+                }
+                try {
+                    Thread.sleep(1000L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return ReplyResult.netError("请求被中断");
+                }
+            }
+        }
+    }
+
+    /**
+     * 带重试与降级的评论加载入口：
+     * 0. 主评论区普通翻页（非 seek、游标为空或旧版页码）先走旧版分页接口，完整下发被折叠评论；
+     * 1. 其余情况（seek 定位、新版游标）走需 WBI 签名的 /x/v2/reply/wbi/main，网络异常时指数退避重试 3 次；
+     * 2. 若 WBI 路径失败（签名校验失败/网络异常/解析失败），降级到无需签名的 /x/v2/reply/main 再试 1 次；
+     * 3. 两条路径都失败时返回带详情的错误信息，便于上层提示与排查。
+     * API 业务错误（如 -404/-101/12002）不重试不降级，直接返回。
+     */
+    @NonNull
+    public static ReplyResult getRepliesLazyWithRetry(long oid, long rpid, String pagination, int type, int sort, List<Reply> replyArrayList) {
+        if (usesLegacyPaging(rpid, pagination)) {
+            ReplyResult legacy = tryLegacyWithRetry(oid, pagination, type, sort, replyArrayList);
+            if (legacy.isSuccess()) return legacy;
+            //旧接口异常（下架/风控/网络）时降级到新版接口，评论至少能看，只是可能缺折叠评论
+            Logu.w("ReplyApi", "旧版分页接口失败(status=" + legacy.status + ")，降级到新版接口");
+            replyArrayList.clear();
+            ReplyResult fallback = getRepliesCursorWithRetry(oid, rpid, "", type, sort, replyArrayList);
+            if (fallback.isSuccess()) return fallback;
+            return ReplyResult.netError(legacy.message + " | 降级也失败：" + fallback.message);
+        }
+        return getRepliesCursorWithRetry(oid, rpid, pagination, type, sort, replyArrayList);
+    }
+
+    /** 新版游标接口（wbi/main 主路径 + 无签名降级）的带重试入口。 */
+    @NonNull
+    private static ReplyResult getRepliesCursorWithRetry(long oid, long rpid, String pagination, int type, int sort, List<Reply> replyArrayList) {
+        ReplyResult result = tryWithRetry(true, oid, rpid, pagination, type, sort, replyArrayList);
+        if (result.isSuccess()) return result;
+        //WBI 路径失败：降级到无签名接口。先清空可能被部分填充的临时列表，避免降级返回时混入脏数据
+        Logu.w("ReplyApi", "wbi 路径失败(status=" + result.status + ")，降级到无签名接口");
+        replyArrayList.clear();
+        ReplyResult fallback = tryWithRetry(false, oid, rpid, pagination, type, sort, replyArrayList);
+        if (fallback.isSuccess()) return fallback;
+        //两条路径都失败，合并错误详情（优先 WBI 路径信息）
+        return ReplyResult.netError(result.message + " | 降级也失败：" + fallback.message);
+    }
+
     /**单条路径的重试包装：网络/解析异常时指数退避重试。*/
     private static ReplyResult tryWithRetry(boolean useWbi, long oid, long rpid, String pagination, int type, int sort, List<Reply> replyArrayList) {
         int maxRetry = useWbi ? 3 : 1;
@@ -330,26 +483,6 @@ public class ReplyApi {
                 }
             }
         }
-    }
-
-    /**
-     * 带重试与降级的评论加载入口：
-     * 1. 先走需 WBI 签名的 /x/v2/reply/wbi/main（主路径），网络异常时指数退避重试 3 次；
-     * 2. 若 WBI 路径失败（签名校验失败/网络异常/解析失败），降级到无需签名的 /x/v2/reply/main 再试 1 次；
-     * 3. 两条路径都失败时返回带详情的错误信息，便于上层提示与排查。
-     * API 业务错误（如 -404/-101/12002）不重试不降级，直接返回。
-     */
-    @NonNull
-    public static ReplyResult getRepliesLazyWithRetry(long oid, long rpid, String pagination, int type, int sort, List<Reply> replyArrayList) {
-        ReplyResult result = tryWithRetry(true, oid, rpid, pagination, type, sort, replyArrayList);
-        if (result.isSuccess()) return result;
-        //WBI 路径失败：降级到无签名接口。先清空可能被部分填充的临时列表，避免降级返回时混入脏数据
-        Logu.w("ReplyApi", "wbi 路径失败(status=" + result.status + ")，降级到无签名接口");
-        replyArrayList.clear();
-        ReplyResult fallback = tryWithRetry(false, oid, rpid, pagination, type, sort, replyArrayList);
-        if (fallback.isSuccess()) return fallback;
-        //两条路径都失败，合并错误详情（优先 WBI 路径信息）
-        return ReplyResult.netError(result.message + " | 降级也失败：" + fallback.message);
     }
 
     /**
