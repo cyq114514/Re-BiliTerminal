@@ -1,0 +1,82 @@
+name: Legacy resource and Vinland compatibility
+# PR-only read-only probe. A complete rerun is needed if the run attempt changes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/legacy-resource-compat.yml'
+      - 'scripts/legacy-resources/**'
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'app/build.gradle'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/KitkatWatchUiDeviceTest.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyResourcesAcceptance.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/CodenameAcceptance.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/AboutActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/VersionCodenameActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/ui/theme/**'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/ColorPickerView.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/GlobalUnreadBubble.java'
+      - 'app/src/main/res/layout/activity_search.xml'
+      - 'app/src/main/res/layout/activity_setting_about.xml'
+      - 'app/src/main/res/layout/*codename*'
+      - 'app/src/main/res/layout/fragment_user_video.xml'
+      - 'app/src/main/res/layout/cell_share_user.xml'
+      - 'app/src/main/res/layout/item_search_sort_option.xml'
+      - 'app/src/main/res/layout/dialog_share_to_msg.xml'
+permissions:
+  contents: read
+concurrency:
+  group: legacy-resources-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - name: Build once with the Dalvik-compatible instrumentation runner
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          python3 -B -m unittest discover -s scripts/legacy-resources -p 'test_*.py'
+          bash scripts/ci-prepare-sdk.sh
+          ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+          mkdir pair
+          cp app/build/outputs/apk/debug/app-debug.apk pair/
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk pair/
+          python3 -B scripts/legacy-resources/evidence.py build pair
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacy-resources-pair-${{ github.run_attempt }}
+          path: pair/
+          if-no-files-found: error
+          retention-days: 3
+  device:
+    needs: pair
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [19, 21, 28]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with:
+          name: legacy-resources-pair-${{ github.run_attempt }}
+          path: pair
+      - name: Check pair, start fresh isolated AVD, exercise actual screens
+        env:
+          API: ${{ matrix.api }}
+        run: bash scripts/legacy-resources/device.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-resources-api${{ matrix.api }}-${{ github.run_attempt }}
+          path: legacy-evidence/
+          if-no-files-found: error
+          retention-days: 7
