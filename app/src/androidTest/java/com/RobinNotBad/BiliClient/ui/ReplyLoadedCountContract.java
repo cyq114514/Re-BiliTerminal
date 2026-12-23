@@ -296,10 +296,10 @@ final class ReplyLoadedCountContract {
                 if (header != null) {
                     View label = header.findViewById(R.id.count_label);
                     Rect text = visible(label);
-                    // One pixel of an entering row is not a readable/tappable header.
-                    float density = rv.getResources().getDisplayMetrics().density;
-                    if (text.intersect(list) && text.height() >= Math.min(label.getHeight(),Math.round(12*density))
-                            && text.width() >= Math.min(label.getWidth(),Math.round(16*density))) {
+                    // At the round display's top edge even several lines can be clipped.
+                    // Return to the same top position as the initial accessible header.
+                    if (!rv.canScrollVertically(-1) && text.intersect(list)
+                            && text.height() == label.getHeight() && text.width() > 0) {
                         reached[0]=true; return;
                     }
                 }
@@ -308,7 +308,8 @@ final class ReplyLoadedCountContract {
                 // motion reaches the top. Also cap to visible height / real remaining pixels.
                 int distance = Math.min(Math.round(32*rv.getResources().getDisplayMetrics().density),list.height()/3);
                 if (header != null) distance = Math.min(distance,Math.max(0,rv.getPaddingTop()-lm.getDecoratedTop(header))
-                        + ViewConfiguration.get(rv.getContext()).getScaledTouchSlop());
+                        + ViewConfiguration.get(rv.getContext()).getScaledTouchSlop()
+                        + Math.round(3 * rv.getResources().getDisplayMetrics().density));
                 travel[0]=distance;
             });
             assertFalse("comment list is not visible or focused",list.isEmpty());
