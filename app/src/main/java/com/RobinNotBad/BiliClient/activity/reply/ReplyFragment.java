@@ -448,7 +448,8 @@ public class ReplyFragment extends RefreshListFragment {
         foldedHintShown = true;
         String body = "该评论区显示共 " + total + " 条评论。B 站会折叠一部分评论，"
                 + "只在官方 App 里通过「展开更多评论」加载，这部分不会通过公开接口下发，"
-                + "因此本终端可见的条数可能少于总数。加载到底后，顶部会显示已获取与被折叠的具体条数。";
+                + "因此本终端可见的条数可能少于总数。加载到底后，顶部会显示已获取与被折叠的具体条数。"
+                + "\n\n" + getString(R.string.folded_reply_hint_disable_tip);
         MsgUtil.showDialogWithWhy(getString(R.string.folded_reply_hint_title), body,
                 getString(R.string.folded_reply_hint_reason));
     }

@@ -49,6 +49,18 @@ public class FoldedReplyHintTest {
     }
 
     @Test
+    public void dialogTellsHowToDisableItInSettings() {
+        String strings = read("src/main/res/values/strings.xml");
+        assertTrue(strings.contains("name=\"folded_reply_hint_disable_tip\""));
+        assertTrue(strings.contains("设置 → 评论区设置"));
+        assertTrue(strings.contains("关闭「折叠评论数量提示」"));
+        // 原因说明页同样保留关闭方式提醒
+        assertTrue(strings.contains("folded_reply_hint_reason"));
+        String fragment = java("activity/reply/ReplyFragment.java");
+        assertTrue(fragment.contains("getString(R.string.folded_reply_hint_disable_tip)"));
+    }
+
+    @Test
     public void cursorAllCountIsCarriedToFragment() {
         String api = java("api/ReplyApi.java");
         assertTrue(api.contains("public long allCount = -1;"));
