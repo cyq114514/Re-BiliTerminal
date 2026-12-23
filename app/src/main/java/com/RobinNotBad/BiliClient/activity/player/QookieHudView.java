@@ -403,7 +403,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
         arcFillPaint.setStyle(Paint.Style.FILL);
         arcStrokePaint.setStyle(Paint.Style.STROKE);
-        //轨道半径来自播放器设置（默认 148，夹取 130~150）；不随主题/按钮显隐变化
+        //轨道半径来自播放器设置（默认 148，夹取 140~150）；不随主题/按钮显隐变化
         orbitUnits = clampOrbitUnits(SharedPreferencesUtil.getFloat(
                 SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS, DORBIT));
         arcStrokePaint.setStrokeWidth(DesignTokens.STROKE_HAIRLINE_DP * getResources().getDisplayMetrics().density);

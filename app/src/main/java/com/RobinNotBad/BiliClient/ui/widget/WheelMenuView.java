@@ -394,11 +394,11 @@ public class WheelMenuView extends View {
     /** 按钮环半径默认值（图纸 111）。 */
     public static final float BUTTON_RING_DEFAULT = BUTTON_RING;
     /**
-     * 允许范围：下限不压中心关闭键(56)+按钮半径(38)=94；
+     * 允许范围：8 个按钮的相邻中心距为 2r sin(π/8)，大于直径 76 需 r > 99.3，取 102 留出像素取整余量。
      * 上限受名称轨道约束——开启常驻名称时名称中心半径 = ring + BUTTON_R(38) + LABEL_GAP_OUT(12)，
      * 须不超过 {@link #LABEL_OUTER_MAX}(162)，否则文字会越出圆屏或压回按钮，故取 113。
      */
-    public static final float BUTTON_RING_MIN = 95f, BUTTON_RING_MAX = 113f;
+    public static final float BUTTON_RING_MIN = 102f, BUTTON_RING_MAX = 113f;
     private float buttonRing = BUTTON_RING;
 
     /** 把按钮轨道半径夹到安全区间；纯函数供单测。 */

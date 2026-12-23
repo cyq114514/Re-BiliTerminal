@@ -88,7 +88,7 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
                 "0~100，100=完全不透明，0=全透明；改后重进播放页生效", "100"));
         //本轮：按钮所在轨道半径可调（图纸单位，圆屏半径 175），下限保更多槽间距/进度条不挤，上限不越圆屏，夹取 140~150
         list.add(new SettingSection("input_float", "按钮轨道半径", SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS,
-                "圆盘按钮所在轨道半径（图纸单位，圆屏半径 175）；默认 148，允许 140~150，超出自动夹取；改后重进播放页生效", "148"));
+                "圆盘按钮所在轨道半径（图纸单位，圆屏半径 175）；默认 148，允许 140~150，超出范围无法保存；改后重进播放页生效", "148"));
         list.add(new SettingSection("switch", "图标颜色随主题色", SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME,
                 "开启=图标用主题色；关闭=白色。改后重进播放页生效", "true"));
 

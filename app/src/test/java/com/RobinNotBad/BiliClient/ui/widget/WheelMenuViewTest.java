@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.view.MotionEvent;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.SettingSchema;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -510,6 +512,19 @@ public class WheelMenuViewTest {
     }
 
     @Test
+    public void smallestRingSeparatesNeighborsAndMatchesSettings() {
+        float ring = WheelMenuView.BUTTON_RING_MIN;
+        double distance = 2 * ring * Math.sin(Math.PI / WheelMenuView.BUTTON_COUNT);
+        assertTrue("adjacent wheel buttons overlap", distance > 2 * WheelMenuView.BUTTON_R);
+        String ringKey = SharedPreferencesUtil.QOOKIE_MENU_BUTTON_RING;
+        String gapKey = SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS;
+        assertTrue(SettingSchema.accepts(ringKey, ring));
+        assertFalse(SettingSchema.accepts(ringKey, ring - 1));
+        assertTrue(SettingSchema.accepts(gapKey, WheelMenuView.LABEL_RADIUS_MIN));
+        assertFalse(SettingSchema.accepts(gapKey, WheelMenuView.LABEL_RADIUS_MIN - 1));
+    }
+
+    @Test
     public void buttonRingClampedAndAppliesToGeometry() {
         assertEquals(WheelMenuView.BUTTON_RING_MIN, WheelMenuView.clampButtonRing(1f), 0f);
         assertEquals(WheelMenuView.BUTTON_RING_MAX, WheelMenuView.clampButtonRing(999f), 0f);
@@ -625,15 +640,15 @@ public class WheelMenuViewTest {
 
     /** 临时关闭界面动画，让 crownRoll 的旋转直接落终态以便精确断言；用完恢复 SP 引用。 */
     private static void withAnimationsDisabled(Runnable body) {
-        var prev = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences;
+        var prev = SharedPreferencesUtil.sharedPreferences;
         var prefs = org.robolectric.RuntimeEnvironment.getApplication()
                 .getSharedPreferences("wheel_crown_test", android.content.Context.MODE_PRIVATE);
-        prefs.edit().putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION, true).commit();
-        com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = prefs;
+        prefs.edit().putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, true).commit();
+        SharedPreferencesUtil.sharedPreferences = prefs;
         try {
             body.run();
         } finally {
-            com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = prev;
+            SharedPreferencesUtil.sharedPreferences = prev;
         }
     }
 
