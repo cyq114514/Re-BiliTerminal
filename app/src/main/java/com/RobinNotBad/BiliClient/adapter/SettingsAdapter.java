@@ -30,6 +30,9 @@ import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.RoundQookie;
+import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
+import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
+import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
 import com.RobinNotBad.BiliClient.util.SettingSchema;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
@@ -504,6 +507,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         final TextView desc;
         SettingSection bound; //当前绑定的设置项；重绑 setText 期间置空，防止把本项值串写进其他项的 key
 
+        private RoundPlayerUi.CrownSteps gainSteps;
+
         public InputHolder(@NonNull View itemView) {
             super(itemView);
             input = itemView.findViewById(R.id.setting_input_edittext);
@@ -512,12 +517,43 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             //输入框聚焦时把本行滚进视口（适配审计 20261107 P2-20）：输入条目在列表中下部时，
             //即便列表页已补 adjustResize，光标行也可能停在 IME 后面；聚焦即定位一次
             input.setOnFocusChangeListener((v, hasFocus) -> {
+                if (gainSteps != null) gainSteps.reset();
                 if (!hasFocus) return;
                 if (itemView.getParent() instanceof androidx.recyclerview.widget.RecyclerView) {
                     int pos = getAdapterPosition();
                     if (pos != androidx.recyclerview.widget.RecyclerView.NO_POSITION)
                         ((androidx.recyclerview.widget.RecyclerView) itemView.getParent()).scrollToPosition(pos);
                 }
+            });
+            input.setOnGenericMotionListener((view, event) -> {
+                if (bound == null || !VolumeGainPanel.KEY.equals(bound.id) || !input.isFocused()
+                        || !RotaryScrollHelper.isRotaryScroll(event)) return false;
+                if (!RotaryScrollHelper.isRotaryEnabled(view.getContext())) {
+                    if (gainSteps != null) gainSteps.reset();
+                    return false;
+                }
+                // Keep incomplete input untouched; this editor already validates and persists valid floats.
+                float value;
+                try {
+                    value = Float.parseFloat(input.getText().toString());
+                } catch (NumberFormatException invalid) {
+                    if (gainSteps != null) gainSteps.reset();
+                    return true;
+                }
+                if (!SettingSchema.accepts(bound.id, value)) {
+                    if (gainSteps != null) gainSteps.reset();
+                    return true;
+                }
+                if (gainSteps == null) gainSteps = new RoundPlayerUi.CrownSteps();
+                int steps = RoundPlayerUi.takeCrownSteps(gainSteps, event, RoundPlayerUi.CrownTarget.VOLUME);
+                if (steps != 0) {
+                    float next = Math.max(0f, Math.min(100f, value + steps));
+                    if (next != value) {
+                        input.setText(next == (int) next ? Integer.toString((int) next) : Float.toString(next));
+                        input.setSelection(input.length());
+                    }
+                }
+                return true;
             });
             input.addTextChangedListener(new TextWatcher() {
                 @Override
@@ -568,6 +604,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             }
             name.setText(settingSection.name);
             bound = null;
+            if (gainSteps != null) gainSteps.reset();
             input.setError(null);
             switch (settingSection.type) {
                 case "input_int":
