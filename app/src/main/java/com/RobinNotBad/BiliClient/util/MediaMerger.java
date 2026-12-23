@@ -31,6 +31,11 @@ import java.nio.ByteBuffer;
  */
 public final class MediaMerger {
 
+    // API 16 起可用。仅转换同步帧标记，避免将提取器的加密和部分帧位解释为配置或 EOS。
+    static int muxerFlags(int sampleFlags) {
+        return (sampleFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0 ? MediaCodec.BUFFER_FLAG_SYNC_FRAME : 0;
+    }
+
     /** 合并成功，产物可用 */
     public static final int RESULT_OK = 0;
     /** 输入里找不到可用的视频轨或音频轨（容器异常、不是分片 MP4 等） */
@@ -253,12 +258,9 @@ public final class MediaMerger {
 
             buffer.position(0);
             buffer.limit(size);
-            // MediaMuxer 只把 flags 当「是否关键帧」看，非 0 即可；
-            // SAMPLE_FLAG_SYNC(1) 与 BUFFER_FLAG_KEY_FRAME(1) 值相同，用前者可避开 API 21 常量
-            boolean isSyncFrame = (extractor.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0;
             long sampleTimeUs = takeVideo ? videoTime : audioTime;
             bufferInfo.set(0, size, Math.max(0L, sampleTimeUs + timeOffsetUs),
-                    isSyncFrame ? MediaExtractor.SAMPLE_FLAG_SYNC : 0);
+                    muxerFlags(extractor.getSampleFlags()));
             muxer.writeSampleData(outTrack, buffer, bufferInfo);
             extractor.advance();
             readBytes += size;
@@ -389,8 +391,7 @@ public final class MediaMerger {
                     if (outUs < 0) outUs = 0;
                     buffer.position(0);
                     buffer.limit(size);
-                    boolean sync = (extractor.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0;
-                    info.set(0, size, outUs, sync ? MediaExtractor.SAMPLE_FLAG_SYNC : 0);
+                    info.set(0, size, outUs, muxerFlags(extractor.getSampleFlags()));
                     muxer.writeSampleData(outTracks[i], buffer, info);
                     extractor.advance();
                 }

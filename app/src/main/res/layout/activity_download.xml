@@ -10,7 +10,10 @@
          onDestroy 会置 canceled 并清掉半成品，语义与按返回一致 -->
     <RelativeLayout
         android:id="@+id/top"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
         android:layout_height="wrap_content"
         android:background="@drawable/background_titlebar_fade">
 

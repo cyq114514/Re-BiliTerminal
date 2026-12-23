@@ -228,7 +228,7 @@ case "$UI_DEVICE_ID" in
         if [[ "$UI_DEVICE_ID" == round-watch ]]; then
             # 圆屏内缩诊断用例只在圆屏有意义；方屏上 assertAssume 会记为 assumption-failed，
             # 被 make-report 判成"专项未执行"（INFRA_FAILED），故不加入方屏矩阵。
-            TEST_CLASSES+=(RoundInsetLayoutLoopDeviceTest)
+            TEST_CLASSES+=(RoundInsetLayoutLoopDeviceTest PrivateNicknameDeviceTest)
         fi
         if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
             TEST_CLASSES+=(PlayerLayoutEditorDeviceTest)

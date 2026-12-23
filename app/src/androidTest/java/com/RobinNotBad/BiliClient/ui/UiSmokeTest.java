@@ -180,6 +180,21 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         AudioQueue.get().clear();
     }
 
+    @Test(timeout = 60000)
+    public void honestCommentCountOnNormalPaging() throws Exception {
+        ReplyLoadedCountContract.run();
+    }
+
+    @Test(timeout = 45000)
+    public void switchingEpisodeNeverWritesToPreviousCommentTarget() throws Exception {
+        ReplyEpisodeTargetContract.run();
+    }
+
+    @Test(timeout = 45000)
+    public void replyComposerEntryByTouch() throws Exception {
+        ReplyComposerTouchContract.run();
+    }
+
     // The standard offline fixture explicitly selects UiSmokeTest. Keep the two actual
     // surfaces visible as separate XML verdicts instead of accepting a screenshot alone.
     @Test(timeout = 60000)

@@ -62,9 +62,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="35dp"
                     android:layout_marginHorizontal="8dp"
-                    android:gravity="center_vertical"
+                    android:gravity="center_vertical|end"
                     android:text="deepseek猫娘请求测试"
-                    android:textAlignment="textEnd"
+                    android:textAlignment="gravity"
                     android:textSize="13sp"
                     app:drawableEndCompat="@drawable/arrow_forward" />
             </com.google.android.material.card.MaterialCardView>
@@ -81,9 +81,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="35dp"
                     android:layout_marginHorizontal="8dp"
-                    android:gravity="center_vertical"
+                    android:gravity="center_vertical|end"
                     android:text="opus请求测试"
-                    android:textAlignment="textEnd"
+                    android:textAlignment="gravity"
                     android:textSize="13sp"
                     app:drawableEndCompat="@drawable/arrow_forward" />
             </com.google.android.material.card.MaterialCardView>
@@ -144,9 +144,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="35dp"
                     android:layout_marginHorizontal="8dp"
-                    android:gravity="center_vertical"
+                    android:gravity="center_vertical|end"
                     android:text="Go Request!"
-                    android:textAlignment="textEnd"
+                    android:textAlignment="gravity"
                     android:textSize="13sp"
                     android:visibility="visible"
                     app:drawableEndCompat="@drawable/arrow_forward" />
@@ -162,9 +162,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="35dp"
                     android:layout_marginHorizontal="8dp"
-                    android:gravity="center_vertical"
+                    android:gravity="center_vertical|end"
                     android:text="查看Cookies"
-                    android:textAlignment="textEnd"
+                    android:textAlignment="gravity"
                     android:textSize="13sp"
                     android:visibility="visible"
                     app:drawableEndCompat="@drawable/arrow_forward" />

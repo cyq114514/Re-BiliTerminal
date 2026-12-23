@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# GitHub-hosted, fresh x86 AVD only; never run against a maintainer's watch or phone.
+set -Eeuo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+case ${API:?} in
+  19) image=default; profile='Nexus One'; ram=512 ;;
+  21) image=default; profile='Nexus One'; ram=768 ;;
+  28) image=android-wear; profile=wearos_square; ram=1536 ;;
+  *) exit 2 ;;
+esac
+mkdir legacy-evidence
+trap 'printf "Failed at line %s (API %s)\n" "$LINENO" "$API" >legacy-evidence/failure.txt' ERR
+python3 -B scripts/legacy-resources/evidence.py verify pair
+cp pair/subject.json legacy-evidence/
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+export ANDROID_AVD_HOME="$RUNNER_TEMP/legacy-resource-avd"
+mkdir "$ANDROID_AVD_HOME"
+# No global policy changes: udev grants this disposable hosted runner KVM access.
+echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-legacy-resource-kvm.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger --name-match=kvm
+pkg="system-images;android-$API;$image;x86"
+sdkmanager --install emulator "$pkg"
+avdmanager create avd -n legacy-resources -k "$pkg" -d "$profile" <<<no
+args=()
+if [[ $API == 19 ]]; then
+    config="$ANDROID_AVD_HOME/legacy-resources.avd/config.ini"
+    sed -Ei '/^(hw\.lcd\.(width|height|density)|skin\.(name|path))[[:space:]]*=/d' "$config"
+    printf '%s\n' 'hw.lcd.width=240' 'hw.lcd.height=240' 'hw.lcd.density=160' 'skin.name=240x240' 'skin.path=_no_skin' >>"$config"
+    args=(-skin 240x240 -dpi-device 160)
+fi
+export ANDROID_SERIAL=emulator-5554
+adb start-server
+emulator -avd legacy-resources -port 5554 -memory "$ram" -cores 2 -no-window -noaudio -no-boot-anim \
+    -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none "${args[@]}" >"$RUNNER_TEMP/legacy-emulator.log" 2>&1 &
+pid=$!
+cleanup() {
+    rc=$?
+    trap - EXIT
+    kill -TERM "$pid" 2>/dev/null || :
+    for _ in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+    kill -KILL "$pid" 2>/dev/null || :
+    wait "$pid" 2>/dev/null || :
+    exit "$rc"
+}
+trap cleanup EXIT
+start=$SECONDS
+until timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -Fxq 1; do
+    kill -0 "$pid"; (( SECONDS - start < 540 )); sleep 3
+done
+[[ $(adb get-serialno) == "$ANDROID_SERIAL" && $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$API" ]]
+# Fails closed before either APK is installed; checks QEMU, empty target and both IP families.
+bash scripts/ci-isolate-emulator.sh | tee legacy-evidence/isolation.txt
+grep -Fx "Verified clean offline emulator ($ANDROID_SERIAL); loopback fixture port: 0" legacy-evidence/isolation.txt
+for key in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$key" 0; done
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 1800000
+if (( API >= 21 )); then adb shell wm density 160; fi
+if [[ $API == 28 ]]; then
+    adb shell settings put secure doze_always_on 0
+    adb shell settings put system ambient_enabled 0
+    adb shell wm dismiss-keyguard
+fi
+adb shell input keyevent 82
+app=com.RobinNotBad.BiliClient.re.test
+runner="$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest"
+for apk in app-debug.apk app-debug-androidTest.apk; do adb install -t "pair/$apk" | tr -d '\r' | grep -Fx Success; done
+adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$runner (target=$app)"
+run_suite() {
+    local suite=$1 scale=$2 out="legacy-evidence/$1-$2.txt"
+    adb shell am force-stop "$app"
+    if ((API >= 21)); then adb shell input keyevent 224; fi
+    adb shell input keyevent 82
+    timeout -k 5 130 adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
+}
+run_suite legacy-resources 100
+run_suite codename 100
+run_suite codename 180
+printf 'API %s: Search resources, unread bubble and palette; About → Vinland → back at 1.0× and 1.8×. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"

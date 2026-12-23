@@ -109,10 +109,10 @@
                 android:layout_marginHorizontal="8dp"
                 android:drawableEnd="@drawable/arrow_forward"
                 android:ellipsize="end"
-                android:gravity="center_vertical"
+                android:gravity="center_vertical|start"
                 android:singleLine="true"
                 android:text="合集 · 纳西妲"
-                android:textAlignment="textStart"
+                android:textAlignment="gravity"
                 android:textSize="13sp" />
         </com.google.android.material.card.MaterialCardView>
 

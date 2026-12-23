@@ -43,7 +43,8 @@ public final class GlobalUnreadBubble {
             dismiss();
         }
     };
-    private static View sBubble;
+    // The host hierarchy owns the attached view. Never keep an Activity alive from a static field.
+    private static WeakReference<View> sBubble = new WeakReference<>(null);
     private static Handler sHandler;
 
     private GlobalUnreadBubble() { }
@@ -158,7 +159,7 @@ public final class GlobalUnreadBubble {
                     Gravity.RIGHT | Gravity.CENTER_VERTICAL);
             params.rightMargin = 0;
             host.addContentView(bubble, params);
-            sBubble = bubble;
+            sBubble = new WeakReference<>(bubble);
             //从右缘滑入的弹出动画
             android.view.animation.Animation slideIn = new android.view.animation.TranslateAnimation(
                     android.view.animation.Animation.RELATIVE_TO_SELF, 1f,
@@ -181,10 +182,10 @@ public final class GlobalUnreadBubble {
             sHandler.removeCallbacksAndMessages(null);
             sHandler = null;
         }
-        if (sBubble != null) {
-            ViewGroup parent = sBubble.getParent() instanceof ViewGroup ? (ViewGroup) sBubble.getParent() : null;
-            if (parent != null) parent.removeView(sBubble);
-            sBubble = null;
+        View bubble = sBubble.get();
+        sBubble.clear();
+        if (bubble != null && bubble.getParent() instanceof ViewGroup) {
+            ((ViewGroup) bubble.getParent()).removeView(bubble);
         }
     }
 }

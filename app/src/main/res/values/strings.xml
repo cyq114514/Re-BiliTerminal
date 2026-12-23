@@ -523,4 +523,12 @@
     <string name="audio_ab_set_a">A–B 复读：设 A 点</string>
     <string name="audio_ab_set_b">A %1$s · 设 B 点（长按取消）</string>
     <string name="audio_ab_stop">%1$s–%2$s · 关闭复读</string>
+    <string name="desc_folded_reply_hint">从下次加载评论区起，随正常翻页统计收到的主评论和子回复预览，不额外请求。点数量可查看说明。</string>
+    <string name="folded_reply_hint_title">评论加载数量</string>
+    <string name="folded_reply_hint_why">为什么数量不同？</string>
+    <string name="folded_reply_hint_back">返回正文</string>
+    <string name="reply_count_unknown">平台未提供总数</string>
+    <string name="reply_loaded_counts">已加载：%1$d 条主评论、%2$d 条子回复预览</string>
+    <string name="reply_count_details">说明</string>
+    <string name="folded_reply_hint_reason">总数由平台提供。这里仅统计本次列表翻页实际收到的主评论和子回复预览，相同评论不重复计算；本地待同步的评论不计入。两者口径不同，差额不能说明有多少评论被折叠。</string>
 </resources>

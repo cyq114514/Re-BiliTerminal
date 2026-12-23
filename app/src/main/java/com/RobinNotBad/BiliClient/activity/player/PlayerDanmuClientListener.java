@@ -7,18 +7,16 @@ import androidx.annotation.NonNull;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
-import com.netease.hearttouch.brotlij.Brotli;
+import android.os.Handler;
+import android.os.Looper;
+import java.util.ArrayDeque;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.PrintWriter;
-import java.io.StringWriter;
-import java.io.Writer;
+import java.io.IOException;
 import java.lang.ref.WeakReference;
-import java.nio.charset.Charset;
-import java.util.Timer;
-import java.util.TimerTask;
+import java.nio.charset.StandardCharsets;
 
 import okhttp3.Response;
 import okhttp3.WebSocket;
@@ -32,47 +30,92 @@ public class PlayerDanmuClientListener extends WebSocketListener {
     private int seq = 1;
     private final MessageData messageData = new MessageData();
 
-    private Timer heartTimer = null;
+    private final int generation;
+    private final Handler queueHandler = new Handler(Looper.getMainLooper());
+    // A slow watch must not accumulate one main-looper message per chat. Normal bursts keep FIFO
+    // order; under sustained overload discard the oldest display-only item, never heartbeats.
+    private final ArrayDeque<Runnable> displayQueue = new ArrayDeque<>();
+    private static final int QUEUE_LIMIT = 128, PER_TICK = 8;
+    private boolean drainScheduled;
+    private final Runnable drain = new Runnable() {
+        @Override public void run() {
+            // DFM may synchronously collect old items on insertion. Yield even if fewer than
+            // PER_TICK were displayed; do not run a whole burst inside one slow watch UI frame.
+            long deadline = android.os.SystemClock.uptimeMillis() + 4;
+            for (int i = 0; i < PER_TICK; i++) {
+                Runnable action;
+                synchronized (displayQueue) {
+                    action = displayQueue.pollFirst();
+                    if (action == null) { drainScheduled = false; return; }
+                }
+                PlayerActivity a = activity();
+                if (a != null && !a.isDestroyed() && !a.isFinishing()) action.run();
+                if (android.os.SystemClock.uptimeMillis() >= deadline) break;
+            }
+            synchronized (displayQueue) {
+                if (displayQueue.isEmpty()) drainScheduled = false;
+                else queueHandler.postDelayed(this, 16);
+            }
+        }
+    };
+    private void postDisplay(PlayerActivity a, Runnable action) {
+        synchronized (displayQueue) {
+            if (a == null || a != activity()) return;
+            if (displayQueue.size() == QUEUE_LIMIT) displayQueue.removeFirst();
+            displayQueue.addLast(action);
+            if (!drainScheduled) { drainScheduled = true; queueHandler.post(drain); }
+        }
+    }
+
+    PlayerDanmuClientListener(int generation) {
+        this.generation = generation;
+    }
 
     //弱引用持有 Activity：onDestroy 里的 ws.close 不保证触发 onClosed（如进程级销毁），
-    //强引用会让心跳线程连着整个 Activity + View 树 + 已释放的 IjkPlayer 一起泄漏
+    //连接回调不能继续持有整个 Activity、View 树和已经释放的播放器
     private WeakReference<PlayerActivity> playerActivityRef;
 
     public void setPlayerActivity(PlayerActivity activity) {
         playerActivityRef = new WeakReference<>(activity);
     }
 
-    /**Activity onDestroy 时显式调用：无条件停掉心跳，不等 onClosed/onFailure 回调。*/
     public void destroy() {
-        cancelHeartTimer();
-        if (playerActivityRef != null) playerActivityRef.clear();
+        synchronized (displayQueue) {
+            if (playerActivityRef != null) playerActivityRef.clear();
+            displayQueue.clear();
+            queueHandler.removeCallbacks(drain);
+            drainScheduled = false;
+        }
     }
 
-    private void cancelHeartTimer() {
-        if (heartTimer != null) {
-            heartTimer.cancel();
-            heartTimer = null;
-        }
+    private void disconnected() {
+        PlayerActivity owner = activity();
+        postToUi(owner, () -> owner.retryLiveDanmu(generation));
+    }
+
+    boolean heartbeat(WebSocket socket) {
+        return socket.send(messageData.getData(1, 2));
     }
 
     //弹幕与人数更新必须回到主线程：本类回调跑在 OkHttp 的 WS reader 线程上，
     //直接操作 DanmakuView 会与 DFM 绘制线程并发改弹幕队列（错乱/CME）
     private void postToUi(PlayerActivity activity, Runnable action) {
         if (activity == null || activity.isDestroyed() || activity.isFinishing()) return;
-        activity.runOnUiThread(action);
+        activity.runOnUiThread(() -> {
+            if (activity == activity() && !activity.isDestroyed() && !activity.isFinishing()) action.run();
+        });
     }
 
     private PlayerActivity activity() {
         return playerActivityRef != null ? playerActivityRef.get() : null;
     }
 
-
     @Override
     public void onOpen(@NonNull WebSocket webSocket, @NonNull Response response) {
         super.onOpen(webSocket, response);
         Logu.v("live-ws", "WebSocket已连接");
 
-        cancelHeartTimer();
+        if (activity() == null) return;
 
         //发送认证包
         try {
@@ -80,21 +123,23 @@ public class PlayerDanmuClientListener extends WebSocketListener {
             if (SharedPreferencesUtil.getBoolean("live_by_guest", false)) object.put("uid", 0);
             else object.put("uid", mid);
             object.put("roomid", roomid);
-            object.put("protover", 3);
+            object.put("protover", LiveDanmuFrames.PROTOCOL);
             object.put("platform", "web");
             object.put("buvid", NetWorkUtil.getCookies().getOrDefault("buvid3", ""));
             object.put("type", 2);
             object.put("key", key);
 
-            webSocket.send(messageData.getData(3, 7, object.toString().getBytes(Charset.forName("UTF-8"))));
+            byte[] auth = object.toString().getBytes(StandardCharsets.UTF_8);
+            if (!webSocket.send(messageData.getData(1, 7, auth))) disconnected();
         } catch (Exception e) {
-            e.printStackTrace();
+            Logu.w("live-ws", "认证发送失败 " + e.getClass().getSimpleName());
+            disconnected();
         }
     }
 
     private class MessageData {
 
-        private byte[] getPacket(int protocolVersion, int actionCode, byte... data) {
+        private synchronized byte[] getPacket(int protocolVersion, int actionCode, byte... data) {
             int headerSize = 16;
             int totalSize = headerSize + data.length;
             byte[] packet = new byte[totalSize];
@@ -129,95 +174,78 @@ public class PlayerDanmuClientListener extends WebSocketListener {
         public ByteString getData(int protocolVersion, int actionCode, byte... data) {
             return ByteString.of(getPacket(protocolVersion, actionCode, data));
         }
-
-        public ByteString getBrotliData(int protocolVersion, int actionCode, byte... data) {
-            byte[] encodedData = Brotli.compress(getPacket(protocolVersion, actionCode, data));
-            return ByteString.of(getPacket(3, actionCode, encodedData));
-        }
-
     }
 
     @Override
-    public void onMessage(@NonNull WebSocket webSocket, @NonNull ByteString bytes) {
-        super.onMessage(webSocket, bytes);
-
-        int actionCode = bytes.getByte(11);
-        switch (actionCode) {
-            case 8:
-                Logu.v("live-ws", "弹幕流认证成功");
-                //重连会再次收到认证包：新建前必须取消旧心跳，否则旧 Timer 线程累积泄漏
-                cancelHeartTimer();
-                TimerTask heartTimerTask = new TimerTask() {
-                    @Override
-                    public void run() {
-                        Logu.v("live-ws", "发送心跳包");
-                        try {
-                            webSocket.send(messageData.getData(1, 2, "".getBytes(Charset.forName("UTF-8"))));
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                        }
-                    }
-                };
-                heartTimer = new Timer();
-                heartTimer.schedule(heartTimerTask, 3000, 32000);
-                break;
-
-            case 5:
-                plainPackage(bytes);
-                break;
-
-            default:
-                break;
-        }
-    }
-
-    @Override
-    public void onClosed(@NonNull WebSocket webSocket, int code, @NonNull String reason) {
-        super.onClosed(webSocket, code, reason);
-        Logu.v("live-ws", "WebSocket连接关闭：" + reason + "(" + code + ")");
-
-        cancelHeartTimer();
-    }
-
-    @Override
-    public void onFailure(@NonNull WebSocket webSocket, @NonNull Throwable t, Response response) {
-        super.onFailure(webSocket, t, response);
-
-        Writer writer = new StringWriter();
-        PrintWriter printWriter = new PrintWriter(writer);
-        t.printStackTrace(printWriter);
-
-        Logu.v("live-ws", "WebSocket连接失败：" + writer);
-
-        cancelHeartTimer();
-    }
-
-    //处理普通包
-    private void plainPackage(ByteString bytes) {
+    public void onMessage(@NonNull WebSocket socket, @NonNull ByteString bytes) {
+        if (activity() == null || bytes.size() > LiveDanmuFrames.LIMIT) return;
         try {
-            JSONObject result;
+            LiveDanmuFrames.read(bytes.toByteArray(), this::receive);
+        } catch (IOException | RuntimeException e) {
+            Logu.w("live-ws", "弹幕分帧失败 " + e.getClass().getSimpleName());
+        }
+    }
 
-            //有些包不会压缩，要判断一下，虽然方式有点（
-            ByteString bytes2 = bytes.substring(bytes.getByte(5));
-            if (Brotli.decompress(bytes2.toByteArray()).length > 5) {
-                ByteString bytes3 = ByteString.of(Brotli.decompress(bytes2.toByteArray()));
-                result = new JSONObject(bytes3.substring(bytes3.getByte(5)).utf8()); //问就是懒得用别的方式sub
-            } else if (bytes2.utf8().contains("{"))
-                result = new JSONObject(bytes2.utf8().substring(bytes2.utf8().indexOf("{")));
-            else return;
+    private void receive(int operation, String body) {
+        PlayerActivity owner = activity();
+        if (owner == null) return;
+        if (operation == 5) {
+            plainPackage(body);
+        } else if (operation == 3) {
+            postToUi(owner, () -> owner.liveDanmuReply(generation));
+        } else if (operation == 8) {
+            try {
+                if (new JSONObject(body).getInt("code") == 0) {
+                    postToUi(owner, () -> owner.liveDanmuAuthenticated(generation));
+                    return;
+                }
+            } catch (org.json.JSONException e) {
+                Logu.w("live-ws", "认证响应格式异常");
+            }
+            disconnected();
+        }
+    }
 
+    @Override
+    public void onClosing(@NonNull WebSocket socket, int code, @NonNull String reason) {
+        socket.close(1000, null);
+        disconnected();
+    }
+
+    @Override
+    public void onClosed(@NonNull WebSocket socket, int code, @NonNull String reason) {
+        disconnected();
+    }
+
+    @Override
+    public void onFailure(@NonNull WebSocket socket, @NonNull Throwable t, Response response) {
+        Logu.w("live-ws", "弹幕连接中断 " + t.getClass().getSimpleName());
+        disconnected();
+    }
+
+    private void plainPackage(String body) {
+        try {
+            JSONObject result = new JSONObject(body);
             JSONObject data;
             PlayerActivity activity = activity();
-            switch (result.getString("cmd")) {
+            String command = result.getString("cmd");
+            if (command.startsWith("DANMU_MSG:")) command = "DANMU_MSG";
+            switch (command) {
 
                 //聊天弹幕
                 case "DANMU_MSG": {
                     JSONArray info = result.getJSONArray("info");
-                    String nickname = info.getJSONArray(0).getJSONObject(15).getJSONObject("user").getJSONObject("base").getString("name");
+                    JSONArray meta = info.optJSONArray(0);
+                    JSONObject extra = meta == null ? null : meta.optJSONObject(15);
+                    JSONObject user = extra == null ? null : extra.optJSONObject("user");
+                    JSONObject base = user == null ? null : user.optJSONObject("base");
+                    String nickname = base == null ? "" : base.optString("name", "");
+                    JSONArray sender = info.optJSONArray(2);
+                    if (nickname.isEmpty() && sender != null) nickname = sender.optString(1, "");
                     String content = info.getString(1);
-                    final String text = SharedPreferencesUtil.getBoolean("player_danmaku_showsender", true)
+                    final String text = !nickname.isEmpty() && SharedPreferencesUtil.getBoolean("player_danmaku_showsender", true)
                             ? nickname + "：" + content : content;
-                    postToUi(activity, () -> activity.addDanmaku(text, Color.WHITE));
+                    postDisplay(activity, () -> activity.addDanmaku(text, Color.WHITE));
                     break;
                 }
 
@@ -228,7 +256,7 @@ public class PlayerDanmuClientListener extends WebSocketListener {
                     if (act != null) {
                         final String watched = data.getString("text_large");
                         //online_number 由 UI 线程的 onlineTimer 读取，跨线程写也收口到主线程
-                        postToUi(act, () -> act.online_number = watched);
+                        postDisplay(act, () -> act.online_number = watched);
                     }
                     break;
                 }
@@ -239,7 +267,7 @@ public class PlayerDanmuClientListener extends WebSocketListener {
                     //进入直播间
                     if (data.getInt("msg_type") == 1) {
                         final String uname = data.getString("uname");
-                        postToUi(activity, () -> activity.addDanmaku(uname + " 进入了直播间", Color.CYAN, 12, 4, 0));
+                        postDisplay(activity, () -> activity.addDanmaku(uname + " 进入了直播间", Color.CYAN, 12, 4, 0));
                     }
 
                     break;
@@ -249,7 +277,7 @@ public class PlayerDanmuClientListener extends WebSocketListener {
                 case "SEND_GIFT": {
                     data = result.getJSONObject("data");
                     final String content2 = data.getString("uname") + " " + data.getString("action") + data.getInt("num") + "个" + data.getString("giftName");
-                    postToUi(activity, () -> activity.addDanmaku(content2, Color.WHITE, 25, 1, Color.argb(160, 255, 80, 80)));
+                    postDisplay(activity, () -> activity.addDanmaku(content2, Color.WHITE, 25, 1, Color.argb(160, 255, 80, 80)));
                     break;
                 }
 
@@ -257,14 +285,14 @@ public class PlayerDanmuClientListener extends WebSocketListener {
                 case "ENTRY_EFFECT": {
                     data = result.getJSONObject("data");
                     final String content3 = data.getString("copy_writing").replace("<%", "").replace("%>", "");
-                    postToUi(activity, () -> activity.addDanmaku(content3, Color.WHITE, 25, 1, Color.argb(160, 80, 80, 255)));
+                    postDisplay(activity, () -> activity.addDanmaku(content3, Color.WHITE, 25, 1, Color.argb(160, 80, 80, 255)));
                     break;
                 }
 
                 //通知消息
                 case "NOTICE_MSG": {
                     final String msgCommon = result.getString("msg_common");
-                    postToUi(activity, () -> activity.addDanmaku(msgCommon, Color.RED, 25, 1, Color.argb(60, 255, 255, 255)));
+                    postDisplay(activity, () -> activity.addDanmaku(msgCommon, Color.RED, 25, 1, Color.argb(60, 255, 255, 255)));
                     break;
                 }
 
@@ -274,7 +302,7 @@ public class PlayerDanmuClientListener extends WebSocketListener {
                     final PlayerActivity act = activity;
                     if (act != null) {
                         final String title = data.getString("title");
-                        postToUi(act, () -> {
+                        postDisplay(act, () -> {
                             try {
                                 act.text_title.setText(title);
                             } catch (Exception ignore) {
@@ -289,11 +317,7 @@ public class PlayerDanmuClientListener extends WebSocketListener {
             }
 
         } catch (Exception e) {
-            Writer writer = new StringWriter();
-            PrintWriter printWriter = new PrintWriter(writer);
-            e.printStackTrace(printWriter);
-
-            Logu.v("live-ws", "解析普通包时错误：" + writer);
+            Logu.w("live-ws", "弹幕消息格式异常 " + e.getClass().getSimpleName());
         }
     }
 }
