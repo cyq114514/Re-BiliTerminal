@@ -18,7 +18,17 @@ fi
 
 # Permission is used ONLY to add an egress fence in a fresh emulator. Never flush netd
 # chains, disable SELinux, change TLS trust or touch the host/physical device firewall.
-"${device[@]}" root
+# A newly booted adbd can close the root transport. Retry only this error,
+# once on the pinned serial, before creating any firewall state.
+if ! root_msg=$(timeout 15 "${device[@]}" root 2>&1); then
+    if [[ $root_msg != 'adb: unable to connect for root: closed' ]]; then
+        echo "::error::adb root failed; refusing to install/launch" >&2
+        exit 1
+    fi
+    sleep 1
+    timeout 30 "${device[@]}" wait-for-device
+    timeout 15 "${device[@]}" root
+fi
 timeout 30 "${device[@]}" wait-for-device
 "${device[@]}" shell id | grep -q 'uid=0('
 fixture_port=0

@@ -19,14 +19,27 @@ case "$*" in
       'shell getprop ro.kernel.qemu'|'shell getprop ro.boot.qemu') echo 1 ;;
       'shell pm list packages') echo package:android
         if test "$CASE" = dirty; then echo package:com.RobinNotBad.BiliClient.re.test; fi ;;
-      root|wait-for-device) : ;;
-      'shell id') echo 'uid=0(root)' ;;
+      root)
+        case "$CASE" in
+          transient|closed|denied|unprivileged)
+            echo root >> "$CALLS"
+            if test "$CASE" = denied; then echo 'permission denied' >&2; exit 1; fi
+            if test "$CASE" = closed || ! test -f "$CALLS.once"; then
+              : > "$CALLS.once"
+              echo 'adb: unable to connect for root: closed' >&2
+              exit 1
+            fi ;;
+        esac ;;
+      wait-for-device) : ;;
+      'shell id')
+        if test "$CASE" = unprivileged; then echo 'uid=2000(shell)'; exit 0; fi
+        echo 'uid=0(root)' ;;
       'shell umask 077;'*) echo REBILI_PRIVATE_DIR_OK ;;
       'push '*'/fence.sh') : ;;
       'shell /system/bin/sh '*'/fence.sh'*)
         echo fence >> "$CALLS"
         case "$CASE" in
-          ok) echo REBILI_OFFLINE_GUARD_OK; echo REBILI_GUEST_EXIT=0 ;;
+          ok|transient) echo REBILI_OFFLINE_GUARD_OK; echo REBILI_GUEST_EXIT=0 ;;
           nomarker) echo REBILI_GUEST_EXIT=0 ;;
           noexit) echo REBILI_OFFLINE_GUARD_OK ;;
           remoteerr) echo REBILI_OFFLINE_GUARD_OK; echo REBILI_GUEST_EXIT=1 ;;
@@ -51,7 +64,7 @@ class GuestFenceTest(unittest.TestCase):
         self.bin.mkdir()
         # Keep adb/iptables out of PATH completely unless explicitly mocked. All host
         # filesystem writes are limited to the private test dir. No action credentials.
-        for name in ('bash', 'timeout', 'tr', 'grep', 'mktemp', 'cat', 'rm', 'echo'):
+        for name in ('bash', 'timeout', 'tr', 'grep', 'mktemp', 'sleep', 'cat', 'rm', 'echo'):
             (self.bin / name).symlink_to(shutil.which(name))
         self.adb = self.bin / 'adb'
         self.adb.write_text(GUEST)
@@ -76,6 +89,16 @@ class GuestFenceTest(unittest.TestCase):
         self.calls.write_text('')
         return subprocess.run(['/bin/bash', *cmd], cwd=ROOT, env=dict(self.env, CASE=case),
                               text=True, capture_output=True, timeout=10)
+
+    def test_root_disconnect_is_bounded_and_requires_verified_uid(self):
+        for case, calls in [('transient', ['root', 'root', 'fence']),
+                            ('closed', ['root', 'root']), ('denied', ['root']),
+                            ('unprivileged', ['root', 'root'])]:
+            with self.subTest(case=case):
+                self.calls.with_suffix('.once').unlink(missing_ok=True)
+                result = self.run_cmd(['scripts/ci-isolate-emulator.sh'], case)
+                self.assertEqual(self.calls.read_text().splitlines(), calls)
+                self.assertEqual(result.returncode == 0, case == 'transient')
 
     def test_all_entries_stop_before_install_or_start_without_verified_guest(self):
         entries = [('scripts/animeko-qa/run-device.sh', '19', 'kitkat'),
