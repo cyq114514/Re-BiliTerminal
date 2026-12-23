@@ -177,10 +177,14 @@ final class ReplyLoadedCountContract {
                     boolean[] focused = {false};
                     long limit = SystemClock.uptimeMillis() + 5000;
                     do {
-                        screen.onActivity(a -> focused[0] = a.hasWindowFocus() && fragment.get().isResumed());
+                        screen.onActivity(a -> focused[0] = dialog.isDestroyed()
+                                && a.hasWindowFocus() && fragment.get().isResumed());
                         if (!focused[0]) SystemClock.sleep(50);
                     } while (!focused[0] && SystemClock.uptimeMillis() < limit);
                     assertTrue("reply host must regain focus after real close",focused[0]);
+                    // On API 26 the host may regain focus before the departing dialog's
+                    // input window is removed. Let window events settle before ACTION_DOWN.
+                    device.waitForIdle(2000);
                     assertEquals("no next-page fetch on dialog return",0,secondReads.get());
                     // Only an actual touch scroll may drive the production load-more listener.
                     for (int n = 0; n < 6 && secondReads.get() == 0; n++) {
@@ -193,7 +197,8 @@ final class ReplyLoadedCountContract {
                     // Prove a new rendered row, not just a successful HTTP response / changed counter.
                     for (int n=0; ; n++) {
                         assertNormalReads(firstReads.get(),secondReads.get());
-                        if (device.hasObject(By.res(pkg,"replyText").text("fixture 21"))) break;
+                        device.waitForIdle(1000);
+                        if (newReplyVisible(inst, fragment.get())) break;
                         assertTrue("new reply was not reachable by touch",n<16);
                         swipeForward(inst,device,fragment.get());
                     }
@@ -234,6 +239,28 @@ final class ReplyLoadedCountContract {
         if (view == null || !view.isShown() || !view.getLocalVisibleRect(r)) return new Rect();
         int[] xy = new int[2]; view.getLocationOnScreen(xy); r.offset(xy[0],xy[1]); return r;
     }
+    // Wear can omit a visible TextView from the accessibility tree. Inspect only
+    // attached list children, never the backing data or an off-screen view holder.
+    private static boolean newReplyVisible(Instrumentation inst, ReplyFragment fragment) {
+        boolean[] found = {false};
+        inst.runOnMainSync(() -> {
+            RecyclerView rv = fragment.recyclerView;
+            if (rv == null || !rv.hasWindowFocus()) return;
+            Rect viewport = visible(rv);
+            for (int i = 0; i < rv.getChildCount(); i++) {
+                TextView message = rv.getChildAt(i).findViewById(R.id.replyText);
+                if (message == null || !"fixture 21".contentEquals(message.getText())) continue;
+                Rect text = visible(message);
+                if (text.intersect(viewport) && text.height() >= message.getLineHeight()
+                        && text.width() >= message.getPaint().measureText("fixture 21")) {
+                    found[0] = true;
+                    return;
+                }
+            }
+        });
+        return found[0];
+    }
+
     private static void swipeForward(Instrumentation inst,UiDevice device,ReplyFragment fragment) {
         Rect r = new Rect();
         inst.runOnMainSync(() -> {

@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
-import android.util.Pair;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -45,17 +44,6 @@ import java.util.Map;
 public class WriteReplyActivity extends BaseActivity {
 
     private static final int MAX_IMAGE_COUNT = 9;
-
-    private static final Map<Integer, String> msgMap = new HashMap<>() {{
-        put(-101, "没有登录or登录信息有误？");
-        put(-102, "账号被封禁！");
-        put(-509, "请求过于频繁！");
-        put(12015, "需要评论验证码...？");
-        put(12016, "包含敏感内容！");
-        put(12025, "字数过多啦QAQ");
-        put(12035, "被拉黑了...");
-        put(12051, "重复评论，请勿刷屏！");
-    }};
 
     EditText editText;
 
@@ -164,9 +152,9 @@ public class WriteReplyActivity extends BaseActivity {
                                         uploadedPicUrls.add(uploaded.url);
                                 }
                             }
-                            Pair<Integer, Reply> result = ReplyApi.sendReply(oid, rpid, parent, text, replyType, pictures);
-                            int resultCode = result.first;
-                            Reply resultReply = result.second;
+                            ReplyApi.SendResult result = ReplyApi.sendReply(oid, rpid, parent, text, replyType, pictures);
+                            int resultCode = result.code;
+                            Reply resultReply = result.reply;
 
                             if (resultCode == 0) {
                                 runOnUiThread(() -> MsgUtil.showMsg("发送成功>w<"));
@@ -207,8 +195,7 @@ public class WriteReplyActivity extends BaseActivity {
                                 EventBus.getDefault().post(new ReplyEvent(1, resultReply, pos, oid));
                                 finish();
                             } else {
-                                String toast_msg = "评论发送失败：\n" + (msgMap.containsKey(resultCode) ? msgMap.get(resultCode) : resultCode);
-                                runOnUiThread(() -> MsgUtil.showMsg(toast_msg));
+                                runOnUiThread(() -> MsgUtil.showMsgLongWithoutLogging(result.errorText));
                                 sent = false;
                             }
                         } catch (Exception e) {
