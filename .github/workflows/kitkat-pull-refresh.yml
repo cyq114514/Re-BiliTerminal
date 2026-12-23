@@ -34,6 +34,9 @@ jobs:
           mkdir -p evidence
           cat > "$RUNNER_TEMP/check-pull.sh" <<'SCRIPT'
           set -eu -o pipefail
+          # Keep the guest address fixed for the verified fence and all subsequent adb commands.
+          serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
+          bash scripts/ci-isolate-emulator.sh
           test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 19
           test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
           adb shell svc wifi disable
