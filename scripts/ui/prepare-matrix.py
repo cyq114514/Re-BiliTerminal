@@ -9,6 +9,7 @@ tag push: 空矩阵（发版链不跑 UI 测试）
 """
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -85,6 +86,31 @@ def is_watch_regression_pr(event, ref):
     return "[watch-regression]" in message.split()
 
 
+# All four existing profiles consume these files directly. Use the ordered PR
+# candidate already checked by the cache pilot; do not use branch names or GitHub
+# changed_files lists (which truncate and may describe a different head).
+EVIDENCE_FILES = {
+    ".github/workflows/ci.yml", "scripts/ui/prepare-matrix.py",
+    "scripts/ui/run-on-device.sh", "scripts/ui/make-report.py",
+    "scripts/junit_evidence.py", "scripts/ci_scope/plan.py",
+    "scripts/ci-isolate-emulator.sh",
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/UiReportListener.java",
+}
+
+
+def needs_full_evidence_matrix(env):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci_scope"))
+    from plan import candidate
+    try:
+        paths = candidate(env["BASE_SHA"], env["HEAD_SHA"], env["GITHUB_SHA"])
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError):
+        # This is scheduling only, never a verdict on an unidentified subject.
+        print("UI evidence scope unverifiable; selecting all standard profiles")
+        return True
+    return not paths or any(path in EVIDENCE_FILES or path.startswith("scripts/ui/contracts/")
+                            for path in paths)
+
+
 # Device test scripts can use the same gate without writing workflow outputs.
 if sys.argv[1:] == ["--check-watch-regression"]:
     raise SystemExit(0 if is_watch_regression_push(
@@ -99,7 +125,9 @@ if EVENT == "push" and REF.startswith("refs/tags/"):
     selected = []
 elif EVENT == "pull_request":
     selected = ["round-watch", "small-phone"]
-    if is_watch_regression_pr(EVENT, REF):
+    if sys.argv[1:] == ["--candidate-scope"] and needs_full_evidence_matrix(os.environ):
+        selected = list(DEVICES)
+    elif is_watch_regression_pr(EVENT, REF):
         selected.append("square-watch")
 elif EVENT == "push":
     selected = (["round-watch", "square-watch"] if is_watch_regression_push(EVENT, REF)

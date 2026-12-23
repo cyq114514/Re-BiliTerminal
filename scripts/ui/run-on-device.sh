@@ -75,6 +75,22 @@ with open(os.path.join(report, "device-info.json"), "w", encoding="utf-8") as f:
     json.dump(kv, f, ensure_ascii=False, indent=2)
 PY
 
+# The standard matrix uses exact method-and-skip contracts. Refuse unknown/mismatched
+# hosted profiles before installing any APK; the distinct legacy audit is not this matrix.
+WATCH_VISUAL_AUDIT=false
+if [[ "${GITHUB_ACTIONS:-}" == true &&
+      ("$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch) ]] &&
+   { [[ "${UI_ACCEPTANCE_RUN:-false}" == true ]] ||
+      python3 scripts/ui/prepare-matrix.py --check-watch-regression; }; then
+    WATCH_VISUAL_AUDIT=true
+fi
+METHOD_CONTRACT=$(python3 -B scripts/ui/contracts/standard.py "$REPORT/device-info.json" "$WATCH_VISUAL_AUDIT" "$REPORT/method-contract.json")
+if [[ -n "$METHOD_CONTRACT" ]]; then
+    stage "standard UI method contract: ${METHOD_CONTRACT##*/}"
+else
+    stage "standard UI method contract: NOT_APPLICABLE (local or separate legacy lane)"
+fi
+
 stage "install APKs"
 adb install -r -t "$APP_APK" >/dev/null
 adb install -r -t "$TEST_APK" >/dev/null
@@ -176,12 +192,7 @@ TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2Li
 # 版本代号彩蛋（关于页入口 → 代号页）：所有矩阵设备都跑，顺带产出圆屏/方屏/高倍缩放截图
 TEST_CLASSES+=(VersionCodenameDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
-WATCH_VISUAL_AUDIT=false
-if [[ "${GITHUB_ACTIONS:-}" == true &&
-      ("$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch) ]] &&
-   { [[ "${UI_ACCEPTANCE_RUN:-false}" == true ]] ||
-      python3 scripts/ui/prepare-matrix.py --check-watch-regression; }; then
-    WATCH_VISUAL_AUDIT=true
+if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)
     if (( UI_API >= 29 )); then TEST_CLASSES+=(BuiltinImagePickerDeviceTest); fi
     TEST_ARGS+=(-e watchVisualAudit "${UI_SHAPE:?缺少 UI_SHAPE}")
@@ -250,6 +261,9 @@ for test_class in "${TEST_CLASSES[@]}"; do
     QUALIFIED_CLASSES+=("$TEST_PREFIX.$test_class")
     EXPECTED_ARGS+=(--expect-class "$TEST_PREFIX.$test_class")
 done
+if [[ -n "$METHOD_CONTRACT" ]]; then
+    EXPECTED_ARGS+=(--required --contract "$METHOD_CONTRACT")
+fi
 # 在 PR 的现有设备矩阵里实跑缓存回归；所有素材在 runner 本地合成，不依赖网络或账号。
 if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATCH_VISUAL_AUDIT" == true ]]; then
     stage "prepare offline 720p cache fixtures"
