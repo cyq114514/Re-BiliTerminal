@@ -67,9 +67,23 @@ def os_evidence(window, logs):
                 stack.append(item[1])
     return {"os_dialog":crash, "acore_crash":found, "acore_frames":stack}
 
+def collect(run, command, source):
+    # KitKat shell-v1 can report host success even if the guest command failed.
+    raw = run("shell", command + "; echo REBILI_EXIT=$?")
+    lines = raw.rstrip("\r\n").splitlines()
+    if not lines or lines[-1] != "REBILI_EXIT=0":
+        raise ValueError("KitKat collection failed: " + source)
+    return "\n".join(lines[:-1])
+
 def observe(label, out, run):
-    result = os_evidence(run("shell", "dumpsys", "window", "windows"),
-                         run("logcat", "-d", "-v", "brief", "-s", "AndroidRuntime:E", "*:S"))
+    window = collect(run, "dumpsys window windows", "window")
+    # dumpsys can print a service error and still exit zero. A transient null
+    # focus is valid while activities change, a missing focus field is not.
+    if not any(re.fullmatch(r"\s*mCurrentFocus=(?:null|Window\{[0-9a-fA-F]+ .+\})\s*", line)
+               for line in window.splitlines()):
+        raise ValueError("KitKat collection failed: invalid window dump")
+    logs = collect(run, "logcat -d -v brief -s AndroidRuntime:E '*:S'", "logcat")
+    result = os_evidence(window, logs)
     (out / ("kitkat-os-" + label + ".json")).write_text(json.dumps(result, sort_keys=True) + "\n")
     if result["os_dialog"] or result["acore_crash"]:
         print("OS_INFRA_FAILURE: android.process.acore stage=" + label, file=sys.stderr)

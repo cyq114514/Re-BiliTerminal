@@ -18,6 +18,7 @@ class Guest:
         self.override = None
         self.window = "mCurrentFocus=Window{42 u0 com.example/Fake}"
         self.logs = ""
+        self.window_status = self.log_status = "\r\nREBILI_EXIT=0\r\r\n"
         self.calls = []
         self.shard = "au"
     def __call__(self, *a):
@@ -30,10 +31,10 @@ class Guest:
             return "dash_" + self.shard + "19\nOK\n"
         if a == ("shell", "wm", "density"):
             return RELOC + "Physical density: " + str(self.scale) + "\r\n"
-        if a == ("shell", "dumpsys", "window", "windows"):
-            return self.window
-        if a == ("logcat", "-d", "-v", "brief", "-s", "AndroidRuntime:E", "*:S"):
-            return self.logs
+        if a == ("shell", "dumpsys window windows; echo REBILI_EXIT=$?"):
+            return self.window + self.window_status
+        if a == ("shell", "logcat -d -v brief -s AndroidRuntime:E '*:S'; echo REBILI_EXIT=$?"):
+            return self.logs + self.log_status
         raise AssertionError("unexpected guest action")
 
 class Test(unittest.TestCase):
@@ -72,10 +73,23 @@ class Test(unittest.TestCase):
         self.adb.shard = "core"
         self.adb.override = "320x480"
         with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("core-end")
+    def test_missing_or_failed_probe_never_writes_clean_evidence(self):
+        for field, value in [("window", ""), ("window", "Can't find service: window"),
+                             ("window", "mCurrentFocus=Window{truncated"),
+                             ("window_status", ""), ("log_status", ""),
+                             ("window_status", "\nREBILI_EXIT=1\n"),
+                             ("log_status", "\nREBILI_EXIT=1\n")]:
+            with self.subTest(field=field, value=value):
+                self.adb = Guest()
+                setattr(self.adb, field, value)
+                with self.assertRaisesRegex(ValueError, "collection"):
+                    self.stage("post-square")
+                self.assertFalse((self.out/"kitkat-os-post-square.json").exists())
+
     def test_scoped_acore_from_original_os_window_is_visible_and_red(self):
         self.adb.window = "  mCurrentFocus=Window{a91b7d28 u0 Application Error: android.process.acore}\r\n"
         self.stage("pre-square")
-        self.adb.window = ""
+        self.adb.window = "mCurrentFocus=null"
         with self.assertRaisesRegex(ValueError,"infrastructure crash"):self.stage("au-end")
         self.assertTrue(json.loads((self.out / "kitkat-os-pre-square.json").read_text())["os_dialog"])
     def test_pid_bound_frames_only_no_message_data(self):
