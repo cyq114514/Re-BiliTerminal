@@ -1,0 +1,90 @@
+{
+  "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyResourcesAcceptance.java": [
+    "f9a87b886384bb8fcc41d9c7daa7ddbe8581fd80",
+    "74702fe41660686ed88ed9b344f36cc3f3ae3015"
+  ],
+  "app/src/main/assets/licenses/material-color-utilities.txt": [
+    null,
+    "0f9adbe58d1500168fc26542fc4b5869787831cf"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/hct/Cam16.java": [
+    null,
+    "1825032081e49c9ee73ad28f52c607d4a0d635c1"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/hct/Hct.java": [
+    null,
+    "33f7ed580d8caaa1891274eca3b96fa358f181b5"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/hct/HctSolver.java": [
+    null,
+    "e8b80ced02ba741c0593833f2649523a190095f3"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/hct/ViewingConditions.java": [
+    null,
+    "f4c7083b22473b54639b0b7b0ca30a2a664e40d5"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/quantize/PointProvider.java": [
+    null,
+    "c3321beb177c6fac7d19083d6803e95dbb12ffea"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/quantize/PointProviderLab.java": [
+    null,
+    "d2cff1e463ab50ef2821d5085b98071582e61581"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/quantize/Quantizer.java": [
+    null,
+    "8d4980fd342e4f75d89907908ff0259102e1f4c2"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/quantize/QuantizerCelebi.java": [
+    null,
+    "c382e2d10fc08b5ddd4d5b2f462c8195fa206743"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/quantize/QuantizerMap.java": [
+    null,
+    "2f44beff8bab9b514a5bf5fff3f58e3ca03c77c7"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/quantize/QuantizerResult.java": [
+    null,
+    "beac8cc87998b9fb88f21e76fee9bf4355e02833"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/quantize/QuantizerWsmeans.java": [
+    null,
+    "f6cca71f92ab039831a293ef12eedc04e0466313"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/quantize/QuantizerWu.java": [
+    null,
+    "aca2f43a42c561967b02c8ad674170b50d4e86a5"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/score/Score.java": [
+    null,
+    "4233532d713187cff664f405f31eb7ae021c97e9"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/utils/ColorUtils.java": [
+    null,
+    "e3e862eb9d5486eb5566bc880e5c875c79336545"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/thirdparty/mcu/utils/MathUtils.java": [
+    null,
+    "9d6f8ce7b3f9443e06fd5c862c9d1c5eb87a90af"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/ui/theme/ImageSeeder.java": [
+    "53df67ecf9a2c0e58005fb11b240cefed097db8e",
+    "a7b0f88a9e6b2d1a965bdcf383eea1db63b4dd23"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/ui/theme/ThemeContrast.java": [
+    "b85a1dcfedac8966cac0fc000b2d4318db5ffc39",
+    "9433c899772d7e8af362faa5af35a7ecad0cc13e"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/ui/theme/ThemeManager.java": [
+    "b902a2483bbff11bece854d0a3820f4d201b5079",
+    "78b789b6894465b27187bfc5a47e664be08e68ba"
+  ],
+  "app/src/main/java/com/RobinNotBad/BiliClient/ui/theme/TonalPalette.java": [
+    "7af8452506f4ec2305008be0bf38ab083c352e7b",
+    "32a437111a0c4d94ed6750a83059ec021e44f1c3"
+  ],
+  "app/src/test/java/com/RobinNotBad/BiliClient/ui/theme/MaterialColorCompatibilityTest.java": [
+    null,
+    "d30bb5bf6271ce04dcd18371df552c82f90d696d"
+  ]
+}

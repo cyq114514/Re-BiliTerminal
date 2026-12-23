@@ -1,0 +1,45 @@
+name: Measure reviewed MCU Release bytes (temporary)
+# Do not merge this probe or push this trigger until #211 lands and the pins below are set.
+on:
+  push:
+    branches: ['test/rebili-mcu222-size-evidence']
+permissions:
+  contents: read
+  pull-requests: read
+concurrency: measure-rebili-mcu-pr222
+env:
+  EXPECT_BASE: 5eb2493271e056b15fcc52dd6d34a28b1a23ef0b
+  EXPECT_HEAD: 93713df7a2174c1f777825807270e45e679e1754
+  EXPECT_MERGE: bfcb8185eff955502b58cdc8240fb04458fcc403
+jobs:
+  compare:
+    if: github.repository == 'cyq114514/Re-BiliTerminal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Require landed prerequisite and live same-repo PR to main
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: python3 scripts/mcu-size/measure_guard.py remote
+      - uses: actions/checkout@v4
+        with:
+          ref: '${{ env.EXPECT_MERGE }}'
+          fetch-depth: 2
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - name: Exercise report and APK guards offline
+        run: python3 -B -m unittest discover -s scripts/mcu-size -p 'test_*.py'
+      - name: From two clean checkouts, build unsigned Release and compare
+        run: bash scripts/mcu-size/build-pair.sh
+      - name: Reject results if subject advanced during the builds
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: python3 scripts/mcu-size/measure_guard.py remote
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcu-unsigned-ab-${{ github.run_attempt }}
+          path: metrics/
+          if-no-files-found: error
+          retention-days: 7
