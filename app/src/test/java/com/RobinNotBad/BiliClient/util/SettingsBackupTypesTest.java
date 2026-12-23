@@ -43,23 +43,6 @@ public class SettingsBackupTypesTest {
     }
 
     @Test
-    public void commentLoadedCountIsOptInAndKeepsItsBooleanThroughBackup() throws Exception {
-        String key = SharedPreferencesUtil.FOLDED_REPLY_HINT;
-        assertFalse(sp.contains(key));
-        assertEquals("false", SettingSchema.defaultText(key, "true"));
-        assertEquals(1, SettingsBackupUtil.importFromJson("{\"folded_reply_hint\":true}"));
-        assertTrue(sp.getBoolean(key, false));
-        File exported = SettingsBackupUtil.exportToFile(ctx, false);
-        assertNotNull(exported);
-        String json = new String(Files.readAllBytes(exported.toPath()), StandardCharsets.UTF_8);
-        sp.edit().remove(key).commit();
-        assertEquals(1, SettingsBackupUtil.importFromJson(json));
-        assertTrue(sp.getBoolean(key, false));
-        assertEquals(1, SettingsBackupUtil.importFromJson("{\"folded_reply_hint\":false}"));
-        assertFalse(sp.getBoolean(key, true));
-    }
-
-    @Test
     public void exportRecordsTypesAndImportRestoresThem() throws Exception {
         sp.edit()
                 .putFloat("dpi", 1.0f)

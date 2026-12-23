@@ -75,32 +75,8 @@ public class ReplyFragment extends RefreshListFragment {
     private boolean emptyHintShown = false;
     //刷新/翻页世代号：refresh 时自增，旧任务的所有回调按世代丢弃，防止旧数据写进新列表造成通知错位
     private volatile int loadGeneration = 0;
-    // One tally per ordinary list generation; no collections/requests for the default-off switch.
-    private ReplyPageCounts pageCounts;
-
-    private void bindPageCounts(ReplyPageCounts tally) {
-        if (replyAdapter == null || tally != pageCounts) return;
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, false)) {
-            pageCounts = null;
-            replyAdapter.setLoadedCounts(-1, -1, -1);
-        } else if (tally != null) {
-            synchronized (tally) {
-                replyAdapter.setLoadedCounts(tally.reportedTotal(), tally.rootCount(), tally.previewCount());
-            }
-        }
-    }
-
-    @Override public void onResume() {
-        super.onResume();
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, false)) {
-            pageCounts = null;
-            if (replyAdapter != null) replyAdapter.setLoadedCounts(-1, -1, -1);
-        }
-    }
-
     @Override public void onDestroyView() {
         ++loadGeneration;
-        pageCounts = null;
         replyAdapter = null;
         super.onDestroyView();
     }
@@ -378,7 +354,6 @@ public class ReplyFragment extends RefreshListFragment {
         }
         final int generation = loadGeneration;   //期间发生刷新/新翻页则本轮整体作废
         final Set<Long> seen = loadedRpids;
-        final ReplyPageCounts tally = pageCounts;
         final long requestAid = aid;
         final int requestType = type, requestSort = sort;
         final String initialCursor = pagination;
@@ -407,7 +382,6 @@ public class ReplyFragment extends RefreshListFragment {
                     //仅当本次请求成功时才推进游标
                     cursor = result.nextOffset;
                     //兜底去重：过滤掉 rpid 已存在的评论
-                    if (tally != null) tally.record(result.allCount, list);
                     ReplyApi.filterDuplicateReplies(list, seen);
                     if (result.isEnd()) endReached = true;
                     if (!list.isEmpty()) {
@@ -418,7 +392,6 @@ public class ReplyFragment extends RefreshListFragment {
                             if (generation != loadGeneration) return;
                             this.pagination = next;
                             replyList.addAll(unique);
-                            bindPageCounts(tally);
                             if (replyAdapter != null)
                                 replyAdapter.notifyItemRangeInserted(replyList.size() - unique.size() + 1, unique.size());
                             //isEnd/bottom 的写入收敛到主线程的世代守卫内：
@@ -441,7 +414,6 @@ public class ReplyFragment extends RefreshListFragment {
                 runOnUiThread(() -> {
                     if (generation != loadGeneration) return;
                     this.pagination = finalCursor;
-                    bindPageCounts(tally);
                     if (finalEnd) {
                         isEnd = true;
                         bottom = true;
@@ -615,11 +587,6 @@ public class ReplyFragment extends RefreshListFragment {
         }
         final Set<Long> seen = java.util.Collections.synchronizedSet(new HashSet<>());
         loadedRpids = seen;
-        final ReplyPageCounts tally = aid > 0 && seek <= 0
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, false)
-                ? new ReplyPageCounts() : null;
-        pageCounts = tally;
-        if (replyAdapter != null) replyAdapter.setLoadedCounts(-1, -1, -1);
         //oid 非法时不要发请求：动态被删除后上层拿到的 comment_id 是 0，
         //请求只会换回服务端的 "invalid oid"，再把一串无效诊断甩给用户。
         //这里统一兜住——不管哪个页面把 0 传进来。
@@ -716,7 +683,6 @@ public class ReplyFragment extends RefreshListFragment {
                 final String finalAltDetail = altDetail;
                 final String finalUsedOffset = usedOffset;
                 if (result.isSuccess()) {
-                    if (tally != null) tally.record(result.allCount, list);
                     ReplyApi.filterDuplicateReplies(list, seen);
                     final List<Reply> unique = list;
                     //上面可能把 result 换成"时间排序"那次的结果，lambda 里只能用 final 别名
@@ -770,7 +736,6 @@ public class ReplyFragment extends RefreshListFragment {
                             replyAdapter.notifyDataSetChanged();
                         }
                         setRefreshing(false);
-                        bindPageCounts(tally);
                         expandSeekChildRoot();
                     });
                 } else if (isAdded()) {

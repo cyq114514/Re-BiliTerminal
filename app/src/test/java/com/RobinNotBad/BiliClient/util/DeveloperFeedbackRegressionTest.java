@@ -95,10 +95,10 @@ public class DeveloperFeedbackRegressionTest {
 
     @Test
     public void startupDisclaimerIsMarkedOnlyWhenDialogIsVisible() {
-        //审查反馈修正：mark_shown_key 延后到 DialogActivity.onStart 写入时，圆屏冒烟里
-        //测试直接 launch 目标页，标记未落地导致免责声明反复弹出、压住菜单/详情等目标页
-        //（menuPage / listEdgesStayInsideCircle 失败）。恢复上游的同步写入语义——
-        //showDialog 之后立刻写标记，保证任何路径下只弹一次、不遮挡后续页面。
+        //审查反馈修正：标记若延后到弹窗可见后才写，圆屏冒烟里测试直接 launch 目标页时
+        //标记未落地会导致免责声明反复弹出、压住菜单/详情等目标页（menuPage /
+        //listEdgesStayInsideCircle 失败）。保持上游的同步写入语义——showDialog 之后
+        //立刻写标记，保证任何路径下只弹一次、不遮挡后续页面。
         String api = readSource("api/AppInfoApi.java");
         assertTrue("免责声明走普通弹窗接口（无 mark key）",
                 !api.contains("3, \"disclaimer_shown\"") || api.contains("审查反馈"));

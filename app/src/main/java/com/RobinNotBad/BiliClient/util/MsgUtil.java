@@ -284,37 +284,6 @@ public class MsgUtil {
         context.startActivity(intent);
     }
 
-    /**
-     * 与 {@link #showDialog(String, String, int)} 相同，但把「已展示」标记交给弹窗 Activity 在真正可见时写入。
-     * 首屏在延迟回调里已销毁时不会启动弹窗，自然也不会写标记，下次启动仍会提示。
-     */
-    public static void showDialog(String title, String content, int wait_time, String markShownKey) {
-        Context context = BiliTerminal.context;
-        Intent intent = new Intent(context, DialogActivity.class);
-        intent.putExtra("title", title);
-        intent.putExtra("content", content);
-        intent.putExtra("wait_time", wait_time);
-        if (markShownKey != null && !markShownKey.isEmpty()) {
-            intent.putExtra("mark_shown_key", markShownKey);
-        }
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(intent);
-    }
-
-    /**
-     * 带「为什么会这样」可点击解释的提示弹窗：正文末尾给一个链接，点击后切换为原因说明。
-     * whyContent 为空时退化为普通 showDialog。
-     */
-    public static void showDialogWithWhy(Context context, String title, String content, String whyContent) {
-        Intent intent = new Intent(context, DialogActivity.class);
-        intent.putExtra("title", title);
-        intent.putExtra("content", content);
-        if (whyContent != null && !whyContent.isEmpty()) {
-            intent.putExtra("why_content", whyContent);
-        }
-        context.startActivity(intent);
-    }
-
     public static class Action {
         private String text;
         private View.OnClickListener onClickListener;
