@@ -29,6 +29,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.Configurator;
 import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
 import androidx.test.uiautomator.Until;
@@ -458,7 +459,10 @@ public class PlayerResumeDeviceTest {
                     && uri.encodedPath().endsWith("/playurl")
                     && Long.toString(testAid).equals(uri.queryParameter("avid"))
                     && Long.toString(testCid).equals(uri.queryParameter("cid"))) {
-                if ("116".equals(uri.queryParameter("qn"))) manualRequest.countDown();
+                if ("116".equals(uri.queryParameter("qn"))) {
+                    android.util.Log.i("WearProbe", "quality request 116 at " + SystemClock.uptimeMillis());
+                    manualRequest.countDown();
+                }
                 if ("32".equals(uri.queryParameter("qn"))) compatibleRequest.countDown();
                 response = "{\"code\":0,\"data\":{\"timelength\":45000,\"quality\":32,"
                         + "\"durl\":[{\"url\":" + localUrl + "}]}}";
@@ -480,6 +484,11 @@ public class PlayerResumeDeviceTest {
         PlaybackQualityInventory.Option candidate = option.newInstance(116, chipText,
                 PlaybackQualityInventory.State.DECODER_UNVERIFIED);
         AtomicInteger token = new AtomicInteger();
+        // Video frames can keep accessibility busy for longer than the entire button timeout.
+        // Bound only the implicit idle wait. Keep the 5s selector and 8s request assertions.
+        Configurator config = Configurator.getInstance();
+        long oldIdle = config.getWaitForIdleTimeout();
+        config.setWaitForIdleTimeout(100);
         try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
             State playing = awaitFrames(player, 0, 0);
             player.onActivity(activity -> {
@@ -508,6 +517,7 @@ public class PlayerResumeDeviceTest {
             assertTrue("没有显示解码风险说明", device.wait(Until.hasObject(
                     By.textStartsWith("该档未通过设备解码检查")), 5000L));
             tapQualityText(device, "取消");
+            assertTrue("取消后确认框仍在", device.wait(Until.gone(By.text("仍然尝试")), 5000L));
             assertEquals("取消不能发起取流", 1L, manualRequest.getCount());
             awaitFrames(player, playing.frames, playing.position);
             awaitPlayerState(player, "取消改变了播放或清晰度", activity ->
@@ -539,6 +549,7 @@ public class PlayerResumeDeviceTest {
                             && field("fixedOnlineQuality").getInt(activity) == 0);
             assertEquals("一次性兼容画质不应修改默认画质", 32, prefs.getInt("play_qn", -1));
         } finally {
+            config.setWaitForIdleTimeout(oldIdle);
             processClient.set(oldClient);
             SharedPreferences.Editor edit = prefs.edit();
             for (String key : keys) {
@@ -554,8 +565,13 @@ public class PlayerResumeDeviceTest {
     }
 
     private static void tapQualityText(UiDevice device, String text) {
+        long start = SystemClock.uptimeMillis();
         UiObject2 button = device.wait(Until.findObject(By.text(text)), 5000L);
+        android.util.Log.i("WearProbe", "quality target=" + text + " at " + SystemClock.uptimeMillis()
+                + " waited=" + (SystemClock.uptimeMillis() - start)
+                + " bounds=" + (button == null ? "absent" : button.getVisibleBounds()));
         assertNotNull("没有找到并显示按钮：" + text, button);
+        assertTrue("按钮没有可点击的可见区域：" + text, button.isEnabled() && !button.getVisibleBounds().isEmpty());
         button.click();
     }
 

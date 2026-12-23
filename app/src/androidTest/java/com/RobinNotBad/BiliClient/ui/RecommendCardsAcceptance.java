@@ -346,6 +346,86 @@ final class RecommendCardsAcceptance {
         return report.append(' ').append(activeWindow()).toString();
     }
 
+    private Bitmap textFrame(TextView text) {
+        require(text.isShown() && text.getWidth() > text.getCompoundPaddingLeft() + text.getCompoundPaddingRight()
+                && text.getHeight() > 0, "empty text viewport " + text.getId());
+        Bitmap pixels = Bitmap.createBitmap(text.getWidth(), text.getHeight(), Bitmap.Config.ARGB_8888);
+        text.draw(new android.graphics.Canvas(pixels));
+        return pixels;
+    }
+
+    // A partial title in one screenshot is expected only if the overflow actually scrolls.
+    private void verifyCoverMotion(RecyclerView list, int scale) {
+        TextView[] labels = new TextView[2];
+        Bitmap[] initial = new Bitmap[2];
+        boolean[] overflow = new boolean[2], moved = new boolean[2];
+        ui(() -> {
+            View row = list.getLayoutManager().findViewByPosition(0);
+            labels[0] = row.findViewById(R.id.text_title);
+            labels[1] = row.findViewById(R.id.text_upname);
+            for (int n = 0; n < labels.length; n++) {
+                TextView text = labels[n];
+                Rect visible = new Rect();
+                require(text.getGlobalVisibleRect(visible) && visible.height() > 0, "label obscured " + n);
+                initial[n] = textFrame(text);
+                int space = text.getWidth() - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight();
+                overflow[n] = text.getLayout().getLineWidth(0) > space + 1;
+                if (overflow[n]) require(text.isSelected()
+                        && text.getEllipsize() == android.text.TextUtils.TruncateAt.MARQUEE, "disabled marquee " + n);
+            }
+        });
+        long until = SystemClock.uptimeMillis() + 5000;
+        while (((overflow[0] && !moved[0]) || (overflow[1] && !moved[1])) && SystemClock.uptimeMillis() < until) {
+            SystemClock.sleep(200);
+            ui(() -> {
+                for (int n = 0; n < labels.length; n++) {
+                    if (!overflow[n] || moved[n]) continue;
+                    Bitmap frame = textFrame(labels[n]);
+                    moved[n] = !frame.sameAs(initial[n]);
+                    frame.recycle();
+                }
+            });
+        }
+        for (int n = 0; n < labels.length; n++) {
+            initial[n].recycle();
+            stage("scale=" + scale + " label=" + n + " overflow=" + overflow[n] + " moved=" + moved[n]);
+            require(!overflow[n] || moved[n], "clipped static label " + n);
+        }
+    }
+
+    private void verifyScrolledTap(RecyclerView list, int scale, int mode, boolean round) {
+        ui(() -> ((LinearLayoutManager) list.getLayoutManager()).scrollToPositionWithOffset(4, 0));
+        i.waitForIdleSync();
+        SystemClock.sleep(250);
+        Rect hit = new Rect();
+        ui(() -> {
+            View tile = list.getLayoutManager().findViewByPosition(4);
+            require(tile != null && tile.isClickable() && tile.getGlobalVisibleRect(hit), "missing scrolled tile");
+            int side = Math.round(24f * scale / 100f);
+            require(hit.width() >= side && hit.height() >= side, "scrolled hit too small " + hit);
+            if (round) require(roundHitArea(tile, scale)
+                    && Math.hypot(hit.centerX() - 120, hit.centerY() - 120) < 116, "tap outside face " + hit);
+        });
+        // Exercise touch dispatch through the card and adapter. The separate detail suite
+        // verifies the destination itself, so intercept only that launch here.
+        Instrumentation.ActivityMonitor monitor = i.addMonitor(
+                com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity.class.getName(), null, true);
+        try {
+            long down = SystemClock.uptimeMillis();
+            for (int action : new int[]{android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP}) {
+                android.view.MotionEvent event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(),
+                        action, hit.centerX(), hit.centerY(), 0);
+                event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                try { i.sendPointerSync(event); } finally { event.recycle(); }
+            }
+            long until = SystemClock.uptimeMillis() + 2000;
+            while (monitor.getHits() == 0 && SystemClock.uptimeMillis() < until) SystemClock.sleep(50);
+            i.waitForIdleSync();
+            stage("scrolled mode=" + mode + " scale=" + scale + " hit=" + hit + " launches=" + monitor.getHits());
+            require(monitor.getHits() == 1, "touch did not route exactly once to detail");
+        } finally { i.removeMonitor(monitor); }
+    }
+
     private void exercise(Bundle args, int scale, SharedPreferences p) throws Exception {
         stage("launching feed, scale=" + scale);
         wearFixture = Build.VERSION.SDK_INT == 30 && "round".equals(args.getString("shape"));
@@ -495,6 +575,8 @@ final class RecommendCardsAcceptance {
                 try (Base64OutputStream out = new Base64OutputStream(new FileOutputStream(file), Base64.NO_WRAP)) {
                     require(shot.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot");
                 } finally { shot.recycle(); }
+                if (mode == 1) verifyCoverMotion(feed.recyclerView, scale);
+                verifyScrolledTap(feed.recyclerView, scale, mode, wearFixture);
             }
         }
         try {

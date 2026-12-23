@@ -82,19 +82,31 @@ public class WearEdgeMotionDeviceTest {
                      ActivityScenario.launch(new Intent(context, RecommendActivity.class))) {
             // 等真实首刷结束再换测试数据，避免异步推荐覆盖样例，也不要录到实际推荐。
             AtomicBoolean ready = new AtomicBoolean(false);
-            long deadline = SystemClock.uptimeMillis() + 30000;
+            long start = SystemClock.uptimeMillis();
+            StringBuilder timeline = new StringBuilder();
+            AtomicReference<String> last = new AtomicReference<>();
+            long deadline = start + 30000;
             scenario.onActivity(a -> {
                 a.setOnLoadMoreListener(null);
                 a.setOnRefreshListener(null);
             });
             do {
-                scenario.onActivity(a -> ready.set(a.hasWindowFocus()
-                        && !a.swipeRefreshLayout.isRefreshing()
-                        && (a.recyclerView.getAdapter() != null
-                            || (a.emptyView != null && a.emptyView.getVisibility() == View.VISIBLE))));
+                scenario.onActivity(a -> {
+                    boolean focused = a.hasWindowFocus();
+                    boolean refreshing = a.swipeRefreshLayout.isRefreshing();
+                    boolean adapter = a.recyclerView.getAdapter() != null;
+                    boolean empty = a.emptyView != null && a.emptyView.getVisibility() == View.VISIBLE;
+                    String state = " focus=" + focused + " refresh=" + refreshing
+                            + " adapter=" + adapter + " empty=" + empty;
+                    if (!state.equals(last.getAndSet(state))) {
+                        timeline.append(" t=").append(SystemClock.uptimeMillis() - start).append(state);
+                    }
+                    ready.set(focused && !refreshing && (adapter || empty));
+                });
                 if (!ready.get()) SystemClock.sleep(150);
             } while (!ready.get() && SystemClock.uptimeMillis() < deadline);
-            assertTrue("推荐页应取得窗口焦点，且首次加载已结束", ready.get());
+            android.util.Log.i("WearProbe", "feed" + timeline);
+            assertTrue("推荐页应取得窗口焦点，且首次加载已结束" + timeline, ready.get());
             scenario.onActivity(a -> {
                 a.setAdapter(new VideoCardAdapter(a, rows));
                 a.hideEmptyView();

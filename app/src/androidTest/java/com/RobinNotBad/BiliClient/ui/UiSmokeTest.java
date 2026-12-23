@@ -195,6 +195,18 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         ReplyComposerTouchContract.run();
     }
 
+    // The standard offline fixture explicitly selects UiSmokeTest. Keep the two actual
+    // surfaces visible as separate XML verdicts instead of accepting a screenshot alone.
+    @Test(timeout = 60000)
+    public void legacyMenuRefreshesAccountOwnedBadges() throws Exception {
+        MenuBadgeRefreshTest.verifyOpenMenu(false);
+    }
+
+    @Test(timeout = 60000)
+    public void defaultGridRefreshesAccountOwnedBadges() throws Exception {
+        MenuBadgeRefreshTest.verifyOpenMenu(true);
+    }
+
     @Test(timeout = 180000)
     public void menuPage() {
         smokePage("menu", MenuActivity.class, new Intent(context, MenuActivity.class));
