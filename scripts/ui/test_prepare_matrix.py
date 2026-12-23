@@ -28,7 +28,7 @@ def push_payload(message="test: exercise both watches\n\n[watch-regression]", **
 
 
 class PrepareMatrixTest(unittest.TestCase):
-    def run_matrix(self, event="push", ref="main", payload=None, inputs="", sha=COMMIT, cwd=None):
+    def run_matrix(self, event="push", ref="main", payload=None, inputs="", sha=COMMIT, cwd=None, scope=None):
         with tempfile.TemporaryDirectory() as temporary:
             event_file = Path(temporary) / "event.json"
             output_file = Path(temporary) / "output"
@@ -37,7 +37,11 @@ class PrepareMatrixTest(unittest.TestCase):
                                       encoding="utf-8")
             env = dict(os.environ, EVENT_NAME=event, REF_NAME=ref, UI_DEVICES=inputs,
                        GITHUB_SHA=sha, GITHUB_REF=ref, GITHUB_REPOSITORY="owner/repo", GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
-            subprocess.run([sys.executable, str(SCRIPT)], check=True, env=env, cwd=cwd, capture_output=True, text=True)
+            args = []
+            if scope is not None:
+                args.append("--candidate-scope")
+                env.update(BASE_SHA=scope[0], HEAD_SHA=scope[1])
+            subprocess.run([sys.executable, str(SCRIPT), *args], check=True, env=env, cwd=cwd, capture_output=True, text=True)
             output = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
         devices = [item["id"] for item in json.loads(output["matrix"])["include"]]
         self.assertEqual("true" if devices else "false", output["has_ui"])
@@ -123,6 +127,62 @@ class PrepareMatrixTest(unittest.TestCase):
             git("checkout", "-q", "main")
             git("merge", "--no-ff", "-qm", "merge [watch-regression]", "-")
             self.assertEqual(PR, matrix(sha=git("rev-parse", "HEAD")))
+
+    def test_production_matrix_step_routes_exact_event_ids(self):
+        import yaml  # same dependency as the repository workflow validator
+        workflow = SCRIPT.parents[2] / ".github/workflows/ci.yml"
+        with workflow.open() as stream:
+            job = yaml.load(stream, Loader=yaml.BaseLoader)["jobs"]["ui-prepare"]
+        [step] = [s for s in job["steps"] if s.get("id") == "matrix"]
+        self.assertEqual("python3 scripts/ui/prepare-matrix.py --candidate-scope", step["run"])
+        self.assertEqual("${{ github.event.pull_request.base.sha }}", step["env"]["BASE_SHA"])
+        self.assertEqual("${{ github.event.pull_request.head.sha }}", step["env"]["HEAD_SHA"])
+
+    def test_exact_evidence_change_routes_all_profiles_once(self):
+        # Real git trees, including a move *out* of the contract directory.
+        for path, renamed, message, expected in [
+            ("app/src/main/example.txt", False, "ordinary", PR),
+            ("unrelated/test.txt", False, "[watch-regression]", PR + ["square-watch"]),
+            ("scripts/ui/contracts/lane.json", True, "[watch-regression]", ALL),
+            (".github/workflows/ci.yml", False, "workflow", ALL),
+            ("scripts/ui/run-on-device.sh", False, "common runner", ALL),
+            ("scripts/ui/make-report.py", False, "reporter", ALL),
+            ("scripts/junit_evidence.py", False, "parser", ALL),
+            ("scripts/ui/contracts-lookalike.json", False, "unrelated", PR),
+        ]:
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as repo:
+                root = Path(repo)
+                def git(*args):
+                    return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+                git("init", "-q", "-b", "main")
+                git("config", "user.email", "test@example.invalid")
+                git("config", "user.name", "Test")
+                file = root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("before\n")
+                git("add", ".")
+                git("commit", "-qm", "base")
+                base = git("rev-parse", "HEAD")
+                git("checkout", "-qb", "topic")
+                if renamed:
+                    file.rename(root / "ordinary.txt")
+                else:
+                    file.write_text("after\n")
+                git("add", "-A")
+                git("commit", "-qm", message)
+                head = git("rev-parse", "HEAD")
+                git("checkout", "-q", "main")
+                git("merge", "-q", "--no-ff", "-m", "merge", "topic")
+                merge = git("rev-parse", "HEAD")
+                def matrix(b=base, h=head, m=merge):
+                    return self.run_matrix(event="pull_request", ref="42/merge", sha=m,
+                                           cwd=root, scope=(b, h))
+                self.assertEqual(expected, matrix())
+                if expected == PR:
+                    self.assertEqual(ALL, matrix(b=head, h=base))  # swapped parents
+                    self.assertEqual(ALL, matrix(m=COMMIT))  # wrong checkout
+                self.assertEqual(NORMAL, self.run_matrix(payload=push_payload("ordinary"),
+                                                         cwd=root, scope=(base, head)))
 
     def test_pr_tag_schedule_and_dispatch_are_unchanged(self):
         event_data = push_payload()

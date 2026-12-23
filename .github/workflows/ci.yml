@@ -176,7 +176,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Job D0：按事件生成 UI 设备矩阵。PR 只跑圆屏手表+小屏手机；main 跑标准手机+方屏手表；
+  # Job D0：普通 PR 跑圆屏+小屏；UI 证据共用路径改动跑四档；main 默认跑标准手机+方屏。
   # schedule / workflow_dispatch 跑完整矩阵；tag 为空（发版链不跑 UI）。
   ui-prepare:
     name: 生成 UI 设备矩阵
@@ -199,7 +199,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           UI_DEVICES: ${{ inputs.ui_devices }}
-        run: python3 scripts/ui/prepare-matrix.py
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ui/prepare-matrix.py --candidate-scope
       - name: Plan cache pilot from the verified PR merge tree (not a test result)
         id: cache-scope
         env:
