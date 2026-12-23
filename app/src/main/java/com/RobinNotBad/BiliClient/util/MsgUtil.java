@@ -300,15 +300,13 @@ public class MsgUtil {
      * 带「为什么会这样」可点击解释的提示弹窗：正文末尾给一个链接，点击后切换为原因说明。
      * whyContent 为空时退化为普通 showDialog。
      */
-    public static void showDialogWithWhy(String title, String content, String whyContent) {
-        Context context = BiliTerminal.context;
+    public static void showDialogWithWhy(Context context, String title, String content, String whyContent) {
         Intent intent = new Intent(context, DialogActivity.class);
         intent.putExtra("title", title);
         intent.putExtra("content", content);
         if (whyContent != null && !whyContent.isEmpty()) {
             intent.putExtra("why_content", whyContent);
         }
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
     }
 

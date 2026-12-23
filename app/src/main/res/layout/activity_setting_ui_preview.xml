@@ -226,7 +226,7 @@
                         android:paddingHorizontal="@dimen/badge_padding_horizontal"
                         android:paddingVertical="@dimen/badge_padding_vertical"
                         android:text="9"
-                        android:textAlignment="center"
+                        android:gravity="center_horizontal"
                         android:textColor="@color/textwhite"
                         android:textSize="11sp" />
                 </FrameLayout>

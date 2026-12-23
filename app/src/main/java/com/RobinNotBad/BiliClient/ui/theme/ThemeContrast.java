@@ -1,7 +1,7 @@
 package com.RobinNotBad.BiliClient.ui.theme;
 
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
-import com.google.android.material.color.utilities.Hct;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.hct.Hct;
 
 /**
  * 配色可读性评估：把「玻璃卡片 + 半透明 + 壁纸」合成之后再做对比度判断。

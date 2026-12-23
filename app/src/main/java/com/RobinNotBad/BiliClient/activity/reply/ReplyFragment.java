@@ -14,8 +14,6 @@ import android.view.WindowManager;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
-import com.RobinNotBad.BiliClient.R;
-
 import com.RobinNotBad.BiliClient.activity.base.RefreshListFragment;
 import com.RobinNotBad.BiliClient.adapter.ReplyAdapter;
 import com.RobinNotBad.BiliClient.api.ReplyApi;
@@ -60,8 +58,8 @@ public class ReplyFragment extends RefreshListFragment {
     //volatile：主线程写（世代守卫内）、后台加载循环读
     private volatile boolean isEnd = false;
     //已加载评论的 rpid 集合，作为游标分页的兜底去重，防止 B站 API 在游标边界返回重复评论
-    //后台解析线程 add 与主线程 refresh clear/add 并发，需同步包装
-    private final Set<Long> loadedRpids = java.util.Collections.synchronizedSet(new HashSet<>());
+    //每次刷新单独分配去重集合；分页线程和本地发布回调可能同时写当前集合。
+    private Set<Long> loadedRpids = java.util.Collections.synchronizedSet(new HashSet<>());
     //本地刚发出、服务端列表可能还没返回的根评论（最多留 20 条）。
     //B站评论列表有延迟：刚发完立刻重新拉取常常还看不到自己那条，空评论区尤其明显。
     //每次 refresh 成功后会把这些补回列表顶部，保证"发出去就能看到"
@@ -75,19 +73,39 @@ public class ReplyFragment extends RefreshListFragment {
     private static final int[] FALLBACK_REPLY_TYPES = {17, 12, 1};
     //"有计数却一条没拉到"的提示只弹一次，避免下拉刷新时反复打扰
     private boolean emptyHintShown = false;
-    //折叠评论数量提示只弹一次：按评论区 oid 去重，避免下拉刷新反复打扰
-    private long foldedHintAid = -1;
-    private boolean foldedHintShown = false;
     //刷新/翻页世代号：refresh 时自增，旧任务的所有回调按世代丢弃，防止旧数据写进新列表造成通知错位
-    private int loadGeneration = 0;
+    private volatile int loadGeneration = 0;
+    // One tally per ordinary list generation; no collections/requests for the default-off switch.
+    private ReplyPageCounts pageCounts;
+
+    private void bindPageCounts(ReplyPageCounts tally) {
+        if (replyAdapter == null || tally != pageCounts) return;
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, false)) {
+            pageCounts = null;
+            replyAdapter.setLoadedCounts(-1, -1, -1);
+        } else if (tally != null) {
+            synchronized (tally) {
+                replyAdapter.setLoadedCounts(tally.reportedTotal(), tally.rootCount(), tally.previewCount());
+            }
+        }
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, false)) {
+            pageCounts = null;
+            if (replyAdapter != null) replyAdapter.setLoadedCounts(-1, -1, -1);
+        }
+    }
+
+    @Override public void onDestroyView() {
+        ++loadGeneration;
+        pageCounts = null;
+        replyAdapter = null;
+        super.onDestroyView();
+    }
     //连续加载空页的总时长上限：弱网+重试瀑布下防止"翻页无反应"无限拖延，超时静默停在当前游标，下次下滑可续传
     private static final long LOAD_DEADLINE_MS = 30_000L;
-    //进入评论区后自动补齐公开分页以立即统计被折叠数的后台任务标记；与用户下滑的 continueLoading 互斥，
-    //避免同一游标被并发重复请求。只在首屏尚未到底时启动，把公开接口能返回的分页快速补齐，
-    //从而立即算出准确的「已获取 / 被折叠」，而不是等用户手动滑到底。
-    private volatile boolean autoProbing = false;
-    private static final int AUTO_PROBE_MAX_PAGES = 8;
-    private static final long AUTO_PROBE_DEADLINE_MS = 12_000L;
 
     public static ReplyFragment newInstance(long aid, int type) {
         ReplyFragment fragment = new ReplyFragment();
@@ -248,19 +266,22 @@ public class ReplyFragment extends RefreshListFragment {
                 scrollToChildRow(i, seekChild);
                 return;
             }
-            final int rootIndex = i;
+            final int rootIndex = i, generation = loadGeneration;
+            final long requestAid = aid;
+            final int requestType = type, requestSort = sort;
             CenterThreadPool.run(() -> {
                 //楼中楼一页 20 条，目标子评论可能在更后面：逐页拉直到找到或到底（上限 EXPAND_MAX_PAGES）
                 ArrayList<Reply> expanded = new ArrayList<>();
                 boolean found = false;
                 int pageNo = 0;
                 while (pageNo < EXPAND_MAX_PAGES) {
+                    if (generation != loadGeneration) return;
                     pageNo++;
                     List<Reply> pageData = new ArrayList<>();
                     int state;
                     try {
-                        ContentType contentType = ContentType.getContentType(type);
-                        state = ReplyApi.getReplies(aid, root.rpid, pageNo, contentType, sort, pageData);
+                        ContentType contentType = ContentType.getContentType(requestType);
+                        state = ReplyApi.getReplies(requestAid, root.rpid, pageNo, contentType, requestSort, pageData);
                     } catch (Exception e) {
                         Logu.w("ReplyFragment", "展开楼中楼失败: " + e.getMessage());
                         break;
@@ -283,6 +304,7 @@ public class ReplyFragment extends RefreshListFragment {
                 final ArrayList<Reply> finalExpanded = expanded;
                 final boolean finalFound = found;
                 runOnUiThread(() -> {
+                    if (generation != loadGeneration || replyAdapter == null) return;
                     root.childMsgList = finalExpanded;
                     if (replyAdapter != null) replyAdapter.notifyItemChanged(rootIndex + 1);
                     Logu.e("seek-debug", "  展开完成 pos=" + (rootIndex + 1)
@@ -311,10 +333,13 @@ public class ReplyFragment extends RefreshListFragment {
      */
     private void scrollToChildRow(int rootDataIndex, long childRpid) {
         if (recyclerView == null || replyAdapter == null) return;
+        final int generation = loadGeneration;
         final int rootPos = rootDataIndex + 1;   //位 0 是写评论格
         recyclerView.post(() -> {
+            if (generation != loadGeneration || replyAdapter == null) return;
             recyclerView.scrollToPosition(rootPos);
             recyclerView.post(() -> {
+                if (generation != loadGeneration || replyAdapter == null) return;
                 View row = replyAdapter.findChildRow(recyclerView, rootPos, childRpid);
                 if (row == null) {
                     Logu.w("ReplyFragment", "定位子评论失败：行还没绑定 rpid=" + childRpid);
@@ -347,24 +372,27 @@ public class ReplyFragment extends RefreshListFragment {
     @SuppressLint("NotifyDataSetChanged")
     private void continueLoading(int page) {
         //到底拦截：已到末页时不再发起请求，避免用空游标重拉第一页导致重复评论
-        //自动探测进行中时也不并发请求，避免同一游标被重复拉取
-        if (isEnd || bottom || autoProbing) {
+        if (isEnd || bottom) {
             setRefreshing(false);
             return;
         }
         final int generation = loadGeneration;   //期间发生刷新/新翻页则本轮整体作废
+        final Set<Long> seen = loadedRpids;
+        final ReplyPageCounts tally = pageCounts;
+        final long requestAid = aid;
+        final int requestType = type, requestSort = sort;
+        final String initialCursor = pagination;
         final long deadline = System.currentTimeMillis() + LOAD_DEADLINE_MS;
         CenterThreadPool.run(() -> {
             try {
                 //B站对某些游标值可能只返回 cursor 不返回 replies，这里自动连续加载直到拿到评论或到底，避免用户看到"翻页无反应"
                 int emptyPages = 0;
                 boolean endReached = false;
-                long lastAllCount = -1;
-                String cursor = pagination;   //游标先在局部推进，提交回字段统一走主线程，避免与 refresh 并发写
+                String cursor = initialCursor;   //游标先在局部推进，提交回字段统一走主线程，避免与 refresh 并发写
                 while (!isEnd && !bottom && !endReached && emptyPages < 5 && System.currentTimeMillis() < deadline) {
                     if (generation != loadGeneration) return;   //已被刷新作废
                     List<Reply> list = new ArrayList<>();
-                    ReplyApi.ReplyResult result = ReplyApi.getRepliesLazyWithRetry(aid, 0, cursor, type, sort, list);
+                    ReplyApi.ReplyResult result = ReplyApi.getRepliesLazyWithRetry(requestAid, 0, cursor, requestType, requestSort, list);
                     if (generation != loadGeneration) return;
                     if (!result.isSuccess()) {
                         //失败时回退 page，使父类页码与游标状态一致；失败不更新游标，允许按原游标重新触发
@@ -378,25 +406,24 @@ public class ReplyFragment extends RefreshListFragment {
                     }
                     //仅当本次请求成功时才推进游标
                     cursor = result.nextOffset;
-                    lastAllCount = result.allCount;
                     //兜底去重：过滤掉 rpid 已存在的评论
-                    ReplyApi.filterDuplicateReplies(list, loadedRpids);
+                    if (tally != null) tally.record(result.allCount, list);
+                    ReplyApi.filterDuplicateReplies(list, seen);
                     if (result.isEnd()) endReached = true;
                     if (!list.isEmpty()) {
                         final List<Reply> unique = list;
                         final String next = cursor;
                         final boolean finalEnd = endReached;
-                        final long allCountSnapshot = lastAllCount;
                         runOnUiThread(() -> {
                             if (generation != loadGeneration) return;
                             this.pagination = next;
                             replyList.addAll(unique);
+                            bindPageCounts(tally);
                             if (replyAdapter != null)
                                 replyAdapter.notifyItemRangeInserted(replyList.size() - unique.size() + 1, unique.size());
                             //isEnd/bottom 的写入收敛到主线程的世代守卫内：
                             //后台直接写会在新一代 refresh 重置之后到达，把新列表污染成"已到底"
                             if (finalEnd) {
-                                updateFoldedStats(allCountSnapshot);
                                 isEnd = true;
                                 bottom = true;
                             }
@@ -411,19 +438,18 @@ public class ReplyFragment extends RefreshListFragment {
                 //空页耗尽或超时：把已推进的游标落回字段，下次下滑从断点续传
                 final String finalCursor = cursor;
                 final boolean finalEnd = endReached;
-                final long allCountSnapshot = lastAllCount;
                 runOnUiThread(() -> {
                     if (generation != loadGeneration) return;
                     this.pagination = finalCursor;
+                    bindPageCounts(tally);
                     if (finalEnd) {
-                        updateFoldedStats(allCountSnapshot);
                         isEnd = true;
                         bottom = true;
                     }
                     setRefreshing(false);
                 });
                 if (generation == loadGeneration && emptyPages >= 5 && !endReached) {
-                    runOnUiThread(() -> MsgUtil.showMsgLong("暂时没有更多评论了"));
+                    runOnUiThread(() -> { if (generation == loadGeneration) MsgUtil.showMsgLong("暂时没有更多评论了"); });
                 }
             } catch (Exception e) {
                 if (generation == loadGeneration) {
@@ -433,130 +459,9 @@ public class ReplyFragment extends RefreshListFragment {
                         report(e);
                         setRefreshing(false);
                     });
-                } else {
-                    setRefreshing(false);
                 }
             }
         });
-    }
-
-    /**
-     * 进入评论区后自动补齐公开接口能返回的分页，立即算出准确的「已获取 / 被折叠」并弹窗告知。
-     *
-     * <p>A 方案：只调用公开接口，不逆向、不绕过 B 站折叠。与用户下滑的 {@link #continueLoading(int)}
-     * 通过 {@link #autoProbing} 互斥，避免同一游标被并发重复请求；列表落库与计数统一在主线程世代守卫内。
-     * 受页数/时间上限保护，避免超大评论区长时间占用后台；未到底时按已加载部分给出保守提示。
-     */
-    private void autoProbeFoldedCount(long allCount, int generation) {
-        if (autoProbing) return;
-        autoProbing = true;
-        final long deadline = System.currentTimeMillis() + AUTO_PROBE_DEADLINE_MS;
-        CenterThreadPool.run(() -> {
-            try {
-                String cursor = pagination;
-                long latestAllCount = allCount;
-                int pages = 0;
-                boolean endReached = false;
-                while (generation == loadGeneration && pages < AUTO_PROBE_MAX_PAGES
-                        && System.currentTimeMillis() < deadline) {
-                    if (generation != loadGeneration) { autoProbing = false; return; }
-                    List<Reply> list = new ArrayList<>();
-                    ReplyApi.ReplyResult result = ReplyApi.getRepliesLazyWithRetry(aid, 0, cursor, type, sort, list);
-                    if (generation != loadGeneration) { autoProbing = false; return; }
-                    if (!result.isSuccess()) break;
-                    cursor = result.nextOffset;
-                    if (result.allCount > 0) latestAllCount = result.allCount;
-                    if (result.isEnd()) endReached = true;
-                    ReplyApi.filterDuplicateReplies(list, loadedRpids);
-                    final List<Reply> unique = list;
-                    final String next = cursor;
-                    if (!unique.isEmpty()) {
-                        runOnUiThread(() -> {
-                            if (generation != loadGeneration) return;
-                            this.pagination = next;
-                            replyList.addAll(unique);
-                            if (replyAdapter != null)
-                                replyAdapter.notifyItemRangeInserted(replyList.size() - unique.size() + 1, unique.size());
-                        });
-                    }
-                    pages++;
-                    if (endReached || android.text.TextUtils.isEmpty(cursor)) break;
-                }
-                final String finalCursor = cursor;
-                final long finalAllCount = latestAllCount;
-                final boolean complete = endReached;
-                runOnUiThread(() -> {
-                    if (generation != loadGeneration) return;
-                    autoProbing = false;
-                    this.pagination = finalCursor;
-                    if (complete) {
-                        isEnd = true;
-                        bottom = true;
-                        updateFoldedStats(finalAllCount);
-                    }
-                    showFoldedHintOnEnter(finalAllCount, complete);
-                });
-            } catch (Exception e) {
-                Logu.w("ReplyFragment", "autoProbeFoldedCount failed: " + e.getMessage());
-                runOnUiThread(() -> {
-                    if (generation != loadGeneration) return;
-                    autoProbing = false;
-                    showFoldedHintOnEnter(allCount, false);
-                });
-            }
-        });
-    }
-
-    /**
-     * 进入评论区后立即弹一次折叠说明弹窗，正文直接写明「共 X 条、已获取 M 条、被折叠 N 条」。
-     *
-     * <p>A 方案：只做诚实提示，不逆向、不绕过 B 站折叠。完整条数由自动探测或用户手动到底补齐；
-     * complete=false 时只报告总数与已获取条数，避免把未加载的公开评论误算成被折叠。
-     */
-    private void showFoldedHintOnEnter(long allCount, boolean complete) {
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)) return;
-        //全局只弹一次：弹过之后任何评论区都不再弹窗，头部统计与「为什么会这样」仍保留
-        if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT_SEEN, false)) return;
-        if (foldedHintShown || seek > 0 || !isAdded()) return;
-        if (replyList == null || replyList.isEmpty()) return;
-        long total = allCount > 0 ? allCount : count;
-        if (total <= 0) return;
-        long visible = replyList.size();
-        for (Reply r : replyList) {
-            if (r.childCount > 0) visible += r.childCount;
-        }
-        long folded = total - visible;
-        if (complete && folded < 3) return;
-        foldedHintShown = true;
-        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT_SEEN, true);
-        String body = complete
-                ? "该评论区显示共 " + total + " 条评论，公开接口已获取 " + visible
-                  + " 条（含楼中楼），约 " + folded + " 条被 B 站折叠，未对第三方客户端开放。"
-                : "该评论区显示共 " + total + " 条评论，公开接口目前已获取 " + visible
-                  + " 条（含楼中楼），继续下滑可加载更多；被 B 站折叠的评论不会通过公开接口下发。";
-        body += "\n\n" + getString(R.string.folded_reply_hint_disable_tip);
-        MsgUtil.showDialogWithWhy(getString(R.string.folded_reply_hint_title), body,
-                getString(R.string.folded_reply_hint_reason));
-    }
-
-    /**
-     * 评论区到底时：按「共 X 条评论，已获取 M 条，被折叠 N 条」如实更新头部统计。
-     *
-     * <p>all_count 含楼中楼与折叠评论；可见量按「主楼数 + 各主楼 childCount」估算，
-     * 其中 childCount 是接口给出的楼中楼总数（即便终端只加载了预览回复）。
-     */
-    private void updateFoldedStats(long allCount) {
-        if (seek > 0 || replyList == null || replyList.isEmpty()) return;
-        long total = allCount > 0 ? allCount : count;
-        if (total <= 0) return;
-        long visible = replyList.size();
-        for (Reply r : replyList) {
-            if (r.childCount > 0) visible += r.childCount;
-        }
-        long folded = total - visible;
-        if (folded < 0) folded = 0;
-        count = (int) Math.min(Integer.MAX_VALUE, total);
-        if (replyAdapter != null) replyAdapter.updateCountStats(count, visible, folded);
     }
 
     /** 首屏失败留在评论页内，诊断信息只送日志和用户主动开启的详情页。 */
@@ -695,6 +600,26 @@ public class ReplyFragment extends RefreshListFragment {
 
     @SuppressLint("NotifyDataSetChanged")
     public void refresh(long aid) {
+        final int generation = ++loadGeneration;
+        if (this.aid != aid) {
+            // The old adapter's write/reply listeners capture its oid. Detach before any
+            // async load (also on failure/invalid target); never post under the previous episode.
+            this.aid = aid;
+            replyAdapter = null;
+            if (recyclerView != null) recyclerView.setAdapter(null);
+            if (replyList != null) replyList.clear();
+            count = 0;
+            localPostedReplies.clear();
+            localPostedAt.clear();
+            seekChildExpanded = false;
+        }
+        final Set<Long> seen = java.util.Collections.synchronizedSet(new HashSet<>());
+        loadedRpids = seen;
+        final ReplyPageCounts tally = aid > 0 && seek <= 0
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, false)
+                ? new ReplyPageCounts() : null;
+        pageCounts = tally;
+        if (replyAdapter != null) replyAdapter.setLoadedCounts(-1, -1, -1);
         //oid 非法时不要发请求：动态被删除后上层拿到的 comment_id 是 0，
         //请求只会换回服务端的 "invalid oid"，再把一串无效诊断甩给用户。
         //这里统一兜住——不管哪个页面把 0 传进来。
@@ -705,34 +630,29 @@ public class ReplyFragment extends RefreshListFragment {
             return;
         }
         hideEmptyView();
-        if (aid != foldedHintAid) {
-            foldedHintAid = aid;
-            foldedHintShown = false;
-        }
         //切换/下拉刷新时重置全部分页状态，确保不残留旧数据与旧游标
         pagination = "";
         isEnd = false;
         bottom = false;
-        autoProbing = false;
-        loadedRpids.clear();
         page = 1;
-        this.aid = aid;
-        final int generation = ++loadGeneration;   //使在途的旧翻页/旧刷新回调全部作废
+        final int initialCount = count, initialType = type, initialSort = sort;
         setRefreshing(true);
         CenterThreadPool.run(() -> {
             try {
                 List<Reply> list = new ArrayList<>();
+                int pageCount = initialCount, pageType = initialType, pageSort = initialSort;
                 //调用方没给总数时自己问一次：短视频页传的是 0，头部就一直在显示"共0条评论"。
                 //这个数字还参与"热度排序拉空 → 换时间排序 / 换评论类型"的兜底判断，值得补齐
-                if (count <= 0 && seek <= 0) {
+                if (pageCount <= 0 && seek <= 0) {
                     try {
-                        long total = ReplyApi.getReplyCount(aid, type);
-                        if (total > 0) count = (int) Math.min(Integer.MAX_VALUE, total);
+                        long total = ReplyApi.getReplyCount(aid, pageType);
+                        if (total > 0) pageCount = (int) Math.min(Integer.MAX_VALUE, total);
                     } catch (Throwable ignored) {
                         //拿不到就维持 0，不影响列表加载
                     }
                 }
-                ReplyApi.ReplyResult result = ReplyApi.getRepliesLazyWithRetry(aid, seek, pagination, type, sort, list);
+                if (generation != loadGeneration) return;
+                ReplyApi.ReplyResult result = ReplyApi.getRepliesLazyWithRetry(aid, seek, "", pageType, pageSort, list);
                 if (generation != loadGeneration) return;   //已被更新的刷新作废
                 //seek>0（从消息或某条评论定位进来）时上面的请求带了 seek_rpid，服务端不返回
                 //top_replies，置顶评论会整条消失（2026-11-27 反馈：消息跳转后看不到置顶）。
@@ -740,7 +660,7 @@ public class ReplyFragment extends RefreshListFragment {
                 //由下面的 filterDuplicateReplies 按"先到先得"去掉，所以置顶一定留得住
                 if (seek > 0) {
                     List<Reply> topList = new ArrayList<>();
-                    ReplyApi.fillTopReplies(aid, type, sort, topList);
+                    ReplyApi.fillTopReplies(aid, pageType, pageSort, topList);
                     if (generation != loadGeneration) return;
                     if (!topList.isEmpty()) {
                         Logu.d("ReplyFragment", "补回置顶评论 " + topList.size() + " 条（seek=" + seek + "）");
@@ -750,53 +670,54 @@ public class ReplyFragment extends RefreshListFragment {
                 //「最终生效」那次请求真正用的游标。下方落库时会把字段 pagination 改成响应回来的
                 //nextOffset，错误详情若直接读字段就会显示成"下一页游标"，看的人会以为请求带了旧游标
                 //（2026-11-27 排查动态评论区 0 条时就被这行误导过一次）。兜底重拉统一传空游标
-                String usedOffset = pagination;
+                String usedOffset = "";
                 //热度排序（mode=3）对"只有一两条新评论"的评论区经常返回空列表，而头部显示的
                 //"共 N 条评论"是另一个接口给的数字——于是表现成"读得到数量但加载不出来"。
                 //这里在"接口成功、列表为空、但确实说有 N 条"时，换时间排序再拉一次；
                 //拉到了就把排序状态一起切过去，保证后续翻页/下拉刷新的口径一致
                 String altDetail = null;   //换排序重拉的结果，只有"详细接口错误"会用到
-                if (result.isSuccess() && list.isEmpty() && count > 0 && seek <= 0 && sort != 2) {
+                if (result.isSuccess() && list.isEmpty() && pageCount > 0 && seek <= 0 && pageSort != 2) {
                     List<Reply> alt = new ArrayList<>();
-                    ReplyApi.ReplyResult altResult = ReplyApi.getRepliesLazyWithRetry(aid, seek, "", type, 2, alt);
+                    ReplyApi.ReplyResult altResult = ReplyApi.getRepliesLazyWithRetry(aid, seek, "", pageType, 2, alt);
                     if (generation != loadGeneration) return;
                     altDetail = "\n\n【改用时间排序重拉】\n"
                             + "成功=" + altResult.isSuccess() + " 条数=" + alt.size() + "\n"
                             + altResult.detail;
                     if (altResult.isSuccess() && !alt.isEmpty()) {
-                        Logu.d("ReplyFragment", "热度排序返回空但共 " + count + " 条，改用时间排序拉到 " + alt.size() + " 条");
+                        Logu.d("ReplyFragment", "热度排序返回空但共 " + pageCount + " 条，改用时间排序拉到 " + alt.size() + " 条");
                         list = alt;
                         result = altResult;
                         usedOffset = "";
-                        sort = 2;
+                        pageSort = 2;
                     }
                 }
                 //换了排序还是一条没有：再按其它评论类型试一遍（接口给的 comment_type 未必是评论真正存放的类型）
-                if (result.isSuccess() && list.isEmpty() && count > 0 && seek <= 0) {
+                if (result.isSuccess() && list.isEmpty() && pageCount > 0 && seek <= 0) {
                     for (int altType : FALLBACK_REPLY_TYPES) {
-                        if (altType == type) continue;
+                        if (altType == pageType) continue;
                         List<Reply> typed = new ArrayList<>();
-                        ReplyApi.ReplyResult typedResult = ReplyApi.getRepliesLazyWithRetry(aid, seek, "", altType, sort, typed);
+                        ReplyApi.ReplyResult typedResult = ReplyApi.getRepliesLazyWithRetry(aid, seek, "", altType, pageSort, typed);
                         if (generation != loadGeneration) return;
                         altDetail = (altDetail == null ? "" : altDetail) + "\n\n【改用 type=" + altType + " 重拉】\n"
                                 + "成功=" + typedResult.isSuccess() + " 条数=" + typed.size() + "\n"
                                 + typedResult.detail;
                         if (typedResult.isSuccess() && !typed.isEmpty()) {
-                            Logu.w("ReplyFragment", "评论类型兜底生效：type " + type + " → " + altType
+                            Logu.w("ReplyFragment", "评论类型兜底生效：type " + pageType + " → " + altType
                                     + "，拉到 " + typed.size() + " 条");
                             list = typed;
                             result = typedResult;
                             usedOffset = "";
-                            type = altType;
-                            replyType = altType;   //发评论/点赞也要跟着用真正存评论的类型
+                            pageType = altType;
                             break;
                         }
                     }
                 }
+                final int resolvedCount = pageCount, resolvedType = pageType, resolvedSort = pageSort;
                 final String finalAltDetail = altDetail;
                 final String finalUsedOffset = usedOffset;
                 if (result.isSuccess()) {
-                    ReplyApi.filterDuplicateReplies(list, loadedRpids);
+                    if (tally != null) tally.record(result.allCount, list);
+                    ReplyApi.filterDuplicateReplies(list, seen);
                     final List<Reply> unique = list;
                     //上面可能把 result 换成"时间排序"那次的结果，lambda 里只能用 final 别名
                     final ReplyApi.ReplyResult finalResult = result;
@@ -805,6 +726,9 @@ public class ReplyFragment extends RefreshListFragment {
                     runOnUiThread(() -> {
                         if (!isAdded()) return;
                         if (generation != loadGeneration) return;
+                        count = resolvedCount;
+                        sort = resolvedSort;
+                        type = replyType = resolvedType;
                         this.pagination = finalResult.nextOffset;
                         if (finalResult.isEnd()) {
                             Logu.d("ReplyFragment", "评论到底 type=" + type + " oid=" + aid);
@@ -841,18 +765,12 @@ public class ReplyFragment extends RefreshListFragment {
                             setOnSortSwitch();
                             setAdapter(replyAdapter);
                         } else {
+                            replyAdapter.count = count;
                             replyAdapter.sort = sort;   //排序口径可能刚被兜底切成时间排序，同步给适配器（按钮文案/行为）
                             replyAdapter.notifyDataSetChanged();
                         }
-                        if (finalResult.isEnd()) {
-                            //首屏即到底：直接算出准确统计并弹窗告知具体折叠数
-                            updateFoldedStats(finalResult.allCount);
-                            showFoldedHintOnEnter(finalResult.allCount, true);
-                        } else if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)) {
-                            //首屏未到底：后台自动补齐公开分页，立即算出准确折叠数再弹窗，不必等用户手动滑到底
-                            autoProbeFoldedCount(finalResult.allCount, generation);
-                        }
                         setRefreshing(false);
+                        bindPageCounts(tally);
                         expandSeekChildRoot();
                     });
                 } else if (isAdded()) {
@@ -871,8 +789,6 @@ public class ReplyFragment extends RefreshListFragment {
                         report(e);
                         setRefreshing(false);
                     });
-                } else {
-                    setRefreshing(false);
                 }
             }
         });

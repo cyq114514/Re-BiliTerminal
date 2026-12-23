@@ -523,10 +523,12 @@
     <string name="audio_ab_set_a">A–B 复读：设 A 点</string>
     <string name="audio_ab_set_b">A %1$s · 设 B 点（长按取消）</string>
     <string name="audio_ab_stop">%1$s–%2$s · 关闭复读</string>
-    <string name="desc_folded_reply_hint">开启后，首次进入评论区时会自动补齐公开接口可返回的评论，立即弹窗告知被折叠的评论数量与原因；该弹窗全局只提示一次，之后不再弹出（头部仍显示已获取/被折叠条数）。仅作说明提示，不尝试绕过折叠</string>
-    <string name="folded_reply_hint_title">部分评论未显示</string>
-    <string name="folded_reply_hint_why">为什么会这样</string>
+    <string name="desc_folded_reply_hint">从下次加载评论区起，随正常翻页统计收到的主评论和子回复预览，不额外请求。点数量可查看说明。</string>
+    <string name="folded_reply_hint_title">评论加载数量</string>
+    <string name="folded_reply_hint_why">为什么数量不同？</string>
     <string name="folded_reply_hint_back">返回正文</string>
-    <string name="folded_reply_hint_reason">B 站会把一部分评论（含疑似违规或命中展示策略的评论）折叠起来，只在官方 App 里通过「展开更多评论」加载，这部分评论不会通过公开的评论接口下发。\n\n本终端只调用 B 站公开的评论接口，因此列表条数会少于评论区显示的总数，这是 B 站的折叠机制造成的，并非评论加载失败。如需查看完整评论，请使用官方 B 站 App。\n\n提示：如不想再看到此弹窗，可在「设置 → 评论区设置」中关闭「折叠评论数量提示」。</string>
-    <string name="folded_reply_hint_disable_tip">提示：如不想再看到此弹窗，可在「设置 → 评论区设置」中关闭「折叠评论数量提示」。</string>
+    <string name="reply_count_unknown">平台未提供总数</string>
+    <string name="reply_loaded_counts">已加载：%1$d 条主评论、%2$d 条子回复预览</string>
+    <string name="reply_count_details">说明</string>
+    <string name="folded_reply_hint_reason">总数由平台提供。这里仅统计本次列表翻页实际收到的主评论和子回复预览，相同评论不重复计算；本地待同步的评论不计入。两者口径不同，差额不能说明有多少评论被折叠。</string>
 </resources>

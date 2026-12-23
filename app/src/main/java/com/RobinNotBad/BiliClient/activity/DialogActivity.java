@@ -44,7 +44,7 @@ public class DialogActivity extends BaseActivity {
         String content = intent.getStringExtra("content");
         String whyContent = intent.getStringExtra("why_content");
         //可选的「为什么会这样」：正文末尾追加可点击链接，点击后把正文切换成原因说明，再点可切回。
-        //只用于折叠评论提示这类需要解释成因的弹窗；不传 why_content 时行为与原来完全一致。
+        //仅用于需要额外解释的弹窗；不传 why_content 时行为与原来完全一致。
         if (whyContent != null && !whyContent.isEmpty() && content != null) {
             contentView.setText(buildWhyLink(content, whyContent, true));
             contentView.setOnTouchListener(StringUtil.CLICKABLE_SPAN_TOUCH_LISTENER);
@@ -84,7 +84,7 @@ public class DialogActivity extends BaseActivity {
     private CharSequence buildWhyLink(String body, final String reason, final boolean showReason) {
         final String linkText = getString(showReason ? R.string.folded_reply_hint_why : R.string.folded_reply_hint_back);
         SpannableStringBuilder sb = new SpannableStringBuilder();
-        sb.append(body).append("\n\n");
+        sb.append(showReason ? body : reason).append("\n\n");
         int start = sb.length();
         sb.append(linkText);
         int color = ThemeManager.getPrimary();
@@ -94,7 +94,7 @@ public class DialogActivity extends BaseActivity {
             public void onClick(View widget) {
                 TextView tv = findViewById(R.id.content);
                 if (tv != null) {
-                    tv.setText(buildWhyLink(showReason ? reason : body, reason, !showReason));
+                    tv.setText(buildWhyLink(body, reason, !showReason));
                 }
             }
 

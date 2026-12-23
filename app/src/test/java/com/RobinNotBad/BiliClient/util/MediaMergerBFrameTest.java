@@ -17,6 +17,15 @@ import org.robolectric.RobolectricTestRunner;
 public class MediaMergerBFrameTest {
 
     @Test
+    public void muxerAcceptsOnlyTheSyncBitFromExtractor() {
+        for (int flags = 0; flags < 8; flags++) {
+            int expected = (flags & android.media.MediaExtractor.SAMPLE_FLAG_SYNC) == 0
+                    ? 0 : android.media.MediaCodec.BUFFER_FLAG_SYNC_FRAME;
+            assertEquals(expected, MediaMerger.muxerFlags(flags));
+        }
+    }
+
+    @Test
     public void boundaryIsExactlyApi25() {
         assertEquals(25, MediaMerger.MIN_SDK_B_FRAME_MUXING);
     }

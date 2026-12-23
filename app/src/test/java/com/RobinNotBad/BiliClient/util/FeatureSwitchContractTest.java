@@ -113,7 +113,7 @@ public class FeatureSwitchContractTest {
                 "FOLDED_REPLY_HINT",
                 "activity/settings/SettingRepliesActivity.java",
                 "activity/reply/ReplyFragment.java",
-                "getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)");
+                "getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, false)");
     }
 
     @Test

@@ -278,10 +278,8 @@ public class SharedPreferencesUtil {
     public static final String REFIX_REPLY_TIMESTAMP_LINK = "refix_reply_timestamp_link";
     /** 评论区：长按评论弹操作菜单并隐藏旁边的操作按钮，菜单「复制」才打开复制页（默认关，保留旧行为） */
     public static final String REPLY_LONG_CLICK_MENU = "reply_long_click_menu";
-    /** 评论区：到底时若 B 站折叠了部分评论，弹窗提示折叠数量与原因（默认开） */
+    /** 评论区：在头部展示自然翻页实际获取的主评论和子回复预览（默认关） */
     public static final String FOLDED_REPLY_HINT = "folded_reply_hint";
-    /** 折叠评论提示弹窗是否已全局弹过一次（默认 false；只弹一次，之后不再弹窗，头部统计仍在） */
-    public static final String FOLDED_REPLY_HINT_SEEN = "folded_reply_hint_seen";
     /** 网络从断开恢复时弹提示并刷新当前页面（默认开）（偏好设置） */
     public static final String REFIX_NETWORK_RESTORE_TOAST = "refix_network_restore_toast";
     /** 消息页展示模式：0 = 14 大列表 / 1 = 22 小列表 / 2 = 41 小图标（界面设置） */

@@ -56,7 +56,6 @@ public final class SettingSchema {
                 SharedPreferencesUtil.API_ERROR_DETAIL, "dev_download_old", "dev_http_trace", "dev_log_file",
                 "dev_logd", "dev_logi", "dev_logv", "dev_player_rotate_software", "diag_readback",
                 "download_summary_failures", "fav_single", SharedPreferencesUtil.FOLDED_REPLY_HINT,
-                SharedPreferencesUtil.FOLDED_REPLY_HINT_SEEN,
                 SharedPreferencesUtil.FOLLOW_GROUP_MODE,
                 SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE_ENABLE, SharedPreferencesUtil.HOME_LONG_PRESS_MENU,
                 "image_no_load_onscroll", "image_request_jpg", "live_by_guest",

@@ -3,9 +3,9 @@ package com.RobinNotBad.BiliClient.ui.theme;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 
-import com.google.android.material.color.utilities.Hct;
-import com.google.android.material.color.utilities.QuantizerCelebi;
-import com.google.android.material.color.utilities.Score;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.hct.Hct;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.quantize.QuantizerCelebi;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.score.Score;
 
 import java.util.List;
 import java.util.Map;
@@ -38,7 +38,7 @@ import java.util.Map;
  *
  * <p>其余取舍：
  * <ul>
- *   <li><b>不引新依赖</b>：量化兜底复用 {@code material:1.9.0} 内置类。已用 javap 校验
+ *   <li><b>不引新依赖</b>：量化兜底使用独立的 Material Color Utilities Java 源码。
  *       {@code QuantizerCelebi}/{@code Score}/{@code Hct} 及其依赖链的字节码均不引用
  *       {@code java.util.function}/{@code java.util.stream}，minSdk 19 可用。</li>
  *   <li><b>先降采样再统计</b>：1600px 底图直接遍历太贵；降到 112px 仍能表达主色分布。</li>

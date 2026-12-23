@@ -1,0 +1,125 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.quantize.QuantizerCelebi;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.score.Score;
+import com.RobinNotBad.BiliClient.ui.theme.ImageSeeder;
+import com.RobinNotBad.BiliClient.ui.theme.TonalPalette;
+import com.RobinNotBad.BiliClient.ui.widget.ColorPickerView;
+import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
+
+/** Run on a clean isolated device with the legacy instrumentation runner. */
+final class LegacyResourcesAcceptance {
+    private final Instrumentation runner;
+
+    LegacyResourcesAcceptance(Instrumentation runner) {
+        this.runner = runner;
+    }
+
+    void run() {
+        Context context = runner.getTargetContext();
+        require(context.getSharedPreferences("default", 0).edit().putBoolean("setup", true)
+                .putBoolean("disclaimer_shown", true).putBoolean("async_inflate_enable", false)
+                .putInt("update_log_seen_code", Integer.MAX_VALUE).putBoolean("update_check_on_start", false)
+                .putBoolean("tutorial_pager_SearchActivity", false).commit(), "preferences");
+        Activity activity = runner.startActivitySync(new Intent(context, SearchActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        runner.waitForIdleSync();
+        Throwable[] failure = new Throwable[1];
+        runner.runOnMainSync(() -> {
+            try {
+                checkIcon(activity.findViewById(R.id.sortButton), "search");
+                FrameLayout parent = new FrameLayout(activity);
+                checkIcon(activity.getLayoutInflater().inflate(R.layout.fragment_user_video, parent, false)
+                        .findViewById(R.id.sortButton), "user videos");
+                checkIcon(activity.getLayoutInflater().inflate(R.layout.cell_share_user, parent, false)
+                        .findViewById(R.id.share_check), "share");
+                checkIcon(activity.getLayoutInflater().inflate(R.layout.item_search_sort_option, parent, false)
+                        .findViewById(R.id.option_check), "sort option");
+                View dialog = activity.getLayoutInflater().inflate(R.layout.dialog_share_to_msg, parent, false);
+                ViewGroup close = dialog.findViewById(R.id.btn_close);
+                ViewGroup more = dialog.findViewById(R.id.btn_more);
+                checkIcon((ImageView) close.getChildAt(0), "close");
+                checkIcon((ImageView) ((ViewGroup) more.getChildAt(0)).getChildAt(0), "more");
+
+                ViewGroup content = activity.findViewById(android.R.id.content);
+                int before = content.getChildCount();
+                GlobalUnreadBubble.show(activity, 3, 1, 1, 1);
+                require(content.getChildCount() == before + 1, "missing unread bubble");
+                GlobalUnreadBubble.dismiss();
+                require(content.getChildCount() == before, "stale unread bubble");
+
+                // HCT red is about 27 degrees, HSV fallback would have hue zero.
+                TonalPalette palette = TonalPalette.of(Color.RED, 0);
+                require(palette.hue() > 26 && palette.hue() < 29 && palette.chroma() > 100, "HCT fallback");
+                int redTone = palette.tone(50);
+                require(Color.red(redTone) > 230 && Color.red(redTone) < 250 && Color.green(redTone) < 16
+                        && Color.blue(redTone) < 16, "unexpected HCT red tone");
+                // Load the image path and the rarely used quantizer on Dalvik, not just on the JVM.
+                Bitmap wallpaper = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
+                wallpaper.eraseColor(Color.GREEN);
+                int seed = ImageSeeder.extractSeed(wallpaper);
+                require(Color.green(seed) > Color.red(seed) && Color.green(seed) > Color.blue(seed),
+                        "green wallpaper lost its hue");
+                wallpaper.eraseColor(Color.GRAY);
+                require(ImageSeeder.extractSeed(wallpaper) == 0, "gray wallpaper picked a color");
+                wallpaper.recycle();
+                int[] pixels = {Color.RED, Color.RED, Color.GREEN, Color.BLUE};
+                require(Score.score(QuantizerCelebi.quantize(pixels, 3))
+                        .equals(java.util.Arrays.asList(Color.RED, Color.GREEN, Color.BLUE)), "seed order");
+                ColorPickerView picker = new ColorPickerView(activity);
+                picker.layout(0, 0, 240, 240);
+                Bitmap surface = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(surface);
+                picker.setColor(Color.RED);
+                picker.draw(canvas);
+                int red = surface.getPixel(170, 55);
+                picker.setColor(Color.BLUE);
+                picker.draw(canvas);
+                int blue = surface.getPixel(170, 55);
+                require(Color.red(red) > Color.blue(red) && Color.blue(blue) > Color.red(blue), "stale hue");
+                require(Color.blue(blue) > Color.blue(surface.getPixel(170, 130)), "missing value gradient");
+                surface.recycle();
+            } catch (Throwable e) {
+                failure[0] = e;
+            } finally {
+                activity.finish();
+            }
+        });
+        if (failure[0] != null) throw new AssertionError(failure[0]);
+    }
+
+    private static void checkIcon(ImageView image, String name) {
+        require(image != null && image.getDrawable() != null, "missing icon " + name);
+        Drawable d = image.getDrawable();
+        Bitmap bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+        d.setBounds(0, 0, 48, 48);
+        d.draw(new Canvas(bitmap));
+        int pixels = 0;
+        for (int x = 0; x < 48; x++) {
+            for (int y = 0; y < 48; y++) {
+                if (Color.alpha(bitmap.getPixel(x, y)) > 128) pixels++;
+            }
+        }
+        bitmap.recycle();
+        require(pixels > 20 && pixels < 2000, "empty or opaque box " + name + " pixels=" + pixels);
+    }
+
+    private static void require(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+}

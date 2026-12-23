@@ -29,6 +29,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.Configurator;
 import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
 import androidx.test.uiautomator.Until;
@@ -157,6 +158,90 @@ public class PlayerResumeDeviceTest {
                 assertTrue(first.get() > 0 && second.get() > 0 && playlist.get() > 0 && ts.get() > 0);
             }
         } finally { releaseFirst.countDown(); server.shutdown(); }
+    }
+
+    /** Real Live Player + DFM + 25 s Android Handler; only the external transport is synthetic. */
+    @Test(timeout = 90000) public void liveChatContinuesAcrossHeartbeatAndReconnect() throws Exception {
+        String[] keys = {"wbi_mixin_key", "last_wbi_time", "pref_switch_danmaku", "live_by_guest",
+                "player_ui_showDanmakuBtn", "privacy_mode"};
+        java.util.Map<String, ?> before = prefs.getAll();
+        assertTrue(prefs.edit().putString("wbi_mixin_key", "01234567890123456789012345678901")
+                .putLong("last_wbi_time", System.currentTimeMillis()).putBoolean("live_by_guest", true)
+                .putBoolean("pref_switch_danmaku", true).putBoolean("player_ui_showDanmakuBtn", true)
+                .putBoolean("privacy_mode", true).commit());
+        try (LiveDanmuFixture wire = new LiveDanmuFixture()) {
+            try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(
+                    intent().putExtra("live_mode", true).putExtra("aid", 771L))) {
+                awaitPlayerState(player, "first heartbeat or DFM not ready", activity ->
+                        wire.beats.get() >= 1 && ((master.flame.danmaku.controller.IDanmakuView)
+                                field("mDanmakuView").get(activity)).isPrepared());
+                State first = awaitFrames(player, 0, 0);
+                LiveDanmuFixture.FixtureSocket initial = wire.current.get();
+                initial.sendBatch("initial-live-1");
+                awaitVisibleLiveChat(player, "initial-live-1");
+                awaitSubtitleUi(player, "second scheduled heartbeat did not arrive", 32000L, a -> wire.beats.get() >= 2);
+                assertEquals(1, wire.connects.get());
+                initial.sendBatch("later-live-2");
+                awaitVisibleLiveChat(player, "later-live-2");
+                AtomicReference<Object> decoder = new AtomicReference<>();
+                player.onActivity(a -> { try { decoder.set(field("ijkPlayer").get(a)); }
+                    catch (ReflectiveOperationException e) { throw new AssertionError(e); } });
+                initial.disconnect();
+                awaitPlayerState(player, "danmaku did not reconnect and authenticate", a ->
+                        wire.connects.get() == 2 && wire.beats.get() >= 3 && wire.metadata.get() == 2);
+                wire.current.get().sendBatch("reconnected-live-3");
+                awaitVisibleLiveChat(player, "reconnected-live-3");
+                awaitPlayerState(player, "video restarted during WS-only reconnect", a ->
+                        decoder.get() == field("ijkPlayer").get(a));
+                awaitFrames(player, first.frames, first.position);
+                player.moveToState(Lifecycle.State.STARTED);
+                assertTrue("hidden activity left socket active", wire.current.get().retired.await(3, TimeUnit.SECONDS));
+                wire.current.get().disconnect(); // late failure from a retired socket
+                SystemClock.sleep(1400); // first retry would have been due
+                assertEquals(2, wire.metadata.get());
+                // Resume into a stalled metadata response, then background before WS creation.
+                wire.holdNext.set(true);
+                player.moveToState(Lifecycle.State.RESUMED);
+                assertTrue("delayed metadata never began", wire.blocked.await(8, TimeUnit.SECONDS));
+                player.moveToState(Lifecycle.State.STARTED);
+                assertTrue("background did not cancel outstanding HTTP call", wire.cancelled.await(3, TimeUnit.SECONDS));
+                SystemClock.sleep(1400);
+                assertEquals("cancelled metadata retried", 3, wire.metadata.get());
+                assertEquals("cancelled attempt opened a socket", 2, wire.connects.get());
+                player.moveToState(Lifecycle.State.RESUMED);
+                awaitPlayerState(player, "foreground did not restore chat", a ->
+                        wire.connects.get() == 3 && wire.beats.get() >= 4);
+                wire.current.get().sendBatch("foreground-live-4");
+                awaitVisibleLiveChat(player, "foreground-live-4");
+            }
+            assertTrue("closing player left socket active", wire.current.get().retired.await(3, TimeUnit.SECONDS));
+        } finally {
+            SharedPreferences.Editor edit = prefs.edit();
+            for (String key : keys) {
+                Object old = before.get(key);
+                if (old instanceof String) edit.putString(key, (String)old);
+                else if (old instanceof Long) edit.putLong(key, (Long)old);
+                else if (old instanceof Boolean) edit.putBoolean(key, (Boolean)old);
+                else edit.remove(key);
+            }
+            edit.commit();
+        }
+    }
+
+    private static void awaitVisibleLiveChat(ActivityScenario<PlayerActivity> player, String marker) {
+        awaitPlayerState(player, "DFM did not display " + marker, a -> {
+            master.flame.danmaku.controller.IDanmakuView view =
+                    (master.flame.danmaku.controller.IDanmakuView) field("mDanmakuView").get(a);
+            if (view == null || !view.isShown()) return false;
+            master.flame.danmaku.danmaku.model.IDanmakus items = view.getCurrentVisibleDanmakus();
+            if (items == null) return false;
+            master.flame.danmaku.danmaku.model.IDanmakuIterator it = items.iterator();
+            while (it.hasNext()) {
+                master.flame.danmaku.danmaku.model.BaseDanmaku item = it.next();
+                if (item != null && item.isLive && marker.contentEquals(item.text)) return true;
+            }
+            return false;
+        });
     }
 
     /** Decoded offline video, real fade end action, and geometry sampled on animation frames. */
@@ -374,7 +459,10 @@ public class PlayerResumeDeviceTest {
                     && uri.encodedPath().endsWith("/playurl")
                     && Long.toString(testAid).equals(uri.queryParameter("avid"))
                     && Long.toString(testCid).equals(uri.queryParameter("cid"))) {
-                if ("116".equals(uri.queryParameter("qn"))) manualRequest.countDown();
+                if ("116".equals(uri.queryParameter("qn"))) {
+                    android.util.Log.i("WearProbe", "quality request 116 at " + SystemClock.uptimeMillis());
+                    manualRequest.countDown();
+                }
                 if ("32".equals(uri.queryParameter("qn"))) compatibleRequest.countDown();
                 response = "{\"code\":0,\"data\":{\"timelength\":45000,\"quality\":32,"
                         + "\"durl\":[{\"url\":" + localUrl + "}]}}";
@@ -396,6 +484,11 @@ public class PlayerResumeDeviceTest {
         PlaybackQualityInventory.Option candidate = option.newInstance(116, chipText,
                 PlaybackQualityInventory.State.DECODER_UNVERIFIED);
         AtomicInteger token = new AtomicInteger();
+        // Video frames can keep accessibility busy for longer than the entire button timeout.
+        // Bound only the implicit idle wait. Keep the 5s selector and 8s request assertions.
+        Configurator config = Configurator.getInstance();
+        long oldIdle = config.getWaitForIdleTimeout();
+        config.setWaitForIdleTimeout(100);
         try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(intent())) {
             State playing = awaitFrames(player, 0, 0);
             player.onActivity(activity -> {
@@ -424,6 +517,7 @@ public class PlayerResumeDeviceTest {
             assertTrue("没有显示解码风险说明", device.wait(Until.hasObject(
                     By.textStartsWith("该档未通过设备解码检查")), 5000L));
             tapQualityText(device, "取消");
+            assertTrue("取消后确认框仍在", device.wait(Until.gone(By.text("仍然尝试")), 5000L));
             assertEquals("取消不能发起取流", 1L, manualRequest.getCount());
             awaitFrames(player, playing.frames, playing.position);
             awaitPlayerState(player, "取消改变了播放或清晰度", activity ->
@@ -455,6 +549,7 @@ public class PlayerResumeDeviceTest {
                             && field("fixedOnlineQuality").getInt(activity) == 0);
             assertEquals("一次性兼容画质不应修改默认画质", 32, prefs.getInt("play_qn", -1));
         } finally {
+            config.setWaitForIdleTimeout(oldIdle);
             processClient.set(oldClient);
             SharedPreferences.Editor edit = prefs.edit();
             for (String key : keys) {
@@ -470,8 +565,13 @@ public class PlayerResumeDeviceTest {
     }
 
     private static void tapQualityText(UiDevice device, String text) {
+        long start = SystemClock.uptimeMillis();
         UiObject2 button = device.wait(Until.findObject(By.text(text)), 5000L);
+        android.util.Log.i("WearProbe", "quality target=" + text + " at " + SystemClock.uptimeMillis()
+                + " waited=" + (SystemClock.uptimeMillis() - start)
+                + " bounds=" + (button == null ? "absent" : button.getVisibleBounds()));
         assertNotNull("没有找到并显示按钮：" + text, button);
+        assertTrue("按钮没有可点击的可见区域：" + text, button.isEnabled() && !button.getVisibleBounds().isEmpty());
         button.click();
     }
 

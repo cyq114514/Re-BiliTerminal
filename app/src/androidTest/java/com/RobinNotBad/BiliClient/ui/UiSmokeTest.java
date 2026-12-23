@@ -46,6 +46,10 @@ import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioQueueActivity;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingMainActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingTerminalPlayerActivity;
+import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
+import com.RobinNotBad.BiliClient.model.SettingSection;
+import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
 import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteFolderListActivity;
 import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteVideoListActivity;
 import com.RobinNotBad.BiliClient.activity.video.BangumiActivity;
@@ -180,9 +184,31 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         AudioQueue.get().clear();
     }
 
+    @Test(timeout = 60000)
+    public void honestCommentCountOnNormalPaging() throws Exception {
+        ReplyLoadedCountContract.run();
+    }
+
+    @Test(timeout = 45000)
+    public void switchingEpisodeNeverWritesToPreviousCommentTarget() throws Exception {
+        ReplyEpisodeTargetContract.run();
+    }
+
     @Test(timeout = 45000)
     public void replyComposerEntryByTouch() throws Exception {
         ReplyComposerTouchContract.run();
+    }
+
+    // The standard offline fixture explicitly selects UiSmokeTest. Keep the two actual
+    // surfaces visible as separate XML verdicts instead of accepting a screenshot alone.
+    @Test(timeout = 60000)
+    public void legacyMenuRefreshesAccountOwnedBadges() throws Exception {
+        MenuBadgeRefreshTest.verifyOpenMenu(false);
+    }
+
+    @Test(timeout = 60000)
+    public void defaultGridRefreshesAccountOwnedBadges() throws Exception {
+        MenuBadgeRefreshTest.verifyOpenMenu(true);
     }
 
     @Test(timeout = 180000)
@@ -244,6 +270,103 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             if (hadSetting) undo.putBoolean(rotaryKey, oldValue);
             else undo.remove(rotaryKey);
             undo.commit();
+        }
+    }
+
+    @Test(timeout = 45000)
+    public void settingsCrownAdjustsOnlyFocusedSoftwareGain() {
+        SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
+        String gain = VolumeGainPanel.KEY, rotary = "ui_rotatory_enable";
+        String sensitivity = SharedPreferencesUtil.ROTARY_SENSITIVITY, other = "player_swipe_seek_scale";
+        Map<String, ?> before = prefs.getAll();
+        try {
+            assertTrue(prefs.edit().putBoolean(rotary, true).putInt(sensitivity, 100)
+                    .putFloat(gain, 41.5f).putFloat(other, 1f).commit());
+            Intent intent = new Intent(context, SettingTerminalPlayerActivity.class)
+                    .putExtra("settings_group", "音量与音频");
+            try (ActivityScenario<SettingTerminalPlayerActivity> page = ActivityScenario.launch(intent)) {
+                assertTrue(device.wait(Until.hasObject(By.res(context.getResources()
+                        .getResourceName(R.id.setting_input_edittext))), 8000));
+                page.onActivity(activity -> {
+                    RecyclerView list = activity.findViewById(R.id.recyclerView);
+                    RecyclerView.ViewHolder row = list.findViewHolderForAdapterPosition(0);
+                    assertTrue(row instanceof SettingsAdapter.InputHolder);
+                    EditText input = row.itemView.findViewById(R.id.setting_input_edittext);
+                    assertTrue(input.requestFocus());
+                    android.media.AudioManager audio = (android.media.AudioManager)
+                            activity.getSystemService(Context.AUDIO_SERVICE);
+                    assertNotNull(audio);
+                    int systemLevel = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+                    assertEquals("initial focused gain", "41.5", input.getText().toString());
+                    assertEquals(.415f, VolumeGainPanel.currentGain(), 0.00001f);
+                    gainScroll(activity, 1f);
+                    assertEquals("one focused crown step should preserve the fraction", "42.5", input.getText().toString());
+                    assertEquals(.425f, VolumeGainPanel.currentGain(), 0.00001f);
+                    gainScroll(activity, -.5f);
+                    assertEquals(42.5f, prefs.getFloat(gain, -1f), 0f);
+                    assertTrue(((View) input.getParent()).requestFocus());
+                    assertTrue(!input.isFocused());
+                    gainScroll(activity, 1f); // ordinary list scroll must not edit an unfocused row
+                    assertEquals(42.5f, prefs.getFloat(gain, -1f), 0f);
+                    assertTrue(input.requestFocus());
+                    gainScroll(activity, -.5f); // pre-blur half-step must not carry over
+                    assertEquals(42.5f, prefs.getFloat(gain, -1f), 0f);
+                    gainScroll(activity, -.5f);
+                    assertEquals(41.5f, prefs.getFloat(gain, -1f), 0f);
+                    input.setText(""); // do not overwrite a partially edited value
+                    gainScroll(activity, 1f);
+                    assertEquals("", input.getText().toString());
+                    assertEquals(41.5f, prefs.getFloat(gain, -1f), 0f);
+                    input.setText("99");
+                    gainScroll(activity, 1f);
+                    gainScroll(activity, 1f);
+                    assertEquals(100f, prefs.getFloat(gain, -1f), 0f);
+                    input.setText("1");
+                    gainScroll(activity, -1f);
+                    gainScroll(activity, -1f);
+                    assertEquals(0f, prefs.getFloat(gain, -1f), 0f);
+                    prefs.edit().putBoolean(rotary, false).apply();
+                    gainScroll(activity, 1f);
+                    assertEquals(0f, prefs.getFloat(gain, -1f), 0f);
+                    prefs.edit().putBoolean(rotary, true).apply();
+                    gainScroll(activity, .5f); // partial step before rebinding must be discarded
+                    assertEquals(0f, prefs.getFloat(gain, -1f), 0f);
+                    // Rebind the actual row, as the adapter does when reusing it for a numeric preference.
+                    ((SettingsAdapter.InputHolder) row).bind(new SettingSection(
+                            "input_float", "横滑调进度灵敏度", other, "", "1.0"));
+                    gainScroll(activity, 1f);
+                    assertEquals(1f, prefs.getFloat(other, -1f), 0f);
+                    assertEquals(0f, prefs.getFloat(gain, -1f), 0f);
+                    ((SettingsAdapter.InputHolder) row).bind(new SettingSection(
+                            "input_float", "软件音量增益", gain, "", "100"));
+                    assertTrue(input.requestFocus());
+                    gainScroll(activity, .5f);
+                    assertEquals(0f, prefs.getFloat(gain, -1f), 0f);
+                    gainScroll(activity, .5f);
+                    assertEquals(1f, prefs.getFloat(gain, -1f), 0f);
+                    assertEquals(systemLevel, audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
+                });
+            }
+        } finally {
+            SharedPreferences.Editor restore = prefs.edit();
+            for (String k : new String[]{gain, rotary, sensitivity, other}) {
+                Object v = before.get(k);
+                if (v == null) restore.remove(k);
+                else if (v instanceof Boolean) restore.putBoolean(k, (Boolean) v);
+                else if (v instanceof Integer) restore.putInt(k, (Integer) v);
+                else if (v instanceof Float) restore.putFloat(k, (Float) v);
+                else throw new AssertionError("unexpected preference type: " + k);
+            }
+            assertTrue(restore.commit());
+        }
+    }
+
+    private static void gainScroll(Activity activity, float delta) {
+        MotionEvent event = copyScrollEvent(InputDevice.SOURCE_ROTARY_ENCODER, MotionEvent.AXIS_SCROLL, delta);
+        try {
+            activity.dispatchGenericMotionEvent(event);
+        } finally {
+            event.recycle();
         }
     }
 

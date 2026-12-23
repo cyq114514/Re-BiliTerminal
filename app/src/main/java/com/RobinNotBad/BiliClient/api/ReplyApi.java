@@ -129,7 +129,7 @@ public class ReplyApi {
         public int apiCode = 0;
         /** 可向用户展示的错误描述 */
         public String message = "";
-        /** cursor.all_count：评论区声明的评论总数（含楼中楼与折叠），-1 表示接口未提供 */
+        /** cursor.all_count：平台声明的总数，不用于推断折叠原因；-1 表示接口未提供 */
         public long allCount = -1;
         /** 实际走的接口（wbi/main、main 或降级链），排查用 */
         public String endpoint = "";
