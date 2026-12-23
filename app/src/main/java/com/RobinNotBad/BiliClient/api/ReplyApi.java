@@ -1,7 +1,6 @@
 package com.RobinNotBad.BiliClient.api;
 
 import android.text.TextUtils;
-import android.util.Pair;
 
 import androidx.annotation.NonNull;
 
@@ -401,18 +400,27 @@ public class ReplyApi {
         return new JSONObject(json);
     }
 
-    public static Pair<Integer, Reply> sendReply(long oid, long root, long parent, String text, int type) throws IOException, JSONException {
-        String url = "https://api.bilibili.com/x/v2/reply/add";
-        String arg = "oid=" + oid + "&type=" + type + (root == 0 ? "" : ("&root=" + root + "&parent=" + parent))
-                //参数值必须编码：评论含 &/+/% 时裸拼接会截断或改写参数
-                + "&message=" + NetWorkUtil.urlEncode(text) + "&jsonp=jsonp&csrf=" + NetWorkUtil.getLoginCsrf();
-        JSONObject result = parsePostJson(NetWorkUtil.post(url, arg, NetWorkUtil.webHeaders).body());
-        int code = result.optInt("code", -1);
-        JSONObject data = result.optJSONObject("data");
-        JSONObject replyJson = data != null ? data.optJSONObject("reply") : null;
-        Reply replyResult = null;
-        try { if (replyJson != null) replyResult = new Reply(root != 0, replyJson); } catch (Exception ignored) {}
-        return new Pair<>(code, replyResult);
+    public static final class SendResult {
+        public final int code;
+        public final Reply reply;
+        public final String errorText;
+
+        SendResult(JSONObject result, boolean nested) {
+            code = result.optInt("code", -1);
+            errorText = ReplySendError.format(code, result.opt("message"), result.opt("msg"));
+            JSONObject data = result.optJSONObject("data");
+            JSONObject json = data != null ? data.optJSONObject("reply") : null;
+            Reply parsed = null;
+            // A successful post can lack a usable card. Never turn that into a retry.
+            if (code == 0 && json != null) {
+                try { parsed = new Reply(nested, json); } catch (Exception ignored) {}
+            }
+            reply = parsed;
+        }
+    }
+
+    public static SendResult sendReply(long oid, long root, long parent, String text, int type) throws IOException, JSONException {
+        return sendReply(oid, root, parent, text, type, null);
     }
 
     /**
@@ -422,28 +430,27 @@ public class ReplyApi {
      * 注意：不存在 /x/v2/reply/create 这个 POST 路由——访问它会拿到 B 站 HTML 错误页
      * （"出错啦!"），JSON 解析即抛 "Value <!DOCTYPE" 异常。
      */
-    public static Pair<Integer, Reply> sendReply(long oid, long root, long parent, String text, int type, JSONArray pictures) throws IOException, JSONException {
-        if (pictures == null || pictures.length() == 0) return sendReply(oid, root, parent, text, type);
+    public static SendResult sendReply(long oid, long root, long parent, String text, int type, JSONArray pictures) throws IOException, JSONException {
         String url = "https://api.bilibili.com/x/v2/reply/add";
-        String arg = "oid=" + oid + "&type=" + type + (root == 0 ? "" : ("&root=" + root + "&parent=" + parent))
-                //参数值必须编码：评论含 &/+/% 时裸拼接会截断或改写参数
-                + "&message=" + NetWorkUtil.urlEncode(text == null ? "" : text)
-                + "&pictures=" + NetWorkUtil.urlEncode(pictures.toString())
-                + "&jsonp=jsonp&csrf=" + NetWorkUtil.getLoginCsrf();
+        String arg = sendForm(oid, root, parent, text, type, pictures, NetWorkUtil.getLoginCsrf());
         JSONObject result = parsePostJson(NetWorkUtil.post(url, arg, NetWorkUtil.webHeaders).body());
-        int code = result.optInt("code", -1);
-        JSONObject data = result.optJSONObject("data");
-        JSONObject replyJson = data != null ? data.optJSONObject("reply") : null;
-        Reply replyResult = null;
-        try { if (replyJson != null) replyResult = new Reply(root != 0, replyJson); } catch (Exception ignored) {}
-        return new Pair<>(code, replyResult);
+        return new SendResult(result, root != 0);
     }
 
-    public static Pair<Integer, Reply> sendReply(long oid, long root, long parent, String text) throws IOException, JSONException {
+    static String sendForm(long oid, long root, long parent, String text, int type, JSONArray pictures, String csrf) {
+        boolean hasPictures = pictures != null && pictures.length() > 0;
+        return "oid=" + oid + "&type=" + type + (root == 0 ? "" : ("&root=" + root + "&parent=" + parent))
+                // 参数值必须编码，避免评论中的 &/+/% 截断或改写参数。
+                + "&message=" + NetWorkUtil.urlEncode(text == null ? "" : text)
+                + (hasPictures ? "&pictures=" + NetWorkUtil.urlEncode(pictures.toString()) : "")
+                + "&jsonp=jsonp&csrf=" + csrf;
+    }
+
+    public static SendResult sendReply(long oid, long root, long parent, String text) throws IOException, JSONException {
         return sendReply(oid, root, parent, text, REPLY_TYPE_VIDEO);
     }
 
-    public static Pair<Integer, Reply> sendDynamicReply(long oid, long root, long parent, String text) throws IOException, JSONException {
+    public static SendResult sendDynamicReply(long oid, long root, long parent, String text) throws IOException, JSONException {
         return sendReply(oid, root, parent, text, REPLY_TYPE_DYNAMIC);
     }
 

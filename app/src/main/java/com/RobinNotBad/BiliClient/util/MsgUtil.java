@@ -49,6 +49,11 @@ public class MsgUtil {
 
     public static void showMsgLong(String str) {
         Logu.i("long", str);
+        showMsgLongWithoutLogging(str);
+    }
+
+    /** Server-provided descriptions must not be copied to the application log. */
+    public static void showMsgLongWithoutLogging(String str) {
         if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SNACKBAR_ENABLE, true)) {
             CenterThreadPool.runOnUiThread(() -> EventBus.getDefault().postSticky(new SnackEvent(str, Snackbar.LENGTH_LONG)));
         } else {
