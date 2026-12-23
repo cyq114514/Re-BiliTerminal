@@ -4474,7 +4474,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     /** 视频首次尺寸确定后按设置应用一次默认缩放倍率；1.0（默认）时不动画面。 */
-    /** 视频首次尺寸确定后按设置应用一次默认缩放倍率；1.0（默认）时不动画面。 */
     private void applyDefaultZoomOnce() {
         if (defaultZoomApplied || layout_video == null) return;
         float configured = SharedPreferencesUtil.getFloat(
