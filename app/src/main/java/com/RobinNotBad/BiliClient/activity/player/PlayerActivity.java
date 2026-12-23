@@ -123,6 +123,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MediaVolumeRestorer;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.PlayerSentinel;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.ProgressDiag;
@@ -1159,8 +1160,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             seekbar_progress.setVisibility(View.GONE);
             seekbar_progress.setEnabled(false);
             streamDanmaku(null); // 用来初始化一下弹幕层
-            // danmuSocketConnect();
-            // 先把弹幕连接注释掉
         }
 
         // 点播地址已就绪。先准备播放器，弹幕分段、字幕和互动信息不阻塞首帧。
@@ -3524,7 +3523,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 liveOpenEvidence = new LiveOpenEvidence();
                 ijkPlayer.setOnNativeInvokeListener(liveOpenEvidence);
             }
-            danmuSocketConnect();
         }
         PlayerSentinel.stage("设置数据源");
         boolean openedNativeSingleFile = false;
@@ -3650,6 +3648,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (isLiveMode) {
                 isPlaying = false;
                 userPaused = true;
+                closeLiveDanmaku();
                 if (mDanmakuView != null) mDanmakuView.pause();
                 btn_control.setImageResource(playIconRes(false));
                 btn_control.setVisibility(View.VISIBLE);
@@ -3798,6 +3797,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     if (iMediaPlayer != ijkPlayer || destroyed) return;
                     isPlaying = false;
                     userPaused = true;
+                    if (isLiveMode) closeLiveDanmaku();
                     //错误态可视化：收起转圈、换成常驻错误文案——
                     //此前只有一闪而过的 toast，首轮 prepare 失败时「载入视频中」转圈永挂、
                     //控制栏 4s 自动隐藏后连重试入口都看不见（X-08）
@@ -4178,6 +4178,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             restoreInteractionOrigin(original);
         } else if ((!inBackground || SharedPreferencesUtil.getBoolean("player_background", false)) && !userPaused) {
             ijkPlayer.start();
+            if (isLiveMode && !inBackground) danmuSocketConnect();
         } else {
             isPlaying = false;
             if (isLiveMode) {
@@ -5826,6 +5827,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         danmaku.textColor = color;
         danmaku.backgroundColor = backgroundColor;
         danmaku.textSize = textSize * (context.getDisplayer().getDensity() - 0.6f);
+        danmaku.isLive = isLiveMode;
         danmaku.time = view.getCurrentTime() + 100;
         view.addDanmaku(danmaku);
     }
@@ -6421,6 +6423,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         finishPausedRepaint();
         isPlaying = false;
         userPaused = true;
+        if (isLiveMode) closeLiveDanmaku();
         midstreamWatchdog.resetObservation();
         firstFrameLoading.finish();
         clearBuffering();
@@ -6642,6 +6645,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
+        if (isLiveMode) closeLiveDanmaku();
         midstreamWatchdog.resetObservation();
         hideBatteryAudioOffer();
         pausedLocalForegroundPlayer = null;
@@ -6684,6 +6688,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         }
         stoppedInBackground = false;
+        if (isLiveMode && isPlaying && !shouldReconnectLive()) danmuSocketConnect();
         //返回播放页即复核「显示实时人数」开关：在设置里关掉后返回，HUD 人数立即隐藏。
         //setOnlineShown 会同步校正可见性，setOnline 的每次刷新也会再次按该状态校正。
         if (qookieHud != null) {
@@ -6728,7 +6733,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     //后台线程赋值、主线程 onDestroy 读取，volatile 保证关闭竞态判断的可见性
     volatile WebSocket liveWebSocket = null;
-    //直播弹幕监听器：onDestroy 时显式 destroy 停掉心跳 Timer（close 不保证触发 onClosed）
+    // 直播弹幕独立于媒体线路。仅在主线程调度心跳和重连，不重启播放器。
+    private boolean liveDanmuStarted;
+    private NetworkCallScope liveMetadata;
+    private final LiveDanmuSession liveSession = new LiveDanmuSession();
+    private final Handler liveHandler = new Handler(Looper.getMainLooper());
     private PlayerDanmuClientListener liveDanmuListener;
 
     //换源竞态守卫：连续切 P/切清晰度时，先发出的请求可能后返回；
@@ -6897,22 +6906,75 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void closeLiveDanmaku() {
+        liveDanmuStarted = false;
+        liveSession.start();
+        releaseLiveSocket();
+    }
+
+    private void releaseLiveSocket() {
+        liveHandler.removeCallbacksAndMessages(null);
         if (liveDanmuListener != null) {
             liveDanmuListener.destroy();
             liveDanmuListener = null;
         }
+        if (liveMetadata != null) {
+            liveMetadata.cancelWith(CenterThreadPool::run);
+            liveMetadata = null;
+        }
         if (liveWebSocket != null) {
-            liveWebSocket.cancel();
+            WebSocket retired = liveWebSocket;
             liveWebSocket = null;
+            CenterThreadPool.run(retired::cancel);
         }
     }
 
     private void danmuSocketConnect() {
-        if (destroyed) return;
-        closeLiveDanmaku();
+        if (liveDanmuStarted || aid <= 0 || inBackground || !isPlaying || userPaused) return;
+        liveDanmuStarted = true;
+        openLiveDanmu(liveSession.start(), ijkPlayer);
+    }
+
+    private boolean liveDanmuActive(int id) {
+        return liveDanmuStarted && liveSession.current(id) && !destroyed && !isFinishing()
+                && !inBackground && !userPaused && isPlaying && isLiveMode && ijkPlayer != null;
+    }
+
+    void retryLiveDanmu(int id) {
+        if (!liveDanmuActive(id)) return;
+        long delay = liveSession.retryDelay(id);
+        releaseLiveSocket();
+        int next = liveSession.generation();
         IjkMediaPlayer player = ijkPlayer;
+        liveHandler.postDelayed(() -> openLiveDanmu(next, player), delay);
+    }
+
+    void liveDanmuAuthenticated(int id) {
+        if (!liveDanmuActive(id) || !liveSession.authenticate(id, android.os.SystemClock.elapsedRealtime())) return;
+        liveHandler.removeCallbacksAndMessages(null);
+        sendLiveHeartbeat(id);
+    }
+
+    void liveDanmuReply(int id) {
+        liveSession.reply(id, android.os.SystemClock.elapsedRealtime());
+    }
+
+    private void sendLiveHeartbeat(int id) {
+        if (!liveDanmuActive(id)) return;
+        if (liveSession.expired(id, android.os.SystemClock.elapsedRealtime())
+                || !liveDanmuListener.heartbeat(liveWebSocket)) {
+            retryLiveDanmu(id);
+            return;
+        }
+        liveHandler.postDelayed(() -> sendLiveHeartbeat(id), LiveDanmuSession.HEARTBEAT_MS);
+    }
+
+    private void openLiveDanmu(int id, IjkMediaPlayer player) {
+        if (!liveDanmuActive(id) || player != ijkPlayer) return;
+        NetworkCallScope metadata = new NetworkCallScope();
+        liveMetadata = metadata;
         CenterThreadPool.run(() -> {
-            try {
+            try (NetworkCallScope.Binding ignored = metadata.bind()) {
+                if (metadata.isCancelled()) return;
                 String url = "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo?type=0&id=" + aid;
                 ArrayList<String> mHeaders = new ArrayList<>() {
                     {
@@ -6953,20 +7015,27 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
                 String token = data.getString("token");
                 runOnUiThread(() -> {
-                    if (destroyed || isFinishing() || player != ijkPlayer) return;
-                    PlayerDanmuClientListener listener = new PlayerDanmuClientListener();
+                    if (!liveDanmuActive(id) || player != ijkPlayer) return;
+                    PlayerDanmuClientListener listener = new PlayerDanmuClientListener(id);
                     listener.mid = mid;
                     listener.roomid = aid;
                     listener.key = token;
                     listener.setPlayerActivity(this);
                     liveDanmuListener = listener;
-                    liveWebSocket = NetWorkUtil.getOkHttpInstance().newWebSocket(request, listener);
+                    try {
+                        liveWebSocket = NetWorkUtil.getOkHttpInstance().newWebSocket(request, listener);
+                        liveHandler.postDelayed(() -> retryLiveDanmu(id), 20_000L);
+                    } catch (RuntimeException failed) {
+                        retryLiveDanmu(id);
+                    }
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    if (!destroyed && player == ijkPlayer) MsgUtil.showMsg("直播弹幕连接失败");
+                    if (player == ijkPlayer) retryLiveDanmu(id);
                 });
-                Logu.e("live-danmaku", e.toString());
+                if (!metadata.isCancelled()) Logu.e("live-danmaku", e.getClass().getSimpleName());
+            } finally {
+                metadata.finish();
             }
         });
     }
