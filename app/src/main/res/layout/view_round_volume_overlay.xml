@@ -6,14 +6,15 @@
     android:id="@+id/volumeOverlay"
     android:layout_width="128dp"
     android:layout_height="wrap_content"
-    android:layout_gravity="top|center_horizontal"
+    android:layout_alignParentTop="true"
+    android:layout_centerHorizontal="true"
     android:layout_marginTop="30dp"
     android:background="@drawable/round_volume_overlay_bg"
     android:gravity="center_vertical"
     android:orientation="vertical"
     android:paddingStart="12dp"
     android:paddingTop="7dp"
-    android:paddingEnd="10dp"
+    android:paddingEnd="12dp"
     android:paddingBottom="7dp"
     android:visibility="gone">
 
@@ -31,7 +32,7 @@
             android:includeFontPadding="false"
             android:singleLine="true"
             android:text="音量 60%"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/textwhite"
             android:textSize="12sp"
             android:textStyle="bold" />
 

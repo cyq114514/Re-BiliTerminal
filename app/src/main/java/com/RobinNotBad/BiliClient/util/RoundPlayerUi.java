@@ -2,19 +2,29 @@ package com.RobinNotBad.BiliClient.util;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 圆屏播放器（音乐播放 / 听音频）共用交互辅助：
@@ -209,6 +219,249 @@ public final class RoundPlayerUi {
         if (currentPage == 2) return leftToRightSwipe ? 0 : 2;
         if (currentPage == 1) return leftToRightSwipe ? 0 : 1;
         return leftToRightSwipe ? PAGE_EXIT : 1;
+    }
+
+    // ---------------------------------------------------------------- 圆屏播放页动效 / 主题
+
+    private static final AtomicInteger PAGE_ANIM_TOKEN = new AtomicInteger();
+
+    /** 给视图盖上本次动画代际，旧动画的结束回调据此不再改动已切走的页面 */
+    private static int stampPageAnim(View view) {
+        int token = PAGE_ANIM_TOKEN.incrementAndGet();
+        if (view != null) view.setTag(R.id.tag_round_page_anim, token);
+        return token;
+    }
+
+    private static boolean isCurrentPageAnim(View view, int token) {
+        if (view == null) return false;
+        Object tag = view.getTag(R.id.tag_round_page_anim);
+        return tag instanceof Integer && (Integer) tag == token;
+    }
+
+    private static void resetPageVisual(View view) {
+        if (view == null) return;
+        view.animate().cancel();
+        view.setAlpha(1f);
+        view.setTranslationX(0f);
+        view.setTranslationY(0f);
+        view.setScaleX(1f);
+        view.setScaleY(1f);
+    }
+
+    /** 两页之间的横向滑动切换（共享轴）：新页滑入、旧页滑出，结束后旧页才隐藏 */
+    public static void switchPager(View incoming, View outgoing, int direction) {
+        if (incoming == null) return;
+        stampPageAnim(incoming);
+        incoming.animate().cancel();
+        incoming.setVisibility(View.VISIBLE);
+        boolean hasOutgoing = outgoing != null && outgoing != incoming
+                && outgoing.getVisibility() == View.VISIBLE;
+        int duration = DesignTokens.duration(190);
+        if (duration <= 0) {
+            resetPageVisual(incoming);
+            if (hasOutgoing) {
+                resetPageVisual(outgoing);
+                outgoing.setVisibility(View.GONE);
+            }
+            return;
+        }
+        float density = incoming.getResources().getDisplayMetrics().density;
+        float shift = 20f * density;
+        incoming.setAlpha(0f);
+        incoming.setTranslationX(direction == 0 ? 0f : direction * shift);
+        incoming.animate().alpha(1f).translationX(0f).setDuration(duration)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        if (hasOutgoing) {
+            int outgoingToken = stampPageAnim(outgoing);
+            outgoing.animate().cancel();
+            float outShift = direction == 0 ? 0f : -direction * shift;
+            outgoing.animate().alpha(0f).translationX(outShift).setDuration(duration)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .withEndAction(() -> {
+                        if (isCurrentPageAnim(outgoing, outgoingToken)) {
+                            resetPageVisual(outgoing);
+                            outgoing.setVisibility(View.GONE);
+                        }
+                    }).start();
+        }
+    }
+
+    /** 打开「更多」这类覆盖页：覆盖页自下而上滑入，底层页同时轻微缩小淡出 */
+    public static void showOverlayPage(View overlay, View base) {
+        if (overlay == null) return;
+        stampPageAnim(overlay);
+        overlay.animate().cancel();
+        overlay.setVisibility(View.VISIBLE);
+        int duration = DesignTokens.duration(200);
+        if (duration <= 0) {
+            resetPageVisual(overlay);
+            if (base != null && base != overlay) {
+                resetPageVisual(base);
+                base.setVisibility(View.GONE);
+            }
+            return;
+        }
+        float density = overlay.getResources().getDisplayMetrics().density;
+        overlay.setAlpha(0f);
+        overlay.setTranslationY(22f * density);
+        overlay.animate().alpha(1f).translationY(0f).setDuration(duration)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        if (base != null && base != overlay && base.getVisibility() == View.VISIBLE) {
+            int baseToken = stampPageAnim(base);
+            base.animate().cancel();
+            base.animate().alpha(0f).scaleX(0.97f).scaleY(0.97f).setDuration(duration)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .withEndAction(() -> {
+                        if (isCurrentPageAnim(base, baseToken)) {
+                            resetPageVisual(base);
+                            base.setVisibility(View.GONE);
+                        }
+                    }).start();
+        }
+    }
+
+    /** 关闭覆盖页并回到普通页：覆盖页下滑淡出，目标页同时淡入 */
+    public static void hideOverlayPage(View overlay, View base) {
+        int duration = DesignTokens.duration(180);
+        if (base != null) {
+            stampPageAnim(base);
+            base.animate().cancel();
+            base.setVisibility(View.VISIBLE);
+            if (duration <= 0) {
+                resetPageVisual(base);
+            } else {
+                base.setAlpha(0f);
+                base.setScaleX(0.97f);
+                base.setScaleY(0.97f);
+                base.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(duration)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+            }
+        }
+        if (overlay == null) return;
+        if (duration <= 0) {
+            resetPageVisual(overlay);
+            overlay.setVisibility(View.GONE);
+            return;
+        }
+        float density = overlay.getResources().getDisplayMetrics().density;
+        int overlayToken = stampPageAnim(overlay);
+        overlay.animate().cancel();
+        overlay.animate().alpha(0f).translationY(14f * density).setDuration(duration)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> {
+                    if (isCurrentPageAnim(overlay, overlayToken)) {
+                        resetPageVisual(overlay);
+                        overlay.setVisibility(View.GONE);
+                    }
+                }).start();
+    }
+
+    /** 底部两页指示器：选中页全亮放大，未选中页压暗缩小 */
+    public static void animateTabSelection(View selected, View unselected) {
+        int duration = DesignTokens.duration(170);
+        if (selected instanceof ImageView) {
+            ((ImageView) selected).setColorFilter(ThemeManager.getPrimary());
+        }
+        if (unselected instanceof ImageView) {
+            ((ImageView) unselected).setColorFilter(ThemeManager.getOnSurfaceVariant());
+        }
+        styleTab(selected, true, duration);
+        styleTab(unselected, false, duration);
+    }
+
+    private static void styleTab(View view, boolean selected, int duration) {
+        if (view == null) return;
+        view.animate().cancel();
+        float alpha = selected ? 1f : 0.35f;
+        float scale = selected ? 1f : 0.9f;
+        if (duration <= 0) {
+            view.setAlpha(alpha);
+            view.setScaleX(scale);
+            view.setScaleY(scale);
+            return;
+        }
+        view.animate().alpha(alpha).scaleX(scale).scaleY(scale).setDuration(duration)
+                .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
+    /** 圆屏播放键：主题强调色实心圆 + 自适应前景图标 */
+    public static void styleRoundPlayButton(ImageView button) {
+        if (button == null) return;
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(ThemeManager.getPrimary());
+        if (Build.VERSION.SDK_INT >= 21) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.OVAL);
+            int rippleColor = (0x33 << 24) | (ThemeManager.getOnPrimaryText() & 0x00FFFFFF);
+            button.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(rippleColor), circle, mask));
+        } else {
+            button.setBackground(circle);
+        }
+        button.setColorFilter(ThemeManager.getOnPrimaryText());
+    }
+
+    /** 圆屏进度条：已播段与滑块跟随主题强调色（API 21+） */
+    public static void styleRoundSeekBar(SeekBar seekBar) {
+        if (seekBar == null || Build.VERSION.SDK_INT < 21) return;
+        ColorStateList accent = ColorStateList.valueOf(ThemeManager.getPrimary());
+        seekBar.setProgressTintList(accent);
+        seekBar.setThumbTintList(accent);
+    }
+
+    /**
+     * 歌词滚动/换行时按方向轻滑入：新内容从滚动方向一侧进入，避免整块歌词硬切。
+     * 单次位移最多 3 行，密集歌词也不会晃得看不清。
+     */
+    public static void animateLyricShift(TextView view, int lineDelta) {
+        animateLyricSwap(view, null, lineDelta);
+    }
+
+    /**
+     * 双层歌词滑动：旧歌词向滚动反方向滑出淡出，新歌词从滚动方向滑入，
+     * 两层交叉过渡，滚动一行时不会出现整块文字瞬间替换的硬切。
+     * {@code outgoing} 允许为 null（首次显示或旧层不可用）。
+     */
+    public static void animateLyricSwap(TextView incoming, TextView outgoing, int lineDelta) {
+        if (incoming == null) return;
+        int duration = DesignTokens.duration(170);
+        if (duration <= 0 || lineDelta == 0) {
+            incoming.animate().cancel();
+            incoming.setTranslationY(0f);
+            incoming.setAlpha(1f);
+            if (outgoing != null) {
+                outgoing.animate().cancel();
+                outgoing.setVisibility(View.GONE);
+                outgoing.setTranslationY(0f);
+                outgoing.setAlpha(1f);
+            }
+            return;
+        }
+        float density = incoming.getResources().getDisplayMetrics().density;
+        int lines = Math.min(Math.abs(lineDelta), 3);
+        float shift = Math.min(34f, 18f * lines) * density;
+        int direction = lineDelta > 0 ? 1 : -1;
+        incoming.animate().cancel();
+        incoming.setTranslationY(direction * shift);
+        incoming.setAlpha(0.35f);
+        incoming.animate().translationY(0f).alpha(1f).setDuration(duration)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        if (outgoing != null) {
+            int token = stampPageAnim(outgoing);
+            outgoing.animate().cancel();
+            outgoing.setTranslationY(0f);
+            outgoing.setAlpha(1f);
+            outgoing.animate().translationY(-direction * shift).alpha(0f).setDuration(duration)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .withEndAction(() -> {
+                        if (isCurrentPageAnim(outgoing, token)) {
+                            outgoing.setVisibility(View.GONE);
+                            outgoing.setTranslationY(0f);
+                            outgoing.setAlpha(1f);
+                        }
+                    }).start();
+        }
     }
 
     /**

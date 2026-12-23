@@ -5,6 +5,8 @@
     <item name="tag_child_rpid" type="id" />
     <!-- 子评论行 → 正在播放的高亮动画，复用时先取消，避免动画改到别人的背景 -->
     <item name="tag_color_anim" type="id" />
+    <!-- 圆屏播放页切换动效代际：旧动画的结束回调发现代际已变就不再隐藏页面 -->
+    <item name="tag_round_page_anim" type="id" />
     <!-- 卡片/胶囊透明度：保存原始颜色与已应用百分比，设置改小后才能恢复/重算 -->
     <item name="ui_alpha_base_color" type="id" />
     <item name="ui_alpha_base_stroke" type="id" />
