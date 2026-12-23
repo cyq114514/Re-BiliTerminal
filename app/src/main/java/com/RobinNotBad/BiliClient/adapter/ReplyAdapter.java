@@ -91,6 +91,16 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
     public boolean isDetail = false;
     public boolean isManager = false;
     public long count = -1;
+    private long reportedTotal = -1;
+    private int loadedRoots = -1, loadedPreviews = -1;
+
+    public void setLoadedCounts(long total, int roots, int previews) {
+        if (reportedTotal == total && loadedRoots == roots && loadedPreviews == previews) return;
+        reportedTotal = total;
+        loadedRoots = roots;
+        loadedPreviews = previews;
+        notifyItemChanged(0);
+    }
     /**
      * 从消息跳转进来时要高亮的子评论 rpid（-1 表示无）。
      *
@@ -214,12 +224,28 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 context.startActivity(intent);
             });
             String[] sorts = {"时间排序", "热度排序", "时间排序", "热度排序"};
+            TextView label = writeReply.count_label;
+            label.setOnClickListener(null);
+            label.setClickable(false);
+            label.setFocusable(false);
             if (isDetail) {
                 // 评论详情页也显示排序按钮；楼中楼接口没有 sort 参数，排序由页面本地做
                 writeReply.sort.setVisibility(View.VISIBLE);
                 writeReply.count_label.setVisibility(View.GONE);
             } else {
-                writeReply.count_label.setText("共" + count + "条评论");
+                label.setVisibility(View.VISIBLE);
+                label.setText("共" + count + "条评论");
+                if (loadedRoots >= 0 && loadedPreviews >= 0 && SharedPreferencesUtil.getBoolean(
+                        SharedPreferencesUtil.FOLDED_REPLY_HINT, false)) {
+                    String totals = reportedTotal >= 0 ? "共" + reportedTotal + "条评论"
+                            : context.getString(R.string.reply_count_unknown);
+                    String counts = context.getString(R.string.reply_loaded_counts, loadedRoots, loadedPreviews);
+                    label.setText(totals + "\n" + counts + " · " + context.getString(R.string.reply_count_details));
+                    label.setFocusable(true);
+                    label.setOnClickListener(v -> MsgUtil.showDialogWithWhy(context,
+                            context.getString(R.string.folded_reply_hint_title), totals + "\n" + counts,
+                            context.getString(R.string.folded_reply_hint_reason)));
+                }
             }
             writeReply.sort.setText(sorts[Math.max(Math.min(sort, sorts.length - 1), 0)]);
             writeReply.sort.setOnClickListener(view -> {
@@ -507,7 +533,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 Intent intent = new Intent();
                 intent.setClass(context, WriteReplyActivity.class);
                 intent.putExtra("oid", oid);
-                intent.putExtra("rpid", noParent ? root : reply.rpid);
+                intent.putExtra("rpid", isDetail ? root : reply.rpid);
                 intent.putExtra("parent", noParent ? root : reply.rpid);
                 intent.putExtra("replyType", replyType);
                 intent.putExtra("pos", realPosition);

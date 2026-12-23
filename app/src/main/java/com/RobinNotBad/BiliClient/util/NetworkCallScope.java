@@ -60,7 +60,10 @@ public final class NetworkCallScope {
 
     public boolean isCancelled() { return cancelled.getCount() == 0; }
 
-    public void cancel() {
+    public void cancel() { cancelWith(Runnable::run); }
+
+    /** Mark cancelled immediately (including retry waits); close active TLS sockets on cleanup. */
+    public void cancelWith(java.util.concurrent.Executor cleanup) {
         List<Call> calls;
         synchronized (active) {
             if (isCancelled()) return;
@@ -68,7 +71,9 @@ public final class NetworkCallScope {
             calls = new ArrayList<>(active);
             active.clear();
         }
-        for (Call call : calls) call.cancel();
+        if (!calls.isEmpty()) cleanup.execute(() -> {
+            for (Call call : calls) call.cancel();
+        });
     }
 
     public void finish() {

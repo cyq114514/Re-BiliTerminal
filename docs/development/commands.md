@@ -70,7 +70,7 @@ JVM 单元测试（JUnit4 + Robolectric，无需设备）是本次新增的日�
 | `./gradlew :app:testDebugUnitTest --stacktrace -Pandroid.aapt2FromMavenOverride=/usr/lib/android-sdk/build-tools/debian/aapt2` | ARM64/PRoot 跑 JVM 单测 | B | 该参数只为本机环境服务，CI x86_64 不需要；本机实际结果以交付报告为准，未跑写 NOT RUN |
 | `./gradlew :app:testDebugUnitTest --tests 'com.RobinNotBad.BiliClient.util.PlayerProgressRulesTest'` | 只跑单个测试类（`--tests` 可重复或写通配） | B | 定位失败用例时用，避免全量重跑 |
 | `./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace` | 单测 + Debug 编译（提交前推荐一起跑） | B | 一次 Gradle 调用完成两项验证 |
-| `./gradlew -PemuArm64 connectedDebugAndroidTest` | 仪器化测试（TLS 回移，2 个用例：强制 Conscrypt 握手 + 仅内置补根验 netlify 链） | D | 需 arm64 设备/模拟器；**会向线上 Supabase 写数据并真实联网**；**不纳入 CI**，本地 NOT RUN |
+| 离线仪器化（按相关专项选择用例） | 使用已审核 workflow 的指定 suite/class、固定 fixture 和隔离 AVD；勿运行不加筛选的设备测试 | D | 历史 TLS 用例会联网写生产服务，不用于普通 PR，见[测试指南](testing.md) |
 
 报告位置：
 
