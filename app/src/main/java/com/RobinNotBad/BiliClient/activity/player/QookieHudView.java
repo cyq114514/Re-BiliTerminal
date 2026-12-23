@@ -41,7 +41,7 @@ import java.util.Set;
 /**
  * qookie 播放器样式 —— 圆形表盘 HUD（对应图纸 11-播放器 / 14-播放器）。
  *
- * <p>严格按图纸比例：圆心(220,220)、圆屏 R=175、按钮轨道 ORBIT=135、按钮半径 BTN_R=24。
+ * <p>严格按图纸比例：圆心(220,220)、圆屏 R=175、按钮轨道 ORBIT=143、按钮半径 BTN_R=24。
  * 圆屏外圆就是屏幕边界——缩放基准取圆屏直径 2R=350（不是 viewBox 440），本 View 不绘制外圆。
  *
  * <p>所有点击通过 {@link QookieActions} 回调给 {@link PlayerActivity} 复用既有播放逻辑，
@@ -58,8 +58,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     // ---------- 图纸基准 ----------
     private static final float DR = 175f;       // 圆屏半径 R（外圆即屏幕边界，不绘制）
-    private static final float DSIDE = 2 * DR;  // 缩放基准=圆屏直径 350
-    private static final float DORBIT = 135f;   // 按钮轨道 ORBIT = R-40
+    public static final float DSIDE = 2 * DR;   // 缩放基准=圆屏直径 350
+    /** 按钮轨道 ORBIT = R-32：较原 R-40 外移 8，按钮整体更贴圆屏边缘，外缘仍留 8 单位不越界。 */
+    public static final float DORBIT = 143f;
     private static final float DBTN = 24f;      // 按钮半径 BTN_R
     private static final float DCAP = 38f;      // 顶部时间胶囊厚度
     private static final float DBAR = 78f;      // 进度条半宽
@@ -115,6 +116,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private static final float[] BUTTON_SLOT_ANGLES = {-142f, -38f, 38f, 64f, 90f, 116f, 142f, 180f};
     /** Shared with the editor so dragging always targets the same physical slots. */
     public static float slotAngle(int slot) { return BUTTON_SLOT_ANGLES[slot]; }
+    /** 按短边尺寸换算按钮轨道半径，供布局编辑器的预览板与真机拖动复用同一几何。 */
+    public static float orbitRadius(float side) { return side * DORBIT / DSIDE; }
 
     /** 默认顺序串（缺省时全部按钮按默认顺序显示）。 */
     public static final String DEFAULT_BUTTON_ORDER = "back,plusTop,menu,volAdd,play,volCut,plusBottom,lock";

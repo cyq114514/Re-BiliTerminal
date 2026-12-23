@@ -68,8 +68,9 @@ public final class ButtonBoard extends View {
             diameter = side * 48 / 350;
             for (int i = 0; i < order.length; i++) {
                 double angle = Math.toRadians(QookieHudView.slotAngle(i));
-                cx[i] = w / 2 + (float) Math.cos(angle) * side * 135 / 350;
-                cy[i] = h / 2 + (float) Math.sin(angle) * side * 135 / 350;
+                float orbit = QookieHudView.orbitRadius(side);
+                cx[i] = w / 2 + (float) Math.cos(angle) * orbit;
+                cy[i] = h / 2 + (float) Math.sin(angle) * orbit;
             }
         } else {
             // On watches use every available pixel. The small screen already constrains touch targets.
@@ -97,7 +98,8 @@ public final class ButtonBoard extends View {
         paint.setStrokeWidth(Math.max(1, density));
         paint.setColor(ThemeManager.getOutlineVariant());
         if (order != null) {
-            canvas.drawCircle(getWidth() / 2f, getHeight() / 2f, Math.min(getWidth(), getHeight()) * 135 / 350, paint);
+            canvas.drawCircle(getWidth() / 2f, getHeight() / 2f,
+                    QookieHudView.orbitRadius(Math.min(getWidth(), getHeight())), paint);
         } else if (dragging) {
             for (int x = 0; x < 5; x++) canvas.drawLine(left + x * travelX / 4, top, left + x * travelX / 4, top + travelY, paint);
             for (int y = 0; y < 4; y++) canvas.drawLine(left, top + y * travelY / 3, left + travelX, top + y * travelY / 3, paint);

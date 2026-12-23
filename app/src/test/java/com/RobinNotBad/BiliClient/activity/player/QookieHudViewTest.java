@@ -229,10 +229,30 @@ public class QookieHudViewTest {
         Field radius = QookieHudView.class.getDeclaredField("radius");
         radius.setAccessible(true);
         assertEquals(240, radius.getInt(hud));
-        // 按钮轨道半径 = 135/350*480 ≈ 185；按钮半径 = 24/350*480 ≈ 32
+        // 按钮轨道半径 = 143/350*480 ≈ 196；按钮半径 = 24/350*480 ≈ 32
         Field orbit = QookieHudView.class.getDeclaredField("orbitR");
         orbit.setAccessible(true);
-        assertEquals((int) (135f / 350f * 480), orbit.getInt(hud));
+        assertEquals((int) (QookieHudView.DORBIT / QookieHudView.DSIDE * 480), orbit.getInt(hud));
+    }
+
+    @Test
+    public void orbitButtonsSitCloserToEdgeWithoutClipping() throws Exception {
+        java.lang.reflect.Field orbF = QookieHudView.class.getDeclaredField("DORBIT");
+        orbF.setAccessible(true);
+        float orbit = orbF.getFloat(null);
+        java.lang.reflect.Field drF = QookieHudView.class.getDeclaredField("DR");
+        drF.setAccessible(true);
+        float screenR = drF.getFloat(null);
+        java.lang.reflect.Field btnF = QookieHudView.class.getDeclaredField("DBTN");
+        btnF.setAccessible(true);
+        float btnR = btnF.getFloat(null);
+        java.lang.reflect.Field capF = QookieHudView.class.getDeclaredField("DCAP");
+        capF.setAccessible(true);
+        // 较原 R-40(135) 整体外移，按钮更贴圆屏边缘
+        assertTrue("按钮轨道应较原 135 外移靠边", orbit > 135f);
+        // 按钮与顶部胶囊外缘均不得越出圆屏边界
+        assertTrue("按钮外缘不得越出圆屏", orbit + btnR < screenR);
+        assertTrue("顶部胶囊外缘不得越出圆屏", orbit + capF.getFloat(null) / 2f < screenR);
     }
 
     @Test
