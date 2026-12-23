@@ -83,13 +83,30 @@ public class FoldedReplyHintTest {
         assertTrue(fragment.contains("showFoldedHintOnEnter"));
         assertTrue(fragment.contains("getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)"));
         assertTrue(fragment.contains("foldedHintShown"));
-        // 进入评论区首屏成功后立即弹窗（不等待加载到底）
-        String enterCall = "showFoldedHintOnEnter(finalResult.allCount);";
-        assertTrue(fragment.contains(enterCall));
-        int enterPos = fragment.indexOf(enterCall);
-        int endPos = fragment.indexOf("if (finalResult.isEnd()) {\r\n                            updateFoldedStats");
-        assertTrue("进入弹窗应在首屏回调中无条件触发，且独立于到底统计", enterPos > 0 && endPos > 0);
-        assertTrue(fragment.indexOf("setRefreshing(false);\r\n                        expandSeekChildRoot();") > enterPos);
+        // 首屏到底时立即统计并弹窗；未到底时自动补齐公开分页，立即算出准确折叠数
+        assertTrue(fragment.contains("showFoldedHintOnEnter(finalResult.allCount, true);"));
+        assertTrue(fragment.contains("autoProbeFoldedCount(finalResult.allCount, generation);"));
+        // 自动探测与用户下滑互斥，避免同一游标并发重复请求
+        assertTrue(fragment.contains("if (isEnd || bottom || autoProbing) {"));
+        assertTrue(fragment.contains("private void autoProbeFoldedCount(long allCount, int generation) {"));
+    }
+
+    @Test
+    public void dialogShowsImmediateFoldedCountWithoutUserScroll() {
+        String fragment = java("activity/reply/ReplyFragment.java");
+        // 弹窗正文直接写明「共 X 条、已获取 M 条、被折叠 N 条」，不必等用户手动滑到底
+        assertTrue(fragment.contains("公开接口已获取 \" + visible"));
+        assertTrue(fragment.contains("条被 B 站折叠，未对第三方客户端开放"));
+        assertTrue(fragment.contains("complete=false 时只报告总数与已获取条数"));
+        assertTrue(fragment.contains("继续下滑可加载更多；被 B 站折叠的评论不会通过公开接口下发"));
+        // 未到底时不把「未加载」写进头部统计，避免偏大的折叠数误导
+        assertTrue(fragment.contains("if (complete) {\r\n                        isEnd = true;\r\n                        bottom = true;\r\n                        updateFoldedStats(finalAllCount);"));
+        // 探测受页数/时间上限保护，且只走公开接口
+        assertTrue(fragment.contains("AUTO_PROBE_MAX_PAGES"));
+        assertTrue(fragment.contains("AUTO_PROBE_DEADLINE_MS"));
+        assertTrue(fragment.contains("ReplyApi.getRepliesLazyWithRetry(aid, 0, cursor, type, sort, list)"));
+        // 关闭方式提醒仍在弹窗正文内
+        assertTrue(fragment.contains("getString(R.string.folded_reply_hint_disable_tip)"));
     }
 
     @Test

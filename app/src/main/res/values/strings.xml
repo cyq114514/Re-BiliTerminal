@@ -523,7 +523,7 @@
     <string name="audio_ab_set_a">A–B 复读：设 A 点</string>
     <string name="audio_ab_set_b">A %1$s · 设 B 点（长按取消）</string>
     <string name="audio_ab_stop">%1$s–%2$s · 关闭复读</string>
-    <string name="desc_folded_reply_hint">开启后，评论区加载到底时若发现 B 站折叠了部分评论，会弹窗告知被折叠的评论数量与原因。仅作说明提示，不尝试绕过折叠</string>
+    <string name="desc_folded_reply_hint">开启后，进入评论区时会自动补齐公开接口可返回的评论，立即弹窗告知被折叠的评论数量与原因。仅作说明提示，不尝试绕过折叠</string>
     <string name="folded_reply_hint_title">部分评论未显示</string>
     <string name="folded_reply_hint_why">为什么会这样</string>
     <string name="folded_reply_hint_back">返回正文</string>

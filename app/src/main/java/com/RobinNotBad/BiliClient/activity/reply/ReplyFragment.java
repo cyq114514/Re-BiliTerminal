@@ -82,6 +82,12 @@ public class ReplyFragment extends RefreshListFragment {
     private int loadGeneration = 0;
     //连续加载空页的总时长上限：弱网+重试瀑布下防止"翻页无反应"无限拖延，超时静默停在当前游标，下次下滑可续传
     private static final long LOAD_DEADLINE_MS = 30_000L;
+    //进入评论区后自动补齐公开分页以立即统计被折叠数的后台任务标记；与用户下滑的 continueLoading 互斥，
+    //避免同一游标被并发重复请求。只在首屏尚未到底时启动，把公开接口能返回的分页快速补齐，
+    //从而立即算出准确的「已获取 / 被折叠」，而不是等用户手动滑到底。
+    private volatile boolean autoProbing = false;
+    private static final int AUTO_PROBE_MAX_PAGES = 8;
+    private static final long AUTO_PROBE_DEADLINE_MS = 12_000L;
 
     public static ReplyFragment newInstance(long aid, int type) {
         ReplyFragment fragment = new ReplyFragment();
@@ -341,7 +347,8 @@ public class ReplyFragment extends RefreshListFragment {
     @SuppressLint("NotifyDataSetChanged")
     private void continueLoading(int page) {
         //到底拦截：已到末页时不再发起请求，避免用空游标重拉第一页导致重复评论
-        if (isEnd || bottom) {
+        //自动探测进行中时也不并发请求，避免同一游标被重复拉取
+        if (isEnd || bottom || autoProbing) {
             setRefreshing(false);
             return;
         }
@@ -434,22 +441,97 @@ public class ReplyFragment extends RefreshListFragment {
     }
 
     /**
-     * 进入评论区（首屏加载成功）后立即弹一次折叠说明弹窗。
+     * 进入评论区后自动补齐公开接口能返回的分页，立即算出准确的「已获取 / 被折叠」并弹窗告知。
      *
-     * <p>A 方案：只做诚实提示，不逆向、不绕过 B 站折叠。进入瞬间只拿到首屏评论，
-     * 尚算不出「已获取 / 被折叠」的准确条数，因此这里只告知总数与折叠机制；
-     * 精确的已获取/被折叠条数由 {@link #updateFoldedStats(long)} 在加载到底后更新到头部。
+     * <p>A 方案：只调用公开接口，不逆向、不绕过 B 站折叠。与用户下滑的 {@link #continueLoading(int)}
+     * 通过 {@link #autoProbing} 互斥，避免同一游标被并发重复请求；列表落库与计数统一在主线程世代守卫内。
+     * 受页数/时间上限保护，避免超大评论区长时间占用后台；未到底时按已加载部分给出保守提示。
      */
-    private void showFoldedHintOnEnter(long allCount) {
+    private void autoProbeFoldedCount(long allCount, int generation) {
+        if (autoProbing) return;
+        autoProbing = true;
+        final long deadline = System.currentTimeMillis() + AUTO_PROBE_DEADLINE_MS;
+        CenterThreadPool.run(() -> {
+            try {
+                String cursor = pagination;
+                long latestAllCount = allCount;
+                int pages = 0;
+                boolean endReached = false;
+                while (generation == loadGeneration && pages < AUTO_PROBE_MAX_PAGES
+                        && System.currentTimeMillis() < deadline) {
+                    if (generation != loadGeneration) { autoProbing = false; return; }
+                    List<Reply> list = new ArrayList<>();
+                    ReplyApi.ReplyResult result = ReplyApi.getRepliesLazyWithRetry(aid, 0, cursor, type, sort, list);
+                    if (generation != loadGeneration) { autoProbing = false; return; }
+                    if (!result.isSuccess()) break;
+                    cursor = result.nextOffset;
+                    if (result.allCount > 0) latestAllCount = result.allCount;
+                    if (result.isEnd()) endReached = true;
+                    ReplyApi.filterDuplicateReplies(list, loadedRpids);
+                    final List<Reply> unique = list;
+                    final String next = cursor;
+                    if (!unique.isEmpty()) {
+                        runOnUiThread(() -> {
+                            if (generation != loadGeneration) return;
+                            this.pagination = next;
+                            replyList.addAll(unique);
+                            if (replyAdapter != null)
+                                replyAdapter.notifyItemRangeInserted(replyList.size() - unique.size() + 1, unique.size());
+                        });
+                    }
+                    pages++;
+                    if (endReached || android.text.TextUtils.isEmpty(cursor)) break;
+                }
+                final String finalCursor = cursor;
+                final long finalAllCount = latestAllCount;
+                final boolean complete = endReached;
+                runOnUiThread(() -> {
+                    if (generation != loadGeneration) return;
+                    autoProbing = false;
+                    this.pagination = finalCursor;
+                    if (complete) {
+                        isEnd = true;
+                        bottom = true;
+                        updateFoldedStats(finalAllCount);
+                    }
+                    showFoldedHintOnEnter(finalAllCount, complete);
+                });
+            } catch (Exception e) {
+                Logu.w("ReplyFragment", "autoProbeFoldedCount failed: " + e.getMessage());
+                runOnUiThread(() -> {
+                    if (generation != loadGeneration) return;
+                    autoProbing = false;
+                    showFoldedHintOnEnter(allCount, false);
+                });
+            }
+        });
+    }
+
+    /**
+     * 进入评论区后立即弹一次折叠说明弹窗，正文直接写明「共 X 条、已获取 M 条、被折叠 N 条」。
+     *
+     * <p>A 方案：只做诚实提示，不逆向、不绕过 B 站折叠。完整条数由自动探测或用户手动到底补齐；
+     * complete=false 时只报告总数与已获取条数，避免把未加载的公开评论误算成被折叠。
+     */
+    private void showFoldedHintOnEnter(long allCount, boolean complete) {
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)) return;
         if (foldedHintShown || seek > 0 || !isAdded()) return;
+        if (replyList == null || replyList.isEmpty()) return;
         long total = allCount > 0 ? allCount : count;
         if (total <= 0) return;
+        long visible = replyList.size();
+        for (Reply r : replyList) {
+            if (r.childCount > 0) visible += r.childCount;
+        }
+        long folded = total - visible;
+        if (complete && folded < 3) return;
         foldedHintShown = true;
-        String body = "该评论区显示共 " + total + " 条评论。B 站会折叠一部分评论，"
-                + "只在官方 App 里通过「展开更多评论」加载，这部分不会通过公开接口下发，"
-                + "因此本终端可见的条数可能少于总数。加载到底后，顶部会显示已获取与被折叠的具体条数。"
-                + "\n\n" + getString(R.string.folded_reply_hint_disable_tip);
+        String body = complete
+                ? "该评论区显示共 " + total + " 条评论，公开接口已获取 " + visible
+                  + " 条（含楼中楼），约 " + folded + " 条被 B 站折叠，未对第三方客户端开放。"
+                : "该评论区显示共 " + total + " 条评论，公开接口目前已获取 " + visible
+                  + " 条（含楼中楼），继续下滑可加载更多；被 B 站折叠的评论不会通过公开接口下发。";
+        body += "\n\n" + getString(R.string.folded_reply_hint_disable_tip);
         MsgUtil.showDialogWithWhy(getString(R.string.folded_reply_hint_title), body,
                 getString(R.string.folded_reply_hint_reason));
     }
@@ -628,6 +710,7 @@ public class ReplyFragment extends RefreshListFragment {
         pagination = "";
         isEnd = false;
         bottom = false;
+        autoProbing = false;
         loadedRpids.clear();
         page = 1;
         this.aid = aid;
@@ -759,9 +842,13 @@ public class ReplyFragment extends RefreshListFragment {
                             replyAdapter.notifyDataSetChanged();
                         }
                         if (finalResult.isEnd()) {
+                            //首屏即到底：直接算出准确统计并弹窗告知具体折叠数
                             updateFoldedStats(finalResult.allCount);
+                            showFoldedHintOnEnter(finalResult.allCount, true);
+                        } else if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)) {
+                            //首屏未到底：后台自动补齐公开分页，立即算出准确折叠数再弹窗，不必等用户手动滑到底
+                            autoProbeFoldedCount(finalResult.allCount, generation);
                         }
-                        showFoldedHintOnEnter(finalResult.allCount);
                         setRefreshing(false);
                         expandSeekChildRoot();
                     });
