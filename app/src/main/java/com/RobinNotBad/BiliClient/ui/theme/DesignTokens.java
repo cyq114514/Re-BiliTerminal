@@ -1,13 +1,17 @@
 package com.RobinNotBad.BiliClient.ui.theme;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.Resources;
+import android.os.Build;
+import android.provider.Settings;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
 
 import androidx.core.view.animation.PathInterpolatorCompat;
 
+import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 /**
@@ -120,6 +124,15 @@ public final class DesignTokens {
     public static int duration(int durationMs) {
         try {
             if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, false)) return 0;
+            //系统设置里关闭了"动画时长缩放"（开发选项/部分手表默认）时同样直接落终态，
+            //否则页面会在动画首帧的位移/缩放状态下被检测或截图，看起来像控件被裁切
+            if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return 0;
+            Context appContext = BiliTerminal.context;
+            if (appContext != null) {
+                float systemScale = Settings.Global.getFloat(appContext.getContentResolver(),
+                        Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
+                if (systemScale <= 0f) return 0;
+            }
             //动画速度：50-150%，100 = 当前速度；夹紧越界值，避免脏 SP 让动画变成 0 或几十秒
             int scale = SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100);
             if (scale < 20) scale = 20;
