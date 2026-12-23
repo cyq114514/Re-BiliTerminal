@@ -15,6 +15,9 @@ import android.widget.ImageView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.quantize.QuantizerCelebi;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.score.Score;
+import com.RobinNotBad.BiliClient.ui.theme.ImageSeeder;
 import com.RobinNotBad.BiliClient.ui.theme.TonalPalette;
 import com.RobinNotBad.BiliClient.ui.widget.ColorPickerView;
 import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
@@ -66,6 +69,18 @@ final class LegacyResourcesAcceptance {
                 int redTone = palette.tone(50);
                 require(Color.red(redTone) > 230 && Color.red(redTone) < 250 && Color.green(redTone) < 16
                         && Color.blue(redTone) < 16, "unexpected HCT red tone");
+                // Load the image path and the rarely used quantizer on Dalvik, not just on the JVM.
+                Bitmap wallpaper = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
+                wallpaper.eraseColor(Color.GREEN);
+                int seed = ImageSeeder.extractSeed(wallpaper);
+                require(Color.green(seed) > Color.red(seed) && Color.green(seed) > Color.blue(seed),
+                        "green wallpaper lost its hue");
+                wallpaper.eraseColor(Color.GRAY);
+                require(ImageSeeder.extractSeed(wallpaper) == 0, "gray wallpaper picked a color");
+                wallpaper.recycle();
+                int[] pixels = {Color.RED, Color.RED, Color.GREEN, Color.BLUE};
+                require(Score.score(QuantizerCelebi.quantize(pixels, 3))
+                        .equals(java.util.Arrays.asList(Color.RED, Color.GREEN, Color.BLUE)), "seed order");
                 ColorPickerView picker = new ColorPickerView(activity);
                 picker.layout(0, 0, 240, 240);
                 Bitmap surface = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888);

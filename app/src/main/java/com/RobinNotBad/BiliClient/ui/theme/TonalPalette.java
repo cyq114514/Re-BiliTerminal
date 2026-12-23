@@ -2,7 +2,7 @@ package com.RobinNotBad.BiliClient.ui.theme;
 
 import android.graphics.Color;
 
-import com.google.android.material.color.utilities.Hct;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.hct.Hct;
 
 /**
  * HCT 色调板（Tonal Palette）：同一色相 / 彩度下的 0~100 明度色阶。
@@ -13,7 +13,7 @@ import com.google.android.material.color.utilities.Hct;
  * <p><b>为什么不直接用 Material Color Utilities 的 {@code TonalPalette}</b>：
  * {@code material:1.9.0} 里的 {@code Scheme} / {@code DynamicScheme} 引用
  * {@code java.util.function}（API 24+），本项目 minSdk 19，一旦调用就是
- * {@code NoClassDefFoundError}。{@code Hct} 本身不带这个引用（已 javap 校验），
+ * {@code NoClassDefFoundError}。{@code Hct} 本身不带这个引用（使用独立的 Java 实现），
  * 所以这里只用 {@code Hct} 自己实现色阶缓存，行为与 MD3 一致。
  *
  * <p><b>线程模型</b>：色调板创建后不可变，{@link #tone(int)} 首次取值时才计算并缓存。

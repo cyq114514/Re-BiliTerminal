@@ -5,7 +5,7 @@ import android.graphics.Color;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
-import com.google.android.material.color.utilities.Hct;
+import com.RobinNotBad.BiliClient.thirdparty.mcu.hct.Hct;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -22,7 +22,7 @@ import java.util.List;
  *   <li><b>默认主题走硬编码快路径</b>：种子是 {@link #DEFAULT_SEED} 时直接返回改造前的原始常量，
  *       不跑任何算法，保证默认主题下逐像素与原版一致（{@code #1AE75688} 并不是 {@code #FE679A}
  *       的 10% alpha，任何公式生成都会让高亮卡片底变样）。</li>
- *   <li><b>算法只在自定义色时启用</b>：只调用 {@code Hct}（{@code material:1.9.0} 已内含），
+ *   <li><b>算法只在自定义色时启用</b>：只调用 {@code Hct}（独立的 Material Color Utilities Java 实现），
  *       不用 {@code Scheme}/{@code DynamicColor}——它们引用 {@code java.util.function}（API 24+），
  *       minSdk 19 下会崩。</li>
  *   <li><b>不做每帧计算</b>：派生结果在种子变化时算一次，之后只读字段。</li>
