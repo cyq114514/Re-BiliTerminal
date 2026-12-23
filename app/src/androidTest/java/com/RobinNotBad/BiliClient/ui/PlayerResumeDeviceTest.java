@@ -159,6 +159,90 @@ public class PlayerResumeDeviceTest {
         } finally { releaseFirst.countDown(); server.shutdown(); }
     }
 
+    /** Real Live Player + DFM + 25 s Android Handler; only the external transport is synthetic. */
+    @Test(timeout = 90000) public void liveChatContinuesAcrossHeartbeatAndReconnect() throws Exception {
+        String[] keys = {"wbi_mixin_key", "last_wbi_time", "pref_switch_danmaku", "live_by_guest",
+                "player_ui_showDanmakuBtn", "privacy_mode"};
+        java.util.Map<String, ?> before = prefs.getAll();
+        assertTrue(prefs.edit().putString("wbi_mixin_key", "01234567890123456789012345678901")
+                .putLong("last_wbi_time", System.currentTimeMillis()).putBoolean("live_by_guest", true)
+                .putBoolean("pref_switch_danmaku", true).putBoolean("player_ui_showDanmakuBtn", true)
+                .putBoolean("privacy_mode", true).commit());
+        try (LiveDanmuFixture wire = new LiveDanmuFixture()) {
+            try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(
+                    intent().putExtra("live_mode", true).putExtra("aid", 771L))) {
+                awaitPlayerState(player, "first heartbeat or DFM not ready", activity ->
+                        wire.beats.get() >= 1 && ((master.flame.danmaku.controller.IDanmakuView)
+                                field("mDanmakuView").get(activity)).isPrepared());
+                State first = awaitFrames(player, 0, 0);
+                LiveDanmuFixture.FixtureSocket initial = wire.current.get();
+                initial.sendBatch("initial-live-1");
+                awaitVisibleLiveChat(player, "initial-live-1");
+                awaitSubtitleUi(player, "second scheduled heartbeat did not arrive", 32000L, a -> wire.beats.get() >= 2);
+                assertEquals(1, wire.connects.get());
+                initial.sendBatch("later-live-2");
+                awaitVisibleLiveChat(player, "later-live-2");
+                AtomicReference<Object> decoder = new AtomicReference<>();
+                player.onActivity(a -> { try { decoder.set(field("ijkPlayer").get(a)); }
+                    catch (ReflectiveOperationException e) { throw new AssertionError(e); } });
+                initial.disconnect();
+                awaitPlayerState(player, "danmaku did not reconnect and authenticate", a ->
+                        wire.connects.get() == 2 && wire.beats.get() >= 3 && wire.metadata.get() == 2);
+                wire.current.get().sendBatch("reconnected-live-3");
+                awaitVisibleLiveChat(player, "reconnected-live-3");
+                awaitPlayerState(player, "video restarted during WS-only reconnect", a ->
+                        decoder.get() == field("ijkPlayer").get(a));
+                awaitFrames(player, first.frames, first.position);
+                player.moveToState(Lifecycle.State.STARTED);
+                assertTrue("hidden activity left socket active", wire.current.get().retired.await(3, TimeUnit.SECONDS));
+                wire.current.get().disconnect(); // late failure from a retired socket
+                SystemClock.sleep(1400); // first retry would have been due
+                assertEquals(2, wire.metadata.get());
+                // Resume into a stalled metadata response, then background before WS creation.
+                wire.holdNext.set(true);
+                player.moveToState(Lifecycle.State.RESUMED);
+                assertTrue("delayed metadata never began", wire.blocked.await(8, TimeUnit.SECONDS));
+                player.moveToState(Lifecycle.State.STARTED);
+                assertTrue("background did not cancel outstanding HTTP call", wire.cancelled.await(3, TimeUnit.SECONDS));
+                SystemClock.sleep(1400);
+                assertEquals("cancelled metadata retried", 3, wire.metadata.get());
+                assertEquals("cancelled attempt opened a socket", 2, wire.connects.get());
+                player.moveToState(Lifecycle.State.RESUMED);
+                awaitPlayerState(player, "foreground did not restore chat", a ->
+                        wire.connects.get() == 3 && wire.beats.get() >= 4);
+                wire.current.get().sendBatch("foreground-live-4");
+                awaitVisibleLiveChat(player, "foreground-live-4");
+            }
+            assertTrue("closing player left socket active", wire.current.get().retired.await(3, TimeUnit.SECONDS));
+        } finally {
+            SharedPreferences.Editor edit = prefs.edit();
+            for (String key : keys) {
+                Object old = before.get(key);
+                if (old instanceof String) edit.putString(key, (String)old);
+                else if (old instanceof Long) edit.putLong(key, (Long)old);
+                else if (old instanceof Boolean) edit.putBoolean(key, (Boolean)old);
+                else edit.remove(key);
+            }
+            edit.commit();
+        }
+    }
+
+    private static void awaitVisibleLiveChat(ActivityScenario<PlayerActivity> player, String marker) {
+        awaitPlayerState(player, "DFM did not display " + marker, a -> {
+            master.flame.danmaku.controller.IDanmakuView view =
+                    (master.flame.danmaku.controller.IDanmakuView) field("mDanmakuView").get(a);
+            if (view == null || !view.isShown()) return false;
+            master.flame.danmaku.danmaku.model.IDanmakus items = view.getCurrentVisibleDanmakus();
+            if (items == null) return false;
+            master.flame.danmaku.danmaku.model.IDanmakuIterator it = items.iterator();
+            while (it.hasNext()) {
+                master.flame.danmaku.danmaku.model.BaseDanmaku item = it.next();
+                if (item != null && item.isLive && marker.contentEquals(item.text)) return true;
+            }
+            return false;
+        });
+    }
+
     /** Decoded offline video, real fade end action, and geometry sampled on animation frames. */
     @Test(timeout = 65000) public void sideControlsKeepTheirGeometryUntilFadeCompletes() throws Exception {
         String styleKey = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.PLAYER_UI_STYLE;
