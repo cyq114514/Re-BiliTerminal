@@ -601,6 +601,18 @@ public class ReplyFragment extends RefreshListFragment {
     @SuppressLint("NotifyDataSetChanged")
     public void refresh(long aid) {
         final int generation = ++loadGeneration;
+        if (this.aid != aid) {
+            // The old adapter's write/reply listeners capture its oid. Detach before any
+            // async load (also on failure/invalid target); never post under the previous episode.
+            this.aid = aid;
+            replyAdapter = null;
+            if (recyclerView != null) recyclerView.setAdapter(null);
+            if (replyList != null) replyList.clear();
+            count = 0;
+            localPostedReplies.clear();
+            localPostedAt.clear();
+            seekChildExpanded = false;
+        }
         final Set<Long> seen = java.util.Collections.synchronizedSet(new HashSet<>());
         loadedRpids = seen;
         final ReplyPageCounts tally = aid > 0 && seek <= 0
@@ -623,13 +635,6 @@ public class ReplyFragment extends RefreshListFragment {
         isEnd = false;
         bottom = false;
         page = 1;
-        if (this.aid != aid) {
-            count = 0;
-            localPostedReplies.clear();
-            localPostedAt.clear();
-            seekChildExpanded = false;
-        }
-        this.aid = aid;
         final int initialCount = count, initialType = type, initialSort = sort;
         setRefreshing(true);
         CenterThreadPool.run(() -> {
