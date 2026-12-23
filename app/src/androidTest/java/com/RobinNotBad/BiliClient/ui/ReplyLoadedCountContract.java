@@ -10,6 +10,7 @@ import android.graphics.Rect;
 import android.graphics.Point;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.text.Spanned;
@@ -204,7 +205,7 @@ final class ReplyLoadedCountContract {
                     }
                     // The count is a RecyclerView row at position zero, not a fixed toolbar.
                     returnToHeader(inst,device,fragment.get(),firstReads,secondReads);
-                    count(device,pkg,"共104条评论","2 条主评论、4 条子回复预览");
+                    assertScrolledCount(inst, fragment.get(), "共104条评论\n已加载：2 条主评论、4 条子回复预览 · 说明");
                     assertEquals("returning to header must not trigger a refresh",2,firstReads.get());
                     assertEquals("must not load another page",1,secondReads.get());
                     System.out.println("REPLY_PAGING_WITNESS gesture=touch newRow=21 header=2+4 page1=2 page2=1");
@@ -275,11 +276,37 @@ final class ReplyLoadedCountContract {
         assertEquals("scrolling comments must never pull-to-refresh the fixture",2,first);
         assertEquals("only one next-page request",1,second);
     }
+    // Wear's UiAutomator tree can omit a recycled row even at the top. Read a
+    // fresh accessibility node from the attached header, not the adapter model.
+    private static void assertScrolledCount(Instrumentation inst, ReplyFragment fragment, String expected) {
+        inst.waitForIdleSync();
+        inst.runOnMainSync(() -> {
+            RecyclerView list = fragment.recyclerView;
+            assertTrue("focused comment list", list != null && list.hasWindowFocus());
+            View header = list.getLayoutManager().findViewByPosition(0);
+            assertNotNull("attached header", header);
+            TextView label = header.findViewById(R.id.count_label);
+            assertNotNull("count label", label);
+            Rect bounds = visible(label);
+            assertTrue("count within list", bounds.intersect(visible(list)));
+            assertEquals("full label height", label.getHeight(), bounds.height());
+            assertEquals(expected, label.getText().toString());
+            assertTrue(label.isClickable());
+            AccessibilityNodeInfo node = label.createAccessibilityNodeInfo();
+            try {
+                assertTrue("accessible count", node.isVisibleToUser() && node.isClickable());
+                assertEquals(expected, node.getText().toString());
+            } finally {
+                node.recycle();
+            }
+        });
+    }
+
     private static void returnToHeader(Instrumentation inst,UiDevice device,ReplyFragment fragment,
                                        AtomicInteger first,AtomicInteger second) {
         // A half-screen reverse fling may overshoot the top: that is an intentional refresh and
         // correctly starts a NEW count. Return gently by real touch, retiring each gesture before
-        // the next. Read item 0's geometry; assert product output later via independent UIAutomator.
+        // the next. Read item 0's geometry; verify the view and its accessibility node separately.
         for (int n=0; n<=80; n++) {
             assertNormalReads(first.get(),second.get());
             Rect list = new Rect();
