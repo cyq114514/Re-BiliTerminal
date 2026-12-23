@@ -111,9 +111,13 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private String roundLyricKey = "";
     /** 圆屏歌词状态：0 加载中 / 1 有歌词 / 2 无歌词 */
     private int roundLyricsState = 0;
-    private ImageView btnVolume, btnMore, tabPlay, tabLyric;
+    private ImageView btnVolume, btnMore, btnPlayModeIcon, tabPlay, tabLyric;
     private View pagePlay, pageLyric, tabDot;
     private TextView crownHint;
+    private final RoundPlayerUi.LyricSwipe lyricSwipe = new RoundPlayerUi.LyricSwipe();
+    private float lyricSwipeLastY = 0f;
+    private boolean lyricSwipeTracking = false;
+    private boolean lyricSwipeConsumed = false;
     private float swipeDownX, swipeDownY;
     private boolean swipeTracking = false;
     /** 本次手势已判定为横滑并消费：后续事件不再分发给按钮/列表行，防滑动时误触发点击 */
@@ -1246,6 +1250,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         }
         btnVolume = findViewById(R.id.btnVolume);
         btnMore = findViewById(R.id.btnMore);
+        btnPlayModeIcon = findViewById(R.id.btnPlayModeIcon);
         tabPlay = findViewById(R.id.tabPlay);
         tabLyric = findViewById(R.id.tabLyric);
         tabDot = findViewById(R.id.tabDot);
@@ -1286,6 +1291,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private void setRoundPage(int page) {
         roundPage = page == 2 ? 2 : (page == 1 ? 1 : 0);
         crownSteps.reset();
+        lyricSwipe.reset();
+        lyricSwipeTracking = false;
+        lyricSwipeConsumed = false;
         if (volumeOverlay != null) volumeOverlay.dismissNow();
         if (pagePlay != null) pagePlay.setVisibility(roundPage == 0 ? View.VISIBLE : View.GONE);
         if (pageLyric != null) pageLyric.setVisibility(roundPage == 1 ? View.VISIBLE : View.GONE);
@@ -1302,12 +1310,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     }
 
     private void updateRoundPlayModeIcon() {
-        if (btnPlayMode == null) return;
         int mode = AudioQueue.get().getPlayMode();
         int res = mode == AudioQueue.MODE_SINGLE_LOOP ? R.drawable.icon_loop_one
                 : (mode == AudioQueue.MODE_RANDOM ? R.drawable.icon_round_shuffle : R.drawable.icon_loop);
-        btnPlayMode.setText("");
-        btnPlayMode.setCompoundDrawablesWithIntrinsicBounds(null, getResources().getDrawable(res), null, null);
+        if (btnPlayModeIcon != null) btnPlayModeIcon.setImageResource(res);
+        if (btnPlayMode != null) btnPlayMode.setText("");
     }
 
     /** 打开圆屏「更多」页：居中滚轮列表，表冠一格一项，点按居中项执行，右滑回播放页 */
@@ -1415,9 +1422,51 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (roundMode) {
             if (trackRoundSwipe(ev)) return true;
+            if (trackRoundLyricSwipe(ev)) return true;
             if (roundPage == 2 && roundMorePage != null && roundMorePage.onTouchEvent(ev)) return true;
         }
         return super.dispatchTouchEvent(ev);
+    }
+
+    /**
+     * 圆屏歌词页手指上下滑动：上滑看后续歌词、下滑回看前面的歌词，每滑过 24dp 滚一行，
+     * 复用表冠的 {@link #scrollRoundLyrics(int)}（手动滚动 4 秒后自动回到跟随进度）。
+     * 与横滑切页互斥：横滑由 {@link #trackRoundSwipe} 优先消费。
+     */
+    private boolean trackRoundLyricSwipe(MotionEvent ev) {
+        if (roundPage != 1 || lockScreenActive || lyrics == null || lyrics.isEmpty()) {
+            lyricSwipeTracking = false;
+            lyricSwipeConsumed = false;
+            return false;
+        }
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                lyricSwipeLastY = ev.getRawY();
+                lyricSwipe.reset();
+                lyricSwipeTracking = true;
+                lyricSwipeConsumed = false;
+                return false;
+            case MotionEvent.ACTION_MOVE:
+                if (!lyricSwipeTracking) return false;
+                //手指上滑 = 看后续歌词，与表冠 AXIS_SCROLL 正向语义一致
+                float dy = lyricSwipeLastY - ev.getRawY();
+                lyricSwipeLastY = ev.getRawY();
+                int steps = lyricSwipe.take(dy, getResources().getDisplayMetrics().density);
+                if (steps == 0) return false;
+                if (!lyricSwipeConsumed) cancelChildGesture(ev);
+                lyricSwipeConsumed = true;
+                scrollRoundLyrics(steps);
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                boolean wasConsumed = lyricSwipeConsumed;
+                lyricSwipeTracking = false;
+                lyricSwipeConsumed = false;
+                lyricSwipe.reset();
+                return wasConsumed;
+            default:
+                return false;
+        }
     }
 
     /**

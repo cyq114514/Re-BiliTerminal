@@ -61,6 +61,37 @@ public final class RoundPlayerUi {
         }
     }
 
+    /** 歌词页手指滑动：每滚过 24dp 推进/回退一行，不足一行的位移留到下一次事件 */
+    public static final float LYRIC_SWIPE_STEP_DP = 24f;
+
+    /**
+     * 圆屏歌词页手指竖直滑动的行数累积器（纯逻辑，便于单测）。
+     *
+     * <p>与表冠共用 {@code scrollRoundLyrics} 的语义：上滑为正 = 看后续歌词，
+     * 下滑为负 = 回看前面的歌词；保留不足一行的余量，慢滑也不会丢步。
+     */
+    public static final class LyricSwipe {
+        private float remainder = 0f;
+
+        public void reset() {
+            remainder = 0f;
+        }
+
+        /** 返回本次应滚动的行数（可能为 0） */
+        public int take(float dy, float density) {
+            float step = LYRIC_SWIPE_STEP_DP * (density > 0 ? density : 1f);
+            if (Float.isNaN(dy) || Float.isInfinite(dy) || step <= 0) return 0;
+            remainder += dy;
+            int steps = (int) (remainder / step);
+            remainder -= steps * step;
+            return steps;
+        }
+
+        public float remainder() {
+            return remainder;
+        }
+    }
+
     private RoundPlayerUi() {
     }
 

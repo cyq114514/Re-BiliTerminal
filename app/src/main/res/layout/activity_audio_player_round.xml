@@ -140,21 +140,35 @@
                     android:scaleType="fitCenter"
                     android:src="@drawable/icon_round_volume" />
 
-                <!-- TextView + drawableTop：旧字段 btnPlayMode 是 TextView，保持类型兼容 -->
-                <TextView
-                    android:id="@+id/btnPlayMode"
+                <!-- 播放模式：图标改用与左右两个完全一致的 ImageView + 10dp padding，
+                     保证三个图标在同一水平线；旧字段 btnPlayMode 仍是 TextView，
+                     作为透明点击热区叠在上层（圆屏模式下不显示文字） -->
+                <FrameLayout
                     android:layout_width="44dp"
                     android:layout_height="44dp"
-                    android:layout_marginHorizontal="6dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="播放模式"
-                    android:drawablePadding="0dp"
-                    android:drawableTop="@drawable/icon_loop"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:text=""
-                    android:textColor="#FFFFFF"
-                    android:textSize="10sp" />
+                    android:layout_marginHorizontal="6dp">
+
+                    <ImageView
+                        android:id="@+id/btnPlayModeIcon"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:importantForAccessibility="no"
+                        android:padding="10dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/icon_loop" />
+
+                    <TextView
+                        android:id="@+id/btnPlayMode"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="播放模式"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:text=""
+                        android:textColor="#FFFFFF"
+                        android:textSize="10sp" />
+                </FrameLayout>
 
                 <ImageView
                     android:id="@+id/btnMore"
