@@ -45,6 +45,7 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
         sectionList.add(new SettingSection("switch", "隐藏粉丝铭牌", SharedPreferencesUtil.NO_MEDAL, context.getString(R.string.desc_no_medal), "false"));
         sectionList.add(new SettingSection("switch", "昵称不换行显示", SharedPreferencesUtil.REPLY_MARQUEE_NAME, context.getString(R.string.desc_reply_marquee_name), "true"));
         sectionList.add(new SettingSection("switch", "长按评论弹操作菜单", SharedPreferencesUtil.REPLY_LONG_CLICK_MENU, context.getString(R.string.desc_reply_long_click_menu), "false"));
+        sectionList.add(new SettingSection("switch", "显示评论加载数量", SharedPreferencesUtil.FOLDED_REPLY_HINT, context.getString(R.string.desc_folded_reply_hint), "false"));
         return sectionList;
     }
 }

@@ -180,6 +180,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         AudioQueue.get().clear();
     }
 
+    @Test(timeout = 60000)
+    public void honestCommentCountOnNormalPaging() throws Exception {
+        ReplyLoadedCountContract.run();
+    }
+
     @Test(timeout = 45000)
     public void replyComposerEntryByTouch() throws Exception {
         ReplyComposerTouchContract.run();
