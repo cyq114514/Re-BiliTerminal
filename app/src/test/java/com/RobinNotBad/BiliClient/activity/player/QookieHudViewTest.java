@@ -1310,33 +1310,4 @@ public class QookieHudViewTest {
         assertTrue("最小轨道仍不挤中心", QookieHudView.ORBIT_MIN - 24f > 38f);
     }
 
-    @Test
-    public void moreSlotLabelsSitBelowIcons() throws Exception {
-        assertEquals(QookieHudView.MORE_NAMES.length, QookieHudView.MORE_SHORT_NAMES.length);
-        for (String s : QookieHudView.MORE_SHORT_NAMES) {
-            assertNotNull(s);
-            assertTrue("按钮下方短名称应不超过 2 字：" + s, s.length() <= 2);
-        }
-        String rel = "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/QookieHudView.java";
-        java.io.File srcFile = new java.io.File(rel);
-        java.io.File dir = new java.io.File(".").getAbsoluteFile();
-        while (!srcFile.exists() && dir.getParentFile() != null) {
-            dir = dir.getParentFile();
-            srcFile = new java.io.File(dir, rel);
-        }
-        assertTrue(srcFile.exists());
-        String src = new String(java.nio.file.Files.readAllBytes(srcFile.toPath()),
-                java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue("展开更多时应绘制按钮下方名称", src.contains("drawMoreSlotLabels(canvas)"));
-        assertTrue("名称画在按钮外缘之下", src.contains("float labelDy = btnR + 11f * scale;"));
-        assertTrue("名称跟随左右镜像", src.contains("mirrorAngleIfLeft(slotAngles[i], moreSideLeft)"));
-        // 实际打开更多菜单并绘制一帧，确认名称绘制不崩
-        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
-        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
-        hud.measure(spec, spec);
-        hud.layout(0, 0, 480, 480);
-        hud.setMoreOpened(true);
-        Bitmap bmp = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888);
-        hud.draw(new Canvas(bmp));
-    }
 }

@@ -196,8 +196,6 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     // 绘图
     private final Paint arcFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint arcStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    /** 「更多」槽位按钮下方短名称的画笔。 */
-    private final Paint moreLabelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int cx, cy, radius, orbitR, btnR;
     /** 当前按钮轨道半径（图纸单位），默认 {@link #DORBIT}，可在播放器设置中调节。 */
     private float orbitUnits = DORBIT;
@@ -401,9 +399,6 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
         arcFillPaint.setStyle(Paint.Style.FILL);
         arcStrokePaint.setStyle(Paint.Style.STROKE);
-        moreLabelPaint.setColor(Color.WHITE);
-        moreLabelPaint.setTextAlign(Paint.Align.CENTER);
-        moreLabelPaint.setShadowLayer(2f, 0f, 1f, ContextCompat.getColor(getContext(), R.color.bgblack));
         //轨道半径来自播放器设置（默认 148，夹取 130~150）；不随主题/按钮显隐变化
         orbitUnits = clampOrbitUnits(SharedPreferencesUtil.getFloat(
                 SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS, DORBIT));
@@ -625,9 +620,6 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             "sleep", "jump", "rotate", "quality", "page", "autonext", "viewpoint", "cast"};
     public static final String[] MORE_NAMES = {"视频详情", "发弹幕", "弹幕开关", "字幕", "循环播放",
             "定时关闭", "跳转时间", "旋转屏幕", "清晰度", "分P/选集", "自动续播", "分段时间跳转", "投屏"};
-    /** 「更多」菜单按钮在图标正下方显示的短名称（与 MORE_NAMES 一一对应，均 ≤2 字避免贴边重叠）。 */
-    public static final String[] MORE_SHORT_NAMES = {"详情", "发弹", "开关", "字幕", "循环",
-            "定时", "跳转", "旋转", "清晰", "分P", "续播", "分段", "投屏"};
     /** 每个功能是"开关态"还是"一次性动作"（设置页分组展示用）。 */
     public static final boolean[] MORE_IS_TOGGLE = {false, false, true, true, true,
             false, false, false, false, false, true, false, false};
@@ -1033,14 +1025,6 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         rebuildMoreActions();
         refreshMoreSlots();
     }
-    /** 「更多」按钮短名称：与 MORE_NAMES 对齐，投票/回溯为运行时追加项。 */
-    private String moreShortName(MoreAction ma) {
-        if (ma == MoreAction.VIDEO_POLL) return "投票";
-        if (ma == MoreAction.INTERACTION_BACKTRACK) return "回溯";
-        int idx = moreIdIndex(ma);
-        return idx >= 0 && idx < MORE_SHORT_NAMES.length ? MORE_SHORT_NAMES[idx] : "";
-    }
-
     private int moreActionIcon(MoreAction ma) {
         switch (ma) {
             case INFO: return MORE_ICONS[0];
@@ -1434,33 +1418,6 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             double center = moreTrackCenter(moreSideLeft);
             drawArcCap(canvas, cx, cy, orbitR, btnR * 2f,
                     center - 38, center + 38, arcStrokePaint, false);
-            drawMoreSlotLabels(canvas);
-        }
-    }
-
-    /** 在展开的「更多」槽位按钮正下方绘制功能短名称（跟随滚动位置与渐隐透明度）。 */
-    private void drawMoreSlotLabels(Canvas canvas) {
-        if (moreSlots == null || moreActions.isEmpty()) return;
-        float scale = radius / DR;
-        moreLabelPaint.setTextSize(9.5f * scale);
-        Paint.FontMetrics fm = moreLabelPaint.getFontMetrics();
-        //标签中心落在按钮外缘之下，留一点空隙：按钮半径 + 11 单位
-        float labelDy = btnR + 11f * scale;
-        for (int i = 0; i < MORE_SLOT_COUNT; i++) {
-            MoreAction ma = slotBoundAction[i];
-            if (ma == null) continue;
-            ImageButton slot = moreSlots[i];
-            if (slot == null || slot.getVisibility() != View.VISIBLE) continue;
-            float alpha = slot.getAlpha();
-            if (alpha <= 0.01f) continue;
-            String name = moreShortName(ma);
-            if (name == null || name.isEmpty()) continue;
-            float displayAngle = mirrorAngleIfLeft(slotAngles[i], moreSideLeft);
-            double rad = Math.toRadians(displayAngle);
-            float x = (float) (cx + orbitR * Math.cos(rad));
-            float y = (float) (cy + orbitR * Math.sin(rad));
-            moreLabelPaint.setAlpha(Math.round(255 * alpha));
-            canvas.drawText(name, x, y + labelDy - (fm.ascent + fm.descent) / 2f, moreLabelPaint);
         }
     }
 

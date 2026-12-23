@@ -527,17 +527,11 @@ public class WheelMenuView extends View {
         return labelOffset(index, style, gapOut, rotation, ring);
     }
 
-    /**
-     * 本轮（用户反馈「按钮名称设置在图标下方」）：名称固定在各自图标正下方。
-     *
-     * <p>不再沿半径向外排（那样顶部按钮的名称会跑到图标上方、两侧跑到左右），
-     * 改为 x 跟随按钮中心、y 落在按钮外缘之下 gapOut，旋转时随按钮一起绕心转。
-     */
+    /** 带自定义按钮轨道半径的 labelOffset：名称仍沿按钮环半径向外排布，旋转时随按钮绕心转。 */
     static float[] labelOffset(int index, int style, float gapOut, float rotation, float ring) {
         double a = Math.toRadians(slotAngle(index, rotation));
-        float bx = (float) (ring * Math.cos(a));
-        float by = (float) (ring * Math.sin(a));
-        return new float[]{bx, by + BUTTON_R + gapOut};
+        float r = ring + BUTTON_R + gapOut;
+        return new float[]{(float) (r * Math.cos(a)), (float) (r * Math.sin(a))};
     }
 
     /**
