@@ -61,8 +61,8 @@ public final class PixelProbe implements Closeable {
             if(GLES20.glGetError()!=GLES20.GL_NO_ERROR)throw new IllegalStateException("read pixel");
             int r=rgba.get(0)&255,g=rgba.get(1)&255,b=rgba.get(2)&255;long clock=SystemClock.elapsedRealtime();
             if(!afterSeek && r>155 && g<100 && b<100 && redMs<0){redMs=clock;red.countDown();}
-            // A stale queued red frame from just before the seek is permissible. Rendering the
-            // blue 2..6s interval or yellow >7.5s before green reveals a wrong landing/replay.
+            // Red may be stale or the permitted first 2.2s rapid-seek frame. Blue [3,6)
+            // includes the coalesced 3.2s target; yellow [7.5,12) would mean an overshoot.
             if(afterSeek && greenMs<0 && ((b>155 && r<100 && g<100)||(r>155&&g>155&&b<100)))throw new AssertionError("wrong post-seek marker");
             if(afterSeek && g>155 && r<100 && b<100 && greenMs<0){greenMs=clock;green.countDown();}
         }catch(Throwable t){error=t;red.countDown();green.countDown();}});

@@ -156,6 +156,15 @@ public class MessageApi {
         return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MENU_PRIVATE_DND, false);
     }
 
+    /** 同一总数也可能来自不同账号，或在免打扰模式下包含不同的互动数。 */
+    public static boolean affectsMenuUnreadCount(String key) {
+        return MENU_UNREAD_ACCOUNT.equals(key) || MENU_UNREAD_FEED.equals(key)
+                || SharedPreferencesUtil.MESSAGE_UPDATE_NUM.equals(key)
+                || SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE.equals(key)
+                || SharedPreferencesUtil.MENU_PRIVATE_DND.equals(key)
+                || SharedPreferencesUtil.mid.equals(key);
+    }
+
     public static int getMenuUnreadCount() {
         long account = menuUnreadAccount();
         if (account == 0 || account != SharedPreferencesUtil.getLong(MENU_UNREAD_ACCOUNT, 0)) return 0;
