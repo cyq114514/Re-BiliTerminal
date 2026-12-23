@@ -1,0 +1,102 @@
+"""Offline tests for the API19 geometry/OS evidence guard; no Android runtime claims."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+BASE = Path(__file__).parent
+spec = importlib.util.spec_from_file_location("guest", BASE / "kitkat-au-guest.py")
+guest = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guest)
+RELOC = "WARNING: linker: libdvm.so has text relocations. This is wasting memory and is a security risk. Please fix.\r\n"
+
+class Guest:
+    def __init__(self):
+        self.scale = 160
+        self.size = "240x240"
+        self.override = None
+        self.window = "mCurrentFocus=Window{42 u0 com.example/Fake}"
+        self.logs = ""
+        self.calls = []
+        self.ignore_write = False
+    def __call__(self, *a):
+        self.calls.append(a)
+        if a == ("shell", "wm", "size"):
+            return RELOC + "Physical size: " + self.size + "\r\n" + ( "Override size: " + self.override + "\r\n" if self.override else "")
+        if a == ("shell", "wm", "size", "320x640"):
+            if not self.ignore_write:
+                self.override = "320x640"
+            return ""
+        if a == ("shell", "wm", "density"):
+            return RELOC + "Physical density: " + str(self.scale) + "\r\n"
+        if a == ("shell", "dumpsys", "window", "windows"):
+            return self.window
+        if a == ("logcat", "-d", "-v", "brief", "-s", "AndroidRuntime:E", "*:S"):
+            return self.logs
+        raise AssertionError("unexpected guest action")
+
+class Test(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name)
+        self.adb = Guest()
+    def stage(self, stage): guest.main(stage, self.out, self.adb)
+    def test_unchanged_au_and_restored_baseline(self):
+        for s in ("boot","pre-square","post-square","pre-round","post-round", "restore","final"):
+            self.stage(s)
+        self.assertEqual([a for a in self.adb.calls if len(a)==4 and a[:2]==("shell","wm")], [("shell","wm","size","320x640")])
+        self.assertEqual(json.loads((self.out/"kitkat-geometry-final.json").read_text()),[{"Physical":"240x240","Override":"320x640"},{"Physical":"160"}])
+    def test_existing_failed_run_start_cannot_pass_as_native(self):
+        self.adb.size, self.adb.override = "320x640", "240x240"
+        with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("boot")
+    def test_density_and_ambiguous_reporting_fail_closed(self):
+        self.adb.scale = 320
+        with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("boot")
+        for raw in ("", "Override size: 240x240", "Physical size: 240x240\nPhysical size: 320x640", "Physical size: 240x240\nunsupported"):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):guest.metric(raw,"size")
+    def test_old_adb_line_endings_but_not_embedded_control_characters(self):
+        want = {"Physical":"320x640","Override":"240x240"}
+        for end in ("\n", "\r\n", "\r\r\n"):
+            for trailing in ("", end, end*2):
+                self.assertEqual(want, guest.metric("Physical size: 320x640"+end+"Override size: 240x240"+trailing, "size"))
+        for bad in ("Physical size: 2\r40x240\r\n", "Physical size: 240x240\r\r\r\n",
+                    "Physical size: 240x240\r", "Physical size: 240x240\r\r\n\r\r\nOverride size: 320x640\n",
+                    "Physical size: 240x240\r\r\nPhysical size: 320x640\n", "Override size: 240x240\r\r\n"):
+            with self.subTest(raw=repr(bad)), self.assertRaises(ValueError): guest.metric(bad, "size")
+    def test_old_shell_exit_success_is_not_readback(self):
+        self.adb.ignore_write = True
+        with self.assertRaisesRegex(ValueError,"unexpected"): self.stage("restore")
+    def test_scoped_acore_from_original_os_window_is_visible_and_red(self):
+        self.adb.window = "  mCurrentFocus=Window{a91b7d28 u0 Application Error: android.process.acore}\r\n"
+        self.stage("pre-square")
+        self.adb.window = ""
+        with self.assertRaisesRegex(ValueError,"infrastructure crash"):self.stage("restore")
+        self.assertTrue(json.loads((self.out / "kitkat-os-pre-square.json").read_text())["os_dialog"])
+    def test_pid_bound_frames_only_no_message_data(self):
+        lines = [
+            "E/AndroidRuntime( 901): FATAL EXCEPTION: main",
+            "E/AndroidRuntime( 901): Process: android.process.acore, PID: 901",
+            "E/AndroidRuntime( 901): java.lang.IllegalArgumentException: DO_NOT_EMIT",
+            "E/AndroidRuntime( 902):     at com.android.unrelated.Sensitive.lookup(Private.java:1)",
+            "E/AndroidRuntime( 901):     at com.android.providers.contacts.Fake.load(Fake.java:2)",
+            "E/AndroidRuntime( 901): Process: com.example.unrelated, PID: 901",
+            "E/AndroidRuntime( 901):     at com.android.unrelated.PostReuse.lookup(Fake.java:1)",
+        ]
+        self.adb.logs = "\n".join(lines)
+        self.stage("post-round")
+        self.assertEqual(json.loads((self.out / "kitkat-os-post-round.json").read_text()),
+                         {"os_dialog":False,"acore_crash":True,"acore_frames":["java.lang.IllegalArgumentException","com.android.providers.contacts.Fake.load"]})
+        self.adb.logs = ""
+        with self.assertRaises(ValueError):self.stage("restore")
+    def test_unknown_and_product_not_mislabeled_as_os_and_never_clicked(self):
+        for pkg in ("com.RobinNotBad.BiliClient.re.test", "android.process.acoreX"):
+            self.adb.window = "mCurrentFocus=Window{a91b7d28 u0 Application Error: " + pkg + "}"
+            self.adb.logs = "E/AndroidRuntime( 921): Process: android.process.acore, PID: 300"
+            self.stage("post-square")
+            self.assertFalse((self.out/"kitkat-os-failed.txt").exists())
+            self.assertFalse(json.loads((self.out/"kitkat-os-post-square.json").read_text())["os_dialog"])
+        self.assertFalse(any("input" in a for a in self.adb.calls))
+
+if __name__ == "__main__":unittest.main()

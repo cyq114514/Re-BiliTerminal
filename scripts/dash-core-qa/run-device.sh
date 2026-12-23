@@ -53,14 +53,20 @@ adb push "$priv/au.m4a" /data/local/tmp/rebili-au-qa.m4a >/dev/null
 adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-au-qa.m4a > files/au-qa.m4a'"
 au_bytes=$(wc -c < "$priv/au.m4a")
 # Small watch fixture for AU only. The rest of the compatibility matrix keeps its original viewport.
-old_size=$(adb shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')
-old_density=$(adb shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')
-adb shell wm size 240x240
-adb shell wm density 160
+# For API19 restore the baseline EFFECTIVE 320x640 / 160 for non-AU tests, not the new 240 skin.
+if [[ "$api" == 19 ]]; then
+    python3 "$script/kitkat-au-guest.py" boot "$out"
+else
+    old_size=$(adb shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')
+    old_density=$(adb shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')
+    adb shell wm size 240x240
+    adb shell wm density 160
+fi
 adb shell wm size | tee "$out/au-screen.txt" | grep -F 240x240
 adb shell wm density | tee -a "$out/au-screen.txt" | grep -E ': 160'
 au_failed=0
 for shape in square round; do
+    if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" "pre-$shape" "$out"; fi
     adb logcat -c
     if ! adb shell am instrument -w -e musicFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/au-$shape.txt"; then
@@ -69,14 +75,19 @@ for shape in square round; do
     # Print only scoped logs from this offline session before the emulator is destroyed.
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'IJKMEDIA:V' 'AndroidRuntime:E' \
         > "$out/au-$shape-logcat.txt"
+    if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" "post-$shape" "$out"; fi
     if ! grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"; then
         tail -100 "$out/au-$shape-logcat.txt"
         adb pull "/data/data/$dp/files/gain-failure-$shape.png" "$out/" || true
         au_failed=1
     fi
 done
-adb shell wm size "${old_size:-reset}"
-adb shell wm density "${old_density:-reset}"
+if [[ "$api" == 19 ]]; then
+    python3 "$script/kitkat-au-guest.py" restore "$out"
+else
+    adb shell wm size "${old_size:-reset}"
+    adb shell wm density "${old_density:-reset}"
+fi
 test "$au_failed" -eq 0
 # Real ordinary-UGC PlayerActivity on the pre-Marshmallow native single-file path.
 if [[ "$api" == 19 || "$api" == 21 ]]; then
@@ -128,3 +139,4 @@ for mode in "${modes[@]}"; do
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/short-$mode.txt"
     grep -F "PASS SHORT-TRANSPORT api=$api pixels+clock credentials=0 mode=$mode" "$out/short-$mode.txt"
 done
+if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" final "$out"; fi
