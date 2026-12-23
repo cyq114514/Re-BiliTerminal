@@ -41,7 +41,7 @@ import java.util.Set;
 /**
  * qookie 播放器样式 —— 圆形表盘 HUD（对应图纸 11-播放器 / 14-播放器）。
  *
- * <p>严格按图纸比例：圆心(220,220)、圆屏 R=175、按钮轨道 ORBIT=135、按钮半径 BTN_R=24。
+ * <p>严格按图纸比例：圆心(220,220)、圆屏 R=175、按钮轨道 ORBIT=148、按钮半径 BTN_R=24。
  * 圆屏外圆就是屏幕边界——缩放基准取圆屏直径 2R=350（不是 viewBox 440），本 View 不绘制外圆。
  *
  * <p>所有点击通过 {@link QookieActions} 回调给 {@link PlayerActivity} 复用既有播放逻辑，
@@ -58,11 +58,19 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     // ---------- 图纸基准 ----------
     private static final float DR = 175f;       // 圆屏半径 R（外圆即屏幕边界，不绘制）
-    private static final float DSIDE = 2 * DR;  // 缩放基准=圆屏直径 350
-    private static final float DORBIT = 135f;   // 按钮轨道 ORBIT = R-40
+    public static final float DSIDE = 2 * DR;   // 缩放基准=圆屏直径 350
+    /** 按钮轨道 ORBIT = R-27：整体再贴圆屏边缘，按钮外缘距边仅 3 单位（约 4px@480）缝隙。 */
+    public static final float DORBIT = 148f;
+    /**
+     * 按钮轨道半径可调范围（图纸单位）：上限保证按钮外缘不越出圆屏（175-24=151）；
+     * 下限受到「更多」槽位与进度条几何约束——140 × 21° ≈ 51.3 仍大于按钮直径 48（不相贴），
+     * 再小槽位会互相贴上、进度条也必须大幅收缩，故取 140。
+     */
+    public static final float ORBIT_MIN = 140f, ORBIT_MAX = 150f;
     private static final float DBTN = 24f;      // 按钮半径 BTN_R
     private static final float DCAP = 38f;      // 顶部时间胶囊厚度
-    private static final float DBAR = 78f;      // 进度条半宽
+    /** 进度条半宽：加长到 88（原 78），两端仍在下侧随心按钮内缘之内不碰按钮。 */
+    private static final float DBAR = 88f;
 
     // ---------- 随心按钮/圆周按钮可绑定功能（下标即 SP 存储值） ----------
     // 关键：0~16 为历史既有下标，绝不重排（老用户已存映射必须保持有效）。
@@ -115,6 +123,19 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private static final float[] BUTTON_SLOT_ANGLES = {-142f, -38f, 38f, 64f, 90f, 116f, 142f, 180f};
     /** Shared with the editor so dragging always targets the same physical slots. */
     public static float slotAngle(int slot) { return BUTTON_SLOT_ANGLES[slot]; }
+    /** 按短边尺寸换算按钮轨道半径（默认轨道），供布局编辑器的预览板与真机拖动复用同一几何。 */
+    public static float orbitRadius(float side) { return orbitRadius(DORBIT, side); }
+
+    /** 把按钮轨道半径夹到安全区间；纯函数供单测。 */
+    public static float clampOrbitUnits(float units) {
+        if (Float.isNaN(units)) return DORBIT;
+        return Math.max(ORBIT_MIN, Math.min(ORBIT_MAX, units));
+    }
+
+    /** 按指定轨道半径（图纸单位）与短边尺寸换算像素轨道半径。 */
+    public static float orbitRadius(float orbitUnits, float side) {
+        return side * clampOrbitUnits(orbitUnits) / DSIDE;
+    }
 
     /** 默认顺序串（缺省时全部按钮按默认顺序显示）。 */
     public static final String DEFAULT_BUTTON_ORDER = "back,plusTop,menu,volAdd,play,volCut,plusBottom,lock";
@@ -180,6 +201,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private final Paint arcFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint arcStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int cx, cy, radius, orbitR, btnR;
+    /** 当前按钮轨道半径（图纸单位），默认 {@link #DORBIT}，可在播放器设置中调节。 */
+    private float orbitUnits = DORBIT;
 
     // 圆周按钮
     private ImageButton btnBack, btnPlusTop, btnVolCut, btnPlay, btnVolAdd, btnMenu,
@@ -199,12 +222,16 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     // 默认展开时按钮落在 ±11.5°（两槽中间）而非 ±23°——最上按钮距固定键 -38° 从 15° 拉到
     // 26.5°（弧距 62px > 按钮直径 48px），静止不再重叠；间距仍 23°、滚动/末项可达不变。
     // 代价：默认可见居中两颗（±11.5°），第三颗在 34.5° 超出渐隐终点自动隐藏，滚动时再出现。
-    private static final float[] MORE_SLOT_ANGLES = {-34.5f, -11.5f, 11.5f, 34.5f, 57.5f};
+    // 本轮（用户反馈「让右侧更多列表按钮间空隙小一些，但不要贴上」）：间隔 23°→21°、
+    // 渐隐窗口 26~33°→25~31°、半槽偏移由 ±11.5° 收到 ±10.5°。
+    // 21° 弧长 = 148 × 21° ≈ 54.2，仍大于按钮直径 48，留约 6 单位空隙不会贴上；
+    // 第 4 槽基准角 31.5° ≥ 渐隐终点 31°，默认仍只显示居中两颗，滚动时再自然出现。
+    private static final float[] MORE_SLOT_ANGLES = {-31.5f, -10.5f, 10.5f, 31.5f, 52.5f};
     private static final int MORE_VISIBLE = 3;
     private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
-    private static final float SLOT_STEP_DEG = 23f;
-    private static final float SLOT_FADE_START = 26f;
-    private static final float SLOT_FADE_END = 33f;
+    private static final float SLOT_STEP_DEG = 21f;
+    private static final float SLOT_FADE_START = 25f;
+    private static final float SLOT_FADE_END = 31f;
     /** 滚动判定环带的最小径向厚度：渐隐角加大后 fixedLimit 可能为负，保底避免判定区退化到 1px 无法滚动。 */
     private static final int SLOT_RADIUS_MIN = 8;
     private static final double SLOT_EDGE_TO_FIXED_GAP = Math.sin(Math.toRadians(38))
@@ -376,6 +403,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
         arcFillPaint.setStyle(Paint.Style.FILL);
         arcStrokePaint.setStyle(Paint.Style.STROKE);
+        //轨道半径来自播放器设置（默认 148，夹取 130~150）；不随主题/按钮显隐变化
+        orbitUnits = clampOrbitUnits(SharedPreferencesUtil.getFloat(
+                SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS, DORBIT));
         arcStrokePaint.setStrokeWidth(DesignTokens.STROKE_HAIRLINE_DP * getResources().getDisplayMetrics().density);
         arcStrokePaint.setStrokeJoin(Paint.Join.ROUND);
 
@@ -411,7 +441,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         btnPlusTop.setOnClickListener(v -> performPlus(effectiveTopAction()));
         btnPlusBottom.setOnClickListener(v -> performPlus(effectiveBottomAction()));
 
-        btnLock = new ImageButton(getContext());
+        btnLock = new CenteredIconButton(getContext());
         //锁定按钮：纯锁头图标，无圆形按钮背景（用户要求：就是一个锁头图标）
         //注意：不要用 setBackgroundResource(circle)+mutate(alpha=0) 再配合 SRC_IN 滤镜——
         //ImageButton 的 colorFilter 会连背景一起染色，且 alpha=0 的背景参与 SRC_IN 计算会
@@ -646,13 +676,48 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private boolean suppressPlayClick = false;
 
     private ImageButton makeButton(int iconRes) {
-        ImageButton b = new ImageButton(getContext());
+        ImageButton b = new CenteredIconButton(getContext());
         b.setBackgroundResource(R.drawable.player_circle_bg);
         b.setImageResource(iconRes);
-        b.setScaleType(ImageButton.ScaleType.FIT_CENTER);
         b.setPadding(dp(6), dp(6), dp(6), dp(6));
         attachPressFeedback(b);
         return b;
+    }
+
+    /** 按钮内图标绘制区相对按钮短边的比例（保持原观感：饱满且不贴圆边）。 */
+    static final float ICON_SIZE_RATIO = 0.78f;
+
+    /**
+     * 计算图标在按钮内的居中方形绘制区 {left, top, right, bottom}。
+     * 以按钮中心为基准，与 padding、density、背景 drawable 是否带 padding 全部无关，
+     * 保证任何屏幕密度/尺寸下图标都严格居中（修复高密度小屏上图标偏左上角）。
+     */
+    static int[] centeredIconBounds(int w, int h) {
+        int side = Math.max(1, Math.round(Math.min(w, h) * ICON_SIZE_RATIO));
+        int left = (w - side) / 2;
+        int top = (h - side) / 2;
+        return new int[]{left, top, left + side, top + side};
+    }
+
+    /**
+     * 圆形按钮：图标由自己按视图中心绘制，不交给 ImageView 的 FIT_CENTER。
+     * 此前 FIT_CENTER 依赖 padding/density 推内容区，真机高密度或切换 toggle 背景
+     * （player_play_bg shape 无 padding）时内容区与圆底不同心，图标看起来偏向左上角。
+     * 背景仍由 View.draw 绘制，按压 scale 动画继续作用在整个按钮上。
+     */
+    private static final class CenteredIconButton extends ImageButton {
+        CenteredIconButton(Context context) { super(context); }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            Drawable icon = getDrawable();
+            if (icon == null) return;
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            int[] b = centeredIconBounds(w, h);
+            icon.setBounds(b[0], b[1], b[2], b[3]);
+            icon.draw(canvas);
+        }
     }
 
     /** 按压反馈：只做缩放动画，绝不动 setPressed（否则吞点击）。 */
@@ -689,6 +754,17 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         t.setShadowLayer(2f, 0f, 1f, ContextCompat.getColor(getContext(), R.color.bgblack));
     }
     private int dp(float v) { return DesignTokens.dp(getContext(), v); }
+
+    /** 设置按钮轨道半径（图纸单位），内部夹取安全区间；改后重排重绘。 */
+    public void setOrbitUnits(float units) {
+        float clamped = clampOrbitUnits(units);
+        if (clamped == orbitUnits) return;
+        orbitUnits = clamped;
+        requestLayout();
+        invalidate();
+    }
+
+    public float getOrbitUnits() { return orbitUnits; }
 
     public void setActions(QookieActions actions) { this.actions = actions; }
 
@@ -1202,7 +1278,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int side = Math.min(w, h);
         float scale = side / DSIDE;
         radius = side / 2;
-        orbitR = (int) (DORBIT * scale);
+        orbitR = (int) (orbitUnits * scale);
         btnR = (int) (DBTN * scale);
         cx = w / 2;
         cy = h / 2;
@@ -1288,16 +1364,23 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int capT = capCenterY - capThick / 2;
         int capB = capCenterY + capThick / 2;
         placeRect(capHitArea, capL, capT, Math.max(1, capR - capL), Math.max(1, capB - capT));
-        // 进度条 + 时间码 + 人数
+        // 进度条 + 时间码 + 人数：进度条上边缘与下方随心按钮（38°/142° 槽位）上边缘平齐，
+        // 并加长到 DBAR=88（两端仍在按钮内缘之内，不碰按钮）；文字紧随其下保持紧凑，
+        // 仍避让下方 90° 播放键（其中心在 cy+orbitR，上缘约 cy+124）。
+        // 轨道半径调小后，下方随心按钮（±38° 槽位）内缘向中心收；进度条半宽必须跟着收短，
+        // 否则两端会压进按钮（默认 148 时 148×cos38°−24=92.6 > 88，仍保持加长后的 DBAR=88）。
         int barW = (int) (DBAR * 2 * scale);
+        float barInnerLimit = (float) (orbitR * Math.cos(Math.toRadians(38))) - btnR - 3f * scale;
+        barW = Math.max(2, Math.min(barW, (int) (barInnerLimit * 2)));
         int barH = (int) (20 * scale);
-        int barY = cy + (int) (50 * scale);
+        int plusButtonTop = (int) (cy + orbitR * Math.sin(Math.toRadians(38)) - btnR);
+        int barY = plusButtonTop + barH / 2;
         placeRect(seekBar, cx - barW / 2, barY - barH / 2, barW, barH);
         measureText(textProgress); measureText(textOnline);
         placeAt(textProgress, cx - textProgress.getMeasuredWidth() / 2,
-                cy + (int) (74 * scale) - textProgress.getMeasuredHeight() / 2);
+                barY + (int) (17 * scale) - textProgress.getMeasuredHeight() / 2);
         placeAt(textOnline, cx - textOnline.getMeasuredWidth() / 2,
-                cy + (int) (94 * scale) - textOnline.getMeasuredHeight() / 2);
+                barY + (int) (30 * scale) - textOnline.getMeasuredHeight() / 2);
     }
     private void measureText(TextView t) { t.measure(0, 0); }
     private float moreSlotCenterClearance(View slot) {

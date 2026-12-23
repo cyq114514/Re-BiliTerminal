@@ -129,7 +129,7 @@ public class QookieControlsDeviceTest {
     }
 
     private static void assertOpeningTargets(List<Target> targets) {
-        // At offset 0, ±11.5° are live; ±34.5° are past the 33° fade end.
+        // At offset 0, ±10.5° are live; ±31.5° are at/past the 31° fade end.
         assertEquals(2, targets.size());
         assertEquals(0, targets.get(0).index);
         assertEquals(1, targets.get(1).index);
