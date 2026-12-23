@@ -41,7 +41,7 @@ import java.util.Set;
 /**
  * qookie 播放器样式 —— 圆形表盘 HUD（对应图纸 11-播放器 / 14-播放器）。
  *
- * <p>严格按图纸比例：圆心(220,220)、圆屏 R=175、按钮轨道 ORBIT=143、按钮半径 BTN_R=24。
+ * <p>严格按图纸比例：圆心(220,220)、圆屏 R=175、按钮轨道 ORBIT=148、按钮半径 BTN_R=24。
  * 圆屏外圆就是屏幕边界——缩放基准取圆屏直径 2R=350（不是 viewBox 440），本 View 不绘制外圆。
  *
  * <p>所有点击通过 {@link QookieActions} 回调给 {@link PlayerActivity} 复用既有播放逻辑，
@@ -59,11 +59,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     // ---------- 图纸基准 ----------
     private static final float DR = 175f;       // 圆屏半径 R（外圆即屏幕边界，不绘制）
     public static final float DSIDE = 2 * DR;   // 缩放基准=圆屏直径 350
-    /** 按钮轨道 ORBIT = R-32：较原 R-40 外移 8，按钮整体更贴圆屏边缘，外缘仍留 8 单位不越界。 */
-    public static final float DORBIT = 143f;
+    /** 按钮轨道 ORBIT = R-27：整体再贴圆屏边缘，按钮外缘距边仅 3 单位（约 4px@480）缝隙。 */
+    public static final float DORBIT = 148f;
     private static final float DBTN = 24f;      // 按钮半径 BTN_R
     private static final float DCAP = 38f;      // 顶部时间胶囊厚度
-    private static final float DBAR = 78f;      // 进度条半宽
+    /** 进度条半宽：加长到 88（原 78），两端仍在下侧随心按钮内缘之内不碰按钮。 */
+    private static final float DBAR = 88f;
 
     // ---------- 随心按钮/圆周按钮可绑定功能（下标即 SP 存储值） ----------
     // 关键：0~16 为历史既有下标，绝不重排（老用户已存映射必须保持有效）。
@@ -204,7 +205,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     // 代价：默认可见居中两颗（±11.5°），第三颗在 34.5° 超出渐隐终点自动隐藏，滚动时再出现。
     // 本轮（用户反馈「让右侧更多列表按钮间空隙小一些，但不要贴上」）：间隔 23°→21°、
     // 渐隐窗口 26~33°→25~31°、半槽偏移由 ±11.5° 收到 ±10.5°。
-    // 21° 弧长 = 143 × 21° ≈ 52.4，仍大于按钮直径 48，留约 4.4 单位空隙不会贴上；
+    // 21° 弧长 = 148 × 21° ≈ 54.2，仍大于按钮直径 48，留约 6 单位空隙不会贴上；
     // 第 4 槽基准角 31.5° ≥ 渐隐终点 31°，默认仍只显示居中两颗，滚动时再自然出现。
     private static final float[] MORE_SLOT_ANGLES = {-31.5f, -10.5f, 10.5f, 31.5f, 52.5f};
     private static final int MORE_VISIBLE = 3;
@@ -1295,17 +1296,19 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int capT = capCenterY - capThick / 2;
         int capB = capCenterY + capThick / 2;
         placeRect(capHitArea, capL, capT, Math.max(1, capR - capL), Math.max(1, capB - capT));
-        // 进度条 + 时间码 + 人数：整块下移并收紧间距（50/74/94 → 62/80/96，间距 24/20 → 18/16），
-        // 仍避让下方 90° 播放键（其中心在 cy+orbitR，上缘约 cy+119）。
+        // 进度条 + 时间码 + 人数：进度条上边缘与下方随心按钮（38°/142° 槽位）上边缘平齐，
+        // 并加长到 DBAR=88（两端仍在按钮内缘之内，不碰按钮）；文字紧随其下保持紧凑，
+        // 仍避让下方 90° 播放键（其中心在 cy+orbitR，上缘约 cy+124）。
         int barW = (int) (DBAR * 2 * scale);
         int barH = (int) (20 * scale);
-        int barY = cy + (int) (62 * scale);
+        int plusButtonTop = (int) (cy + orbitR * Math.sin(Math.toRadians(38)) - btnR);
+        int barY = plusButtonTop + barH / 2;
         placeRect(seekBar, cx - barW / 2, barY - barH / 2, barW, barH);
         measureText(textProgress); measureText(textOnline);
         placeAt(textProgress, cx - textProgress.getMeasuredWidth() / 2,
-                cy + (int) (80 * scale) - textProgress.getMeasuredHeight() / 2);
+                barY + (int) (17 * scale) - textProgress.getMeasuredHeight() / 2);
         placeAt(textOnline, cx - textOnline.getMeasuredWidth() / 2,
-                cy + (int) (96 * scale) - textOnline.getMeasuredHeight() / 2);
+                barY + (int) (30 * scale) - textOnline.getMeasuredHeight() / 2);
     }
     private void measureText(TextView t) { t.measure(0, 0); }
     private float moreSlotCenterClearance(View slot) {

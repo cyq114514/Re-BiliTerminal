@@ -229,7 +229,7 @@ public class QookieHudViewTest {
         Field radius = QookieHudView.class.getDeclaredField("radius");
         radius.setAccessible(true);
         assertEquals(240, radius.getInt(hud));
-        // 按钮轨道半径 = 143/350*480 ≈ 196；按钮半径 = 24/350*480 ≈ 32
+        // 按钮轨道半径 = 148/350*480 ≈ 202；按钮半径 = 24/350*480 ≈ 32
         Field orbit = QookieHudView.class.getDeclaredField("orbitR");
         orbit.setAccessible(true);
         assertEquals((int) (QookieHudView.DORBIT / QookieHudView.DSIDE * 480), orbit.getInt(hud));
@@ -253,6 +253,9 @@ public class QookieHudViewTest {
         // 按钮与顶部胶囊外缘均不得越出圆屏边界
         assertTrue("按钮外缘不得越出圆屏", orbit + btnR < screenR);
         assertTrue("顶部胶囊外缘不得越出圆屏", orbit + capF.getFloat(null) / 2f < screenR);
+        // 整体再贴边后，按钮外缘距屏边只剩一点点缝隙（不超过 4 单位）
+        float gap = screenR - (orbit + btnR);
+        assertTrue("按钮外缘应离屏边仅一点点缝隙：gap=" + gap, gap > 0f && gap <= 4f);
     }
 
     @Test
@@ -1116,7 +1119,7 @@ public class QookieHudViewTest {
 
     @Test
     public void progressBlockSitsLowerAndTighter() throws Exception {
-        // 用户反馈：进度条、进度数字、观看人数整体下移一些，紧凑一些。
+        // 用户反馈：进度条上边缘与随心按钮上边缘平齐并加长。
         QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
         int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
         hud.measure(spec, spec);
@@ -1131,20 +1134,26 @@ public class QookieHudViewTest {
         Field toF = QookieHudView.class.getDeclaredField("textOnline");
         toF.setAccessible(true);
         android.widget.TextView to = (android.widget.TextView) toF.get(hud);
-        int cy = 240;
+        Field obF = QookieHudView.class.getDeclaredField("orbitButtons");
+        obF.setAccessible(true);
+        android.widget.ImageButton[] orbitButtons = (android.widget.ImageButton[]) obF.get(hud);
+        android.widget.ImageButton menu = orbitButtons[2];       // 右下随心按钮(38°)
+        android.widget.ImageButton plusBottom = orbitButtons[6]; // 左下随心按钮(142°)
+        android.widget.ImageButton play = orbitButtons[4];
+        // 进度条上边缘与下方两个随心按钮的上边缘平齐（±2px 取整误差）
+        assertEquals("进度条上缘应与右下随心按钮上缘平齐", menu.getTop(), seekBar.getTop(), 2);
+        assertEquals("进度条上缘应与左下随心按钮上缘平齐", plusBottom.getTop(), seekBar.getTop(), 2);
+        // 进度条加长：明显宽于原 78 半宽（156 单位）
+        assertTrue("进度条应加长", seekBar.getWidth() > (int) (156 * scale));
+        // 加长后右端仍不进入右下随心按钮
+        assertTrue("进度条右端不应进入右下随心按钮", seekBar.getRight() < menu.getLeft());
         int barCy = (seekBar.getTop() + seekBar.getBottom()) / 2;
         int tpCy = (tp.getTop() + tp.getBottom()) / 2;
         int toCy = (to.getTop() + to.getBottom()) / 2;
-        // 进度条较原 50 下移
-        assertTrue("进度条应下移到 cy+62 附近", barCy > cy + (int) (55 * scale));
-        // 三者间距较原 24/20 收紧
-        assertTrue("进度条与时间码间距应收紧", tpCy - barCy < (int) (24 * scale));
-        assertTrue("时间码与人数间距应收紧", toCy - tpCy < (int) (20 * scale));
+        // 文字紧随其下保持紧凑
+        assertTrue("进度条与时间码间距应保持紧凑", tpCy - barCy < (int) (20 * scale));
+        assertTrue("时间码与人数间距应保持紧凑", toCy - tpCy < (int) (16 * scale));
         // 人数仍在播放键上缘之上，不压住播放键
-        java.lang.reflect.Field obF = QookieHudView.class.getDeclaredField("orbitButtons");
-        obF.setAccessible(true);
-        android.widget.ImageButton[] orbitButtons = (android.widget.ImageButton[]) obF.get(hud);
-        android.widget.ImageButton play = orbitButtons[4];
         assertTrue("观看人数下缘不应压住播放键", to.getBottom() < play.getTop());
     }
 
