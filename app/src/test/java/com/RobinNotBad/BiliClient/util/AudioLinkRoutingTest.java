@@ -3,8 +3,12 @@ package com.RobinNotBad.BiliClient.util;
 import android.app.Activity;
 import android.content.Intent;
 
-import com.RobinNotBad.BiliClient.activity.music.MusicPlayerActivity;
+import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
+import com.RobinNotBad.BiliClient.model.AudioQueue;
+import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 
+import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -23,8 +27,13 @@ public class AudioLinkRoutingTest {
         return shadowOf(activity).getNextStartedActivity();
     }
 
+    @After
+    public void tearDown() {
+        AudioQueue.get().clear();
+    }
+
     @Test
-    public void audioPageLinksRouteToMusicPlayer() {
+    public void audioPageLinksRouteToSingleAudioQueue() {
         for (String link : new String[]{
                 "https://bilibili.com/audio/au12023",
                 "https://m.bilibili.com/audio/au12023?share_source=copy",
@@ -35,8 +44,17 @@ public class AudioLinkRoutingTest {
             assertTrue(link, LinkUrlUtil.handleAudioLink(activity, link));
             Intent intent = nextStarted(activity);
             assertNotNull(link, intent);
-            assertEquals(MusicPlayerActivity.class.getName(), intent.getComponent().getClassName());
-            assertEquals(12023L, intent.getLongExtra(MusicPlayerActivity.EXTRA_SID, 0));
+            //与收藏夹「听全部」统一到 AudioPlayerActivity，区别在于队列只有这一首
+            assertEquals(AudioPlayerActivity.class.getName(), intent.getComponent().getClassName());
+            Intent service = shadowOf(activity).getNextStartedService();
+            assertNotNull(link, service);
+            assertEquals(AudioPlayerService.ACTION_START, service.getAction());
+            assertEquals(1, AudioQueue.get().size());
+            assertEquals(-1L, AudioQueue.get().getMediaId());
+            VideoCard card = AudioQueue.get().current();
+            assertNotNull(link, card);
+            assertEquals("audio", card.type);
+            assertEquals(12023L, card.aid);
         }
     }
 

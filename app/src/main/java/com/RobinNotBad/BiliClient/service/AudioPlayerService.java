@@ -28,6 +28,7 @@ import com.RobinNotBad.BiliClient.api.AudioQueueApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.helper.MediaSessionHelper;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
+import com.RobinNotBad.BiliClient.model.AudioSong;
 import com.RobinNotBad.BiliClient.model.AudioStream;
 import com.RobinNotBad.BiliClient.model.DashAudioStream;
 import com.RobinNotBad.BiliClient.model.PlayerData;
@@ -166,6 +167,11 @@ public class AudioPlayerService extends Service {
      * 只能是静态字段——组装队列发生在 startService 之前，那时服务实例还不存在。
      */
     private static volatile int pendingStartMs = 0;
+    /**
+     * 待补全标题/封面等元信息的 au 单曲 sid：外链进入时只有 sid，先起播占位卡片，
+     * 起播后在取流线程里补一次 {@link AudioApi#getSong(long)}，避免点击后等网络才响应。
+     */
+    private static volatile long pendingMetaSid = 0;
 
     public static void addListener(Listener listener) {
         if (listener != null && !sListeners.contains(listener)) sListeners.add(listener);
@@ -313,10 +319,49 @@ public class AudioPlayerService extends Service {
     public static void startQueue(Context context, List<VideoCard> items, long mediaId,
                                   String order, String folderName,
                                   int startIndex, int startPositionMs) {
+        startQueueInternal(context, items, mediaId, order, folderName,
+                startIndex, startPositionMs, 0);
+    }
+
+    private static void startQueueInternal(Context context, List<VideoCard> items, long mediaId,
+                                           String order, String folderName,
+                                           int startIndex, int startPositionMs, long metaSid) {
         AudioQueue.get().setQueue(items, mediaId, order, folderName);
         AudioQueue.get().setIndex(startIndex);
         pendingStartMs = Math.max(0, startPositionMs);
+        pendingMetaSid = metaSid;
         sendAction(context, ACTION_START);
+    }
+
+    /**
+     * 单曲 au 入口（外链 / au 链接）：起一个只有这一首的队列，与「听全部」共用同一套播放器。
+     *
+     * <p>{@code mediaId=-1} 表示没有收藏夹分页可懒加载，也不会写「听全部」的续播记录；
+     * 点击时只有 sid，先用占位标题立即起播，再异步补全标题/封面/UP 主。
+     */
+    public static void startSingleAudio(Context context, long sid) {
+        if (context == null || sid <= 0) return;
+        VideoCard card = new VideoCard();
+        card.aid = sid;
+        card.type = "audio";
+        card.title = "音频 au" + sid;
+        startQueueInternal(context, java.util.Collections.singletonList(card),
+                -1, "", "", 0, 0, sid);
+    }
+
+    /** 列表里已有完整音频卡片时直接复用，省去一次 getSong 请求与占位标题闪烁 */
+    public static void startSingleAudio(Context context, VideoCard card) {
+        if (context == null || card == null || !"audio".equals(card.type) || card.aid <= 0) return;
+        VideoCard copy = new VideoCard();
+        copy.aid = card.aid;
+        copy.type = "audio";
+        copy.title = card.title;
+        copy.upName = card.upName;
+        copy.cover = card.cover;
+        copy.duration = card.duration;
+        copy.upMid = card.upMid;
+        startQueueInternal(context, java.util.Collections.singletonList(copy),
+                -1, "", "", 0, 0, 0);
     }
 
     public static void playIndex(Context context, int index) {
@@ -779,6 +824,10 @@ public class AudioPlayerService extends Service {
                         currentUrls.addAll(urls);
                         prepareAndPlay(currentUrls, item, false, 0);
                     });
+                    //外链单曲只有 sid：起播已投递，同线程补一次歌曲信息，不阻塞起播
+                    if (pendingMetaSid == item.aid) {
+                        applySingleAudioMetadata(item.aid, scope, generation);
+                    }
                 } catch (Exception e) {
                     if (scope.isCancelled()) return;
                     diag("音频解析失败 " + item.title + " sid=" + item.aid + " : " + e);
@@ -857,6 +906,38 @@ public class AudioPlayerService extends Service {
                 });
             }
         }));
+    }
+
+    /**
+     * 外链单曲只有 sid：在已经投递起播的取流线程里补一次歌曲信息，填回队列当前项。
+     *
+     * <p>不另起 {@link #foregroundWork} 任务（那会取消当前 scope）；播放页每秒刷新、
+     * 通知栏每 2 秒比对快照，这里再主动推一次即可立刻显示真标题。
+     */
+    private void applySingleAudioMetadata(long sid, NetworkCallScope scope, int generation) {
+        try {
+            AudioSong song = AudioApi.getSong(sid);
+            if (song == null || scope.isCancelled()) return;
+            mainHandler.post(() -> {
+                if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                if (pendingMetaSid != sid) return;
+                pendingMetaSid = 0;
+                VideoCard cur = AudioQueue.get().current();
+                if (cur == null || !"audio".equals(cur.type) || cur.aid != sid) return;
+                if (song.title != null && !song.title.isEmpty()) cur.title = song.title;
+                String up = song.uname != null && !song.uname.isEmpty() ? song.uname : song.author;
+                if (up != null && !up.isEmpty()) cur.upName = up;
+                if (song.cover != null && !song.cover.isEmpty()) cur.cover = song.cover;
+                if (song.duration > 0) cur.duration = song.duration;
+                if (song.uid > 0) cur.upMid = song.uid;
+                refreshNotification();
+                notifyState();
+            });
+        } catch (Throwable ignored) {
+            mainHandler.post(() -> {
+                if (pendingMetaSid == sid) pendingMetaSid = 0;
+            });
+        }
     }
 
     /**

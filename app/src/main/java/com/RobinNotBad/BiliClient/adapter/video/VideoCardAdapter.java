@@ -216,8 +216,8 @@ public class VideoCardAdapter extends RecyclerView.Adapter<VideoCardHolder> {
                     TerminalContext.getInstance().enterVideoDetailPage(context, videoCard.aid, videoCard.bvid, "video");
                     break;
                 case "audio":
-                    //收藏夹里的 B 站音频（type=12，aid 存的是 auid）：进音乐播放器
-                    TerminalContext.getInstance().enterAudioPage(context, videoCard.aid);
+                    //收藏夹里的 B 站音频（type=12，aid 存的是 auid）：单曲队列，与「听全部」同一套播放器
+                    TerminalContext.getInstance().enterAudioPage(context, videoCard);
                     break;
                 case "media_bangumi":
                     //历史记录里的番剧条目带的是剧集id：直接反查剧集后经跳转页进播放器续播，
