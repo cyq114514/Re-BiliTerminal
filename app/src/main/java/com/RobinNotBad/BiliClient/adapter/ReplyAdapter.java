@@ -91,6 +91,10 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
     public boolean isDetail = false;
     public boolean isManager = false;
     public long count = -1;
+    /** 公开接口实际拿到的评论数（主楼 + 各主楼 childCount）；-1 表示尚未统计。 */
+    public long fetchedCount = -1;
+    /** B 站折叠、公开接口未下发的评论数；-1 表示尚未统计。 */
+    public long foldedCount = -1;
     /**
      * 从消息跳转进来时要高亮的子评论 rpid（-1 表示无）。
      *
@@ -123,6 +127,18 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
 
     public void setOnSortSwitchListener(OnItemClickListener listener) {
         this.listener = listener;
+    }
+
+    /**
+     * 加载到底后更新头部「共 X 条评论」后面的已获取/被折叠统计，并刷新头部行。
+     *
+     * <p>只做诚实说明，不尝试绕过折叠；调用方负责按一致口径算好 fetched / folded。
+     */
+    public void updateCountStats(long total, long fetched, long folded) {
+        if (total > 0) count = total;
+        fetchedCount = fetched;
+        foldedCount = folded;
+        if (replyList != null) notifyItemChanged(0);
     }
 
     /**
@@ -219,7 +235,11 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 writeReply.sort.setVisibility(View.VISIBLE);
                 writeReply.count_label.setVisibility(View.GONE);
             } else {
-                writeReply.count_label.setText("共" + count + "条评论");
+                String label = "共" + count + "条评论";
+                if (foldedCount > 0 && fetchedCount >= 0) {
+                    label += "，已获取" + fetchedCount + "条，被折叠" + foldedCount + "条";
+                }
+                writeReply.count_label.setText(label);
             }
             writeReply.sort.setText(sorts[Math.max(Math.min(sort, sorts.length - 1), 0)]);
             writeReply.sort.setOnClickListener(view -> {

@@ -68,8 +68,29 @@ public class FoldedReplyHintTest {
     @Test
     public void hintIsGatedBySwitchAndDoesNotBypassFolding() {
         String fragment = java("activity/reply/ReplyFragment.java");
-        assertTrue(fragment.contains("maybeShowFoldedHint"));
+        assertTrue(fragment.contains("showFoldedHintOnEnter"));
         assertTrue(fragment.contains("getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)"));
         assertTrue(fragment.contains("foldedHintShown"));
+        // 进入评论区首屏成功后立即弹窗（不等待加载到底）
+        String enterCall = "showFoldedHintOnEnter(finalResult.allCount);";
+        assertTrue(fragment.contains(enterCall));
+        int enterPos = fragment.indexOf(enterCall);
+        int endPos = fragment.indexOf("if (finalResult.isEnd()) {\r\n                            updateFoldedStats");
+        assertTrue("进入弹窗应在首屏回调中无条件触发，且独立于到底统计", enterPos > 0 && endPos > 0);
+        assertTrue(fragment.indexOf("setRefreshing(false);\r\n                        expandSeekChildRoot();") > enterPos);
+    }
+
+    @Test
+    public void headerShowsFetchedAndFoldedCounts() {
+        String adapter = java("adapter/ReplyAdapter.java");
+        assertTrue(adapter.contains("public long fetchedCount = -1;"));
+        assertTrue(adapter.contains("public long foldedCount = -1;"));
+        assertTrue(adapter.contains("updateCountStats"));
+        assertTrue(adapter.contains("\"，已获取\" + fetchedCount + \"条，被折叠\" + foldedCount + \"条\""));
+        String fragment = java("activity/reply/ReplyFragment.java");
+        assertTrue(fragment.contains("updateFoldedStats"));
+        assertTrue(fragment.contains("replyAdapter.updateCountStats(count, visible, folded)"));
+        // 精确统计在加载到底后更新，避免把尚未加载的评论误算成被折叠
+        assertTrue(fragment.contains("if (finalResult.isEnd())"));
     }
 }

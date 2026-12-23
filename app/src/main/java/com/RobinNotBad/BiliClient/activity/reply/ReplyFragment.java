@@ -389,7 +389,7 @@ public class ReplyFragment extends RefreshListFragment {
                             //isEnd/bottom 的写入收敛到主线程的世代守卫内：
                             //后台直接写会在新一代 refresh 重置之后到达，把新列表污染成"已到底"
                             if (finalEnd) {
-                                maybeShowFoldedHint(allCountSnapshot);
+                                updateFoldedStats(allCountSnapshot);
                                 isEnd = true;
                                 bottom = true;
                             }
@@ -409,7 +409,7 @@ public class ReplyFragment extends RefreshListFragment {
                     if (generation != loadGeneration) return;
                     this.pagination = finalCursor;
                     if (finalEnd) {
-                        maybeShowFoldedHint(allCountSnapshot);
+                        updateFoldedStats(allCountSnapshot);
                         isEnd = true;
                         bottom = true;
                     }
@@ -434,17 +434,33 @@ public class ReplyFragment extends RefreshListFragment {
     }
 
     /**
-     * 评论区到底时：若 B 站声明的评论总数明显大于本终端实际能拿到的评论数，
-     * 弹窗告知被折叠的评论数量与原因（A 方案：只做诚实提示，不尝试绕过折叠）。
+     * 进入评论区（首屏加载成功）后立即弹一次折叠说明弹窗。
+     *
+     * <p>A 方案：只做诚实提示，不逆向、不绕过 B 站折叠。进入瞬间只拿到首屏评论，
+     * 尚算不出「已获取 / 被折叠」的准确条数，因此这里只告知总数与折叠机制；
+     * 精确的已获取/被折叠条数由 {@link #updateFoldedStats(long)} 在加载到底后更新到头部。
+     */
+    private void showFoldedHintOnEnter(long allCount) {
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)) return;
+        if (foldedHintShown || seek > 0 || !isAdded()) return;
+        long total = allCount > 0 ? allCount : count;
+        if (total <= 0) return;
+        foldedHintShown = true;
+        String body = "该评论区显示共 " + total + " 条评论。B 站会折叠一部分评论，"
+                + "只在官方 App 里通过「展开更多评论」加载，这部分不会通过公开接口下发，"
+                + "因此本终端可见的条数可能少于总数。加载到底后，顶部会显示已获取与被折叠的具体条数。";
+        MsgUtil.showDialogWithWhy(getString(R.string.folded_reply_hint_title), body,
+                getString(R.string.folded_reply_hint_reason));
+    }
+
+    /**
+     * 评论区到底时：按「共 X 条评论，已获取 M 条，被折叠 N 条」如实更新头部统计。
      *
      * <p>all_count 含楼中楼与折叠评论；可见量按「主楼数 + 各主楼 childCount」估算，
      * 其中 childCount 是接口给出的楼中楼总数（即便终端只加载了预览回复）。
-     * 留 3 条容差，避免 B 站自身计数冗余误差导致误报。
      */
-    private void maybeShowFoldedHint(long allCount) {
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)) return;
-        if (foldedHintShown || seek > 0 || !isAdded()) return;
-        if (replyList == null || replyList.isEmpty()) return;
+    private void updateFoldedStats(long allCount) {
+        if (seek > 0 || replyList == null || replyList.isEmpty()) return;
         long total = allCount > 0 ? allCount : count;
         if (total <= 0) return;
         long visible = replyList.size();
@@ -452,12 +468,9 @@ public class ReplyFragment extends RefreshListFragment {
             if (r.childCount > 0) visible += r.childCount;
         }
         long folded = total - visible;
-        if (folded < 3) return;
-        foldedHintShown = true;
-        String body = "该评论区显示共 " + total + " 条评论，但公开接口仅返回了 " + visible
-                + " 条（含楼中楼），约 " + folded + " 条被 B 站折叠，未对第三方客户端开放。";
-        MsgUtil.showDialogWithWhy(getString(R.string.folded_reply_hint_title), body,
-                getString(R.string.folded_reply_hint_reason));
+        if (folded < 0) folded = 0;
+        count = (int) Math.min(Integer.MAX_VALUE, total);
+        if (replyAdapter != null) replyAdapter.updateCountStats(count, visible, folded);
     }
 
     /** 首屏失败留在评论页内，诊断信息只送日志和用户主动开启的详情页。 */
@@ -716,9 +729,6 @@ public class ReplyFragment extends RefreshListFragment {
                         replyList.addAll(unique);
                         //服务端还没返回的那几条本地评论补回顶部（见 mergeLocalReplies 注释）
                         mergeLocalReplies();
-                        if (finalResult.isEnd()) {
-                            maybeShowFoldedHint(finalResult.allCount);
-                        }
                         //仍然是空的、但头部说有 N 条：把这次请求的接口与返回原样抛给用户（开关打开时）
                         if (replyList.isEmpty() && count > 0) {
                             String detail = "评论区一条都没拉到，但接口说共有 " + count + " 条。\n\n"
@@ -747,6 +757,10 @@ public class ReplyFragment extends RefreshListFragment {
                             replyAdapter.sort = sort;   //排序口径可能刚被兜底切成时间排序，同步给适配器（按钮文案/行为）
                             replyAdapter.notifyDataSetChanged();
                         }
+                        if (finalResult.isEnd()) {
+                            updateFoldedStats(finalResult.allCount);
+                        }
+                        showFoldedHintOnEnter(finalResult.allCount);
                         setRefreshing(false);
                         expandSeekChildRoot();
                     });
