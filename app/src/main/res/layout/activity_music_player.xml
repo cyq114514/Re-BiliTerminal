@@ -177,6 +177,17 @@
             </LinearLayout>
 
             <TextView
+                android:id="@+id/btnFineGain"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="40dp"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center"
+                android:text="无极调音"
+                android:textColor="@color/textwhite"
+                android:textSize="13sp" />
+
+            <TextView
                 android:id="@+id/hintText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

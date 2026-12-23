@@ -43,6 +43,16 @@ a install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk |
 # Measure the actual recommendation → detail transition independently of card screenshots.
 # The legacy AVD additionally exercises the user-facing forced round setting at the same
 # dimensions as its square control; it is not a physical round-display test.
+# Only copy the live frame the instrumentation wrote on a focus failure (network-fenced test AVD).
+export_focus_frame() {
+    ((api == 30)) || return 0
+    local live="recommend-evidence/failed-$1-live.png" scale_arg="$2"
+    if a shell run-as "$app" cat "files/rec-focus-$scale_arg.png.b64" | tr -d '\r\n' | base64 -d > "$live.tmp" && [[ -s "$live.tmp" ]]; then
+        mv "$live.tmp" "$live"
+    else
+        rm -f "$live.tmp" # only our incomplete diagnostic
+    fi
+}
 shapes=("$shape")
 if [[ "$shape" == square ]]; then shapes+=(forced-round); fi
 for detail_shape in "${shapes[@]}"; do
@@ -53,9 +63,12 @@ for detail_shape in "${shapes[@]}"; do
         if ((api >= 21)); then a shell input keyevent 224; fi
         if ((api >= 26)); then a shell wm dismiss-keyguard; fi
         a shell am force-stop "$app"
-        a shell am instrument -w -e suite recommend-cards -e detailOnly yes -e scale "$scale" -e shape "$detail_shape" \
-            "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "recommend-evidence/detail-$detail_shape-$scale.txt"
-        grep -Fq "PASS recommendation cards SDK $api" "recommend-evidence/detail-$detail_shape-$scale.txt"
+        if ! a shell am instrument -w -e suite recommend-cards -e detailOnly yes -e scale "$scale" -e shape "$detail_shape" \
+            "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "recommend-evidence/detail-$detail_shape-$scale.txt" ||
+                ! grep -Fq "PASS recommendation cards SDK $api" "recommend-evidence/detail-$detail_shape-$scale.txt"; then
+            export_focus_frame "detail-$detail_shape-$scale" "$scale"
+            exit 1
+        fi
     done
 done
 # Restore the untouched layout acceptance test's clean install state after the focused test.
@@ -64,12 +77,13 @@ for scale in 100 150 180; do
     if ((api >= 21)); then a shell input keyevent 224; fi
     if ((api >= 26)); then a shell wm dismiss-keyguard; fi
     a shell am force-stop "$app"
-    a shell am instrument -w -e suite recommend-cards -e scale "$scale" -e shape "$shape" \
-        "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "recommend-evidence/result-$scale.txt"
-    if ! grep -Fq "PASS recommendation cards SDK $api" "recommend-evidence/result-$scale.txt"; then
+    if ! a shell am instrument -w -e suite recommend-cards -e scale "$scale" -e shape "$shape" \
+        "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "recommend-evidence/result-$scale.txt" ||
+            ! grep -Fq "PASS recommendation cards SDK $api" "recommend-evidence/result-$scale.txt"; then
         # This is the verified disposable, offline, empty-account AVD. Preserve the actual
         # compositor image when a system window obscures the recommendation screenshot.
-        a exec-out screencap -p > "recommend-evidence/failed-cards-$shape-$scale.png" || true
+        export_focus_frame "cards-$shape-$scale" "$scale"
+        a exec-out screencap -p > "recommend-evidence/after-exit-$shape-$scale.png" || true
         # Only allowlisted app/framework stack locations, no exception messages, URLs, or raw logcat.
         # A fatal exception from Android's main thread otherwise appears only as "Process crashed".
         if (( api >= 21 )); then

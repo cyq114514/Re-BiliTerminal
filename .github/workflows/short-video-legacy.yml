@@ -59,7 +59,7 @@ jobs:
           ram-size: 768M
           emulator-boot-timeout: 720
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: bash "$RUNNER_TEMP/media-check.sh"
+          script: bash scripts/ci-isolate-emulator.sh && bash "$RUNNER_TEMP/media-check.sh"
       - name: Save short-video instrumentation evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -2,8 +2,6 @@ package com.RobinNotBad.BiliClient.util;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.content.Context;
-import android.media.AudioManager;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,7 +19,7 @@ public final class RoundSystemVolume {
     /** 兼容旧引用：以前是 1% 一档，现在语义为"一档系统音量" */
     public static final float CROWN_AXIS_PER_PERCENT = CROWN_AXIS_PER_STEP;
 
-    /** 取不到 AudioManager 时的兜底档数（手表常见 15 档） */
+    /** 仅用于纯计算；不能把估算档数写进系统媒体音量。 */
     public static final int DEFAULT_MAX_LEVEL = 15;
 
     public interface OnGainChanged {
@@ -68,90 +66,37 @@ public final class RoundSystemVolume {
         return nextPercent(current, steps, DEFAULT_MAX_LEVEL);
     }
 
-    private static AudioManager audioManager() {
-        Context context = BiliTerminal.context;
-        if (context == null) return null;
-        try {
-            return (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    /** 系统媒体音量最大档位；取不到时用 {@link #DEFAULT_MAX_LEVEL} */
-    public static int maxLevel() {
-        AudioManager am = audioManager();
-        if (am == null) return DEFAULT_MAX_LEVEL;
-        try {
-            return Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-        } catch (Throwable t) {
-            return DEFAULT_MAX_LEVEL;
-        }
-    }
-
-    /** 系统媒体音量当前档位；取不到时返回 0 */
-    public static int currentLevel() {
-        AudioManager am = audioManager();
-        if (am == null) return 0;
-        try {
-            return Math.max(0, Math.min(maxLevel(), am.getStreamVolume(AudioManager.STREAM_MUSIC)));
-        } catch (Throwable t) {
-            return 0;
-        }
-    }
-
-    /** 系统媒体音量百分比 0~100 */
+    /** 系统媒体音量百分比，服务不可用返回 -1。 */
     public static int currentPercent() {
-        int max = maxLevel();
-        return Math.round(currentLevel() * 100f / max);
+        MediaStreamVolume volume = MediaStreamVolume.read(BiliTerminal.context);
+        return volume == null ? -1 : volume.percent();
     }
 
-    /** 系统媒体音量比例 0~1（兼容旧签名） */
-    public static float currentGain() {
-        return currentPercent() / 100f;
-    }
-
-    /** 把档位写进系统媒体音量，返回实际生效的百分比 */
-    public static int applyLevel(int level) {
-        AudioManager am = audioManager();
-        if (am == null) return -1;
-        int max = maxLevel();
-        int target = Math.max(0, Math.min(max, level));
-        try {
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
-            return currentPercent();
-        } catch (Throwable t) {
-            return -1;
-        }
-    }
-
-    /** 把百分比写进系统媒体音量 */
-    public static void applyPercent(int percent) {
-        int max = maxLevel();
-        applyLevel(Math.round(clampPercent(percent) * max / 100f));
-    }
-
-    /** 按表冠步数调系统音量档位，返回生效后的百分比；取不到 AudioManager 返回 -1 */
+    /** 表冠只按系统实际档数步进，读取失败时绝不从一个虚构的 0 档写回。 */
     public static int stepLevels(int steps) {
         if (steps == 0) return -1;
-        int next = currentLevel() + steps;
-        return applyLevel(next);
+        return VolumeKeyHelper.stepSystemVolume(BiliTerminal.context, steps);
     }
 
-    /** 只弹系统音量滑条，不需要回调 */
     public static Dialog show(Activity activity) {
-        return show(activity, "音量", currentGain(), null);
+        return show(activity, null);
     }
 
     public static Dialog show(Activity activity, final OnGainChanged cb) {
-        return show(activity, "音量", currentGain(), cb);
+        MediaStreamVolume volume = MediaStreamVolume.read(activity);
+        if (volume == null) return null;
+        return show(activity, "音量", volume.level, volume.max, cb);
     }
 
     public static Dialog show(Activity activity, String title, float gain, final OnGainChanged cb) {
+        MediaStreamVolume volume = MediaStreamVolume.read(activity);
+        if (volume == null) return null;
+        return show(activity, title, Math.round(clamp(gain) * volume.max), volume.max, cb);
+    }
+
+    private static Dialog show(Activity activity, String title, int start, int max, final OnGainChanged cb) {
         if (activity == null || activity.isFinishing()) return null;
-        final int max = maxLevel();
-        final int start = Math.round(clamp(gain) * max);
-        final int[] level = {Math.max(0, Math.min(max, start))};
+        final int[] level = {start};
 
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -172,13 +117,17 @@ public final class RoundSystemVolume {
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                level[0] = progress;
-                int percent = Math.round(progress * 100f / max);
-                value.setText(percent + "%");
-                if (fromUser) {
-                    applyLevel(progress);
-                    if (cb != null) cb.onGainChanged(percent / 100f);
+                if (!fromUser) return;
+                MediaStreamVolume from = MediaStreamVolume.read(activity);
+                MediaStreamVolume result = from == null ? null : from.apply(progress);
+                if (result == null) {
+                    seekBar.setProgress(level[0]); // leave the last confirmed value on screen
+                    return;
                 }
+                level[0] = result.level;
+                int percent = result.percent();
+                value.setText(percent + "%");
+                if (cb != null) cb.onGainChanged(percent / 100f);
             }
 
             @Override

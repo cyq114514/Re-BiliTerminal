@@ -5,7 +5,14 @@ import android.content.Context;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+
+import com.RobinNotBad.BiliClient.R;
 
 /**
  * 圆屏播放器（音乐播放 / 听音频）共用交互辅助：
@@ -55,6 +62,86 @@ public final class RoundPlayerUi {
     }
 
     private RoundPlayerUi() {
+    }
+
+    /**
+     * The page tabs stay outside the play column. On undersized round layouts the fixed title,
+     * seek row and 40dp tab reservation can leave the media row or volume buttons entirely
+     * clipped. Only then make the original rows touch-scrollable; ordinary layouts are untouched.
+     * No generic-motion listener: the Activity still gives the play-page crown to system volume.
+     */
+    public static void keepTinyAudioControlsReachable(View play, View volume, View cover) {
+        if (!(play instanceof LinearLayout) || volume == null || cover == null
+                || !(volume.getParent() instanceof LinearLayout) || !(cover.getParent() instanceof View)) return;
+        LinearLayout page = (LinearLayout) play, row = (LinearLayout) volume.getParent();
+        View transport = (View) cover.getParent();
+        if (row.getParent() != page || transport.getParent() != page || row.getChildCount() < 1) return;
+        page.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() {
+                if (!page.isShown() || page.getWidth() <= 0 || page.getHeight() <= 0) return;
+                page.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                float density = page.getResources().getDisplayMetrics().density;
+                boolean tight = page.getHeight() < 200f * density;
+                boolean clipped = row.getBottom() > page.getHeight() - page.getPaddingBottom()
+                        || volume.getLeft() < 0 || row.getChildAt(row.getChildCount()-1).getRight() > row.getWidth()
+                        || transport.getHeight() < Math.round(40f * density);
+                if (!tight || !clipped) return;
+                page.post(() -> {
+                    if (row.getParent() != page || transport.getParent() != page) return;
+                    LinearLayout body = new LinearLayout(page.getContext());
+                    body.setOrientation(LinearLayout.VERTICAL);
+                    body.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+                    body.setPadding(0, page.getPaddingTop(), 0, Math.round(4f * density));
+                    page.setPadding(page.getPaddingLeft(), 0, page.getPaddingRight(), page.getPaddingBottom());
+                    LinearLayout.LayoutParams band = (LinearLayout.LayoutParams) transport.getLayoutParams();
+                    band.weight = 0f;
+                    band.height = Math.max(Math.round(44f * density), cover.getLayoutParams().height);
+                    transport.setLayoutParams(band);
+                    int width = page.getWidth() - page.getPaddingLeft() - page.getPaddingRight();
+                    // Fixed 28dp side margins with 44dp keys otherwise leave "next" over
+                    // the play button centre at 240px/1.8x. Keep all three hit boxes disjoint.
+                    int slot = Math.min(Math.round(width * .80f / 3), Math.round(44f * density));
+                    int inset = Math.max(0, (width - 3 * slot) / 2);
+                    fitTransportKey(transport.findViewById(R.id.btnPrev), slot, inset, false);
+                    fitTransportKey(transport.findViewById(R.id.btnNext), slot, inset, true);
+                    View playButton = transport.findViewById(R.id.btnPlay);
+                    if (playButton != null) {
+                        ViewGroup.LayoutParams center = playButton.getLayoutParams();
+                        center.width = Math.min(center.width, slot);
+                        playButton.setLayoutParams(center);
+                    }
+                    LinearLayout.LayoutParams buttons = (LinearLayout.LayoutParams) row.getLayoutParams();
+                    // Keep the three icon centers within the central chord, not at x<0.
+                    buttons.width = Math.min(Math.round(width * .80f), row.getChildCount() * Math.round(44f * density));
+                    row.setLayoutParams(buttons);
+                    for (int i=0; i<row.getChildCount(); i++) {
+                        View button = row.getChildAt(i);
+                        LinearLayout.LayoutParams cell = (LinearLayout.LayoutParams) button.getLayoutParams();
+                        cell.width = 0; cell.weight = 1f;
+                        cell.setMarginStart(0); cell.setMarginEnd(0); cell.leftMargin = cell.rightMargin = 0;
+                        button.setLayoutParams(cell);
+                    }
+                    while (page.getChildCount() != 0) {
+                        View child = page.getChildAt(0);
+                        page.removeViewAt(0); body.addView(child);
+                    }
+                    ScrollView scroll = new ScrollView(page.getContext());
+                    scroll.setFillViewport(true);
+                    scroll.addView(body);
+                    page.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+                });
+            }
+        });
+    }
+
+    private static void fitTransportKey(View key, int width, int inset, boolean end) {
+        if (key == null || !(key.getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) key.getLayoutParams();
+        lp.width = width;
+        lp.setMarginStart(end ? 0 : inset);
+        lp.setMarginEnd(end ? inset : 0);
+        key.setLayoutParams(lp);
     }
 
     /**

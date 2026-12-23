@@ -1065,6 +1065,35 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void fingerUpAdvancesMoreListOnEitherSide() throws Exception {
+        Field overlay = QookieHudView.class.getDeclaredField("scrollOverlay");
+        Field offset = QookieHudView.class.getDeclaredField("moreScroll");
+        overlay.setAccessible(true);
+        offset.setAccessible(true);
+        float[] offsets = new float[2];
+        for (int side = 0; side < 2; side++) {
+            QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+            hud.setMoreSide(side);
+            hud.setMoreOpened(true);
+            int size = View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY);
+            hud.measure(size, size);
+            hud.layout(0, 0, 320, 320);
+            View strip = (View) overlay.get(hud);
+            sendVerticalTouch(strip, android.view.MotionEvent.ACTION_DOWN, 150, 0);
+            sendVerticalTouch(strip, android.view.MotionEvent.ACTION_MOVE, 70, 24);
+            sendVerticalTouch(strip, android.view.MotionEvent.ACTION_UP, 70, 40);
+            offsets[side] = offset.getFloat(hud);
+            assertTrue("Upward drag from the first slot must reveal later actions", offsets[side] > 0f);
+        }
+        assertEquals("Horizontal mirroring must not reverse a vertical drag", offsets[0], offsets[1], 0.001f);
+    }
+
+    private static void sendVerticalTouch(View v, int action, float y, long at) {
+        android.view.MotionEvent event = android.view.MotionEvent.obtain(0L, at, action, 5f, y, 0);
+        try { v.dispatchTouchEvent(event); } finally { event.recycle(); }
+    }
+
+    @Test
     public void moreSideLeftAngleMirror() {
         //右侧 angle 原样返回
         assertEquals(0f, QookieHudView.mirrorAngleIfLeft(0f, false), 0.001f);

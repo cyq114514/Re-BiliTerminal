@@ -68,6 +68,23 @@ public final class DashPlaybackProxy implements Closeable {
         return new DashPlaybackProxy(url, null, 0, null, null, true);
     }
 
+    /** Signed short-video URLs are already authorized. Never forward the account's session. */
+    public static DashPlaybackProxy shortMedia(String selected, List<String> alternatives) throws IOException {
+        return new DashPlaybackProxy(selected, null, 0, alternatives, null, true);
+    }
+
+    // Keep redirect destinations inside the same trusted HTTPS media policy as other playback.
+    // An explicit alternative selected from playurl is not permission for that host to pick new destinations.
+    static HttpUrl trustedRedirect(HttpUrl origin, String location) {
+        HttpUrl target = origin.resolve(location);
+        return target != null && target.isHttps() && NetWorkUtil.isBilibiliHost(target.host())
+                ? target : null;
+    }
+
+    java.util.Map<String, String> upstreamHeaders(HttpUrl origin) {
+        return anonymous ? PlayerApi.anonymousMediaHeaders() : PlayerApi.mediaHeadersFor(origin.toString());
+    }
+
     private DashPlaybackProxy(String video, String audio, long duration,
                               List<String> videos, List<String> audios, boolean anonymous) throws IOException {
         this.video = candidates(video, videos);
@@ -204,8 +221,7 @@ public final class DashPlaybackProxy implements Closeable {
                 if (server.isClosed()) return null;
                 Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
                 HttpTrace.tagRequest(request, traceChain, HttpTrace.TYPE_DASH);
-                java.util.Map<String, String> headers = anonymous ? PlayerApi.anonymousMediaHeaders()
-                        : PlayerApi.mediaHeadersFor(url.toString());
+                java.util.Map<String, String> headers = upstreamHeaders(url);
                 for (java.util.Map.Entry<String, String> h : headers.entrySet())
                     request.header(h.getKey(), h.getValue());
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
@@ -233,14 +249,8 @@ public final class DashPlaybackProxy implements Closeable {
                     Logu.w("ijk-proxy", track + " #" + i + " HTTP " + response.code());
                     String location = response.header("Location");
                     if (!response.isRedirect() || location == null) break;
-                    HttpUrl next = url.resolve(location);
-                    if (next == null || !next.isHttps()) break;
-                    // 官方 CDN（upos-sz-*.bilivideo.com）的 302 常落到第三方镜像域名
-                    // （如 zz10.yirujs.com）。旧逻辑要求跳转目标仍在 B 站白名单，导致这类
-                    // 官方备份的每一跳都被 break，所有候选一起失败 → 502 → IJK 报 -10000，
-                    // 表现为大面积短视频/单文件播不了。请求头统一由 mediaHeadersFor 按域决定：
-                    // 第三方域名不会携带登录 Cookie，只带 UA/Referer，跟随跳转不会泄露登录态。
-                    // 仍保留 https + hop<=3 的边界，防止明文降级与重定向环。
+                    HttpUrl next = trustedRedirect(url, location);
+                    if (next == null) break;
                     url = next;
                 } finally {
                     response.close();

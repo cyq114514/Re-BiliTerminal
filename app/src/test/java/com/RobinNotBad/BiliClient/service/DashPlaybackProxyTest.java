@@ -20,6 +20,44 @@ import static org.junit.Assert.assertEquals;
 
 @RunWith(RobolectricTestRunner.class)
 public class DashPlaybackProxyTest {
+    @Test public void shortMediaStaysAnonymousAndKeepsRangeOnSelectedBackup() throws Exception {
+        try (ServerSocket cdn = new ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1"))) {
+            cdn.setSoTimeout(5000);
+            FutureTask<Void> replies = new FutureTask<>(() -> {
+                respond(cdn, "/expired", -1);
+                respond(cdn, "/backup", 11);
+                return null;
+            });
+            Thread origin = new Thread(replies, "test-short-backup");
+            origin.setDaemon(true);
+            origin.start();
+            String base = "http://127.0.0.1:" + cdn.getLocalPort();
+            try (DashPlaybackProxy proxy = DashPlaybackProxy.shortMedia(base + "/expired",
+                    Collections.singletonList(base + "/backup"))) {
+                // Pure header construction: no external connection or account access is needed.
+                for (String url : new String[]{"https://upos-example.bilivideo.com/media",
+                        "https://mirror.example/media"}) {
+                    java.util.Map<String, String> headers = proxy.upstreamHeaders(okhttp3.HttpUrl.parse(url));
+                    org.junit.Assert.assertFalse(headers.containsKey("Cookie"));
+                    org.junit.Assert.assertFalse(headers.containsKey("Authorization"));
+                    assertEquals(com.RobinNotBad.BiliClient.util.NetWorkUtil.USER_AGENT_WEB, headers.get("User-Agent"));
+                    String expectedRef = com.RobinNotBad.BiliClient.api.PlayerApi.anonymousMediaHeaders().get("Referer");
+                    org.junit.Assert.assertNotNull(expectedRef);
+                    assertEquals(expectedRef, headers.get("Referer"));
+                }
+                assertTrack(proxy.url(), 11);
+                replies.get(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    @Test public void redirectsRemainRestrictedToTrustedHttps() {
+        okhttp3.HttpUrl origin = okhttp3.HttpUrl.parse("https://upos-example.bilivideo.com/media");
+        assertEquals(origin.resolve("/other"), DashPlaybackProxy.trustedRedirect(origin, "/other"));
+        org.junit.Assert.assertNull(DashPlaybackProxy.trustedRedirect(origin, "https://unlisted.example/media"));
+        org.junit.Assert.assertNull(DashPlaybackProxy.trustedRedirect(origin, "http://upos-example.bilivideo.com/media"));
+    }
+
     @Test public void bothTracksUseBackupAndKeepRangeWhenPrimaryFails() throws Exception {
         try (ServerSocket cdn = new ServerSocket()) {
             cdn.bind(new InetSocketAddress("127.0.0.1", 0));

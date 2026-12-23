@@ -1,0 +1,51 @@
+name: CI 2.0 advisory scope
+
+# Plan only. No production services, build/sign/deploy, privileges or required check.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-scope-advisory-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    name: Scope plan (advisory only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check candidate diff whitespace
+        id: whitespace
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git diff --check "$BASE_SHA" "$GITHUB_SHA" -- >/dev/null
+      - name: Check repository Markdown relative links (offline)
+        id: links
+        run: bash scripts/check-links.sh
+      - name: Test classification and exact-candidate handling
+        id: selftests
+        working-directory: scripts/ci_scope
+        run: python3 -B -m unittest -v test_plan.ScopeTests test_host_workflow.ValidatorTests
+      - name: Report planned suites (not executed)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          WHITESPACE_OUTCOME: ${{ steps.whitespace.outcome }}
+          LINKS_OUTCOME: ${{ steps.links.outcome }}
+          SELFTEST_OUTCOME: ${{ steps.selftests.outcome }}
+          SCOPE_OUTPUT: ${{ runner.temp }}/ci-scope-plan.json
+        run: python3 -B scripts/ci_scope/plan.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-scope-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-scope-plan.json
+          if-no-files-found: error
+          retention-days: 7

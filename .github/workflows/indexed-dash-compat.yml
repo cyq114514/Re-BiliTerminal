@@ -7,6 +7,10 @@ on:
       - '.github/workflows/indexed-dash-compat.yml'
       - 'scripts/dash-core-qa/**'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/service/**'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/activity/music/**'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/music/MusicPlayerActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/player/AudioPlayerActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/VolumeGainPanel.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/service/dash/**'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/model/Dash*'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.java'
@@ -82,7 +86,7 @@ jobs:
           arch: x86
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk
+          script: bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

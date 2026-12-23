@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.media.AudioManager;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -54,6 +53,7 @@ import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
 import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
+import com.RobinNotBad.BiliClient.util.MediaStreamVolume;
 import com.RobinNotBad.BiliClient.util.VolumeKeyHelper;
 import com.RobinNotBad.BiliClient.util.audio.AudioEffectPrefs;
 import com.RobinNotBad.BiliClient.util.audio.AudioEqPreset;
@@ -77,6 +77,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private TextView title, upName, tvPosition, tvDuration, tvQueueInfo;
     private SeekBar seekBar;
     private SeekBar volumeBar;
+    // SeekBar moves its thumb before delivering fromUser; never treat that position as confirmed.
+    private int confirmedVolumeLevel = -1;
     /** 音量键之间的百分比数字（用户反馈 2026-11-08：键和滑条挤一行会互相遮挡，拆成两行后补个读数） */
     private TextView volPercent;
     private TextView btnPlayMode;
@@ -89,7 +91,6 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 听歌音效入口：显示当前音效摘要，点击进音效页 */
     private TextView btnAudioEffect;
     private ImageButton btnPlay;
-    private AudioManager audioManager;
     /** 音量键：短按系统音量 ±1 档 + 提示，按住 600ms 弹无极调音（用户反馈 2026-11-07） */
     private VolumeKeyHelper volumeKeyHelper;
 
@@ -103,6 +104,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private RoundMorePage roundMorePage;
     /** 表冠调系统音量的临时浮层；播放器内部固定 100% */
     private RoundVolumeOverlay volumeOverlay;
+    private Dialog fineGainDialog;
     private final RoundPlayerUi.CrownSteps crownSteps = new RoundPlayerUi.CrownSteps();
     private int roundLyricOffset = 0;
     private long roundLyricManualUntil = 0L;
@@ -313,74 +315,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         findViewById(R.id.btnNext).setOnClickListener(v -> AudioPlayerService.next(this));
         btnPlay.setOnClickListener(v -> AudioPlayerService.toggle(this));
 
-        //系统音量（1.3.2 反馈：听歌时要能调音量）：手表/点读笔没有音量键，给一条应用内音量条
-        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        volumeBar = findViewById(R.id.volumeBar);
-        if (audioManager != null && volumeBar != null) {
-            //进页面读一次系统音量：AudioService 已经挂掉/正在重启时这几个调用会抛
-            //DeadSystemException 或 Parcel 读取 NPE（线上 M9U 8.1、PRO 6 7.1.1 各 1 条），
-            //读不到就先让滑条保持布局里的默认值，不影响播放
-            try {
-                volumeBar.setMax(audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-                volumeBar.setProgress(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC));
-            } catch (Throwable t) {
-                Logu.e("audio", "读取系统音量失败: " + t);
-            }
-            volumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                    if (!fromUser || audioManager == null) return;
-                    try {
-                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0);
-                    } catch (Throwable t) {
-                        Logu.e("audio", "设置系统音量失败: " + t);
-                    }
-                }
-
-                @Override public void onStartTrackingTouch(SeekBar bar) { }
-                @Override public void onStopTrackingTouch(SeekBar bar) { }
-            });
-            if (android.os.Build.VERSION.SDK_INT >= 21) {
-                android.content.res.ColorStateList primary =
-                        android.content.res.ColorStateList.valueOf(ThemeManager.getPrimary());
-                volumeBar.setProgressTintList(primary);
-                volumeBar.setThumbTintList(primary);
-            }
-        }
-
-        //单独的音量键（用户反馈 2026-11-07）：单击减/加一档，长按弹无极调音
-        volPercent = findViewById(R.id.volPercent);
-        syncVolumeUi();
-        View volDown = findViewById(R.id.volDown);
-        View volUp = findViewById(R.id.volUp);
-        if (volDown != null) {
-            volDown.setOnClickListener(v -> stepSystemVolumeUi(-1));
-            volDown.setOnLongClickListener(v -> {
-                VolumeGainPanel.show(AudioPlayerActivity.this, gain -> AudioPlayerService.setGain(AudioPlayerActivity.this, gain));
-                return true;
-            });
-        }
-        if (volUp != null) {
-            volUp.setOnClickListener(v -> stepSystemVolumeUi(1));
-            volUp.setOnLongClickListener(v -> {
-                VolumeGainPanel.show(AudioPlayerActivity.this, gain -> AudioPlayerService.setGain(AudioPlayerActivity.this, gain));
-                return true;
-            });
-        }
-
-        //音量键（用户反馈 2026-11-07）：短按系统音量 ±1 档 + 提示，按住 600ms 弹无极调音，
-        //与播放页、短视频是同一套实现
-        volumeKeyHelper = new VolumeKeyHelper(this, new VolumeKeyHelper.Host() {
-            @Override
-            public void showVolumePercent(int percent) {
-                MsgUtil.showMsg("音量：" + percent + "%");
-            }
-
-            @Override
-            public void showVolumePanel() {
-                VolumeGainPanel.show(AudioPlayerActivity.this, gain -> AudioPlayerService.setGain(AudioPlayerActivity.this, gain));
-            }
-        });
+        bindVolumeControls();
 
         //播放模式（1.3.2 反馈）：点击在 列表循环→单曲循环→随机 间轮换，立即存档并生效
         btnPlayMode = findViewById(R.id.btnPlayMode);
@@ -531,7 +466,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         //定时关闭的剩余时间：refreshUi 每秒跑一次，倒计时靠这里刷新
         //（漏了这一步会导致设了定时后按钮仍显示「定时关闭」，看起来像没生效）
         updateSleepTimerText();
-        if (audioManager != null && volumeBar != null && !volumeBar.isPressed())
+        if (volumeBar != null && (!volumeBar.isEnabled() || !volumeBar.isPressed()))
             syncVolumeUi();
 
         String folder = AudioQueue.get().getFolderName();
@@ -917,7 +852,79 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         return result;
     }
 
+    private void bindVolumeControls() {
+        //系统音量（1.3.2 反馈：听歌时要能调音量）：手表/点读笔没有音量键，给一条应用内音量条
+        volumeBar = findViewById(R.id.volumeBar);
+        if (volumeBar != null) {
+            volumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                    if (!fromUser) return;
+                    MediaStreamVolume from = MediaStreamVolume.read(AudioPlayerActivity.this);
+                    if (from != null) {
+                        confirmedVolumeLevel = from.level;
+                        MediaStreamVolume result = from.apply(progress);
+                        if (result != null) {
+                            confirmedVolumeLevel = result.level;
+                            return;
+                        }
+                    }
+                    syncVolumeUi(); // Re-read, or roll the thumb back without another write.
+                }
+
+                @Override public void onStartTrackingTouch(SeekBar bar) { }
+                @Override public void onStopTrackingTouch(SeekBar bar) { }
+            });
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                android.content.res.ColorStateList primary =
+                        android.content.res.ColorStateList.valueOf(ThemeManager.getPrimary());
+                volumeBar.setProgressTintList(primary);
+                volumeBar.setThumbTintList(primary);
+            }
+        }
+
+        //单独的音量键（用户反馈 2026-11-07）：单击减/加一档，长按弹无极调音
+        volPercent = findViewById(R.id.volPercent);
+        syncVolumeUi();
+        View volDown = findViewById(R.id.volDown);
+        View volUp = findViewById(R.id.volUp);
+        if (volDown != null) {
+            volDown.setOnClickListener(v -> stepSystemVolumeUi(-1));
+            volDown.setOnLongClickListener(v -> {
+                showFineGain();
+                return true;
+            });
+        }
+        if (volUp != null) {
+            volUp.setOnClickListener(v -> stepSystemVolumeUi(1));
+            volUp.setOnLongClickListener(v -> {
+                showFineGain();
+                return true;
+            });
+        }
+
+        //音量键（用户反馈 2026-11-07）：短按系统音量 ±1 档 + 提示，按住 600ms 弹无极调音，
+        //与播放页、短视频是同一套实现
+        volumeKeyHelper = new VolumeKeyHelper(this, new VolumeKeyHelper.Host() {
+            @Override
+            public void showVolumePercent(int percent) {
+                MsgUtil.showMsg("音量：" + percent + "%");
+            }
+
+            @Override
+            public void showVolumePanel() {
+                showFineGain();
+            }
+        });
+    }
+
     /** 界面上的音量键：调一档系统音量，滑条与百分比跟着同步 */
+    private void showFineGain() {
+        if (fineGainDialog == null || !fineGainDialog.isShowing()) {
+            fineGainDialog = VolumeGainPanel.showFine(this, gain -> AudioPlayerService.setGain(this, gain));
+        }
+    }
+
     private void stepSystemVolumeUi(int dir) {
         int percent = VolumeKeyHelper.stepSystemVolume(this, dir);
         if (percent < 0) return;
@@ -925,28 +932,18 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         MsgUtil.showMsg("音量：" + percent + "%");
     }
 
-    /**
-     * 把系统音量同步到滑条与按钮之间的百分比文字（硬件音量键改动也会跟到）。
-     *
-     * <p>本方法被 {@code refreshUi()} 每秒调用一次，而 AudioService 一旦挂掉或正在重启，
-     * {@link AudioManager#getStreamVolume} 会抛 {@code DeadSystemException}（包成 RuntimeException）
-     * 或 Parcel 读取的 NPE——线上 M9U 8.1 / PRO 6 7.1.1 各 1 条。这类异常每轮都会复现，
-     * 不接住就是"打开听歌页每秒崩一次"。读不到就跳过这一轮，界面保持上一次的值。
-     */
+    /** Service failure leaves playback alone; a later refresh re-enables the slider. */
     private void syncVolumeUi() {
-        if (audioManager == null) return;
-        int max;
-        int now;
-        try {
-            max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            now = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-        } catch (Throwable t) {
-            Logu.w("audio", "同步系统音量失败，本轮跳过: " + t);
-            return;
+        MediaStreamVolume volume = MediaStreamVolume.read(this);
+        if (volumeBar != null) {
+            volumeBar.setEnabled(volume != null);
+            if (volume != null) {
+                confirmedVolumeLevel = volume.level;
+                volumeBar.setMax(volume.max);
+            }
+            if (confirmedVolumeLevel >= 0) volumeBar.setProgress(confirmedVolumeLevel);
         }
-        if (volumeBar != null) volumeBar.setProgress(now);
-        if (volPercent != null)
-            volPercent.setText((max > 0 ? Math.round(now * 100f / max) : 0) + "%");
+        if (volPercent != null) volPercent.setText(volume == null ? "—" : volume.percent() + "%");
     }
 
     // ---------------------------------------------------------------- 锁屏模式（R6）
@@ -1208,6 +1205,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     @Override
     protected void onDestroy() {
+        if (fineGainDialog != null) fineGainDialog.dismiss();
         if (fastLoadTip != null) {
             fastLoadTip.dismiss();
             fastLoadTip = null;
@@ -1257,8 +1255,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         View volumeRoot = findViewById(R.id.volumeOverlay);
         if (volumeRoot != null) volumeOverlay = new RoundVolumeOverlay(this, volumeRoot);
         applyRoundCoverSize();
-        //音量按钮打开系统媒体音量面板；软件内部固定 100%
-        if (btnVolume != null) btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
+        RoundPlayerUi.keepTinyAudioControlsReachable(pagePlay, btnVolume, findViewById(R.id.coverCard));
+        //短按打开系统媒体音量；长按进入保存的独立软件增益
+        if (btnVolume != null) {
+            btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
+            btnVolume.setOnLongClickListener(v -> { showFineGain(); return true; });
+        }
         if (btnMore != null) btnMore.setOnClickListener(v -> showRoundMoreMenu());
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
         if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
@@ -1329,6 +1331,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             setRoundPage(0);
             startActivity(new Intent(this, AudioEffectActivity.class));
         }));
+        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "无极调音",
+                Math.round(VolumeGainPanel.currentGain() * 100f) + "%", () -> {
+                    setRoundPage(0);
+                    showFineGain();
+                }));
         items.add(new RoundMorePage.Item(R.drawable.icon_round_more_timer, "定时关闭", () -> {
             setRoundPage(0);
             showSleepTimerDialog();
@@ -1383,7 +1390,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RoundPlayerUi.CrownTarget.VOLUME);
         if (steps == 0) return;
         int percent = com.RobinNotBad.BiliClient.util.RoundSystemVolume.stepLevels(steps);
-        if (percent < 0) percent = com.RobinNotBad.BiliClient.util.RoundSystemVolume.currentPercent();
+        if (percent < 0) return;
         if (volumeOverlay != null) volumeOverlay.onSteps(steps, percent);
     }
 
