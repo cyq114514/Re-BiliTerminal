@@ -1,0 +1,57 @@
+# Temporary branch only. This workflow and its comparison script must NOT be merged into main.
+name: "QA only: baseline vs candidate full app lint (#211)"
+on:
+  push:
+    branches: ['qa/lint-diagnosis-211-*']
+permissions:
+  contents: read
+concurrency:
+  group: one-off-lint-211-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  diagnostic:
+    if: github.event.repository.full_name == 'cyq114514/Re-BiliTerminal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      EXPECTED_MAIN: b67f6e3e4e8ba126a26345a4be2b5d472ce0c6df
+      EXPECTED_PRODUCT_TREE: 856a288b5e3ee114d1950b217a74ed37385aadd2
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: harness, fetch-depth: 2, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {path: baseline, ref: main, persist-credentials: false}
+      - name: Reject stale main or a non-diagnostic child of the product candidate
+        run: |
+          set -euo pipefail
+          test "$(git -C harness rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C baseline rev-parse HEAD)" = "$EXPECTED_MAIN"
+          test "$(git -C harness rev-parse 'HEAD^1^{tree}')" = "$EXPECTED_PRODUCT_TREE"
+          test "$(git -C harness cat-file -p HEAD | grep -c '^parent ')" = 1
+          test "$(git -C harness diff --name-only HEAD^1 HEAD -- | LC_ALL=C sort)" = "$(printf '%s\n' .github/workflows/qa211-lint-diagnosis.yml scripts/qa211-lint/compare.py)"
+          git -C harness worktree add --detach "$GITHUB_WORKSPACE/candidate" HEAD^1
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - name: Measure both clean checkouts with identical unmodified Gradle invocation
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          bash harness/scripts/ci-prepare-sdk.sh
+          for lane in baseline candidate; do
+            mkdir "evidence/$lane"
+            report=app/build/reports/lint-results-debug.xml
+            test ! -e "$lane/$report"
+            git -C "$lane" show -s --format='%H %T %P' >"evidence/$lane/subject.txt"
+            code=0
+            (cd "$lane" && ./gradlew :app:lintDebug) || code=$?
+            printf '%s\n' "$code" >"evidence/$lane/gradle.exit"
+            if [[ -s "$lane/$report" ]]; then cp "$lane/$report" "evidence/$lane/lint.xml"; fi
+          done
+          python3 -B harness/scripts/qa211-lint/compare.py evidence | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: qa211-lint-measurement-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
