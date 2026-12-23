@@ -14,6 +14,8 @@ import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 
+import java.util.Locale;
+
 /**
  * 圆屏播放器（音乐播放 / 听音频）共用交互辅助：
  * 表冠/按钮调系统媒体音量、音量弹窗、圆屏轻提示浮层。
@@ -90,6 +92,20 @@ public final class RoundPlayerUi {
         public float remainder() {
             return remainder;
         }
+    }
+
+    /** 毫秒转 mm:ss，与播放器进度时间显示保持一致。 */
+    public static String formatTime(int ms) {
+        int totalSec = Math.max(ms, 0) / 1000;
+        return String.format(Locale.US, "%d:%02d", totalSec / 60, totalSec % 60);
+    }
+
+    /**
+     * 圆屏拖动进度条时的轻提示文案：有总时长显示「当前 / 总时长」，未知总时长只显示当前时间。
+     */
+    public static String seekHintText(int progressMs, int durationMs) {
+        String current = formatTime(progressMs);
+        return durationMs > 0 ? current + " / " + formatTime(durationMs) : current;
     }
 
     private RoundPlayerUi() {

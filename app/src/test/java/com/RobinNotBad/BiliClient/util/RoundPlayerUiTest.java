@@ -96,4 +96,14 @@ public class RoundPlayerUiTest {
         swipe.reset();
         assertEquals(1, swipe.take(step, 1f));
     }
+
+    @Test
+    public void seekHintShowsCurrentTimeAndDuration() {
+        assertEquals("0:00", RoundPlayerUi.formatTime(0));
+        assertEquals("1:23", RoundPlayerUi.formatTime(83_000));
+        assertEquals("0:00", RoundPlayerUi.formatTime(-60_000));
+        assertEquals("1:23 / 3:45", RoundPlayerUi.seekHintText(83_000, 225_000));
+        assertEquals("1:23", RoundPlayerUi.seekHintText(83_000, 0));
+        assertEquals("1:23", RoundPlayerUi.seekHintText(83_000, -1));
+    }
 }

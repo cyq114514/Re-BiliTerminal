@@ -367,12 +367,17 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                if (fromUser) tvPosition.setText(formatTime(progress));
+                if (fromUser) {
+                    tvPosition.setText(formatTime(progress));
+                    //圆屏布局把 tvPosition 藏成 1dp 占位，拖动时改用轻提示浮层显示时间
+                    if (roundMode) showRoundSeekHint(progress);
+                }
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar bar) {
                 dragging = true;
+                if (roundMode) showRoundSeekHint(bar.getProgress());
             }
 
             @Override
@@ -1626,8 +1631,13 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricLine.setText(sb);
     }
 
+    /** 圆屏拖动进度条时显示目标时间（连续拖动会重置 1.2 秒淡出计时，松手后短暂停留） */
+    private void showRoundSeekHint(int progressMs) {
+        if (crownHint == null || seekBar == null) return;
+        RoundPlayerUi.showHint(crownHint, RoundPlayerUi.seekHintText(progressMs, seekBar.getMax()));
+    }
+
     private static String formatTime(int ms) {
-        int totalSec = Math.max(ms, 0) / 1000;
-        return String.format(Locale.US, "%d:%02d", totalSec / 60, totalSec % 60);
+        return RoundPlayerUi.formatTime(ms);
     }
 }
