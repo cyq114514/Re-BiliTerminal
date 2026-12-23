@@ -5,7 +5,15 @@ trap 'echo "::error::settings harness failed at line $LINENO (API ${api:-unset},
 api=${1:?API}; shape=${2:?shape}
 case "$api/$shape" in 19/legacy-square|21/phone|28/round|30/square) ;; *) exit 2;; esac
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
-device() { timeout 150s adb -e "$@"; }
+# When the job starts a Wear guest on a non-default port, reuse its serial
+# for the guard and ALL later package/fixture commands (never switch to -e).
+if [[ $api/$shape == 28/round ]]; then
+    export ANDROID_SERIAL=emulator-5556  # Port owned by this workflow's manual Wear AVD.
+else
+    serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
+fi
+bash scripts/ci-isolate-emulator.sh
+device() { timeout 150s adb -s "$ANDROID_SERIAL" "$@"; }
 prop() { device shell getprop "$1" | tr -d '\r'; }
 [[ "$(prop ro.kernel.qemu)" == 1 || "$(prop ro.boot.qemu)" == 1 ]]
 [[ "$(prop ro.build.version.sdk)" == "$api" ]]
