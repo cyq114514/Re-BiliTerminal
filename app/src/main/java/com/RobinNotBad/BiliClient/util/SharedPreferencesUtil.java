@@ -98,6 +98,8 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_QOOKIE_CAP_ACTION = "player_qookie_cap_action";
     /** qookie 按钮背景透明度 0~100（默认 100） */
     public static final String PLAYER_QOOKIE_BG_ALPHA = "player_qookie_bg_alpha";
+    /** qookie 圆盘按钮所在轨道半径（图纸单位，圆屏半径 175）；默认 148，允许 130~150。 */
+    public static final String PLAYER_QOOKIE_ORBIT_RADIUS = "player_qookie_orbit_radius";
     /** Qookie 普通态按钮图标用主题色（默认）还是纯白。 */
     public static final String PLAYER_QOOKIE_ICON_FOLLOW_THEME = "player_qookie_icon_follow_theme";
     /**
@@ -165,6 +167,8 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_MENU_LABEL_SP = "qookie_menu_label_sp";
     /** A2：qookie 菜单名称所在轨道相对按钮环的外扩距离(dp/设计域)，可为负(内移)。默认 12。 */
     public static final String QOOKIE_MENU_LABEL_RADIUS = "qookie_menu_label_radius";
+    /** qookie 主菜单按钮所在轨道半径（图纸单位，圆屏半径 175）；默认 111，允许 95~135。 */
+    public static final String QOOKIE_MENU_BUTTON_RING = "qookie_menu_button_ring";
     /** A5：表冠滚动菜单模式：0=关(默认) / 1=滚动按钮(移动高亮) / 2=翻页。 */
     public static final String QOOKIE_MENU_CROWN_MODE = "qookie_menu_crown_mode";
     public static final String QOOKIE_COVER_CARD_STYLE = "qookie_cover_card_style";
@@ -276,6 +280,8 @@ public class SharedPreferencesUtil {
     public static final String REPLY_LONG_CLICK_MENU = "reply_long_click_menu";
     /** 评论区：到底时若 B 站折叠了部分评论，弹窗提示折叠数量与原因（默认开） */
     public static final String FOLDED_REPLY_HINT = "folded_reply_hint";
+    /** 折叠评论提示弹窗是否已全局弹过一次（默认 false；只弹一次，之后不再弹窗，头部统计仍在） */
+    public static final String FOLDED_REPLY_HINT_SEEN = "folded_reply_hint_seen";
     /** 网络从断开恢复时弹提示并刷新当前页面（默认开）（偏好设置） */
     public static final String REFIX_NETWORK_RESTORE_TOAST = "refix_network_restore_toast";
     /** 消息页展示模式：0 = 14 大列表 / 1 = 22 小列表 / 2 = 41 小图标（界面设置） */

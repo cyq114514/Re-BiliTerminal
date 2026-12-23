@@ -83,6 +83,11 @@ public class FoldedReplyHintTest {
         assertTrue(fragment.contains("showFoldedHintOnEnter"));
         assertTrue(fragment.contains("getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)"));
         assertTrue(fragment.contains("foldedHintShown"));
+        // 全局只弹一次：用持久标记拦截，弹过后任何评论区都不再弹窗
+        assertTrue(fragment.contains("getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT_SEEN, false)"));
+        assertTrue(fragment.contains("putBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT_SEEN, true);"));
+        String sp = java("util/SharedPreferencesUtil.java");
+        assertTrue(sp.contains("FOLDED_REPLY_HINT_SEEN = \"folded_reply_hint_seen\""));
         // 首屏到底时立即统计并弹窗；未到底时自动补齐公开分页，立即算出准确折叠数
         assertTrue(fragment.contains("showFoldedHintOnEnter(finalResult.allCount, true);"));
         assertTrue(fragment.contains("autoProbeFoldedCount(finalResult.allCount, generation);"));

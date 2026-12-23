@@ -56,6 +56,7 @@ public final class SettingSchema {
                 SharedPreferencesUtil.API_ERROR_DETAIL, "dev_download_old", "dev_http_trace", "dev_log_file",
                 "dev_logd", "dev_logi", "dev_logv", "dev_player_rotate_software", "diag_readback",
                 "download_summary_failures", "fav_single", SharedPreferencesUtil.FOLDED_REPLY_HINT,
+                SharedPreferencesUtil.FOLDED_REPLY_HINT_SEEN,
                 SharedPreferencesUtil.FOLLOW_GROUP_MODE,
                 SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE_ENABLE, SharedPreferencesUtil.HOME_LONG_PRESS_MENU,
                 "image_no_load_onscroll", "image_request_jpg", "live_by_guest",
@@ -104,6 +105,8 @@ public final class SettingSchema {
         number(ThemeManager.KEY_AMBIENT_PLACEMENT, 0, 0, 5);
         number(SharedPreferencesUtil.PLAYER_UI_STYLE, 0, 0, 2);
         number(SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA, 100, 0, 100);
+        number(SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS, 148f, 130, 150);
+        number(SharedPreferencesUtil.QOOKIE_MENU_BUTTON_RING, 111f, 95, 135);
         number(SharedPreferencesUtil.PLAYER_QOOKIE_MORE_SIDE, 0, 0, 1);
         number(SharedPreferencesUtil.PLAYER_DEFAULT_ZOOM, 1f, 1, 5);
         number(SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE, 0, 0, 2);

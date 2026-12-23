@@ -86,6 +86,9 @@ public class SettingQookiePlayerActivity extends GroupedSettingsActivity {
                 String.valueOf(QookieHudView.CAP_EXIT), new String[]{"无", "退出", "视频详细信息"}));
         list.add(new SettingSection("input_int", "按钮背景透明度", SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA,
                 "0~100，100=完全不透明，0=全透明；改后重进播放页生效", "100"));
+        //本轮：按钮所在轨道半径可调（图纸单位，圆屏半径 175），过小挤中心、过大越出圆屏，夹取 130~150
+        list.add(new SettingSection("input_float", "按钮轨道半径", SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS,
+                "圆盘按钮所在轨道半径（图纸单位，圆屏半径 175）；默认 148，允许 130~150，超出自动夹取；改后重进播放页生效", "148"));
         list.add(new SettingSection("switch", "图标颜色随主题色", SharedPreferencesUtil.PLAYER_QOOKIE_ICON_FOLLOW_THEME,
                 "开启=图标用主题色；关闭=白色。改后重进播放页生效", "true"));
 

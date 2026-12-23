@@ -382,13 +382,31 @@ public class WheelMenuViewTest {
     }
 
     @Test
-    public void labelOffsetsAreSymmetricOnRing() {
-        // 8 个名称中心到圆心的距离一致，保证沿环均匀排布
-        float r0 = (float) Math.hypot(WheelMenuView.labelOffset(0, 0)[0], WheelMenuView.labelOffset(0, 0)[1]);
-        for (int i = 1; i < WheelMenuView.BUTTON_COUNT; i++) {
-            float[] o = WheelMenuView.labelOffset(i, 0);
-            assertEquals("名称应均匀分布在环上", r0, (float) Math.hypot(o[0], o[1]), 0.01f);
+    public void labelsSitDirectlyBelowEachIcon() {
+        // 本轮：名称固定在图标正下方（x 跟随按钮中心，y = 按钮中心 + 按钮半径 + 外扩）
+        float ring = WheelMenuView.BUTTON_RING;
+        for (int i = 0; i < WheelMenuView.BUTTON_COUNT; i++) {
+            float[] off = WheelMenuView.labelOffset(i, WheelMenuView.STYLE_WHEEL);
+            double a = Math.toRadians(WheelMenuView.START_ANGLE + i * WheelMenuView.STEP_ANGLE);
+            float bx = (float) (ring * Math.cos(a));
+            float by = (float) (ring * Math.sin(a));
+            assertEquals("名称应与按钮同列(x) i=" + i, bx, off[0], 0.01f);
+            assertEquals("名称应落在按钮正下方 i=" + i,
+                    by + WheelMenuView.BUTTON_R + WheelMenuView.LABEL_GAP_OUT, off[1], 0.01f);
         }
+    }
+
+    @Test
+    public void labelOffsetsAreMirroredAboutVerticalAxis() {
+        // 左右镜像对称：i 与 8-i 同高、x 相反，顶部/底部落在竖轴上
+        for (int i = 1; i < WheelMenuView.BUTTON_COUNT; i++) {
+            float[] a = WheelMenuView.labelOffset(i, 0);
+            float[] b = WheelMenuView.labelOffset((WheelMenuView.BUTTON_COUNT - i) % WheelMenuView.BUTTON_COUNT, 0);
+            assertEquals("左右镜像名称应同高", a[1], b[1], 0.01f);
+            assertEquals("左右镜像名称 x 应相反", -a[0], b[0], 0.01f);
+        }
+        assertEquals(0f, WheelMenuView.labelOffset(0, 0)[0], 0.01f);
+        assertEquals(0f, WheelMenuView.labelOffset(4, 0)[0], 0.01f);
     }
 
     @Test
@@ -498,15 +516,48 @@ public class WheelMenuViewTest {
 
     @Test
     public void customLabelRadiusKeepsGeometry() {
-        //自定义轨道外扩后，名称仍不压按钮、不越出屏幕（用极值夹取后的范围验证）
+        //自定义外扩后，名称仍紧贴图标下方、不压按钮、不越出圆屏（用极值夹取后的范围验证）
         for (float gap : new float[]{WheelMenuView.LABEL_RADIUS_MIN, WheelMenuView.LABEL_RADIUS_MAX}) {
-            float[] off = WheelMenuView.labelOffset(0, WheelMenuView.STYLE_WHEEL, gap);
-            float inner = (float) Math.hypot(off[0], off[1]) - WheelMenuView.LABEL_H / 2f;
-            assertTrue("名称不应压中心关闭键", inner > WheelMenuView.CANCEL_R);
-            float corner = (float) Math.hypot(Math.abs(off[0]) + WheelMenuView.LABEL_MAX_W / 2f,
-                    Math.abs(off[1]) + WheelMenuView.LABEL_H / 2f);
-            assertTrue("名称不应越出圆屏", corner < WheelMenuView.R_OUT);
+            for (int i = 0; i < WheelMenuView.BUTTON_COUNT; i++) {
+                float[] off = WheelMenuView.labelOffset(i, WheelMenuView.STYLE_WHEEL, gap);
+                double a = Math.toRadians(WheelMenuView.START_ANGLE + i * WheelMenuView.STEP_ANGLE);
+                float bx = (float) (WheelMenuView.BUTTON_RING * Math.cos(a));
+                float by = (float) (WheelMenuView.BUTTON_RING * Math.sin(a));
+                assertEquals("名称应与按钮同列(x)", bx, off[0], 0.01f);
+                assertEquals("名称应落在按钮正下方", by + WheelMenuView.BUTTON_R + gap, off[1], 0.01f);
+                float inner = (float) Math.hypot(off[0], off[1]) - WheelMenuView.LABEL_H / 2f;
+                assertTrue("名称不应压中心关闭键", inner > WheelMenuView.CANCEL_BUTTON_R);
+                float corner = (float) Math.hypot(Math.abs(off[0]) + WheelMenuView.LABEL_MAX_W / 2f,
+                        Math.abs(off[1]) + WheelMenuView.LABEL_H / 2f);
+                assertTrue("名称应留在圆屏内", corner < WheelMenuView.R_OUT);
+            }
         }
+    }
+
+    @Test
+    public void buttonRingClampedAndAppliesToGeometry() {
+        assertEquals(WheelMenuView.BUTTON_RING_MIN, WheelMenuView.clampButtonRing(1f), 0f);
+        assertEquals(WheelMenuView.BUTTON_RING_MAX, WheelMenuView.clampButtonRing(999f), 0f);
+        assertEquals(WheelMenuView.BUTTON_RING_DEFAULT, WheelMenuView.clampButtonRing(Float.NaN), 0f);
+        WheelMenuView v = viewWith(440, new ArrayList<>());
+        assertEquals(WheelMenuView.BUTTON_RING_DEFAULT, v.getButtonRing(), 0f);
+        v.setButtonRing(120f);
+        assertEquals(120f, v.getButtonRing(), 0f);
+        v.setButtonRing(500f);
+        assertEquals(WheelMenuView.BUTTON_RING_MAX, v.getButtonRing(), 0f);
+        // 改半径后命中跟随新轨道
+        WheelMenuView v2 = viewWith(440, new ArrayList<>());
+        v2.setButtonRing(130f);
+        float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
+        float c = WheelMenuView.CENTER;
+        double a = Math.toRadians(WheelMenuView.START_ANGLE);
+        assertEquals("新轨道上的按钮应命中", 0,
+                v2.hitTest(c + (float) (130f * Math.cos(a)) * s, c + (float) (130f * Math.sin(a)) * s));
+        // 极值半径下按钮不越出圆屏、不压中心关闭键
+        assertTrue("最大轨道按钮不得越出圆屏",
+                WheelMenuView.BUTTON_RING_MAX + WheelMenuView.BUTTON_R < WheelMenuView.R_OUT);
+        assertTrue("最小轨道按钮不得压中心",
+                WheelMenuView.BUTTON_RING_MIN - WheelMenuView.BUTTON_R > WheelMenuView.CANCEL_R);
     }
 
     // —— A3：名称低图层，先于按钮绘制 ——

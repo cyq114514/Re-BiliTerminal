@@ -481,6 +481,9 @@ public class MenuActivity extends BaseActivity {
                 SharedPreferencesUtil.QOOKIE_MENU_LABEL_SP, WheelMenuView.LABEL_SP_DEFAULT));
         wheelMenu.setLabelRadius(SharedPreferencesUtil.getFloat(
                 SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS, WheelMenuView.LABEL_RADIUS_DEFAULT));
+        //本轮：按钮所在轨道半径可调（默认 111，内部夹取 95~135）
+        wheelMenu.setButtonRing(SharedPreferencesUtil.getFloat(
+                SharedPreferencesUtil.QOOKIE_MENU_BUTTON_RING, WheelMenuView.BUTTON_RING_DEFAULT));
         //当前页面（from）对应按钮高亮：若该页不在第一页，自动翻到它所在页
         applyHighlightPage();
         wheelMenu.setListener(new WheelMenuView.Listener() {

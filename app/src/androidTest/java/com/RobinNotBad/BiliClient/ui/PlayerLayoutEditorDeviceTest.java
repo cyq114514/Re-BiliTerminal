@@ -51,7 +51,7 @@ public class PlayerLayoutEditorDeviceTest {
         long now = SystemClock.uptimeMillis();
         for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP}) {
             double angle = Math.toRadians(QookieHudView.slotAngle(action == MotionEvent.ACTION_DOWN ? 0 : 4));
-            float orbit = QookieHudView.orbitRadius(side);
+            float orbit = QookieHudView.orbitRadius(QookieHudView.DORBIT, side);
             MotionEvent e = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action,
                     board.getWidth() / 2f + (float) Math.cos(angle) * orbit,
                     board.getHeight() / 2f + (float) Math.sin(angle) * orbit, 0);

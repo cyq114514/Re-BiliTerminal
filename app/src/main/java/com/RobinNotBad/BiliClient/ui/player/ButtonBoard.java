@@ -14,6 +14,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.QookieHudView;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 /** Non-playing preview. The board consumes gestures, never a real playback button. */
 public final class ButtonBoard extends View {
@@ -38,6 +39,8 @@ public final class ButtonBoard extends View {
     private int selected = -1, held = -1, target = -1;
     private boolean dragging;
     private float left, top, travelX, travelY, diameter, downX, downY, dragX, dragY;
+    /** 与播放页 HUD 共用的按钮轨道半径（图纸单位，可调设置）。 */
+    private float orbitUnits = QookieHudView.DORBIT;
 
     public ButtonBoard(Context context, Listener listener) {
         super(context);
@@ -52,6 +55,8 @@ public final class ButtonBoard extends View {
         this.layout = layout;
         this.order = order;
         this.selected = selected;
+        orbitUnits = QookieHudView.clampOrbitUnits(SharedPreferencesUtil.getFloat(
+                SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS, QookieHudView.DORBIT));
         int[] resources = order == null ? PlayerLayout.ICONS : DIAL_ICONS;
         for (int i = 0; i < resources.length; i++) {
             icons[i] = AppCompatResources.getDrawable(getContext(), resources[i]).mutate();
@@ -68,7 +73,7 @@ public final class ButtonBoard extends View {
             diameter = side * 48 / 350;
             for (int i = 0; i < order.length; i++) {
                 double angle = Math.toRadians(QookieHudView.slotAngle(i));
-                float orbit = QookieHudView.orbitRadius(side);
+                float orbit = QookieHudView.orbitRadius(orbitUnits, side);
                 cx[i] = w / 2 + (float) Math.cos(angle) * orbit;
                 cy[i] = h / 2 + (float) Math.sin(angle) * orbit;
             }
@@ -99,7 +104,7 @@ public final class ButtonBoard extends View {
         paint.setColor(ThemeManager.getOutlineVariant());
         if (order != null) {
             canvas.drawCircle(getWidth() / 2f, getHeight() / 2f,
-                    QookieHudView.orbitRadius(Math.min(getWidth(), getHeight())), paint);
+                    QookieHudView.orbitRadius(orbitUnits, Math.min(getWidth(), getHeight())), paint);
         } else if (dragging) {
             for (int x = 0; x < 5; x++) canvas.drawLine(left + x * travelX / 4, top, left + x * travelX / 4, top + travelY, paint);
             for (int y = 0; y < 4; y++) canvas.drawLine(left, top + y * travelY / 3, left + travelX, top + y * travelY / 3, paint);

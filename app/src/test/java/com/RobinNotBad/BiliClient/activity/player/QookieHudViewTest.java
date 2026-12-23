@@ -77,6 +77,30 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void buttonIconsAreCenteredInsideTheirCircularBackground() {
+        int[][] sizes = {{64, 64}, {65, 65}, {48, 48}, {120, 120}, {62, 62}, {80, 80}};
+        for (int[] wh : sizes) {
+            int w = wh[0], h = wh[1];
+            int[] b = QookieHudView.centeredIconBounds(w, h);
+            int side = b[2] - b[0];
+            assertEquals("图标绘制区必须是正方形", side, b[3] - b[1]);
+            // 左右、上下留白对称 → 中心与按钮中心重合（奇数尺寸允许 1px 取整差）
+            assertTrue("左右必须对称居中: " + w, Math.abs(b[0] - (w - b[2])) <= 1);
+            assertTrue("上下必须对称居中: " + h, Math.abs(b[1] - (h - b[3])) <= 1);
+            assertTrue("不得越出按钮左/上边界", b[0] >= 0 && b[1] >= 0);
+            assertTrue("不得越出按钮右/下边界", b[2] <= w && b[3] <= h);
+            assertTrue("图标应占按钮短边的 ICON_SIZE_RATIO 比例",
+                    Math.abs(side - Math.round(Math.min(w, h) * QookieHudView.ICON_SIZE_RATIO)) <= 0);
+        }
+    }
+
+    @Test
+    public void buttonIconBoundsDoNotDependOnPaddingOrDensity() {
+        // 同为 64x64 的按钮在任意密度/背景 padding 下都应得到同一居中绘制区
+        assertArrayEquals(new int[]{7, 7, 57, 57}, QookieHudView.centeredIconBounds(64, 64));
+    }
+
+    @Test
     public void plusActionConstantsMatchArrayIndices() {
         String[] a = QookieHudView.PLUS_ACTIONS;
         assertEquals(20, a.length);
@@ -1259,5 +1283,60 @@ public class QookieHudViewTest {
         assertEquals(218d, left + 38d, 0d);
         assertEquals(-38d, right - 38d, 0d);
         assertEquals(38d, right + 38d, 0d);
+    }
+
+    @Test
+    public void orbitRadiusIsConfigurableAndClamped() throws Exception {
+        assertEquals(QookieHudView.ORBIT_MIN, QookieHudView.clampOrbitUnits(1f), 0f);
+        assertEquals(QookieHudView.ORBIT_MAX, QookieHudView.clampOrbitUnits(999f), 0f);
+        assertEquals(QookieHudView.DORBIT, QookieHudView.clampOrbitUnits(Float.NaN), 0f);
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        Field orbit = QookieHudView.class.getDeclaredField("orbitR");
+        orbit.setAccessible(true);
+        assertEquals((int) (QookieHudView.DORBIT / QookieHudView.DSIDE * 480), orbit.getInt(hud));
+        hud.setOrbitUnits(136f);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        assertEquals(136f, hud.getOrbitUnits(), 0f);
+        assertEquals((int) (136f / QookieHudView.DSIDE * 480), orbit.getInt(hud));
+        // 越界值自动夹取，且最大轨道下按钮外缘仍不越出圆屏（175 - 24 = 151）
+        hud.setOrbitUnits(999f);
+        assertEquals(QookieHudView.ORBIT_MAX, hud.getOrbitUnits(), 0f);
+        assertTrue("最大轨道下按钮外缘不得越出圆屏",
+                QookieHudView.ORBIT_MAX + 24f < 175f);
+        assertTrue("最小轨道仍不挤中心", QookieHudView.ORBIT_MIN - 24f > 38f);
+    }
+
+    @Test
+    public void moreSlotLabelsSitBelowIcons() throws Exception {
+        assertEquals(QookieHudView.MORE_NAMES.length, QookieHudView.MORE_SHORT_NAMES.length);
+        for (String s : QookieHudView.MORE_SHORT_NAMES) {
+            assertNotNull(s);
+            assertTrue("按钮下方短名称应不超过 2 字：" + s, s.length() <= 2);
+        }
+        String rel = "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/QookieHudView.java";
+        java.io.File srcFile = new java.io.File(rel);
+        java.io.File dir = new java.io.File(".").getAbsoluteFile();
+        while (!srcFile.exists() && dir.getParentFile() != null) {
+            dir = dir.getParentFile();
+            srcFile = new java.io.File(dir, rel);
+        }
+        assertTrue(srcFile.exists());
+        String src = new String(java.nio.file.Files.readAllBytes(srcFile.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue("展开更多时应绘制按钮下方名称", src.contains("drawMoreSlotLabels(canvas)"));
+        assertTrue("名称画在按钮外缘之下", src.contains("float labelDy = btnR + 11f * scale;"));
+        assertTrue("名称跟随左右镜像", src.contains("mirrorAngleIfLeft(slotAngles[i], moreSideLeft)"));
+        // 实际打开更多菜单并绘制一帧，确认名称绘制不崩
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        hud.setMoreOpened(true);
+        Bitmap bmp = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888);
+        hud.draw(new Canvas(bmp));
     }
 }

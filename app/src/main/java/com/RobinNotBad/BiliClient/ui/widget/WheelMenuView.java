@@ -386,6 +386,34 @@ public class WheelMenuView extends View {
 
     public float getLabelRadius() { return labelGapOut; }
 
+    // —— 本轮：按钮所在轨道半径可调（主菜单轮盘/扇叶共用）——
+    /** 按钮环半径默认值（图纸 111）。 */
+    public static final float BUTTON_RING_DEFAULT = BUTTON_RING;
+    /** 允许范围：下限不压中心关闭键(56)+按钮半径(38)=94；上限不越圆屏(175)-按钮半径(38)=137。 */
+    public static final float BUTTON_RING_MIN = 95f, BUTTON_RING_MAX = 135f;
+    private float buttonRing = BUTTON_RING;
+
+    /** 把按钮轨道半径夹到安全区间；纯函数供单测。 */
+    static float clampButtonRing(float ring) {
+        if (Float.isNaN(ring)) return BUTTON_RING_DEFAULT;
+        return Math.max(BUTTON_RING_MIN, Math.min(BUTTON_RING_MAX, ring));
+    }
+
+    /** 设置按钮所在轨道半径（图纸单位），内部夹取安全区间。 */
+    public void setButtonRing(float ring) {
+        float clamped = clampButtonRing(ring);
+        if (clamped == buttonRing) return;
+        buttonRing = clamped;
+        invalidate();
+    }
+
+    public float getButtonRing() { return buttonRing; }
+
+    /** 当前样式实际使用的轨道半径：扇叶式图标环保留与轮盘 1 单位的原始图纸差值。 */
+    private float effectiveRing(int style) {
+        return style == STYLE_FAN ? buttonRing + (FAN_RING - BUTTON_RING) : buttonRing;
+    }
+
     // —— A5 修订：表冠「滚动按钮」= 整盘绕中心旋转（按钮跟着转，不再只挪高亮）——
     /** 把角度归一化到 [0,360)，纯函数供单测。 */
     static float normalizeRotation(float deg) {
@@ -496,9 +524,20 @@ public class WheelMenuView extends View {
     /** A5：带整盘旋转角的 labelOffset，名称随按钮一起绕心转。 */
     static float[] labelOffset(int index, int style, float gapOut, float rotation) {
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
+        return labelOffset(index, style, gapOut, rotation, ring);
+    }
+
+    /**
+     * 本轮（用户反馈「按钮名称设置在图标下方」）：名称固定在各自图标正下方。
+     *
+     * <p>不再沿半径向外排（那样顶部按钮的名称会跑到图标上方、两侧跑到左右），
+     * 改为 x 跟随按钮中心、y 落在按钮外缘之下 gapOut，旋转时随按钮一起绕心转。
+     */
+    static float[] labelOffset(int index, int style, float gapOut, float rotation, float ring) {
         double a = Math.toRadians(slotAngle(index, rotation));
-        float r = ring + BUTTON_R + gapOut;
-        return new float[]{(float) (r * Math.cos(a)), (float) (r * Math.sin(a))};
+        float bx = (float) (ring * Math.cos(a));
+        float by = (float) (ring * Math.sin(a));
+        return new float[]{bx, by + BUTTON_R + gapOut};
     }
 
     /**
@@ -560,7 +599,7 @@ public class WheelMenuView extends View {
             highlightColor = com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
         } catch (Throwable ignored) { }
         int n = Math.min(items.size(), BUTTON_COUNT);
-        float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
+        float ring = effectiveRing(style);
         // 当前需要展示按压态的按钮/取消键（单一按压源，不再叠加点击脉冲）
         int activePressIndex = pressedIndex;
         boolean activePressCancel = pressedCancel;
@@ -614,7 +653,7 @@ public class WheelMenuView extends View {
                 WheelItem item = items.get(i);
                 if (item.isEmpty() || item.label.isEmpty()) continue;
                 boolean hi = isIconHighlighted(i, hoverIndex, activePressIndex, highlightedKey, item.key);
-                float[] off = labelOffset(i, style, labelGapOut, wheelRotation);
+                float[] off = labelOffset(i, style, labelGapOut, wheelRotation, ring);
                 float nx = ox + off[0] * s;
                 float ny = cy0 + off[1] * s;
                 namePaint.setColor(hi ? highlightColor : 0xFFFFFFFF);
@@ -755,7 +794,7 @@ public class WheelMenuView extends View {
             if (idx < 0 || idx >= n) return -1;
             return items.get(idx).isEmpty() ? -1 : idx;
         }
-        float ring = BUTTON_RING;
+        float ring = buttonRing;
         int best = -1;
         float bestD = (BUTTON_R + 6f) * s;
         for (int i = 0; i < n; i++) {

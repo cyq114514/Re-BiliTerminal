@@ -515,6 +515,8 @@ public class ReplyFragment extends RefreshListFragment {
      */
     private void showFoldedHintOnEnter(long allCount, boolean complete) {
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)) return;
+        //全局只弹一次：弹过之后任何评论区都不再弹窗，头部统计与「为什么会这样」仍保留
+        if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT_SEEN, false)) return;
         if (foldedHintShown || seek > 0 || !isAdded()) return;
         if (replyList == null || replyList.isEmpty()) return;
         long total = allCount > 0 ? allCount : count;
@@ -526,6 +528,7 @@ public class ReplyFragment extends RefreshListFragment {
         long folded = total - visible;
         if (complete && folded < 3) return;
         foldedHintShown = true;
+        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT_SEEN, true);
         String body = complete
                 ? "该评论区显示共 " + total + " 条评论，公开接口已获取 " + visible
                   + " 条（含楼中楼），约 " + folded + " 条被 B 站折叠，未对第三方客户端开放。"

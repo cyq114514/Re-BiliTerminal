@@ -58,6 +58,8 @@ public class SettingChanges30Test {
         assertFalse("圆周顺序卡片应删除", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER));
         assertTrue("胶囊操作应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION));
         assertTrue("透明度应迁入", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA));
+        //本轮：播放器按钮轨道半径可调
+        assertTrue("按钮轨道半径设置应存在", hasId(s, SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS));
         assertFalse("按钮对照表入口应删除", hasName(s, "按钮名称对照表"));
         assertTrue("更多菜单设置入口应迁入", hasName(s, "更多菜单设置"));
         //测42：删除播放器设置页首张空的「播放器设置」标题卡片（其下无归属设置项）

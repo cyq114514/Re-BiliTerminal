@@ -61,6 +61,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public static final float DSIDE = 2 * DR;   // 缩放基准=圆屏直径 350
     /** 按钮轨道 ORBIT = R-27：整体再贴圆屏边缘，按钮外缘距边仅 3 单位（约 4px@480）缝隙。 */
     public static final float DORBIT = 148f;
+    /** 按钮轨道半径可调范围（图纸单位）：下限不挤中心，上限保证按钮外缘不越出圆屏（175-24=151）。 */
+    public static final float ORBIT_MIN = 130f, ORBIT_MAX = 150f;
     private static final float DBTN = 24f;      // 按钮半径 BTN_R
     private static final float DCAP = 38f;      // 顶部时间胶囊厚度
     /** 进度条半宽：加长到 88（原 78），两端仍在下侧随心按钮内缘之内不碰按钮。 */
@@ -117,8 +119,19 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private static final float[] BUTTON_SLOT_ANGLES = {-142f, -38f, 38f, 64f, 90f, 116f, 142f, 180f};
     /** Shared with the editor so dragging always targets the same physical slots. */
     public static float slotAngle(int slot) { return BUTTON_SLOT_ANGLES[slot]; }
-    /** 按短边尺寸换算按钮轨道半径，供布局编辑器的预览板与真机拖动复用同一几何。 */
-    public static float orbitRadius(float side) { return side * DORBIT / DSIDE; }
+    /** 按短边尺寸换算按钮轨道半径（默认轨道），供布局编辑器的预览板与真机拖动复用同一几何。 */
+    public static float orbitRadius(float side) { return orbitRadius(DORBIT, side); }
+
+    /** 把按钮轨道半径夹到安全区间；纯函数供单测。 */
+    public static float clampOrbitUnits(float units) {
+        if (Float.isNaN(units)) return DORBIT;
+        return Math.max(ORBIT_MIN, Math.min(ORBIT_MAX, units));
+    }
+
+    /** 按指定轨道半径（图纸单位）与短边尺寸换算像素轨道半径。 */
+    public static float orbitRadius(float orbitUnits, float side) {
+        return side * clampOrbitUnits(orbitUnits) / DSIDE;
+    }
 
     /** 默认顺序串（缺省时全部按钮按默认顺序显示）。 */
     public static final String DEFAULT_BUTTON_ORDER = "back,plusTop,menu,volAdd,play,volCut,plusBottom,lock";
@@ -183,7 +196,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     // 绘图
     private final Paint arcFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint arcStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** 「更多」槽位按钮下方短名称的画笔。 */
+    private final Paint moreLabelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int cx, cy, radius, orbitR, btnR;
+    /** 当前按钮轨道半径（图纸单位），默认 {@link #DORBIT}，可在播放器设置中调节。 */
+    private float orbitUnits = DORBIT;
 
     // 圆周按钮
     private ImageButton btnBack, btnPlusTop, btnVolCut, btnPlay, btnVolAdd, btnMenu,
@@ -384,6 +401,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
         arcFillPaint.setStyle(Paint.Style.FILL);
         arcStrokePaint.setStyle(Paint.Style.STROKE);
+        moreLabelPaint.setColor(Color.WHITE);
+        moreLabelPaint.setTextAlign(Paint.Align.CENTER);
+        moreLabelPaint.setShadowLayer(2f, 0f, 1f, ContextCompat.getColor(getContext(), R.color.bgblack));
+        //轨道半径来自播放器设置（默认 148，夹取 130~150）；不随主题/按钮显隐变化
+        orbitUnits = clampOrbitUnits(SharedPreferencesUtil.getFloat(
+                SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS, DORBIT));
         arcStrokePaint.setStrokeWidth(DesignTokens.STROKE_HAIRLINE_DP * getResources().getDisplayMetrics().density);
         arcStrokePaint.setStrokeJoin(Paint.Join.ROUND);
 
@@ -419,7 +442,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         btnPlusTop.setOnClickListener(v -> performPlus(effectiveTopAction()));
         btnPlusBottom.setOnClickListener(v -> performPlus(effectiveBottomAction()));
 
-        btnLock = new ImageButton(getContext());
+        btnLock = new CenteredIconButton(getContext());
         //锁定按钮：纯锁头图标，无圆形按钮背景（用户要求：就是一个锁头图标）
         //注意：不要用 setBackgroundResource(circle)+mutate(alpha=0) 再配合 SRC_IN 滤镜——
         //ImageButton 的 colorFilter 会连背景一起染色，且 alpha=0 的背景参与 SRC_IN 计算会
@@ -602,6 +625,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             "sleep", "jump", "rotate", "quality", "page", "autonext", "viewpoint", "cast"};
     public static final String[] MORE_NAMES = {"视频详情", "发弹幕", "弹幕开关", "字幕", "循环播放",
             "定时关闭", "跳转时间", "旋转屏幕", "清晰度", "分P/选集", "自动续播", "分段时间跳转", "投屏"};
+    /** 「更多」菜单按钮在图标正下方显示的短名称（与 MORE_NAMES 一一对应，均 ≤2 字避免贴边重叠）。 */
+    public static final String[] MORE_SHORT_NAMES = {"详情", "发弹", "开关", "字幕", "循环",
+            "定时", "跳转", "旋转", "清晰", "分P", "续播", "分段", "投屏"};
     /** 每个功能是"开关态"还是"一次性动作"（设置页分组展示用）。 */
     public static final boolean[] MORE_IS_TOGGLE = {false, false, true, true, true,
             false, false, false, false, false, true, false, false};
@@ -654,13 +680,48 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private boolean suppressPlayClick = false;
 
     private ImageButton makeButton(int iconRes) {
-        ImageButton b = new ImageButton(getContext());
+        ImageButton b = new CenteredIconButton(getContext());
         b.setBackgroundResource(R.drawable.player_circle_bg);
         b.setImageResource(iconRes);
-        b.setScaleType(ImageButton.ScaleType.FIT_CENTER);
         b.setPadding(dp(6), dp(6), dp(6), dp(6));
         attachPressFeedback(b);
         return b;
+    }
+
+    /** 按钮内图标绘制区相对按钮短边的比例（保持原观感：饱满且不贴圆边）。 */
+    static final float ICON_SIZE_RATIO = 0.78f;
+
+    /**
+     * 计算图标在按钮内的居中方形绘制区 {left, top, right, bottom}。
+     * 以按钮中心为基准，与 padding、density、背景 drawable 是否带 padding 全部无关，
+     * 保证任何屏幕密度/尺寸下图标都严格居中（修复高密度小屏上图标偏左上角）。
+     */
+    static int[] centeredIconBounds(int w, int h) {
+        int side = Math.max(1, Math.round(Math.min(w, h) * ICON_SIZE_RATIO));
+        int left = (w - side) / 2;
+        int top = (h - side) / 2;
+        return new int[]{left, top, left + side, top + side};
+    }
+
+    /**
+     * 圆形按钮：图标由自己按视图中心绘制，不交给 ImageView 的 FIT_CENTER。
+     * 此前 FIT_CENTER 依赖 padding/density 推内容区，真机高密度或切换 toggle 背景
+     * （player_play_bg shape 无 padding）时内容区与圆底不同心，图标看起来偏向左上角。
+     * 背景仍由 View.draw 绘制，按压 scale 动画继续作用在整个按钮上。
+     */
+    private static final class CenteredIconButton extends ImageButton {
+        CenteredIconButton(Context context) { super(context); }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            Drawable icon = getDrawable();
+            if (icon == null) return;
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            int[] b = centeredIconBounds(w, h);
+            icon.setBounds(b[0], b[1], b[2], b[3]);
+            icon.draw(canvas);
+        }
     }
 
     /** 按压反馈：只做缩放动画，绝不动 setPressed（否则吞点击）。 */
@@ -697,6 +758,17 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         t.setShadowLayer(2f, 0f, 1f, ContextCompat.getColor(getContext(), R.color.bgblack));
     }
     private int dp(float v) { return DesignTokens.dp(getContext(), v); }
+
+    /** 设置按钮轨道半径（图纸单位），内部夹取安全区间；改后重排重绘。 */
+    public void setOrbitUnits(float units) {
+        float clamped = clampOrbitUnits(units);
+        if (clamped == orbitUnits) return;
+        orbitUnits = clamped;
+        requestLayout();
+        invalidate();
+    }
+
+    public float getOrbitUnits() { return orbitUnits; }
 
     public void setActions(QookieActions actions) { this.actions = actions; }
 
@@ -961,6 +1033,14 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         rebuildMoreActions();
         refreshMoreSlots();
     }
+    /** 「更多」按钮短名称：与 MORE_NAMES 对齐，投票/回溯为运行时追加项。 */
+    private String moreShortName(MoreAction ma) {
+        if (ma == MoreAction.VIDEO_POLL) return "投票";
+        if (ma == MoreAction.INTERACTION_BACKTRACK) return "回溯";
+        int idx = moreIdIndex(ma);
+        return idx >= 0 && idx < MORE_SHORT_NAMES.length ? MORE_SHORT_NAMES[idx] : "";
+    }
+
     private int moreActionIcon(MoreAction ma) {
         switch (ma) {
             case INFO: return MORE_ICONS[0];
@@ -1210,7 +1290,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int side = Math.min(w, h);
         float scale = side / DSIDE;
         radius = side / 2;
-        orbitR = (int) (DORBIT * scale);
+        orbitR = (int) (orbitUnits * scale);
         btnR = (int) (DBTN * scale);
         cx = w / 2;
         cy = h / 2;
@@ -1354,6 +1434,33 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             double center = moreTrackCenter(moreSideLeft);
             drawArcCap(canvas, cx, cy, orbitR, btnR * 2f,
                     center - 38, center + 38, arcStrokePaint, false);
+            drawMoreSlotLabels(canvas);
+        }
+    }
+
+    /** 在展开的「更多」槽位按钮正下方绘制功能短名称（跟随滚动位置与渐隐透明度）。 */
+    private void drawMoreSlotLabels(Canvas canvas) {
+        if (moreSlots == null || moreActions.isEmpty()) return;
+        float scale = radius / DR;
+        moreLabelPaint.setTextSize(9.5f * scale);
+        Paint.FontMetrics fm = moreLabelPaint.getFontMetrics();
+        //标签中心落在按钮外缘之下，留一点空隙：按钮半径 + 11 单位
+        float labelDy = btnR + 11f * scale;
+        for (int i = 0; i < MORE_SLOT_COUNT; i++) {
+            MoreAction ma = slotBoundAction[i];
+            if (ma == null) continue;
+            ImageButton slot = moreSlots[i];
+            if (slot == null || slot.getVisibility() != View.VISIBLE) continue;
+            float alpha = slot.getAlpha();
+            if (alpha <= 0.01f) continue;
+            String name = moreShortName(ma);
+            if (name == null || name.isEmpty()) continue;
+            float displayAngle = mirrorAngleIfLeft(slotAngles[i], moreSideLeft);
+            double rad = Math.toRadians(displayAngle);
+            float x = (float) (cx + orbitR * Math.cos(rad));
+            float y = (float) (cy + orbitR * Math.sin(rad));
+            moreLabelPaint.setAlpha(Math.round(255 * alpha));
+            canvas.drawText(name, x, y + labelDy - (fm.ascent + fm.descent) / 2f, moreLabelPaint);
         }
     }
 
