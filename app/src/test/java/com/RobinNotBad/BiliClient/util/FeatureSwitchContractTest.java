@@ -108,6 +108,15 @@ public class FeatureSwitchContractTest {
     }
 
     @Test
+    public void foldedReplyHintIsDeclaredAndConsumed() {
+        assertDeclaredAndConsumed(
+                "FOLDED_REPLY_HINT",
+                "activity/settings/SettingRepliesActivity.java",
+                "activity/reply/ReplyFragment.java",
+                "getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, true)");
+    }
+
+    @Test
     public void privateMsgLegacyLayoutIsDeclaredAndConsumed() {
         assertDeclaredAndConsumed(
                 "PRIVATE_MSG_LEGACY_LAYOUT",
