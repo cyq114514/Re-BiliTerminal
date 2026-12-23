@@ -597,6 +597,25 @@ public class WheelMenuView extends View {
     private float cx() { return getWidth() / 2f; }
     private float cy() { return getHeight() / 2f; }
 
+    // 设计坐标随短边缩放，文字却随密度缩放。用实际文字包围盒的半对角线约束任意旋转角。
+    static float labelFitScale(float radiusPx, float buttonOuterPx, float screenRadiusPx,
+                               float widthPx, float heightPx) {
+        float room = Math.min(radiusPx - buttonOuterPx, screenRadiusPx - radiusPx) - 1.5f;
+        float halfDiagonal = (float) Math.hypot(widthPx, heightPx) / 2f;
+        if (halfDiagonal <= 0f) return 1f;
+        return Math.max(0f, Math.min(1f, room / halfDiagonal));
+    }
+
+    private void drawName(Canvas canvas, String name, float x, float y, float buttonOuterPx) {
+        Paint.FontMetrics fm = namePaint.getFontMetrics();
+        float fit = labelFitScale((float) Math.hypot(x - cx(), y - cy()), buttonOuterPx,
+                Math.min(cx(), cy()), namePaint.measureText(name), fm.bottom - fm.top);
+        int checkpoint = canvas.save();
+        canvas.scale(fit, fit, x, y);
+        canvas.drawText(name, x, y - (fm.top + fm.bottom) / 2f, namePaint);
+        canvas.restoreToCount(checkpoint);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -668,9 +687,7 @@ public class WheelMenuView extends View {
                 float nx = ox + off[0] * s;
                 float ny = cy0 + off[1] * s;
                 namePaint.setColor(hi ? highlightColor : 0xFFFFFFFF);
-                Paint.FontMetrics nfm = namePaint.getFontMetrics();
-                float nbase = ny - (nfm.ascent + nfm.descent) / 2f;
-                canvas.drawText(clippedLabel(item.label), nx, nbase, namePaint);
+                drawName(canvas, clippedLabel(item.label), nx, ny, ring * s + Math.round(BUTTON_R * s));
             }
         }
 

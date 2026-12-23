@@ -574,6 +574,29 @@ public class WheelMenuViewTest {
         }
     }
 
+    @Test
+    public void measuredLabelsFitRoundScreenAtHighDensity() {
+        float s = 360f / 440f * WheelMenuView.MENU_SCALE_BOOST;
+        for (float ring : new float[]{102f, 113f, 114f}) {
+            for (float gap : new float[]{11f, 18f}) {
+                float[] off = WheelMenuView.labelOffset(2, 0, gap, 0f, ring);
+                float r = (float) Math.hypot(off[0], off[1]) * s;
+                float outer = ring * s + Math.round(WheelMenuView.BUTTON_R * s);
+                for (float density : new float[]{1f, 2f, 3f}) {
+                    for (float sp : new float[]{6f, 18f}) {
+                        float width = 2f * sp * density, height = 1.3f * sp * density;
+                        float fit = WheelMenuView.labelFitScale(r, outer, 180f, width, height);
+                        assertTrue(fit > 0f && fit <= 1f);
+                        double half = Math.hypot(width, height) * fit / 2;
+                        assertTrue(r + half < 180f);
+                        assertTrue(r - half > outer);
+                    }
+                }
+            }
+        }
+        assertEquals(1f, WheelMenuView.labelFitScale(160f, 145f, 180f, 12f, 8f), 0f);
+    }
+
     // —— A3：名称低图层，先于按钮绘制 ——
     @Test
     public void labelsDrawnBeforeIcons() {
