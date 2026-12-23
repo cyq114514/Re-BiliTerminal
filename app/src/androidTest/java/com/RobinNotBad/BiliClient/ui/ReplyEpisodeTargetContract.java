@@ -73,7 +73,8 @@ final class ReplyEpisodeTargetContract {
                 } else if (Long.toString(FIRST).equals(oid) || Long.toString(SECOND).equals(oid)) {
                     if ("/x/v2/reply/count".equals(path)) {
                         status = 200; body = "{\"code\":0,\"data\":{\"count\":1}}";
-                    } else if ("/x/v2/reply/main".equals(path) || "/x/v2/reply/wbi/main".equals(path)) {
+                    } else if ("/x/v2/reply/main".equals(path) || "/x/v2/reply/wbi/main".equals(path)
+                            || ("/x/v2/reply".equals(path) && r.url().queryParameter("root") == null)) {
                         if (Long.toString(SECOND).equals(oid)) {
                             secondRequest.countDown();
                             try {
@@ -81,9 +82,16 @@ final class ReplyEpisodeTargetContract {
                             } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(e); }
                         }
                         status = 200;
-                        body = "{\"code\":0,\"data\":{\"cursor\":{\"is_begin\":true,\"is_end\":true,\"all_count\":1},"
-                                + "\"replies\":[{\"rpid\":" + oid + ",\"oid\":" + oid
-                                + ",\"content\":{\"message\":\"episode fixture\"}}]}}";
+                        if ("/x/v2/reply".equals(path)) {
+                            //主评论区走旧版分页接口；page.num*size>=count 判为末页
+                            body = "{\"code\":0,\"data\":{\"page\":{\"num\":1,\"size\":20,\"count\":1},"
+                                    + "\"top_replies\":[],\"replies\":[{\"rpid\":" + oid + ",\"oid\":" + oid
+                                    + ",\"content\":{\"message\":\"episode fixture\"}}]}}";
+                        } else {
+                            body = "{\"code\":0,\"data\":{\"cursor\":{\"is_begin\":true,\"is_end\":true,\"all_count\":1},"
+                                    + "\"replies\":[{\"rpid\":" + oid + ",\"oid\":" + oid
+                                    + ",\"content\":{\"message\":\"episode fixture\"}}]}}";
+                        }
                     }
                 }
             }

@@ -53,6 +53,22 @@ final class ReplyLoadedCountContract {
                 + (newSort ? row(31,"") : second ? row(11,row(14,"")) + "," + row(21,row(22,"")) : first)
                 + "]}}";
     }
+    /** Legacy /x/v2/reply?pn= fixture: complete list with top_replies + folded comments, page.count total. */
+    private static String legacyPage(int pn, boolean newSort, String id) {
+        String first = row(11, row(12,"") + "," + row(13,""));
+        boolean second = pn >= 2;
+        String replies, top;
+        if (newSort) { replies = row(31,""); top = ""; }
+        else if (second) { replies = row(11,row(14,"")) + "," + row(21,row(22,"")); top = ""; }
+        else { replies = first; top = first; }
+        String count = Long.toString(OID + 1).equals(id) ? null
+                : Long.toString(OID + 2).equals(id) ? "0" : "104";
+        // 第二页用 num*size>=count 表示末页（旧接口没有 is_end，按 page 计算是否到底）
+        int num = pn, size = second && "104".equals(count) ? 52 : 20;
+        return "{\"code\":0,\"data\":{\"page\":{\"num\":" + num + ",\"size\":" + size
+                + (count == null ? "" : ",\"count\":" + count) + "},"
+                + "\"top_replies\":[" + top + "],\"replies\":[" + replies + "]}}";
+    }
     static void run() throws Exception {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         Context ctx = inst.getTargetContext();
@@ -87,6 +103,18 @@ final class ReplyLoadedCountContract {
                     String total = Long.toString(OID + 1).equals(id) ? ""
                             : Long.toString(OID + 2).equals(id) ? "\"all_count\":0," : "\"all_count\":104,";
                     body = page(second, "2".equals(r.url().queryParameter("mode")), total);
+                    code = 200;
+                } else if ("/x/v2/reply".equals(path) && r.url().queryParameter("root") == null
+                        && (Long.toString(OID).equals(r.url().queryParameter("oid"))
+                        || Long.toString(OID + 1).equals(r.url().queryParameter("oid"))
+                        || Long.toString(OID + 2).equals(r.url().queryParameter("oid")))) {
+                    String id = r.url().queryParameter("oid");
+                    int pn;
+                    try { pn = Integer.parseInt(r.url().queryParameter("pn")); } catch (Exception e) { pn = 1; }
+                    // 主评论区走旧版分页接口：sort=2(时间) 对应旧 sort=0，sort=3(热度) 对应旧 sort=1
+                    boolean newSort = "0".equals(r.url().queryParameter("sort"));
+                    (pn >= 2 ? secondReads : firstReads).incrementAndGet();
+                    body = legacyPage(pn, newSort, id);
                     code = 200;
                 } else if ("/x/v2/reply/count".equals(path)) {
                     body = "{\"code\":0,\"data\":null}"; code = 200;
