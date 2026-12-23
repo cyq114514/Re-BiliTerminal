@@ -21,6 +21,8 @@ for side in base candidate; do
     (
         cd "$tmp/code"
         [[ $(git rev-parse HEAD) == "$pin" ]]
+        [[ $(git rev-parse --show-toplevel) == "$tmp/code" && $(pwd -P) == "$tmp/code" ]]
+        git rev-parse --show-toplevel > "$tmp/$side.root"
         test ! -e local.properties
         ./gradlew --version | grep -E '^(Gradle |Kotlin:|Groovy:|Ant:|Launcher JVM:|Daemon JVM:|JVM:|OS:)' >"$GITHUB_WORKSPACE/metrics/$side-gradle.txt"
         grep -Fx 'Gradle 8.14.3' "$GITHUB_WORKSPACE/metrics/$side-gradle.txt"
@@ -55,11 +57,12 @@ for side in base candidate; do
     # No cleanup against any pre-existing path. Keep the first checkout outside the next build.
     git -C source worktree move "$tmp/code" "$tmp/completed-$side"
 done
-python3 -B scripts/mcu-size/compare_lint.py "$tmp" metrics/lint.json
 cmp metrics/base-r8.txt metrics/candidate-r8.txt
 cmp metrics/base-gradle.txt metrics/candidate-gradle.txt
 cmp metrics/base-package.txt metrics/candidate-package.txt
 python3 -B scripts/mcu-size/measure_guard.py compare "$tmp/base.apk" "$tmp/candidate.apk"
+# Preserve factual APK metrics independently if full lint later fails.
+python3 -B scripts/mcu-size/compare_lint.py "$tmp" metrics/lint.json
 python3 - <<'PY' >>"$GITHUB_STEP_SUMMARY"
 import json
 from pathlib import Path
