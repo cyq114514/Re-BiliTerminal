@@ -347,8 +347,12 @@ public class WheelMenuView extends View {
     public static final float LABEL_RADIUS_DEFAULT = 12f;
     /** 字号可取值上限/下限，防止字号过大压按钮或过小看不清。 */
     public static final float LABEL_SP_MIN = 6f, LABEL_SP_MAX = 18f;
-    /** 轨道外扩可取值上限/下限，防止名称压到按钮(过小)或越出屏幕(过大)。 */
-    public static final float LABEL_RADIUS_MIN = 8f, LABEL_RADIUS_MAX = 18f;
+    /**
+     * 轨道外扩可取值下限/上限，防止名称压到按钮(过小)或越出屏幕(过大)。
+     * 下限 11：45° 斜向槽位水平文字矩形要完全在按钮圆外需 r−ring ≥ 48.4，
+     * 即 gap ≥ 10.4，取 11 才保证最小外扩时文字角点不压按钮。
+     */
+    public static final float LABEL_RADIUS_MIN = 11f, LABEL_RADIUS_MAX = 18f;
 
     private float labelSp = LABEL_SP_DEFAULT;
     private float labelGapOut = LABEL_RADIUS_DEFAULT;
@@ -389,8 +393,12 @@ public class WheelMenuView extends View {
     // —— 本轮：按钮所在轨道半径可调（主菜单轮盘/扇叶共用）——
     /** 按钮环半径默认值（图纸 111）。 */
     public static final float BUTTON_RING_DEFAULT = BUTTON_RING;
-    /** 允许范围：下限不压中心关闭键(56)+按钮半径(38)=94；上限不越圆屏(175)-按钮半径(38)=137。 */
-    public static final float BUTTON_RING_MIN = 95f, BUTTON_RING_MAX = 135f;
+    /**
+     * 允许范围：下限不压中心关闭键(56)+按钮半径(38)=94；
+     * 上限受名称轨道约束——开启常驻名称时名称中心半径 = ring + BUTTON_R(38) + LABEL_GAP_OUT(12)，
+     * 须不超过 {@link #LABEL_OUTER_MAX}(162)，否则文字会越出圆屏或压回按钮，故取 113。
+     */
+    public static final float BUTTON_RING_MIN = 95f, BUTTON_RING_MAX = 113f;
     private float buttonRing = BUTTON_RING;
 
     /** 把按钮轨道半径夹到安全区间；纯函数供单测。 */
@@ -527,10 +535,19 @@ public class WheelMenuView extends View {
         return labelOffset(index, style, gapOut, rotation, ring);
     }
 
+    /**
+     * 名称中心相对圆心的安全上限（图纸单位）。
+     *
+     * <p>按名称最大宽 20、高 10 核出：斜向 45° 槽位最远角点
+     * hypot(r·cos45 + 10, r·sin45 + 5) 在 r=162 时约 172.7 < 圆屏 175。
+     * 按钮环/外扩调大时把名称中心夹在此半径内，避免任何设置组合下文字越出圆屏。
+     */
+    static final float LABEL_OUTER_MAX = 162f;
+
     /** 带自定义按钮轨道半径的 labelOffset：名称仍沿按钮环半径向外排布，旋转时随按钮绕心转。 */
     static float[] labelOffset(int index, int style, float gapOut, float rotation, float ring) {
         double a = Math.toRadians(slotAngle(index, rotation));
-        float r = ring + BUTTON_R + gapOut;
+        float r = Math.min(ring + BUTTON_R + gapOut, LABEL_OUTER_MAX);
         return new float[]{(float) (r * Math.cos(a)), (float) (r * Math.sin(a))};
     }
 

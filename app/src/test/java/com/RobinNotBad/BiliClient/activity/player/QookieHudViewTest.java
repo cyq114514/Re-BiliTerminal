@@ -1297,11 +1297,11 @@ public class QookieHudViewTest {
         Field orbit = QookieHudView.class.getDeclaredField("orbitR");
         orbit.setAccessible(true);
         assertEquals((int) (QookieHudView.DORBIT / QookieHudView.DSIDE * 480), orbit.getInt(hud));
-        hud.setOrbitUnits(136f);
+        hud.setOrbitUnits(142f);
         hud.measure(spec, spec);
         hud.layout(0, 0, 480, 480);
-        assertEquals(136f, hud.getOrbitUnits(), 0f);
-        assertEquals((int) (136f / QookieHudView.DSIDE * 480), orbit.getInt(hud));
+        assertEquals(142f, hud.getOrbitUnits(), 0f);
+        assertEquals((int) (142f / QookieHudView.DSIDE * 480), orbit.getInt(hud));
         // 越界值自动夹取，且最大轨道下按钮外缘仍不越出圆屏（175 - 24 = 151）
         hud.setOrbitUnits(999f);
         assertEquals(QookieHudView.ORBIT_MAX, hud.getOrbitUnits(), 0f);
@@ -1310,4 +1310,28 @@ public class QookieHudViewTest {
         assertTrue("最小轨道仍不挤中心", QookieHudView.ORBIT_MIN - 24f > 38f);
     }
 
+    @Test
+    public void orbitMinKeepsMoreSlotsSeparatedAndProgressBarOffButtons() throws Exception {
+        // 轨道半径取最小允许值时：更多槽位弧长仍大于按钮直径，进度条两端不进入下方随心按钮
+        assertTrue("最小轨道下更多槽位弧长应大于按钮直径（不相贴）",
+                QookieHudView.ORBIT_MIN * Math.toRadians(21f) > 48f);
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        hud.setOrbitUnits(QookieHudView.ORBIT_MIN);
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        Field sbF = QookieHudView.class.getDeclaredField("seekBar");
+        sbF.setAccessible(true);
+        View seekBar = (View) sbF.get(hud);
+        Field obF = QookieHudView.class.getDeclaredField("orbitButtons");
+        obF.setAccessible(true);
+        android.widget.ImageButton[] orbitButtons = (android.widget.ImageButton[]) obF.get(hud);
+        android.widget.ImageButton menu = orbitButtons[2];       // 右下随心按钮(38°)
+        android.widget.ImageButton plusBottom = orbitButtons[6]; // 左下随心按钮(142°)
+        assertTrue("最小轨道下进度条右端不应压右下按钮", seekBar.getRight() < menu.getLeft());
+        assertTrue("最小轨道下进度条左端不应压左下按钮", seekBar.getLeft() > plusBottom.getRight());
+        // 轨道继续调大也不越出圆屏
+        assertEquals(QookieHudView.ORBIT_MAX, QookieHudView.clampOrbitUnits(999f), 0f);
+        assertTrue(QookieHudView.ORBIT_MAX + 24f < 175f);
+    }
 }

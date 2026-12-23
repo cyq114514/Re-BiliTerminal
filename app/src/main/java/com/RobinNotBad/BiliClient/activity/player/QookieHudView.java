@@ -61,8 +61,12 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public static final float DSIDE = 2 * DR;   // 缩放基准=圆屏直径 350
     /** 按钮轨道 ORBIT = R-27：整体再贴圆屏边缘，按钮外缘距边仅 3 单位（约 4px@480）缝隙。 */
     public static final float DORBIT = 148f;
-    /** 按钮轨道半径可调范围（图纸单位）：下限不挤中心，上限保证按钮外缘不越出圆屏（175-24=151）。 */
-    public static final float ORBIT_MIN = 130f, ORBIT_MAX = 150f;
+    /**
+     * 按钮轨道半径可调范围（图纸单位）：上限保证按钮外缘不越出圆屏（175-24=151）；
+     * 下限受到「更多」槽位与进度条几何约束——140 × 21° ≈ 51.3 仍大于按钮直径 48（不相贴），
+     * 再小槽位会互相贴上、进度条也必须大幅收缩，故取 140。
+     */
+    public static final float ORBIT_MIN = 140f, ORBIT_MAX = 150f;
     private static final float DBTN = 24f;      // 按钮半径 BTN_R
     private static final float DCAP = 38f;      // 顶部时间胶囊厚度
     /** 进度条半宽：加长到 88（原 78），两端仍在下侧随心按钮内缘之内不碰按钮。 */
@@ -1363,7 +1367,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         // 进度条 + 时间码 + 人数：进度条上边缘与下方随心按钮（38°/142° 槽位）上边缘平齐，
         // 并加长到 DBAR=88（两端仍在按钮内缘之内，不碰按钮）；文字紧随其下保持紧凑，
         // 仍避让下方 90° 播放键（其中心在 cy+orbitR，上缘约 cy+124）。
+        // 轨道半径调小后，下方随心按钮（±38° 槽位）内缘向中心收；进度条半宽必须跟着收短，
+        // 否则两端会压进按钮（默认 148 时 148×cos38°−24=92.6 > 88，仍保持加长后的 DBAR=88）。
         int barW = (int) (DBAR * 2 * scale);
+        float barInnerLimit = (float) (orbitR * Math.cos(Math.toRadians(38))) - btnR - 3f * scale;
+        barW = Math.max(2, Math.min(barW, (int) (barInnerLimit * 2)));
         int barH = (int) (20 * scale);
         int plusButtonTop = (int) (cy + orbitR * Math.sin(Math.toRadians(38)) - btnR);
         int barY = plusButtonTop + barH / 2;
