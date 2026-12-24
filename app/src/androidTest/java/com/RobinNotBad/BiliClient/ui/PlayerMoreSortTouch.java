@@ -7,11 +7,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -25,6 +23,7 @@ import android.widget.TextView;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.settings.AudioPlayerMoreSortActivity;
 import com.RobinNotBad.BiliClient.activity.settings.MusicPlayerMoreSortActivity;
@@ -44,7 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Real settings entry, long-press/drag, continued persistence and original focused app frames. */
 public final class PlayerMoreSortTouch {
-    public interface Capture { void save(Activity activity, String stage) throws Exception; }
+    public interface Capture { void save(Activity activity, String stage, Bitmap actualFrame) throws Exception; }
     public interface Check { boolean test() throws Exception; }
 
     public static void require(boolean pass, String message) { if (!pass) throw new AssertionError(message); }
@@ -60,35 +59,44 @@ public final class PlayerMoreSortTouch {
 
     public static final class Pages implements Application.ActivityLifecycleCallbacks, AutoCloseable {
         private final Application app;
+        private final Instrumentation inst;
         public final AtomicReference<Activity> resumed = new AtomicReference<>();
         private final List<Activity> created = Collections.synchronizedList(new ArrayList<>());
+        private final StringBuffer history = new StringBuffer();
+        private void event(Activity a,String event) { history.append(a.getClass().getSimpleName()).append('@').append(System.identityHashCode(a)).append(':').append(event).append(';'); }
         public Pages(Instrumentation inst) {
+            this.inst=inst;
             app = (Application)inst.getTargetContext().getApplicationContext();
             app.registerActivityLifecycleCallbacks(this);
         }
-        @Override public void onActivityCreated(Activity a, Bundle state) { created.add(a); }
-        @Override public void onActivityResumed(Activity a) { resumed.set(a); }
-        @Override public void onActivityPaused(Activity a) { resumed.compareAndSet(a, null); }
+        @Override public void onActivityCreated(Activity a, Bundle state) { created.add(a); event(a,"created"); }
+        @Override public void onActivityResumed(Activity a) { resumed.set(a); event(a,"resumed"); }
+        @Override public void onActivityPaused(Activity a) { resumed.compareAndSet(a, null); event(a,"paused"); }
         @Override public void onActivityStarted(Activity a) { }
         @Override public void onActivityStopped(Activity a) { }
-        @Override public void onActivityDestroyed(Activity a) { resumed.compareAndSet(a, null); }
+        @Override public void onActivityDestroyed(Activity a) { resumed.compareAndSet(a, null); event(a,"destroyed"); }
         @Override public void onActivitySaveInstanceState(Activity a, Bundle state) { }
 
         public Activity await(Instrumentation inst, Class<?> type, Activity notThis) throws Exception {
             AtomicReference<Activity> found = new AtomicReference<>();
             boolean[] warning = {false};
-            PlayerMoreSortTouch.await(() -> {
-                Activity a = resumed.get();
-                if (a != null && a != notThis && type.isInstance(a)) {
-                    inst.runOnMainSync(() -> {
-                        if (!a.isFinishing() && !a.isDestroyed() && a.hasWindowFocus()) found.set(a);
-                    });
-                }
-                // Same explicitly identified Android 9 debug warning, no arbitrary system-dialog dismiss.
-                if (found.get() == null && !warning[0] && Build.VERSION.SDK_INT == 28)
-                    warning[0] = Api28DebugWarning.acknowledge(inst);
-                return found.get() != null;
-            }, 7000, "did not reach a new focused " + type.getSimpleName());
+            int[] priorWindow={-1}; Activity[] prior={null};
+            try {
+                PlayerMoreSortTouch.await(() -> {
+                    Activity a = resumed.get();
+                    int window = a != null && a != notThis && type.isInstance(a) ? currentWindow(inst,a) : -1;
+                    if (window >= 0 && prior[0] == a && priorWindow[0] == window) {
+                        found.set(a); return true;
+                    }
+                    prior[0]=window>=0?a:null; priorWindow[0]=window;
+                    // Same explicitly identified Android 9 debug warning, no arbitrary system-dialog dismiss.
+                    if (window < 0 && !warning[0] && Build.VERSION.SDK_INT == 28)
+                        warning[0] = Api28DebugWarning.acknowledge(inst);
+                    return false;
+                }, 7000, "did not reach a stable new focused " + type.getSimpleName());
+            } catch (AssertionError absent) {
+                throw new AssertionError(absent.getMessage()+" lifecycle="+history,absent);
+            }
             return found.get();
         }
         public int createdCount(Class<?> type) {
@@ -98,7 +106,23 @@ public final class PlayerMoreSortTouch {
                 return count;
             }
         }
-        @Override public void close() { app.unregisterActivityLifecycleCallbacks(this); }
+        @Override public void close() throws Exception {
+            // These are only the fixture-created setting pages, never the originally opened player.
+            List<Activity> owned=new ArrayList<>();
+            synchronized(created){
+                for(Activity page:created)if(page instanceof SettingMainActivity
+                        ||page instanceof SettingTerminalPlayerActivity||page instanceof AudioPlayerMoreSortActivity
+                        ||page instanceof MusicPlayerMoreSortActivity)owned.add(page);
+            }
+            try{
+                inst.runOnMainSync(()->{for(Activity page:owned)if(!page.isDestroyed()&&!page.isFinishing())page.finish();});
+                PlayerMoreSortTouch.await(()->{
+                    boolean[] complete={true};
+                    inst.runOnMainSync(()->{for(Activity page:owned)complete[0]&=page.isDestroyed();});
+                    return complete[0];
+                },7000,"fixture-owned setting pages did not retire");
+            }finally{app.unregisterActivityLifecycleCallbacks(this);}
+        }
     }
 
     private static Class<?> type(PlayerMoreOrder.Target target) {
@@ -189,25 +213,180 @@ public final class PlayerMoreSortTouch {
         return null;
     }
 
-    private static Rect label(Instrumentation inst, Activity a, String text) {
-        AtomicReference<Rect> hit = new AtomicReference<>();
-        inst.runOnMainSync(() -> hit.set(visible(a, findText(a.findViewById(android.R.id.content), text))));
-        return hit.get();
+    interface Glyphs { List<OfflineFeedDeviceEvidence.EntryTarget> read(); }
+
+    private static final class Proof implements AutoCloseable {
+        final Bitmap frame;
+        final List<OfflineFeedDeviceEvidence.EntryTarget> targets;
+        final int window;
+        Proof(Bitmap frame,List<OfflineFeedDeviceEvidence.EntryTarget> targets,int window) {
+            this.frame=frame;this.targets=targets;this.window=window;
+        }
+        Rect rect(int which) { return new Rect(targets.get(which).title); }
+        @Override public void close() { frame.recycle(); }
     }
 
-    private static Rect labelWithScroll(Instrumentation inst, Activity a, String text) throws Exception {
+    private static List<OfflineFeedDeviceEvidence.EntryTarget> labels(Activity a,String... labels) {
+        List<OfflineFeedDeviceEvidence.EntryTarget> result=new ArrayList<>();
+        for(String label:labels) {
+            View v=findText(a.findViewById(android.R.id.content),label);
+            OfflineFeedDeviceEvidence.EntryTarget t=v instanceof TextView
+                    ? OfflineFeedDeviceEvidence.completeTextGlyph(a,(TextView)v):null;
+            if(t==null)return null;
+            result.add(t);
+        }
+        return result;
+    }
+
+    private static List<OfflineFeedDeviceEvidence.EntryTarget> rows(Activity a,PlayerMoreOrder.Target target,List<String> order) {
+        RecyclerView list=a.findViewById(R.id.recyclerView);
+        if(list==null||list.isComputingLayout()||list.getScrollState()!=RecyclerView.SCROLL_STATE_IDLE)return null;
+        List<OfflineFeedDeviceEvidence.EntryTarget> result=new ArrayList<>();
+        for(int i=0;i<2;i++){
+            RecyclerView.ViewHolder holder=list.findViewHolderForAdapterPosition(i);
+            if(holder==null||holder.itemView.getScaleX()!=1f||holder.itemView.getScaleY()!=1f)return null;
+            TextView text=holder.itemView.findViewById(R.id.item);
+            if(text==null||!target.label(order.get(i)).contentEquals(text.getText()))return null;
+            OfflineFeedDeviceEvidence.EntryTarget t=OfflineFeedDeviceEvidence.completeTextGlyph(a,text);
+            if(t==null)return null;
+            result.add(t);
+        }
+        return result;
+    }
+
+    private static List<OfflineFeedDeviceEvidence.EntryTarget> read(Instrumentation inst,Glyphs provider) {
+        AtomicReference<List<OfflineFeedDeviceEvidence.EntryTarget>> result=new AtomicReference<>();
+        inst.runOnMainSync(()->result.set(provider.read()));
+        return result.get();
+    }
+
+    private static boolean same(List<OfflineFeedDeviceEvidence.EntryTarget> a,List<OfflineFeedDeviceEvidence.EntryTarget> b) {
+        if(a==null||b==null||a.size()!=b.size())return false;
+        for(int i=0;i<a.size();i++)if(!a.get(i).same(b.get(i)))return false;
+        return true;
+    }
+
+    /** Check actual consecutive full frames, not just focus/layout or the expected label.
+     *  A paused activity-transition thumbnail or two overlapping pages must not be a success image.
+     *  A small clock digit update may differ; no body region is excluded. */
+    private static boolean sameFrame(Bitmap previous,Bitmap frame) {
+        if(previous.getWidth()!=frame.getWidth()||previous.getHeight()!=frame.getHeight())return false;
+        int w=frame.getWidth(),h=frame.getHeight(),step=Math.max(1,Math.min(w,h)/180);
+        long altered=0,all=0,totalDelta=0;
+        for(int y=0;y<h;y+=step)for(int x=0;x<w;x+=step){
+            int a=previous.getPixel(x,y),b=frame.getPixel(x,y);
+            int delta=Math.max(Math.abs(((a>>16)&255)-((b>>16)&255)),
+                    Math.max(Math.abs(((a>>8)&255)-((b>>8)&255)),Math.abs((a&255)-(b&255))));
+            if(delta>18)altered++;
+            totalDelta+=delta; all++;
+        }
+        return altered*100<all && totalDelta*2<all;
+    }
+
+    private static void saveOwnedFailure(Instrumentation inst,Activity a,Capture failure) {
+        if(failure==null)return;
+        try {
+            int window=currentWindow(inst,a);
+            if(window<0)return;
+            Bitmap frame=OfflineFeedDeviceEvidence.capture(inst,a);
+            if(frame!=null)try{if(currentWindow(inst,a)==window)failure.save(a,"readiness-failure",frame);}
+            finally{frame.recycle();}
+        }catch(Exception|AssertionError failed){android.util.Log.w("AU-QA","sort diagnostic unavailable: "+failed.getClass().getSimpleName());}
+    }
+
+    private static Proof settled(Instrumentation inst,Activity a,Glyphs provider,String name,Capture failure) throws Exception {
+        long end=SystemClock.uptimeMillis()+7000;
+        Proof prior=null; Bitmap diagnostic=null; String message="no actual focused target";
+        try {
+            do {
+                int window=currentWindow(inst,a);
+                List<OfflineFeedDeviceEvidence.EntryTarget> before=window>=0?read(inst,provider):null;
+                if(before==null){
+                    message="window="+window+" complete target glyph not available";
+                    if(prior!=null){prior.close();prior=null;}
+                    SystemClock.sleep(80);continue;
+                }
+                Bitmap frame=OfflineFeedDeviceEvidence.capture(inst,a);
+                if(frame==null){if(prior!=null){prior.close();prior=null;}message="null physical frame";continue;}
+                int after=currentWindow(inst,a);
+                boolean match=window==after&&same(before,read(inst,provider));
+                StringBuilder scores=new StringBuilder();
+                for(OfflineFeedDeviceEvidence.EntryTarget target:before){
+                    double[] score=target.score(frame);
+                    scores.append(target.ink).append('=').append(score[0]).append('/').append(score[1]).append(' ');
+                    match&=score[0]>=.45&&score[1]>=20;
+                }
+                boolean stable=match&&prior!=null&&prior.window==window&&same(prior.targets,before)&&sameFrame(prior.frame,frame);
+                message="window="+window+" after="+after+" glyphs="+scores+" match="+match+" stable="+stable;
+                android.util.Log.i("AU-QA","PLAYER_MORE_COMPOSITOR "+name+" "+message);
+                if(stable){if(prior!=null){prior.close();prior=null;}return new Proof(frame,before,window);}
+                if(prior!=null){prior.close();prior=null;}
+                if(after==window){
+                    if(diagnostic!=null)diagnostic.recycle();
+                    diagnostic=frame.copy(Bitmap.Config.ARGB_8888,false);
+                }
+                if(match)prior=new Proof(frame,before,window);else frame.recycle();
+                SystemClock.sleep(90);
+            }while(SystemClock.uptimeMillis()<end);
+            if(diagnostic!=null&&failure!=null)try{
+                failure.save(a,"readiness-failure",diagnostic);
+            }catch(Exception|AssertionError failed){message+=" diagnostic="+failed.getClass().getSimpleName();}
+            else saveOwnedFailure(inst,a,failure);
+            throw new AssertionError("compositor not settled for "+name+": "+message);
+        } finally {if(prior!=null)prior.close();if(diagnostic!=null)diagnostic.recycle();}
+    }
+
+    private static void recheck(Instrumentation inst,Activity a,Glyphs provider,Proof proof,String name) {
+        require(currentWindow(inst,a)==proof.window&&same(proof.targets,read(inst,provider)),
+                "actual settled target changed before physical input "+name);
+        android.util.Log.i("AU-QA","PLAYER_MORE_PRE_TOUCH "+name+" window="+proof.window+" glyphs="+proof.targets.get(0).ink);
+    }
+
+    private static Proof labelWithScroll(Instrumentation inst, Activity a, String text,Capture failure) throws Exception {
+        Glyphs provider=()->labels(a,text);
         for (int i=0; i<=36; i++) {
-            Rect r = label(inst, a, text);
-            if (r != null) return r;
+            if(read(inst,provider)!=null)return settled(inst,a,provider,text,failure);
             View scroll = a.findViewById(R.id.recyclerView);
             if (scroll == null) scroll = a.findViewById(R.id.scrollView);
             if (scroll == null) { SystemClock.sleep(100); continue; }
             Rect viewport = visible(inst, a, scroll);
             if (viewport == null) { SystemClock.sleep(100); continue; }
-            drag(inst, viewport.centerX(), viewport.top+viewport.height()*3/4,
-                    viewport.centerX(), viewport.top+viewport.height()/4, 0);
+            ownedWindow(inst,a);
+            final View scrollOwner=scroll;
+            Rect[] prior={null};
+            await(()->{
+                Rect now=visible(inst,a,scrollOwner);
+                boolean[] idle={true};
+                inst.runOnMainSync(()->{if(scrollOwner instanceof RecyclerView)idle[0]=((RecyclerView)scrollOwner).getScrollState()==RecyclerView.SCROLL_STATE_IDLE;});
+                boolean stable=idle[0]&&now!=null&&now.equals(prior[0]);
+                prior[0]=idle[0]?now:null;return stable;
+            },2500,"settings actual scrolling viewport did not settle");
+            viewport=prior[0];
+            // The hierarchy may have become fully laid out while observing the open transition.
+            if(read(inst,provider)!=null)return settled(inst,a,provider,text,failure);
+            int[] targetY={Integer.MAX_VALUE};
+            inst.runOnMainSync(()->{
+                View v=findText(a.findViewById(android.R.id.content),text);
+                if(v!=null){int[] xy=new int[2];v.getLocationOnScreen(xy);targetY[0]=xy[1]+v.getHeight()/2;}
+            });
+            int x=viewport.centerX(),top=viewport.top+8,bottom=viewport.bottom-9;
+            while(top<bottom&&!OfflineFeedDeviceEvidence.inside(a,x,top))top++;
+            while(bottom>top&&!OfflineFeedDeviceEvidence.inside(a,x,bottom))bottom--;
+            require(bottom-top>ViewConfiguration.get(a).getScaledTouchSlop(),"no safe real settings scroll span");
+            boolean down=targetY[0]<viewport.centerY();
+            android.util.Log.i("AU-QA","PLAYER_MORE_SCROLL "+text+" viewport="+viewport+" targetY="+targetY[0]+" direction="+(down?"down":"up"));
+            drag(inst,x,down?top:bottom,x,down?bottom:top,0);
         }
-        throw new AssertionError("setting not naturally touch-reachable: " + text);
+        saveOwnedFailure(inst,a,failure);
+        throw new AssertionError("setting complete glyph not naturally touch-reachable: " + text);
+    }
+
+    private static void tapLabel(Instrumentation inst,Activity a,String text,Capture capture,String stage) throws Exception {
+        try(Proof proof=labelWithScroll(inst,a,text,capture)) {
+            if(capture!=null&&stage!=null)capture.save(a,stage,proof.frame);
+            recheck(inst,a,()->labels(a,text),proof,text);
+            tap(inst,proof.targets.get(0).ink);
+        }
     }
 
     private static Rect row(Instrumentation inst, Activity a, int position, String expected) {
@@ -232,11 +411,15 @@ public final class PlayerMoreSortTouch {
                 7000, "actual first two rows not visible in saved order: " + order);
     }
 
-    private static void cancelDrag(Instrumentation inst, Activity a, PlayerMoreOrder.Target target) throws Exception {
+    private static void cancelDrag(Instrumentation inst, Activity a, PlayerMoreOrder.Target target,Capture capture) throws Exception {
         List<String> original=PlayerMoreOrder.ids(target,PlayerMoreOrder.stored(target));
         Object stored=SharedPreferencesUtil.getSharedPreferences().getAll().get(target.key);
         firstTwo(inst,a,target,original);
-        Rect one=row(inst,a,0,target.label(original.get(0))), two=row(inst,a,1,target.label(original.get(1)));
+        Rect one,two;
+        try(Proof proof=settled(inst,a,()->rows(a,target,original),"cancel-before",capture)){
+            recheck(inst,a,()->rows(a,target,original),proof,"cancel-before");
+            one=proof.rect(0);two=proof.rect(1);
+        }
         require(one!=null && two!=null,"cancel gesture rows unavailable");
         long down=SystemClock.uptimeMillis();
         event(inst,down,MotionEvent.ACTION_DOWN,one.centerX(),one.centerY());
@@ -273,9 +456,12 @@ public final class PlayerMoreSortTouch {
                                              Capture capture) throws Exception {
         List<String> expected = PlayerMoreOrder.ids(target, PlayerMoreOrder.stored(target));
         firstTwo(inst, a, target, expected);
-        if (capture != null) capture.save(a, "before");
-        Rect first = row(inst, a, 0, target.label(expected.get(0)));
-        Rect second = row(inst, a, 1, target.label(expected.get(1)));
+        Rect first,second;
+        try(Proof proof=settled(inst,a,()->rows(a,target,expected),"sort-before",capture)){
+            if(capture!=null)capture.save(a,"before",proof.frame);
+            recheck(inst,a,()->rows(a,target,expected),proof,"sort-before");
+            first=proof.rect(0);second=proof.rect(1);
+        }
         require(first != null && second != null && second.centerY() > first.centerY(), "invalid drag geometry");
         // Drag past the target row center, still inside its actual visible/hittable region.
         int toY = second.centerY() + Math.max(0, second.height()/5);
@@ -287,7 +473,9 @@ public final class PlayerMoreSortTouch {
                 "actual released drag did not persist " + target + " expected=" + serialized
                         + " actual=" + PlayerMoreOrder.stored(target));
         firstTwo(inst, a, target, expected);
-        if (capture != null) capture.save(a, "after");
+        try(Proof proof=settled(inst,a,()->rows(a,target,expected),"sort-after",capture)){
+            if(capture!=null)capture.save(a,"after",proof.frame);
+        }
         return expected;
     }
 
@@ -298,9 +486,25 @@ public final class PlayerMoreSortTouch {
     private static void back(Instrumentation inst) { inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); inst.waitForIdleSync(); }
 
     private static Activity open(Instrumentation inst, Pages pages, Activity settings, PlayerMoreOrder.Target t,
-                                 Activity previous) throws Exception {
-        tap(inst, labelWithScroll(inst, settings, entry(t)));
-        return pages.await(inst, type(t), previous);
+                                 Activity previous,Capture capture,String stage) throws Exception {
+        require(pages.resumed.get()==settings,"settings route no longer owns focus");
+        int count=pages.createdCount(type(t));
+        String text=entry(t);
+        try(Proof proof=labelWithScroll(inst,settings,text,capture)){
+            if(capture!=null&&stage!=null)capture.save(settings,stage,proof.frame);
+            recheck(inst,settings,()->labels(settings,text),proof,text);
+            Rect hit=proof.targets.get(0).ink;
+            tap(inst,hit);
+            try{
+                Activity fresh=pages.await(inst,type(t),previous);
+                require(pages.createdCount(type(t))==count+1,"real setting touch did not create exactly one sort page");
+                return fresh;
+            }catch(AssertionError failed){
+                if(capture!=null)try{capture.save(settings,"readiness-failure",proof.frame);}
+                catch(Exception|AssertionError ignored){/* retain original route failure */}
+                throw new AssertionError(failed.getMessage()+" actual pre-touch window="+proof.window+" hit="+hit,failed);
+            }
+        }
     }
 
     private static void restore(SharedPreferences.Editor e, String key, Object value) {
@@ -323,8 +527,17 @@ public final class PlayerMoreSortTouch {
                 && SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies,"").isEmpty(), "signed-out only");
         PlayerMoreOrder.Target audio = PlayerMoreOrder.Target.AUDIO, music = PlayerMoreOrder.Target.MUSIC;
         Map<String, ?> before = prefs.getAll();
-        require(prefs.edit().putFloat("dpi",scale).remove(audio.key).remove(music.key).commit(),"seed sort defaults");
+        int originalConfig=ctx.getResources().getConfiguration().densityDpi;
+        int originalMetrics=ctx.getResources().getDisplayMetrics().densityDpi;
+        int physicalDpi=inst.getContext().getResources().getDisplayMetrics().densityDpi;
+        float originalScale=prefs.getFloat("dpi",1f);
+        boolean originalForce=BiliTerminal.DPI_FORCE_CHANGE;
+        Throwable primary=null;
         try (Pages pages = new Pages(inst)) {
+            inst.runOnMainSync(()->{
+                require(prefs.edit().putFloat("dpi",scale).remove(audio.key).remove(music.key).commit(),"seed sort defaults");
+                BiliTerminal.DPI_FORCE_CHANGE=true;
+            });
             for (PlayerMoreOrder.Target target : new PlayerMoreOrder.Target[]{audio,music}) {
                 PlayerMoreOrder.Target other = target == audio ? music : audio;
                 Object previousOther = prefs.getAll().get(other.key);
@@ -338,9 +551,9 @@ public final class PlayerMoreSortTouch {
                     main=inst.startActivitySync(new Intent(ctx,SettingMainActivity.class)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     pages.await(inst,SettingMainActivity.class,null);
-                    tap(inst,labelWithScroll(inst,main,"内置播放器设置"));
+                    tapLabel(inst,main,"内置播放器设置",null,null);
                     index=pages.await(inst,SettingTerminalPlayerActivity.class,null);
-                    tap(inst,labelWithScroll(inst,index,"音量与音频"));
+                    tapLabel(inst,index,"音量与音频",null,null);
                     settings=pages.await(inst,SettingTerminalPlayerActivity.class,index);
                 } else {
                     // The existing settings-search user route; actual row touch/drag still required.
@@ -350,11 +563,9 @@ public final class PlayerMoreSortTouch {
                 }
                 final Activity settingsMain=main,settingsIndex=index;
                 try {
-                    pages.await(inst, SettingTerminalPlayerActivity.class, null);
-                    Rect r = labelWithScroll(inst,settings,entry(target));
-                    require(r!=null,"explicit round scope missing");
-                    save(inst, settings, prefix+"-entry", legacy);
-                    Activity untouched = open(inst,pages,settings,target,null);
+                    require(pages.await(inst, SettingTerminalPlayerActivity.class, null)==settings,"wrong settings owner");
+                    Capture capture=(a,stage,frame)->save(inst,prefix+"-"+stage,legacy,frame);
+                    Activity untouched = open(inst,pages,settings,target,null,capture,"entry");
                     android.util.DisplayMetrics physical = new android.util.DisplayMetrics();
                     untouched.getWindowManager().getDefaultDisplay().getRealMetrics(physical);
                     int actualDensity = untouched.getResources().getDisplayMetrics().densityDpi;
@@ -362,27 +573,33 @@ public final class PlayerMoreSortTouch {
                             "actual sort density " + actualDensity + " physical=" + physical.densityDpi + " scale=" + scale);
                     firstTwo(inst, untouched, target, target.defaultIds());
                     require(!prefs.contains(target.key), "opening sort persisted defaults");
-                    cancelDrag(inst,untouched,target);
+                    cancelDrag(inst,untouched,target,capture);
                     back(inst);
-                    pages.await(inst, SettingTerminalPlayerActivity.class, null);
+                    require(pages.await(inst, SettingTerminalPlayerActivity.class, null)==settings,"untouched Back lost settings owner");
                     require(!prefs.contains(target.key), "leaving untouched sort persisted defaults");
-                    Activity sorting = open(inst,pages,settings,target,untouched);
-                    List<String> order = swapFirstTwo(inst, sorting, target,
-                            (a,stage)->save(inst,a,prefix+"-"+stage,legacy));
+                    Activity sorting = open(inst,pages,settings,target,untouched,capture,null);
+                    List<String> order = swapFirstTwo(inst, sorting, target,capture);
+                    int beforeRecreate=pages.createdCount(type(target));
                     inst.runOnMainSync(sorting::recreate);
                     Activity recreated = pages.await(inst,type(target),sorting);
+                    require(pages.createdCount(type(target))==beforeRecreate+1,"recreate did not create exactly one new sort page");
                     firstTwo(inst,recreated,target,order);
                     require(PlayerMoreOrder.serialize(order).equals(PlayerMoreOrder.stored(target)),
                             "recreated sort lost persistence");
                     require(java.util.Objects.equals(previousOther,prefs.getAll().get(other.key)),
                             "other player order changed");
-                    save(inst,recreated,prefix+"-recreated",legacy);
+                    try(Proof proof=settled(inst,recreated,()->rows(recreated,target,order),"sort-recreated",capture)){
+                        capture.save(recreated,"recreated",proof.frame);
+                    }
                     back(inst);
-                    pages.await(inst,SettingTerminalPlayerActivity.class,null);
-                    Activity reopened = open(inst,pages,settings,target,recreated);
+                    require(pages.await(inst,SettingTerminalPlayerActivity.class,null)==settings,"recreated Back lost settings owner");
+                    Activity reopened = open(inst,pages,settings,target,recreated,capture,null);
                     firstTwo(inst,reopened,target,order);
+                    try(Proof proof=settled(inst,reopened,()->rows(reopened,target,order),"sort-reopen",capture)){
+                        // Verify the reopened original frame before returning, not just the adapter.
+                    }
                     back(inst);
-                    pages.await(inst,SettingTerminalPlayerActivity.class,null);
+                    require(pages.await(inst,SettingTerminalPlayerActivity.class,null)==settings,"reopened Back lost settings owner");
                 } finally {
                     // Close only fixture-owned sorting/settings pages on failure as well.
                     Activity active = pages.resumed.get();
@@ -400,50 +617,76 @@ public final class PlayerMoreSortTouch {
                     inst.sendStatus(0,status);
                 }
             }
+        } catch(Exception|AssertionError failed) {
+            primary=failed;throw failed;
         } finally {
-            SharedPreferences.Editor e = prefs.edit();
-            restore(e,"dpi",before.get("dpi"));
-            restore(e,audio.key,before.get(audio.key));
-            restore(e,music.key,before.get(music.key));
-            require(e.commit(),"restore sort fixture");
+            try {
+                int[] after=new int[3];
+                inst.runOnMainSync(()->{
+                    try {
+                        SharedPreferences.Editor e=prefs.edit();
+                        restore(e,"dpi",before.get("dpi"));
+                        restore(e,audio.key,before.get(audio.key));
+                        restore(e,music.key,before.get(music.key));
+                        require(e.commit(),"restore sort fixture");
+                        // Match the real Settings density-reset path and existing MenuMediaGlyphContract.
+                        // Restoring the preference alone leaves the shared Configuration scaled.
+                        BiliTerminal.DPI_FORCE_CHANGE=true;
+                        Context restored=BiliTerminal.getFitDisplayContext(ctx);
+                        after[0]=restored.getResources().getDisplayMetrics().densityDpi;
+                        after[1]=ctx.getResources().getConfiguration().densityDpi;
+                        after[2]=ctx.getResources().getDisplayMetrics().densityDpi;
+                    }finally{BiliTerminal.DPI_FORCE_CHANGE=originalForce;}
+                });
+                require(after[0]==(int)(physicalDpi*originalScale)&&after[1]==originalConfig&&after[2]==originalMetrics,
+                        "density after sort restore="+java.util.Arrays.toString(after)+" original="+originalConfig+"/"+originalMetrics);
+                android.util.Log.i("AU-QA","PLAYER_MORE_DPI_RESTORED scale="+scale+" actual="+java.util.Arrays.toString(after));
+            }catch(Exception|AssertionError cleanup){
+                if(primary!=null)primary.addSuppressed(cleanup);else throw cleanup;
+            }
         }
     }
 
-    public static int ownedWindow(Instrumentation inst,Activity a) {
+    private static boolean hasFocus(Instrumentation inst,Activity a) {
         boolean[] focused={false};
-        inst.runOnMainSync(()->focused[0]=a.hasWindowFocus()&&!a.isFinishing());
-        require(focused[0],"only focused app screenshot");
+        inst.runOnMainSync(()->focused[0]=a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()
+                &&a.getWindow().getDecorView().isAttachedToWindow()&&a.getWindow().getDecorView().isShown());
+        return focused[0];
+    }
+
+    public static int currentWindow(Instrumentation inst,Activity a) {
+        if(!hasFocus(inst,a))return -1;
         AccessibilityNodeInfo node=inst.getUiAutomation().getRootInActiveWindow();
-        require(node!=null,"no focused application node");
+        if(node==null)return -1;
         try {
-            require(inst.getTargetContext().getPackageName().contentEquals(node.getPackageName()),"not fixture app");
-            return node.getWindowId();
+            return node.getPackageName()!=null&&a.getPackageName().contentEquals(node.getPackageName())
+                    &&node.isVisibleToUser()&&hasFocus(inst,a)?node.getWindowId():-1;
         } finally {node.recycle();}
     }
 
-    public static void save(Instrumentation inst, Activity a, String name, boolean legacy) throws Exception {
-        int window=ownedWindow(inst,a);
-        Bitmap bitmap;
-        if (legacy && Build.VERSION.SDK_INT >= 21) {
-            try (ParcelFileDescriptor.AutoCloseInputStream png = new ParcelFileDescriptor.AutoCloseInputStream(
-                    inst.getUiAutomation().executeShellCommand("screencap -p"))) {
-                bitmap = BitmapFactory.decodeStream(png);
-            }
-        } else bitmap = inst.getUiAutomation().takeScreenshot();
-        require(bitmap != null,"no actual screen frame");
-        try {
-            require(ownedWindow(inst,a)==window,"focused window changed during actual capture");
-            File dir = legacy ? new File(inst.getTargetContext().getFilesDir(),"player-more-sort")
-                    : new File(inst.getTargetContext().getExternalFilesDir(null),"ui-shots");
-            require(dir.isDirectory() || dir.mkdirs(),"screenshot directory");
-            File out = new File(dir,name+(legacy?".png.b64":".png"));
-            try (FileOutputStream raw = new FileOutputStream(out)) {
-                if (legacy) {
-                    try (android.util.Base64OutputStream encoded = new android.util.Base64OutputStream(raw,android.util.Base64.NO_WRAP)) {
-                        require(bitmap.compress(Bitmap.CompressFormat.PNG,100,encoded),"save actual frame");
-                    }
-                } else require(bitmap.compress(Bitmap.CompressFormat.PNG,100,raw),"save actual frame");
-            }
-        } finally { bitmap.recycle(); }
+    public static int ownedWindow(Instrumentation inst,Activity a) throws Exception {
+        int[] previous={-1};
+        await(()->{
+            int window=currentWindow(inst,a);
+            if(window>=0&&window==previous[0])return true;
+            previous[0]=window;return false;
+        },7000,"no two same-window focused application observations");
+        return previous[0];
+    }
+
+    // Save the already-proved original compositor bytes. Never capture a new, unexamined frame.
+    public static void save(Instrumentation inst,String name,boolean legacy,Bitmap bitmap) throws Exception {
+        require(bitmap!=null&&!bitmap.isRecycled(),"original frame missing");
+        File dir = legacy ? new File(inst.getTargetContext().getFilesDir(),"player-more-sort")
+                : new File(inst.getTargetContext().getExternalFilesDir(null),"ui-shots");
+        require(dir.isDirectory() || dir.mkdirs(),"screenshot directory");
+        File out = new File(dir,name+(legacy?".png.b64":".png"));
+        try (FileOutputStream raw = new FileOutputStream(out)) {
+            if (legacy) {
+                try (android.util.Base64OutputStream encoded = new android.util.Base64OutputStream(raw,android.util.Base64.NO_WRAP)) {
+                    require(bitmap.compress(Bitmap.CompressFormat.PNG,100,encoded),"save actual frame");
+                }
+            } else require(bitmap.compress(Bitmap.CompressFormat.PNG,100,raw),"save actual frame");
+        }
     }
 }

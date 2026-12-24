@@ -129,7 +129,7 @@ for shape in square round; do
             # Preserve the last actual app-focused frame, even if black. Do not try to hide a
             # failed rendering verdict or accept an image of another window.
             for surface in music queue; do
-                views=(lyrics more lyrics-seek lyrics-manual lyrics-follow sort-before sort-after more-order)
+                views=(lyrics more lyrics-seek lyrics-manual lyrics-follow sort-before sort-after more-order sort-readiness control)
                 if [[ "$surface" == queue ]]; then views+=(stale-seek); fi
                 for view in "${views[@]}"; do
                     for suffix in "" "-failure"; do

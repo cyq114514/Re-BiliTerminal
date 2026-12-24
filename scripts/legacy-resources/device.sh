@@ -80,7 +80,7 @@ cleanup() {
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         for scale in 100 180; do
             for target in audio music; do
-                for stage in entry before after recreated; do
+                for stage in entry before after recreated readiness-failure; do
                     local shot="player-more-${target}-${scale}-${stage}.png"
                     if has_menu_shot "$shot" player-more-sort && [[ ! -s "legacy-evidence/$shot" ]]; then
                         copy_menu_shot "$shot" player-more-sort || printf 'Sort diagnostic image could not be copied: %s\n' "$shot" >&2

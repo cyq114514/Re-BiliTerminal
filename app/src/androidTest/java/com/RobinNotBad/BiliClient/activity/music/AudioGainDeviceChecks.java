@@ -753,7 +753,18 @@ final class AudioGainDeviceChecks {
         return position<3000?"fixture line":position<6000?"second line":position<9000?"third line":"fourth line";
     }
 
+    private static void awaitRoundPlay(Instrumentation inst,Activity a) throws Exception {
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageLyric);
+        awaitTargetFocus(inst,a.findViewById(R.id.pagePlay));
+        PlayerMoreSortTouch.ownedWindow(inst,a);
+    }
+
     private static Rect reachPlay(Instrumentation inst, Activity a, View child) throws Exception {
+        awaitRoundPlay(inst,a);
+        awaitTargetFocus(inst,child);
+        if(child instanceof android.widget.ImageView)
+            return com.RobinNotBad.BiliClient.service.StandaloneQueueDeviceAcceptance.settledImageControl(inst,a,child);
         Rect visible=PlayerMoreSortTouch.visible(inst,a,child);
         if(visible!=null && visible.height()>=Math.min(24,child.getHeight()))return visible;
         // The existing compact-player code inserts a real ScrollView only if clipped.
@@ -778,9 +789,13 @@ final class AudioGainDeviceChecks {
     }
 
     private static void ensurePaused(Instrumentation inst,Activity a) throws Exception {
+        awaitRoundPlay(inst,a);
         if(playing(a)) {
-            PlayerMoreSortTouch.tap(inst,reachPlay(inst,a,a.findViewById(R.id.btnPlay)));
-            PlayerMoreSortTouch.await(()->!playing(a),3500,"actual pause not applied");
+            IjkMediaPlayer owner=actualNative(a);
+            Rect hit=reachPlay(inst,a,a.findViewById(R.id.btnPlay));
+            require(actualNative(a)==owner&&playing(a),"actual native pause owner changed before physical input");
+            PlayerMoreSortTouch.tap(inst,hit);
+            PlayerMoreSortTouch.await(()->actualNative(a)==owner&&!playing(a)&&!owner.isPlaying(),3500,"actual pause not applied");
         }
     }
 
@@ -911,15 +926,9 @@ final class AudioGainDeviceChecks {
         tapTab(inst,a,R.id.tabPlay,R.id.pagePlay,R.id.pageLyric);
     }
 
-    private static void actualSortFrame(Instrumentation inst, Activity a, String name) throws Exception {
-        awaitTargetFocus(inst,a.getWindow().getDecorView());
-        int window=PlayerMoreSortTouch.ownedWindow(inst,a);
-        android.graphics.Bitmap frame=actualWatchFrame(inst);
+    private static void actualSortFrame(Instrumentation inst,android.graphics.Bitmap frame,String name) throws Exception {
         require(frame!=null && frame.getWidth()==240 && frame.getHeight()==240,"wrong original sorting frame");
-        try {
-            require(PlayerMoreSortTouch.ownedWindow(inst,a)==window,"sorting frame lost app focus");
-            writeAnimatedFrame(inst,frame,name);
-        } finally { frame.recycle(); }
+        writeAnimatedFrame(inst,frame,name);
     }
 
     private static void twoPointer(Instrumentation inst,long down,int action,int x,int y) {
@@ -1003,7 +1012,7 @@ final class AudioGainDeviceChecks {
             PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,x,y);
             require(routes.createdCount(sort)==1 && !prefs.contains(target.key),"hold fired twice or wrote default");
             List<String> order=PlayerMoreSortTouch.swapFirstTwo(inst,sorting,target,
-                    (page,stage)->actualSortFrame(inst,page,surface+"-sort-"+stage));
+                    (page,stage,frame)->actualSortFrame(inst,frame,surface+"-sort-"+stage));
             inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
             require(routes.await(inst,owner,null)==a,"sort did not return to same player");
             PlayerMoreSortTouch.tap(inst,reachPlay(inst,a,more));
@@ -1080,7 +1089,17 @@ final class AudioGainDeviceChecks {
         require(actualNative(a)==current && AudioPlayerService.getCurrentItem()==replacement
                 && after>=before && after-before<2200 && after<6500,
                 "late UP from replaced player sought the new native queue item");
-        actualSortFrame(inst,a,"queue-stale-seek");
+        // This is the moving playback page, not a static sorting frame. Preserve the
+        // actual replacement owner and same physical focused app throughout capture.
+        awaitRoundPlay(inst,a);
+        int window=PlayerMoreSortTouch.ownedWindow(inst,a);
+        require(actualNative(a)==current&&AudioPlayerService.getCurrentItem()==replacement,"replacement lost before original frame");
+        android.graphics.Bitmap staleFrame=actualWatchFrame(inst);
+        try {
+            require(PlayerMoreSortTouch.ownedWindow(inst,a)==window&&actualNative(a)==current
+                    &&AudioPlayerService.getCurrentItem()==replacement,"replacement lost during original frame");
+            actualSortFrame(inst,staleFrame,"queue-stale-seek");
+        } finally {if(staleFrame!=null)staleFrame.recycle();}
         Bundle result=new Bundle();
         result.putString("stream","\nPLAYER_MORE_STALE_SEEK queue nativeReplacement=true deferredDown=true lateUp=true rejected=true\n");
         inst.sendStatus(2,result);

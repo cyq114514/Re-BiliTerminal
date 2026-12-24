@@ -112,6 +112,11 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
         sectionList.add(new SettingSection("input_float", "软件音量增益（0-100）", "player_volume_gain",
                 "软件增益，100 为原音量。系统音量档位很少的设备（手表/点读笔）用它可以调出 35 这种精确档位；"
                         + "与播放页长按音量按钮打开的滑条是同一个值", "100"));
+        sectionList.add(new SettingSection("open", "圆屏音频「更多」排序", AudioPlayerMoreSortActivity.class.getName(),
+                "仅圆屏音频播放器布局生效；不改变方屏布局，也可提前设置。", ""));
+        sectionList.add(new SettingSection("open", "圆屏音乐「更多」排序", MusicPlayerMoreSortActivity.class.getName(),
+                "仅圆屏音乐播放器布局生效；不改变方屏布局，也可提前设置。", ""));
+
         //条目21：静音播放的实现方式——软件增益置零只影响本app；系统音量置零会影响整个系统
         sectionList.add(new SettingSection("choose", "静音播放方式", SharedPreferencesUtil.PLAYER_MUTE_MODE,
                 "点「静音播放」时把哪里置零：软件增益只静音本应用、可随时用调音滑条恢复；系统音量会把整机媒体音量归零（记得调回来）",
@@ -145,11 +150,6 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 "只在找不到 B 站字幕时把从标题提取的歌曲关键词发送给网易云音乐查询歌词。"
                         + "关闭后不再发起新的网易云查询，仍可使用已保存的歌词。",
                 String.valueOf(SharedPreferencesUtil.AUDIO_LYRIC_NETEASE_DEFAULT)));
-
-        sectionList.add(new SettingSection("open", "圆屏音频「更多」排序", AudioPlayerMoreSortActivity.class.getName(),
-                "仅圆屏音频播放器布局生效；不改变方屏布局，也可提前设置。", ""));
-        sectionList.add(new SettingSection("open", "圆屏音乐「更多」排序", MusicPlayerMoreSortActivity.class.getName(),
-                "仅圆屏音乐播放器布局生效；不改变方屏布局，也可提前设置。", ""));
 
         sectionList.add(new SettingSection("title", "番剧", "", "", ""));
         //片头/片尾时间点由 B 站官方接口随取流一起下发（clip_info_list），不依赖第三方服务

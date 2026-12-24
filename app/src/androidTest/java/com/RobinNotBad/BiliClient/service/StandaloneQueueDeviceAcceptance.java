@@ -255,6 +255,50 @@ public final class StandaloneQueueDeviceAcceptance {
         inst.waitForIdleSync();
         return true;
     }
+    /** Additional animation fixture: prove a current image control is actually composited
+     *  before a touch (including a caller's multi-pointer/held sequence). This does not replace
+     *  or alter the original standalone queue touch regression or its <=2-drag square gate. */
+    public static Rect settledImageControl(Instrumentation inst,Activity activity,View target) throws Exception {
+        long end=SystemClock.elapsedRealtime()+7000;
+        TouchTarget previous=null,last=null; int consecutive=0,drags=0,previousWindow=-1;
+        android.graphics.Bitmap diagnostic=null;
+        try {
+            while(SystemClock.elapsedRealtime()<end){
+                int window=com.RobinNotBad.BiliClient.ui.PlayerMoreSortTouch.currentWindow(inst,activity);
+                TouchTarget[] state={null};inst.runOnMainSync(()->state[0]=inspectTarget(activity,target));
+                last=state[0];
+                if(window>=0&&last.focus&&last.x>=0){
+                    android.graphics.Bitmap frame=actualFrame(inst);
+                    try{
+                        double[] score=controlScore(frame,last.mask);
+                        int light=brightTarget(frame,last.visible);
+                        inst.runOnMainSync(()->state[0]=inspectTarget(activity,target));
+                        int after=com.RobinNotBad.BiliClient.ui.PlayerMoreSortTouch.currentWindow(inst,activity);
+                        boolean match=window==after&&light>=8&&score[0]>=.45&&score[1]>=20&&last.same(state[0]);
+                        consecutive=match?(window==previousWindow&&last.same(previous)?consecutive+1:1):0;
+                        android.util.Log.i("AU-QA","ANIMATED_CONTROL id="+target.getId()+" xy="+last.x+","+last.y
+                                +" window="+window+" score="+java.util.Arrays.toString(score)+" stable="+consecutive+" drags="+drags);
+                        if(consecutive>=2)return new Rect(last.x-1,last.y-1,last.x+1,last.y+1);
+                        previous=match?last:null;previousWindow=match?window:-1;
+                        if(frame!=null&&window==after){
+                            if(diagnostic!=null)diagnostic.recycle();
+                            diagnostic=frame.copy(android.graphics.Bitmap.Config.ARGB_8888,false);
+                        }
+                    }finally{if(frame!=null)frame.recycle();}
+                }else{
+                    consecutive=0;previous=null;previousWindow=-1;
+                    if(window>=0&&last.focus&&last.dragDirection!=0&&drags<8&&realScroll(inst,last))drags++;
+                }
+                SystemClock.sleep(90);
+            }
+            String surface=activity instanceof com.RobinNotBad.BiliClient.activity.music.MusicPlayerActivity?"music":"queue";
+            if(diagnostic!=null)try{writeControlFrame(inst,diagnostic,"au-animation-"+surface+"-control-failure");}
+            catch(Exception|AssertionError failed){android.util.Log.w("AU-QA","actual control diagnostic unavailable: "+failed.getClass().getSimpleName());}
+            throw new AssertionError("animation current actual control not composited/reachable id="+target.getId()
+                    +" drags="+drags+" "+(last==null?"no target":last.detail));
+        }finally{if(diagnostic!=null)diagnostic.recycle();}
+    }
+
     private static android.graphics.Bitmap actualFrame(Instrumentation inst) {
         try{
             if(Build.VERSION.SDK_INT>=21){

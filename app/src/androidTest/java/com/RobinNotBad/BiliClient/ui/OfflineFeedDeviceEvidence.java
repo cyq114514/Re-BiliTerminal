@@ -221,6 +221,14 @@ final class OfflineFeedDeviceEvidence {
         return glyph(a,text,visible,visible,visible,false);
     }
 
+    /** Test-only complete label proof for other real focused UI routes. The offline feed
+     *  keeps its existing entry/terminal contracts and does not use this wrapper. */
+    static EntryTarget completeTextGlyph(Activity a,TextView text) {
+        Rect shown=new Rect();
+        if (!a.hasWindowFocus() || !screenBounds(text,shown)) return null;
+        return glyph(a,text,shown,shown,shown,true);
+    }
+
     private static EntryTarget glyph(Activity a,TextView title,Rect cardRect,Rect titleRect,Rect listRect,boolean requireAll){
         android.text.Layout layout=title.getLayout();
         if(layout==null||layout.getLineCount()<1)return null;
