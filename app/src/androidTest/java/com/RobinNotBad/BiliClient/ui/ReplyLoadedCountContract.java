@@ -142,7 +142,9 @@ final class ReplyLoadedCountContract {
                     try { pn = Integer.parseInt(r.url().queryParameter("pn")); } catch (Exception e) { pn = 1; }
                     // 主评论区走旧版分页接口：sort=2(时间) 对应旧 sort=0，sort=3(热度) 对应旧 sort=1
                     boolean newSort = "0".equals(r.url().queryParameter("sort"));
-                    (pn >= 2 ? secondReads : firstReads).incrementAndGet();
+                    boolean second = pn >= 2;
+                    (second ? secondReads : firstReads).incrementAndGet();
+                    servingSecond = second;
                     body = legacyPage(pn, newSort, id);
                     code = 200;
                 } else if ("/x/v2/reply/count".equals(path)) {
