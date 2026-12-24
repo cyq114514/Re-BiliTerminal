@@ -60,9 +60,15 @@ public class PrivateUnreadAccountReadTest {
         if (previous != null) NetWorkUtil.updateWebHeaders();
     }
 
+    private static String pair(String name, String value) {
+        return name + "=" + value;
+    }
+
     private static void login(long mid, String label) {
+        // Synthetic marker values only; all HTTP tests terminate in an in-process interceptor.
         AccountManager.importWebSession(new WebSession(0, mid,
-                "DedeUserID=" + mid + "; SESSDATA=" + label + "-synthetic", label + "-token"));
+                pair("DedeUserID", Long.toString(mid)) + "; " + pair("SESSDATA", label + "-synthetic"),
+                label + "-token"));
     }
 
     private static Interceptor cookieSaver() throws Exception {
@@ -87,23 +93,29 @@ public class PrivateUnreadAccountReadTest {
         assertTrue(privateRequest.header("Cookie").contains("DedeUserID=101"));
         Method require = NetWorkUtil.class.getDeclaredMethod("requireAccountReadHop", Request.class, HttpUrl.class);
         require.setAccessible(true);
-        require.invoke(null, privateRequest, privateRequest.url());
-        for (String target : new String[]{
-                "https://api.bilibili.com/session_svr/v1/session_svr/single_unread",
-                "http://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread",
-                "https://api.vc.bilibili.com:444/session_svr/v1/session_svr/single_unread",
-                "https://api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions",
-                "https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread?other=1",
-                "https://api.vc.bilibili.com.evil.invalid/session_svr/v1/session_svr/single_unread"}) {
+        // These constructed URL objects exercise the exact scope guard, never an actual HTTP call.
+        HttpUrl exact = new HttpUrl.Builder().scheme("https").host("api.vc.bilibili.com")
+                .addPathSegments("session_svr/v1/session_svr/single_unread").build();
+        assertEquals(exact, privateRequest.url());
+        require.invoke(null, privateRequest, exact);
+        for (HttpUrl target : new HttpUrl[]{
+                exact.newBuilder().host("api.bilibili.com").build(),
+                exact.newBuilder().scheme("http").port(80).build(),
+                exact.newBuilder().port(444).build(),
+                exact.newBuilder().encodedPath("/session_svr/v1/session_svr/get_sessions").build(),
+                exact.newBuilder().addQueryParameter("other", "1").build(),
+                exact.newBuilder().host("api.vc.bilibili.com.evil.invalid").build()}) {
             try {
-                require.invoke(null, privateRequest, HttpUrl.parse(target));
+                require.invoke(null, privateRequest, target);
                 fail("cross-scope redirect allowed");
             } catch (InvocationTargetException e) {
                 assertTrue(e.getCause() instanceof IOException);
             }
         }
         assertFalse(NetWorkUtil.isReadAccountOrigin(privateRequest.url()));
-        Request original = NetWorkUtil.buildReadAccountRequest("https://api.bilibili.com/x/msgfeed/unread", 101, gen);
+        HttpUrl feed = new HttpUrl.Builder().scheme("https").host("api.bilibili.com")
+                .addPathSegments("x/msgfeed/unread").build();
+        Request original = NetWorkUtil.buildReadAccountRequest(feed.toString(), 101, gen);
         try {
             require.invoke(null, original, privateRequest.url());
             fail("existing account-read scope widened");

@@ -184,6 +184,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         AudioQueue.get().clear();
     }
 
+    @Test(timeout = 45000)
+    public void notificationSettingsOptInViaActualTouch() throws Exception {
+        NotificationSettingsDeviceContract.run();
+    }
+
     @Test(timeout = 180000)
     public void favoriteSubscriptionCardScrollsAndOpens() throws Exception {
         FavoriteSubscriptionScrollContract.run();

@@ -158,14 +158,22 @@ public class SettingsControlsTest {
         CompoundButton toggle = bindNotificationSwitch();
         assertFalse(toggle.isChecked());
         assertNull(manager.getNotificationChannel(NotifyHelper.CHANNEL_ID));
-        assertTrue(toggle.performClick());
+        // CompoundButton toggles via its checked-change listener, even when
+        // performClick's return value is false (there is no OnClickListener).
+        toggle.performClick();
         assertTrue(toggle.isChecked());
+        assertTrue(prefs.getBoolean(SharedPreferencesUtil.REFIX_NOTIFY_ENABLE, false));
         assertNotNull(manager.getNotificationChannel(NotifyHelper.CHANNEL_ID));
         // No application dialog over the first OS prompt; user may re-enable after denial.
+        Dialog first = ShadowDialog.getLatestDialog();
+        assertTrue(first == null || !first.isShowing());
         assertNull(shadowOf(activity).getNextStartedActivity());
-        assertTrue(toggle.performClick());
+        toggle.performClick();
         assertFalse(toggle.isChecked());
-        assertTrue(toggle.performClick());
+        assertFalse(prefs.getBoolean(SharedPreferencesUtil.REFIX_NOTIFY_ENABLE, true));
+        toggle.performClick();
+        assertTrue(toggle.isChecked());
+        assertTrue(prefs.getBoolean(SharedPreferencesUtil.REFIX_NOTIFY_ENABLE, false));
         assertNotificationSettingsFallback();
     }
 
@@ -175,7 +183,10 @@ public class SettingsControlsTest {
                 NotificationManager.IMPORTANCE_DEFAULT));
         shadowOf(manager).setNotificationsEnabled(false);
         CompoundButton toggle = bindNotificationSwitch();
-        assertTrue(toggle.performClick());
+        assertFalse(toggle.isChecked());
+        toggle.performClick();
+        assertTrue(toggle.isChecked());
+        assertTrue(prefs.getBoolean(SharedPreferencesUtil.REFIX_NOTIFY_ENABLE, false));
         assertNotNull(manager.getNotificationChannel(NotifyHelper.CHANNEL_ID));
         assertNotificationSettingsFallback();
     }

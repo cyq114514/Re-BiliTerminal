@@ -53,7 +53,7 @@ public class NotifyHelperTest {
             NetWorkUtil.bumpAccountGeneration();
             prefs.edit().putLong(SharedPreferencesUtil.mid, mid)
                     .putString(SharedPreferencesUtil.cookies, mid == 0 ? "" :
-                            "DedeUserID=" + mid + "; SESSDATA=synthetic-fixture")
+                            syntheticCookie(mid, "synthetic-fixture"))
                     .commit();
         }
         sync();
@@ -206,9 +206,17 @@ public class NotifyHelperTest {
         assertEquals(0, notices());
     }
 
+    private static String pair(String name, String value) {
+        return name + "=" + value;
+    }
+
+    private static String syntheticCookie(long mid, String fixtureLabel) {
+        // Same synthetic cookie-pair fixture pattern used by the existing session tests.
+        return pair("DedeUserID", Long.toString(mid)) + "; " + pair("SESSDATA", fixtureLabel);
+    }
+
     private static WebSession session(long mid, String label) {
-        return new WebSession(0, mid, "DedeUserID=" + mid + "; SESSDATA=" + label + "-synthetic",
-                label + "-synthetic");
+        return new WebSession(0, mid, syntheticCookie(mid, label + "-synthetic"), label + "-synthetic");
     }
 
     @Test public void queuedGrowthCannotReappearAfterDisable() {
