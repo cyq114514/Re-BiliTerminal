@@ -21,6 +21,7 @@ import android.widget.TextView;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
 import com.RobinNotBad.BiliClient.activity.dynamic.FollowVideosActivity;
@@ -50,6 +51,11 @@ final class MenuMediaGlyphContract {
                 && ("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE)),
                 "requires an isolated disposable debug emulator");
         Map<String, ?> before = prefs.getAll();
+        int originalConfig = ctx.getResources().getConfiguration().densityDpi;
+        int originalMetrics = ctx.getResources().getDisplayMetrics().densityDpi;
+        int physicalDpi = inst.getContext().getResources().getDisplayMetrics().densityDpi;
+        float originalScale = prefs.getFloat("dpi", 1f);
+        boolean originalForce = BiliTerminal.DPI_FORCE_CHANGE;
         require(prefs.getLong(SharedPreferencesUtil.mid, 0L) == 0L, "requires an empty test account");
         String[] keys = {"dpi", "menu_short_video", "menu_follow_videos", "menu_movie",
                 ScreenProfile.KEY_MODE, ScreenProfile.KEY_ROUND_ENABLED, SharedPreferencesUtil.MENU_SORT,
@@ -66,14 +72,15 @@ final class MenuMediaGlyphContract {
                     .putBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, false)
                     .putBoolean(SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, false)
                     .remove(SharedPreferencesUtil.NEW_UI_DESIGN).putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false)
-                    .putInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 3).putBoolean("menu_short_video", true)
+                    .putBoolean("menu_short_video", true)
                     .putBoolean("menu_follow_videos", true).putBoolean("menu_movie", true).commit(), "menu fixture");
-            for (int target = 0; target < KEYS.length; target++) {
+            for (int columns : new int[]{2, 3}) for (int target = 0; target < KEYS.length; target++) {
                 // Keep the target physically reachable at the center of the first bound row on a tiny round watch.
                 int left = (target + 2) % 3, right = (target + 1) % 3;
-                require(prefs.edit().putString(SharedPreferencesUtil.MENU_SORT,
+                require(prefs.edit().putInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, columns)
+                        .putString(SharedPreferencesUtil.MENU_SORT,
                         KEYS[left] + ";" + KEYS[target] + ";" + KEYS[right]).commit(), "menu order");
-                checkPage(inst, ctx, round, target, new int[]{left, target, right});
+                checkPage(inst, ctx, round, target, new int[]{left, target, right}, columns, physicalDpi);
             }
         } finally {
             SharedPreferences.Editor restore = prefs.edit();
@@ -88,10 +95,26 @@ final class MenuMediaGlyphContract {
                 else throw new AssertionError(key);
             }
             require(restore.commit(), "restore menu fixture");
+            // The production settings path (and VersionCodenameDeviceTest) requests a real
+            // density context when reverting to 1.0; restoring only the preference leaks scale.
+            int[] after = new int[3];
+            inst.runOnMainSync(() -> {
+                try {
+                    BiliTerminal.DPI_FORCE_CHANGE = true;
+                    Context c = BiliTerminal.getFitDisplayContext(ctx);
+                    after[0] = c.getResources().getDisplayMetrics().densityDpi;
+                    after[1] = ctx.getResources().getConfiguration().densityDpi;
+                    after[2] = ctx.getResources().getDisplayMetrics().densityDpi;
+                } finally { BiliTerminal.DPI_FORCE_CHANGE = originalForce; }
+            });
+            require(after[0] == (int) (physicalDpi * originalScale)
+                    && after[1] == originalConfig && after[2] == originalMetrics,
+                    "density after restore=" + java.util.Arrays.toString(after)
+                    + " original=" + originalConfig + "/" + originalMetrics);
         }
     }
 
-    private static void checkPage(Instrumentation inst, Context ctx, boolean round, int target, int[] order) {
+    private static void checkPage(Instrumentation inst, Context ctx, boolean round, int target, int[] order, int columns, int physicalDpi) {
         MenuActivity menu = (MenuActivity) inst.startActivitySync(new Intent(ctx, MenuActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Instrumentation.ActivityMonitor[] monitors = new Instrumentation.ActivityMonitor[3];
@@ -103,7 +126,7 @@ final class MenuMediaGlyphContract {
                 inst.runOnMainSync(() -> {
                     RecyclerView grid = menu.findViewById(R.id.menu_grid);
                     ready[0] = grid != null && menu.hasWindowFocus() && !grid.isLayoutRequested()
-                            && !grid.hasPendingAdapterUpdates() && grid.findViewHolderForAdapterPosition(2) != null;
+                            && !grid.hasPendingAdapterUpdates() && grid.findViewHolderForAdapterPosition(columns - 1) != null;
                 });
                 if (!ready[0]) {
                     Api28DebugWarning.acknowledge(inst);
@@ -120,7 +143,7 @@ final class MenuMediaGlyphContract {
                             + ",shown=" + g.isShown() + ",layoutRequested=" + g.isLayoutRequested()
                             + ",pendingAdapter=" + g.hasPendingAdapterUpdates() + ",children=" + g.getChildCount()
                             + ",items=" + (g.getAdapter() == null ? -1 : g.getAdapter().getItemCount())
-                            + ",holder2=" + (g.findViewHolderForAdapterPosition(2) != null));
+                            + ",columns=" + columns + ",holderLast=" + (g.findViewHolderForAdapterPosition(columns - 1) != null));
                 });
                 AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
                 boolean ours = root != null && ctx.getPackageName().contentEquals(
@@ -134,15 +157,20 @@ final class MenuMediaGlyphContract {
                 }
                 throw error;
             }
-            if (target == 1) screenshot(inst, ctx, "menu-media-" + (round ? "round" : "square") + "-180");
+            final MenuGlyphFrame[] frame = new MenuGlyphFrame[1];
             int[] xy = new int[2];
             Throwable[] problem = new Throwable[1];
             inst.runOnMainSync(() -> {
                 try {
                     require(ScreenProfile.isRoundUi(menu) == round, "wrong shape");
                     RecyclerView grid = menu.findViewById(R.id.menu_grid);
+                    require(menu.getResources().getDisplayMetrics().densityDpi == (int) (physicalDpi * 1.8f),
+                            "1.8x not applied: " + menu.getResources().getDisplayMetrics().densityDpi + "/" + physicalDpi);
                     int[][] masks = new int[3][];
-                    for (int slot = 0; slot < 3; slot++) {
+                    int[][] templates = new int[3][];
+                    for (int i = 0; i < 3; i++) templates[i] = foregroundMask(
+                            androidx.core.content.ContextCompat.getDrawable(menu, MenuActivity.menuIconRes(KEYS[i])));
+                    for (int slot = 0; slot < columns; slot++) {
                         RecyclerView.ViewHolder holder = grid.findViewHolderForAdapterPosition(slot);
                         require(holder != null, "missing grid slot " + slot);
                         View cell = holder.itemView;
@@ -150,7 +178,9 @@ final class MenuMediaGlyphContract {
                         ImageView image = cell.findViewById(R.id.menu_icon);
                         require(LABELS[order[slot]].contentEquals(title.getText()) && image.isShown(), "wrong menu cell " + slot);
                         masks[slot] = foregroundMask(image.getDrawable());
+                        require(java.util.Arrays.equals(templates[order[slot]], masks[slot]), "wrong bound glyph " + slot);
                         if (slot == 1) {
+                            frame[0] = new MenuGlyphFrame(image, templates, target, columns == 2);
                             Rect visible = new Rect();
                             require(cell.isClickable() && image.getLocalVisibleRect(visible)
                                     && visible.width() >= 6 && visible.height() >= 6, "unreachable icon");
@@ -158,11 +188,27 @@ final class MenuMediaGlyphContract {
                             xy[0] += visible.centerX(); xy[1] += visible.centerY();
                         }
                     }
-                    distinct(masks, 20, "grid glyphs"); // names/IDs can differ while all three render as Play.
+                    if (columns == 3) distinct(masks, 20, "grid glyphs"); // names/IDs can differ while all three render as Play.
                     if (target == 1) checkWheelTint(menu);
                 } catch (Throwable t) { problem[0] = t; }
             });
             if (problem[0] != null) throw new AssertionError(problem[0]);
+            String stem = "menu-media-" + (round ? "round" : "square")
+                    + (columns == 2 ? "-2col-" + KEYS[target] : "") + "-180";
+            // Two consecutive real screen captures must contain this actual bound foreground.
+            Bitmap proven;
+            try { proven = frame[0].await(inst, stem); }
+            catch (AssertionError failure) {
+                AccessibilityNodeInfo active = inst.getUiAutomation().getRootInActiveWindow();
+                boolean ours = active != null && ctx.getPackageName().contentEquals(
+                        active.getPackageName() == null ? "" : active.getPackageName());
+                if (active != null) active.recycle();
+                if (ours) try { screenshot(inst, ctx, "menu-media-readiness-failure"); }
+                catch (AssertionError badShot) { failure.addSuppressed(badShot); }
+                throw failure;
+            }
+            try { if (columns == 2 || target == 1) save(ctx, stem, proven); }
+            finally { proven.recycle(); }
             for (int i = 0; i < 3; i++) {
                 monitors[i] = inst.addMonitor(TARGETS[i].getName(), new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
             }
@@ -242,6 +288,10 @@ final class MenuMediaGlyphContract {
     private static void screenshot(Instrumentation inst, Context ctx, String name) {
         Bitmap b = inst.getUiAutomation().takeScreenshot();
         require(b != null, "actual menu screenshot unavailable");
+        try { save(ctx, name, b); } finally { b.recycle(); }
+    }
+
+    private static void save(Context ctx, String name, Bitmap b) {
         try {
             File dir = new File(ctx.getExternalFilesDir(null), "ui-shots");
             require(dir.isDirectory() || dir.mkdirs(), "screenshot directory");
@@ -249,7 +299,6 @@ final class MenuMediaGlyphContract {
                 require(b.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot write");
             }
         } catch (IOException e) { throw new AssertionError(e); }
-        finally { b.recycle(); }
     }
 
     private static void require(boolean ok, String message) { if (!ok) throw new AssertionError(message); }

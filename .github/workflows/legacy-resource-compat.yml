@@ -10,7 +10,7 @@ on:
       - 'app/build.gradle'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/KitkatWatchUiDeviceTest.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyResourcesAcceptance.java'
-      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/MenuMediaGlyphContract.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/Menu*Glyph*.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/MenuActivity.java'
       - 'app/src/main/res/drawable/icon_menu_media_*.xml'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/CodenameAcceptance.java'

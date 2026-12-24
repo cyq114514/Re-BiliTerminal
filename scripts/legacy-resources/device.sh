@@ -86,9 +86,11 @@ run_suite() {
 }
 run_suite legacy-resources 100
 for shape in square round; do
-    file="menu-media-${shape}-180.png"
-    adb pull "/sdcard/Android/data/$app/files/ui-shots/$file" "legacy-evidence/$file"
-    test -s "legacy-evidence/$file"
+    for variant in "" "-2col-short_video" "-2col-follow_videos" "-2col-movie"; do
+        file="menu-media-${shape}${variant}-180.png"
+        adb pull "/sdcard/Android/data/$app/files/ui-shots/$file" "legacy-evidence/$file"
+        test -s "legacy-evidence/$file"
+    done
 done
 run_suite codename 100
 run_suite codename 180
