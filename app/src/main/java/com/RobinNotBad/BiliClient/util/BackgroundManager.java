@@ -428,13 +428,13 @@ public class BackgroundManager {
         });
     }
 
-    /** 把暗度换算成黑色叠加强度。0 时清掉滤镜，让原图明亮显示 */
     private static boolean lensesEnabled() {
         return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, false)
                 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
                 && SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0) < 100;
     }
 
+    /** 把暗度换算成黑色叠加强度。0 时清掉滤镜，让原图明亮显示 */
     private static void applyDim(ImageView image) {
         int dim = getDim();
         if (dim <= 0) {

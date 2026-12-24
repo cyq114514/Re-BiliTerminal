@@ -75,7 +75,7 @@ public class SearchActivity extends InstanceActivity {
         if (searchBar == null || !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)) return;
         android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
         float density = getResources().getDisplayMetrics().density;
-        int surface = androidx.core.graphics.ColorUtils.blendARGB(0xff121212, ThemeManager.getSecondary(), 0.12f);
+        int surface = androidx.core.graphics.ColorUtils.blendARGB(ThemeManager.getSurface(), ThemeManager.getSecondary(), 0.16f);
         pill.setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(surface, 0xc0));
         pill.setCornerRadius(1000 * density);
         pill.setStroke(Math.max(1, Math.round(density * 0.5f)), ThemeManager.getPrimaryBorder());

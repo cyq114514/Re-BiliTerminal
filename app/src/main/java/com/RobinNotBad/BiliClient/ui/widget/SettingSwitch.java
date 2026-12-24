@@ -42,18 +42,20 @@ public final class SettingSwitch extends SwitchMaterial implements ThemeManager.
     private GradientDrawable pill(int width, int height) {
         GradientDrawable shape = new GradientDrawable();
         shape.setSize(dp(width), dp(height));
-        shape.setColor(0xffffffff);
+        shape.setColor(android.graphics.Color.WHITE);
         shape.setCornerRadius(dp(height));
         return shape;
     }
 
     @Override public void onThemeChanged() {
         int accent = ThemeManager.getPrimary();
-        int track = ColorUtils.blendARGB(0xff181818, ThemeManager.getSecondary(), 0.28f);
+        int off = ThemeManager.getOnSurface();
+        int track = ColorUtils.blendARGB(ThemeManager.getSurfaceVariant(), ThemeManager.getSecondary(), 0.28f);
         setThumbTintList(new ColorStateList(STATES, new int[]{
-                ColorUtils.setAlphaComponent(accent, 112), 0x66ffffff, accent, 0xffcbcbcb}));
+                ColorUtils.setAlphaComponent(accent, 97), ColorUtils.setAlphaComponent(off, 97), accent, off}));
         setTrackTintList(new ColorStateList(STATES, new int[]{
-                ColorUtils.setAlphaComponent(track, 128), 0x22ffffff, track, 0x42ffffff}));
+                ColorUtils.setAlphaComponent(track, 128), ColorUtils.setAlphaComponent(off, 34),
+                track, ColorUtils.setAlphaComponent(off, 66)}));
     }
 
     @Override protected void onAttachedToWindow() {

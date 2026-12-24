@@ -156,14 +156,14 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
     public void useSegmentedTrack() {
         float dp = getResources().getDisplayMetrics().density;
         android.graphics.drawable.GradientDrawable handle = new android.graphics.drawable.GradientDrawable();
-        handle.setColor(android.graphics.Color.WHITE);
+        handle.setColor(ThemeManager.getOnSurface());
         handle.setCornerRadius(2f * dp);
         int width = Math.max(2, Math.round(4f * dp));
         handle.setSize(width, Math.round(14f * dp));
         setThumb(handle);
         setThumbOffset(width / 2);
         plainTrackPaint.setStrokeWidth(3f * dp);
-        plainTrackPaint.setColor(0x40ffffff);
+        plainTrackPaint.setColor(ColorUtils.setAlphaComponent(ThemeManager.getOnSurface(), 64));
         plainFillPaint.setStrokeWidth(4f * dp);
         bufferedPaint = new Paint(plainTrackPaint);
         gap = width / 2f + 4f * dp;

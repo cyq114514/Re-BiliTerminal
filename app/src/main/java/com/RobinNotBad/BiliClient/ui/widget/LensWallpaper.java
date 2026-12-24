@@ -68,11 +68,13 @@ public final class LensWallpaper extends ImageView implements ViewTreeObserver.O
     }
 
     private void collect(View view, boolean pressed) {
-        if (view.getVisibility() != VISIBLE || view.getAlpha() <= 0 || !view.getGlobalVisibleRect(visible)) return;
+        if (view.getVisibility() != VISIBLE || view.getAlpha() <= 0) return;
         pressed |= view.isPressed();
         if (view instanceof MaterialCardView || view.getId() == R.id.menu_icon) {
+            if (!view.getGlobalVisibleRect(visible)) return;
             if (count == panels.size()) panels.add(new Panel());
             Panel panel = panels.get(count++);
+            if (!pressed && view instanceof ViewGroup) pressed = childPressed((ViewGroup) view);
             view.getLocationInWindow(location);
             int left = location[0] - origin[0], top = location[1] - origin[1];
             int right = left + Math.round(view.getWidth() * view.getScaleX());
@@ -93,6 +95,15 @@ public final class LensWallpaper extends ImageView implements ViewTreeObserver.O
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) collect(group.getChildAt(i), pressed);
         }
+    }
+
+    private static boolean childPressed(ViewGroup group) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child.getVisibility() != VISIBLE) continue;
+            if (child.isPressed() || (child instanceof ViewGroup && childPressed((ViewGroup) child))) return true;
+        }
+        return false;
     }
 
     @Override protected void onDraw(Canvas canvas) {

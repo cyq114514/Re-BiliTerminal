@@ -32,7 +32,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="1dp"
             android:layout_marginBottom="4dp"
-            android:textColor="#FFCCCCCC"
+            android:textColor="@color/textwhite"
+            android:alpha="0.85"
             android:lineSpacingExtra="1dp"
             android:textSize="@dimen/setting_caption_size" />
     </LinearLayout>
