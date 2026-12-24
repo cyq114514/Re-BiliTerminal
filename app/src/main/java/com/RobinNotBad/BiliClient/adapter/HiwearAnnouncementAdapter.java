@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
+import com.RobinNotBad.BiliClient.util.HiwearAuth;
 import com.RobinNotBad.BiliClient.util.HiwearLikeStore;
 import com.google.android.material.card.MaterialCardView;
 
@@ -84,7 +85,8 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
     /** 点赞数：弹窗/详情页刚点过的赞优先用内存里的最新状态（列表不会因为点赞重拉）。 */
     private static void bindLikeInfo(Holder holder, HiwearAnnouncement item) {
         int count = HiwearLikeStore.likeCount(item.postId, item.likeCount);
-        boolean liked = HiwearLikeStore.isLiked(item.postId, item.isLiked);
+        // 点赞是账号态：退出登录后即使列表是登录期间拉的，也不能继续显示「已赞」
+        boolean liked = HiwearAuth.isLoggedIn() && HiwearLikeStore.isLiked(item.postId, item.isLiked);
         if (count <= 0 && !liked) {
             holder.likeInfo.setVisibility(View.GONE);
             return;
