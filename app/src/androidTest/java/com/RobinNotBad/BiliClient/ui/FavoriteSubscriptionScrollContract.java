@@ -10,6 +10,9 @@ import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
+import android.text.Layout;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewConfiguration;
@@ -27,6 +30,7 @@ import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteFolderListActiv
 import com.RobinNotBad.BiliClient.activity.user.favorite.SubscriptionBrowseActivity;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.android.material.card.MaterialCardView;
 
@@ -150,22 +154,24 @@ final class FavoriteSubscriptionScrollContract {
                     // Small, deliberate swipe while both cards are attached: both row
                     // positions must move by the same amount within the same RecyclerView.
                     int drag = Math.max(start.slop * 3, Math.min(start.viewport.height() / 5, start.height / 2));
-                    swipe(device, start.viewport, drag, false);
+                    swipe(inst, start.viewport, drag, start.slop, false);
                     State moved = await(scenario, 5000, s -> s.idle && s.pair
                             && s.top0 < start.top0 && s.top1 < start.top1);
                     assertTrue("both sibling cards moved by the same scroll delta",
                             Math.abs((start.top0 - moved.top0) - (start.top1 - moved.top1)) <= 1);
                     capture(ctx, device, prefix + "-moved");
-                    System.out.println("FAVORITE_SUBSCRIPTION_WITNESS shape=" + round + " scale=" + scale
+                    reportWitness(inst, "FAVORITE_SUBSCRIPTION_WITNESS shape=" + round + " scale=" + scale
                             + " dy=" + (start.top0 - moved.top0));
 
-                    State away = moveUntil(scenario, device, false);
+                    State away = moveUntil(scenario, inst, false);
                     assertTrue("scroll away from the subscription and create card", away.first >= 2);
                     assertFalse("subscription cannot remain pinned outside the list", away.titleAnywhere);
                     capture(ctx, device, prefix + "-away");
 
-                    State returned = moveUntil(scenario, device, true);
-                    assertTrue("subscription text is reachable on returning", returned.ready);
+                    State returned = moveUntil(scenario, inst, true);
+                    assertTrue("the whole real text line is readable on returning", returned.ready && returned.textFits);
+                    scenario.onActivity(FavoriteSubscriptionScrollContract::assertCardPair);
+                    reportWitness(inst, "FAVORITE_RETURN_READABLE scale=" + scale + " " + returned.describe());
                     assertEquals("normal scrolling must not resubmit the folder query", initialFolders + 1, folders.get());
                     capture(ctx, device, prefix + "-returned");
 
@@ -194,9 +200,11 @@ final class FavoriteSubscriptionScrollContract {
                         } while (SystemClock.uptimeMillis() < end);
                         assertTrue("destination displays fixture subscriptions", loaded.get());
                         assertEquals("one scoped read after tap", initialSubscriptions + 1, subscriptions.get());
+                        reportWitness(inst, "FAVORITE_DESTINATION scale=" + scale + " readsDelta="
+                                + (subscriptions.get()-initialSubscriptions) + " ownerAndGenerationMatched=true");
                         capture(ctx, device, prefix + "-destination");
                         device.pressBack();
-                        await(scenario, 8000, s -> s.ready);
+                        await(scenario, 8000, s -> s.ready && s.textFits);
                     } finally {
                         inst.removeMonitor(monitor);
                         if (destination != null) {
@@ -229,6 +237,7 @@ final class FavoriteSubscriptionScrollContract {
                 assertTrue("read-only page contains only ordinary folders", ready.get());
             }
             assertEquals("no unauthorized subscription read", reads, subscriptions.get());
+            reportWitness(inst, "FAVORITE_READ_ONLY privateReadsDelta=" + (subscriptions.get()-reads));
             inst.runOnMainSync(() -> assertTrue(prefs.edit().putFloat("dpi", 1f).commit()));
             verifyFirstFailureAndRetry(ctx, device, inst, round, failFolders, folders, subscriptions);
             // Enter the actual signed-out page with no credentials. It should not
@@ -241,7 +250,7 @@ final class FavoriteSubscriptionScrollContract {
                     NetWorkUtil.updateWebHeaders();
                 }
             });
-            verifyGuestFailureAndRetry(ctx, failFolders, folders, subscriptions);
+            verifyGuestFailureAndRetry(ctx, inst, failFolders, folders, subscriptions);
             assertNull("unexpected fixture query", wrongRequest.get());
             assertEquals(0, writes.get());
         } finally {
@@ -279,7 +288,9 @@ final class FavoriteSubscriptionScrollContract {
         try (ActivityScenario<FavoriteFolderListActivity> scenario = ActivityScenario.launch(
                 new Intent(ctx, FavoriteFolderListActivity.class))) {
             State failed = await(scenario, 8000, s -> s.idle && folders.get() == initial + 1
-                    && s.itemCount == 1 && s.titleAnywhere && !s.text.isEmpty());
+                    && s.itemCount == 1 && s.titleAnywhere && s.textFits);
+            awaitNaturalBannerGone(scenario);
+            failed = await(scenario, 8000, s -> s.idle && s.itemCount == 1 && s.textFits);
             scenario.onActivity(a -> {
                 assertEquals(View.GONE, a.findViewById(R.id.filterBar).getVisibility());
                 RecyclerView.ViewHolder header = a.recyclerView.findViewHolderForAdapterPosition(0);
@@ -289,6 +300,7 @@ final class FavoriteSubscriptionScrollContract {
                 assertFalse(containsVisibleText(a.getWindow().getDecorView(), CREATE));
             });
             capture(ctx, device, "favorite-subscription-" + (round ? "round" : "square") + "-first-failure");
+            reportWitness(inst, "FAVORITE_FIRST_FAILURE rows=1 requestsDelta=" + (folders.get()-initial));
             // Invoke the production refresh callback (also used by actual swipe /
             // network restoration), not a replacement adapter or fake data injection.
             fail.set(false);
@@ -297,6 +309,8 @@ final class FavoriteSubscriptionScrollContract {
             scenario.onActivity(FavoriteSubscriptionScrollContract::assertCardPair);
             capture(ctx, device, "favorite-subscription-" + (round ? "round" : "square") + "-failure-recovered");
             assertEquals(beforeSubscription, subscriptions.get());
+            reportWitness(inst, "FAVORITE_FAILURE_RECOVERED rows=" + recovered.itemCount
+                    + " requestsDelta=" + (folders.get()-initial));
             assertFalse(failed.text.isEmpty());
             assertFalse(recovered.text.isEmpty());
 
@@ -304,6 +318,8 @@ final class FavoriteSubscriptionScrollContract {
             fail.set(true);
             scenario.onActivity(a -> assertTrue(a.triggerRefresh()));
             State lateFailure = await(scenario, 8000, s -> s.ready && folders.get() == initial + 3);
+            awaitNaturalBannerGone(scenario);
+            lateFailure = await(scenario, 8000, s -> s.ready && folders.get() == initial + 3);
             scenario.onActivity(FavoriteSubscriptionScrollContract::assertCardPair);
             // A session replacement even with the same uid invalidates this
             // page's captured navigation receipt. A physical tap must not launch/read.
@@ -321,13 +337,15 @@ final class FavoriteSubscriptionScrollContract {
                 }
                 assertEquals(beforeSubscription, subscriptions.get());
                 assertEquals("no requery on stale tap", initial + 3, folders.get());
+                reportWitness(inst, "FAVORITE_STALE_TAP blocked=true lateFailureRows=" + lateFailure.itemCount
+                        + " subscriptionReadsDelta=" + (subscriptions.get()-beforeSubscription));
             } finally {
                 inst.removeMonitor(stale);
             }
         } finally { fail.set(false); }
     }
 
-    private static void verifyGuestFailureAndRetry(Context ctx, AtomicBoolean fail,
+    private static void verifyGuestFailureAndRetry(Context ctx, Instrumentation inst, AtomicBoolean fail,
                                                    AtomicInteger folders, AtomicInteger subscriptions) {
         fail.set(true);
         int initial = folders.get(), beforeSubscription = subscriptions.get();
@@ -351,6 +369,9 @@ final class FavoriteSubscriptionScrollContract {
                 assertEquals(CREATE, label.getText().toString());
             });
             assertEquals("guest cannot access the private subscription endpoint", beforeSubscription, subscriptions.get());
+            reportWitness(inst, "FAVORITE_GUEST_RECOVERY rows=" + (FOLDERS+2) + " requestsDelta="
+                    + (folders.get()-initial) + " subscriptionReadsDelta="
+                    + (subscriptions.get()-beforeSubscription));
         } finally { fail.set(false); }
     }
 
@@ -391,11 +412,34 @@ final class FavoriteSubscriptionScrollContract {
         assertEquals(0, label.getLayout().getEllipsisCount(0));
     }
 
+    // The actual error toast/snackbar is not disabled or dismissed for a screenshot.
+    private static void awaitNaturalBannerGone(ActivityScenario<FavoriteFolderListActivity> scenario) {
+        SystemClock.sleep(4000); // longer than the normal Snackbar/long Toast duration
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        do {
+            AtomicBoolean gone = new AtomicBoolean();
+            scenario.onActivity(a -> {
+                View banner = a.findViewById(com.google.android.material.R.id.snackbar_text);
+                gone.set(a.hasWindowFocus() && (banner == null || !banner.isShown()
+                        || screenVisible(banner).isEmpty()));
+            });
+            if (gone.get()) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("natural error banner did not clear");
+    }
+
     private interface Condition { boolean reached(State state); }
     private static final class State {
-        final Rect viewport = new Rect(), text = new Rect();
-        int first, top0, top1, height, slop, itemCount;
-        boolean idle, pair, ready, titleAnywhere, scrollUp;
+        final Rect viewport = new Rect(), text = new Rect(), textClip = new Rect();
+        int first, top0, top1, height, slop, itemCount, centerY, remainingUp = -1;
+        boolean idle, pair, ready, titleAnywhere, scrollUp, scrollDown, round, textFits;
+        String describe() {
+            return "first=" + first + " text=" + text.toShortString() + " clip="
+                    + textClip.toShortString() + " viewport=" + viewport.toShortString()
+                    + " wholeText=" + textFits + " round=" + round
+                    + " scrollUp=" + scrollUp + " remainingUp=" + remainingUp;
+        }
     }
 
     private static State observe(ActivityScenario<FavoriteFolderListActivity> scenario) {
@@ -410,21 +454,27 @@ final class FavoriteSubscriptionScrollContract {
                     && !a.swipeRefreshLayout.isRefreshing();
             state.titleAnywhere = containsVisibleText(a.getWindow().getDecorView(), TITLE);
             state.scrollUp = list.canScrollVertically(-1);
-            list.getGlobalVisibleRect(state.viewport);
+            state.scrollDown = list.canScrollVertically(1);
+            state.viewport.set(screenVisible(list));
+            ScreenProfile.Profile profile = ScreenProfile.current(a);
+            state.round = profile.roundUi && a.getResources().getConfiguration().isScreenRound();
+            state.centerY = profile.heightPx / 2;
             state.slop = ViewConfiguration.get(a).getScaledTouchSlop();
             RecyclerView.ViewHolder first = list.findViewHolderForAdapterPosition(0);
             RecyclerView.ViewHolder second = list.findViewHolderForAdapterPosition(1);
             if (first != null) {
                 state.top0 = first.itemView.getTop();
                 state.height = first.itemView.getHeight();
+                RecyclerView.LayoutParams lp = (RecyclerView.LayoutParams) first.itemView.getLayoutParams();
+                state.remainingUp = Math.max(0, list.getPaddingTop() - manager.getDecoratedTop(first.itemView)
+                        + lp.topMargin);
                 TextView label = first.itemView.findViewById(R.id.text);
-                if (label != null && TITLE.contentEquals(label.getText())) label.getGlobalVisibleRect(state.text);
+                if (label != null && TITLE.contentEquals(label.getText())) inspectTextLine(label, profile, state);
             }
             if (second != null) state.top1 = second.itemView.getTop();
             state.pair = first != null && second != null && state.height > 0;
             state.ready = state.idle && state.pair && list.getAdapter() != null
-                    && list.getAdapter().getItemCount() == FOLDERS + 4 && !state.text.isEmpty()
-                    && state.viewport.contains(state.text.centerX(), state.text.centerY());
+                    && list.getAdapter().getItemCount() == FOLDERS + 4 && state.textFits;
         });
         return state;
     }
@@ -437,29 +487,152 @@ final class FavoriteSubscriptionScrollContract {
             if (cond.reached(state)) return state;
             SystemClock.sleep(100);
         } while (SystemClock.uptimeMillis() < deadline);
-        throw new AssertionError("subscription scrolling state not reached: first=" + state.first
+        throw new AssertionError("subscription scrolling state not reached: " + state.describe()
                 + " pair=" + state.pair + " idle=" + state.idle
                 + " top0/1=" + state.top0 + "/" + state.top1 + " title=" + state.titleAnywhere);
     }
 
-    private static State moveUntil(ActivityScenario<FavoriteFolderListActivity> scenario, UiDevice device,
+    private static State moveUntil(ActivityScenario<FavoriteFolderListActivity> scenario, Instrumentation inst,
                                    boolean back) {
-        for (int i = 0; i < 24; i++) {
+        for (int i = 0; i < 40; i++) {
             State state = await(scenario, 5000, s -> s.idle && !s.viewport.isEmpty());
             if (back ? state.ready : state.first >= 2 && !state.titleAnywhere) return state;
+            boolean downward = back && (!state.round || state.text.isEmpty() || state.text.centerY() <= state.centerY);
+            assertTrue("no more actual list travel before readable subscription: " + state.describe(),
+                    downward ? state.scrollUp : state.scrollDown);
             int distance = back && state.first <= 1
                     ? Math.max(state.slop * 2 + 4, state.viewport.height() / 8)
                     : state.viewport.height() / 3;
-            swipe(device, state.viewport, distance, back);
+            // Approach the readable band without converting a return swipe into
+            // another pull-to-refresh: constrain finger travel to remaining scroll + slop.
+            if (downward && state.remainingUp >= 0)
+                distance = Math.min(distance, state.remainingUp + state.slop + 1);
+            if (back && state.round && !state.text.isEmpty() && !state.textFits)
+                distance = Math.min(distance, Math.abs(state.text.centerY()-state.centerY) + state.slop + 2);
+            distance = Math.max(state.slop + 2, distance);
+            reportWitness(inst, "FAVORITE_RETURN_GEOMETRY " + state.describe() + " distance=" + distance);
+            swipe(inst, state.viewport, distance, state.slop, downward);
         }
-        throw new AssertionError("physical swipes could not " + (back ? "restore" : "hide") + " subscription card");
+        throw new AssertionError("physical swipes could not " + (back ? "restore readable title" : "hide") + " subscription card");
     }
 
-    private static void swipe(UiDevice device, Rect viewport, int distance, boolean down) {
-        int center = viewport.centerY(), half = Math.max(4, Math.min(distance / 2, viewport.height() / 3));
-        int top = center - half, bottom = center + half;
-        assertTrue(device.swipe(viewport.centerX(), down ? top : bottom,
-                viewport.centerX(), down ? bottom : top, 40));
+    // Prove the real rendered line, not just the clipped TextView rectangle.
+    // Transform layout text corners through the view matrices and compare them
+    // with the physical ancestor clip and the displayed screen's safe circle.
+    private static void inspectTextLine(TextView label, ScreenProfile.Profile profile, State state) {
+        Layout layout = label.getLayout();
+        if (layout == null || layout.getLineCount() == 0 || !label.isAttachedToWindow()) return;
+        state.textClip.set(screenVisible(label));
+        Rect physical = new Rect(0, 0, profile.widthPx, profile.heightPx);
+        int inside = 0;
+        for (int line=0; line<layout.getLineCount(); line++) {
+            float x = label.getCompoundPaddingLeft()-label.getScrollX();
+            float y = label.getTotalPaddingTop()-label.getScrollY();
+            float l = Math.min(layout.getLineLeft(line),layout.getLineRight(line));
+            float r = Math.max(layout.getLineLeft(line),layout.getLineRight(line));
+            Rect box = screenLineBox(label,x+l,y+layout.getLineTop(line),
+                    x+r,y+layout.getLineBottom(line));
+            state.text.union(box);
+            if (!box.isEmpty() && state.textClip.contains(box) && state.viewport.contains(box)
+                    && physical.contains(box) && layout.getEllipsisCount(line)==0
+                    && (!state.round || RoundGeometry.maxCornerDepth(box,profile.widthPx/2,
+                            profile.heightPx/2,profile.radius)<=0f)) inside++;
+        }
+        state.textFits = label.isShown() && inside==layout.getLineCount()
+                && layout.getLineEnd(layout.getLineCount()-1)==label.getText().length();
+    }
+
+    private static Rect screenVisible(View view) {
+        Rect result = new Rect();
+        if (!view.getGlobalVisibleRect(result)) { result.setEmpty(); return result; }
+        int[] origin = new int[2];
+        view.getRootView().getLocationOnScreen(origin);
+        result.offset(origin[0],origin[1]);
+        return result;
+    }
+
+    private static Rect screenLineBox(View view,float l,float t,float r,float b) {
+        float[] points = {l,t,r,t,r,b,l,b,0f,0f};
+        for (View v=view;v!=null;) {
+            v.getMatrix().mapPoints(points);
+            android.view.ViewParent parent = v.getParent();
+            v = parent instanceof View ? (View) parent : null;
+        }
+        int[] origin = new int[2];
+        view.getLocationOnScreen(origin);
+        float dx=origin[0]-points[8], dy=origin[1]-points[9];
+        float left=Float.POSITIVE_INFINITY, top=Float.POSITIVE_INFINITY;
+        float right=Float.NEGATIVE_INFINITY, bottom=Float.NEGATIVE_INFINITY;
+        for (int i=0;i<8;i+=2) {
+            left=Math.min(left,points[i]+dx); right=Math.max(right,points[i]+dx);
+            top=Math.min(top,points[i+1]+dy); bottom=Math.max(bottom,points[i+1]+dy);
+        }
+        return new Rect((int)Math.floor(left),(int)Math.floor(top),
+                (int)Math.ceil(right),(int)Math.ceil(bottom));
+    }
+
+    // The measured B run's tiny 40-step swipe legitimately reached the folder's
+    // long-press action before crossing touch slop on a loaded emulator. Reuse the
+    // same OS event sequence as ReplyLoadedCountContract.shortReturnDrag: do not
+    // disable folder long press, invoke a click listener, jump the list or dismiss an
+    // unexpected window. Queue DOWN and an initial MOVE across slop consecutively.
+    private static void swipe(Instrumentation inst, Rect viewport, int distance, int slop, boolean down) {
+        int travel = Math.min(distance, 2 * viewport.height() / 3);
+        assertTrue("real touch travel must cross slop", travel > slop + 1);
+        int top = viewport.centerY() - travel / 2, bottom = top + travel;
+        int x = viewport.centerX(), y = down ? top : bottom, direction = down ? 1 : -1;
+        assertTrue("physical drag inside actual list bounds", viewport.contains(x, top)
+                && viewport.contains(x, bottom));
+        int firstMove = slop + 1;
+        final long time = SystemClock.uptimeMillis();
+        boolean pointerDown = injectTouch(inst, time, MotionEvent.ACTION_DOWN, x, y, false);
+        assertTrue("favorite DOWN not injected", pointerDown);
+        try {
+            assertTrue("favorite MOVE across slop not injected",
+                    injectTouch(inst,time,MotionEvent.ACTION_MOVE,x,y+direction*firstMove,false));
+            reportWitness(inst, "FAVORITE_TOUCH direction=" + direction + " travelPx=" + travel
+                    + " slopPx=" + slop + " viewport=" + viewport.toString()
+                    + " firstMovePx=" + firstMove + " initialQueueMs=" + (SystemClock.uptimeMillis()-time));
+            int previous = firstMove;
+            for (int step=1;step<=3;step++) {
+                int next = firstMove+(travel-firstMove)*step/3;
+                if (next == previous) continue;
+                SystemClock.sleep(20);
+                assertTrue("favorite continuation MOVE not injected",
+                        injectTouch(inst,time,MotionEvent.ACTION_MOVE,x,y+direction*next,true));
+                previous = next;
+            }
+            // A stationary 160 ms tail prevents fling overshoot during return-to-top.
+            for (int hold=0;hold<4;hold++) {
+                SystemClock.sleep(40);
+                assertTrue("favorite stationary MOVE not injected",
+                        injectTouch(inst,time,MotionEvent.ACTION_MOVE,x,y+direction*travel,true));
+            }
+            assertTrue("favorite UP not injected",
+                    injectTouch(inst,time,MotionEvent.ACTION_UP,x,y+direction*travel,true));
+            pointerDown=false;
+        } finally {
+            if (pointerDown) {
+                try { injectTouch(inst,time,MotionEvent.ACTION_CANCEL,x,y+direction*travel,true); }
+                catch (RuntimeException ignored) { }
+            }
+        }
+    }
+
+    // Retain the actual stage evidence in the raw instrumentation report even if
+    // logcat wraps later in a long run, as in ReplyLoadedCountContract.
+    private static void reportWitness(Instrumentation inst, String line) {
+        android.os.Bundle status = new android.os.Bundle();
+        status.putString("stream", "\n" + line + "\n");
+        inst.sendStatus(2, status);
+        System.out.println(line);
+    }
+
+    private static boolean injectTouch(Instrumentation inst,long down,int action,int x,int y,boolean sync) {
+        MotionEvent event = MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try { return inst.getUiAutomation().injectInputEvent(event,sync); }
+        finally { event.recycle(); }
     }
 
     private static boolean safePoint(UiDevice device, boolean round, int x, int y) {
