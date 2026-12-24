@@ -1159,7 +1159,7 @@ public class QookieHudViewTest {
                 hud.setOrbitUnits(radius);
                 hud.setProgressText("01:24:35/12:34:56");
                 hud.setOnlineShown(true);
-                hud.setOnline("123456\\n正在观看");
+                hud.setOnline("123456\n正在观看");
                 int spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY);
                 hud.measure(spec, spec);
                 hud.layout(0, 0, side, side);
@@ -1182,8 +1182,10 @@ public class QookieHudViewTest {
                 assertTrue(progress.getBottom() < online.getTop());
                 for (int lower : new int[]{3, 4, 5})
                     assertTrue(online.getBottom() < buttons[lower].getTop());
-                assertTrue(online.getLayout().getLineCount() >= 2);
+                assertEquals("real two-line viewer text must remain fully visible", 2, online.getLayout().getLineCount());
                 assertEquals(online.length(), online.getLayout().getLineEnd(1));
+                assertEquals(0, online.getLayout().getEllipsisCount(0));
+                assertEquals(0, online.getLayout().getEllipsisCount(1));
                 if (side == 480 && radius == 148f)
                     assertTrue("Explicit larger orbit must permit the longer bar",
                             bar.getWidth() > (int) (156 * side / QookieHudView.DSIDE));
@@ -1253,24 +1255,54 @@ public class QookieHudViewTest {
 
     @Test
     public void lockButtonMirrorsToRightWhenMoreListOnLeft() throws Exception {
-        //更多列表移到左侧时，锁定按钮须从 180°（正左）镜像到右侧，避免与左侧列表重叠。
-        //镜像函数本身：180°（正左）→ 0°（正右）。
-        assertEquals(0f, QookieHudView.mirrorAngleIfLeft(180f, true), 0.001f);
-        //源码契约：onLayout 里对 btnLock 应用镜像；setMoreSide 触发 requestLayout。
-        String rel = "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/QookieHudView.java";
-        java.io.File srcFile = new java.io.File(rel);
-        java.io.File dir = new java.io.File(".").getAbsoluteFile();
-        while (!srcFile.exists() && dir.getParentFile() != null) {
-            dir = dir.getParentFile();
-            srcFile = new java.io.File(dir, rel);
+        // Verify the actual View after the same side switch; a source substring cannot
+        // show where a real lock tap lands. Keep its dimensions/Y and the custom slot.
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        hud.setButtonOrder(QookieHudView.DEFAULT_BUTTON_ORDER);
+        hud.setOrbitUnits(135f);
+        Field lockF = QookieHudView.class.getDeclaredField("btnLock");
+        lockF.setAccessible(true);
+        View lock = (View) lockF.get(hud);
+        Field neighbourF = QookieHudView.class.getDeclaredField("btnPlusTop");
+        neighbourF.setAccessible(true);
+        View neighbour = (View) neighbourF.get(hud);
+        for (int side : new int[]{240, 320, 480}) {
+            int spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY);
+            hud.setMoreSide(0);
+            hud.measure(spec, spec);
+            hud.layout(0, 0, side, side);
+            android.graphics.Rect left = new android.graphics.Rect(lock.getLeft(), lock.getTop(), lock.getRight(), lock.getBottom());
+            assertTrue("canonical lock is visible on the left", lock.getVisibility()==View.VISIBLE && left.width()>0 && left.centerX()<side/2);
+            hud.setMoreSide(1);
+            assertTrue("switch must schedule an actual layout", hud.isLayoutRequested());
+            hud.measure(spec, spec);
+            hud.layout(0, 0, side, side);
+            android.graphics.Rect right = new android.graphics.Rect(lock.getLeft(), lock.getTop(), lock.getRight(), lock.getBottom());
+            assertTrue("canonical lock must move to the vacant right", lock.getVisibility()==View.VISIBLE && right.width()>0 && right.height()>0 && right.centerX()>side/2);
+            assertEquals(left.width(), right.width());
+            assertEquals(left.height(), right.height());
+            assertEquals(left.centerY(), right.centerY());
+            assertTrue("mirrored centers preserve the orbit", Math.abs(left.centerX()+right.centerX()-side)<=2);
+
+            // Custom lock at -142° must not be mirrored onto plusTop(-38°).
+            hud.setButtonOrder("lock,plusTop,menu,volAdd,play,volCut,plusBottom,back");
+            hud.setMoreSide(0);
+            hud.measure(spec, spec);
+            hud.layout(0, 0, side, side);
+            android.graphics.Rect reordered = new android.graphics.Rect(lock.getLeft(), lock.getTop(), lock.getRight(), lock.getBottom());
+            assertTrue("custom lock is visible in its left-upper slot", lock.getVisibility()==View.VISIBLE
+                    && reordered.width()>0 && reordered.height()>0 && reordered.centerX()<side/2 && reordered.centerY()<side/2);
+            hud.setMoreSide(1);
+            assertTrue(hud.isLayoutRequested());
+            hud.measure(spec, spec);
+            hud.layout(0, 0, side, side);
+            assertEquals(View.VISIBLE, lock.getVisibility());
+            assertEquals("custom lock stays in its logical slot", reordered,
+                    new android.graphics.Rect(lock.getLeft(), lock.getTop(), lock.getRight(), lock.getBottom()));
+            assertFalse("custom lock must not cover the neighbour's hit region", android.graphics.Rect.intersects(reordered,
+                    new android.graphics.Rect(neighbour.getLeft(), neighbour.getTop(), neighbour.getRight(), neighbour.getBottom())));
+            hud.setButtonOrder(QookieHudView.DEFAULT_BUTTON_ORDER);
         }
-        assertTrue(srcFile.exists());
-        String src = new String(java.nio.file.Files.readAllBytes(srcFile.toPath()),
-                java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue("onLayout 应对锁定按钮应用左右镜像",
-                src.contains("btn == btnLock && moreSideLeft"));
-        assertTrue("setMoreSide 应触发 requestLayout 让锁定按钮重新布局",
-                src.contains("requestLayout(); //锁定按钮左右镜像需要重新 onLayout"));
     }
 
     private static java.lang.reflect.Field findField(Class<?> c, String name) {

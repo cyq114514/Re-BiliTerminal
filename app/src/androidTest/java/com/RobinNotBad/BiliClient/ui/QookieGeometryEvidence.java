@@ -2,6 +2,8 @@ package com.RobinNotBad.BiliClient.ui;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.ComponentName;
+import android.util.TypedValue;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -14,6 +16,7 @@ import android.widget.ImageButton;
 import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.QookieHudView;
+import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
 
 import java.io.File;
@@ -27,15 +30,29 @@ final class QookieGeometryEvidence {
     private QookieGeometryEvidence() {}
 
     static void render(Activity host) throws Exception {
+        // Recreate the real production style against each configuration's own Resources.
+        // setTo() on a theme from another Resources/AssetManager can leave unresolved
+        // native textColorPrimary on Dalvik/ART. Do not substitute an arbitrary platform style.
+        int hudTheme = host.getPackageManager().getActivityInfo(new ComponentName(host, PlayerActivity.class), 0)
+                .getThemeResource();
+        require(hudTheme != 0, "PlayerActivity manifest theme missing");
         for (int dpi : new int[]{160, 288}) {
             Configuration config = new Configuration(host.getResources().getConfiguration());
             config.densityDpi = dpi;
-            ContextThemeWrapper context = new ContextThemeWrapper(host.createConfigurationContext(config), 0);
-            context.getTheme().setTo(host.getTheme());
-            require(context.getResources().getDisplayMetrics().densityDpi == dpi, "density not applied");
+            Context configured = host.createConfigurationContext(config);
+            ContextThemeWrapper hudContext = new ContextThemeWrapper(configured, hudTheme);
+            // MenuActivity.onCreate explicitly applies this style when useWheel is true.
+            ContextThemeWrapper menuContext = new ContextThemeWrapper(configured, R.style.Theme_BiliClient_Fullscreen);
+            for (Context context : new Context[]{hudContext, menuContext}) {
+                require(context.getResources().getDisplayMetrics().densityDpi == dpi, "density not applied");
+                TypedValue color = new TypedValue();
+                require(context.getTheme().resolveAttribute(android.R.attr.textColorPrimary, color, true)
+                        && color.type != TypedValue.TYPE_ATTRIBUTE && color.type != TypedValue.TYPE_NULL,
+                        "production textColorPrimary did not resolve at density " + dpi);
+            }
             for (int width : new int[]{240, 320}) {
                 String id = "qookie-" + width + "x240-" + dpi;
-                QookieHudView hud = new QookieHudView(context);
+                QookieHudView hud = new QookieHudView(hudContext);
                 hud.setOnlineShown(true);
                 hud.setProgressText("01:24:35/12:34:56");
                 hud.setOnline("123456\n正在观看");
@@ -53,7 +70,7 @@ final class QookieGeometryEvidence {
                 for (int style : new int[]{WheelMenuView.STYLE_WHEEL, WheelMenuView.STYLE_FAN}) {
                     String styleName = style == WheelMenuView.STYLE_FAN ? "fan" : "wheel";
                     for (float ring : new float[]{102f, 113f}) {
-                        WheelMenuView wheel = new WheelMenuView(context);
+                        WheelMenuView wheel = new WheelMenuView(menuContext);
                         List<WheelMenuView.WheelItem> items = new ArrayList<>();
                         String[] keys = {"short_video", "message", "dynamic", "follow_videos", "movie", "settings", "history", "favorite"};
                         String[] names = {"短片", "消息", "动态", "追更", "电影", "设置", "历史", "收藏"};
