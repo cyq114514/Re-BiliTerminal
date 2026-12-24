@@ -24,7 +24,8 @@ import okhttp3.ResponseBody;
  *
  * <p>HiWear 附件对外只给文件名/大小/附件 id，实际地址按
  * 「接口 url → 图片缩略图 → /attachments/{id}/」的顺序解析；其中文件类附件游客访问会返回 403，
- * 此时给用户明确提示而不是只报网络错误。正文里提取出的直链（apk、压缩包、网盘分享等）直接下载。
+ * 登录 HiWear 后由 {@link HiwearCookieJar} 自动带上会话 Cookie 即可下载。
+ * 正文里提取出的直链（apk、压缩包、网盘分享等）直接下载。
  * 文件保存到公共「下载/Re-BiliTerminal/公告附件/」，公共目录不可写时退回应用外部下载目录。
  */
 public final class HiwearAttachmentDownloader {
@@ -100,7 +101,10 @@ public final class HiwearAttachmentDownloader {
         try (Response response = client().newCall(request).execute()) {
             int code = response.code();
             if (code == 401 || code == 403) {
-                throw new IOException("该附件需要登录 HiWear 才能下载（HTTP " + code + "）");
+                String hint = HiwearAuth.isLoggedIn()
+                        ? "下载被拒绝（HTTP " + code + "），HiWear 登录可能已失效，请到公告页重新登录"
+                        : "该附件需要登录 HiWear 才能下载，请先在公告页登录";
+                throw new IOException(hint);
             }
             if (!response.isSuccessful()) {
                 throw new IOException("附件下载失败（HTTP " + code + "）");
@@ -192,6 +196,7 @@ public final class HiwearAttachmentDownloader {
             synchronized (HiwearAttachmentDownloader.class) {
                 if (client == null) {
                     client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                            .cookieJar(HiwearCookieJar.get())
                             .dns(new NetWorkUtil.Inet4Selector())
                             .retryOnConnectionFailure(true)
                             .connectTimeout(10, TimeUnit.SECONDS)

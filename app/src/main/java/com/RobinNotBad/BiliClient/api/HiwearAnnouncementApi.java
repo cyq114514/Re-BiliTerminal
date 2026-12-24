@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.api;
 
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.util.HiwearAnnouncementParser;
+import com.RobinNotBad.BiliClient.util.HiwearCookieJar;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
 import org.json.JSONArray;
@@ -34,6 +35,10 @@ import okhttp3.ResponseBody;
  * 该接口游客可读（{@code getConfig} 返回 {@code guestOkay:true}），不需要任何令牌，
  * 所以客户端不保存密钥，也不走 B 站的 Cookie —— 请求用独立的 OkHttpClient，
  * 避免响应里的 Set-Cookie 混进 B 站 Cookie 池。
+ *
+ * <p>公告页另外提供 HiWear 账号登录（{@link #login} / {@link #logout}）：
+ * 会话 Cookie 只存在 {@link HiwearCookieJar} 里，供需要登录才能访问的附件下载使用，
+ * 与 B 站账号完全隔离。
  */
 public final class HiwearAnnouncementApi {
     /** ForumCopilot 的统一入口（POST application/json）。 */
@@ -45,6 +50,7 @@ public final class HiwearAnnouncementApi {
             "Qcumber100",
             "你滴勋宗",
             "紫色空灵_伊莲",
+            "zisekongling",
             "一只毛子球",
             "跃迁信绪"
     };
@@ -174,6 +180,138 @@ public final class HiwearAnnouncementApi {
         }
     }
 
+    /** 两步验证可选方式（login 返回 tfaRequired 时给出）。 */
+    public static final class TfaProvider {
+        public String id = "";
+        public String title = "";
+        public String description = "";
+        public String type = "";
+    }
+
+    /** 登录结果：成功 / 需要两步验证 / 失败（带服务端提示）。 */
+    public static final class LoginResult {
+        public boolean success;
+        public boolean tfaRequired;
+        public String message = "";
+        public String username = "";
+        public String userId = "";
+        public String providerId = "";
+        public final List<TfaProvider> providers = new ArrayList<>();
+
+        /** 提交验证码时使用的 provider：优先服务端触发的那个，否则第一个非 passkey 方式。 */
+        public String codeProviderId() {
+            if (providerId != null && !providerId.isEmpty()) return providerId;
+            for (TfaProvider provider : providers) {
+                if (provider != null && !"passkey".equalsIgnoreCase(provider.type)
+                        && provider.id != null && !provider.id.isEmpty()) {
+                    return provider.id;
+                }
+            }
+            for (TfaProvider provider : providers) {
+                if (provider != null && provider.id != null && !provider.id.isEmpty()) return provider.id;
+            }
+            return "";
+        }
+
+        /** 两步验证方式说明，例如「验证码验证器（totp）」。 */
+        public String providerSummary() {
+            StringBuilder sb = new StringBuilder();
+            for (TfaProvider provider : providers) {
+                if (provider == null) continue;
+                String label = provider.title == null || provider.title.isEmpty() ? provider.id : provider.title;
+                if (label == null || label.isEmpty()) continue;
+                if (sb.length() > 0) sb.append(" / ");
+                sb.append(label);
+            }
+            return sb.toString();
+        }
+    }
+
+    /** 用 HiWear 用户名（或邮箱）和密码登录，成功后会话 Cookie 自动存进 {@link HiwearCookieJar}。 */
+    public static LoginResult login(String loginname, String password) throws IOException, JSONException {
+        return login(loginname, password, null, null);
+    }
+
+    /** 带两步验证码的登录；{@code tfaProvider} 为空时由服务端决定。 */
+    public static LoginResult login(String loginname, String password, String tfaProvider, String tfaCode)
+            throws IOException, JSONException {
+        String name = loginname == null ? "" : loginname.trim();
+        JSONObject params = new JSONObject();
+        params.put("loginname", name);
+        params.put("password", password == null ? "" : password);
+        params.put("remember", true);
+        if (tfaCode != null && !tfaCode.trim().isEmpty()) {
+            params.put("tfaCode", tfaCode.trim());
+            if (tfaProvider != null && !tfaProvider.trim().isEmpty()) {
+                params.put("tfaProvider", tfaProvider.trim());
+            }
+            // 两步验证通过后信任本机，避免后续每次下载都要重新验证
+            params.put("trustDevice", true);
+        }
+        JSONObject payload = new JSONObject();
+        payload.put("method", "login");
+        payload.put("params", params);
+
+        LoginResult result = parseLoginResult(post(payload));
+        if (result.success && result.username.isEmpty()) result.username = name;
+        return result;
+    }
+
+    /** 退出 HiWear 登录（服务端销毁会话；本地 Cookie 由调用方清除）。 */
+    public static void logout() throws IOException, JSONException {
+        JSONObject payload = new JSONObject();
+        payload.put("method", "logout");
+        payload.put("params", new JSONObject());
+        post(payload);
+    }
+
+    /** 解析 login 接口返回（顶部 result / tfaRequired / user 字段）。 */
+    static LoginResult parseLoginResult(JSONObject json) {
+        LoginResult result = new LoginResult();
+        if (json == null) {
+            result.message = "登录接口无响应";
+            return result;
+        }
+        if (json.optBoolean("tfaRequired", false)) {
+            result.tfaRequired = true;
+            result.message = nonNull(json.optString("resultText", ""));
+            result.providerId = nonNull(json.optString("providerId", ""));
+            JSONArray providers = json.optJSONArray("providers");
+            if (providers != null) {
+                for (int i = 0; i < providers.length(); i++) {
+                    JSONObject item = providers.optJSONObject(i);
+                    if (item == null) continue;
+                    TfaProvider provider = new TfaProvider();
+                    provider.id = nonNull(item.optString("id", ""));
+                    provider.title = nonNull(item.optString("title", ""));
+                    provider.description = nonNull(item.optString("description", ""));
+                    provider.type = nonNull(item.optString("type", "code"));
+                    result.providers.add(provider);
+                }
+            }
+            return result;
+        }
+        if (json.optBoolean("result", false)) {
+            result.success = true;
+            JSONObject user = json.optJSONObject("user");
+            if (user != null) {
+                result.username = nonNull(user.optString("username", ""));
+                result.userId = nonNull(user.optString("id", ""));
+                if (result.userId.isEmpty() && user.has("userId")) {
+                    result.userId = nonNull(user.optString("userId", ""));
+                }
+            }
+            return result;
+        }
+        result.message = nonNull(json.optString("resultText", ""));
+        if (result.message.isEmpty()) result.message = "登录失败，请检查用户名和密码";
+        return result;
+    }
+
+    private static String nonNull(String value) {
+        return value == null ? "" : value;
+    }
+
     /** 按发布时间倒序；时间相同按楼层倒序，保证新公告总在最前。 */
     static void sortNewestFirst(List<HiwearAnnouncement> list) {
         Collections.sort(list, new Comparator<HiwearAnnouncement>() {
@@ -198,6 +336,15 @@ public final class HiwearAnnouncementApi {
         payload.put("method", "getThread");
         payload.put("params", params);
 
+        JSONObject json = post(payload);
+        if (!json.optBoolean("result", false)) {
+            throw new IOException("公告接口失败：" + json.optString("resultText", "unknown"));
+        }
+        return json;
+    }
+
+    /** 向 ForumCopilot 入口发送一次 JSON POST，返回解析后的响应（不判断 result）。 */
+    private static JSONObject post(JSONObject payload) throws IOException, JSONException {
         Request request = new Request.Builder()
                 .url(ENDPOINT)
                 .post(RequestBody.create(JSON, payload.toString()))
@@ -212,11 +359,7 @@ public final class HiwearAnnouncementApi {
             }
             ResponseBody responseBody = response.body();
             if (responseBody == null) throw new IOException("公告接口无响应内容");
-            JSONObject json = new JSONObject(responseBody.string());
-            if (!json.optBoolean("result", false)) {
-                throw new IOException("公告接口失败：" + json.optString("resultText", "unknown"));
-            }
-            return json;
+            return new JSONObject(responseBody.string());
         }
     }
 
@@ -225,6 +368,7 @@ public final class HiwearAnnouncementApi {
             synchronized (HiwearAnnouncementApi.class) {
                 if (client == null) {
                     client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                            .cookieJar(HiwearCookieJar.get())
                             .dns(new NetWorkUtil.Inet4Selector())
                             .retryOnConnectionFailure(false)
                             .connectTimeout(8, TimeUnit.SECONDS)
