@@ -7,6 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.Layout;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.content.Context;
@@ -22,10 +23,12 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ImageButton;
 import android.widget.TextView;
+import android.widget.SeekBar;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.QookieHudView;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.ui.widget.WheelMenuView;
+import com.RobinNotBad.BiliClient.util.StringUtil;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -175,7 +178,12 @@ final class QookieGeometryEvidence {
                 } finally { frame.recycle(); }
             } catch (Throwable t) { failure[0] = t; }
         });
-        if (failure[0] != null) throw new AssertionError(failure[0]);
+        if (failure[0] != null) {
+            if (width == 240 && dpi == 288)
+                captureOwnedDiagnostic(inst,host,"qookie-window-240x240-288-hud-"+(int)orbit);
+            throw new AssertionError(failure[0]);
+        }
+        String seekEvidence = " seekCallbacks=0 seekWidth=0 seekValues=none";
         if (width == 240 && dpi == 288) {
             // Also inspect and store original full physical screenshots of the actual
             // compositor. The viewport can sit inside a larger API21/28 emulator.
@@ -199,6 +207,7 @@ final class QookieGeometryEvidence {
                 } finally { screen.recycle(); }
                 if (repeat == 0) SystemClock.sleep(70);
             }
+            seekEvidence = exerciseNativeSeek(inst, host, view[0], orbit, origin, ink[0]);
         }
         inst.runOnMainSync(() -> {
             try {
@@ -211,22 +220,167 @@ final class QookieGeometryEvidence {
         });
         if (failure[0] != null) throw new AssertionError(failure[0]);
         Bundle status = new Bundle();
-        status.putString("stream", "QOOKIE_HUD_PRE_DRAW " + id + " orbit=" + orbit + " calls="+preDrawCalls[0]+" " + ink[0].describe());
+        status.putString("stream", "QOOKIE_HUD_PRE_DRAW " + id + " orbit=" + orbit + " calls="+preDrawCalls[0]+" " + ink[0].describe() + seekEvidence);
         inst.sendStatus(2, status);
     }
 
-    /** Pixel probes are tied to the actual TextView Layout and framework scroll position,
-     * not a separately painted approximation of the expected timecode. */
+    /**
+     * Exercise the actual attached SeekBar through the input dispatcher. The
+     * original 50% frame is retained above; four additional positions are real
+     * tap/drag results and are captured from the compositor without re-rendering.
+     */
+    private static String exerciseNativeSeek(Instrumentation inst, Activity host, QookieHudView hud,
+                                             float orbit, int[] origin, HudInk original) throws Exception {
+        final SeekBar[] bars = {null};
+        final Throwable[] failure = {null};
+        final List<Integer> callbacks = new ArrayList<>();
+        inst.runOnMainSync(() -> {
+            try {
+                bars[0] = field(hud, "seekBar", SeekBar.class);
+                hud.setSeekListener(callbacks::add);
+            } catch (Throwable t) { failure[0] = t; }
+        });
+        if (failure[0] != null) throw new AssertionError(failure[0]);
+
+        int previous = 50, commonWidth = 0;
+        try {
+            for (int percent : new int[]{0, 25, 75, 100}) {
+                final int from = previous;
+                final int[] coordinates = new int[4];
+                inst.runOnMainSync(() -> {
+                    SeekBar bar = bars[0];
+                    require(host.hasWindowFocus() && hud.isAttachedToWindow()
+                            && bar.isShown() && bar.isEnabled(), "native seek lost actual HUD");
+                    int[] onScreen = new int[2];
+                    bar.getLocationOnScreen(onScreen);
+                    int usable = bar.getWidth() - bar.getPaddingLeft() - bar.getPaddingRight();
+                    require(usable > 0, "native seek track width");
+                    coordinates[0] = onScreen[0] + bar.getPaddingLeft() + Math.round(usable * from / 100f);
+                    coordinates[1] = onScreen[0] + bar.getPaddingLeft() + Math.round(usable * percent / 100f);
+                    coordinates[2] = onScreen[1] + bar.getPaddingTop()
+                            + Math.round((bar.getHeight() - bar.getPaddingTop() - bar.getPaddingBottom()) / 2f);
+                    coordinates[3] = usable;
+                });
+                if (commonWidth == 0) commonWidth = coordinates[3];
+                require(coordinates[3] == commonWidth, "seek range changed during actual gesture");
+                if (percent == 0) {
+                    screenSeek(inst, coordinates[1], coordinates[1], coordinates[2], false);
+                } else {
+                    screenSeek(inst, coordinates[0], coordinates[1], coordinates[2], true);
+                }
+                inst.waitForIdleSync();
+                SystemClock.sleep(100);
+                final HudInk[] evidence = {null};
+                final int expectedCount = percent == 0 ? 1 : percent == 25 ? 2 : percent == 75 ? 3 : 4;
+                inst.runOnMainSync(() -> {
+                    try {
+                        SeekBar bar = bars[0];
+                        int actual = bar.getProgress();
+                        int max = bar.getMax();
+                        int expected = Math.round(max * percent / 100f);
+                        int tolerance = (int) Math.ceil(max / (float) coordinates[3]) + 2;
+                        require(max == 60000 && callbacks.size() == expectedCount
+                                        && callbacks.get(expectedCount - 1) == actual
+                                        && Math.abs(actual - expected) <= (percent == 0 || percent == 100 ? 0 : tolerance),
+                                "native seek value/callback mismatch percent="+percent+" actual="+actual+" callbacks="+callbacks);
+                        TextView time = field(hud, "textProgress", TextView.class);
+                        require(time.getText().toString().equals(StringUtil.toTime(actual / 1000) + "/12:34:56"),
+                                "native seek did not update actual timecode");
+                        assertHud(hud);
+                        assertActualIconBounds(hud);
+                        evidence[0] = HudInk.read(hud);
+                    } catch (Throwable t) { failure[0] = t; }
+                });
+                if (failure[0] != null) {
+                    captureOwnedDiagnostic(inst,host,"qookie-window-240x240-288-hud-"+(int)orbit+"-seek-"+percent);
+                    throw new AssertionError(failure[0]);
+                }
+                for (int repeat=0; repeat<2; repeat++) {
+                    Bitmap screen = inst.getUiAutomation().takeScreenshot();
+                    require(screen != null, "native seek original screenshot unavailable");
+                    try {
+                        saveBitmap(host.getFilesDir(), "qookie-window-240x240-288-hud-" + (int) orbit + "-seek-" + percent, screen);
+                        evidence[0].verify(screen, origin[0], origin[1]);
+                    } finally { screen.recycle(); }
+                    if (repeat == 0) SystemClock.sleep(70);
+                }
+                original.include(evidence[0]);
+                previous = percent;
+            }
+        } finally {
+            inst.runOnMainSync(() -> hud.setSeekListener(null));
+        }
+        return " seekCallbacks="+callbacks.size()+" seekWidth="+commonWidth+" seekValues="
+                +callbacks.get(0)+","+callbacks.get(1)+","+callbacks.get(2)+","+callbacks.get(3);
+    }
+
+    // Keep an actual failure frame only while the same known synthetic app
+    // window owns the active root. Failure diagnostics must never hide the
+    // original geometry or callback assertion.
+    private static void captureOwnedDiagnostic(Instrumentation inst,Activity host,String name) {
+        Bitmap screen=null;
+        try {
+            int before=ownedWindow(inst,host);
+            if(before<0)return;
+            screen=inst.getUiAutomation().takeScreenshot();
+            if(screen!=null && ownedWindow(inst,host)==before) saveBitmap(host.getFilesDir(),name,screen);
+        } catch(Exception | AssertionError diagnostic) {
+            Bundle note=new Bundle();
+            note.putString("stream","QOOKIE_HUD_GEOMETRY_DIAGNOSTIC_UNAVAILABLE "+diagnostic.getClass().getSimpleName());
+            inst.sendStatus(2,note);
+        } finally {if(screen!=null)screen.recycle();}
+    }
+
+    private static int ownedWindow(Instrumentation inst,Activity host) {
+        android.view.accessibility.AccessibilityNodeInfo root=inst.getUiAutomation().getRootInActiveWindow();
+        if(root==null)return -1;
+        try {
+            return root.getPackageName()!=null && host.getPackageName().contentEquals(root.getPackageName())
+                    ?root.getWindowId():-1;
+        } finally {root.recycle();}
+    }
+
+    private static void screenSeek(Instrumentation inst, int fromX, int toX, int y, boolean drag) {
+        long down = SystemClock.uptimeMillis();
+        sendPointer(inst, down, MotionEvent.ACTION_DOWN, fromX, y);
+        if (drag) {
+            SystemClock.sleep(24);
+            sendPointer(inst, down, MotionEvent.ACTION_MOVE, (fromX + toX) / 2f, y);
+            SystemClock.sleep(24);
+            sendPointer(inst, down, MotionEvent.ACTION_MOVE, toX, y);
+        }
+        SystemClock.sleep(24);
+        sendPointer(inst, down, MotionEvent.ACTION_UP, toX, y);
+    }
+
+    private static void sendPointer(Instrumentation inst, long down, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+        try {
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            inst.sendPointerSync(event);
+        } finally { event.recycle(); }
+    }
+
+    /** Compare actual timecode glyphs and their blank gaps against the Layout's
+     * own glyph mask, and separately prove the native thumb cannot cover them.
+     * The mask is never saved as a screenshot; all evidence remains real frames. */
     private static final class HudInk {
         final List<Rect> glyphs = new ArrayList<>();
         final List<String> names = new ArrayList<>();
         final List<Integer> colors = new ArrayList<>();
-        int progressScroll, onlineScroll;
+        final List<int[]> glyphMasks = new ArrayList<>();
+        final Rect timeInk = new Rect();
+        Rect thumbBounds;
+        int progressScroll, onlineScroll, timeGlyphs, thumbGap;
+        int trackL, trackR;
+        float trackY, thumbTrackDelta;
+        double minGlyphCorrelation = 1.0;
 
         static HudInk read(QookieHudView hud) throws Exception {
             HudInk out = new HudInk();
             TextView progress = field(hud, "textProgress", TextView.class);
             TextView online = field(hud, "textOnline", TextView.class);
+            SeekBar bar = field(hud, "seekBar", SeekBar.class);
             out.progressScroll = progress.getScrollX(); out.onlineScroll = online.getScrollX();
             out.addText(progress, "timecode");
             out.addText(online, "online");
@@ -236,44 +390,139 @@ final class QookieGeometryEvidence {
             int x = online.getLeft() + online.getPaddingLeft();
             int y = online.getTop() + (online.getHeight() - eyeBounds.height()) / 2;
             out.glyphs.add(new Rect(x, y, x + eyeBounds.width(), y + eyeBounds.height()));
-            out.names.add("eye"); out.colors.add(online.getCurrentTextColor());
+            out.names.add("eye"); out.colors.add(online.getCurrentTextColor()); out.glyphMasks.add(null);
+
+            // The old and new AbsSeekBar (and HighEnergyProgressBar's final
+            // redraw) translate these actual drawable bounds by the padding.
+            Drawable thumb = bar.getThumb();
+            require(thumb != null && thumb.getBounds().width()>0 && thumb.getBounds().height()>0,
+                    "missing actual seek thumb");
+            Rect b = new Rect(thumb.getBounds());
+            b.offset(bar.getLeft() + bar.getPaddingLeft() - bar.getThumbOffset(), bar.getTop() + bar.getPaddingTop());
+            out.thumbBounds = b;
+            out.trackL = bar.getLeft()+bar.getPaddingLeft();
+            out.trackR = bar.getRight()-bar.getPaddingRight();
+            out.trackY = bar.getTop() + bar.getPaddingTop()
+                    +(bar.getHeight()-bar.getPaddingTop()-bar.getPaddingBottom())/2f;
+            out.thumbTrackDelta = Math.abs(b.exactCenterY()-out.trackY);
+            require(out.trackR>out.trackL && out.thumbTrackDelta<=1f,
+                    "actual thumb off track: thumb="+b+" trackY="+out.trackY);
+            require(bar.getMax()>0 && Math.abs(b.exactCenterX()-(out.trackL+(out.trackR-out.trackL)
+                            *bar.getProgress()/(float)bar.getMax()))<=2f, "actual thumb position disagrees with seek value");
+            out.thumbGap = out.timeInk.top-b.bottom;
+            require(!out.timeInk.isEmpty() && out.thumbGap>=0,
+                    "actual thumb overlaps timecode ink thumb="+b+" text="+out.timeInk);
+            float cx=hud.getWidth()/2f, cy=hud.getHeight()/2f, radius=Math.min(hud.getWidth(),hud.getHeight())/2f;
+            for (int px:new int[]{b.left,b.right}) for (int py:new int[]{b.top,b.bottom})
+                require(Math.hypot(px-cx,py-cy)<=radius, "actual thumb outside circular safe area");
+            ImageButton[] buttons = field(hud,"orbitButtons",ImageButton[].class);
+            for (ImageButton button:buttons) if (button.getVisibility()==View.VISIBLE)
+                require(!Rect.intersects(b,new Rect(button.getLeft(),button.getTop(),button.getRight(),button.getBottom())),
+                        "actual thumb covers a button");
             return out;
         }
+
         void addText(TextView text, String label) {
             require(text.isShown() && text.getAlpha() > .99f && text.getWidth() > 0 && text.getHeight() > 0,
                     "missing actual visible " + label);
             Layout layout = text.getLayout();
             int x0 = text.getLeft() + text.getTotalPaddingLeft() - text.getScrollX();
             int y0 = text.getTop() + text.getTotalPaddingTop() - text.getScrollY();
-            for (int line=0; line<layout.getLineCount(); line++) {
-                float l = x0 + layout.getLineLeft(line), r = x0 + layout.getLineRight(line);
-                int top = y0 + layout.getLineTop(line), bottom = y0 + layout.getLineBottom(line);
-                require(l>=text.getLeft()-.75f && r<=text.getRight()+.75f && top>=text.getTop() && bottom<=text.getBottom(),
-                        "actual " + label + " line clipped: " + l + "," + top + "," + r + "," + bottom + " scroll=" + text.getScrollX());
-                for(int i=layout.getLineStart(line);i<layout.getLineEnd(line);i++) {
-                    if (Character.isWhitespace(text.getText().charAt(i))) continue;
-                    float a = x0 + layout.getPrimaryHorizontal(i), b = x0 + layout.getPrimaryHorizontal(i+1);
-                    int gl = Math.max(text.getLeft(),(int)Math.floor(Math.max(l, Math.min(a,b))));
-                    int gr = Math.min(text.getRight(),(int)Math.ceil(Math.min(r, Math.max(a,b))));
-                    require(gr-gl>=2 && bottom>top,"empty actual " + label + " glyph " + i);
-                    glyphs.add(new Rect(gl,top,gr,bottom)); names.add(label+"-"+i); colors.add(text.getCurrentTextColor());
+            final boolean time = "timecode".equals(label);
+            Bitmap mask = time ? Bitmap.createBitmap(text.getWidth(),text.getHeight(),Bitmap.Config.ARGB_8888) : null;
+            try {
+                if (mask != null) {
+                    Canvas c=new Canvas(mask);
+                    c.translate(x0-text.getLeft(),y0-text.getTop());
+                    layout.draw(c);
                 }
-            }
+                for (int line=0; line<layout.getLineCount(); line++) {
+                    float l = x0 + layout.getLineLeft(line), r = x0 + layout.getLineRight(line);
+                    int top = y0 + layout.getLineTop(line), bottom = y0 + layout.getLineBottom(line);
+                    require(l>=text.getLeft()-.75f && r<=text.getRight()+.75f && top>=text.getTop() && bottom<=text.getBottom(),
+                            "actual " + label + " line clipped: " + l + "," + top + "," + r + "," + bottom + " scroll=" + text.getScrollX());
+                    for(int i=layout.getLineStart(line);i<layout.getLineEnd(line);i++) {
+                        if (Character.isWhitespace(text.getText().charAt(i))) continue;
+                        float a = x0 + layout.getPrimaryHorizontal(i), b = x0 + layout.getPrimaryHorizontal(i+1);
+                        int gl = Math.max(text.getLeft(),(int)Math.floor(Math.max(l, Math.min(a,b))));
+                        int gr = Math.min(text.getRight(),(int)Math.ceil(Math.min(r, Math.max(a,b))));
+                        require(gr-gl>=2 && bottom>top,"empty actual " + label + " glyph " + i);
+                        Rect cell=new Rect(gl,top,gr,bottom);
+                        glyphs.add(cell); names.add(label+"-"+i); colors.add(text.getCurrentTextColor());
+                        int[] alpha=null;
+                        if (mask!=null) {
+                            timeGlyphs++;
+                            alpha=new int[cell.width()*cell.height()];
+                            for (int py=top;py<bottom;py++) for (int px=gl;px<gr;px++) {
+                                int v=Color.alpha(mask.getPixel(px-text.getLeft(),py-text.getTop()));
+                                alpha[(py-top)*cell.width()+px-gl]=v;
+                                if (v>=32) timeInk.union(px,py,px+1,py+1);
+                            }
+                        }
+                        glyphMasks.add(alpha);
+                    }
+                }
+            } finally { if(mask!=null)mask.recycle(); }
         }
+
         void verify(Bitmap actual, int ox, int oy) {
+            Rect thumb=thumbBounds;
+            require(thumb.left+ox>=0 && thumb.top+oy>=0 && thumb.right+ox<=actual.getWidth()
+                            && thumb.bottom+oy<=actual.getHeight(),"actual thumb outside real frame");
+            require(Math.abs(luminance(actual.getPixel(thumb.centerX()+ox,thumb.centerY()+oy))-16)>=35,
+                    "missing actual thumb ink at its native center");
+            int visibleTrack=0, potentialTrack=0;
+            for (int x=trackL+1;x<trackR-1;x++) {
+                if (x>=thumb.left-1 && x<=thumb.right+1) continue;
+                potentialTrack++;
+                boolean ink=false;
+                for (int y=Math.round(trackY)-1;y<=Math.round(trackY)+1;y++)
+                    if (Math.abs(luminance(actual.getPixel(x+ox,y+oy))-16)>=15) ink=true;
+                if(ink) visibleTrack++;
+            }
+            require(potentialTrack>0 && visibleTrack*2>=potentialTrack,"actual track not visible at thumb centerline");
             for (int i=0;i<glyphs.size();i++) {
                 Rect r = glyphs.get(i); int target = luminance(colors.get(i)); int count=0;
                 require(r.left+ox>=0 && r.top+oy>=0 && r.right+ox<=actual.getWidth() && r.bottom+oy<=actual.getHeight(),
                         "HUD ink outside real capture " + names.get(i));
                 require(Math.abs(target-16)>=35, "HUD theme text lacks contrast " + names.get(i));
+                int[] mask=glyphMasks.get(i);
+                double sx=0,sy=0,sxx=0,syy=0,sxy=0;
+                int expectedInk=0,matchingInk=0,expectedBlank=0,matchingBlank=0;
                 for (int y=r.top;y<r.bottom;y++) for(int x=r.left;x<r.right;x++) {
                     int p=luminance(actual.getPixel(x+ox,y+oy));
                     if (Math.abs(p-16)>=30 && Math.abs(p-target)<Math.abs(p-16)) count++;
+                    if(mask!=null) {
+                        double a=mask[(y-r.top)*r.width()+x-r.left]/255d;
+                        double real=Math.max(0d,Math.min(1d,(p-16)/(double)(target-16)));
+                        sx+=a;sy+=real;sxx+=a*a;syy+=real*real;sxy+=a*real;
+                        if(a>=.38){expectedInk++;if(real>=.3)matchingInk++;}
+                        if(a<=.06){expectedBlank++;if(real<=.25)matchingBlank++;}
+                    }
                 }
                 require(count>=("eye".equals(names.get(i))?5:2), "missing visible HUD ink " + names.get(i) + " in " + r + " count=" + count);
+                if(mask!=null) {
+                    double n=mask.length;
+                    double denom=Math.sqrt(Math.max(0d,(sxx-sx*sx/n)*(syy-sy*sy/n)));
+                    double correlation=denom>0?(sxy-sx*sy/n)/denom:0;
+                    require(expectedInk>=2 && matchingInk*5>=expectedInk*3
+                                    && matchingBlank*5>=expectedBlank*3 && correlation>=.45,
+                            "actual timecode glyph/blank mismatch "+names.get(i)+" correlation="+correlation
+                                    +" ink="+matchingInk+"/"+expectedInk+" blank="+matchingBlank+"/"+expectedBlank);
+                    minGlyphCorrelation=Math.min(minGlyphCorrelation,correlation);
+                }
             }
         }
-        String describe() { return "progressScrollX=" + progressScroll + " onlineScrollX=" + onlineScroll + " visibleGlyphRegions=" + glyphs.size(); }
+        void include(HudInk other) {
+            thumbGap=Math.min(thumbGap,other.thumbGap);
+            thumbTrackDelta=Math.max(thumbTrackDelta,other.thumbTrackDelta);
+            minGlyphCorrelation=Math.min(minGlyphCorrelation,other.minGlyphCorrelation);
+        }
+        String describe() {
+            return "progressScrollX=" + progressScroll + " onlineScrollX=" + onlineScroll
+                    +" visibleGlyphRegions=" + glyphs.size()+" thumbGap="+thumbGap
+                    +" thumbTrackDelta="+thumbTrackDelta+" timeGlyphs="+timeGlyphs+" minGlyphCorrelation="+minGlyphCorrelation;
+        }
         private static int luminance(int c) { return (Color.red(c)+2*Color.green(c)+Color.blue(c))/4; }
     }
 

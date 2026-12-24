@@ -59,7 +59,12 @@ qookie_shots() {
             done
         done
     done
-    for radius in 135 148 150; do printf 'qookie-window-240x240-288-hud-%s.png\n' "$radius"; done
+    for radius in 135 148 150; do
+        printf 'qookie-window-240x240-288-hud-%s.png\n' "$radius"
+        for percent in 0 25 75 100; do
+            printf 'qookie-window-240x240-288-hud-%s-seek-%s.png\n' "$radius" "$percent"
+        done
+    done
     for style in wheel fan; do printf 'qookie-240x240-288-%s-113-default-10-on.png\n' "$style"; done
 }
 cleanup() {
@@ -154,6 +159,11 @@ for radius in 135 148 150; do
     shot="qookie-window-240x240-288-hud-$radius.png"
     copy_menu_shot "$shot" qookie-geometry
     test -s "legacy-evidence/$shot"
+    for percent in 0 25 75 100; do
+        shot="qookie-window-240x240-288-hud-$radius-seek-$percent.png"
+        copy_menu_shot "$shot" qookie-geometry
+        test -s "legacy-evidence/$shot"
+    done
 done
 for style in wheel fan; do
     shot="qookie-240x240-288-$style-113-default-10-on.png"

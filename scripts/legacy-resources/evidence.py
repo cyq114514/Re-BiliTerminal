@@ -79,10 +79,24 @@ def qookie_progress(lines, result_index, suite):
     for receipt, (kind, prefix) in zip(receipts, expected):
         if kind == "hud":
             m = re.fullmatch(re.escape(prefix) +
-                             r" calls=(\d+) progressScrollX=(-?\d+) onlineScrollX=(-?\d+) visibleGlyphRegions=28", receipt)
+                             r" calls=(\d+) progressScrollX=(-?\d+) onlineScrollX=(-?\d+) visibleGlyphRegions=28"
+                             r" thumbGap=(\d+) thumbTrackDelta=" + decimal +
+                             r" timeGlyphs=17 minGlyphCorrelation=" + decimal +
+                             r" seekCallbacks=(\d+) seekWidth=(\d+) seekValues=(none|\d+,\d+,\d+,\d+)", receipt)
             check(m is not None and int(m[1]) >= 1 and
-                  all(-2**31 <= int(m[i]) < 2**31 for i in (2, 3)),
-                  "invalid or out-of-order HUD pre-draw receipt")
+                  all(-2**31 <= int(m[i]) < 2**31 for i in (2, 3)) and
+                  0 <= int(m[4]) <= 240 and 0 <= float(m[5]) <= 1 and .45 <= float(m[6]) <= 1.000001,
+                  "invalid or out-of-order HUD pre-draw/thumb/glyph receipt")
+            if prefix.startswith("QOOKIE_HUD_PRE_DRAW qookie-240x240-288 "):
+                check(int(m[7]) == 4 and 0 < int(m[8]) <= 240 and m[9] != "none",
+                      "missing native seek gesture receipts")
+                left, quarter, three_quarters, right = map(int, m[9].split(","))
+                tolerance = (60000 + int(m[8]) - 1) // int(m[8]) + 2
+                check(left == 0 and right == 60000 and 0 < quarter < three_quarters < right and
+                      abs(quarter - 15000) <= tolerance and abs(three_quarters - 45000) <= tolerance,
+                      "native seek callback values disagree with track coordinates")
+            else:
+                check(m[7] == "0" and m[8] == "0" and m[9] == "none", "unexpected native seek receipt")
         else:
             m = re.fullmatch(re.escape(prefix) + r" minGlyph=" + decimal + "x" + decimal +
                              r" stacked=(\d+) badges=" + decimal + "," + decimal + r" glyphs=16", receipt)

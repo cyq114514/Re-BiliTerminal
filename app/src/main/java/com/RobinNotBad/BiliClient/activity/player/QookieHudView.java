@@ -1404,6 +1404,18 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         float barInnerLimit = (float) (orbitR * Math.cos(Math.toRadians(38))) - btnR - 3f * scale;
         barW = Math.max(2, Math.min(barW, (int) (barInnerLimit * 2)));
         int barH = Math.max(1, (int) (20 * scale));
+        // API 19–22 AbsSeekBar positions an oversized thumb at the top padding,
+        // rather than centering it in the available height (corrected in API 23).
+        // Reserve the actual drawable plus padding in this HUD only. The same
+        // block layout lifts the bar without changing its horizontal seek range,
+        // the user's orbit, thumb size, or the two measured text rows.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            Drawable thumb = seekBar.getThumb();
+            if (thumb != null && thumb.getIntrinsicHeight() > 0) {
+                barH = Math.max(barH, thumb.getIntrinsicHeight()
+                        + seekBar.getPaddingTop() + seekBar.getPaddingBottom());
+            }
+        }
         // The old offsets implicitly assumed a large display and one line of viewer text.
         // Reserve the actual measured rows (including font padding and inline eye icon),
         // then lift the whole block when the bottom orbit buttons leave insufficient room.

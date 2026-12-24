@@ -16,7 +16,10 @@ class LegacyEvidence(unittest.TestCase):
 
         for stem in ("qookie-240x240-160", "qookie-320x240-160", "qookie-240x240-288", "qookie-320x240-288"):
             for orbit in ("135.0", "148.0", "150.0"):
-                emit(f"QOOKIE_HUD_PRE_DRAW {stem} orbit={orbit} calls=1 progressScrollX=524238 onlineScrollX=0 visibleGlyphRegions=28")
+                seek = (" seekCallbacks=4 seekWidth=90 seekValues=0,14950,45050,60000"
+                        if stem == "qookie-240x240-288" else " seekCallbacks=0 seekWidth=0 seekValues=none")
+                emit(f"QOOKIE_HUD_PRE_DRAW {stem} orbit={orbit} calls=1 progressScrollX=524238 onlineScrollX=0 visibleGlyphRegions=28"
+                     " thumbGap=2 thumbTrackDelta=0.5 timeGlyphs=17 minGlyphCorrelation=0.73" + seek)
             for style in ("wheel", "fan"):
                 cases = [("102.0", 0, "18.0"), ("113.0", 0, "18.0"), ("113.0", 1, "18.0")]
                 if stem == "qookie-240x240-288":
@@ -71,6 +74,18 @@ class LegacyEvidence(unittest.TestCase):
                     good.replace(receipts[0], receipts[1], 1),
                     good.replace("calls=1", "calls=0", 1), good.replace("visibleGlyphRegions=28", "visibleGlyphRegions=27", 1),
                     good.replace("progressScrollX=524238", "progressScrollX=NaN", 1),
+                    good.replace("thumbGap=2", "thumbGap=-1", 1),
+                    good.replace("thumbTrackDelta=0.5", "thumbTrackDelta=1.01", 1),
+                    good.replace("timeGlyphs=17", "timeGlyphs=16", 1),
+                    good.replace("minGlyphCorrelation=0.73", "minGlyphCorrelation=0.44", 1),
+                    good.replace("minGlyphCorrelation=0.73", "minGlyphCorrelation=NaN", 1),
+                    good.replace("seekCallbacks=4", "seekCallbacks=3", 1),
+                    good.replace("seekWidth=90", "seekWidth=0", 1),
+                    good.replace("seekValues=0,14950,45050,60000", "seekValues=0,14950,45050,59999", 1),
+                    good.replace("seekValues=0,14950,45050,60000", "seekValues=0,16000,45050,60000", 1),
+                    good.replace("seekValues=0,14950,45050,60000", "seekValues=none", 1),
+                    good.replace("seekCallbacks=0 seekWidth=0 seekValues=none",
+                                 "seekCallbacks=4 seekWidth=90 seekValues=0,14950,45050,60000", 1),
                     good.replace("minGlyph=10.567968", "minGlyph=8.9", 1),
                     good.replace("x11.421876", "x10.9", 1), good.replace("x11.421876", "xInfinity", 1),
                     good.replace("stacked=2", "stacked=9", 1), good.replace("glyphs=16", "glyphs=15", 1),
