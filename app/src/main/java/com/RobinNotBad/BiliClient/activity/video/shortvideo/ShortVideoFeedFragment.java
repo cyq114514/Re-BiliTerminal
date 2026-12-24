@@ -30,6 +30,8 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.ListChooseActivity;
+import com.RobinNotBad.BiliClient.activity.video.local.LocalFeedItems;
+import com.RobinNotBad.BiliClient.activity.video.local.OfflineFeedActivity;
 import com.RobinNotBad.BiliClient.activity.message.ShareToMsgDialog;
 import com.RobinNotBad.BiliClient.api.LikeCoinFavApi;
 import com.RobinNotBad.BiliClient.event.VideoFavoriteEvent;
@@ -134,6 +136,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private boolean relatedLoading = false;
     private boolean destroyed = false;
     private boolean shellActive = true;
+    /** 缓存刷视频：条目来自本地缓存文件，不请求推荐流/取流接口，也没有点赞评论等远程操作 */
+    private boolean localFeed = false;
     /** 换源代次：换视频/换页后，上一代迟到回调（onPrepared/onCompletion/onError）一律丢弃 */
     private int playToken = 0;
     /** TextureView 就绪前的重试次数（封顶，避免死循环 post） */
@@ -245,10 +249,12 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         feedEnded = false;
         recommendAdvance = null;
         recommendRetry = null;
-        boolean useHomeFeed = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SHORT_VIDEO_HOME_FEED, false);
-        pager = useHomeFeed ? null : new ShortVideoFeedApi.StoryFeedPager();
-        recommendFeed = useHomeFeed
-                ? new ShortVideoRecommendFeed(new RecommendApi.FeedPager()::fetch) : null;
+        localFeed = getActivity() instanceof OfflineFeedActivity;
+        boolean useHomeFeed = !localFeed
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SHORT_VIDEO_HOME_FEED, false);
+        pager = localFeed || useHomeFeed ? null : new ShortVideoFeedApi.StoryFeedPager();
+        recommendFeed = localFeed ? null : (useHomeFeed
+                ? new ShortVideoRecommendFeed(new RecommendApi.FeedPager()::fetch) : null);
         loadingFeed = false;
         relatedLoading = false;
         prepared = false;
@@ -291,6 +297,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         btnBack.setOnClickListener(v -> {
             if (getActivity() instanceof ShortVideoPlayerActivity) {
                 ((ShortVideoPlayerActivity) getActivity()).handleBack();
+            } else if (getActivity() instanceof OfflineFeedActivity) {
+                ((OfflineFeedActivity) getActivity()).exitFeed();
             }
         });
         view.findViewById(R.id.retryButton).setOnClickListener(v -> loadFeed(true));
@@ -607,6 +615,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     private void loadFeed(boolean first) {
         if (destroyed || loadingFeed) return;
+        if (localFeed) {
+            loadLocalFeed(first);
+            return;
+        }
         loadingFeed = true;
         if (first) {
             loadingLayout.setVisibility(View.VISIBLE);
@@ -672,6 +684,49 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         });
     }
 
+    /**
+     * 缓存信息流：后台扫描缓存目录并展开成条目，空缓存给出可重试的提示。
+     * 与远程推荐流不同，这里只读本地文件，完全不发网络请求。
+     */
+    private void loadLocalFeed(boolean first) {
+        if (destroyed || loadingFeed) return;
+        loadingFeed = true;
+        if (first) {
+            loadingLayout.setVisibility(View.VISIBLE);
+            errorLayout.setVisibility(View.GONE);
+        }
+        final ShortVideoStreamRequests session = streamRequests;
+        CenterThreadPool.run(() -> {
+            ArrayList<ShortVideoItem> result;
+            try {
+                result = LocalFeedItems.load();
+            } catch (RuntimeException failure) {
+                Logu.d(TAG, "缓存扫描未完成：" + failure.getClass().getSimpleName());
+                result = new ArrayList<>();
+            }
+            final ArrayList<ShortVideoItem> batch = result;
+            handler.post(() -> {
+                if (destroyed || streamRequests != session) return;
+                loadingFeed = false;
+                loadingLayout.setVisibility(View.GONE);
+                if (batch.isEmpty()) {
+                    items.clear();
+                    if (adapter != null) adapter.notifyDataSetChanged();
+                    errorLayout.setVisibility(View.VISIBLE);
+                    errorText.setText("还没有缓存视频，先去缓存一些再回来刷吧");
+                    return;
+                }
+                errorLayout.setVisibility(View.GONE);
+                items.clear();
+                items.addAll(batch);
+                adapter.notifyDataSetChanged();
+                recyclerView.scrollToPosition(0);
+                currentIndex = -1;
+                onSnapTo(0);
+            });
+        });
+    }
+
     private void maybeLoadMore() {
         if (loadingFeed || feedEnded) return;
         if (items.size() - currentIndex <= LOAD_MORE_THRESHOLD) loadFeed(false);
@@ -720,6 +775,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         hidePlayHint();
         //每换一条：操作栏先亮一下，3.5 秒后自动收起（双击仍可随时叫出来）
         setControlsVisible(true);
+        if (localFeed) {
+            playCurrentLocal(position);
+            return;
+        }
         int preferred = NetworkPlaybackQuality.preferredQuality(getContext());
         int quality = PlaybackQualityPolicy.effective(preferred);
         prefetchUpcoming(position, quality);
@@ -734,6 +793,21 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private void playCurrent(int position) {
         int preferred = NetworkPlaybackQuality.preferredQuality(getContext());
         playCurrent(position, PlaybackQualityPolicy.effective(preferred));
+    }
+
+    /** 缓存条目直接读本地文件：不走取流请求，也不启用网络单文件代理/预缓冲。 */
+    private void playCurrentLocal(int position) {
+        if (position < 0 || position >= items.size()) return;
+        ShortVideoItem item = items.get(position);
+        activeStream = null;
+        mayResolveAgainBeforeFirstFrame = false;
+        attempts = new ShortMediaAttempts(false, false);
+        firstFrameShown = false;
+        showPlayHint("正在加载…");
+        ShortVideoPagerAdapter.Holder holder = holderAt(position);
+        if (holder != null) holder.setBuffering(true);
+        setStatus("本地缓存 " + item.localPath);
+        startPlayback(item, position);
     }
 
     private ShortVideoStreamRequests.Key streamKey(ShortVideoItem item, int quality) {
@@ -1022,10 +1096,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         }
         surfaceRetry = 0;
 
-        final String playUrl = resolveCandidate(item);
+        final boolean local = !TextUtils.isEmpty(item.localPath);
+        final String playUrl = local ? item.localPath : resolveCandidate(item);
         if (TextUtils.isEmpty(playUrl)) {
-            setStatus("没有可用的播放地址 aid=" + item.aid);
-            showPlayHint("没有可用的播放地址，点击重试");
+            setStatus(local ? "本地文件不存在" : "没有可用的播放地址 aid=" + item.aid);
+            showPlayHint(local ? "缓存文件不存在，点击重试" : "没有可用的播放地址，点击重试");
             return;
         }
         final int token = ++playToken;
@@ -1058,14 +1133,19 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         try {
             player.setSurface(videoSurface);
             bindPlayerListeners(player, token);
-            String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
-            if (attempts.proxy()) {
-                // The relay owns the entire candidate set. Native gets only its loopback capability.
-                activeProxy = DashPlaybackProxy.shortMedia(mediaUrl, item.videoUrlList);
-                player.setDataSource(activeProxy.url());
+            if (!TextUtils.isEmpty(item.localPath)) {
+                // 本地缓存直接读文件，不走网络升级/匿名请求头/代理。
+                player.setDataSource(item.localPath);
             } else {
-                // Native redirects are opaque to Java: never hand it an account cookie.
-                player.setDataSource(mediaUrl, PlayerApi.anonymousMediaHeaders());
+                String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
+                if (attempts.proxy()) {
+                    // The relay owns the entire candidate set. Native gets only its loopback capability.
+                    activeProxy = DashPlaybackProxy.shortMedia(mediaUrl, item.videoUrlList);
+                    player.setDataSource(activeProxy.url());
+                } else {
+                    // Native redirects are opaque to Java: never hand it an account cookie.
+                    player.setDataSource(mediaUrl, PlayerApi.anonymousMediaHeaders());
+                }
             }
             player.setScreenOnWhilePlaying(true);
             player.prepareAsync();
@@ -1227,6 +1307,22 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     private void onVideoCompleted() {
+        if (localFeed) {
+            int next = currentIndex + 1;
+            if (next < items.size()) {
+                scrollTo(next);
+            } else if (items.size() == 1) {
+                //只有一条时 scrollTo 不会触发换页回调，直接从头重播
+                playCurrentLocal(0);
+            } else if (!items.isEmpty()) {
+                //刷完一轮直接跳回第一条（不用长距离平滑滚动），保持「可刷」不断档
+                recyclerView.scrollToPosition(0);
+                recyclerView.post(() -> {
+                    if (!destroyed && currentIndex >= 0) onSnapTo(0);
+                });
+            }
+            return;
+        }
         int next = currentIndex + 1;
         if (next < items.size()) {
             scrollTo(next);
@@ -1415,6 +1511,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Override
     public void onLike(ShortVideoItem item, int position) {
+        if (localFeed) return;
         ShortVideoPagerAdapter.Holder holder = holderAt(position);
         if (holder == null) {
             showActionHint("点赞没生效：当前页状态已失效，重新滑一下再试");
@@ -1483,6 +1580,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Override
     public void onFav(ShortVideoItem item, int position) {
+        if (localFeed) return;
         if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) {
             //AddFavoriteActivity 自己也会判这句然后 finish，先在这里明说，别让用户以为"点了没反应"
             showActionHint("还没有登录，先登录再收藏");
@@ -1502,6 +1600,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Override
     public void onComment(ShortVideoItem item, int position) {
+        if (localFeed) return;
         if (getActivity() instanceof ShortVideoPlayerActivity) {
             //必须把当前这条的 aid 一起带过去：右侧三页是按锚点创建的，
             //锚点没设好时 ShortVideoShellAdapter 返回的是空壳 Fragment，翻过去只有一张白页
@@ -1515,6 +1614,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Override
     public void onMore(ShortVideoItem item, int position) {
+        if (localFeed) return;
         Intent intent = new Intent(getContext(), ListChooseActivity.class);
         intent.putExtra("title", "更多操作");
         ArrayList<String> options = new ArrayList<>(Arrays.asList(
