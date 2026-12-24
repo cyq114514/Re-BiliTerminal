@@ -33,6 +33,12 @@ public class RoundPlayerUiTest {
     }
 
     @Test
+    public void lyricFocusReturnsFiveSecondsAfterManualScroll() {
+        //歌词默认聚焦当前播放句；手动滑动/表冠取消聚焦后 5 秒无操作重新聚焦
+        assertEquals(5000L, RoundPlayerUi.LYRIC_REFOCUS_MS);
+    }
+
+    @Test
     public void standardCrownKeepsOneDetentAndRetainsFractionalMotion() {
         RoundPlayerUi.CrownSteps steps = new RoundPlayerUi.CrownSteps();
         assertEquals(1, steps.take(1f, 1f, false, 0, RoundPlayerUi.CrownTarget.LIST));

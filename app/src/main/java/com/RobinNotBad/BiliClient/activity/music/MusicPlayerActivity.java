@@ -36,6 +36,7 @@ import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.PlayerMoreOrder;
 import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.RoundMorePage;
 import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
@@ -61,10 +62,9 @@ import tv.danmaku.ijk.media.player.IjkMediaPlayer;
  * 尝试本地打开 http Uri，在主线程触发 NetworkOnMainThreadException；ijk 的 setDataSource(String, headers)
  * 只做配置、网络读取在 native 线程，支持 Referer/UA/Cookie 且不会卡主线程。队列顺序取 {@link MusicQueue}。
  *
- * <p>圆屏适配（{@code screenProfile.specialPagesRound}）时使用 {@code activity_music_player_round}：
+ * <p>播放页全局使用 {@code activity_music_player_round}（不再按「圆屏适配」开关/屏幕形态切换）：
  * 第一页播放（标题/歌手、圆形封面 + 中心播放、左右切歌、进度条、音量/模式/更多、底部分页），
- * 第二页 7 行歌词（中间 3 行正常字号、上下逐级缩小）；第一页表冠调音量，第二页表冠滚动歌词。
- * 非圆屏设备仍使用原布局与原交互。
+ * 第二页 7 行歌词（中间 3 行正常字号、上下逐级缩小）；第一页表冠调音量，第二页表冠/手指滚动歌词。
  */
 public class MusicPlayerActivity extends BaseActivity {
 
@@ -73,8 +73,8 @@ public class MusicPlayerActivity extends BaseActivity {
     private static final long TICK_MS = 500L;
     /** 单曲循环存档键：0 列表循环 / 1 单曲循环 */
     private static final String SP_PLAY_MODE = "music_play_mode";
-    /** 表冠手动滚动歌词后，多久没有操作就回到自动跟随当前句 */
-    private static final long LYRIC_MANUAL_HOLD_MS = 4000L;
+    /** 表冠/手指手动滚动歌词后，多久没有操作就重新聚焦当前播放句 */
+    private static final long LYRIC_MANUAL_HOLD_MS = RoundPlayerUi.LYRIC_REFOCUS_MS;
     /** 圆屏歌词页显示行数：中间 3 行正常字号，上下各 2 行逐级变小 */
     private static final int LYRIC_VISIBLE_ROWS = 7;
     /** 单条候选地址起播看门狗：超时没 prepared 就换下一条 CDN（避免坏节点干等） */
@@ -83,10 +83,14 @@ public class MusicPlayerActivity extends BaseActivity {
     private final MusicQueue queue = MusicQueue.get();
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    // 屏幕形态：圆屏适配才启用新播放页
+    // 播放页全局使用圆屏布局（不再按屏幕形态/圆屏适配开关切换）
     private boolean roundMode;
     private int roundPage = 0; // 0 播放页 / 1 歌词页 / 2 更多页
     private final RoundPlayerUi.CrownSteps crownSteps = new RoundPlayerUi.CrownSteps();
+    private final RoundPlayerUi.LyricSwipe lyricSwipe = new RoundPlayerUi.LyricSwipe();
+    private float lyricSwipeLastY = 0f;
+    private boolean lyricSwipeTracking = false;
+    private boolean lyricSwipeConsumed = false;
     private int playMode = 0; // 0 列表循环 / 1 单曲循环
     private int lyricOffset = 0;
     private long lyricManualUntil = 0L;
@@ -153,8 +157,9 @@ public class MusicPlayerActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        roundMode = getScreenProfile() != null && getScreenProfile().specialPagesRound;
-        setContentView(roundMode ? R.layout.activity_music_player_round : R.layout.activity_music_player);
+        //播放页全局使用圆屏布局/交互，不再按「圆屏适配」开关或屏幕形态切换
+        roundMode = true;
+        setContentView(R.layout.activity_music_player_round);
         setPageName("正在播放");
         View top = findViewById(R.id.top);
         if (top != null) top.setOnClickListener(v -> finish());
@@ -207,6 +212,8 @@ public class MusicPlayerActivity extends BaseActivity {
                     } catch (Exception ignored) {
                     }
                 }
+                //拖动进度条也是一次用户操作：立刻重新聚焦跳转后的当前播放句
+                resetRoundLyricFocus();
             }
         });
 
@@ -431,29 +438,31 @@ public class MusicPlayerActivity extends BaseActivity {
     private void showRoundMoreMenu() {
         if (roundMorePage == null) return;
         List<RoundMorePage.Item> items = new ArrayList<>();
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_lyric, "歌词页",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_LYRIC, R.drawable.icon_round_more_lyric, "歌词页",
                 () -> setRoundPage(1)));
-        items.add(new RoundMorePage.Item(R.drawable.icon_loop, "播放模式",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_PLAY_MODE, R.drawable.icon_loop, "播放模式",
                 playMode == 1 ? "单曲循环" : "列表循环",
                 () -> {
                     togglePlayMode();
                     setRoundPage(0);
                 }));
         int percent = RoundSystemVolume.currentPercent();
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "音量",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_VOLUME, R.drawable.icon_round_volume, "音量",
                 percent < 0 ? "—" : percent + "%",
                 () -> {
                     setRoundPage(0);
                     RoundPlayerUi.showVolumeDialog(this);
                 }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "无极调音",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_GAIN, R.drawable.icon_round_volume, "无极调音",
                 Math.round(VolumeGainPanel.currentGain() * 100f) + "%", () -> {
                     setRoundPage(0);
                     showFineGain();
                 }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_close, "关闭播放器",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_CLOSE, R.drawable.icon_round_more_close, "关闭播放器",
                 this::finish));
-        roundMorePage.setItems(items, 1);
+        items = PlayerMoreOrder.apply(PlayerMoreOrder.TARGET_MUSIC, items);
+        //默认聚焦「播放模式」；用户自定义顺序后再按 id 找回它的位置
+        roundMorePage.setItems(items, PlayerMoreOrder.indexOfId(items, PlayerMoreOrder.MUSIC_PLAY_MODE, 0));
         setRoundPage(2);
     }
 
@@ -496,7 +505,11 @@ public class MusicPlayerActivity extends BaseActivity {
         int min = -cur;
         int max = (lyricLines.size() - 1) - cur;
         int target = Math.max(min, Math.min(max, lyricOffset + steps));
-        if (target == lyricOffset) return;
+        if (target == lyricOffset) {
+            //停在边界继续滑动/转表冠也算「仍在操作」，刷新计时避免操作中途突然回焦
+            lyricManualUntil = SystemClock.uptimeMillis() + LYRIC_MANUAL_HOLD_MS;
+            return;
+        }
         lyricOffset = target;
         lyricManualUntil = SystemClock.uptimeMillis() + LYRIC_MANUAL_HOLD_MS;
         renderRoundLyric(true);
@@ -504,9 +517,6 @@ public class MusicPlayerActivity extends BaseActivity {
                 lyricOffset == 0 ? "跟随歌词" : (lyricOffset > 0 ? "歌词 +" + lyricOffset : "歌词 " + lyricOffset));
     }
 
-    private final RoundPlayerUi.LyricSwipe lyricSwipe = new RoundPlayerUi.LyricSwipe();
-    private float lyricSwipeLastY;
-    private boolean lyricSwipeTracking, lyricSwipeConsumed;
     private float swipeDownX, swipeDownY;
     private boolean swipeTracking = false;
     /** 本次手势已判定为横滑并消费：后续事件不再分发给按钮/列表行，防滑动时误触发点击 */
@@ -526,7 +536,7 @@ public class MusicPlayerActivity extends BaseActivity {
 
     /**
      * 圆屏歌词页手指上下滑动：上滑看后续歌词、下滑回看前面的歌词，每滑过 24dp 滚一行，
-     * 复用表冠的 {@link #scrollRoundLyric(int)}（手动滚动 4 秒后自动回到跟随进度）。
+     * 复用表冠的 {@link #scrollRoundLyric(int)}（手动滚动 5 秒后无操作重新聚焦当前播放句）。
      * 与横滑切页互斥：纵滑认领后，直到手势结束都不可再触发横向翻页。
      */
     private boolean trackRoundLyricSwipe(MotionEvent ev) {
@@ -671,6 +681,9 @@ public class MusicPlayerActivity extends BaseActivity {
         lyricOffset = 0;
         lyricManualUntil = 0L;
         crownSteps.reset();
+        lyricSwipe.reset();
+        lyricSwipeTracking = false;
+        lyricSwipeConsumed = false;
         roundLyricLoading = true;
         roundLyricKey = "";
         roundLyricCenter = -1;
@@ -1023,6 +1036,18 @@ public class MusicPlayerActivity extends BaseActivity {
         if (target != null) playSid(target.sid, true);
     }
 
+    /**
+     * 重新聚焦当前播放句：清除手动滚动偏移（拖动进度条等用户操作后调用）。
+     * 与表冠/手指滑动不同，这里立即回到跟随，不等待 5 秒。
+     */
+    private void resetRoundLyricFocus() {
+        if (lyricOffset == 0 && lyricManualUntil == 0L) return;
+        lyricOffset = 0;
+        lyricManualUntil = 0L;
+        roundLyricKey = "";
+        if (roundMode) renderRoundLyric(true);
+    }
+
     private void updateProgress() {
         if (!prepared || player == null) return;
         try {
@@ -1031,7 +1056,7 @@ public class MusicPlayerActivity extends BaseActivity {
             if (roundMode) {
                 if (!dragging) seekBar.setProgress(pos);
                 if (lyricOffset != 0 && SystemClock.uptimeMillis() > lyricManualUntil) {
-                    //手动滚动歌词 4 秒无操作 → 回到自动跟随当前句
+                    //手动滚动歌词 5 秒无操作 → 重新聚焦当前播放句
                     lyricOffset = 0;
                     lyricManualUntil = 0L;
                     renderRoundLyric(true);

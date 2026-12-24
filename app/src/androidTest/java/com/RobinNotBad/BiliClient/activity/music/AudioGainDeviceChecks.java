@@ -747,16 +747,17 @@ final class AudioGainDeviceChecks {
         }
     }
 
-    static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {
+    // 播放页已全局使用圆屏布局（不再按圆屏适配开关切换），两种形态跑同一套圆屏交互检查。
+    static void run(Instrumentation inst, SharedPreferences prefs, Context ctx) throws Exception {
         MusicDeviceAcceptance.FixturePage au = MusicDeviceAcceptance.opened;
         AudioManager am = (AudioManager)ctx.getSystemService(Context.AUDIO_SERVICE);
         int level = am.getStreamVolume(AudioManager.STREAM_MUSIC);
         require(au.gainTarget != null && au.appliedPercent == 41, "backup player did not receive saved gain");
         requireWatchViewport(au);
         IjkMediaPlayer first = au.gainTarget;
-        if (round) roundPage(inst, au, am, level, prefs);
-        panel(inst, au, MusicPlayerActivity.class, round ? R.id.btnVolume : R.id.btnFineGain, round, am, level, prefs);
-        if (round) verifyMore(inst, au, MusicPlayerActivity.class);
+        roundPage(inst, au, am, level, prefs);
+        panel(inst, au, MusicPlayerActivity.class, R.id.btnVolume, true, am, level, prefs);
+        verifyMore(inst, au, MusicPlayerActivity.class);
         ui(inst, () -> {
             AudioSong song = MusicQueue.get().current(), next = new AudioSong();
             require(song != null, "missing first song");
@@ -789,9 +790,9 @@ final class AudioGainDeviceChecks {
             require(AudioPlayerService.isPlaying() && AudioPlayerService.getPositionMs() >= 300, "cached fixture did not play");
             cached = (AudioPlayerActivity)inst.startActivitySync(new Intent(ctx, AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            if (round) roundPage(inst, cached, am, level, prefs);
-            panel(inst, cached, AudioPlayerActivity.class, round ? R.id.btnVolume : R.id.volUp, true, am, level, prefs);
-            if (round) verifyMore(inst, cached, AudioPlayerActivity.class);
+            roundPage(inst, cached, am, level, prefs);
+            panel(inst, cached, AudioPlayerActivity.class, R.id.btnVolume, true, am, level, prefs);
+            verifyMore(inst, cached, AudioPlayerActivity.class);
             require(Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == 42
                     && am.getStreamVolume(AudioManager.STREAM_MUSIC) == level, "cached gain/OS level after close");
         } finally {

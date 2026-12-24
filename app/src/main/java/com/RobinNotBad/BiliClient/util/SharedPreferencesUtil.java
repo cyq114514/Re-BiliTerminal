@@ -232,6 +232,13 @@ public class SharedPreferencesUtil {
     public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
     public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;
 
+    /**
+     * 播放器「更多」菜单顺序串（逗号分隔的功能 id，见 {@link PlayerMoreOrder}）。
+     * 空/缺省=按默认顺序；不写在串里的功能（含新版本新增项）按默认顺序排到末尾。
+     */
+    public static final String PLAYER_AUDIO_MORE_ORDER = "player_audio_more_order";
+    public static final String PLAYER_MUSIC_MORE_ORDER = "player_music_more_order";
+
     //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套
     public static final String AUDIO_PLAYBACK_SPEED = "audio_playback_speed";
     //听歌音效（仅收藏夹音频播放器）：均衡器总开关 / 预设 / 自定义 5 段增益 / 响度增强百分比

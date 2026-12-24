@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 圆屏适配专用：听音频/听视频播放页（圆屏手表音乐播放器风格）
+<!-- 听音频/听视频播放页（全局使用，不再按圆屏适配开关切换；圆屏手表音乐播放器风格）
      页面1 播放页：标题/歌手 + 圆形封面（中心播放/暂停、左右上一首/下一首）+ 进度条
                   + 音量 / 播放模式 / 更多（更多收拢队列、倍速、音效、定时、AB 复读、锁屏等）+ 底部分页
      页面2 歌词页：居中多行歌词
-     非圆屏设备仍走 activity_audio_player.xml；下列 GONE 占位控件只是为兼容旧刷新逻辑的 findViewById -->
+     旧 activity_audio_player.xml 仅在历史构建/测试中保留；下列 GONE 占位控件只是为兼容旧刷新逻辑的 findViewById -->
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/roundRoot"

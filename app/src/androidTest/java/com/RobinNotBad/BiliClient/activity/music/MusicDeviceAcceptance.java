@@ -176,13 +176,14 @@ public final class MusicDeviceAcceptance {
             check(first.get()>0 && second.get()>0 && remaps.get()==2 && leaks.get()==0,"AU recovery/anonymous media headers");
             inst.runOnMainSync(()->{
                 FixturePage a=opened; check(a!=null && !a.isFinishing(),"music page not reached");
-                if(round){
-                    View lyrics=a.findViewById(R.id.tabLyric), more=a.findViewById(R.id.btnMore);
-                    check(lyrics!=null && lyrics.performClick() && a.findViewById(R.id.pageLyric).isShown(),"round lyrics");
-                    check(a.findViewById(R.id.tabPlay).performClick(),"go back to play");
-                    check(more.performClick() && a.findViewById(R.id.pageMore).isShown(),"round more");
-                    a.onBackPressed(); check(a.findViewById(R.id.pagePlay).isShown() && !a.isFinishing(),"more -> play");
-                }else check(a.findViewById(R.id.btnPlay) instanceof android.widget.TextView,"square controls");
+                //播放页已全局启用圆屏布局：方屏/圆屏形态下都应落到同一套圆屏控件
+                check(a.findViewById(R.id.pagePlay)!=null && a.findViewById(R.id.pageLyric)!=null
+                        && a.findViewById(R.id.btnVolume)!=null,"round page expected on every shape");
+                View lyrics=a.findViewById(R.id.tabLyric), more=a.findViewById(R.id.btnMore);
+                check(lyrics!=null && lyrics.performClick() && a.findViewById(R.id.pageLyric).isShown(),"round lyrics");
+                check(a.findViewById(R.id.tabPlay).performClick(),"go back to play");
+                check(more.performClick() && a.findViewById(R.id.pageMore).isShown(),"round more");
+                a.onBackPressed(); check(a.findViewById(R.id.pagePlay).isShown() && !a.isFinishing(),"more -> play");
             });
             if (animations) {
                 check(round, "animation fixture must use the round watch viewport");
@@ -190,7 +191,7 @@ public final class MusicDeviceAcceptance {
                 return "PASS AU-ANIMATION api="+api+" shape=round viewport=240x240 density=288 horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42";
             }
             try {
-                AudioGainDeviceChecks.run(inst, round, prefs, ctx);
+                AudioGainDeviceChecks.run(inst, prefs, ctx);
             } catch (Exception | AssertionError e) {
                 // Only the offline fixture window of a disposable debug emulator.
                 android.graphics.Bitmap screenshot = inst.getUiAutomation().takeScreenshot();

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 圆屏适配专用：音乐播放页（参考手表圆形音乐播放器）
+<!-- 音乐播放页（全局使用，不再按圆屏适配开关切换；参考手表圆形音乐播放器）
      页面1 播放页：标题/歌手 + 圆形封面（中心播放/暂停、左右上一首/下一首）+ 进度条 + 音量/循环/更多 + 底部分页 tab
      页面2 歌词页：居中多行歌词（当前行白色高亮）
-     非圆屏设备仍走 activity_music_player.xml，不受本布局影响 -->
+     旧 activity_music_player.xml 仅在历史构建/测试中保留，正式入口不再使用 -->
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/roundRoot"

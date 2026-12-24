@@ -34,6 +34,11 @@ public final class RoundPlayerUi {
 
     /** 圆屏播放页滑动结果：退出当前播放页（返回上一页） */
     public static final int PAGE_EXIT = -1;
+    /**
+     * 歌词页默认聚焦当前播放句；用户手动滑动/转表冠后取消聚焦，
+     * 停止操作满 5 秒自动重新聚焦当前播放句。
+     */
+    public static final long LYRIC_REFOCUS_MS = 5000L;
     /** 保留标准表冠在 100% 灵敏度下的原档位，不使用滚动像素系数。 */
     public static final float VOLUME_AXIS_PER_STEP = RoundSystemVolume.CROWN_AXIS_PER_STEP;
 

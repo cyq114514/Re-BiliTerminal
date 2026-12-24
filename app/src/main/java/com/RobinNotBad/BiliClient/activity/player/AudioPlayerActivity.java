@@ -48,6 +48,7 @@ import com.RobinNotBad.BiliClient.util.LyricProvider;
 import com.RobinNotBad.BiliClient.util.music.LrcParser;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
+import com.RobinNotBad.BiliClient.util.PlayerMoreOrder;
 import com.RobinNotBad.BiliClient.util.RoundMorePage;
 import com.RobinNotBad.BiliClient.util.RoundVolumeOverlay;
 import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
@@ -99,7 +100,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean dragging = false;
 
-    // ---------------------------- 圆屏播放页（仅圆屏适配开启时启用） ----------------------------
+    // ---------------------------- 播放页（全局使用圆屏布局/交互） ----------------------------
     private boolean roundMode;
     private int roundPage = 0; // 0 播放页 / 1 歌词页 / 2 更多页
     /** 覆盖页「更多」：居中滚轮列表（表冠滚动 / 点按执行 / 右滑返回） */
@@ -128,7 +129,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private boolean swipeConsumed = false;
     /** 本次手势已经触发翻页/退出（在 MOVE 越过阈值时立刻响应，不等抬手） */
     private boolean swipeApplied = false;
-    private static final long LYRIC_MANUAL_HOLD_MS = 4000L;
+    private static final long LYRIC_MANUAL_HOLD_MS = RoundPlayerUi.LYRIC_REFOCUS_MS;
     private Dialog fastLoadTip;
     private String lastCover = "";
 
@@ -319,8 +320,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         }
         observedService = AudioPlayerService.isRunning();
         serviceStartupUntil = android.os.SystemClock.elapsedRealtime() + 10_000L;
-        roundMode = getScreenProfile() != null && getScreenProfile().specialPagesRound;
-        setContentView(roundMode ? R.layout.activity_audio_player_round : R.layout.activity_audio_player);
+        //播放页全局使用圆屏布局/交互，不再按「圆屏适配」开关或屏幕形态切换
+        roundMode = true;
+        setContentView(R.layout.activity_audio_player_round);
 
         cover = findViewById(R.id.cover);
         coverCard = findViewById(R.id.coverCard);
@@ -442,6 +444,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
                 if (playActionsAllowed()) AudioPlayerService.seekTo(AudioPlayerActivity.this, bar.getProgress());
+                //拖动进度条也是一次用户操作：立刻重新聚焦跳转后的当前播放句
+                resetRoundLyricFocus();
             }
         });
 
@@ -1519,49 +1523,50 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (roundMorePage == null) return;
         final boolean toLyric = roundPage == 0;
         List<RoundMorePage.Item> items = new java.util.ArrayList<>();
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_lyric,
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_LYRIC, R.drawable.icon_round_more_lyric,
                 toLyric ? "歌词页" : "播放页",
                 () -> setRoundPage(toLyric ? 1 : 0)));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_queue, "播放队列", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_QUEUE, R.drawable.icon_round_more_queue, "播放队列", () -> {
             setRoundPage(0);
             startActivity(new Intent(this, AudioQueueActivity.class));
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_speed, "播放倍速",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_SPEED, R.drawable.icon_round_more_speed, "播放倍速",
                 formatSpeed(AudioPlayerService.getSpeed()), () -> {
                     setRoundPage(0);
                     showSpeedDialog();
                 }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_effect, "听歌音效", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_EFFECT, R.drawable.icon_round_more_effect, "听歌音效", () -> {
             setRoundPage(0);
             startActivity(new Intent(this, AudioEffectActivity.class));
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "无极调音",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_GAIN, R.drawable.icon_round_volume, "无极调音",
                 Math.round(VolumeGainPanel.currentGain() * 100f) + "%", () -> {
                     setRoundPage(0);
                     showFineGain();
                 }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_timer, "定时关闭", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_TIMER, R.drawable.icon_round_more_timer, "定时关闭", () -> {
             setRoundPage(0);
             showSleepTimerDialog();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_ab, "A-B 复读", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_AB, R.drawable.icon_round_more_ab, "A-B 复读", () -> {
             setRoundPage(0);
             AudioPlayerService.cycleAbLoop();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_lock, "锁屏模式", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_LOCK, R.drawable.icon_round_more_lock, "锁屏模式", () -> {
             setRoundPage(0);
             enterLockScreen();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_export, "导出 MP3", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_EXPORT, R.drawable.icon_round_more_export, "导出 MP3", () -> {
             setRoundPage(0);
             exportCurrentMp3();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_stop, "停止并退出", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_STOP, R.drawable.icon_round_more_stop, "停止并退出", () -> {
             AudioPlayerService.stopService(this);
             finish();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_close, "关闭页面",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_CLOSE, R.drawable.icon_round_more_close, "关闭页面",
                 this::finish));
+        items = PlayerMoreOrder.apply(PlayerMoreOrder.TARGET_AUDIO, items);
         roundMorePage.setItems(items, 0);
         setRoundPage(2);
     }
@@ -1605,7 +1610,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         int min = -cur;
         int max = (lyrics.lines.size() - 1) - cur;
         int target = Math.max(min, Math.min(max, roundLyricOffset + steps));
-        if (target == roundLyricOffset) return;
+        if (target == roundLyricOffset) {
+            //停在边界继续滑动/转表冠也算「仍在操作」，刷新计时避免操作中途突然回焦
+            roundLyricManualUntil = SystemClock.uptimeMillis() + LYRIC_MANUAL_HOLD_MS;
+            return;
+        }
         roundLyricOffset = target;
         roundLyricManualUntil = SystemClock.uptimeMillis() + LYRIC_MANUAL_HOLD_MS;
         roundLyricKey = "";
@@ -1627,7 +1636,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     /**
      * 圆屏歌词页手指上下滑动：上滑看后续歌词、下滑回看前面的歌词，每滑过 24dp 滚一行，
-     * 复用表冠的 {@link #scrollRoundLyrics(int)}（手动滚动 4 秒后自动回到跟随进度）。
+     * 复用表冠的 {@link #scrollRoundLyrics(int)}（手动滚动 5 秒后无操作重新聚焦当前播放句）。
      * 与横滑切页互斥：纵滑认领后，直到手势结束都不可再触发横向翻页。
      */
     private boolean trackRoundLyricSwipe(MotionEvent ev) {
@@ -1762,7 +1771,19 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 && y >= loc[1] && y <= loc[1] + view.getHeight();
     }
 
-    /** 圆屏歌词定时刷新：自动跟随时跟随播放进度；手动滚动后 4 秒无操作回到自动跟随 */
+    /**
+     * 重新聚焦当前播放句：清除手动滚动偏移（拖动进度条等用户操作后调用）。
+     * 与表冠/手指滑动不同，这里立即回到跟随，不等待 5 秒。
+     */
+    private void resetRoundLyricFocus() {
+        if (roundLyricOffset == 0 && roundLyricManualUntil == 0L) return;
+        roundLyricOffset = 0;
+        roundLyricManualUntil = 0L;
+        roundLyricKey = "";
+        if (roundMode) renderRoundLyrics(AudioPlayerService.getPositionMs());
+    }
+
+    /** 圆屏歌词定时刷新：自动跟随时跟随播放进度；手动滚动后 5 秒无操作重新聚焦当前播放句 */
     private void updateRoundLyrics(int positionMs) {
         if (!roundMode) return;
         if (lyrics != null && !lyrics.isEmpty() && roundLyricOffset != 0
