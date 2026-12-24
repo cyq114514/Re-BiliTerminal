@@ -94,7 +94,7 @@ for shape in square round; do
         adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-round-animation-logcat.txt"
         marker="PASS AU-ANIMATION api=$api shape=round viewport=240x240 density=288 horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42"
         if [[ $(grep -Fxc "$marker" "$out/au-round-animation.txt") != 1 ]] \
-            || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_RESULT: shortMsg=|^FAIL |^java\..*(Exception|Error)' "$out/au-round-animation.txt" \
+            || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL |^java\..*(Exception|Error)' "$out/au-round-animation.txt" \
             || [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out/au-round-animation.txt") != 1 ]] \
             || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-round-animation.txt") != 1 ]] \
             || [[ $(grep -v '^$' "$out/au-round-animation.txt" | tail -n1) != 'INSTRUMENTATION_CODE: -1' ]]; then
