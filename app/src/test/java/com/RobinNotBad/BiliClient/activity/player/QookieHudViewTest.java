@@ -1059,6 +1059,29 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void segmentedTrackSeparatesPlaybackBufferAndRemainder() {
+        HighEnergyProgressBar bar = new HighEnergyProgressBar(ApplicationProvider.getApplicationContext());
+        bar.useSegmentedTrack();
+        bar.setBackground(null);
+        bar.setPadding(10, 0, 10, 0);
+        bar.setMax(100);
+        bar.setProgress(40);
+        bar.setSecondaryProgress(75);
+        bar.measure(View.MeasureSpec.makeMeasureSpec(220, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(40, View.MeasureSpec.EXACTLY));
+        bar.layout(0, 0, 220, 40);
+        Bitmap bitmap = Bitmap.createBitmap(220, 40, Bitmap.Config.ARGB_8888);
+        bar.draw(new Canvas(bitmap));
+        assertEquals(ThemeManager.getPrimary(), bitmap.getPixel(40, 20));
+        assertTrue(Color.alpha(bitmap.getPixel(130, 20)) > Color.alpha(bitmap.getPixel(190, 20)));
+        assertTrue(Color.alpha(bitmap.getPixel(190, 20)) > 0);
+        bar.setHighEnergyData(new float[]{0, 1, 2, 1}, 10);
+        bar.draw(new Canvas(bitmap));
+        assertEquals(40, bar.getProgress());
+        assertEquals(75, bar.getSecondaryProgress());
+    }
+
+    @Test
     public void playedTrackKeepsTheFullThumbVisible() {
         HighEnergyProgressBar bar = new HighEnergyProgressBar(ApplicationProvider.getApplicationContext());
         GradientDrawable thumb = new GradientDrawable();
