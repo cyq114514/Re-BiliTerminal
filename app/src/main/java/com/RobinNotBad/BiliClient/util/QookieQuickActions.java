@@ -47,7 +47,7 @@ public final class QookieQuickActions {
     public static final String[] PAGE_KEYS = {
             "recommend", "bangumi", "movie", "short_video", "popular", "hotsearch",
             "precious", "ranking", "live", "timeline", "search", "dynamic",
-            "follow_videos", "myspace", "message", "local", "settings"
+            "follow_videos", "myspace", "message", "announcement", "local", "settings"
     };
 
     /** 默认展示的动作：内置动作 + 常用页面入口。 */

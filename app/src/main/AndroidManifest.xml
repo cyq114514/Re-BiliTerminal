@@ -670,6 +670,11 @@
             android:label="@string/pagename_support_snapshot"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.announcement.HiwearAnnouncementActivity"
+            android:exported="false"
+            android:label="公告"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.UpdateLogActivity"
             android:exported="false"
             android:label="历史更新日志"

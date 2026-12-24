@@ -23,6 +23,7 @@ import com.RobinNotBad.BiliClient.model.VersionCodename;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
@@ -265,6 +266,7 @@ public class AboutActivity extends BaseActivity {
                 HiwearAnnouncement announcement = HiwearAnnouncementApi.fetchLatest();
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
+                    HiwearAnnouncementManager.markRead(announcement);
                     MsgUtil.showText(announcement.displayTitle(), announcement.toDetailText());
                 });
             } catch (Exception e) {

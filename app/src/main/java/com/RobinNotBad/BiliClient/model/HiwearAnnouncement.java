@@ -1,7 +1,7 @@
 package com.RobinNotBad.BiliClient.model;
 
 /**
- * HiWear 论坛帖子形式的公告（解析自 ForumCopilot {@code getThread} 返回的首帖正文）。
+ * HiWear 论坛帖子形式的公告（解析自 ForumCopilot {@code getThread} 返回的公告楼层）。
  *
  * <p>正文约定见 {@code HiWearAnnouncementParser}：顶部是【公告类型】【发布时间】等字段行，
  * 末尾是「公告编号：xxx」「最后更新：xxx」，中间是正文。
@@ -9,10 +9,14 @@ package com.RobinNotBad.BiliClient.model;
 public class HiwearAnnouncement {
     /** 公告帖所在主题 id（anonymous getThread 的 topicId）。 */
     public long topicId;
-    /** 首帖 id。 */
+    /** 公告楼层（帖子）id。 */
     public long postId;
-    /** 首帖最后返回的时间戳（毫秒）。 */
+    /** 公告楼层时间戳（毫秒）。 */
     public long timestamp;
+    /** 楼层实际发布人的 HiWear 用户名（用于白名单过滤）。 */
+    public String authorName = "";
+    /** 楼层序号（1 为首楼）。 */
+    public int floor;
 
     /** 正文第一行的「【公告】xxx」里的 xxx；缺失时退回帖子标题。 */
     public String title = "";
@@ -54,6 +58,12 @@ public class HiwearAnnouncement {
         return "公告 · " + title;
     }
 
+    /** 列表/详情展示的发布人：优先正文里的【发布人】，没写时退回楼层实际作者。 */
+    public String displayAuthor() {
+        if (author != null && !author.trim().isEmpty()) return author.trim();
+        return authorName == null ? "" : authorName.trim();
+    }
+
     /** 弹窗 / 公告页展示文本：元数据行 + 正文 + 编号与更新时间。 */
     public String toDetailText() {
         StringBuilder sb = new StringBuilder();
@@ -66,9 +76,10 @@ public class HiwearAnnouncement {
             if (sb.length() > 0) sb.append("\n");
             sb.append("发布时间：").append(publishTime);
         }
-        if (author != null && !author.isEmpty()) {
+        String publisher = displayAuthor();
+        if (!publisher.isEmpty()) {
             if (sb.length() > 0) sb.append("\n");
-            sb.append("发布人：").append(author);
+            sb.append("发布人：").append(publisher);
         }
         if (status != null && !status.isEmpty()) {
             if (sb.length() > 0) sb.append("\n");

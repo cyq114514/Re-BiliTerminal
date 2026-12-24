@@ -28,6 +28,7 @@ import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.api.MessageApi;
+import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementActivity;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity;
@@ -176,6 +177,7 @@ public class MenuActivity extends BaseActivity {
         put("follow_videos", new Pair<>("关注投稿", FollowVideosActivity.class));
         put("myspace", new Pair<>("我的", MySpaceActivity.class));
         put("message", new Pair<>("消息", MessageActivity.class));
+        put("announcement", new Pair<>("公告", HiwearAnnouncementActivity.class));
         put("local", new Pair<>("缓存", LocalListActivity.class));
         put("settings", new Pair<>("设置", SettingMainActivity.class));
     }};
@@ -741,6 +743,8 @@ public class MenuActivity extends BaseActivity {
                 return R.drawable.icon_person;
             case "message":
                 return R.drawable.icon_reply;
+            case "announcement":
+                return R.drawable.icon_announcement;
             case "local":
                 return R.drawable.icon_download;
             case "settings":
