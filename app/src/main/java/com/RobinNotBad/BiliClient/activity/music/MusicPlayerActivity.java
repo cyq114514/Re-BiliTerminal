@@ -183,25 +183,25 @@ public class MusicPlayerActivity extends BaseActivity {
             playClick = btnPlayText;
             findViewById(R.id.btnFineGain).setOnClickListener(v -> showFineGain());
         }
-        if (playClick != null) playClick.setOnClickListener(v -> togglePlay());
-        if (btnPrev != null) btnPrev.setOnClickListener(v -> moveBy(-1));
-        if (btnNext != null) btnNext.setOnClickListener(v -> moveBy(1));
+        if (playClick != null) playClick.setOnClickListener(v -> { if (playActionsAllowed()) togglePlay(); });
+        if (btnPrev != null) btnPrev.setOnClickListener(v -> { if (playActionsAllowed()) moveBy(-1); });
+        if (btnNext != null) btnNext.setOnClickListener(v -> { if (playActionsAllowed()) moveBy(1); });
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                if (fromUser && positionText != null) positionText.setText(formatTime(progress));
-                if (fromUser) lastPosMs = progress;
+                if (fromUser && playActionsAllowed() && positionText != null) positionText.setText(formatTime(progress));
+                if (fromUser && playActionsAllowed()) lastPosMs = progress;
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar bar) {
-                dragging = true;
+                dragging = playActionsAllowed();
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
-                if (prepared && player != null) {
+                if (playActionsAllowed() && prepared && player != null) {
                     try {
                         player.seekTo(bar.getProgress());
                     } catch (Exception ignored) {
@@ -247,11 +247,11 @@ public class MusicPlayerActivity extends BaseActivity {
 
         //短按保留系统媒体音量；长按调整本播放器的软件增益。
         if (btnVolume != null) {
-            btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
-            btnVolume.setOnLongClickListener(v -> { showFineGain(); return true; });
+            btnVolume.setOnClickListener(v -> { if (playActionsAllowed()) RoundPlayerUi.showVolumeDialog(this); });
+            btnVolume.setOnLongClickListener(v -> { if (!playActionsAllowed()) return false; showFineGain(); return true; });
         }
-        if (btnPlayMode != null) btnPlayMode.setOnClickListener(v -> togglePlayMode());
-        if (btnMore != null) btnMore.setOnClickListener(v -> showRoundMoreMenu());
+        if (btnPlayMode != null) btnPlayMode.setOnClickListener(v -> { if (playActionsAllowed()) togglePlayMode(); });
+        if (btnMore != null) btnMore.setOnClickListener(v -> { if (playActionsAllowed()) showRoundMoreMenu(); });
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
         if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
         if (pageMore != null) roundMorePage = new RoundMorePage(this, pageMore);
@@ -291,10 +291,17 @@ public class MusicPlayerActivity extends BaseActivity {
         if (card instanceof MaterialCardView) ((MaterialCardView) card).setRadius(side / 2f);
     }
 
+    private boolean playActionsAllowed() {
+        return !roundMode || roundPage == 0;
+    }
+
     private void setRoundPage(int page) {
         int target = page == 2 ? 2 : (page == 1 ? 1 : 0);
         int previous = roundPage;
         roundPage = target;
+        RoundPlayerUi.setPageActionOwner(pagePlay, target == 0);
+        RoundPlayerUi.setPageActionOwner(pageLyric, target == 1);
+        if (target != 0) dragging = false;
         crownSteps.reset();
         lyricSwipe.reset();
         lyricSwipeTracking = false;
@@ -312,7 +319,7 @@ public class MusicPlayerActivity extends BaseActivity {
             RoundPlayerUi.showOverlayPage(pageMore, base);
             setRoundTabRowVisible(false, true);
         } else if (previous == 2) {
-            if (roundMorePage != null) roundMorePage.cancelTouch();
+            if (roundMorePage != null) roundMorePage.deactivate();
             View incoming = target == 0 ? pagePlay : pageLyric;
             showRoundPageNow(target == 0 ? pageLyric : pagePlay, false);
             RoundPlayerUi.hideOverlayPage(pageMore, incoming);
@@ -579,7 +586,7 @@ public class MusicPlayerActivity extends BaseActivity {
                 swipeDownY = ev.getRawY();
                 swipeConsumed = false;
                 swipeApplied = false;
-                swipeTracking = seekBar == null || !seekBar.isShown() || !isTouchInView(seekBar, ev);
+                swipeTracking = roundPage != 0 || seekBar == null || !seekBar.isShown() || !isTouchInView(seekBar, ev);
                 return false;
             case MotionEvent.ACTION_MOVE:
                 if (!swipeTracking) return false;

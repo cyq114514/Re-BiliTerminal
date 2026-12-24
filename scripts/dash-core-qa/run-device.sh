@@ -85,15 +85,36 @@ for shape in square round; do
         # Exercise the deliberately skipped motion branch separately; preserve the ordinary zero-scale suite.
         adb shell settings put global animator_duration_scale 1.0
         adb shell settings get global animator_duration_scale | tr -d '\r' | grep -E '^1(\.0)?$'
-        if ! adb shell am instrument -w -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
-            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/au-round-animation.txt"; then
+        adb logcat -c
+        if ! adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-round-animation.txt"; then
             au_failed=1
         fi
         adb shell settings put global animator_duration_scale 0.0
-        if ! grep -F "PASS AU-ANIMATION api=$api shape=round horizontal+vertical-lock=true transition=true gain=41:42" "$out/au-round-animation.txt" \
-            || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|INSTRUMENTATION_CODE: (0|[1-9])' "$out/au-round-animation.txt" \
-            || ! grep -F 'INSTRUMENTATION_CODE: -1' "$out/au-round-animation.txt"; then
+        adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-round-animation-logcat.txt"
+        marker="PASS AU-ANIMATION api=$api shape=round viewport=240x240 density=288 horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42"
+        if [[ $(grep -Fxc "$marker" "$out/au-round-animation.txt") != 1 ]] \
+            || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_RESULT: shortMsg=|^FAIL |^java\..*(Exception|Error)' "$out/au-round-animation.txt" \
+            || [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out/au-round-animation.txt") != 1 ]] \
+            || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-round-animation.txt") != 1 ]] \
+            || [[ $(grep -v '^$' "$out/au-round-animation.txt" | tail -n1) != 'INSTRUMENTATION_CODE: -1' ]]; then
             au_failed=1
+        else
+            # Read only these known synthetic app-owned frames. Base64 avoids old ADB shell
+            # CR/LF translation corrupting PNG bytes; no filesystem/user screenshot access.
+            for surface in music queue; do
+                for view in lyrics more; do
+                    shot="au-animation-$surface-$view"
+                    if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
+import base64, pathlib, sys
+b=base64.b64decode(sys.stdin.buffer.read(),validate=True)
+assert b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82"), "invalid PNG"
+assert (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240), "wrong screenshot dimensions"
+pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
+                        au_failed=1
+                    fi
+                done
+            done
         fi
     fi
     if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" "post-$shape" "$out"; fi

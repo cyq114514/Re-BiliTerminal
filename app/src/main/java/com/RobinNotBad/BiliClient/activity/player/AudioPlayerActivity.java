@@ -318,9 +318,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         }
         updateAudioEffectText();
         initLockScreen();
-        findViewById(R.id.btnPrev).setOnClickListener(v -> AudioPlayerService.previous(this));
-        findViewById(R.id.btnNext).setOnClickListener(v -> AudioPlayerService.next(this));
-        btnPlay.setOnClickListener(v -> AudioPlayerService.toggle(this));
+        findViewById(R.id.btnPrev).setOnClickListener(v -> { if (playActionsAllowed()) AudioPlayerService.previous(this); });
+        findViewById(R.id.btnNext).setOnClickListener(v -> { if (playActionsAllowed()) AudioPlayerService.next(this); });
+        btnPlay.setOnClickListener(v -> { if (playActionsAllowed()) AudioPlayerService.toggle(this); });
 
         bindVolumeControls();
 
@@ -328,6 +328,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         btnPlayMode = findViewById(R.id.btnPlayMode);
         if (btnPlayMode != null) {
             btnPlayMode.setOnClickListener(v -> {
+                if (!playActionsAllowed()) return;
                 int mode = (AudioQueue.get().getPlayMode() + 1) % 3;
                 AudioQueue.get().setPlayMode(mode);
                 SharedPreferencesUtil.putInt(AudioQueue.KEY_AUDIO_PLAY_MODE, mode);
@@ -362,6 +363,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         //长按标题：把当前这首（仅本地缓存条目）导出成带标签的 mp3
         if (title != null) {
             title.setOnLongClickListener(v -> {
+                if (!playActionsAllowed()) return false;
                 exportCurrentMp3();
                 return true;
             });
@@ -370,7 +372,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                if (fromUser) {
+                if (fromUser && playActionsAllowed()) {
                     tvPosition.setText(formatTime(progress));
                     //圆屏布局把 tvPosition 藏成 1dp 占位，拖动时改用轻提示浮层显示时间
                     if (roundMode) showRoundSeekHint(progress);
@@ -379,14 +381,14 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
             @Override
             public void onStartTrackingTouch(SeekBar bar) {
-                dragging = true;
-                if (roundMode) showRoundSeekHint(bar.getProgress());
+                dragging = playActionsAllowed();
+                if (roundMode && dragging) showRoundSeekHint(bar.getProgress());
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
-                AudioPlayerService.seekTo(AudioPlayerActivity.this, bar.getProgress());
+                if (playActionsAllowed()) AudioPlayerService.seekTo(AudioPlayerActivity.this, bar.getProgress());
             }
         });
 
@@ -1275,10 +1277,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         RoundPlayerUi.keepTinyAudioControlsReachable(pagePlay, btnVolume, findViewById(R.id.coverCard));
         //短按打开系统媒体音量；长按进入保存的独立软件增益
         if (btnVolume != null) {
-            btnVolume.setOnClickListener(v -> RoundPlayerUi.showVolumeDialog(this));
-            btnVolume.setOnLongClickListener(v -> { showFineGain(); return true; });
+            btnVolume.setOnClickListener(v -> { if (playActionsAllowed()) RoundPlayerUi.showVolumeDialog(this); });
+            btnVolume.setOnLongClickListener(v -> { if (!playActionsAllowed()) return false; showFineGain(); return true; });
         }
-        if (btnMore != null) btnMore.setOnClickListener(v -> showRoundMoreMenu());
+        if (btnMore != null) btnMore.setOnClickListener(v -> { if (playActionsAllowed()) showRoundMoreMenu(); });
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
         if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
         if (pageMore != null) roundMorePage = new RoundMorePage(this, pageMore);
@@ -1315,10 +1317,17 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (coverCard instanceof MaterialCardView) ((MaterialCardView) coverCard).setRadius(side / 2f);
     }
 
+    private boolean playActionsAllowed() {
+        return !roundMode || roundPage == 0;
+    }
+
     private void setRoundPage(int page) {
         int target = page == 2 ? 2 : (page == 1 ? 1 : 0);
         int previous = roundPage;
         roundPage = target;
+        RoundPlayerUi.setPageActionOwner(pagePlay, target == 0);
+        RoundPlayerUi.setPageActionOwner(pageLyric, target == 1);
+        if (target != 0) dragging = false;
         crownSteps.reset();
         lyricSwipe.reset();
         lyricSwipeTracking = false;
@@ -1336,7 +1345,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             RoundPlayerUi.showOverlayPage(pageMore, base);
             setRoundTabRowVisible(false, true);
         } else if (previous == 2) {
-            if (roundMorePage != null) roundMorePage.cancelTouch();
+            if (roundMorePage != null) roundMorePage.deactivate();
             View incoming = target == 0 ? pagePlay : pageLyric;
             showRoundPageNow(target == 0 ? pageLyric : pagePlay, false);
             RoundPlayerUi.hideOverlayPage(pageMore, incoming);
@@ -1604,7 +1613,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 swipeDownY = ev.getRawY();
                 swipeConsumed = false;
                 swipeApplied = false;
-                swipeTracking = seekBar == null || !seekBar.isShown() || !isTouchInView(seekBar, ev);
+                swipeTracking = roundPage != 0 || seekBar == null || !seekBar.isShown() || !isTouchInView(seekBar, ev);
                 return false;
             case MotionEvent.ACTION_MOVE:
                 if (!swipeTracking) return false;

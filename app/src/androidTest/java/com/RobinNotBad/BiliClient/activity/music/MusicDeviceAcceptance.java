@@ -185,7 +185,7 @@ public final class MusicDeviceAcceptance {
             if (animations) {
                 check(round, "animation fixture must use the round watch viewport");
                 AudioGainDeviceChecks.runAnimated(inst,prefs,ctx);
-                return "PASS AU-ANIMATION api="+api+" shape=round horizontal+vertical-lock=true transition=true gain=41:42";
+                return "PASS AU-ANIMATION api="+api+" shape=round viewport=240x240 density=288 horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42";
             }
             try {
                 AudioGainDeviceChecks.run(inst, round, prefs, ctx);

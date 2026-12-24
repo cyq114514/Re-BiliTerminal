@@ -105,6 +105,8 @@ public final class RoundMorePage {
     private ValueAnimator scrollAnimator;
     private boolean touchActive;
     private boolean touchDragging;
+    // Visual presence during a leave transition does not confer action ownership.
+    private boolean acceptActions;
     private float touchDownX;
     private float touchDownY;
     private float dragAnchorY;
@@ -234,7 +236,7 @@ public final class RoundMorePage {
      * @return 是否改变了目标选中项（到边界返回 false）
      */
     public boolean onCrown(int steps) {
-        if (steps == 0 || items.isEmpty()) return false;
+        if (!acceptActions || steps == 0 || items.isEmpty()) return false;
         int next = clamp(targetSelected + steps, 0, items.size() - 1);
         if (next == targetSelected) return false;
         animateTo(next);
@@ -243,7 +245,11 @@ public final class RoundMorePage {
 
     /** 显示页面并立即落到当前选中项（不做滚动动画） */
     public void show() {
-        if (root != null) root.setVisibility(View.VISIBLE);
+        acceptActions = true;
+        if (root != null) {
+            root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            root.setVisibility(View.VISIBLE);
+        }
         cancelAnimation();
         targetSelected = clamp(targetSelected, 0, Math.max(0, items.size() - 1));
         scrollPos = targetSelected;
@@ -253,9 +259,23 @@ public final class RoundMorePage {
     }
 
     public void hide() {
-        cancelAnimation();
+        deactivate();
         if (root != null) root.setVisibility(View.GONE);
+    }
+
+    /** Stop input immediately, while allowing the view to finish a visual fade-out. */
+    public void deactivate() {
+        acceptActions = false;
+        cancelAnimation();
         cancelTouch();
+        if (root != null) {
+            root.cancelPendingInputEvents();
+            root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+        for (Row row : rows) {
+            row.root.cancelLongPress();
+            row.root.setPressed(false);
+        }
         if (!items.isEmpty()) {
             targetSelected = clamp(targetSelected, 0, items.size() - 1);
             scrollPos = targetSelected;
@@ -278,7 +298,7 @@ public final class RoundMorePage {
      * @return true 表示本事件已被竖滑消费
      */
     public boolean onTouchEvent(MotionEvent ev) {
-        if (root == null || items.isEmpty() || ev == null) return false;
+        if (!acceptActions || root == null || items.isEmpty() || ev == null) return false;
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 touchActive = true;
@@ -302,8 +322,8 @@ public final class RoundMorePage {
                     if (!startsVerticalDrag(ev.getRawX() - touchDownX, y - touchDownY, density)) return false;
                     touchDragging = true;
                     cancelAnimation();
-                    //从越过阈值的位置原地开始跟手，起点不额外跳一项
-                    dragAnchorY = y;
+                    // Preserve overshoot past touch slop even when a slow watch supplies only one MOVE.
+                    dragAnchorY = touchDownY + Math.copySign(TOUCH_SLOP_DP * density, y - touchDownY);
                     dragAnchorPos = scrollPos;
                     cancelChildGesture(ev);
                 }
@@ -360,6 +380,7 @@ public final class RoundMorePage {
     }
 
     private void onRowTap(Row row) {
+        if (!acceptActions) return;
         int idx = row.itemIndex;
         if (idx < 0 || idx >= items.size()) return;
         if (idx != targetSelected || Math.abs(scrollPos - idx) > 0.05f) {

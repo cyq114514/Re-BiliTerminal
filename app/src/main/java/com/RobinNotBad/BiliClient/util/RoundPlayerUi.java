@@ -248,6 +248,14 @@ public final class RoundPlayerUi {
         view.setScaleY(1f);
     }
 
+    /** Logical ownership is immediate even when outgoing visuals remain on screen. */
+    public static void setPageActionOwner(View page, boolean active) {
+        if (page == null) return;
+        if (!active) page.cancelPendingInputEvents();
+        page.setImportantForAccessibility(active ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    }
+
     /** 两页之间的横向滑动切换（共享轴）：新页滑入、旧页滑出，结束后旧页才隐藏 */
     public static void switchPager(View incoming, View outgoing, int direction) {
         if (incoming == null) return;
