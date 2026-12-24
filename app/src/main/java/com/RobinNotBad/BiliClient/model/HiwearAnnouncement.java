@@ -10,7 +10,9 @@ import java.util.List;
  * <p>正文约定见 {@code HiWearAnnouncementParser}：顶部是【公告类型】【发布时间】等字段行，
  * 末尾是「公告编号：xxx」「最后更新：xxx」，中间是正文。
  */
-public class HiwearAnnouncement {
+public class HiwearAnnouncement implements Serializable {
+    private static final long serialVersionUID = 1L;
+
     /** 公告帖所在主题 id（anonymous getThread 的 topicId）。 */
     public long topicId;
     /** 公告楼层（帖子）id。 */
@@ -21,6 +23,13 @@ public class HiwearAnnouncement {
     public String authorName = "";
     /** 楼层序号（1 为首楼）。 */
     public int floor;
+
+    /** 楼层点赞数（getThread 返回，游客也能看到）。 */
+    public int likeCount = 0;
+    /** 当前登录用户是否已点赞该楼层（未登录时恒为 false）。 */
+    public boolean isLiked = false;
+    /** 当前登录用户是否可点赞该楼层（未登录或无权限时为 false）。 */
+    public boolean canLike = false;
 
     /** 是否严格匹配公告格式（含「【公告】标题」行且带「公告编号」），不匹配的不算公告。 */
     public boolean formatValid;
@@ -107,6 +116,13 @@ public class HiwearAnnouncement {
     public boolean hasContent() {
         return (body != null && !body.isEmpty()) || (number != null && !number.isEmpty())
                 || (title != null && !title.isEmpty());
+    }
+
+    /** 公告在 HiWear 论坛的原文地址：优先按楼层直达，缺楼层 id 时退回主题页。 */
+    public String originalUrl() {
+        if (postId > 0) return "https://bbs.hiwear.net/posts/" + postId + "/";
+        if (topicId > 0) return "https://bbs.hiwear.net/threads/" + topicId + "/";
+        return "";
     }
 
     /** 弹窗标题：统一前缀 + 公告标题。 */

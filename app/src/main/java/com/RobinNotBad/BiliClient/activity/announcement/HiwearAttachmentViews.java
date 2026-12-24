@@ -24,10 +24,21 @@ public final class HiwearAttachmentViews {
 
     public static void bind(final Activity activity, final LinearLayout container,
                             final List<HiwearAnnouncement.Attachment> attachments) {
-        if (activity == null || container == null) return;
+        if (container == null) return;
         container.removeAllViews();
-        if (attachments == null || attachments.isEmpty()) {
+        if (activity == null || attachments == null || attachments.isEmpty()) {
             container.setVisibility(View.GONE);
+            return;
+        }
+        append(activity, container, attachments);
+    }
+
+    /** 在现有内容后面追加附件区（不清空容器，供公告的点赞/查看原文按钮共用同一个容器）。 */
+    public static void append(final Activity activity, final LinearLayout container,
+                              final List<HiwearAnnouncement.Attachment> attachments) {
+        if (activity == null || container == null) return;
+        if (attachments == null || attachments.isEmpty()) {
+            if (container.getChildCount() == 0) container.setVisibility(View.GONE);
             return;
         }
         container.setVisibility(View.VISIBLE);

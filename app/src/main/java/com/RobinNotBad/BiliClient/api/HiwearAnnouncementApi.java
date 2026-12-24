@@ -116,6 +116,9 @@ public final class HiwearAnnouncementApi {
                 announcement.postId = postId;
                 announcement.authorName = author;
                 announcement.floor = post.optInt("position", 0);
+                announcement.likeCount = post.optInt("likeCount", 0);
+                announcement.isLiked = post.optBoolean("isLiked", false);
+                announcement.canLike = post.optBoolean("canLike", false);
                 appendPostAttachments(announcement, post.optJSONArray("attachments"));
                 if (announcement.formatValid && announcement.hasContent()) result.add(announcement);
             }
@@ -263,6 +266,108 @@ public final class HiwearAnnouncementApi {
         payload.put("method", "logout");
         payload.put("params", new JSONObject());
         post(payload);
+    }
+
+    /** 点赞/取消点赞后的状态（likePost / unlikePost 返回）。 */
+    public static final class LikeResult {
+        public boolean liked;
+        public int likeCount;
+    }
+
+    /**
+     * 给公告楼层点赞（reactionId=1「点赞」）。
+     *
+     * <p>ForumCopilot 的 likePost 是 toggle 语义：如果当前账号已经赞过同一 reaction，
+     * 再次调用会取消点赞。因此调用方必须先按已知的 isLiked 决定走 likePost 还是 unlikePost。
+     * 未登录时服务端返回 result=false 与提示文案，这里转成带文案的 IOException。
+     */
+    public static LikeResult likePost(long postId) throws IOException, JSONException {
+        return postReaction("likePost", postId);
+    }
+
+    /** 取消对公告楼层的点赞。 */
+    public static LikeResult unlikePost(long postId) throws IOException, JSONException {
+        return postReaction("unlikePost", postId);
+    }
+
+    private static LikeResult postReaction(String method, long postId) throws IOException, JSONException {
+        if (postId <= 0) throw new IOException("公告缺少楼层 id，无法点赞");
+        JSONObject params = new JSONObject();
+        params.put("postId", String.valueOf(postId));
+        if ("likePost".equals(method)) params.put("reactionId", 1);
+        JSONObject payload = new JSONObject();
+        payload.put("method", method);
+        payload.put("params", params);
+
+        JSONObject json = post(payload);
+        if (!json.optBoolean("result", false)) {
+            String message = nonNull(json.optString("resultText", ""));
+            if (message.isEmpty()) message = "点赞失败，请稍后重试";
+            throw new IOException(message);
+        }
+        return parseLikeResult(json);
+    }
+
+    /** 解析 likePost / unlikePost 返回（isLiked / likeCount）。 */
+    static LikeResult parseLikeResult(JSONObject json) {
+        LikeResult result = new LikeResult();
+        if (json == null) return result;
+        result.liked = json.optBoolean("isLiked", false);
+        result.likeCount = json.optInt("likeCount", 0);
+        return result;
+    }
+
+    /** HiWear 用户的公开资料（getUserInfo 返回，游客可读）。 */
+    public static final class UserInfo {
+        public String id = "";
+        public String username = "";
+        public String iconUrl = "";
+        /** 用户头衔/等级文案，例如 Lv2、SmartB。 */
+        public String displayText = "";
+        public int postCount = 0;
+        public int trophyPoints = 0;
+        /** 注册时间（毫秒）；0 表示未知。 */
+        public long registrationTime = 0L;
+        /** 最后活跃时间（毫秒）；0 表示未知或被隐私设置隐藏。 */
+        public long lastActivityTime = 0L;
+        public boolean isOnline = false;
+    }
+
+    /** 读取 HiWear 用户公开资料；优先按 userId 查，缺 userId 时按用户名查。 */
+    public static UserInfo getUserInfo(String username, String userId) throws IOException, JSONException {
+        JSONObject params = new JSONObject();
+        String id = nonNull(userId).trim();
+        String name = nonNull(username).trim();
+        if (!id.isEmpty()) params.put("userId", id);
+        else if (!name.isEmpty()) params.put("username", name);
+        else throw new IOException("缺少要查询的用户");
+        JSONObject payload = new JSONObject();
+        payload.put("method", "getUserInfo");
+        payload.put("params", params);
+
+        JSONObject json = post(payload);
+        if (!json.optBoolean("result", false)) {
+            String message = nonNull(json.optString("resultText", ""));
+            if (message.isEmpty()) message = "获取用户资料失败";
+            throw new IOException(message);
+        }
+        return parseUserInfo(json);
+    }
+
+    /** 解析 getUserInfo 返回的用户资料（字段缺失时保留默认值）。 */
+    static UserInfo parseUserInfo(JSONObject json) {
+        UserInfo info = new UserInfo();
+        if (json == null) return info;
+        info.id = nonNull(json.optString("id", ""));
+        info.username = nonNull(json.optString("username", ""));
+        info.iconUrl = nonNull(json.optString("iconUrl", ""));
+        info.displayText = nonNull(json.optString("displayText", ""));
+        info.postCount = json.optInt("postCount", 0);
+        info.trophyPoints = json.optInt("trophyPoints", 0);
+        info.registrationTime = json.optLong("registrationTime", 0L);
+        info.lastActivityTime = json.optLong("lastActivityTime", 0L);
+        info.isOnline = json.optBoolean("isOnline", false);
+        return info;
     }
 
     /** 解析 login 接口返回（顶部 result / tfaRequired / user 字段）。 */

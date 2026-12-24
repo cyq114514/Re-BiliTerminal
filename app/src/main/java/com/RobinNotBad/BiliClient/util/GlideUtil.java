@@ -110,6 +110,24 @@ public class GlideUtil {
     }
 
     /**
+     * 外站头像的圆形加载：地址原样加载，不拼 B 站 CDN 后缀。
+     *
+     * <p>{@link #requestRound} 会经 {@link #url(String)} 追加 {@code @0e_..q_..w.webp}，
+     * 外站（如 HiWear 头像）会直接 404，因此单独提供不加工地址的圆形入口。
+     */
+    public static void requestRoundRaw(ImageView view, String rawUrl, int placeholder) {
+        if (skipIfHostDead(view)) return;
+        Glide.with(view).asDrawable().load(rawUrl == null ? "" : rawUrl)
+                .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
+                .format(DecodeFormat.PREFER_RGB_565)
+                .transition(GlideUtil.getTransitionOptions())
+                .placeholder(placeholder)
+                .error(placeholder)
+                .apply(RequestOptions.circleCropTransform())
+                .into(view);
+    }
+
+    /**
      * 原始 URL 加载：与 {@link #request} 同一道宿主判活，但<b>不做 B 站 CDN 后缀拼接</b>。
      *
      * <p>第三方源 / Bangumi 的封面是外站原图，走 {@link #url(String)} 会被拼上

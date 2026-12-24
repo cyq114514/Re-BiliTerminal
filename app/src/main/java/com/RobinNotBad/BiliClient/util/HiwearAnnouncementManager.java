@@ -180,7 +180,7 @@ public final class HiwearAnnouncementManager {
                     // 宿主已经结束就不弹，也不写已读：下次启动回来还能补上
                     if (activity.isFinishing() || activity.isDestroyed()) return;
                     markRead(toShow);
-                    MsgUtil.showDialog(toShow.displayTitle(), toShow.toDetailText(), toShow.attachments);
+                    MsgUtil.showDialog(toShow);
                 });
             } catch (Exception e) {
                 recordFetchFailure();

@@ -7,6 +7,12 @@ package com.RobinNotBad.BiliClient.util;
 public final class HiwearAuth {
     public static final String KEY_USERNAME = "hiwear_login_username";
     public static final String KEY_USER_ID = "hiwear_login_user_id";
+    /** 以下为上次拉到的用户资料缓存（「我的」页离线时也能显示上一次的资料）。 */
+    public static final String KEY_ICON_URL = "hiwear_login_icon_url";
+    public static final String KEY_DISPLAY_TEXT = "hiwear_login_display_text";
+    public static final String KEY_POST_COUNT = "hiwear_login_post_count";
+    public static final String KEY_REGISTRATION_TIME = "hiwear_login_registration_time";
+    public static final String KEY_TROPHY_POINTS = "hiwear_login_trophy_points";
 
     private HiwearAuth() {
     }
@@ -32,10 +38,49 @@ public final class HiwearAuth {
         SharedPreferencesUtil.putString(KEY_USER_ID, userId == null ? "" : userId.trim());
     }
 
-    /** 清除本地登录状态（退出登录 / 会话失效）。 */
+    /** 头像地址（未加载到资料时为空串）。 */
+    public static String iconUrl() {
+        return SharedPreferencesUtil.getString(KEY_ICON_URL, "");
+    }
+
+    /** 用户头衔/等级文案（例如 Lv2、SmartB）。 */
+    public static String displayText() {
+        return SharedPreferencesUtil.getString(KEY_DISPLAY_TEXT, "");
+    }
+
+    public static int postCount() {
+        return SharedPreferencesUtil.getInt(KEY_POST_COUNT, 0);
+    }
+
+    /** 注册时间（毫秒）；0 表示未知。 */
+    public static long registrationTime() {
+        return SharedPreferencesUtil.getLong(KEY_REGISTRATION_TIME, 0L);
+    }
+
+    public static int trophyPoints() {
+        return SharedPreferencesUtil.getInt(KEY_TROPHY_POINTS, 0);
+    }
+
+    /** 记住上次拉到的用户资料，供离线展示。 */
+    public static void saveProfile(String iconUrl, String displayText, int postCount,
+                                   long registrationTime, int trophyPoints) {
+        SharedPreferencesUtil.putString(KEY_ICON_URL, iconUrl == null ? "" : iconUrl.trim());
+        SharedPreferencesUtil.putString(KEY_DISPLAY_TEXT, displayText == null ? "" : displayText.trim());
+        SharedPreferencesUtil.putInt(KEY_POST_COUNT, Math.max(0, postCount));
+        SharedPreferencesUtil.putLong(KEY_REGISTRATION_TIME, Math.max(0L, registrationTime));
+        SharedPreferencesUtil.putInt(KEY_TROPHY_POINTS, Math.max(0, trophyPoints));
+    }
+
+    /** 清除本地登录状态（退出登录 / 会话失效），连同资料缓存与点赞状态。 */
     public static void clearSession() {
         HiwearCookieJar.get().clear();
         SharedPreferencesUtil.putString(KEY_USERNAME, "");
         SharedPreferencesUtil.putString(KEY_USER_ID, "");
+        SharedPreferencesUtil.putString(KEY_ICON_URL, "");
+        SharedPreferencesUtil.putString(KEY_DISPLAY_TEXT, "");
+        SharedPreferencesUtil.putInt(KEY_POST_COUNT, 0);
+        SharedPreferencesUtil.putLong(KEY_REGISTRATION_TIME, 0L);
+        SharedPreferencesUtil.putInt(KEY_TROPHY_POINTS, 0);
+        HiwearLikeStore.clear();
     }
 }

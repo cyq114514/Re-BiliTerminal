@@ -78,6 +78,15 @@
             android:textSize="11sp"
             android:visibility="gone" />
 
+        <TextView
+            android:id="@+id/like_info"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.8"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
     </LinearLayout>
 
 </com.RobinNotBad.BiliClient.ui.widget.WearEdgeCardView>

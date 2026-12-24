@@ -92,6 +92,39 @@ public class HiwearAnnouncementApiTest {
         assertTrue(result.providerSummary().contains("验证器应用"));
     }
 
+    @Test
+    public void parsesLikeAndUnlikeResults() throws Exception {
+        HiwearAnnouncementApi.LikeResult like = HiwearAnnouncementApi.parseLikeResult(
+                new JSONObject("{\"result\":true,\"isLiked\":true,\"likeCount\":12,"
+                        + "\"visitorReactionId\":1}"));
+        assertTrue(like.liked);
+        assertEquals(12, like.likeCount);
+
+        HiwearAnnouncementApi.LikeResult unlike = HiwearAnnouncementApi.parseLikeResult(
+                new JSONObject("{\"result\":true,\"isLiked\":false,\"likeCount\":11}"));
+        assertFalse(unlike.liked);
+        assertEquals(11, unlike.likeCount);
+    }
+
+    @Test
+    public void parsesUserInfoProfile() throws Exception {
+        HiwearAnnouncementApi.UserInfo info = HiwearAnnouncementApi.parseUserInfo(
+                new JSONObject("{\"result\":true,\"id\":\"6339\",\"username\":\"qcumber100\","
+                        + "\"iconUrl\":\"https://bbs.hiwear.net/data/avatars/m/6/6339.jpg\","
+                        + "\"displayText\":\"Lv2\",\"postCount\":7,\"trophyPoints\":3,"
+                        + "\"registrationTime\":1797217672000,\"lastActivityTime\":1798126660000,"
+                        + "\"isOnline\":true}"));
+        assertEquals("6339", info.id);
+        assertEquals("qcumber100", info.username);
+        assertEquals("https://bbs.hiwear.net/data/avatars/m/6/6339.jpg", info.iconUrl);
+        assertEquals("Lv2", info.displayText);
+        assertEquals(7, info.postCount);
+        assertEquals(3, info.trophyPoints);
+        assertEquals(1797217672000L, info.registrationTime);
+        assertEquals(1798126660000L, info.lastActivityTime);
+        assertTrue(info.isOnline);
+    }
+
     private static HiwearAnnouncement announcement(long postId, long timestamp, int floor) {
         HiwearAnnouncement a = new HiwearAnnouncement();
         a.postId = postId;

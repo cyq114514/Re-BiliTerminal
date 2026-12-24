@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
+import com.RobinNotBad.BiliClient.util.HiwearLikeStore;
 import com.google.android.material.card.MaterialCardView;
 
 import java.text.SimpleDateFormat;
@@ -69,6 +70,7 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
         holder.attachmentInfo.setText(attachmentText);
         holder.attachmentInfo.setVisibility(attachmentText.isEmpty() ? View.GONE : View.VISIBLE);
         holder.unread.setVisibility(readKeys.contains(item.readKey()) ? View.GONE : View.VISIBLE);
+        bindLikeInfo(holder, item);
         holder.cardView.setOnClickListener(view -> {
             if (listener != null) listener.onAnnouncementClick(item);
         });
@@ -77,6 +79,18 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
     @Override
     public int getItemCount() {
         return list == null ? 0 : list.size();
+    }
+
+    /** 点赞数：弹窗/详情页刚点过的赞优先用内存里的最新状态（列表不会因为点赞重拉）。 */
+    private static void bindLikeInfo(Holder holder, HiwearAnnouncement item) {
+        int count = HiwearLikeStore.likeCount(item.postId, item.likeCount);
+        boolean liked = HiwearLikeStore.isLiked(item.postId, item.isLiked);
+        if (count <= 0 && !liked) {
+            holder.likeInfo.setVisibility(View.GONE);
+            return;
+        }
+        holder.likeInfo.setText((liked ? "已赞 " : "点赞 ") + count);
+        holder.likeInfo.setVisibility(View.VISIBLE);
     }
 
     private static String preview(String body) {
@@ -128,6 +142,7 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
         final TextView content;
         final TextView info;
         final TextView attachmentInfo;
+        final TextView likeInfo;
         final TextView unread;
         final MaterialCardView cardView;
 
@@ -138,6 +153,7 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
             content = itemView.findViewById(R.id.content);
             info = itemView.findViewById(R.id.info);
             attachmentInfo = itemView.findViewById(R.id.attachment_info);
+            likeInfo = itemView.findViewById(R.id.like_info);
             unread = itemView.findViewById(R.id.unread_tag);
         }
     }

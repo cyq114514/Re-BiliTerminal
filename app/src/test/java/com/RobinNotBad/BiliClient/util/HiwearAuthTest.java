@@ -1,0 +1,102 @@
+package com.RobinNotBad.BiliClient.util;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import androidx.test.core.app.ApplicationProvider;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+
+import java.util.Collections;
+
+import okhttp3.Cookie;
+import okhttp3.HttpUrl;
+
+/** HiWear 登录态判定、资料缓存与退出登录清空口径。 */
+@RunWith(RobolectricTestRunner.class)
+public class HiwearAuthTest {
+
+    private static final HttpUrl SITE = HttpUrl.parse("https://bbs.hiwear.net/");
+
+    private SharedPreferences sp;
+    private SharedPreferences previous;
+
+    @Before
+    public void setUp() {
+        Context context = ApplicationProvider.getApplicationContext();
+        sp = context.getSharedPreferences("hiwear_auth_test", Context.MODE_PRIVATE);
+        sp.edit().clear().commit();
+        previous = SharedPreferencesUtil.sharedPreferences;
+        SharedPreferencesUtil.sharedPreferences = sp;
+        HiwearCookieJar.get().clear();
+        HiwearLikeStore.clear();
+    }
+
+    @After
+    public void tearDown() {
+        HiwearCookieJar.get().clear();
+        HiwearLikeStore.clear();
+        sp.edit().clear().commit();
+        SharedPreferencesUtil.sharedPreferences = previous;
+    }
+
+    @Test
+    public void loggedInNeedsBothSessionCookieAndUsername() {
+        assertFalse(HiwearAuth.isLoggedIn());
+
+        // 只有用户名、没有会话 Cookie 不算登录（例如两步验证还没完成）
+        HiwearAuth.saveSession("qcumber100", "6339");
+        assertFalse(HiwearAuth.isLoggedIn());
+
+        saveSessionCookie();
+        assertTrue(HiwearAuth.isLoggedIn());
+        assertEquals("qcumber100", HiwearAuth.username());
+        assertEquals("6339", HiwearAuth.userId());
+    }
+
+    @Test
+    public void profileCacheSurvivesAndClearsWithSession() {
+        HiwearAuth.saveSession("qcumber100", "6339");
+        saveSessionCookie();
+        HiwearAuth.saveProfile("https://bbs.hiwear.net/data/avatars/m/6/6339.jpg", "Lv2", 7,
+                1797217672000L, 3);
+        HiwearLikeStore.record(34807L, true, 2);
+
+        assertEquals("https://bbs.hiwear.net/data/avatars/m/6/6339.jpg", HiwearAuth.iconUrl());
+        assertEquals("Lv2", HiwearAuth.displayText());
+        assertEquals(7, HiwearAuth.postCount());
+        assertEquals(1797217672000L, HiwearAuth.registrationTime());
+        assertEquals(3, HiwearAuth.trophyPoints());
+
+        HiwearAuth.clearSession();
+        assertFalse(HiwearAuth.isLoggedIn());
+        assertEquals("", HiwearAuth.username());
+        assertEquals("", HiwearAuth.userId());
+        assertEquals("", HiwearAuth.iconUrl());
+        assertEquals("", HiwearAuth.displayText());
+        assertEquals(0, HiwearAuth.postCount());
+        assertEquals(0L, HiwearAuth.registrationTime());
+        assertEquals(0, HiwearAuth.trophyPoints());
+        // 点赞属于账号态，退出后不能残留
+        assertFalse(HiwearLikeStore.isLiked(34807L, false));
+    }
+
+    private void saveSessionCookie() {
+        Cookie cookie = new Cookie.Builder()
+                .name("xf_user")
+                .value("6339,abc")
+                .hostOnlyDomain("bbs.hiwear.net")
+                .path("/")
+                .expiresAt(System.currentTimeMillis() + 3600_000L)
+                .build();
+        HiwearCookieJar.get().saveFromResponse(SITE, Collections.singletonList(cookie));
+    }
+}

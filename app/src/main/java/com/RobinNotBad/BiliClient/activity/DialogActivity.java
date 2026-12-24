@@ -8,13 +8,16 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
-import com.RobinNotBad.BiliClient.activity.announcement.HiwearAttachmentViews;
+import com.RobinNotBad.BiliClient.activity.announcement.AnnouncementTextZoom;
+import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementViews;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
@@ -29,6 +32,8 @@ public class DialogActivity extends BaseActivity {
     private Timer waitTimer;
     /** 一次性提示的已展示标记：只在 Activity 真正可见后写入，避免"没弹却已读"。 */
     private String markShownKey;
+    /** 公告正文的双指缩放（页面内缩放）。 */
+    private AnnouncementTextZoom textZoom;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -54,7 +59,8 @@ public class DialogActivity extends BaseActivity {
             contentView.setText(content);
         }
 
-        bindAnnouncementAttachments(intent);
+        textZoom = new AnnouncementTextZoom(contentView);
+        bindAnnouncementActions(intent);
 
         if (intent.getIntExtra("wait_time", -1) > 0) {
             close_btn.setEnabled(false);
@@ -81,21 +87,14 @@ public class DialogActivity extends BaseActivity {
         close_btn.setOnClickListener(view -> finish());
     }
 
-    /** 公告弹窗附带附件时，在正文下方列出可点击的下载按钮。 */
-    @SuppressWarnings("unchecked")
-    private void bindAnnouncementAttachments(Intent intent) {
-        java.io.Serializable extra = intent.getSerializableExtra("hiwear_attachments");
-        if (!(extra instanceof java.util.ArrayList)) return;
-        java.util.ArrayList<com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment> attachments;
-        try {
-            attachments = (java.util.ArrayList<com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment>) extra;
-        } catch (ClassCastException e) {
-            return;
-        }
-        if (attachments.isEmpty()) return;
+    /** 公告弹窗：正文下方依次列出点赞、查看原文与附件下载按钮。 */
+    private void bindAnnouncementActions(Intent intent) {
+        java.io.Serializable extra = intent.getSerializableExtra("hiwear_announcement");
+        if (!(extra instanceof HiwearAnnouncement)) return;
+        HiwearAnnouncement announcement = (HiwearAnnouncement) extra;
         LinearLayout container = findViewById(R.id.attachment_container);
         if (container == null) return;
-        HiwearAttachmentViews.bind(this, container, attachments);
+        HiwearAnnouncementViews.bind(this, container, announcement);
     }
 
     /**
@@ -136,6 +135,13 @@ public class DialogActivity extends BaseActivity {
             SharedPreferencesUtil.putBoolean(markShownKey, true);
             markShownKey = null;
         }
+    }
+
+    /** 双指捏合缩放公告正文：只调整正文字号，不改变滚动与按钮布局。 */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (textZoom != null && textZoom.onTouchEvent(ev)) return true;
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override
