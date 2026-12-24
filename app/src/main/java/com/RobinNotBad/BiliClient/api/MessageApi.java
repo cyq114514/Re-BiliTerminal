@@ -1,9 +1,11 @@
 package com.RobinNotBad.BiliClient.api;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.SpannableString;
 import android.util.Pair;
 
+import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.model.ApiResponse;
 import com.RobinNotBad.BiliClient.model.MessageCard;
 import com.RobinNotBad.BiliClient.model.Reply;
@@ -11,6 +13,7 @@ import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.GsonUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.NotifyHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.gson.JsonParseException;
 import com.google.gson.annotations.SerializedName;
@@ -196,7 +199,12 @@ public class MessageApi {
         if (account == 0 || !MENU_UNREAD_IN_FLIGHT.compareAndSet(false, true)) return;
         try {
             try {
-                updateMenuUnread(account, MENU_UNREAD_FEED, feedUnreadCount(getUnreadData()));
+                int feedCount = feedUnreadCount(getUnreadData());
+                updateMenuUnread(account, MENU_UNREAD_FEED, feedCount);
+                if (account == SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0)) {
+                    NotifyHelper.onUnreadObserved(BiliTerminal.context,
+                            NotifyHelper.Kind.MESSAGE, feedCount);
+                }
             } catch (IOException | JSONException | JsonParseException ignored) {
                 // 保留互动消息的上一次成功计数。
             }
@@ -205,13 +213,42 @@ public class MessageApi {
                 UnreadData messages = fetchUnreadData(
                         "https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread");
                 if (MenuPrivateUnread.shouldPoll(menuPrivateDnd(), account, menuUnreadAccount())) {
-                    updateMenuUnread(account, MENU_UNREAD_DIRECT, directUnreadCount(messages));
+                    int directCount = directUnreadCount(messages);
+                    updateMenuUnread(account, MENU_UNREAD_DIRECT, directCount);
+                    if (account == SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0)) {
+                        NotifyHelper.onUnreadObserved(BiliTerminal.context,
+                                NotifyHelper.Kind.PRIVATE, directCount);
+                    }
                 }
             } catch (IOException | JSONException | JsonParseException ignored) {
                 // 保留私信的上一次成功计数。
             }
         } finally {
             MENU_UNREAD_IN_FLIGHT.set(false);
+        }
+    }
+
+    /**
+     * 消息页刷新时补充观察私信未读：仅在系统通知开关打开时才额外请求一次
+     * single_unread，与启动/菜单刷新共用同一份私信基线；免打扰或未登录直接跳过。
+     */
+    public static void observePrivateUnreadForNotification() {
+        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_NOTIFY_ENABLE, false)) return;
+        long mid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
+        if (mid <= 0) return;
+        if (!MenuPrivateUnread.shouldPoll(menuPrivateDnd(), mid, mid)) return;
+        Context context = BiliTerminal.context;
+        if (context == null) return;
+        try {
+            UnreadData messages = fetchUnreadData(
+                    "https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread");
+            if (mid == SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0)
+                    && MenuPrivateUnread.shouldPoll(menuPrivateDnd(), mid, mid)) {
+                NotifyHelper.onUnreadObserved(context, NotifyHelper.Kind.PRIVATE,
+                        directUnreadCount(messages));
+            }
+        } catch (IOException | JSONException | JsonParseException ignored) {
+            //通知观察失败不影响消息页正常刷新。
         }
     }
 

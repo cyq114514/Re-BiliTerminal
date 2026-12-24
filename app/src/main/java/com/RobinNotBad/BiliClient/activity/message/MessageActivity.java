@@ -38,6 +38,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.NotifyHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.google.android.material.card.MaterialCardView;
@@ -238,6 +239,8 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
             } catch (Exception e) {
                 error = e;
             }
+            //私信未读只在开关打开时额外查一次，和互动消息各用各的基线
+            MessageApi.observePrivateUnreadForNotification();
             final JSONObject finalStats = stats;
             final Exception finalError = error;
             runOnUiThread(() -> {
@@ -265,6 +268,9 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
      * 三条消息的红点与底部悬浮胶囊都从这一次回调里分发，避免各开一套数据路径。
      */
     private void applyUnreadCounts(int reply, int like, int at) {
+        //通知栏提醒与页面气泡各自判断；NotifyHelper 内部处理开关/首包基线/账号隔离
+        NotifyHelper.onUnreadObserved(getApplicationContext(), NotifyHelper.Kind.MESSAGE,
+                reply + like + at);
         TextView replyText = findViewById(R.id.reply_text);
         TextView likeText = findViewById(R.id.like_text);
         TextView atText = findViewById(R.id.at_text);

@@ -112,6 +112,8 @@ public final class GlobalUnreadBubble {
                     if (POLL.finish(ticket, enabled(visibleHost),
                             SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0),
                             NetWorkUtil.getAccountGeneration(), stats == null ? null : total)) {
+                        //前台轮询拿到的互动未读同样喂给通知基线：开关打开时也能在通知栏看到增长
+                        NotifyHelper.onUnreadObserved(visibleHost, NotifyHelper.Kind.MESSAGE, total);
                         show(visibleHost, total, reply, like, at);
                     }
                 });
