@@ -1,5 +1,9 @@
 package com.RobinNotBad.BiliClient.model;
 
+import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * HiWear 论坛帖子形式的公告（解析自 ForumCopilot {@code getThread} 返回的公告楼层）。
  *
@@ -18,6 +22,9 @@ public class HiwearAnnouncement {
     /** 楼层序号（1 为首楼）。 */
     public int floor;
 
+    /** 是否严格匹配公告格式（含「【公告】标题」行且带「公告编号」），不匹配的不算公告。 */
+    public boolean formatValid;
+
     /** 正文第一行的「【公告】xxx」里的 xxx；缺失时退回帖子标题。 */
     public String title = "";
     public String type = "";
@@ -29,6 +36,56 @@ public class HiwearAnnouncement {
     public String updatedAt = "";
     /** 已剥掉 BBCode 的正文（不含字段行）。 */
     public String body = "";
+    /** 公告附带的附件与正文里的下载链接（按出现顺序，已去重）。 */
+    public final List<Attachment> attachments = new ArrayList<>();
+
+    /** 一个公告附件：HiWear 楼层附件，或正文里提取出的可下载链接。 */
+    public static class Attachment implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        /** HiWear 附件 id（链接类型为空）。 */
+        public String id = "";
+        /** 展示名：附件原始文件名，或链接的文件名/地址。 */
+        public String name = "";
+        /** 接口直接给出的下载地址（游客可能为空）。 */
+        public String url = "";
+        /** 图片缩略图地址（游客可见，用作图片类附件的兜底下载地址）。 */
+        public String thumbnailUrl = "";
+        /** 字节数；0 表示未知。 */
+        public long size = 0L;
+        public boolean isImage = false;
+        /** 是否是从正文中提取的链接（而非 HiWear 楼层附件）。 */
+        public boolean isLink = false;
+
+        /** 实际下载地址：优先接口 url，其次图片缩略图，最后按附件 id 拼 XenForo 直链。 */
+        public String downloadUrl() {
+            if (url != null && !url.trim().isEmpty()) return url.trim();
+            if (isImage && thumbnailUrl != null && !thumbnailUrl.trim().isEmpty()) {
+                return thumbnailUrl.trim();
+            }
+            if (id != null && !id.trim().isEmpty()) {
+                return "https://bbs.hiwear.net/attachments/" + id.trim() + "/";
+            }
+            return "";
+        }
+
+        public String displayName() {
+            if (name != null && !name.trim().isEmpty()) return name.trim();
+            String link = downloadUrl();
+            if (link.isEmpty()) return "附件";
+            int slash = link.lastIndexOf('/');
+            String tail = slash >= 0 ? link.substring(slash + 1) : link;
+            return tail.isEmpty() ? link : tail;
+        }
+
+        public String displaySize() {
+            if (size <= 0) return "";
+            if (size < 1024) return size + " B";
+            double kb = size / 1024.0;
+            if (kb < 1024) return String.format(java.util.Locale.US, "%.1f KB", kb);
+            return String.format(java.util.Locale.US, "%.1f MB", kb / 1024.0);
+        }
+    }
 
     /**
      * 去重键：同一份公告只弹一次。优先用公告编号，缺编号时退回主题 + 正文/更新时间的指纹。
@@ -90,6 +147,16 @@ public class HiwearAnnouncement {
         if (number != null && !number.isEmpty()) {
             if (sb.length() > 0) sb.append("\n\n");
             sb.append("公告编号：").append(number);
+        }
+        if (!attachments.isEmpty()) {
+            if (sb.length() > 0) sb.append("\n\n");
+            sb.append("附件：");
+            for (Attachment attachment : attachments) {
+                if (attachment == null) continue;
+                sb.append("\n· ").append(attachment.displayName());
+                String sizeText = attachment.displaySize();
+                if (!sizeText.isEmpty()) sb.append("（").append(sizeText).append("）");
+            }
         }
         if (updatedAt != null && !updatedAt.isEmpty()) {
             if (sb.length() > 0) sb.append(number != null && !number.isEmpty() ? "\n" : "\n\n");

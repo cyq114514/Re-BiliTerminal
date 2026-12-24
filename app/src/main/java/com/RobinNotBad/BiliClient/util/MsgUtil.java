@@ -265,11 +265,40 @@ public class MsgUtil {
         context.startActivity(testIntent);
     }
 
+    /** 带附件的文本展示页：正文下方列出公告附件供点击下载。 */
+    public static void showText(String title, String text,
+                                java.util.List<com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment> attachments) {
+        Context context = BiliTerminal.context;
+        Intent intent = new Intent()
+                .setClass(context, ShowTextActivity.class)
+                .putExtra("title", title)
+                .putExtra("content", text)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (attachments != null && !attachments.isEmpty()) {
+            intent.putExtra("hiwear_attachments", new java.util.ArrayList<>(attachments));
+        }
+        context.startActivity(intent);
+    }
+
     public static void showDialog(String title, String content) {
         Context context = BiliTerminal.context;
         Intent intent = new Intent(context, DialogActivity.class);
         intent.putExtra("title", title);
         intent.putExtra("content", content);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(intent);
+    }
+
+    /** 带附件的公告弹窗：正文下方展示附件下载按钮。 */
+    public static void showDialog(String title, String content,
+                                  java.util.List<com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment> attachments) {
+        Context context = BiliTerminal.context;
+        Intent intent = new Intent(context, DialogActivity.class);
+        intent.putExtra("title", title);
+        intent.putExtra("content", content);
+        if (attachments != null && !attachments.isEmpty()) {
+            intent.putExtra("hiwear_attachments", new java.util.ArrayList<>(attachments));
+        }
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
     }

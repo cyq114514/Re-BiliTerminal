@@ -99,7 +99,7 @@ public class HiwearAnnouncementActivity extends RefreshMainActivity {
         HiwearAnnouncementManager.markRead(announcement);
         adapter.setReadKeys(HiwearAnnouncementManager.readKeys());
         updateTitle();
-        MsgUtil.showText(announcement.displayTitle(), announcement.toDetailText());
+        MsgUtil.showText(announcement.displayTitle(), announcement.toDetailText(), announcement.attachments);
     }
 
     private void updateTitle() {

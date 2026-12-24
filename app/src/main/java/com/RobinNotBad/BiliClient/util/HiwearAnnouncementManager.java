@@ -30,26 +30,24 @@ public final class HiwearAnnouncementManager {
     public static final String KEY_FAIL_COUNT = "hiwear_announcement_fail_count";
     /** 连续失败多少次后停止自动请求。 */
     public static final int MAX_FAILURES = 5;
-    /** 两次成功检查的最小间隔：6 小时。 */
-    public static final long CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
-    /** 失败后的重试冷却：30 分钟，避免每次回前台都立刻重试。 */
-    public static final long RETRY_INTERVAL_MS = 30 * 60 * 1000L;
 
     private static final String KEY_SEPARATOR = "\n";
 
-    private static volatile boolean inFlight = false;
+    /** 每次启动只自动检查一次（进程内去重）。 */
+    private static volatile boolean checkedThisLaunch = false;
 
     private HiwearAnnouncementManager() {
     }
 
     /**
-     * 是否该发起一次检查（纯函数，便于测试）：在飞、未过成功间隔、未过失败冷却都算“不用查”。
+     * 自动弹窗只看最新一条公告（列表按时间倒序）：最新一条未读且未结束才弹，
+     * 已经读过或已结束时返回 null，不会回头去弹更早的历史公告。
      */
-    static boolean shouldCheck(long now, long lastSuccessMs, long lastAttemptMs, boolean inFlight) {
-        if (inFlight) return false;
-        if (lastSuccessMs > 0 && now - lastSuccessMs < CHECK_INTERVAL_MS) return false;
-        if (lastAttemptMs > 0 && now - lastAttemptMs < RETRY_INTERVAL_MS) return false;
-        return true;
+    static HiwearAnnouncement pickLatestForPrompt(List<HiwearAnnouncement> list, Set<String> readKeys) {
+        if (list == null || list.isEmpty()) return null;
+        HiwearAnnouncement latest = list.get(0);
+        if (!latest.formatValid) return null;
+        return shouldPrompt(latest, readKeys) ? latest : null;
     }
 
     /**
@@ -162,45 +160,33 @@ public final class HiwearAnnouncementManager {
         if (activity == null) return;
         if (!autoCheckEnabled()) return;
         if (consecutiveFailures() >= MAX_FAILURES) {
-            // 失败到上限时开关已被自动关闭；此处仍为开启说明用户又在设置里手动打开了，重新计数
+            // 失败到上限时开关已被自动关闭；此处仍为开启说明用户又在设置里手动打开了，重新计数并允许本次检查
             SharedPreferencesUtil.putInt(KEY_FAIL_COUNT, 0);
+            checkedThisLaunch = false;
         }
-        long now = System.currentTimeMillis();
-        if (!shouldCheck(now,
-                SharedPreferencesUtil.getLong(KEY_LAST_CHECK_MS, 0L),
-                SharedPreferencesUtil.getLong(KEY_LAST_ATTEMPT_MS, 0L),
-                inFlight)) {
-            return;
+        synchronized (HiwearAnnouncementManager.class) {
+            if (checkedThisLaunch) return;
+            checkedThisLaunch = true;
         }
-        inFlight = true;
-        SharedPreferencesUtil.putLong(KEY_LAST_ATTEMPT_MS, now);
+        SharedPreferencesUtil.putLong(KEY_LAST_ATTEMPT_MS, System.currentTimeMillis());
         CenterThreadPool.run(() -> {
             try {
                 List<HiwearAnnouncement> list = HiwearAnnouncementApi.fetchAnnouncements();
                 recordFetchSuccess();
-                Set<String> readKeys = readKeys();
-                HiwearAnnouncement target = null;
-                for (HiwearAnnouncement announcement : list) {
-                    if (shouldPrompt(announcement, readKeys)) {
-                        target = announcement;
-                        break;
-                    }
-                }
+                HiwearAnnouncement target = pickLatestForPrompt(list, readKeys());
                 if (target == null) return;
                 final HiwearAnnouncement toShow = target;
                 activity.runOnUiThread(() -> {
-                    // 宿主已经结束就不弹，也不写已读：下次前台回来还能补上
+                    // 宿主已经结束就不弹，也不写已读：下次启动回来还能补上
                     if (activity.isFinishing() || activity.isDestroyed()) return;
                     markRead(toShow);
-                    MsgUtil.showDialog(toShow.displayTitle(), toShow.toDetailText());
+                    MsgUtil.showDialog(toShow.displayTitle(), toShow.toDetailText(), toShow.attachments);
                 });
             } catch (Exception e) {
                 recordFetchFailure();
                 // 公告检查不打扰用户，但要留日志便于排查网络/接口变化
                 Logu.e("announcement", "公告检查失败：" + e + "，连续失败 "
                         + consecutiveFailures() + " 次");
-            } finally {
-                inFlight = false;
             }
         });
     }

@@ -267,7 +267,7 @@ public class AboutActivity extends BaseActivity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     HiwearAnnouncementManager.markRead(announcement);
-                    MsgUtil.showText(announcement.displayTitle(), announcement.toDetailText());
+                    MsgUtil.showText(announcement.displayTitle(), announcement.toDetailText(), announcement.attachments);
                 });
             } catch (Exception e) {
                 Log.e("announcement", "公告加载失败", e);

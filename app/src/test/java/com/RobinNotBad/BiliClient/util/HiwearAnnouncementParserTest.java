@@ -41,6 +41,7 @@ public class HiwearAnnouncementParserTest {
         assertEquals("2026-12-24", a.updatedAt);
         assertEquals("正文\n这是一条测试公告，用来验证公告推送链路，看到请忽略。", a.body);
         assertTrue(a.hasContent());
+        assertTrue(a.formatValid);
         assertFalse(a.isEnded());
         assertEquals("n:20261224-01", a.readKey());
     }
@@ -75,6 +76,31 @@ public class HiwearAnnouncementParserTest {
         assertEquals("修复了一些问题", a.body);
         // 正文里没写【公告】标题，回退到去掉 Re 前缀的帖子标题
         assertEquals("哔哩终端公告", a.title);
+        // 缺【公告】标题行，不认作公告格式
+        assertFalse(a.formatValid);
+    }
+
+    @Test
+    public void rejectsOrdinaryPostsThatDoNotMatchAnnouncementFormat() {
+        // 白名单作者的普通回帖：有字段但缺「【公告】标题」和「公告编号」
+        HiwearAnnouncement noTitle = HiwearAnnouncementParser.parse(
+                6055L, "Re：公告帖", "【公告类型】版本更新\n\n大家好，今天更新了 1.6.2", 0L);
+        assertFalse(noTitle.formatValid);
+
+        // 有标题但没有公告编号
+        HiwearAnnouncement noNumber = HiwearAnnouncementParser.parse(
+                6055L, "", "【公告】临时通知\n\n今晚维护", 0L);
+        assertFalse(noNumber.formatValid);
+
+        // 只有编号，缺【公告】标题行
+        HiwearAnnouncement noMarker = HiwearAnnouncementParser.parse(
+                6055L, "", "随便聊聊\n\n公告编号：20261224-99", 0L);
+        assertFalse(noMarker.formatValid);
+
+        // 完整格式：半角冒号字段 + 【公告】标题行 + 公告编号
+        HiwearAnnouncement valid = HiwearAnnouncementParser.parse(6055L, "",
+                "【公告】版本更新\n【公告类型】: 版本更新\n公告编号: 20261224-02\n\n修复问题", 0L);
+        assertTrue(valid.formatValid);
     }
 
     @Test
@@ -108,6 +134,72 @@ public class HiwearAnnouncementParserTest {
         String raw = "【公告状态】已结束\n\n历史公告";
         HiwearAnnouncement a = HiwearAnnouncementParser.parse(6055L, "", raw, 0L);
         assertTrue(a.isEnded());
+    }
+
+    @Test
+    public void extractsDownloadableLinksAsAttachmentsAndIgnoresNormalLinks() {
+        String raw = "【公告】版本更新\n"
+                + "公告编号：20261224-05\n"
+                + "\n"
+                + "安装包：https://example.com/app.apk\n"
+                + "网盘：https://pan.baidu.com/s/abc123。\n"
+                + "[URL=https://example.com/pack.zip]压缩包[/URL]\n"
+                + "讨论帖：https://bbs.hiwear.net/threads/6055/\n"
+                + "截图：[IMG]https://example.com/shot.png[/IMG]";
+        HiwearAnnouncement a = HiwearAnnouncementParser.parse(6055L, "", raw, 0L);
+
+        assertTrue(a.formatValid);
+        java.util.List<String> urls = new java.util.ArrayList<>();
+        for (HiwearAnnouncement.Attachment att : a.attachments) urls.add(att.downloadUrl());
+        assertEquals(java.util.Arrays.asList(
+                "https://example.com/app.apk",
+                "https://pan.baidu.com/s/abc123",
+                "https://example.com/pack.zip",
+                "https://example.com/shot.png"), urls);
+        assertTrue(a.attachments.get(0).isLink);
+        assertEquals("app.apk", a.attachments.get(0).displayName());
+        assertEquals("pack.zip", a.attachments.get(2).displayName());
+        assertTrue(a.attachments.get(3).isImage);
+        // 普通论坛帖子链接不算附件
+        for (HiwearAnnouncement.Attachment att : a.attachments) {
+            assertFalse(att.downloadUrl().contains("/threads/"));
+        }
+    }
+
+    @Test
+    public void attachmentDownloadUrlPrefersApiUrlThenThumbnailThenId() {
+        HiwearAnnouncement.Attachment withUrl = new HiwearAnnouncement.Attachment();
+        withUrl.id = "1";
+        withUrl.url = "https://cdn.example.com/a.apk";
+        withUrl.thumbnailUrl = "https://cdn.example.com/t.jpg";
+        withUrl.isImage = true;
+        assertEquals("https://cdn.example.com/a.apk", withUrl.downloadUrl());
+
+        HiwearAnnouncement.Attachment image = new HiwearAnnouncement.Attachment();
+        image.id = "8856";
+        image.thumbnailUrl = "https://bbs.hiwear.net/data/attachments/8/x.jpg";
+        image.isImage = true;
+        assertEquals(image.thumbnailUrl, image.downloadUrl());
+
+        HiwearAnnouncement.Attachment file = new HiwearAnnouncement.Attachment();
+        file.id = "8857";
+        file.name = "4.8.apk";
+        file.size = 70107L;
+        assertEquals("https://bbs.hiwear.net/attachments/8857/", file.downloadUrl());
+        assertEquals("68.5 KB", file.displaySize());
+        assertEquals("", new HiwearAnnouncement.Attachment().downloadUrl());
+    }
+
+    @Test
+    public void detailTextListsAttachments() {
+        HiwearAnnouncement a = HiwearAnnouncementParser.parse(6055L, "", SAMPLE, 0L);
+        HiwearAnnouncement.Attachment att = new HiwearAnnouncement.Attachment();
+        att.name = "4.8.apk";
+        att.size = 70107L;
+        att.id = "8857";
+        a.attachments.add(att);
+        String text = a.toDetailText();
+        assertTrue(text.contains("附件：\n· 4.8.apk（68.5 KB）"));
     }
 
     @Test

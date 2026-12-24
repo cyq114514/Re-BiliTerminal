@@ -110,7 +110,8 @@ public final class HiwearAnnouncementApi {
                 announcement.postId = postId;
                 announcement.authorName = author;
                 announcement.floor = post.optInt("position", 0);
-                if (announcement.hasContent()) result.add(announcement);
+                appendPostAttachments(announcement, post.optJSONArray("attachments"));
+                if (announcement.formatValid && announcement.hasContent()) result.add(announcement);
             }
 
             start += posts.length();
@@ -137,6 +138,40 @@ public final class HiwearAnnouncementApi {
         List<HiwearAnnouncement> list = fetchAnnouncements(topicId);
         if (list.isEmpty()) throw new IOException("公告帖里没有可展示的公告");
         return list.get(0);
+    }
+
+    /** 把 getThread 返回的楼层附件并入公告（跳过已删除/无文件名且无地址的空项，并按地址去重）。 */
+    public static void appendPostAttachments(HiwearAnnouncement announcement, JSONArray array) {
+        if (announcement == null || array == null) return;
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item == null) continue;
+            HiwearAnnouncement.Attachment attachment = new HiwearAnnouncement.Attachment();
+            attachment.id = item.optString("id", "");
+            attachment.name = item.optString("fileName", "");
+            attachment.size = item.optLong("fileSize", 0L);
+            attachment.url = item.optString("url", "");
+            attachment.thumbnailUrl = item.optString("thumbnailUrl", "");
+            attachment.isImage = item.optBoolean("isImage", false);
+            String mime = item.optString("mimeType", "");
+            if (mime.startsWith("image/")) attachment.isImage = true;
+            if (attachment.downloadUrl().isEmpty() && attachment.name.isEmpty()) continue;
+            boolean duplicate = false;
+            for (HiwearAnnouncement.Attachment existing : announcement.attachments) {
+                if (existing == null) continue;
+                if (!attachment.id.isEmpty() && attachment.id.equals(existing.id)) {
+                    duplicate = true;
+                    break;
+                }
+                String a = existing.downloadUrl();
+                String b = attachment.downloadUrl();
+                if (!a.isEmpty() && a.equals(b)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) announcement.attachments.add(0, attachment);
+        }
     }
 
     /** 按发布时间倒序；时间相同按楼层倒序，保证新公告总在最前。 */

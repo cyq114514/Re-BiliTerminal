@@ -65,6 +65,9 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
         holder.name.setText(item.title == null || item.title.isEmpty() ? "公告" : item.title);
         holder.content.setText(preview(item.body));
         holder.info.setText(buildInfo(item));
+        String attachmentText = buildAttachmentInfo(item);
+        holder.attachmentInfo.setText(attachmentText);
+        holder.attachmentInfo.setVisibility(attachmentText.isEmpty() ? View.GONE : View.VISIBLE);
         holder.unread.setVisibility(readKeys.contains(item.readKey()) ? View.GONE : View.VISIBLE);
         holder.cardView.setOnClickListener(view -> {
             if (listener != null) listener.onAnnouncementClick(item);
@@ -82,6 +85,23 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
         while (text.contains("  ")) text = text.replace("  ", " ");
         if (text.length() <= PREVIEW_MAX_CHARS) return text;
         return text.substring(0, PREVIEW_MAX_CHARS) + "…";
+    }
+
+    private static String buildAttachmentInfo(HiwearAnnouncement item) {
+        if (item == null || item.attachments == null || item.attachments.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder("附件：");
+        int shown = 0;
+        for (HiwearAnnouncement.Attachment attachment : item.attachments) {
+            if (attachment == null) continue;
+            if (shown > 0) sb.append("、");
+            String size = attachment.displaySize();
+            sb.append(attachment.displayName());
+            if (!size.isEmpty()) sb.append("（").append(size).append("）");
+            shown++;
+            if (shown >= 2) break;
+        }
+        if (item.attachments.size() > shown) sb.append(" 等 ").append(item.attachments.size()).append(" 个");
+        return sb.toString();
     }
 
     private static String buildInfo(HiwearAnnouncement item) {
@@ -107,6 +127,7 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
         final TextView name;
         final TextView content;
         final TextView info;
+        final TextView attachmentInfo;
         final TextView unread;
         final MaterialCardView cardView;
 
@@ -116,6 +137,7 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
             name = itemView.findViewById(R.id.name);
             content = itemView.findViewById(R.id.content);
             info = itemView.findViewById(R.id.info);
+            attachmentInfo = itemView.findViewById(R.id.attachment_info);
             unread = itemView.findViewById(R.id.unread_tag);
         }
     }

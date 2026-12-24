@@ -19,6 +19,7 @@ public class HiwearAnnouncementManagerTest {
         a.number = number;
         a.status = status;
         a.body = body;
+        a.formatValid = true;
         return a;
     }
 
@@ -40,19 +41,27 @@ public class HiwearAnnouncementManagerTest {
     }
 
     @Test
-    public void throttlesByCheckIntervalAndRetryCooldown() {
-        long hour = 60 * 60 * 1000L;
-        // 从没查过：该查
-        assertTrue(HiwearAnnouncementManager.shouldCheck(NOW, 0L, 0L, false));
-        // 刚成功过：不查
-        assertFalse(HiwearAnnouncementManager.shouldCheck(NOW, NOW - hour, 0L, false));
-        // 距上次成功已过 6 小时：该查
-        assertTrue(HiwearAnnouncementManager.shouldCheck(NOW, NOW - 7 * hour, 0L, false));
-        // 上次失败还在 30 分钟冷却内：不查
-        assertFalse(HiwearAnnouncementManager.shouldCheck(NOW, 0L, NOW - 10 * 60 * 1000L, false));
-        // 冷却结束：重试
-        assertTrue(HiwearAnnouncementManager.shouldCheck(NOW, 0L, NOW - 31 * 60 * 1000L, false));
-        // 有请求在飞：不查
-        assertFalse(HiwearAnnouncementManager.shouldCheck(NOW, 0L, 0L, true));
+    public void promptsOnlyLatestAnnouncementAndNeverOlderOnes() {
+        HiwearAnnouncement latest = announcement("20261224-02", "有效", "新公告");
+        HiwearAnnouncement older = announcement("20261224-01", "有效", "旧公告");
+        java.util.Set<String> none = java.util.Collections.emptySet();
+        java.util.Set<String> latestRead = java.util.Collections.singleton("n:20261224-02");
+
+        // 最新未读：只弹最新这一条
+        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(
+                java.util.Arrays.asList(latest, older), none) == latest);
+        // 最新已读：不再回头弹更早的未读公告
+        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(
+                java.util.Arrays.asList(latest, older), latestRead) == null);
+        // 最新已结束：不回退到旧的
+        HiwearAnnouncement endedLatest = announcement("20261224-03", "已结束", "已结束");
+        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(
+                java.util.Arrays.asList(endedLatest, older), none) == null);
+        // 非公告格式 / 空列表：不弹
+        HiwearAnnouncement invalid = announcement("20261224-04", "有效", "正文");
+        invalid.formatValid = false;
+        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(
+                java.util.Arrays.asList(invalid, older), none) == null);
+        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(null, none) == null);
     }
 }

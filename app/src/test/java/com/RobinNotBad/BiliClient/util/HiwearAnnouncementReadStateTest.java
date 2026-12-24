@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 
 import androidx.test.core.app.ApplicationProvider;
 
+import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 
 import org.junit.Before;
@@ -57,6 +58,28 @@ public class HiwearAnnouncementReadStateTest {
         // 旧版本只存单个已读键，升级后应继续视为已读
         SharedPreferencesUtil.putString(HiwearAnnouncementManager.KEY_READ_KEY, "n:legacy-01");
         assertTrue(HiwearAnnouncementManager.readKeys().contains("n:legacy-01"));
+    }
+
+    @Test
+    public void mergesThreadAttachmentsFromJsonForGuestResponse() throws Exception {
+        HiwearAnnouncement announcement = announcement("20261224-01", "正文");
+        org.json.JSONArray array = new org.json.JSONArray(
+                "[{\"id\":\"8857\",\"fileName\":\"4.8.apk\",\"fileSize\":70107,"
+                        + "\"mimeType\":\"\",\"url\":\"\",\"thumbnailUrl\":null,"
+                        + "\"isImage\":false}]");
+        HiwearAnnouncementApi.appendPostAttachments(announcement, array);
+
+        assertEquals(1, announcement.attachments.size());
+        HiwearAnnouncement.Attachment att = announcement.attachments.get(0);
+        assertEquals("8857", att.id);
+        assertEquals("4.8.apk", att.displayName());
+        assertEquals(70107L, att.size);
+        assertEquals("https://bbs.hiwear.net/attachments/8857/", att.downloadUrl());
+        assertFalse(att.isLink);
+
+        // 重复合并同一附件不产生副本
+        HiwearAnnouncementApi.appendPostAttachments(announcement, array);
+        assertEquals(1, announcement.attachments.size());
     }
 
     @Test

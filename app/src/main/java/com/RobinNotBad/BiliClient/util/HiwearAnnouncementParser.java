@@ -2,8 +2,13 @@ package com.RobinNotBad.BiliClient.util;
 
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 
+import java.io.UnsupportedEncodingException;
+import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -47,6 +52,24 @@ public final class HiwearAnnouncementParser {
             "(?i)\\[/?(?:b|i|u|s|color|size|font|center|left|right|quote|list|code|indent|spoiler|hr|url|img|media|attach|highlight)(?:=[^\\]]*)?\\]");
     private static final Pattern BBCODE_IMG = Pattern.compile("(?i)\\[img(?:=[^\\]]*)?].*?\\[/img\\]");
 
+    /**
+     * 按出现顺序匹配链接：BBCode 的 [URL]https://...[/URL]、[URL=https://...]文字[/URL]，
+     * 或正文里直接写的裸 http(s) 地址。
+     */
+    private static final Pattern ANY_URL = Pattern.compile(
+            "(?i)\\[url(?:=([^\\]]+))?\\](.*?)\\[/url\\]|https?://[^\\s\\[\\]<>\"']+");
+    /** 常见可下载文件后缀。 */
+    private static final Pattern FILE_EXT = Pattern.compile(
+            "(?i).*\\.(apk|apks|xapk|zip|7z|rar|tar|gz|pdf|txt|md|epub|doc|docx|xls|xlsx|ppt|pptx|"
+                    + "jpg|jpeg|png|gif|webp|bmp|mp3|wav|flac|mp4|mkv|webm)$");
+    /** 常见网盘/发布页域名：链接本身没有文件后缀，按下载链接处理。 */
+    private static final String[] DOWNLOAD_HOSTS = {
+            "pan.baidu.com", "lanzou", "123pan.com", "cloud.189.cn", "aliyundrive.com", "alipan.com",
+            "drive.google.com", "mega.nz", "objects.githubusercontent.com", "github.com", "gitee.com",
+            "bbs.hiwear.net"
+    };
+    private static final int MAX_LINKS = 8;
+
     public static HiwearAnnouncement parse(long topicId, String topicTitle, String rawContent, long timestamp) {
         HiwearAnnouncement announcement = new HiwearAnnouncement();
         announcement.topicId = topicId;
@@ -58,6 +81,7 @@ public final class HiwearAnnouncementParser {
 
         List<String> bodyLines = new ArrayList<>();
         boolean titleSeen = false;
+        boolean titleMarkerSeen = false;
         for (int i = start; i < lines.length; i++) {
             String line = stripBbCode(lines[i]).trim();
             if (line.isEmpty()) {
@@ -69,6 +93,7 @@ public final class HiwearAnnouncementParser {
                 if (titleMatcher.matches()) {
                     announcement.title = titleMatcher.group(1).trim();
                     titleSeen = true;
+                    titleMarkerSeen = true;
                     continue;
                 }
                 titleSeen = true;
@@ -87,7 +112,11 @@ public final class HiwearAnnouncementParser {
         }
 
         announcement.body = joinBody(bodyLines);
+        appendLinkAttachments(announcement, rawContent);
         if (announcement.title.isEmpty()) announcement.title = cleanTopicTitle(topicTitle);
+        // 只有同时带「【公告】标题」和「公告编号」的帖子才认作公告，其他帖子（含白名单作者的普通回帖）一律忽略
+        announcement.formatValid = titleMarkerSeen
+                && announcement.number != null && !announcement.number.isEmpty();
         return announcement;
     }
 
@@ -168,6 +197,113 @@ public final class HiwearAnnouncementParser {
             sb.append(line);
         }
         return sb.toString();
+    }
+
+    /**
+     * 把正文里提取出的链接作为附件追加到公告上（仅保留可下载的文件链接与网盘分享链接），
+     * 与已有的 HiWear 楼层附件按下载地址去重。
+     */
+    static void appendLinkAttachments(HiwearAnnouncement announcement, String rawContent) {
+        if (announcement == null || rawContent == null || rawContent.isEmpty()) return;
+        Set<String> existing = new LinkedHashSet<>();
+        for (HiwearAnnouncement.Attachment attachment : announcement.attachments) {
+            if (attachment == null) continue;
+            String key = attachment.downloadUrl();
+            if (!key.isEmpty()) existing.add(key);
+        }
+        for (String url : extractUrls(rawContent)) {
+            if (existing.contains(url)) continue;
+            if (!looksDownloadable(url)) continue;
+            HiwearAnnouncement.Attachment attachment = new HiwearAnnouncement.Attachment();
+            attachment.isLink = true;
+            attachment.url = url;
+            attachment.name = linkFileName(url);
+            attachment.isImage = hasImageExtension(url);
+            announcement.attachments.add(attachment);
+            existing.add(url);
+            if (announcement.attachments.size() >= MAX_LINKS) break;
+        }
+    }
+
+    /** 从 BBCode 与裸文本里按出现顺序提取 http(s) 链接（去重、去掉尾部标点）。 */
+    static List<String> extractUrls(String rawContent) {
+        List<String> result = new ArrayList<>();
+        if (rawContent == null) return result;
+        Matcher matcher = ANY_URL.matcher(rawContent);
+        while (matcher.find()) {
+            String url = matcher.group();
+            if (matcher.group(1) != null || matcher.group(2) != null) {
+                String attr = matcher.group(1);
+                url = (attr != null && !attr.trim().isEmpty()) ? attr : matcher.group(2);
+            }
+            addCleanUrl(result, url);
+        }
+        return result;
+    }
+
+    private static void addCleanUrl(List<String> result, String candidate) {
+        if (candidate == null) return;
+        String url = candidate.trim();
+        while (url.endsWith(".") || url.endsWith(",") || url.endsWith(";") || url.endsWith(")")
+                || url.endsWith("。") || url.endsWith("，") || url.endsWith("）") || url.endsWith("】")) {
+            url = url.substring(0, url.length() - 1);
+        }
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+        if (!result.contains(url)) result.add(url);
+    }
+
+    /** 是否像可下载链接：常见文件后缀，或命中附件/网盘/代码托管站点。 */
+    static boolean looksDownloadable(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase(Locale.ROOT);
+        String path = stripQuery(lower);
+        if (FILE_EXT.matcher(path).matches()) return true;
+        String host = hostOf(lower);
+        for (String allowed : DOWNLOAD_HOSTS) {
+            if (host.equals(allowed) || host.endsWith("." + allowed) || host.contains(allowed)) {
+                if (allowed.equals("bbs.hiwear.net")) return lower.contains("/attachments/");
+                if (allowed.equals("github.com") || allowed.equals("gitee.com")) {
+                    return lower.contains("/releases/") || FILE_EXT.matcher(path).matches();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasImageExtension(String url) {
+        String path = stripQuery(url.toLowerCase(Locale.ROOT));
+        return path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".png")
+                || path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".bmp");
+    }
+
+    private static String linkFileName(String url) {
+        String path = stripQuery(url);
+        int slash = path.lastIndexOf('/');
+        String tail = slash >= 0 ? path.substring(slash + 1) : path;
+        try {
+            tail = URLDecoder.decode(tail, "UTF-8");
+        } catch (UnsupportedEncodingException | IllegalArgumentException ignored) {
+        }
+        if (!tail.isEmpty()) return tail;
+        String host = hostOf(url);
+        return host.isEmpty() ? url : host + " 链接";
+    }
+
+    private static String stripQuery(String url) {
+        int cut = url.length();
+        int q = url.indexOf('?');
+        if (q >= 0) cut = Math.min(cut, q);
+        int hash = url.indexOf('#');
+        if (hash >= 0) cut = Math.min(cut, hash);
+        return url.substring(0, cut);
+    }
+
+    private static String hostOf(String url) {
+        int scheme = url.indexOf("://");
+        String rest = scheme >= 0 ? url.substring(scheme + 3) : url;
+        int slash = rest.indexOf('/');
+        return slash >= 0 ? rest.substring(0, slash) : rest;
     }
 
     /** 剥掉 BBCode 标签，换成可读文本。 */
