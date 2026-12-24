@@ -75,6 +75,11 @@ run_suite() {
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
+for shape in square round; do
+    file="menu-media-${shape}-180.png"
+    adb pull "/sdcard/Android/data/$app/files/ui-shots/$file" "legacy-evidence/$file"
+    test -s "legacy-evidence/$file"
+done
 run_suite codename 100
 run_suite codename 180
 printf 'API %s: Search resources, unread bubble and palette; About → Vinland → back at 1.0× and 1.8×. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"

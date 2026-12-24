@@ -713,8 +713,9 @@ public class MenuActivity extends BaseActivity {
             case "bangumi":
                 return R.drawable.icon_bangumi;
             case "movie":
+                return R.drawable.icon_menu_media_film;
             case "short_video":
-                return R.drawable.icon_play_16;
+                return R.drawable.icon_menu_media_short;
             case "popular":
                 return R.drawable.icon_fire;
             case "hotsearch":
@@ -732,7 +733,7 @@ public class MenuActivity extends BaseActivity {
             case "dynamic":
                 return R.drawable.icon_followings;
             case "follow_videos":
-                return R.drawable.icon_play_16;
+                return R.drawable.icon_menu_media_follow;
             case "myspace":
             case "login":
                 return R.drawable.icon_person;

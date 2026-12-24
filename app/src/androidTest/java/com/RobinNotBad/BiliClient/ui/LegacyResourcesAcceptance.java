@@ -101,6 +101,8 @@ final class LegacyResourcesAcceptance {
             }
         });
         if (failure[0] != null) throw new AssertionError(failure[0]);
+        MenuMediaGlyphContract.run(runner, false);
+        MenuMediaGlyphContract.run(runner, true);
     }
 
     private static void checkIcon(ImageView image, String name) {

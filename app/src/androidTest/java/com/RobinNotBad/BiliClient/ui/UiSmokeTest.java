@@ -211,6 +211,12 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         MenuBadgeRefreshTest.verifyOpenMenu(true);
     }
 
+    @Test(timeout = 90000)
+    public void menuMediaGlyphsAreDistinctAndNavigate() {
+        MenuMediaGlyphContract.run(InstrumentationRegistry.getInstrumentation(),
+                context.getResources().getConfiguration().isScreenRound());
+    }
+
     @Test(timeout = 180000)
     public void menuPage() {
         smokePage("menu", MenuActivity.class, new Intent(context, MenuActivity.class));
