@@ -33,7 +33,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:alpha="0.9"
-            android:textSize="11sp" />
+            android:textColor="#FFCCCCCC"
+            android:lineSpacingExtra="1dp"
+            android:textSize="@dimen/setting_caption_size" />
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

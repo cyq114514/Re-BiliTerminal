@@ -69,6 +69,18 @@ public class SearchActivity extends InstanceActivity {
     ViewPager viewPager;
     EditText keywordInput;
     private ConstraintLayout searchBar;
+    private final ThemeManager.OnThemeChangedListener searchColors = this::applySearchColors;
+
+    private void applySearchColors() {
+        if (searchBar == null || !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)) return;
+        android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+        float density = getResources().getDisplayMetrics().density;
+        int surface = androidx.core.graphics.ColorUtils.blendARGB(0xff121212, ThemeManager.getSecondary(), 0.12f);
+        pill.setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(surface, 0xc0));
+        pill.setCornerRadius(1000 * density);
+        pill.setStroke(Math.max(1, Math.round(density * 0.5f)), ThemeManager.getPrimaryBorder());
+        searchBar.setBackground(pill);
+    }
     /** 搜索框 + 类别页签的头部容器：收起/展开动画整体作用在它身上，页签才不会单独留在顶上 */
     private View searchHeader;
     /** 头部收起后会被量成 0 高，展开动画要用收起前的高度，这里缓存一份 */
@@ -171,6 +183,8 @@ public class SearchActivity extends InstanceActivity {
             View searchBtn = findViewById(R.id.search);
             keywordInput = findViewById(R.id.keywordInput);
             searchBar = findViewById(R.id.searchbar);
+            ThemeManager.addListener(searchColors);
+            applySearchColors();
             searchHeader = findViewById(R.id.search_header);
             View.OnLayoutChangeListener fitRoundRow = (v, l, t, r, b, ol, ot, or, ob) ->
                     fitRoundSearchRow();
@@ -1168,6 +1182,7 @@ public class SearchActivity extends InstanceActivity {
 
     @Override
     protected void onDestroy() {
+        ThemeManager.removeListener(searchColors);
         super.onDestroy();
         //清掉搜索建议/延迟显隐的 Handler 任务：页面销毁后任务残留会触碰已销毁 View
         if (handler != null) handler.removeCallbacksAndMessages(null);
