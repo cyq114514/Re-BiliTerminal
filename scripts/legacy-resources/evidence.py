@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 
@@ -39,6 +40,57 @@ def subject(folder, env, event, sha, raw):
             "apks": {n: apk_hash(folder / n) for n in ("app-debug.apk", "app-debug-androidTest.apk")}}
 
 
+def qookie_progress(lines, result_index, suite):
+    """Only the legacy resource runner emits the fixed Qookie evidence sequence."""
+    status = "INSTRUMENTATION_STATUS: stream="
+    marker = status + "QOOKIE_"
+    receipts = []
+    paired = []
+    for index, line in enumerate(lines):
+        if not line.startswith("INSTRUMENTATION_STATUS_CODE:"):
+            continue
+        if line == "INSTRUMENTATION_STATUS_CODE: 0":
+            continue
+        check(suite == "legacy-resources" and line == "INSTRUMENTATION_STATUS_CODE: 2" and
+              0 < index < result_index and lines[index - 1].startswith(marker), "unexpected progress code")
+        paired.append(index - 1)
+        receipts.append(lines[index - 1][len(status):])
+    check(paired == [i for i, line in enumerate(lines) if line.startswith(marker)],
+          "unpaired Qookie progress receipt")
+    if suite != "legacy-resources":
+        return
+
+    # The order is the order of actual layout/resolution/style cases, not just a
+    # count that could be satisfied by repeating a single easy case.
+    expected = []
+    for dpi in (160, 288):
+        for width in (240, 320):
+            stem = f"qookie-{width}x240-{dpi}"
+            for orbit in (135, 148, 150):
+                expected.append(("hud", f"QOOKIE_HUD_PRE_DRAW {stem} orbit={orbit}.0"))
+            for style in ("wheel", "fan"):
+                for ring, rotation in ((102, 0), (113, 0), (113, 1)):
+                    expected.append(("names", f"QOOKIE_NAMES {stem} style={style} ring={ring}.0 rotation={rotation} labelSp=18.0"))
+                if width == 240 and dpi == 288:
+                    expected.append(("names", f"QOOKIE_NAMES {stem} style={style} ring=113.0 rotation=0 labelSp=10.0"))
+
+    check(len(receipts) == len(expected) == 38, "missing/extra Qookie progress receipts")
+    decimal = r"(\d+(?:\.\d+)?)"
+    for receipt, (kind, prefix) in zip(receipts, expected):
+        if kind == "hud":
+            m = re.fullmatch(re.escape(prefix) +
+                             r" calls=(\d+) progressScrollX=(-?\d+) onlineScrollX=(-?\d+) visibleGlyphRegions=28", receipt)
+            check(m is not None and int(m[1]) >= 1 and
+                  all(-2**31 <= int(m[i]) < 2**31 for i in (2, 3)),
+                  "invalid or out-of-order HUD pre-draw receipt")
+        else:
+            m = re.fullmatch(re.escape(prefix) + r" minGlyph=" + decimal + "x" + decimal +
+                             r" stacked=(\d+) badges=" + decimal + "," + decimal + r" glyphs=16", receipt)
+            check(m is not None and 8.99 <= float(m[1]) <= 240 and 10.99 <= float(m[2]) <= 240 and
+                  0 <= int(m[3]) <= 8 and all(8 <= float(m[i]) <= 120 for i in (4, 5)),
+                  "invalid or out-of-order wheel name receipt")
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
     check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")),
@@ -55,8 +107,7 @@ def verify_result(text, api, suite, scale):
     bad = ("INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED", "FAILURES!!!", "FAIL:",
            "Process crashed", "INSTRUMENTATION_STATUS: stack=", "INSTRUMENTATION_STATUS: Error=")
     check(not any(fragment in text for fragment in bad), "instrumentation reported a failure")
-    check(all(line == "INSTRUMENTATION_STATUS_CODE: 0" for line in lines
-              if line.startswith("INSTRUMENTATION_STATUS_CODE:")), "unexpected progress code")
+    qookie_progress(lines, lines.index(results[0]), suite)
     if suite == "codename":
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"
@@ -68,6 +119,29 @@ def screenshot(encoded):
     check(data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and
               len(data) >= 45 and min(int.from_bytes(data[i:i + 4], "big") for i in (16, 20)) > 0
               and data.endswith(b"\0\0\0\0IEND\xaeB`\x82"), "missing or incomplete PNG screenshot")
+    # Validate the complete transport, not only the signature and trailer. This
+    # does not alter the original pixels or replace the device-side glyph checks.
+    offset = 8
+    saw_idat = saw_end = False
+    while offset < len(data):
+        check(offset + 12 <= len(data), "truncated PNG chunk")
+        size = int.from_bytes(data[offset:offset + 4], "big")
+        tag = data[offset + 4:offset + 8]
+        end = offset + 8 + size
+        check(end + 4 <= len(data) and
+              zlib.crc32(data[offset + 4:end]) == int.from_bytes(data[end:end + 4], "big"),
+              "truncated/corrupt PNG chunk")
+        if offset == 8:
+            check(tag == b"IHDR" and size == 13, "invalid PNG header")
+        elif tag == b"IHDR":
+            raise ValueError("repeated PNG header")
+        elif tag == b"IDAT":
+            saw_idat |= size > 0
+        elif tag == b"IEND":
+            check(size == 0 and end + 4 == len(data), "invalid PNG end")
+            saw_end = True
+        offset = end + 4
+    check(saw_idat and saw_end, "missing PNG image data/end")
     return data
 
 

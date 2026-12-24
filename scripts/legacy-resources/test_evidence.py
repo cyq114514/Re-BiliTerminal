@@ -6,10 +6,35 @@ from evidence import screenshot, subject, verify_result
 
 class LegacyEvidence(unittest.TestCase):
     @staticmethod
+    def qookie_receipts():
+        # Literal independent case ordering and representative measurements, not
+        # generated from the parser's own expected list.
+        lines = []
+
+        def emit(message):
+            lines.append("INSTRUMENTATION_STATUS: stream=" + message + "\nINSTRUMENTATION_STATUS_CODE: 2\n")
+
+        for stem in ("qookie-240x240-160", "qookie-320x240-160", "qookie-240x240-288", "qookie-320x240-288"):
+            for orbit in ("135.0", "148.0", "150.0"):
+                emit(f"QOOKIE_HUD_PRE_DRAW {stem} orbit={orbit} calls=1 progressScrollX=524238 onlineScrollX=0 visibleGlyphRegions=28")
+            for style in ("wheel", "fan"):
+                cases = [("102.0", 0, "18.0"), ("113.0", 0, "18.0"), ("113.0", 1, "18.0")]
+                if stem == "qookie-240x240-288":
+                    cases.append(("113.0", 0, "10.0"))
+                for ring, rotation, label in cases:
+                    emit(f"QOOKIE_NAMES {stem} style={style} ring={ring} rotation={rotation} labelSp={label} "
+                         "minGlyph=10.567968x11.421876 stacked=2 badges=15.4455185,15.445541 glyphs=16")
+        return lines
+
+    @staticmethod
     def transcript(suite="codename", api="19", scale="100"):
         frames = "".join("INSTRUMENTATION_STATUS: stream=\nCODENAME codename-" + scale + " captured " + page +
                          "\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for page in ["about", "page", "page-bottom"])
-        return (frames if suite == "codename" else "") + "INSTRUMENTATION_RESULT: stream=PASS " + suite.replace("-", " ") + \
+        if suite == "legacy-resources":
+            frames = "".join(LegacyEvidence.qookie_receipts())
+        elif suite != "codename":
+            frames = ""
+        return frames + "INSTRUMENTATION_RESULT: stream=PASS " + suite.replace("-", " ") + \
                " SDK " + api + "\nINSTRUMENTATION_CODE: -1\n"
 
     def test_receipts(self):
@@ -30,6 +55,45 @@ class LegacyEvidence(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify_result(bad, "19", "codename", "100")
 
+    def test_qookie_progress_is_complete_and_exclusive_to_legacy_resources(self):
+        receipts = self.qookie_receipts()
+        good = self.transcript("legacy-resources")
+        terminal = self.transcript("menu-glyphs").replace("menu glyphs", "legacy resources")
+        self.assertEqual(len(receipts), 38)
+        self.assertEqual(good, "".join(receipts) + terminal)
+        # Match the device's 0.01px floating-point allowance at the same
+        # physical glyph threshold, rather than reject an honest boundary value.
+        verify_result(good.replace("10.567968x11.421876", "8.99x10.99", 1),
+                      "19", "legacy-resources", "100")
+        swapped = "".join([receipts[1], receipts[0], *receipts[2:]]) + terminal
+        for bad in (terminal, good.replace(receipts[0], "", 1), good.replace(receipts[-1], "", 1),
+                    good.replace(receipts[0], receipts[0] * 2, 1), swapped,
+                    good.replace(receipts[0], receipts[1], 1),
+                    good.replace("calls=1", "calls=0", 1), good.replace("visibleGlyphRegions=28", "visibleGlyphRegions=27", 1),
+                    good.replace("progressScrollX=524238", "progressScrollX=NaN", 1),
+                    good.replace("minGlyph=10.567968", "minGlyph=8.9", 1),
+                    good.replace("x11.421876", "x10.9", 1), good.replace("x11.421876", "xInfinity", 1),
+                    good.replace("stacked=2", "stacked=9", 1), good.replace("glyphs=16", "glyphs=15", 1),
+                    good.replace("badges=15.4455185,15.445541", "badges=7,15.445541", 1),
+                    good.replace("QOOKIE_NAMES", "QOOKIE_UNKNOWN", 1),
+                    good.replace("labelSp=10.0", "labelSp=18.0", 1),
+                    good.replace("INSTRUMENTATION_STATUS_CODE: 2", "INSTRUMENTATION_STATUS_CODE: 0", 1),
+                    good.replace("INSTRUMENTATION_STATUS_CODE: 2", "INSTRUMENTATION_STATUS_CODE: -2", 1),
+                    good.replace("INSTRUMENTATION_STATUS_CODE: 2", "", 1),
+                    good.replace(receipts[0], "INSTRUMENTATION_STATUS: stream=unrelated\nINSTRUMENTATION_STATUS_CODE: 2\n", 1),
+                    good.replace(receipts[0], "", 1).replace("INSTRUMENTATION_CODE: -1", receipts[0] + "INSTRUMENTATION_CODE: -1"),
+                    good.replace("INSTRUMENTATION_CODE: -1", "INSTRUMENTATION_CODE: 0"),
+                    good + "INSTRUMENTATION_CODE: -1\n", good + "Process crashed"):
+            with self.subTest(output=bad[:100]), self.assertRaises(ValueError):
+                verify_result(bad, "19", "legacy-resources", "100")
+        for suite, scale in (("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")):
+            normal = self.transcript(suite, scale=scale)
+            with self.subTest(suite=suite, scale=scale), self.assertRaises(ValueError):
+                verify_result(receipts[0] + normal, "19", suite, scale)
+            with self.subTest(suite=suite, scale=scale, orphan=True), self.assertRaises(ValueError):
+                verify_result(receipts[0].replace("INSTRUMENTATION_STATUS_CODE: 2", "INSTRUMENTATION_STATUS_CODE: 0") + normal,
+                              "19", suite, scale)
+
     def test_screenshot_transport_rejects_missing_or_incomplete_png(self):
         import base64
         import struct
@@ -43,8 +107,13 @@ class LegacyEvidence(unittest.TestCase):
                  chunk(b"IDAT", zlib.compress(b"\x00\x12\x34\x56")) +
                  chunk(b"IEND", b""))
         self.assertEqual(screenshot(base64.b64encode(frame)), frame)
+        corrupt = bytearray(frame)
+        corrupt[42] ^= 0x80
+        no_pixels = frame[:33] + chunk(b"IEND", b"")
+        duplicate_header = frame[:33] + frame[8:]
         for value in (b"", b"ADB error", base64.b64encode(frame[:-5]),
-                      base64.b64encode(b"not a PNG")):
+                      base64.b64encode(b"not a PNG"), base64.b64encode(corrupt),
+                      base64.b64encode(no_pixels), base64.b64encode(duplicate_header)):
             with self.subTest(encoded=value), self.assertRaises(ValueError):
                 screenshot(value)
 

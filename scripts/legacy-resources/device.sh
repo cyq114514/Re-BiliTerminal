@@ -38,8 +38,16 @@ pid=$!
 # Use the debuggable synthetic APK's own storage, not an external volume.
 copy_menu_shot() {
     local shot=$1 directory=${2:-menu-glyphs}
-    timeout 12 adb shell run-as "$app" cat "files/$directory/$shot.b64" \
+    timeout 12 adb shell run-as "$app" cat "files/$directory/$shot.b64" </dev/null \
         | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$shot"
+}
+# Old ADB can return zero for a remote error. Only an explicit file-test witness
+# from the same fixed, private fixture directory permits optional failure copying.
+has_menu_shot() {
+    local shot=$1 directory=$2 path listing
+    path="files/$directory/$shot.b64"
+    listing=$(timeout 5 adb shell "run-as '$app' sh -c 'if [ -f \"$path\" ]; then echo LEGACY_EVIDENCE_PRESENT; fi'" </dev/null 2>/dev/null | tr -d '\r') &&
+        [[ "$listing" == LEGACY_EVIDENCE_PRESENT ]]
 }
 # Names are fixed test-owned output paths. Keep the original status on failure.
 qookie_shots() {
@@ -58,17 +66,17 @@ cleanup() {
     rc=$?
     trap - EXIT
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
-        while IFS= read -r shot; do
-            if timeout 5 adb shell run-as "$app" ls "files/qookie-geometry/$shot.b64" >/dev/null 2>&1; then
+        while IFS= read -r -u 3 shot; do
+            if has_menu_shot "$shot" qookie-geometry; then
                 copy_menu_shot "$shot" qookie-geometry || printf 'Qookie diagnostic image could not be copied: %s\n' "$shot" >&2
             fi
-        done < <(qookie_shots; printf 'qookie-attach-failure.png\n')
+        done 3< <(qookie_shots; printf 'qookie-attach-failure.png\n')
     fi
     # Optional diagnostic only: the test writes this on a clean emulator only when
     # the active window belongs to the synthetic app. Never hide the original exit.
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         local shot="menu-media-readiness-failure.png"
-        if timeout 5 adb shell run-as "$app" ls "files/menu-glyphs/$shot.b64" >/dev/null 2>&1; then
+        if has_menu_shot "$shot" menu-glyphs; then
             if ! copy_menu_shot "$shot"; then
                 printf 'Readiness screenshot could not be copied.\n' >&2
             fi
@@ -77,9 +85,9 @@ cleanup() {
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         for phase in 100 180; do
             local diagnostic="codename-$phase-readiness-failure.png"
-            if timeout 5 adb shell run-as "$app" ls "files/settings-acceptance/$diagnostic.b64" >/dev/null 2>&1; then
-                timeout 10 adb shell run-as "$app" cat "files/settings-acceptance/$diagnostic.b64" \
-                    | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$diagnostic" || :
+            if has_menu_shot "$diagnostic" settings-acceptance; then
+                copy_menu_shot "$diagnostic" settings-acceptance ||
+                    printf 'Codename diagnostic image could not be copied: %s\n' "$diagnostic" >&2
             fi
         done
     fi
