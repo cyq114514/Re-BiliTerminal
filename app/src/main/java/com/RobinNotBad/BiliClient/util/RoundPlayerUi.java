@@ -76,6 +76,9 @@ public final class RoundPlayerUi {
     /** 歌词页手指滑动：每滚过 24dp 推进/回退一行，不足一行的位移留到下一次事件 */
     public static final float LYRIC_SWIPE_STEP_DP = 24f;
 
+    /** 圆屏播放页封面旋转一圈的时长：匀速慢转，暂停/恢复保留当前角度 */
+    public static final long COVER_SPIN_MS = 12000L;
+
     /**
      * 圆屏歌词页手指竖直滑动的行数累积器（纯逻辑，便于单测）。
      *
