@@ -14,6 +14,7 @@ import com.RobinNotBad.BiliClient.activity.announcement.AnnouncementTextZoom;
 import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementViews;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.google.android.material.card.MaterialCardView;
 
@@ -70,6 +71,11 @@ public class ShowTextActivity extends BaseActivity {
         textView.setText(content);
         StringUtil.setCopy(textView);
         textZoom = new AnnouncementTextZoom(textView);
+        // 与列表页一致的上下内缩：首尾内容可滚进圆屏安全区，末行按钮不被边缘裁掉
+        View detailScroll = findViewById(R.id.detail_scroll);
+        if (detailScroll instanceof android.view.ViewGroup) {
+            ScreenCenterScroll.applyDetailScrollView((android.view.ViewGroup) detailScroll);
+        }
 
         bindAnnouncementActions();
     }
