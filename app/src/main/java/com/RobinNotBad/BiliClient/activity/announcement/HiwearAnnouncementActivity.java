@@ -10,8 +10,10 @@ import com.RobinNotBad.BiliClient.activity.base.RefreshMainActivity;
 import com.RobinNotBad.BiliClient.adapter.HiwearAnnouncementAdapter;
 import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager;
+import com.RobinNotBad.BiliClient.util.HiwearAuth;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -58,6 +60,20 @@ public class HiwearAnnouncementActivity extends RefreshMainActivity {
         setAdapter(adapter);
         setOnRefreshListener(this::loadAnnouncements);
         loadAnnouncements();
+        maybePromptHiwearLogin();
+    }
+
+    /** 第一次进入公告页时弹窗询问是否登录 HiWear（只问一次，选「暂不」也不再重复打扰）。 */
+    private void maybePromptHiwearLogin() {
+        if (!HiwearAuth.shouldPromptLoginOnFirstVisit()) return;
+        HiwearAuth.markLoginPromptShown();
+        new AdaptiveDialog.Builder(this)
+                .setTitle("登录 HiWear")
+                .setMessage("登录 HiWear 后可以给公告点赞，还能下载需要账号权限的附件。是否现在登录？")
+                .setPositiveButton("去登录", (dialog, which) ->
+                        startActivity(new Intent(this, HiwearProfileActivity.class)))
+                .setNegativeButton("暂不", null)
+                .show();
     }
 
     @Override

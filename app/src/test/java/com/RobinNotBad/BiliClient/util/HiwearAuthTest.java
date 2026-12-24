@@ -89,6 +89,26 @@ public class HiwearAuthTest {
         assertFalse(HiwearLikeStore.isLiked(34807L, false));
     }
 
+    @Test
+    public void firstVisitLoginPromptShowsOnceOnly() {
+        // 未登录且从未询问过 -> 首次进入公告页要问
+        assertTrue(HiwearAuth.shouldPromptLoginOnFirstVisit());
+        HiwearAuth.markLoginPromptShown();
+        assertFalse(HiwearAuth.shouldPromptLoginOnFirstVisit());
+
+        // 已登录时无论是否问过都不弹
+        SharedPreferencesUtil.putBoolean(HiwearAuth.KEY_LOGIN_PROMPT_SHOWN, false);
+        assertTrue(HiwearAuth.shouldPromptLoginOnFirstVisit());
+        HiwearAuth.saveSession("qcumber100", "6339");
+        saveSessionCookie();
+        assertFalse(HiwearAuth.shouldPromptLoginOnFirstVisit());
+
+        // 退出登录也不会重置「已经问过」
+        HiwearAuth.clearSession();
+        SharedPreferencesUtil.putBoolean(HiwearAuth.KEY_LOGIN_PROMPT_SHOWN, true);
+        assertFalse(HiwearAuth.shouldPromptLoginOnFirstVisit());
+    }
+
     private void saveSessionCookie() {
         Cookie cookie = new Cookie.Builder()
                 .name("xf_user")

@@ -30,6 +30,16 @@ public final class HiwearAnnouncementViews {
 
     public static void bind(final Activity activity, final LinearLayout container,
                             final HiwearAnnouncement announcement) {
+        bind(activity, container, announcement, null);
+    }
+
+    /**
+     * 绑定公告动作区；{@code zoom} 非空时在按钮区补一行「缩小文字 / 放大文字」，
+     * 手表上两指捏合不好操作，用点按也能调整正文大小。
+     */
+    public static void bind(final Activity activity, final LinearLayout container,
+                            final HiwearAnnouncement announcement,
+                            final AnnouncementTextZoom zoom) {
         if (activity == null || container == null) return;
         container.removeAllViews();
         if (announcement == null) {
@@ -49,7 +59,47 @@ public final class HiwearAnnouncementViews {
             container.addView(originalButton);
         }
 
+        if (zoom != null) appendZoomButtons(activity, container, zoom);
         HiwearAttachmentViews.append(activity, container, announcement.attachments);
+    }
+
+    /** 一行两个按钮：缩小 / 放大正文字号，点一下调一档（10%）。 */
+    private static void appendZoomButtons(final Activity activity, final LinearLayout container,
+                                          final AnnouncementTextZoom zoom) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = Math.round(2 * activity.getResources().getDisplayMetrics().density);
+        row.setLayoutParams(rowLp);
+
+        final MaterialButton zoomOut = createZoomButton(activity, "缩小文字");
+        zoomOut.setOnClickListener(v -> zoom.zoomOut());
+        LinearLayout.LayoutParams outLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        outLp.setMarginEnd(Math.round(3 * activity.getResources().getDisplayMetrics().density));
+        row.addView(zoomOut, outLp);
+
+        final MaterialButton zoomIn = createZoomButton(activity, "放大文字");
+        zoomIn.setOnClickListener(v -> zoom.zoomIn());
+        row.addView(zoomIn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        container.addView(row);
+    }
+
+    private static MaterialButton createZoomButton(Activity activity, String text) {
+        MaterialButton button = new MaterialButton(activity);
+        button.setAllCaps(false);
+        button.setTextSize(11f);
+        button.setGravity(Gravity.CENTER);
+        button.setInsetTop(0);
+        button.setInsetBottom(0);
+        button.setMinWidth(0);
+        button.setMinHeight(Math.round(34 * activity.getResources().getDisplayMetrics().density));
+        button.setPadding(0, 0, 0, 0);
+        button.setText(text);
+        return button;
     }
 
     /** 按钮文案：已赞 / 点赞（N）。 */

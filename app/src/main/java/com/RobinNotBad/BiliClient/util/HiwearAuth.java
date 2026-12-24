@@ -13,6 +13,8 @@ public final class HiwearAuth {
     public static final String KEY_POST_COUNT = "hiwear_login_post_count";
     public static final String KEY_REGISTRATION_TIME = "hiwear_login_registration_time";
     public static final String KEY_TROPHY_POINTS = "hiwear_login_trophy_points";
+    /** 是否已经弹过「首次进入公告是否登录 HiWear」的询问（只问一次）。 */
+    public static final String KEY_LOGIN_PROMPT_SHOWN = "hiwear_login_prompt_shown";
 
     private HiwearAuth() {
     }
@@ -69,6 +71,17 @@ public final class HiwearAuth {
         SharedPreferencesUtil.putInt(KEY_POST_COUNT, Math.max(0, postCount));
         SharedPreferencesUtil.putLong(KEY_REGISTRATION_TIME, Math.max(0L, registrationTime));
         SharedPreferencesUtil.putInt(KEY_TROPHY_POINTS, Math.max(0, trophyPoints));
+    }
+
+    /** 首次进入公告页是否需要询问登录：只问一次，已登录或已经问过都不再弹。 */
+    public static boolean shouldPromptLoginOnFirstVisit() {
+        if (isLoggedIn()) return false;
+        return !SharedPreferencesUtil.getBoolean(KEY_LOGIN_PROMPT_SHOWN, false);
+    }
+
+    /** 记下已经询问过登录，之后进入公告页不再弹窗。 */
+    public static void markLoginPromptShown() {
+        SharedPreferencesUtil.putBoolean(KEY_LOGIN_PROMPT_SHOWN, true);
     }
 
     /** 清除本地登录状态（退出登录 / 会话失效），连同资料缓存与点赞状态。 */

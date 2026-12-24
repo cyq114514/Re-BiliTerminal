@@ -24,6 +24,8 @@ public class ShowTextActivity extends BaseActivity {
 
     /** 公告正文的双指缩放（页面内缩放）。 */
     private AnnouncementTextZoom textZoom;
+    /** 本次触摸流是否已被缩放接管：用于给页面补一次 CANCEL，避免按钮/列表卡在按下态。 */
+    private boolean zoomConsuming;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -72,10 +74,26 @@ public class ShowTextActivity extends BaseActivity {
         bindAnnouncementActions();
     }
 
-    /** 双指捏合缩放公告正文：改字号而不是缩放整块 View，文字清晰且滚动高度正常。 */
+    /** 双指捏合缩放公告正文；单指点击、按钮和滚动照常交给页面处理。 */
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (textZoom != null && textZoom.onTouchEvent(ev)) return true;
+        if (textZoom != null) {
+            int action = ev.getActionMasked();
+            if (textZoom.onTouchEvent(ev)) {
+                if (!zoomConsuming) {
+                    zoomConsuming = true;
+                    MotionEvent cancel = MotionEvent.obtain(ev);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                }
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    zoomConsuming = false;
+                }
+                return true;
+            }
+            zoomConsuming = false;
+        }
         return super.dispatchTouchEvent(ev);
     }
 
@@ -92,6 +110,6 @@ public class ShowTextActivity extends BaseActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Math.round(8 * getResources().getDisplayMetrics().density);
         root.addView(container, lp);
-        HiwearAnnouncementViews.bind(this, container, announcement);
+        HiwearAnnouncementViews.bind(this, container, announcement, textZoom);
     }
 }
