@@ -98,6 +98,35 @@ public class RefreshListActivity extends BaseActivity {
         });
     }
 
+    /**
+     * 表冠滚到列表底部时的加载更多兜底。
+     *
+     * <p>表冠滚动由 {@link BaseActivity#dispatchGenericMotionEvent} 直接调
+     * {@code scrollBy}，页面只能靠 {@link RecyclerView.OnScrollListener#onScrolled}
+     * 触发分页；一旦已经滚到最底（{@code canScrollVertically(1)} 为 false），基类找不到
+     * 可继续滚的目标就会直接吃掉事件，不再产生滚动回调，表现为「滚到底不自动加载」。
+     * 这里在事件被消费后补一次到底触发；{@link #goOnLoad()} 自带
+     * listener/bottom/loadFailed/loadingMore/100ms 节流保护，连续转动不会重复请求。
+     */
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent ev) {
+        boolean handled = super.dispatchGenericMotionEvent(ev);
+        if (!handled || ev == null || listener == null || recyclerView == null
+                || !recyclerView.isShown() || bottom || loadFailed || loadingMore) {
+            return handled;
+        }
+        if (!com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)
+                || !com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this)) {
+            return handled;
+        }
+        //与 BaseActivity 同一换算口径：轴值 < 0 → dy > 0 → 向列表末尾滚动。
+        if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(ev) < 0f
+                && !recyclerView.canScrollVertically(1)) {
+            goOnLoad();
+        }
+        return handled;
+    }
+
     public void setAdapter(RecyclerView.Adapter<?> adapter) {
         runOnUiThread(() -> recyclerView.setAdapter(adapter));
     }
