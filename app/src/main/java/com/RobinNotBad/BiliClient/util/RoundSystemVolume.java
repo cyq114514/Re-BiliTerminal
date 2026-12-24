@@ -152,7 +152,8 @@ public final class RoundSystemVolume {
         final RoundPlayerUi.CrownSteps crownSteps = new RoundPlayerUi.CrownSteps();
         View.OnGenericMotionListener crownListener = (v, event) -> {
             if (!RotaryScrollHelper.isRotaryScroll(event) || !RotaryScrollHelper.isRotaryEnabled(activity)) return false;
-            int steps = RoundPlayerUi.takeCrownSteps(crownSteps, event, RoundPlayerUi.CrownTarget.VOLUME);
+            int steps = RoundPlayerUi.takeCrownSteps(crownSteps, event,
+                    RotaryScrollHelper.pageOf(activity), RoundPlayerUi.CrownTarget.VOLUME);
             if (steps == 0) return true;
             int applied = stepLevels(steps);
             if (applied >= 0) {

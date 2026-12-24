@@ -547,7 +547,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                     return true;
                 }
                 if (gainSteps == null) gainSteps = new RoundPlayerUi.CrownSteps();
-                int steps = RoundPlayerUi.takeCrownSteps(gainSteps, event, RoundPlayerUi.CrownTarget.VOLUME);
+                int steps = RoundPlayerUi.takeCrownSteps(gainSteps, event,
+                        RotaryScrollHelper.pageOf(view.getContext()), RoundPlayerUi.CrownTarget.VOLUME);
                 if (steps != 0) {
                     float next = Math.max(0f, Math.min(100f, value + steps));
                     if (next != value) {

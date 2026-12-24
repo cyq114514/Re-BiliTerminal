@@ -441,7 +441,7 @@ public final class SettingsBackupUtil {
      * 只列被 org.json 破坏后会直接让启动链崩溃的键；其余靠读取端的类型兜底。
      */
     private static String knownTag(String key) {
-        if ("ui_rotatory_sensitivity".equals(key)) return "i";
+        if ("ui_rotatory_sensitivity".equals(key) || key.startsWith("ui_rotatory_sensitivity_")) return "i";
         if ("dpi".equals(key) || "player_volume_gain".equals(key) || "player_speed_value".equals(key)
                 || SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED.equals(key)
                 || "ui_rotatory_recycler".equals(key) || "ui_rotatory_scroll".equals(key)

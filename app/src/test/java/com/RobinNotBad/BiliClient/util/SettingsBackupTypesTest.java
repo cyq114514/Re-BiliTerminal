@@ -107,7 +107,7 @@ public class SettingsBackupTypesTest {
         assertEquals(75, RotaryScrollHelper.sensitivityPercent());
         assertEquals(1, SettingsBackupUtil.importFromJson(
                 "{\"ui_rotatory_recycler\":\"NaN\",\"ui_rotatory_scroll\":0.25}"));
-        assertEquals(50, RotaryScrollHelper.sensitivityPercent());
+        assertEquals(25, RotaryScrollHelper.sensitivityPercent());
     }
 
     @Test

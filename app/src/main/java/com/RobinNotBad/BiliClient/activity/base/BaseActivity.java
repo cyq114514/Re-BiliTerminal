@@ -746,7 +746,8 @@ public class BaseActivity extends AppCompatActivity {
         //搜索根用上面锁定的 scope（有则只滚当前页，避免误滚离屏子页）。
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper
                 .shouldConsumeRotaryAlone(isRotary, sdkOk, enabled, pageHandles)) {
-            float multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.userScrollMultiplier();
+            float multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollMultiplier(
+                    currentRotaryPage());
             float total = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryDeltaPx(ev, this, multiple)
                     + rotaryRemainderPx;
             int dy = Math.round(total);
@@ -765,6 +766,20 @@ public class BaseActivity extends AppCompatActivity {
 
         // 非表冠事件、系统版本不支持、未开启表冠滚动或页面自行处理：走系统默认分发
         return super.dispatchGenericMotionEvent(ev);
+    }
+
+    /** 当前实际获得焦点的页面：评论标签页正在显示时按「评论区」灵敏度，其余按 Activity 类型。 */
+    private com.RobinNotBad.BiliClient.util.RotaryScrollHelper.RotaryPage currentRotaryPage() {
+        try {
+            for (androidx.fragment.app.Fragment f : getSupportFragmentManager().getFragments()) {
+                if (f != null && f.isVisible() && f.isResumed() && f.getUserVisibleHint()
+                        && f.getClass().getName().endsWith(".reply.ReplyFragment")) {
+                    return com.RobinNotBad.BiliClient.util.RotaryScrollHelper.RotaryPage.COMMENT;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return com.RobinNotBad.BiliClient.util.RotaryScrollHelper.pageOf(this);
     }
 
     /** 若页面主动限定表冠范围，只搜索此子树，到列表边界时也不滚动其他子页。 */

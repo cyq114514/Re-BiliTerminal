@@ -133,7 +133,8 @@ public final class VolumeGainPanel {
             View.OnGenericMotionListener crown = (view, event) -> {
                 if (!RotaryScrollHelper.isRotaryScroll(event)
                         || !RotaryScrollHelper.isRotaryEnabled(activity)) return false;
-                int delta = RoundPlayerUi.takeCrownSteps(steps, event, RoundPlayerUi.CrownTarget.VOLUME);
+                int delta = RoundPlayerUi.takeCrownSteps(steps, event,
+                        RotaryScrollHelper.pageOf(activity), RoundPlayerUi.CrownTarget.VOLUME);
                 if (delta != 0) {
                     int next = (int) Math.max(0L, Math.min(100L, (long) bar.getProgress() + delta));
                     if (next != bar.getProgress()) {

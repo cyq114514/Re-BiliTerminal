@@ -65,7 +65,11 @@ public class ImageViewerActivity extends BaseActivity {
                             .getFloat("ui_rotatory_image_zoom_step", 0f);
                     if (step <= 0f) step = 1.15f;
                     step = Math.max(1.01f, Math.min(3f, step));
-                    float next = pv.getScale() * (axis > 0 ? step : 1f / step);
+                    //图文/看图页灵敏度（默认 70%）：只缩放「档位增减量」
+                    float sensitivity = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollMultiplier(
+                            com.RobinNotBad.BiliClient.util.RotaryScrollHelper.RotaryPage.OPUS);
+                    float effectiveStep = Math.max(1.001f, 1f + (step - 1f) * sensitivity);
+                    float next = pv.getScale() * (axis > 0 ? effectiveStep : 1f / effectiveStep);
                     next = Math.max(1f, Math.min(6.25f, next));
                     pv.setScale(next);
                     return true;

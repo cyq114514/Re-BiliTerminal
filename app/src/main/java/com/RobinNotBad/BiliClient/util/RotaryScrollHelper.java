@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.util;
 
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.text.Layout;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -51,10 +52,111 @@ public final class RotaryScrollHelper {
     /** 表冠灵敏度为 0（用户没调过）时的默认倍率，避免"开了开关却完全不滚" */
     public static final float DEFAULT_MULTIPLIER = 1.0f;
 
-    /** 表冠适配灵敏度：默认 100%，用户可在 50%~150% 间调节（±50） */
-    public static final int SENSITIVITY_DEFAULT = 100;
-    public static final int SENSITIVITY_MIN = 50;
+    /** 表冠灵敏度范围：10%~150%（输入数字，不带百分号），超限自动取最小/最大 */
+    public static final int SENSITIVITY_MIN = 10;
     public static final int SENSITIVITY_MAX = 150;
+
+    /**
+     * 按页面区分的表冠灵敏度，全部页面默认 70%，Qookie 播放器「更多」默认 40%。
+     *
+     * <p>每个页面独立一个键 {@code ui_rotatory_sensitivity_<id>}，互不影响；
+     * 旧版全局键 {@code ui_rotatory_sensitivity} 仅作为未迁移页面的兼容兜底保留，
+     * Qookie「更多」不继承旧全局键，保证升级后仍落在 40%。
+     */
+    public enum RotaryPage {
+        LIST("list", "普通页面", 70),
+        COMMENT("comment", "评论区", 70),
+        DYNAMIC("dynamic", "动态", 70),
+        OPUS("opus", "图文 / 看图", 70),
+        VIDEO("video", "视频", 70),
+        AUDIO("audio", "音频播放器", 70),
+        QOOKIE_MORE("qookie_more", "Qookie 更多", 40);
+
+        public final String id;
+        public final String label;
+        public final int defaultPercent;
+
+        RotaryPage(String id, String label, int defaultPercent) {
+            this.id = id;
+            this.label = label;
+            this.defaultPercent = defaultPercent;
+        }
+
+        /** 该页面在共享偏好里的灵敏度键 */
+        public String prefKey() {
+            return "ui_rotatory_sensitivity_" + id;
+        }
+    }
+
+    /** 兼容旧调用：无页面信息时按普通页面口径取灵敏度（默认 70%）。 */
+    public static int sensitivityPercent() {
+        return sensitivityPercent(RotaryPage.LIST);
+    }
+
+    /** 指定页面的表冠灵敏度百分比（10~150），未设置时读旧全局键或页面默认值。 */
+    public static int sensitivityPercent(RotaryPage page) {
+        if (page == null) page = RotaryPage.LIST;
+        try {
+            String key = page.prefKey();
+            if (SharedPreferencesUtil.isSet(key)) {
+                return clampSensitivity(SharedPreferencesUtil.getInt(key, page.defaultPercent));
+            }
+            //旧全局键只对非 Qookie「更多」页面做兼容，Qookie 更多保持自己的默认 40%
+            if (page != RotaryPage.QOOKIE_MORE) {
+                if (SharedPreferencesUtil.isSet(SharedPreferencesUtil.ROTARY_SENSITIVITY)) {
+                    return clampSensitivity(SharedPreferencesUtil.getInt(
+                            SharedPreferencesUtil.ROTARY_SENSITIVITY, page.defaultPercent));
+                }
+                float legacy = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
+                if (legacy <= 0f) legacy = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
+                if (legacy > 0f && !Float.isNaN(legacy) && !Float.isInfinite(legacy)) {
+                    return clampSensitivity(Math.round(legacy * 100f));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return page.defaultPercent;
+    }
+
+    /** 指定页面的滚动倍率（百分比 / 100）。 */
+    public static float scrollMultiplier(RotaryPage page) {
+        return sensitivityPercent(page) / 100f;
+    }
+
+    /** 根据页面 / Activity 实例判定所属灵敏度页面（按类名匹配，避免工具类反向依赖页面）。 */
+    public static RotaryPage pageOf(Object pageOrActivity) {
+        return pageOrActivity == null ? RotaryPage.LIST
+                : pageOfClassName(pageOrActivity.getClass().getName());
+    }
+
+    /** 按页面类名判定所属灵敏度页面（纯函数，便于单测）。 */
+    public static RotaryPage pageOfClassName(String name) {
+        if (name == null) return RotaryPage.LIST;
+        if (name.endsWith(".reply.ReplyInfoActivity")) return RotaryPage.COMMENT;
+        if (name.endsWith(".dynamic.DynamicActivity")
+                || name.endsWith(".dynamic.TopicDynamicActivity")
+                || name.endsWith(".dynamic.DynamicInfoActivity")) return RotaryPage.DYNAMIC;
+        if (name.endsWith(".article.OpusInfoActivity")
+                || name.endsWith(".user.favorite.FavouriteOpusListActivity")
+                || name.endsWith(".ImageViewerActivity")) return RotaryPage.OPUS;
+        if (name.endsWith(".video.info.VideoInfoActivity")
+                || name.endsWith(".video.shortvideo.ShortVideoPlayerActivity")
+                || name.endsWith(".player.PlayerActivity")) return RotaryPage.VIDEO;
+        if (name.endsWith(".player.AudioPlayerActivity")
+                || name.endsWith(".music.MusicPlayerActivity")) return RotaryPage.AUDIO;
+        return RotaryPage.LIST;
+    }
+
+    /** 从 View 的 Context（可能是 ContextThemeWrapper）解出当前页面并取倍率。 */
+    public static float scrollMultiplierForContext(Context context) {
+        Context ctx = context;
+        while (ctx instanceof ContextWrapper && !(ctx instanceof android.app.Activity)) {
+            Context base = ((ContextWrapper) ctx).getBaseContext();
+            if (base == null || base == ctx) break;
+            ctx = base;
+        }
+        return scrollMultiplier(pageOf(ctx));
+    }
 
     /**
      * 可能是表冠上报的全部滚动轴：Wear OS/标准编码器用 AXIS_SCROLL；OPPO 等伪装鼠标用
@@ -180,29 +282,6 @@ public final class RotaryScrollHelper {
     }
 
     /**
-     * 当前表冠适配灵敏度（百分比，50~150，默认 100）。
-     *
-     * <p>新键 {@code ui_rotatory_sensitivity} 没设置时兼容旧版两个倍率键
-     * （{@code ui_rotatory_recycler} / {@code ui_rotatory_scroll}）：旧 1.0 视为 100%，
-     * 旧 0 或非法值按默认 100%；旧 2.0 及以上封顶 150%。
-     */
-    public static int sensitivityPercent() {
-        try {
-            if (SharedPreferencesUtil.isSet(SharedPreferencesUtil.ROTARY_SENSITIVITY)) {
-                return clampSensitivity(SharedPreferencesUtil.getInt(
-                        SharedPreferencesUtil.ROTARY_SENSITIVITY, SENSITIVITY_DEFAULT));
-            }
-            float legacy = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
-            if (legacy <= 0f) legacy = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
-            if (legacy > 0f && !Float.isNaN(legacy) && !Float.isInfinite(legacy)) {
-                return clampSensitivity(Math.round(legacy * 100f));
-            }
-        } catch (Throwable ignored) {
-        }
-        return SENSITIVITY_DEFAULT;
-    }
-
-    /**
      * 纯函数：表冠事件源判定（便于 JVM 单测）。
      *
      * <p>标准 Wear OS / Android 手表：{@code source} 含 {@code SOURCE_ROTARY_ENCODER} 位
@@ -228,10 +307,6 @@ public final class RotaryScrollHelper {
         return -axis * factor * 2f * multiple;
     }
 
-    /** 当前表冠灵敏度倍率（普通列表滚动、播放页离散步进、缩放步进统一从这里取）。 */
-    public static float userScrollMultiplier() {
-        return sensitivityPercent() / 100f;
-    }
 
     /**
      * 把连续小轴值的表冠事件累积成整数步（调音量 / 滚歌词等离散操作用）。

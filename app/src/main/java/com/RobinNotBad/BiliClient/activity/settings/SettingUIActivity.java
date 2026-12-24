@@ -27,6 +27,7 @@ import com.RobinNotBad.BiliClient.adapter.video.VideoCardHolder;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SettingSchema;
 import com.RobinNotBad.BiliClient.util.UiPadding;
@@ -38,6 +39,7 @@ public class SettingUIActivity extends BaseActivity {
 
     private EditText uiScaleInput, uiPaddingH, uiPaddingV, density_input;
     private EditText panelAlphaInput;
+    private final java.util.LinkedHashMap<RotaryScrollHelper.RotaryPage, EditText> rotarySensitivityInputs = new java.util.LinkedHashMap<>();
     private EditText cardRadiusInput, cardStrokeInput, animScaleInput;
     private SwitchMaterial liquidGlass;
     private SwitchMaterial coverCard, coverOnlyRecommend;
@@ -186,41 +188,21 @@ public class SettingUIActivity extends BaseActivity {
             panelAlphaInput.setText(String.valueOf(
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0)));
 
-            //表冠适配（从实验室并入本页）：默认开启，灵敏度 50%~150%（默认 100%），即时生效
+            //表冠适配（从实验室并入本页）：默认开启；灵敏度按页面单独设置（10–150，直接填数字），即时生效
             SwitchMaterial rotarySwitch = findViewById(R.id.switch_rotary);
             if (rotarySwitch != null) {
-                rotarySwitch.setChecked(com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this));
+                rotarySwitch.setChecked(RotaryScrollHelper.isRotaryEnabled(this));
                 rotarySwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
                         SharedPreferencesUtil.putBoolean("ui_rotatory_enable", isChecked));
             }
-            SeekBar rotarySensitivity = findViewById(R.id.rotary_sensitivity_slider);
-            TextView rotarySensitivityLabel = findViewById(R.id.rotary_sensitivity_label);
-            if (rotarySensitivity != null) {
-                final int[] percent = {com.RobinNotBad.BiliClient.util.RotaryScrollHelper.sensitivityPercent()};
-                rotarySensitivity.setMax(com.RobinNotBad.BiliClient.util.RotaryScrollHelper.SENSITIVITY_MAX
-                        - com.RobinNotBad.BiliClient.util.RotaryScrollHelper.SENSITIVITY_MIN);
-                rotarySensitivity.setProgress(percent[0]
-                        - com.RobinNotBad.BiliClient.util.RotaryScrollHelper.SENSITIVITY_MIN);
-                if (rotarySensitivityLabel != null) rotarySensitivityLabel.setText(percent[0] + "%");
-                rotarySensitivity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                    @Override
-                    public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                        int value = progress + com.RobinNotBad.BiliClient.util.RotaryScrollHelper.SENSITIVITY_MIN;
-                        percent[0] = value;
-                        if (rotarySensitivityLabel != null) rotarySensitivityLabel.setText(value + "%");
-                        if (fromUser) SharedPreferencesUtil.putInt(
-                                SharedPreferencesUtil.ROTARY_SENSITIVITY, value);
-                    }
-
-                    @Override
-                    public void onStartTrackingTouch(SeekBar seekBar) {
-                    }
-
-                    @Override
-                    public void onStopTrackingTouch(SeekBar seekBar) {
-                    }
-                });
-            }
+            rotarySensitivityInputs.clear();
+            bindRotaryInput(R.id.rotary_sensitivity_list_input, RotaryScrollHelper.RotaryPage.LIST);
+            bindRotaryInput(R.id.rotary_sensitivity_comment_input, RotaryScrollHelper.RotaryPage.COMMENT);
+            bindRotaryInput(R.id.rotary_sensitivity_dynamic_input, RotaryScrollHelper.RotaryPage.DYNAMIC);
+            bindRotaryInput(R.id.rotary_sensitivity_opus_input, RotaryScrollHelper.RotaryPage.OPUS);
+            bindRotaryInput(R.id.rotary_sensitivity_video_input, RotaryScrollHelper.RotaryPage.VIDEO);
+            bindRotaryInput(R.id.rotary_sensitivity_audio_input, RotaryScrollHelper.RotaryPage.AUDIO);
+            bindRotaryInput(R.id.rotary_sensitivity_qookie_more_input, RotaryScrollHelper.RotaryPage.QOOKIE_MORE);
             //卡片外观微调（2026-12-05）：圆角 / 描边明显度 / 动画速度
             cardRadiusInput = findViewById(R.id.ui_card_radius_input);
             cardRadiusInput.setText(String.valueOf(
@@ -714,7 +696,45 @@ public class SettingUIActivity extends BaseActivity {
         // 返回上一页时，onDestroy 晚于上一页的 onStart。
         if (uiScaleInput != null) save();
         saveCoverTitleSize();
+        saveRotarySensitivities();
         super.onPause();
+    }
+
+    /** 绑定一个页面的表冠灵敏度输入框：显示当前值，失焦/离开页面时保存。 */
+    private void bindRotaryInput(int viewId, RotaryScrollHelper.RotaryPage page) {
+        EditText input = findViewById(viewId);
+        if (input == null) return;
+        input.setText(String.valueOf(RotaryScrollHelper.sensitivityPercent(page)));
+        input.setOnFocusChangeListener((v, hasFocus) -> {
+            if (!hasFocus) saveRotaryInput(page, input);
+        });
+        rotarySensitivityInputs.put(page, input);
+    }
+
+    /** 读取输入数字（不带 %），越界自动夹取到 10/150；非法或空输入恢复原值。 */
+    private void saveRotaryInput(RotaryScrollHelper.RotaryPage page, EditText input) {
+        String raw = input.getText().toString().trim();
+        int previous = RotaryScrollHelper.sensitivityPercent(page);
+        int value;
+        try {
+            value = RotaryScrollHelper.clampSensitivity(Integer.parseInt(raw));
+        } catch (NumberFormatException ignored) {
+            value = previous;
+        }
+        String shown = String.valueOf(value);
+        if (!shown.equals(input.getText().toString())) input.setText(shown);
+        String key = page.prefKey();
+        boolean hadOwn = SharedPreferencesUtil.isSet(key);
+        if (value == previous && !hadOwn) return;
+        if (hadOwn && value == SharedPreferencesUtil.getInt(key, page.defaultPercent)) return;
+        SharedPreferencesUtil.putInt(key, value);
+    }
+
+    private void saveRotarySensitivities() {
+        for (java.util.Map.Entry<RotaryScrollHelper.RotaryPage, EditText> entry
+                : rotarySensitivityInputs.entrySet()) {
+            saveRotaryInput(entry.getKey(), entry.getValue());
+        }
     }
 
     private void saveCoverTitleSize() {
