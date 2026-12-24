@@ -63,12 +63,21 @@ public final class MusicDeviceAcceptance {
                 return "PASS AU-ANIMATION api=" + api + " shape=round viewport=240x240 density=288"
                         + " horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42";
             }
+            //AudioQueue 按本地路径去重：第二首必须指向另一个文件，否则会被去重丢掉，
+            //点「下一首」时队列只剩一首，切歌永远不发生时设备验收会误报。
+            File secondMedia = new File(ctx.getFilesDir(), "au-qa-next.m4a");
+            try (java.io.FileInputStream in = new java.io.FileInputStream(media);
+                 java.io.FileOutputStream out = new java.io.FileOutputStream(secondMedia)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
             VideoCard first = new VideoCard();
             first.title = "Fixture AU";
             first.localPath = media.getAbsolutePath();
             VideoCard second = new VideoCard();
             second.title = "second fixture song";
-            second.localPath = media.getAbsolutePath();
+            second.localPath = secondMedia.getAbsolutePath();
             AudioPlayerService.startQueue(ctx, Arrays.asList(first, second), -1, "", "fixture");
             long clock = 0;
             long until = SystemClock.elapsedRealtime() + 20000;
@@ -99,6 +108,7 @@ public final class MusicDeviceAcceptance {
                     "PASS AU api=%d shape=%s service=true clockMs=%d credentials=0 gain=41:42 cache=true next=true",
                     api, shape, clock);
         } finally {
+            new File(ctx.getFilesDir(), "au-qa-next.m4a").delete();
             if (opened != null) {
                 Activity page = opened;
                 inst.runOnMainSync(() -> { if (!page.isFinishing()) page.finish(); });
