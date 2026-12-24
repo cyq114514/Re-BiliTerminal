@@ -223,8 +223,16 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
         -movflags +faststart "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
     adb shell -T "run-as $PKG sh -c 'cat > files/player-battery-audio-fixture.mp4'" \
         < "$FIXTURE_DIR/player-battery-audio-fixture.mp4"
+    # Separate distinguishable MP4/TS frames for the actual offline feed; preserve the existing
+    # audio, live, short-video and cache fixtures above.
+    python3 -B scripts/ui/test_check_offline_feed_log.py
+    bash scripts/ui/prepare-offline-feed-fixtures.sh "$FIXTURE_DIR/player-battery-audio-fixture.mp4" "$FIXTURE_DIR"
+    for name in offline-cache-fixture.mp4 offline-cache-fixture.ts offline-cache-fixture.sha256; do
+        adb shell -T "run-as $PKG sh -c 'cat > files/$name'" < "$FIXTURE_DIR/$name"
+    done
+    cp "$FIXTURE_DIR/offline-cache-fixture.sha256" "$REPORT/offline-cache-fixture.sha256"
     rm -rf -- "$FIXTURE_DIR"
-    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest PlayerResourceGrowthDeviceTest ShortVideoLoadDeviceTest)
+    TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest PlayerResourceGrowthDeviceTest ShortVideoLoadDeviceTest OfflineFeedPlaybackDeviceTest)
     if [[ "${GITHUB_HEAD_REF:-}" == fix/live-verified-java-recovery && "$UI_DEVICE_ID" == small-phone ]]; then
         stage "play live FLV and sliding HLS through verified Java recovery"
         bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-recovery"
@@ -298,7 +306,18 @@ TEST_CSV=$(IFS=,; echo "${QUALIFIED_CLASSES[*]}")
 # 若重复使用 host 报告目录，不允许上一轮 XML 使本轮未产出报告的运行通过。
 rm -f -- "$REPORT/TEST-ui-smoke.xml" "$REPORT/ui-report/TEST-ui-smoke.xml"
 stage "run instrumentation: $TEST_CSV"
-adb logcat -c || true
+OFFLINE_PATH_EXIT=0
+OFFLINE_CAPTURE_ENABLED=false
+if printf '%s\n' "${TEST_CLASSES[@]}" | grep -Fxq OfflineFeedPlaybackDeviceTest; then
+    # Same single live stream, synchronized before instrumentation and drained after.
+    # This temporary raw log is NOT uploaded; only numeric audit receipt is retained.
+    source scripts/ui/offline-feed-log-capture.sh
+    trap offline_log_cleanup EXIT
+    OFFLINE_CAPTURE_ENABLED=true
+    offline_log_start
+else
+    adb logcat -c || true
+fi
 set +e
 timeout 1200 adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
@@ -307,6 +326,9 @@ timeout 1200 adb shell am instrument -w -r \
 INSTRUMENT_EXIT=$?
 set -e
 stage "instrumentation exit=$INSTRUMENT_EXIT"
+if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
+    offline_log_finish "$REPORT/offline-feed-path-audit.json" || OFFLINE_PATH_EXIT=$?
+fi
 
 stage "pull screenshots / reports / logcat"
 SHOT_TMP="$REPORT/.shots-tmp"
@@ -363,6 +385,9 @@ python3 scripts/ui/make-report.py \
     --commit "${GITHUB_SHA:-}" \
     --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
 cat "$REPORT/report-build.txt"
+if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
+    printf '\n- Offline cached feed private-path audit: exit %s; see offline-feed-path-audit.json.\n' "$OFFLINE_PATH_EXIT" >> "$REPORT/job-summary.md"
+fi
 
 # Reuse the already running hosted round-watch emulator; no other matrix entry/event changes.
 # The existing UI suite must pass first, and the fixture itself is a real additional gate.
@@ -419,4 +444,5 @@ fi
 if (( REPORT_EXIT != 0 )); then exit "$REPORT_EXIT"; fi
 if (( WATCH_VISUAL_CAPTURE_EXIT != 0 )); then exit "$WATCH_VISUAL_CAPTURE_EXIT"; fi
 if (( MENU_GLYPH_EXIT != 0 )); then exit "$MENU_GLYPH_EXIT"; fi
+if (( OFFLINE_PATH_EXIT != 0 )); then exit "$OFFLINE_PATH_EXIT"; fi
 exit "$FIXTURE_EXIT"

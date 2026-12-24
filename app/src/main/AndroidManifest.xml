@@ -290,6 +290,12 @@
             android:label="缓存"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.video.local.OfflineFeedActivity"
+            android:exported="false"
+            android:label="缓存刷视频"
+            android:screenOrientation="locked"
+            android:theme="@style/Theme.BiliClient.Fullscreen" />
+        <activity
             android:name=".activity.DownloadActivity"
             android:exported="false"
             android:label="下载"

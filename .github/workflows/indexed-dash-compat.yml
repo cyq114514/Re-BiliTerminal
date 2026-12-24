@@ -14,6 +14,8 @@ on:
       - 'app/src/main/java/com/RobinNotBad/BiliClient/service/dash/**'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/model/Dash*'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/shortvideo/ShortVideoFeedFragment.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/shortvideo/ShortMediaAttempts.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/SettingTerminalPlayerActivity.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/api/PlayerApi.java'
 permissions:

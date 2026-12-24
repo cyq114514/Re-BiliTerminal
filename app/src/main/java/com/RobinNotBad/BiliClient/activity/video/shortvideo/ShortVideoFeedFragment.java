@@ -30,6 +30,9 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.activity.ListChooseActivity;
+import com.RobinNotBad.BiliClient.activity.video.local.LocalFeedItems;
+import com.RobinNotBad.BiliClient.activity.video.local.LocalCacheDataSource;
+import com.RobinNotBad.BiliClient.activity.video.local.OfflineFeedActivity;
 import com.RobinNotBad.BiliClient.activity.message.ShareToMsgDialog;
 import com.RobinNotBad.BiliClient.api.LikeCoinFavApi;
 import com.RobinNotBad.BiliClient.event.VideoFavoriteEvent;
@@ -134,6 +137,39 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     private boolean relatedLoading = false;
     private boolean destroyed = false;
     private boolean shellActive = true;
+    /** 缓存刷视频：条目来自本地缓存文件，不请求推荐流/取流接口，也没有点赞评论等远程操作 */
+    private boolean localFeed = false;
+    private boolean localForeground;
+    private boolean localActiveAttempt;
+    private boolean localRestartPending;
+    private final LocalPlaybackPosition localPosition = new LocalPlaybackPosition();
+    private LocalCacheDataSource activeLocalSource;
+    private PendingLocalOpen pendingLocalOpen;
+
+    /** Worker/main ownership transfer, including a callback removed on pause/destroy. */
+    private static final class PendingLocalOpen {
+        private LocalCacheDataSource source;
+        private boolean cancelled;
+        synchronized boolean publish(LocalCacheDataSource value) {
+            if (cancelled) return false;
+            source = value;
+            return true;
+        }
+        synchronized LocalCacheDataSource take() {
+            if (cancelled) return null;
+            LocalCacheDataSource value = source;
+            source = null;
+            return value;
+        }
+        synchronized LocalCacheDataSource cancel() {
+            cancelled = true;
+            LocalCacheDataSource value = source;
+            source = null;
+            return value;
+        }
+    }
+
+    private int localScanGeneration;
     /** 换源代次：换视频/换页后，上一代迟到回调（onPrepared/onCompletion/onError）一律丢弃 */
     private int playToken = 0;
     /** TextureView 就绪前的重试次数（封顶，避免死循环 post） */
@@ -193,6 +229,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Subscribe
     public void onVideoFavorite(VideoFavoriteEvent event) {
+        if (localFeed) return;
         long mid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0);
         for (int i = 0; i < items.size(); i++) {
             ShortVideoItem item = items.get(i);
@@ -238,17 +275,24 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         super.onViewCreated(view, savedInstanceState);
         //onDestroyView 之后视图可能被重新创建：状态必须复位，否则 destroyed 会一直是 true
         destroyed = false;
-        streamRequests = new ShortVideoStreamRequests(CenterThreadPool::run, handler::post,
+        localFeed = getActivity() instanceof OfflineFeedActivity;
+        localForeground = false;
+        localActiveAttempt = false;
+        localRestartPending = false;
+        localPosition.newClip();
+        localScanGeneration++;
+        streamRequests = localFeed ? null : new ShortVideoStreamRequests(CenterThreadPool::run, handler::post,
                 key -> ShortVideoFeedApi.fetchVideoUrl(key.aid, key.cid, key.quality));
         currentIndex = -1;
         items.clear();
         feedEnded = false;
         recommendAdvance = null;
         recommendRetry = null;
-        boolean useHomeFeed = SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SHORT_VIDEO_HOME_FEED, false);
-        pager = useHomeFeed ? null : new ShortVideoFeedApi.StoryFeedPager();
-        recommendFeed = useHomeFeed
-                ? new ShortVideoRecommendFeed(new RecommendApi.FeedPager()::fetch) : null;
+        boolean useHomeFeed = !localFeed
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SHORT_VIDEO_HOME_FEED, false);
+        pager = localFeed || useHomeFeed ? null : new ShortVideoFeedApi.StoryFeedPager();
+        recommendFeed = localFeed ? null : (useHomeFeed
+                ? new ShortVideoRecommendFeed(new RecommendApi.FeedPager()::fetch) : null);
         loadingFeed = false;
         relatedLoading = false;
         prepared = false;
@@ -266,9 +310,14 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                     return;
                 }
                 if (currentIndex >= 0) {
-                    playToken++;
-                    prepared = false;
-                    playCurrent(currentIndex);
+                    if (localFeed) {
+                        if (localActiveAttempt && userPaused) togglePlay();
+                        else if (!localActiveAttempt) playCurrentLocal(currentIndex);
+                    } else {
+                        playToken++;
+                        prepared = false;
+                        playCurrent(currentIndex);
+                    }
                 }
             });
         }
@@ -291,6 +340,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         btnBack.setOnClickListener(v -> {
             if (getActivity() instanceof ShortVideoPlayerActivity) {
                 ((ShortVideoPlayerActivity) getActivity()).handleBack();
+            } else if (getActivity() instanceof OfflineFeedActivity) {
+                ((OfflineFeedActivity) getActivity()).exitFeed();
             }
         });
         view.findViewById(R.id.retryButton).setOnClickListener(v -> loadFeed(true));
@@ -317,7 +368,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
         setupSurface();
         setupGestures(view);
-        ensurePlayer();
+        if (!localFeed) ensurePlayer();
         loadFeed(true);
     }
 
@@ -503,6 +554,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             //（线上 MEIZU 21 Pro / Android 16）。短视频页没有外部播放器退路：
             //提示后保持 player 为空，起播入口会直接返回，不让异常把进程打死
             Logu.e(TAG, "内置播放器初始化失败：" + t);
+            if (localFeed) dropPlayer();
             showPlayHint("此设备无法使用内置播放器");
         }
     }
@@ -515,13 +567,19 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
      * {@code release()} 可能阻塞，扔到后台线程做，绝不卡 UI。
      */
     private void dropPlayer() {
+        cancelPendingLocalOpen();
+        final LocalCacheDataSource retiredSource = activeLocalSource;
+        activeLocalSource = null;
         if (activeProxy != null) {
             activeProxy.close();
             activeProxy = null;
         }
         final IjkMediaPlayer old = player;
         player = null;
-        if (old == null) return;
+        if (old == null) {
+            closeLocalSourceAsync(retiredSource);
+            return;
+        }
         try {
             old.setSurface(null);
         } catch (Throwable ignored) {
@@ -530,8 +588,24 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             try {
                 old.release();
             } catch (Throwable ignored) {
+            } finally {
+                closeLocalSource(retiredSource);
             }
         });
+    }
+
+    private static void closeLocalSource(LocalCacheDataSource source) {
+        if (source != null) try { source.close(); } catch (java.io.IOException ignored) { }
+    }
+
+    private static void closeLocalSourceAsync(LocalCacheDataSource source) {
+        if (source != null) SHORT_PLAYER_OPS.execute(() -> closeLocalSource(source));
+    }
+
+    private void cancelPendingLocalOpen() {
+        PendingLocalOpen pending = pendingLocalOpen;
+        pendingLocalOpen = null;
+        if (pending != null) closeLocalSourceAsync(pending.cancel());
     }
 
     /**
@@ -545,6 +619,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         mp.setOnPreparedListener(x -> {
             if (x != mp || token != playToken || destroyed) return;
             handlePlayerPrepared(x, token);
+        });
+        if (localFeed) mp.setOnSeekCompleteListener(x -> {
+            if (x != mp || player != mp || token != playToken || destroyed) return;
+            localPosition.seekReported(playerPositionSafe(x));
+            updateProgress();
         });
         mp.setOnCompletionListener(x -> {
             if (x != mp || token != playToken || destroyed) return;
@@ -564,7 +643,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 revealCurrentPage();
             } else if (what == IjkMediaPlayer.MEDIA_INFO_BUFFERING_START) {
                 ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
-                if (holder != null) holder.setBuffering(true);
+                if (holder != null && (!localFeed || !userPaused)) holder.setBuffering(true);
             } else if (what == IjkMediaPlayer.MEDIA_INFO_BUFFERING_END) {
                 ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
                 if (holder != null) holder.setBuffering(false);
@@ -592,7 +671,33 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         if (holder != null) {
             holder.showCover(false);
             holder.setBuffering(false);
+            if (localFeed) holder.setPlaying(!userPaused);
         }
+    }
+
+    // A bound/attached holder may arrive after the same clip's native first frame.
+    // Never reveal a different item or a retired attempt's surface.
+    @Override public void onHolderReady(ShortVideoPagerAdapter.Holder holder, ShortVideoItem item, int position) {
+        if (!localFeed || destroyed || position != currentIndex || item != currentItem()) return;
+        syncLocalHolder(holder);
+    }
+
+    private void syncLocalHolder(ShortVideoPagerAdapter.Holder holder) {
+        if (holder == null) return;
+        holder.showCover(!(localForeground && player != null && firstFrameShown));
+        holder.setPlaying(localActiveAttempt && !userPaused);
+        holder.setBuffering(localActiveAttempt && (!prepared || (!firstFrameShown && !userPaused)));
+        if (prepared && player != null) holder.updateProgress(
+                localPosition.displayPosition(playerPositionSafe(player)), (int) Math.max(0, getDurationSafe()));
+    }
+
+    private static int playerPositionSafe(IMediaPlayer source) {
+        if (source == null) return -1;
+        try {
+            long position=source.getCurrentPosition();
+            return position<0 ? -1 : (int) Math.min(Integer.MAX_VALUE, position);
+        }
+        catch (Throwable ignored) { return -1; }
     }
 
     private long getDurationSafe() {
@@ -607,6 +712,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     private void loadFeed(boolean first) {
         if (destroyed || loadingFeed) return;
+        if (localFeed) {
+            loadLocalFeed(first);
+            return;
+        }
         loadingFeed = true;
         if (first) {
             loadingLayout.setVisibility(View.VISIBLE);
@@ -672,6 +781,49 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         });
     }
 
+    /**
+     * 缓存信息流：后台扫描缓存目录并展开成条目，空缓存给出可重试的提示。
+     * 与远程推荐流不同，这里只读本地文件，完全不发网络请求。
+     */
+    private void loadLocalFeed(boolean first) {
+        if (destroyed || loadingFeed) return;
+        loadingFeed = true;
+        if (first) {
+            loadingLayout.setVisibility(View.VISIBLE);
+            errorLayout.setVisibility(View.GONE);
+        }
+        final int generation = ++localScanGeneration;
+        CenterThreadPool.run(() -> {
+            ArrayList<ShortVideoItem> result;
+            try {
+                result = LocalFeedItems.load();
+            } catch (RuntimeException failure) {
+                Logu.d(TAG, "缓存扫描未完成：" + failure.getClass().getSimpleName());
+                result = new ArrayList<>();
+            }
+            final ArrayList<ShortVideoItem> batch = result;
+            handler.post(() -> {
+                if (destroyed || generation != localScanGeneration) return;
+                loadingFeed = false;
+                loadingLayout.setVisibility(View.GONE);
+                if (batch.isEmpty()) {
+                    items.clear();
+                    if (adapter != null) adapter.notifyDataSetChanged();
+                    errorLayout.setVisibility(View.VISIBLE);
+                    errorText.setText("还没有缓存视频，先去缓存一些再回来刷吧");
+                    return;
+                }
+                errorLayout.setVisibility(View.GONE);
+                items.clear();
+                items.addAll(batch);
+                adapter.notifyDataSetChanged();
+                recyclerView.scrollToPosition(0);
+                currentIndex = -1;
+                onSnapTo(0);
+            });
+        });
+    }
+
     private void maybeLoadMore() {
         if (loadingFeed || feedEnded) return;
         if (items.size() - currentIndex <= LOAD_MORE_THRESHOLD) loadFeed(false);
@@ -720,6 +872,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         hidePlayHint();
         //每换一条：操作栏先亮一下，3.5 秒后自动收起（双击仍可随时叫出来）
         setControlsVisible(true);
+        if (localFeed) {
+            playCurrentLocal(position);
+            return;
+        }
         int preferred = NetworkPlaybackQuality.preferredQuality(getContext());
         int quality = PlaybackQualityPolicy.effective(preferred);
         prefetchUpcoming(position, quality);
@@ -736,11 +892,53 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         playCurrent(position, PlaybackQualityPolicy.effective(preferred));
     }
 
+    /** 缓存条目直接读本地文件：不走取流请求，也不启用网络单文件代理/预缓冲。 */
+    private void playCurrentLocal(int position) {
+        localPosition.newClip();
+        userPaused = false;
+        beginLocalPlayback(position);
+    }
+
+    private void beginLocalPlayback(int position) {
+        if (position < 0 || position >= items.size() || destroyed) return;
+        localActiveAttempt = true;
+        if (!localForeground) {
+            localRestartPending = true;
+            return;
+        }
+        localRestartPending = false;
+        cancelPendingLocalOpen();
+        handler.removeCallbacks(progressRunnable);
+        if (userPaused) setControlsVisible(true);
+        surfaceRetry = 0; // Do not inherit another clip's exhausted Surface wait budget.
+        ++playToken;
+        cancelWatchdog();
+        prepared = false;
+        // Do not let the previous clip keep producing audio during a surface/worker wait.
+        if (player != null) {
+            try { if (player.isPlaying()) player.pause(); } catch (Throwable ignored) { }
+            dropPlayer();
+        }
+        ShortVideoItem item = items.get(position);
+        activeStream = null;
+        mayResolveAgainBeforeFirstFrame = false;
+        attempts = ShortMediaAttempts.local(SharedPreferencesUtil.getBoolean("player_codec", true));
+        firstFrameShown = false;
+        showPlayHint("正在加载…");
+        syncLocalHolder(holderAt(position));
+        setStatus("本地缓存起播");
+        startPlayback(item, position);
+    }
+
     private ShortVideoStreamRequests.Key streamKey(ShortVideoItem item, int quality) {
         return new ShortVideoStreamRequests.Key(item.aid, Math.max(0, item.cid), quality);
     }
 
     private void playCurrent(int position, int quality) {
+        if (localFeed) {
+            playCurrentLocal(position);
+            return;
+        }
         mayResolveAgainBeforeFirstFrame = true;
         activeRequestQuality = quality;
         resolveCurrent(position, quality, null, null);
@@ -951,18 +1149,39 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             if (gain < 0.999f) x.setVolume(gain, gain);
         } catch (Throwable ignored) {
         }
-        if (!userPaused && shellActive) {
+        if (localFeed && localPosition.resumeMs() > 0) {
+            try {
+                int position = localPosition.resumeMs();
+                localPosition.seekRequested(position);
+                x.seekTo(position);
+            } catch (Throwable failure) {
+                onAttemptFailed(token, "恢复本地播放进度失败");
+                return;
+            }
+        }
+        if (!userPaused && shellActive && (!localFeed || localForeground)) {
             try {
                 x.start();
             } catch (Throwable ignored) {
             }
         }
         ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
-        if (holder != null) holder.setBuffering(false);
+        if (localFeed) {
+            syncLocalHolder(holder);
+            if (userPaused) {
+                // A restored paused clip might not render until resumed.
+                cancelWatchdog();
+                if (!firstFrameShown) showPlayHint("已暂停，点击继续播放");
+            } else if (!firstFrameShown) {
+                armWatchdog(token, FIRST_FRAME_TIMEOUT_MS);
+            }
+        } else {
+            if (holder != null) holder.setBuffering(false);
+            //prepare 完成只代表解码器就绪，画面还没出来：换一段更短的看门狗盯首帧
+            armWatchdog(token, FIRST_FRAME_TIMEOUT_MS);
+        }
         handler.removeCallbacks(progressRunnable);
         handler.post(progressRunnable);
-        //prepare 完成只代表解码器就绪，画面还没出来：换一段更短的看门狗盯首帧
-        armWatchdog(token, FIRST_FRAME_TIMEOUT_MS);
     }
 
     /** 外套页（长按音量键弹出无极调音）实时回调入口 */
@@ -1003,6 +1222,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     private void startPlayback(ShortVideoItem item, int position) {
+        if (localFeed && !localForeground) return;
         if (!surfaceReady) {
             //surface 还没建好（进页面第一帧）：等 surfaceCreated 再挂。重试要封顶，
             //否则页面被系统悄悄销毁时这里会一直 post 自己
@@ -1010,7 +1230,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             if (holder != null) holder.setBuffering(true);
             if (surfaceRetry++ > 25) {
                 surfaceRetry = 0;
-                showPlayHint("播放器初始化超时，点击重试");
+                if (localFeed) showTerminalPlaybackFailure("播放器初始化超时");
+                else showPlayHint("播放器初始化超时，点击重试");
                 return;
             }
             final int surfaceToken = playToken;
@@ -1022,16 +1243,18 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         }
         surfaceRetry = 0;
 
-        final String playUrl = resolveCandidate(item);
+        final boolean local = localFeed;
+        final String playUrl = local ? item.localPath : resolveCandidate(item);
         if (TextUtils.isEmpty(playUrl)) {
-            setStatus("没有可用的播放地址 aid=" + item.aid);
-            showPlayHint("没有可用的播放地址，点击重试");
+            setStatus(local ? "本地文件不存在" : "没有可用的播放地址 aid=" + item.aid);
+            if (local) showTerminalPlaybackFailure("缓存文件不存在");
+            else showPlayHint("没有可用的播放地址，点击重试");
             return;
         }
         final int token = ++playToken;
         prepared = false;
         firstFrameShown = false;
-        userPaused = false;
+        if (!local) userPaused = false;
         cancelWatchdog();
         //这里绝不能 reset()：本方法由 onScrollStateChanged 回调，跑在主线程，而 reset 内部
         //SDL_WaitThread 等 native 读线程退出的等待没有超时——上一条还在 prepare/连 CDN 时
@@ -1039,33 +1262,88 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         //沿用 dropPlayer 的既有做法：旧实例丢给后台 release（但改为单线程 FIFO）；
         //新实例（含首次创建）排在同一个 FIFO 之后回主线程创建，旧 release 完成前不再并存第二个实例。
         dropPlayer();
-        SHORT_PLAYER_OPS.execute(() -> handler.post(() -> {
-            if (destroyed || token != playToken || currentIndex != position || currentItem() != item) return;
-            if (!surfaceReady) {   //等待期间 Surface 被销毁：回到 startPlayback 重新排队
-                startPlayback(item, position);
-                return;
+        final PendingLocalOpen pending = local ? new PendingLocalOpen() : null;
+        if (local) {
+            localPosition.retire(-1); // Preserve unresolved seek target across decoder retry.
+            pendingLocalOpen = pending;
+        }
+        SHORT_PLAYER_OPS.execute(() -> {
+            if (local) {
+                LocalCacheDataSource opened = null;
+                try {
+                    opened = LocalCacheDataSource.open(
+                            com.RobinNotBad.BiliClient.util.FileUtil.getVideoDownloadPath(), playUrl);
+                } catch (java.io.IOException | RuntimeException unavailable) {
+                    // Generic failure only, never the private path in an exception.
+                }
+                if (!pending.publish(opened)) {
+                    closeLocalSource(opened);
+                    return;
+                }
             }
-            createAndStartPlayback(item, position, playUrl, token);
-        }));
+            if (!handler.post(() -> {
+                if (destroyed || token != playToken || currentIndex != position || currentItem() != item
+                        || (local && (!localForeground || pending != pendingLocalOpen))) {
+                    if (local) {
+                        if (pendingLocalOpen == pending) pendingLocalOpen = null;
+                        closeLocalSourceAsync(pending.cancel());
+                    }
+                    return;
+                }
+                LocalCacheDataSource opened = null;
+                if (local) {
+                    pendingLocalOpen = null;
+                    opened = pending.take();
+                    if (opened == null) {
+                        showTerminalPlaybackFailure("缓存文件已删除、仍在下载或不可读");
+                        return;
+                    }
+                }
+                if (!surfaceReady) {
+                    closeLocalSourceAsync(opened);
+                    startPlayback(item, position);
+                    return;
+                }
+                createAndStartPlayback(item, position, playUrl, token, opened);
+            }) && local) {
+                closeLocalSource(pending.cancel());
+            }
+        });
     }
 
-    /**
-     * 在旧实例 release 完成（SHORT_PLAYER_OPS FIFO 之后）于主线程创建新实例并 prepare。
-     */
-    private void createAndStartPlayback(ShortVideoItem item, int position, String playUrl, int token) {
+    /** 在旧实例 release 完成（SHORT_PLAYER_OPS FIFO 之后）于主线程创建新实例并 prepare。 */
+    private void createAndStartPlayback(ShortVideoItem item, int position, String playUrl, int token,
+                                        LocalCacheDataSource opened) {
         ensurePlayer();
-        if (player == null) return;   //ensurePlayer 已提示过（so 加载失败），没有可用的播放器
+        if (player == null) {
+            closeLocalSourceAsync(opened);
+            if (localFeed) showTerminalPlaybackFailure("此设备无法使用内置播放器");
+            return;
+        }
+        // Transferred source always closes after native release, including setDataSource failure.
+        activeLocalSource = opened;
         try {
             player.setSurface(videoSurface);
             bindPlayerListeners(player, token);
-            String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
-            if (attempts.proxy()) {
-                // The relay owns the entire candidate set. Native gets only its loopback capability.
-                activeProxy = DashPlaybackProxy.shortMedia(mediaUrl, item.videoUrlList);
-                player.setDataSource(activeProxy.url());
+            if (localFeed) {
+                // Native receives no private path or file protocol. Cache containers remain
+                // auto-probed, including third-party MPEG-TS stored as video.mp4.
+                player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "protocol_whitelist", "ijkmediadatasource");
+                player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "format_whitelist",
+                        "mov,mpegts,flv,matroska,webm,avi");
+                player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "enable_drefs", 0);
+                player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "use_absolute_path", 0);
+                player.setDataSource(opened);
             } else {
-                // Native redirects are opaque to Java: never hand it an account cookie.
-                player.setDataSource(mediaUrl, PlayerApi.anonymousMediaHeaders());
+                String mediaUrl = ShortVideoFeedApi.upgradeMediaUrl(playUrl);
+                if (attempts.proxy()) {
+                    // The relay owns the entire candidate set. Native gets only its loopback capability.
+                    activeProxy = DashPlaybackProxy.shortMedia(mediaUrl, item.videoUrlList);
+                    player.setDataSource(activeProxy.url());
+                } else {
+                    // Native redirects are opaque to Java: never hand it an account cookie.
+                    player.setDataSource(mediaUrl, PlayerApi.anonymousMediaHeaders());
+                }
             }
             player.setScreenOnWhilePlaying(true);
             player.prepareAsync();
@@ -1079,7 +1357,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         Logu.d(TAG, "prepare aid=" + item.aid + " cand=" + attempts.candidate()
                 + " soft=" + attempts.soft());
         ShortVideoPagerAdapter.Holder holder = holderAt(position);
-        if (holder != null) {
+        if (localFeed) syncLocalHolder(holder);
+        else if (holder != null) {
             holder.setBuffering(true);
             holder.setPlaying(true);
         }
@@ -1110,7 +1389,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         //reset() 复用它会在 UI 线程等它（见 dropPlayer 注释）
         dropPlayer();
 
-        if (attempts.advance(firstFrameShown, item.videoUrlList == null ? 1 : item.videoUrlList.size())) {
+        if (attempts.advance(firstFrameShown, localFeed ? 1 : item.videoUrlList == null ? 1 : item.videoUrlList.size())) {
             final int retryToken = ++playToken;
             showPlayHint(attempts.soft() ? "改用软解重试…" : "正在重试播放线路…");
             handler.postDelayed(() -> {
@@ -1122,7 +1401,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         // A prefetched URL can have expired before the first media byte arrives.
         // Re-resolve once only, for the same video/part and requested quality. Do
         // not auto-restart a video that had already produced a frame.
-        if (mayResolveAgainBeforeFirstFrame && activeStream != null && streamRequests != null) {
+        if (!localFeed && mayResolveAgainBeforeFirstFrame && activeStream != null && streamRequests != null) {
             mayResolveAgainBeforeFirstFrame = false;
             streamRequests.forget(activeStream);
             List<String> exhausted = new ArrayList<>(item.videoUrlList);
@@ -1134,10 +1413,23 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     private void showTerminalPlaybackFailure(String reason) {
+        if (localFeed) {
+            localActiveAttempt = false;
+            localRestartPending = false;
+            handler.removeCallbacks(progressRunnable);
+            cancelPendingLocalOpen();
+            if (player != null) dropPlayer();
+        }
         if (streamRequests != null) streamRequests.forget(activeStream);
         activeStream = null;
         ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
-        if (holder != null) holder.setBuffering(false);
+        if (holder != null) {
+            holder.setBuffering(false);
+            if (localFeed) {
+                holder.showCover(true);
+                holder.setPlaying(false);
+            }
+        }
         playToken++;   //已经换掉实例了，把它的迟到回调一并作废
         showPlayHint(reason + "，点击重试或上滑跳过");
         MsgUtil.showMsg("这条视频播不了，点提示可以重试");
@@ -1165,7 +1457,9 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         watchdog = () -> {
             watchdog = null;
             if (destroyed || token != playToken) return;
-            if (!shellActive || userPaused) {
+            if (localFeed) {
+                if (!localForeground || (prepared && userPaused)) return;
+            } else if (!shellActive || userPaused) {
                 //用户翻到右侧页或手动暂停：画面本来就不该出，这不算失败。等回来再看
                 armWatchdog(token, FIRST_FRAME_TIMEOUT_MS);
                 return;
@@ -1227,6 +1521,26 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     private void onVideoCompleted() {
+        if (localFeed) {
+            if (!localForeground || userPaused) return;
+            int next = currentIndex + 1;
+            if (next < items.size()) {
+                scrollTo(next);
+            } else if (items.size() == 1) {
+                //只有一条时 scrollTo 不会触发换页回调，直接从头重播
+                playCurrentLocal(0);
+            } else if (!items.isEmpty()) {
+                //刷完一轮直接跳回第一条（不用长距离平滑滚动），保持「可刷」不断档
+                int completedToken = playToken;
+                int completedIndex = currentIndex;
+                recyclerView.scrollToPosition(0);
+                recyclerView.post(() -> {
+                    if (!destroyed && localForeground && playToken == completedToken
+                            && currentIndex == completedIndex) onSnapTo(0);
+                });
+            }
+            return;
+        }
         int next = currentIndex + 1;
         if (next < items.size()) {
             scrollTo(next);
@@ -1260,7 +1574,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         if (adapter != null) adapter.setControlsVisibleState(visible);
         applyControlsToCurrent();
         handler.removeCallbacks(hideControlsRunnable);
-        if (visible) handler.postDelayed(hideControlsRunnable, AUTO_HIDE_MS);
+        if (visible && (!localFeed || !userPaused)) handler.postDelayed(hideControlsRunnable, AUTO_HIDE_MS);
     }
 
     /**
@@ -1282,7 +1596,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     @Override
     public void onControlsTouched() {
         handler.removeCallbacks(hideControlsRunnable);
-        handler.postDelayed(hideControlsRunnable, AUTO_HIDE_MS);
+        if (!localFeed || !userPaused) handler.postDelayed(hideControlsRunnable, AUTO_HIDE_MS);
     }
 
     /** 底栏播放/暂停键：与双击画面走同一入口 */
@@ -1292,6 +1606,29 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     }
 
     private void togglePlay() {
+        if (localFeed) {
+            if (!localForeground || !localActiveAttempt) return;
+            userPaused = !userPaused;
+            if (player != null && prepared) {
+                try {
+                    if (userPaused) player.pause();
+                    else player.start();
+                } catch (Throwable failure) {
+                    onAttemptFailed(playToken, "本地播放状态切换失败");
+                    return;
+                }
+                if (userPaused) {
+                    cancelWatchdog();
+                    if (!firstFrameShown) showPlayHint("已暂停，点击继续播放");
+                } else if (!firstFrameShown) {
+                    showPlayHint("解码中…");
+                    armWatchdog(playToken, FIRST_FRAME_TIMEOUT_MS);
+                } else hidePlayHint();
+            }
+            syncLocalHolder(holderAt(currentIndex));
+            setControlsVisible(true);
+            return;
+        }
         if (player == null || !prepared) return;
         if (recommendAdvance != null || recommendRetry != null) {
             recommendAdvance = null;
@@ -1406,7 +1743,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
         if (holder == null) return;
         try {
-            holder.updateProgress((int) player.getCurrentPosition(), (int) player.getDuration());
+            if (localFeed) {
+                int actual = playerPositionSafe(player);
+                localPosition.observe(actual);
+                holder.updateProgress(localPosition.displayPosition(actual), (int) player.getDuration());
+            } else holder.updateProgress((int) player.getCurrentPosition(), (int) player.getDuration());
         } catch (Throwable ignored) {
         }
     }
@@ -1415,6 +1756,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Override
     public void onLike(ShortVideoItem item, int position) {
+        if (localFeed) return;
         ShortVideoPagerAdapter.Holder holder = holderAt(position);
         if (holder == null) {
             showActionHint("点赞没生效：当前页状态已失效，重新滑一下再试");
@@ -1483,6 +1825,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Override
     public void onFav(ShortVideoItem item, int position) {
+        if (localFeed) return;
         if (SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) == 0) {
             //AddFavoriteActivity 自己也会判这句然后 finish，先在这里明说，别让用户以为"点了没反应"
             showActionHint("还没有登录，先登录再收藏");
@@ -1502,6 +1845,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Override
     public void onComment(ShortVideoItem item, int position) {
+        if (localFeed) return;
         if (getActivity() instanceof ShortVideoPlayerActivity) {
             //必须把当前这条的 aid 一起带过去：右侧三页是按锚点创建的，
             //锚点没设好时 ShortVideoShellAdapter 返回的是空壳 Fragment，翻过去只有一张白页
@@ -1515,6 +1859,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
 
     @Override
     public void onMore(ShortVideoItem item, int position) {
+        if (localFeed) return;
         Intent intent = new Intent(getContext(), ListChooseActivity.class);
         intent.putExtra("title", "更多操作");
         ArrayList<String> options = new ArrayList<>(Arrays.asList(
@@ -1528,7 +1873,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     @Override
     public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_MORE || data == null) return;
+        if (localFeed || requestCode != REQ_MORE || data == null) return;
         String choice = data.getStringExtra("item");
         ShortVideoItem item = currentItem();
         if (choice == null || item == null) return;
@@ -1641,8 +1986,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     public void onSeek(ShortVideoItem item, int position, int progressMs) {
         if (player == null || !prepared || position != currentIndex) return;
         try {
+            if (localFeed) localPosition.seekRequested(progressMs);
             player.seekTo(progressMs);
-        } catch (Throwable ignored) {
+        } catch (Throwable failure) {
+            if (localFeed) onAttemptFailed(playToken, "本地进度跳转失败");
         }
     }
 
@@ -1700,6 +2047,8 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     public void onDestroyView() {
         endSpeedBoost();
         destroyed = true;
+        localForeground = false;
+        localScanGeneration++;
         playToken++;
         if (streamRequests != null) streamRequests.close();
         streamRequests = null;
@@ -1714,6 +2063,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             videoSurface.release();
             videoSurface = null;
         }
+        if (localFeed) {
+            if (adapter != null) adapter.disposeLocalCovers();
+            if (recyclerView != null) recyclerView.setAdapter(null);
+            adapter = null;
+        }
         recyclerView = null;
         textureView = null;
         super.onDestroyView();
@@ -1722,6 +2076,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     @Override
     public void onResume() {
         super.onResume();
+        if (localFeed) {
+            localForeground = true;
+            if (localRestartPending) beginLocalPlayback(currentIndex);
+            return;
+        }
         if (prepared && !userPaused && shellActive) {
             try {
                 if (player != null && !player.isPlaying()) player.start();
@@ -1742,6 +2101,25 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         handler.removeCallbacks(hideControlsRunnable);
         //进度刷新是每 500ms 自续期的 Runnable：不停掉的话退到后台仍在跑（读播放器位置 + 刷 UI）
         handler.removeCallbacks(progressRunnable);
+        if (localFeed) {
+            localForeground = false;
+            // Back may leave transient holders outside RecyclerView's normal recycle path.
+            // Non-finishing background/pause retains the live page for real restoration.
+            if (getActivity() != null && getActivity().isFinishing() && adapter != null)
+                adapter.disposeLocalCovers();
+            localRestartPending = localActiveAttempt && currentIndex >= 0;
+            ++playToken;
+            cancelWatchdog();
+            // Pending seek target wins over the new player's temporary zero clock.
+            localPosition.retire(prepared ? playerPositionSafe(player) : -1);
+            if (player != null && prepared) {
+                try { if (player.isPlaying()) player.pause(); } catch (Throwable ignored) { }
+            }
+            prepared = false;
+            firstFrameShown = false;
+            dropPlayer();
+            return;
+        }
         if (player != null) {
             try {
                 if (player.isPlaying()) player.pause();
