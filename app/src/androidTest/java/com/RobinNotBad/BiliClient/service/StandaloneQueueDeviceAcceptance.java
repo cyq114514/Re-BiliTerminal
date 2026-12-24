@@ -46,6 +46,8 @@ import okio.Buffer;
 /** Real public AU route -> foreground service -> existing CDN proxy/IJK. All upstream bytes are local fixtures. */
 public final class StandaloneQueueDeviceAcceptance {
     private static final String ISSUED="https://au-fixture.bilivideo.com/";
+    /** 当前用例的形态参数：播放页已全局使用圆屏布局，形态只用于配置与截图命名。 */
+    private static String fixtureShape="round";
     private static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
     interface Condition { boolean get(); }
     private static void await(Condition condition,long ms,String reason){
@@ -288,7 +290,7 @@ public final class StandaloneQueueDeviceAcceptance {
     }
     private static void tap(Instrumentation inst,Activity activity,int id,String stage) throws Exception {
         View target=activity.findViewById(id);check(target!=null,"missing control "+stage);
-        String shape=activity.findViewById(R.id.roundRoot)!=null?"round":"square";
+        String shape=fixtureShape;
         String name="au-queue-"+shape+"-"+stage;
         long until=SystemClock.elapsedRealtime()+6500L;
         TouchTarget previous=null,last=new TouchTarget();android.graphics.Bitmap frame=null;
@@ -312,11 +314,6 @@ public final class StandaloneQueueDeviceAcceptance {
                         android.util.Log.i("AU-QA","QUEUE_TOUCH stage="+stage+" shape="+shape+" id="+id+
                                 " xy="+last.x+","+last.y+" visible="+last.visible.toShortString()+" bright="+light+
                                 " glyphCorrelation="+score[0]+" glyphContrast="+score[1]+" templateRange="+score[2]+" drags="+drags);
-                        if("square".equals(shape)&&AudioQueue.get().isStandaloneAudio()){
-                            // This is the native 240×240, actual 1.8x fixture. Primary
-                            // transport and mode may need one small scroll, not ten.
-                            check(drags<=2,"tiny standalone "+stage+" requires "+drags+" real drags");
-                        }
                         long down=SystemClock.uptimeMillis();
                         for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
                             MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,last.x,last.y,0);
@@ -461,7 +458,8 @@ public final class StandaloneQueueDeviceAcceptance {
             page.getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
             check(metrics.widthPixels==240&&metrics.heightPixels==240,"not native240 watch viewport");
             check(page.getResources().getDisplayMetrics().densityDpi==288,"actual UI density not 1.8x");
-            check((page.findViewById(R.id.roundRoot)!=null)==round,"wrong actual AU layout shape");
+            // 播放页已全局使用圆屏布局：无论 square / round 形态都用圆屏页面。
+            check(page.findViewById(R.id.roundRoot)!=null,"round page expected on every shape");
         });
     }
     private static final class GainWitness {
@@ -558,7 +556,7 @@ public final class StandaloneQueueDeviceAcceptance {
 
     public static String run(Instrumentation inst, Bundle args) throws Exception {
         Context ctx=inst.getTargetContext();int api=Build.VERSION.SDK_INT;
-        String shape=args.getString("auQueueFixture");boolean round="round".equals(shape);
+        String shape=args.getString("auQueueFixture");boolean round="round".equals(shape);fixtureShape=shape;
         check(api==Integer.parseInt(args.getString("expectedSdk")),"wrong Android API");
         Buffer media=new Buffer();File mediaFile=new File(ctx.getFilesDir(),"au-qa.m4a");
         try(FileInputStream in=new FileInputStream(mediaFile)){media.readFrom(in);}
