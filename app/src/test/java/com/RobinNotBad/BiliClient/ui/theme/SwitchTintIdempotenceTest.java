@@ -97,6 +97,24 @@ public class SwitchTintIdempotenceTest {
         }
     }
 
+    @Test public void settingSwitchKeepsStateWhenSeedChanges() {
+        Context context = new ContextThemeWrapper(
+                ApplicationProvider.getApplicationContext(), R.style.Theme_BiliClient);
+        View row = LayoutInflater.from(context).inflate(R.layout.cell_setting_switch, null);
+        SwitchMaterial control = row.findViewById(R.id.setting_switch);
+        control.setChecked(true);
+        ThemeManager.setSeed(0xff2760df);
+        ThemeApplier.apply(row);
+        int before = control.getTrackTintList().getColorForState(CHECKED, 0);
+        ThemeManager.setSeed(0xffcf5826);
+        ThemeApplier.apply(row);
+        assertTrue(control.isChecked());
+        assertTrue(before != control.getTrackTintList().getColorForState(CHECKED, 0));
+        assertEquals(ThemeManager.getPrimary(), control.getThumbTintList().getColorForState(CHECKED, 0));
+        assertTrue(Color.alpha(control.getThumbTintList().getColorForState(
+                new int[]{android.R.attr.state_checked}, 0)) < 255);
+    }
+
     private static List<SwitchMaterial> collect(View view) {
         List<SwitchMaterial> out = new ArrayList<>();
         if (view instanceof SwitchMaterial) out.add((SwitchMaterial) view);

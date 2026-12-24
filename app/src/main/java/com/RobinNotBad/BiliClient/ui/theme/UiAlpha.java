@@ -270,7 +270,7 @@ public final class UiAlpha {
         }
     }
 
-    /** 液态玻璃开关：降级实现（更透的底 + 高光描边），默认关闭 */
+    /** 液态玻璃开关：通用材质（透镜另由壁纸层绘制），默认关闭 */
     private static boolean glassEnabled() {
         try {
             return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, false);

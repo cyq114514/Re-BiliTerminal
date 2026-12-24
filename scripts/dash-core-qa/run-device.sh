@@ -2,7 +2,9 @@
 # CI-only: exercise Debug and its instrumentation APK on a disposable emulator. No production installation or signing.
 set -euo pipefail
 api=${1:?19/21/28}; debug=${2:?Debug APK}; tests=${3:?instrumentation APK}
-case "$api" in 19|21|28) ;;*) exit 2;;esac
+mode=${4:?au/core}
+shard=$mode
+case "$api/$mode" in 19/au|19/core|21/au|21/core|28/au|28/core) ;;*) echo 'unexpected API/shard'; exit 2;;esac
 script="$(cd "$(dirname "$0")" && pwd)"
 case "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" in 1) ;;*) echo 'A disposable emulator is required'; exit 2;;esac
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
@@ -10,9 +12,42 @@ aapt="${AAPT:-$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}/build-tools" -name 
 pkg(){ "$aapt" dump badging "$1" | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
 dp=$(pkg "$debug"); tp=$(pkg "$tests")
 test "$dp" = "com.RobinNotBad.BiliClient.re.test"; test "$tp" = "$dp.test"
-out="${DASH_REWRITE_OUTPUT:-dash-core-qa-device}"; test ! -e "$out"; mkdir -p "$out"; priv=$(mktemp -d);server=''
+out="${DASH_REWRITE_OUTPUT:-dash-core-qa-device}"
+out="$out/$shard"
+test ! -e "$out"; mkdir -p "$out"; priv=$(mktemp -d);server=''
 cleanup(){ if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || :;wait "$server" 2>/dev/null || :; fi; rm -rf "$priv"; }
 trap cleanup EXIT
+if [[ "$api" == 19 ]]; then
+    # Never accept a previous shard, an override, or an unknown guest. Fence already verified by workflow.
+    python3 "$script/kitkat-au-guest.py" "$mode-boot" "$out"
+else
+    # Native 5/9 guests have distinct names/serials and no wm overrides. Check
+    # geometry before installing either APK and again after actual acceptance.
+    native_geometry() {
+        local phase=$1 serial=emulator-5556
+        if [[ "$shard" == au ]]; then serial=emulator-5554; fi
+        test "$(adb get-serialno | tr -d '\r')" = "$serial"
+        test "$(adb emu avd name | tr -d '\r')" = "$(printf 'dash_%s%s\nOK' "$shard" "$api")"
+        {
+            adb shell wm size
+            adb shell wm density
+        } | tr -d '\r' > "$out/native-geometry-$phase.txt"
+        if [[ "$shard" == au ]]; then
+            printf 'Physical size: 240x240\nPhysical density: 160\n' | diff - "$out/native-geometry-$phase.txt"
+        else
+            # Do not force a resolution on the stock core guest.
+            test "$(wc -l < "$out/native-geometry-$phase.txt")" -eq 2
+            grep -Ex 'Physical size: [1-9][0-9]*x[1-9][0-9]*' "$out/native-geometry-$phase.txt"
+            grep -Ex 'Physical density: [1-9][0-9]*' "$out/native-geometry-$phase.txt"
+            if [[ "$phase" == end ]]; then cmp "$out/native-geometry-boot.txt" "$out/native-geometry-end.txt"; fi
+        fi
+    }
+    native_geometry boot
+    adb shell svc power stayon true
+    adb shell settings put system screen_off_timeout 1800000
+    if ((api>=26)); then adb shell wm dismiss-keyguard; fi
+fi
+sha256sum "$debug" "$tests" | cut -d' ' -f1 > "$out/apk-sha256.txt"
 bash "$script/fixture.sh" "$priv/media" > "$out/fixture.json"
 openssl req -new -newkey rsa:2048 -x509 -sha256 -nodes -days 2 -subj /CN=QA-DASH-Ephemeral-CA -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$priv/ca.key" -out "$priv/ca.crt" 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj /CN=10.0.2.2 -keyout "$priv/s.key" -out "$priv/s.csr" 2>/dev/null
@@ -45,6 +80,9 @@ for t in ('video','audio'):
   print(x[t][k])
 PY
 )
+instrument_args=(-w)
+if [[ "$api" != 19 ]]; then instrument_args+=(-r); fi
+run_au() {
 # Same offline AU link -> Activity -> IJK pipeline on API 19/21/28, no external accounts or APIs.
 # Use an ordinary seekable AAC/M4A (AU CDN shape), not the fragmented/indexed DASH fixture.
 ffmpeg -nostdin -loglevel error -i "$priv/media/audio.mp4" -map 0:a:0 \
@@ -52,32 +90,118 @@ ffmpeg -nostdin -loglevel error -i "$priv/media/audio.mp4" -map 0:a:0 \
 adb push "$priv/au.m4a" /data/local/tmp/rebili-au-qa.m4a >/dev/null
 adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-au-qa.m4a > files/au-qa.m4a'"
 au_bytes=$(wc -c < "$priv/au.m4a")
-# Small watch fixture for AU only. The rest of the compatibility matrix keeps its original viewport.
-old_size=$(adb shell wm size | tr -d '\r' | sed -n 's/^Override size: //p')
-old_density=$(adb shell wm density | tr -d '\r' | sed -n 's/^Override density: //p')
-adb shell wm size 240x240
-adb shell wm density 160
+# The AU guest was born at the native watch viewport; no size/density overrides.
 adb shell wm size | tee "$out/au-screen.txt" | grep -F 240x240
 adb shell wm density | tee -a "$out/au-screen.txt" | grep -E ': 160'
 au_failed=0
 for shape in square round; do
+    if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" "pre-$shape" "$out"; fi
     adb logcat -c
-    if ! adb shell am instrument -w -e musicFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+    if ! adb shell am instrument "${instrument_args[@]}" -e musicFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/au-$shape.txt"; then
         echo "instrumentation command failed ($shape)"
+        au_failed=1
     fi
     # Print only scoped logs from this offline session before the emulator is destroyed.
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'IJKMEDIA:V' 'AndroidRuntime:E' \
         > "$out/au-$shape-logcat.txt"
+    if [[ "$shape" == round ]]; then
+        # Exercise the deliberately skipped motion branch separately; preserve the ordinary zero-scale suite.
+        adb shell settings put global animator_duration_scale 1.0
+        adb shell settings get global animator_duration_scale | tr -d '\r' | grep -E '^1(\.0)?$'
+        adb logcat -c
+        if ! adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-round-animation.txt"; then
+            au_failed=1
+        fi
+        adb shell settings put global animator_duration_scale 0.0
+        adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-round-animation-logcat.txt"
+        marker="PASS AU-ANIMATION api=$api shape=round viewport=240x240 density=288 horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42"
+        if [[ $(grep -Fxc "$marker" "$out/au-round-animation.txt") != 1 ]] \
+            || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL |^java\..*(Exception|Error)' "$out/au-round-animation.txt" \
+            || [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out/au-round-animation.txt") != 1 ]] \
+            || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-round-animation.txt") != 1 ]] \
+            || [[ $(grep -v '^$' "$out/au-round-animation.txt" | tail -n1) != 'INSTRUMENTATION_CODE: -1' ]]; then
+            au_failed=1
+            # Preserve the last actual app-focused frame, even if black. Do not try to hide a
+            # failed rendering verdict or accept an image of another window.
+            for surface in music queue; do
+                for view in lyrics more; do
+                    shot="au-animation-$surface-$view-failure"
+                    if adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
+                        adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c 'import base64,pathlib,sys; d=base64.b64decode(sys.stdin.buffer.read(),validate=True); assert d.startswith(b"\x89PNG\r\n\x1a\n"); pathlib.Path(sys.argv[1]).write_bytes(d)' "$out/$shot.png" || echo 'failure screenshot transport unavailable'
+                    fi
+                done
+            done
+        else
+            # Read only these known synthetic app-owned frames. Base64 avoids old ADB shell
+            # CR/LF translation corrupting PNG bytes; no filesystem/user screenshot access.
+            for surface in music queue; do
+                for view in lyrics more; do
+                    shot="au-animation-$surface-$view"
+                    if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
+import base64, pathlib, sys
+b=base64.b64decode(sys.stdin.buffer.read(),validate=True)
+assert b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82"), "invalid PNG"
+assert (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240), "wrong screenshot dimensions"
+pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
+                        au_failed=1
+                    fi
+                done
+            done
+        fi
+    fi
+    # Exercise the actual deep-link + card routes backed by the new standalone service.
+    # Keep raw receipts even if the instrument exits zero after a Java assertion failure.
+    adb logcat -c
+    queue_failed=0
+    if ! adb shell am instrument -w -r -e auQueueFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-queue-$shape.txt"; then
+        queue_failed=1
+    fi
+    adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-queue-$shape-logcat.txt"
+    marker="PASS AU-QUEUE api=$api shape=$shape deepLink=true card=true stalePageRejected=true pauseResume=true background=true completion=true credentials=0 gainBeforeStart=0:1 nativeSame=true oldSuccessRejected=true oldFailureRejected=true stalePartsRejected=true explicitRepeat=true independentModes=true coldStart=true"
+    if [[ $(grep -Fxc "$marker" "$out/au-queue-$shape.txt") != 1 ]] \
+        || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL |^java\..*(Exception|Error)' "$out/au-queue-$shape.txt" \
+        || [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out/au-queue-$shape.txt") != 1 ]] \
+        || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-queue-$shape.txt") != 1 ]] \
+        || [[ $(grep -v '^$' "$out/au-queue-$shape.txt" | tail -n1) != 'INSTRUMENTATION_CODE: -1' ]]; then
+        queue_failed=1
+    fi
+    # Preserve actual focused frames for native input evidence, and failed target
+    # screenshot(s) even when no marker was emitted. No View.draw or fabricated frame.
+    for stage in pause resume repeat once; do
+        shot="au-queue-$shape-$stage"
+        if [[ "$queue_failed" == 0 ]] || adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
+            if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
+import base64,pathlib,sys
+b=base64.b64decode(sys.stdin.buffer.read(),validate=True)
+assert b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")
+assert (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240)
+pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
+                queue_failed=1
+            fi
+        fi
+        shot="au-queue-$shape-$stage-failure"
+        if [[ "$queue_failed" == 1 ]] && adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
+            adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c 'import base64,pathlib,sys; d=base64.b64decode(sys.stdin.buffer.read(),validate=True); assert d.startswith(b"\x89PNG\r\n\x1a\n"); pathlib.Path(sys.argv[1]).write_bytes(d)' "$out/$shot.png" || echo 'failure screenshot transport unavailable'
+        fi
+    done
+    if [[ "$queue_failed" == 1 ]]; then au_failed=1; fi
+    if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" "post-$shape" "$out"; fi
     if ! grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"; then
         tail -100 "$out/au-$shape-logcat.txt"
         adb pull "/data/data/$dp/files/gain-failure-$shape.png" "$out/" || true
         au_failed=1
     fi
 done
-adb shell wm size "${old_size:-reset}"
-adb shell wm density "${old_density:-reset}"
 test "$au_failed" -eq 0
+}
+if [[ "$mode" != core ]]; then run_au; fi
+if [[ "$mode" == au ]]; then
+    if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" au-end "$out"; else native_geometry end; fi
+    exit 0  # Terminal only for this AU guest; same workflow separately requires stock core.
+fi
 # Real ordinary-UGC PlayerActivity on the pre-Marshmallow native single-file path.
 if [[ "$api" == 19 || "$api" == 21 ]]; then
     ffmpeg -nostdin -loglevel error -i "$priv/media/video.mp4" -i "$priv/media/audio.mp4" -map 0:v -map 1:a \
@@ -87,11 +211,11 @@ if [[ "$api" == 19 || "$api" == 21 ]]; then
     adb push "$priv/ugc-preview.mp4" /data/local/tmp/rebili-ugc-preview-qa.mp4 >/dev/null
     adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/rebili-ugc-preview-qa.mp4 > files/ugc-preview.mp4'"
     expected_bytes=$(wc -c < "$priv/ugc-preview.mp4")
-    adb shell am instrument -w -e ugcMirrorFixture 1 -e expectedSdk "$api" -e fixtureBytes "$expected_bytes" \
+    adb shell am instrument "${instrument_args[@]}" -e ugcMirrorFixture 1 -e expectedSdk "$api" -e fixtureBytes "$expected_bytes" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/ugc-mirror.txt"
     grep -F "PASS UGC-MIRROR api=$api " "$out/ugc-mirror.txt"
     for mode in proxy proxy-fails; do
-        adb shell am instrument -w -e ugcMirrorFixture "$mode" -e expectedSdk "$api" -e fixtureBytes "$expected_bytes" \
+        adb shell am instrument "${instrument_args[@]}" -e ugcMirrorFixture "$mode" -e expectedSdk "$api" -e fixtureBytes "$expected_bytes" \
             "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/native-single-file-$mode.txt"
         marker=NATIVE-PROXY
         if [[ "$mode" == proxy-fails ]]; then marker=NATIVE-PROXY-STOP; fi
@@ -110,7 +234,7 @@ for lane in "${lanes[@]}"; do
     run=$((run + 1))
     evidence="$out/$lane.txt"
     if [[ "$lane" == p2rapid ]]; then evidence="$out/$lane-$run.txt"; fi
-    adb shell am instrument -w -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
+    adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
         -e vi "${spec[0]}" -e vx "${spec[1]}" -e ai "${spec[2]}" -e ax "${spec[3]}" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"
     grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$evidence"
@@ -124,7 +248,8 @@ adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/short-offline
 modes=(relay-refresh)
 if [[ "$api" == 19 || "$api" == 21 ]]; then modes=(transport native-soft); fi
 for mode in "${modes[@]}"; do
-    timeout 100 adb shell am instrument -w -e shortTransport "$mode" -e expectedSdk "$api" \
+    timeout 100 adb shell am instrument "${instrument_args[@]}" -e shortTransport "$mode" -e expectedSdk "$api" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/short-$mode.txt"
     grep -F "PASS SHORT-TRANSPORT api=$api pixels+clock credentials=0 mode=$mode" "$out/short-$mode.txt"
 done
+if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" core-end "$out"; else native_geometry end; fi

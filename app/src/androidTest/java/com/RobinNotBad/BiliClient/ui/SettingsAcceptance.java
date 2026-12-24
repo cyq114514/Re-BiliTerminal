@@ -113,15 +113,23 @@ final class SettingsAcceptance {
         check(prefs.getLong("mid", 0L) == 0L, "requires empty account");
         if (before && scale == 100) {
             check(!prefs.contains(DASH), "fresh DASH must be unset");
-            check(prefs.edit().putBoolean("setup", true).putBoolean("crash_report_enabled_v2", false)
-                    .putBoolean("crash_report_notice_v2", true).putBoolean("crash_report_notice_121", true)
-                    .putBoolean("usage_stats_enabled_v2", false).putBoolean("disclaimer_shown", true)
+            // An existing, signed-out user who already declined reporting in the pinned
+            // baseline. Keep the current generation disabled too; this is NOT a first-run
+            // consent test or a test of resetting an old opt-out to a new default.
+            SharedPreferences.Editor seed = prefs.edit();
+            for (java.util.Map.Entry<String, Boolean> entry : SettingsUpgradeConsentFixture.declined().entrySet()) {
+                seed.putBoolean(entry.getKey(), entry.getValue());
+            }
+            check(seed.putBoolean("setup", true).putBoolean("crash_report_notice_121", true)
+                    .putBoolean("disclaimer_shown", true)
                     .putBoolean("update_check_on_start", false)
                     .putBoolean("night_reminder_enable", false).putBoolean("ui_rotatory_enable", true)
                     .putInt("update_log_seen_code", Integer.MAX_VALUE).putString("menu_sort", "settings")
                     .putBoolean("player_ui_round", round).putBoolean("player_dash", true)
                     .putInt("player_dash_core", 0).putFloat("dpi", 1f).commit(), "seed");
         }
+        check(SettingsUpgradeConsentFixture.isExplicitlyDeclined(prefs.getAll()),
+                "signed-out settings fixture must keep both generations explicitly opted out");
         check(prefs.getFloat("dpi", -1f) == scale / 100f, "persisted scale / legacy integer conversion");
         check(prefs.getInt("player_dash_core", -1) == 0, "explicit original engine lost");
         boolean enabled = !before && !"cold".equals(phase) && scale != 150;

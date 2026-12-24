@@ -82,4 +82,28 @@ public class RoundPlayerUiTest {
         assertEquals(1f, RoundPlayerUi.nextGain(0.99f, 5), 0.0001f);
         assertEquals(0f, RoundPlayerUi.nextGain(0.01f, -5), 0.0001f);
     }
+
+    @Test
+    public void lyricSwipeAccumulatesSubLineMotionAndKeepsDirection() {
+        RoundPlayerUi.LyricSwipe swipe = new RoundPlayerUi.LyricSwipe();
+        float step = RoundPlayerUi.LYRIC_SWIPE_STEP_DP; //density=1 时每 24px 一行
+        assertEquals(0, swipe.take(step - 1f, 1f));
+        assertEquals(1, swipe.take(2f, 1f));       //余量 1px 继续累积
+        assertEquals(1f, swipe.remainder(), 0.001f);
+        assertEquals(0, swipe.take(-(step - 1f), 1f));
+        assertEquals(-1, swipe.take(-2f, 1f));     //下滑回看前面的歌词
+        assertEquals(2, swipe.take(step * 2f, 1f)); //快速大幅上滑一次多行
+        swipe.reset();
+        assertEquals(1, swipe.take(step, 1f));
+    }
+
+    @Test
+    public void seekHintShowsCurrentTimeAndDuration() {
+        assertEquals("0:00", RoundPlayerUi.formatTime(0));
+        assertEquals("1:23", RoundPlayerUi.formatTime(83_000));
+        assertEquals("0:00", RoundPlayerUi.formatTime(-60_000));
+        assertEquals("1:23 / 3:45", RoundPlayerUi.seekHintText(83_000, 225_000));
+        assertEquals("1:23", RoundPlayerUi.seekHintText(83_000, 0));
+        assertEquals("1:23", RoundPlayerUi.seekHintText(83_000, -1));
+    }
 }

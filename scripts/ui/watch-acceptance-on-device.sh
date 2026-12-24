@@ -5,6 +5,9 @@ set -Eeuo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${UI_ACCEPTANCE_RUN:-}" == true ]] || exit 2
 export ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}"
 [[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]] || exit 2
+# The first-launch onboarding baseline must remain unseeded; fence its guest
+# first, including before the clean-install check (which can uninstall a package).
+bash scripts/ci-isolate-emulator.sh
 PKG=com.RobinNotBad.BiliClient.re.test
 LAUNCH="$PKG/com.RobinNotBad.BiliClient.LauncherDefault"
 REPORT="$UI_REPORT_DIR"

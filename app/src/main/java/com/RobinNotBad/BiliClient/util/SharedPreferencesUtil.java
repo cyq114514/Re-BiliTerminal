@@ -46,7 +46,7 @@ public class SharedPreferencesUtil {
     public static final String LIST_EDGE_MOTION = "list_edge_motion";
     public static final String LIST_EDGE_SCALE = "list_edge_scale";
     public static final String LIST_EDGE_FADE = "list_edge_fade";
-    /** 液态玻璃（降级版：更强的半透明 + 高光描边，不含实时模糊），默认关闭 */
+    /** 液态玻璃（透明底、高光及部分页面的壁纸透镜），默认关闭 */
     public static final String UI_LIQUID_GLASS = "ui_liquid_glass";
     /** 右边缘左滑快捷面板（最近观看/历史/稍后再看/搜索） */
     public static final String QUICK_SWIPE_ENABLE = "quick_swipe_enable";
@@ -98,7 +98,7 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_QOOKIE_CAP_ACTION = "player_qookie_cap_action";
     /** qookie 按钮背景透明度 0~100（默认 100） */
     public static final String PLAYER_QOOKIE_BG_ALPHA = "player_qookie_bg_alpha";
-    /** qookie 圆盘按钮所在轨道半径（图纸单位，圆屏半径 175）；默认 148，允许 130~150。 */
+    /** qookie 圆盘按钮所在轨道半径（图纸单位，圆屏半径 175）；默认 135，允许 135~150。 */
     public static final String PLAYER_QOOKIE_ORBIT_RADIUS = "player_qookie_orbit_radius";
     /** Qookie 普通态按钮图标用主题色（默认）还是纯白。 */
     public static final String PLAYER_QOOKIE_ICON_FOLLOW_THEME = "player_qookie_icon_follow_theme";
@@ -167,7 +167,7 @@ public class SharedPreferencesUtil {
     public static final String QOOKIE_MENU_LABEL_SP = "qookie_menu_label_sp";
     /** A2：qookie 菜单名称所在轨道相对按钮环的外扩距离(dp/设计域)，可为负(内移)。默认 12。 */
     public static final String QOOKIE_MENU_LABEL_RADIUS = "qookie_menu_label_radius";
-    /** qookie 主菜单按钮所在轨道半径（图纸单位，圆屏半径 175）；默认 111，允许 95~135。 */
+    /** qookie 主菜单按钮所在轨道半径（图纸单位，圆屏半径 175）；默认 111，允许 102~113。 */
     public static final String QOOKIE_MENU_BUTTON_RING = "qookie_menu_button_ring";
     /** A5：表冠滚动菜单模式：0=关(默认) / 1=滚动按钮(移动高亮) / 2=翻页。 */
     public static final String QOOKIE_MENU_CROWN_MODE = "qookie_menu_crown_mode";
@@ -319,6 +319,9 @@ public class SharedPreferencesUtil {
     public static final String MYSPACE_SHOW_LABELS = "myspace_show_labels";
     /** 有新消息时在应用内下方弹低遮挡悬浮胶囊（默认开）（通知与后台） */
     public static final String REFIX_MSG_BUBBLE = "refix_msg_bubble";
+    /** 未读消息增长时发系统通知栏提醒（默认关，需要系统通知权限）（通知与后台） */
+    // Prior removed feature must not silently reactivate stale historical opt-ins.
+    public static final String REFIX_NOTIFY_ENABLE = "refix_notify_enable_v2";
     /** 任意前台页面都能弹出的全局未读气泡（默认关；消息页自带气泡不受此键影响） */
     public static final String GLOBAL_UNREAD_BUBBLE_ENABLE = "global_unread_bubble_enable";
 

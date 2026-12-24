@@ -478,7 +478,7 @@ public class MenuActivity extends BaseActivity {
                 SharedPreferencesUtil.QOOKIE_MENU_LABEL_SP, WheelMenuView.LABEL_SP_DEFAULT));
         wheelMenu.setLabelRadius(SharedPreferencesUtil.getFloat(
                 SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS, WheelMenuView.LABEL_RADIUS_DEFAULT));
-        //本轮：按钮所在轨道半径可调（默认 111，内部夹取 95~135）
+        //本轮：按钮所在轨道半径可调（默认 111，内部夹取 102~113）
         wheelMenu.setButtonRing(SharedPreferencesUtil.getFloat(
                 SharedPreferencesUtil.QOOKIE_MENU_BUTTON_RING, WheelMenuView.BUTTON_RING_DEFAULT));
         //当前页面（from）对应按钮高亮：若该页不在第一页，自动翻到它所在页
@@ -716,8 +716,9 @@ public class MenuActivity extends BaseActivity {
             case "bangumi":
                 return R.drawable.icon_bangumi;
             case "movie":
+                return R.drawable.icon_menu_media_film;
             case "short_video":
-                return R.drawable.icon_play_16;
+                return R.drawable.icon_menu_media_short;
             case "popular":
                 return R.drawable.icon_fire;
             case "hotsearch":
@@ -735,7 +736,7 @@ public class MenuActivity extends BaseActivity {
             case "dynamic":
                 return R.drawable.icon_followings;
             case "follow_videos":
-                return R.drawable.icon_play_16;
+                return R.drawable.icon_menu_media_follow;
             case "myspace":
             case "login":
                 return R.drawable.icon_person;

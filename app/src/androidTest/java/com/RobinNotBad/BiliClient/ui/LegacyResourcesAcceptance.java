@@ -30,12 +30,30 @@ final class LegacyResourcesAcceptance {
         this.runner = runner;
     }
 
-    void run() {
+    static void seed(Instrumentation runner) {
         Context context = runner.getTargetContext();
+        // Exercise resources, not first-run consent. Match CodenameAcceptance's signed-out,
+        // explicitly opted-out fixture before SearchActivity or MenuActivity can show a notice.
+        runner.waitForIdleSync();
+        // The swipe hint and the versioned SearchActivity guide use different keys.
+        // A clean resource fixture has already read this exact current guide; otherwise
+        // TutorialActivity legitimately becomes the focused window instead of Search.
+        String searchGuide = context.getResources().getStringArray(R.array.tutorial_list)[4];
+        int searchVersion = context.getResources().getStringArray(R.array.tutorial_search).length;
+        require("search".equals(searchGuide) && searchVersion>0, "search tutorial configuration");
         require(context.getSharedPreferences("default", 0).edit().putBoolean("setup", true)
+                .putBoolean("crash_report_enabled_v2", false).putBoolean("crash_report_notice_v2", true)
+                .putBoolean("usage_stats_enabled_v2", false).putBoolean("night_reminder_enable", false)
                 .putBoolean("disclaimer_shown", true).putBoolean("async_inflate_enable", false)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).putBoolean("update_check_on_start", false)
-                .putBoolean("tutorial_pager_SearchActivity", false).commit(), "preferences");
+                .putBoolean("tutorial_pager_SearchActivity", false)
+                .putInt(com.RobinNotBad.BiliClient.helper.TutorialProgress.guideKey(searchGuide), searchVersion)
+                .commit(), "preferences");
+    }
+
+    void run() {
+        seed(runner);
+        Context context = runner.getTargetContext();
         Activity activity = runner.startActivitySync(new Intent(context, SearchActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         runner.waitForIdleSync();
@@ -96,11 +114,18 @@ final class LegacyResourcesAcceptance {
                 surface.recycle();
             } catch (Throwable e) {
                 failure[0] = e;
-            } finally {
-                activity.finish();
             }
         });
-        if (failure[0] != null) throw new AssertionError(failure[0]);
+        try {
+            if (failure[0] != null) throw new AssertionError(failure[0]);
+            // Instrumentation thread must wait for a natural attached window layout and
+            // TextView's own pre-draw scrolling before capturing the real HUD pixels.
+            QookieGeometryEvidence.render(runner, activity);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        } finally {
+            runner.runOnMainSync(activity::finish);
+        }
     }
 
     private static void checkIcon(ImageView image, String name) {

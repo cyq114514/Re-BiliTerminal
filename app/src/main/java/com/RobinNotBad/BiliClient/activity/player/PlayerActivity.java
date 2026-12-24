@@ -1338,6 +1338,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
         });
         seekbar_progress = findViewById(R.id.videoprogress);
+        if (!legacy_control_layout && !qookie_layout
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)) {
+            seekbar_progress.useSegmentedTrack();
+        }
         //「跳过片头/片尾」胶囊紧贴进度条（用户反馈：原来按"卡片上方 40dp"摆，离进度条约 38dp，
         //看起来是焊在播放器右侧中间）。进度条是底栏卡片内第一个子 View（卡片 paddingTop 仅 2dp），
         //胶囊底边贴住卡片上沿就等于紧贴进度条。按实测布局算而不是写死 dp：
@@ -2300,7 +2304,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION, QookieHudView.CAP_EXIT));
             qookieHud.setBgAlpha(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA, 100));
-            //按钮轨道半径（图纸单位，默认 148，夹取 130~150）
+            //按钮轨道半径（图纸单位，默认 135，夹取 135~150）
             qookieHud.setOrbitUnits(SharedPreferencesUtil.getFloat(
                     SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS, QookieHudView.DORBIT));
             //直播态：右上详情/左下发弹幕/右下弹幕开关

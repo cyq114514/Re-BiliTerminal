@@ -71,8 +71,15 @@ public final class ButtonBoard extends View {
         if (order != null) {
             float side = Math.min(w, h);
             diameter = side * 48 / 350;
+            boolean moreLeft = SharedPreferencesUtil.getInt(SharedPreferencesUtil.PLAYER_QOOKIE_MORE_SIDE, 0) == 1;
+            boolean zeroOccupied = false;
             for (int i = 0; i < order.length; i++) {
-                double angle = Math.toRadians(QookieHudView.slotAngle(i));
+                if (order[i] != 7 && QookieHudView.slotAngle(i) == 0f) zeroOccupied = true;
+            }
+            for (int i = 0; i < order.length; i++) {
+                float logical = QookieHudView.slotAngle(i);
+                double angle = Math.toRadians(order[i] == 7
+                        ? QookieHudView.lockDisplayAngle(logical, moreLeft, zeroOccupied) : logical);
                 float orbit = QookieHudView.orbitRadius(orbitUnits, side);
                 cx[i] = w / 2 + (float) Math.cos(angle) * orbit;
                 cy[i] = h / 2 + (float) Math.sin(angle) * orbit;

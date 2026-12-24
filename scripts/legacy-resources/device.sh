@@ -34,9 +34,68 @@ adb start-server
 emulator -avd legacy-resources -port 5554 -memory "$ram" -cores 2 -no-window -noaudio -no-boot-anim \
     -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none "${args[@]}" >"$RUNNER_TEMP/legacy-emulator.log" 2>&1 &
 pid=$!
+# Base64 keeps the old ADB shell's CR/LF conversion away from the PNG bytes.
+# Use the debuggable synthetic APK's own storage, not an external volume.
+copy_menu_shot() {
+    local shot=$1 directory=${2:-menu-glyphs}
+    timeout 12 adb shell run-as "$app" cat "files/$directory/$shot.b64" </dev/null \
+        | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$shot"
+}
+# Old ADB can return zero for a remote error. Only an explicit file-test witness
+# from the same fixed, private fixture directory permits optional failure copying.
+has_menu_shot() {
+    local shot=$1 directory=$2 path listing
+    path="files/$directory/$shot.b64"
+    listing=$(timeout 5 adb shell "run-as '$app' sh -c 'if [ -f \"$path\" ]; then echo LEGACY_EVIDENCE_PRESENT; fi'" </dev/null 2>/dev/null | tr -d '\r') &&
+        [[ "$listing" == LEGACY_EVIDENCE_PRESENT ]]
+}
+# Names are fixed test-owned output paths. Keep the original status on failure.
+qookie_shots() {
+    for width in 240 320; do
+        for dpi in 160 288; do
+            stem="qookie-${width}x240-${dpi}"
+            for suffix in hud-135 hud-148 hud-150 wheel-102-off wheel-102-on wheel-113-off wheel-113-on wheel-113-rotated-on fan-102-off fan-102-on fan-113-off fan-113-on fan-113-rotated-on; do
+                printf '%s\n' "$stem-$suffix.png"
+            done
+        done
+    done
+    for radius in 135 148 150; do
+        printf 'qookie-window-240x240-288-hud-%s.png\n' "$radius"
+        for percent in 0 25 75 100; do
+            printf 'qookie-window-240x240-288-hud-%s-seek-%s.png\n' "$radius" "$percent"
+        done
+    done
+    for style in wheel fan; do printf 'qookie-240x240-288-%s-113-default-10-on.png\n' "$style"; done
+}
 cleanup() {
     rc=$?
     trap - EXIT
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        while IFS= read -r -u 3 shot; do
+            if has_menu_shot "$shot" qookie-geometry; then
+                copy_menu_shot "$shot" qookie-geometry || printf 'Qookie diagnostic image could not be copied: %s\n' "$shot" >&2
+            fi
+        done 3< <(qookie_shots; printf 'qookie-attach-failure.png\n')
+    fi
+    # Optional diagnostic only: the test writes this on a clean emulator only when
+    # the active window belongs to the synthetic app. Never hide the original exit.
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        local shot="menu-media-readiness-failure.png"
+        if has_menu_shot "$shot" menu-glyphs; then
+            if ! copy_menu_shot "$shot"; then
+                printf 'Readiness screenshot could not be copied.\n' >&2
+            fi
+        fi
+    fi
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        for phase in 100 180; do
+            local diagnostic="codename-$phase-readiness-failure.png"
+            if has_menu_shot "$diagnostic" settings-acceptance; then
+                copy_menu_shot "$diagnostic" settings-acceptance ||
+                    printf 'Codename diagnostic image could not be copied: %s\n' "$diagnostic" >&2
+            fi
+        done
+    fi
     kill -TERM "$pid" 2>/dev/null || :
     for _ in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     kill -KILL "$pid" 2>/dev/null || :
@@ -68,13 +127,101 @@ for apk in app-debug.apk app-debug-androidTest.apk; do adb install -t "pair/$apk
 adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$runner (target=$app)"
 run_suite() {
     local suite=$1 scale=$2 out="legacy-evidence/$1-$2.txt"
-    adb shell am force-stop "$app"
-    if ((API >= 21)); then adb shell input keyevent 224; fi
-    adb shell input keyevent 82
+    if (( API == 28 )); then
+        # Match the proven settings runner; never send MENU to the foreground Wear shell.
+        adb shell input keyevent 224
+        adb shell wm dismiss-keyguard
+        adb shell am force-stop "$app"
+    else
+        adb shell am force-stop "$app"
+        if (( API >= 21 )); then adb shell input keyevent 224; fi
+        adb shell input keyevent 82
+    fi
     timeout -k 5 130 adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
-run_suite codename 100
-run_suite codename 180
-printf 'API %s: Search resources, unread bubble and palette; About → Vinland → back at 1.0× and 1.8×. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
+# Real Android Canvas renders saved by the isolated fixture. Keep the same private
+# base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
+for width in 240 320; do
+    for dpi in 160 288; do
+        stem="qookie-${width}x240-${dpi}"
+        for suffix in hud-135 hud-148 hud-150 wheel-102-off wheel-102-on wheel-113-off wheel-113-on wheel-113-rotated-on fan-102-off fan-102-on fan-113-off fan-113-on fan-113-rotated-on; do
+            shot="$stem-$suffix.png"
+            copy_menu_shot "$shot" qookie-geometry
+            python3 -B -c 'from pathlib import Path; import struct,sys; b=Path(sys.argv[1]).read_bytes(); assert len(b)>500 and struct.unpack(">II",b[16:24])==(int(sys.argv[2]),240)' "legacy-evidence/$shot" "$width"
+        done
+    done
+done
+# These are original compositor frames at the actual physical display size,
+# not crops or screenshots re-rendered to the synthetic 240px viewport.
+for radius in 135 148 150; do
+    shot="qookie-window-240x240-288-hud-$radius.png"
+    copy_menu_shot "$shot" qookie-geometry
+    test -s "legacy-evidence/$shot"
+    for percent in 0 25 75 100; do
+        shot="qookie-window-240x240-288-hud-$radius-seek-$percent.png"
+        copy_menu_shot "$shot" qookie-geometry
+        test -s "legacy-evidence/$shot"
+    done
+done
+for style in wheel fan; do
+    shot="qookie-240x240-288-$style-113-default-10-on.png"
+    copy_menu_shot "$shot" qookie-geometry
+    python3 -B -c 'from pathlib import Path; import struct,sys; b=Path(sys.argv[1]).read_bytes(); assert len(b)>500 and struct.unpack(">II",b[16:24])==(240,240)' "legacy-evidence/$shot"
+done
+for scale in 100 180; do
+    run_suite codename "$scale"
+    for page in about page page-bottom; do
+        copy_menu_shot "codename-$scale-$page.png" settings-acceptance
+    done
+done
+# All original lanes and screenshots are now sealed. Only the new 1.8x menu
+# fixture starts with clean data to avoid leaking UI scale or account state.
+adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+run_suite menu-glyphs 180
+for shape in square round; do
+    for variant in "" "-2col-short_video" "-2col-follow_videos" "-2col-movie"; do
+        file="menu-media-${shape}${variant}-180.png"
+        copy_menu_shot "$file"
+        test -s "legacy-evidence/$file"
+    done
+done
+# API 19/21 lack getActiveNotifications(). Observe NotificationManagerService while
+# the process is alive, and acknowledge each expected system state. No synthetic PASS.
+# A clean, account-free test app follows the already recorded icon/codename
+# screenshots; guest preinstall IPv4+IPv6 fence remains in effect.
+adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+if (( API == 28 )); then
+    adb shell input keyevent 224
+    adb shell wm dismiss-keyguard
+    adb shell am force-stop "$app"
+else
+    adb shell am force-stop "$app"
+    if (( API >= 21 )); then adb shell input keyevent 224; fi
+    adb shell input keyevent 82
+fi
+out=legacy-evidence/notifications-100.txt
+timeout -k 5 240 adb shell am instrument -w -r -e suite notifications -e scale 100 "$runner" \
+    | tr -d '\r' >"$out" &
+probe=$!
+for stage in default-off baseline decrease growth invalid-preserves invalid-recovery-no-repeat explicit-zero explicit-growth optional-first optional-omitted optional-restored optional-zero optional-growth optional-visible-omission dnd late-switch new-baseline new-growth renewal-preserves same-relogin relogin-baseline relogin-growth private-aba aba-recovered-growth disabled reenabled recovered-growth logout; do
+    start=$SECONDS
+    until grep -Fq "NOTIFY_STAGE $stage" "$out"; do
+        kill -0 "$probe"
+        (( SECONDS - start < 35 ))
+        sleep 0.2
+    done
+    # Both positive and negative checks are against the live OS, not an app counter.
+    sleep 0.6
+    start=$SECONDS
+    until receipt=$(timeout 10 adb shell dumpsys notification | tr -d '\r' | python3 -B scripts/legacy-resources/notification-evidence.py "$stage"); do
+        (( SECONDS - start < 7 ))
+        sleep 0.2
+    done
+    printf '%s\n' "$receipt" >>legacy-evidence/notification-os.txt
+    adb shell "run-as $app sh -c 'touch files/notify-ack-$stage'"
+done
+wait "$probe"
+python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" notifications 100
+printf 'API %s: Search resources, unread bubble and palette; Qookie HUD/thumb/actual seek and wheel/fan geometry; About → Vinland → back at 1.0× and 1.8×; distinct menu glyphs; active OS notification records across opt-in/session/DND/ABA/renewal/logout. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"

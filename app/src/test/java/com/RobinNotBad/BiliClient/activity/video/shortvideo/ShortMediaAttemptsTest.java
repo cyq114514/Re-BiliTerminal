@@ -52,4 +52,18 @@ public class ShortMediaAttemptsTest {
             assertFalse(plan.advance(false,4));
         }
     }
+    @Test public void localNeverTriesAnOnlineTransportAndHasAtMostOneSoftwareFallback() {
+        ShortMediaAttempts hard = ShortMediaAttempts.local(true);
+        assertFalse(hard.proxy());
+        assertFalse(hard.soft());
+        assertEquals(0, hard.candidate());
+        assertTrue(hard.advance(false, 12));
+        assertTrue(hard.soft());
+        assertFalse(hard.proxy());
+        assertEquals(0, hard.candidate());
+        assertFalse(hard.advance(false, 12));
+        assertFalse(hard.advance(false, 12));
+        assertFalse(ShortMediaAttempts.local(false).advance(false, 12));
+        assertFalse(ShortMediaAttempts.local(true).advance(true, 12));
+    }
 }

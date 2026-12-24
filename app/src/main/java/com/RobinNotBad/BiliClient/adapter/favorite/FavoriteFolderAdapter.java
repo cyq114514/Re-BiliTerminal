@@ -39,6 +39,8 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     final long mid;
     /** 只读：看他人公开收藏夹时，不显示创建入口、图文收藏夹和长按编辑 */
     private final boolean readOnly;
+    private final Runnable openSubscriptions;
+    private boolean foldersLoaded;
     private OnLongClickListener onLongClickListener;
     private OnCreateClickListener onCreateClickListener;
 
@@ -46,6 +48,7 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     private static final int TYPE_FOLDER = 1;
     private static final int TYPE_OPUS = 2;
     private static final int TYPE_AGGREGATE = 3;
+    private static final int TYPE_SUBSCRIPTIONS = 4;
     private final long aggregateAccountGeneration = NetWorkUtil.getAccountGeneration();
 
     public interface OnLongClickListener {
@@ -69,32 +72,55 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     }
 
     public FavoriteFolderAdapter(Context context, ArrayList<FavoriteFolder> folderList, long mid, boolean readOnly) {
+        this(context, folderList, mid, readOnly, null);
+    }
+
+    public FavoriteFolderAdapter(Context context, ArrayList<FavoriteFolder> folderList, long mid,
+                                 boolean readOnly, Runnable openSubscriptions) {
+        this(context, folderList, mid, readOnly, openSubscriptions, true);
+    }
+
+    public FavoriteFolderAdapter(Context context, ArrayList<FavoriteFolder> folderList, long mid,
+                                 boolean readOnly, Runnable openSubscriptions, boolean foldersLoaded) {
         this.context = context;
         this.folderList = folderList;
         this.mid = mid;
         this.readOnly = readOnly;
+        this.openSubscriptions = openSubscriptions;
+        this.foldersLoaded = foldersLoaded;
+    }
+
+    /** Called on the UI thread together with the first successful folder data and notify. */
+    public void markFoldersLoaded() {
+        foldersLoaded = true;
     }
 
     private int folderSize() {
-        return folderList != null ? folderList.size() : 0;
+        return foldersLoaded && folderList != null ? folderList.size() : 0;
     }
 
     /** 创建收藏夹入口只在自己的收藏页显示 */
     private boolean showCreateEntry() {
-        return !readOnly;
+        return foldersLoaded && !readOnly;
     }
 
     /** 图文收藏夹接口只返回自己的图文收藏，不能用于他人主页 */
     private boolean showOpusEntry() {
-        return !readOnly;
+        return foldersLoaded && !readOnly;
     }
 
     private boolean showAggregateEntry() {
-        return !readOnly && mid > 0;
+        return foldersLoaded && !readOnly && mid > 0;
+    }
+
+    /** The activity supplies this action only for its valid, captured own-account session. */
+    private boolean showSubscriptionsEntry() {
+        return !readOnly && mid > 0 && openSubscriptions != null;
     }
 
     private int folderStart() {
-        return (showCreateEntry() ? 1 : 0) + (showAggregateEntry() ? 1 : 0);
+        return (showSubscriptionsEntry() ? 1 : 0) + (showCreateEntry() ? 1 : 0)
+                + (showAggregateEntry() ? 1 : 0);
     }
 
     private int opusPosition() {
@@ -103,9 +129,12 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
 
     @Override
     public int getItemViewType(int position) {
-        if (showCreateEntry() && position == 0) {
+        int actionStart = showSubscriptionsEntry() ? 1 : 0;
+        if (showSubscriptionsEntry() && position == 0) {
+            return TYPE_SUBSCRIPTIONS;
+        } else if (showCreateEntry() && position == actionStart) {
             return TYPE_CREATE;
-        } else if (showAggregateEntry() && position == 1) {
+        } else if (showAggregateEntry() && position == actionStart + 1) {
             return TYPE_AGGREGATE;
         } else if (showOpusEntry() && position == opusPosition()) {
             return TYPE_OPUS;
@@ -117,7 +146,7 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
     @NonNull
     @Override
     public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        if (viewType == TYPE_CREATE || viewType == TYPE_AGGREGATE) {
+        if (viewType == TYPE_CREATE || viewType == TYPE_AGGREGATE || viewType == TYPE_SUBSCRIPTIONS) {
             View view = LayoutInflater.from(this.context).inflate(R.layout.cell_create_folder_button, parent, false);
             PressFeedback.install(view);
             return new CreateButtonHolder(view);
@@ -135,6 +164,11 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
             return;
         if (holder instanceof CreateButtonHolder) {
             CreateButtonHolder createHolder = (CreateButtonHolder) holder;
+            if (getItemViewType(position) == TYPE_SUBSCRIPTIONS) {
+                createHolder.text.setText(R.string.subscription_title);
+                createHolder.itemView.setOnClickListener(v -> openSubscriptions.run());
+                return;
+            }
             if (getItemViewType(position) == TYPE_AGGREGATE) {
                 createHolder.text.setText(R.string.favorite_aggregate_title);
                 createHolder.itemView.setOnClickListener(v ->
@@ -204,11 +238,7 @@ public class FavoriteFolderAdapter extends RecyclerView.Adapter<RecyclerView.Vie
 
     @Override
     public int getItemCount() {
-        int count = folderSize();
-        if (showCreateEntry()) count++;
-        if (showOpusEntry()) count++;
-        if (showAggregateEntry()) count++;
-        return count;
+        return folderStart() + folderSize() + (showOpusEntry() ? 1 : 0);
     }
 
     public static class FavoriteHolder extends RecyclerView.ViewHolder {

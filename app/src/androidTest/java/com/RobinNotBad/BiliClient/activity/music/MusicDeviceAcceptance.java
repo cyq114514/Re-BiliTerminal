@@ -117,13 +117,17 @@ public final class MusicDeviceAcceptance {
             if (path.endsWith("/web/song/lyric")) lyricApi.incrementAndGet();
             String data=path.endsWith("/web/song/info")?"{\"id\":123456,\"title\":\"Fixture song\",\"duration\":8}":
                     path.endsWith("/web/url")?"{\"cdns\":[\""+ISSUED+"first\",\""+ISSUED+"second\"]}":
-                    path.endsWith("/web/song/lyric")?"\"[00:00.00]fixture line\"":"null";
+                    path.endsWith("/web/song/lyric")?"\"[00:00.00]fixture line\\n[00:10.00]second line\\n[00:20.00]third line\\n[00:30.00]fourth line\"":"null";
             return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
                     .message("offline").body(ResponseBody.create(MediaType.parse("application/json"),"{\"code\":0,\"data\":"+data+"}")).build();
         }).build());
         SharedPreferences prefs=ctx.getSharedPreferences("default",Context.MODE_PRIVATE);
         java.util.Map<String,?> prior=prefs.getAll();
         try {
+            final boolean animations = "1".equals(args.getString("musicAnimations"));
+            if (animations) check(prefs.edit()
+                    .putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION,false)
+                    .putInt(SharedPreferencesUtil.UI_ANIM_SCALE,300).commit(), "enable app animation fixture");
             check(prefs.getBoolean("crash_report_notice_v2", false)
                     && !CrashReportUtil.isEnabled()
                     && !prefs.getBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE, true),
@@ -134,8 +138,10 @@ public final class MusicDeviceAcceptance {
                     .putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED,true)
                     .putBoolean(ScreenProfile.KEY_ROUND_ENABLED,round)
                     .putString(ScreenProfile.KEY_MODE,round?"round":"square").commit(),"save shape");
-            ctx.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("bilibili://music/detail/123456"))
-                    .setClass(ctx,GetIntentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            // Preserve the legacy Activity native-gain/backup tests even after the public AU
+            // link moves to the service. StandaloneQueueDeviceAcceptance tests that public route.
+            ctx.startActivity(new Intent(ctx,MusicPlayerActivity.class)
+                    .putExtra(MusicPlayerActivity.EXTRA_SID,123456L).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             Field owned=field(MusicPlayerActivity.class,"player");
             Field candidate=field(MusicPlayerActivity.class,"candidateIndex");
             Field prepared=field(MusicPlayerActivity.class,"prepared");
@@ -178,6 +184,11 @@ public final class MusicDeviceAcceptance {
                     a.onBackPressed(); check(a.findViewById(R.id.pagePlay).isShown() && !a.isFinishing(),"more -> play");
                 }else check(a.findViewById(R.id.btnPlay) instanceof android.widget.TextView,"square controls");
             });
+            if (animations) {
+                check(round, "animation fixture must use the round watch viewport");
+                AudioGainDeviceChecks.runAnimated(inst,prefs,ctx);
+                return "PASS AU-ANIMATION api="+api+" shape=round viewport=240x240 density=288 horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42";
+            }
             try {
                 AudioGainDeviceChecks.run(inst, round, prefs, ctx);
             } catch (Exception | AssertionError e) {
@@ -199,7 +210,7 @@ public final class MusicDeviceAcceptance {
             SharedPreferences.Editor e=prefs.edit();
             for(String key:new String[]{ScreenProfile.KEY_ROUND_ENABLED,ScreenProfile.KEY_MODE,
                     "player_volume_gain", "ui_rotatory_enable", "ui_rotatory_sensitivity", "dpi",
-                    SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED}){
+                    SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED,SharedPreferencesUtil.DISABLE_ANIMATION,SharedPreferencesUtil.UI_ANIM_SCALE}){
                 Object v=prior.get(key);if(v instanceof Boolean)e.putBoolean(key,(Boolean)v);
                 else if(v instanceof Integer)e.putInt(key,(Integer)v);
                 else if(v instanceof Float)e.putFloat(key,(Float)v);

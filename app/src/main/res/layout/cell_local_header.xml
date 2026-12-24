@@ -99,6 +99,11 @@
         android:id="@+id/local_video_entry"
         layout="@layout/view_audio_entry_card" />
 
+    <!-- 刷视频：把缓存视频做成竖屏信息流，入口同样只在主页面有视频缓存时显示 -->
+    <include
+        android:id="@+id/local_feed_entry"
+        layout="@layout/view_audio_entry_card" />
+
     <!-- 空态放在列表头内部：外部 emptyTip 是 centerVertical，会和固定的下载/听歌入口叠在一起 -->
     <TextView
         android:id="@+id/local_empty"

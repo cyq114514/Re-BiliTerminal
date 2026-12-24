@@ -56,6 +56,9 @@ class StandardContracts(unittest.TestCase):
                 required = set(policy["required_methods"])
                 shared = {PKG + "UiSmokeTest#" + name for name in (
                     "replyComposerEntryByTouch", "honestCommentCountOnNormalPaging",
+                    "commentReadDenialStopsAlternateRequests",
+                    "favoriteSubscriptionCardScrollsAndOpens",
+                    "notificationSettingsOptInViaActualTouch",
                     "settingsCrownAdjustsOnlyFocusedSoftwareGain",
                     "switchingEpisodeNeverWritesToPreviousCommentTarget",
                     "defaultGridRefreshesAccountOwnedBadges", "legacyMenuRefreshesAccountOwnedBadges")}

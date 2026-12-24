@@ -149,6 +149,9 @@ final class ReplyEpisodeTargetContract {
                 tapAndCheckWriter(device,ctx.getPackageName(),launches,SECOND);
                 assertNull("old coordinates may not open the previous writer while B loads",duringSwitch);
                 assertFalse("old writer unavailable while next episode is loading",staleEntry.get());
+                // The AndroidX callback enqueues the Intent before Instrumentation
+                // increments the blocking monitor on the same main-thread launch.
+                inst.waitForIdleSync();
                 assertTrue(launches.isEmpty());
                 assertEquals("both launches blocked before editor",2,blocker.getHits());
                 assertEquals("no account writes",0,writes.get());

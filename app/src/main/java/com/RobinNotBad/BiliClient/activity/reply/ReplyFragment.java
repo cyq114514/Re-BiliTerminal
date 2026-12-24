@@ -92,6 +92,8 @@ public class ReplyFragment extends RefreshListFragment {
 
     @Override public void onResume() {
         super.onResume();
+        // 缓存页返回时即使列表几何未变，也复核最新圆屏设置；apply 使用已有监听和原边距。
+        if (recyclerView != null) com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll.apply(recyclerView);
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, false)) {
             pageCounts = null;
             if (replyAdapter != null) replyAdapter.setLoadedCounts(-1, -1, -1);
@@ -202,6 +204,12 @@ public class ReplyFragment extends RefreshListFragment {
             int paddings = metrics.widthPixels / 6;
             recyclerView.setPadding(paddings, 0, paddings, 0);
         }
+
+        // 评论头的排序/计数也用于无顶栏的短视频评论页。首尾只补实际圆弧所需的滚动行程，
+        // 让操作可自然滚到圆内；同一 owner 按列表实际位置与原有边距算差值，不重复叠加顶部内缩。
+        // 方屏也登记同一 owner，以便缓存页返回时圆屏开关即时生效；owner 内部才决定圆弧行程。
+        com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll.applyWithRoundEdge(
+                recyclerView, getResources().getDimensionPixelSize(com.RobinNotBad.BiliClient.R.dimen.activity_padding_horizontal));
 
         setOnRefreshListener(() -> refresh(aid));
         setOnLoadMoreListener(this::continueLoading);
@@ -658,7 +666,7 @@ public class ReplyFragment extends RefreshListFragment {
                 //top_replies，置顶评论会整条消失（2026-11-27 反馈：消息跳转后看不到置顶）。
                 //这里单独补一次首页、只取置顶插到列表头；与普通列表重复的 rpid
                 //由下面的 filterDuplicateReplies 按"先到先得"去掉，所以置顶一定留得住
-                if (seek > 0) {
+                if (seek > 0 && result.isSuccess()) {
                     List<Reply> topList = new ArrayList<>();
                     ReplyApi.fillTopReplies(aid, pageType, pageSort, topList);
                     if (generation != loadGeneration) return;
@@ -683,7 +691,11 @@ public class ReplyFragment extends RefreshListFragment {
                     altDetail = "\n\n【改用时间排序重拉】\n"
                             + "成功=" + altResult.isSuccess() + " 条数=" + alt.size() + "\n"
                             + altResult.detail;
-                    if (altResult.isSuccess() && !alt.isEmpty()) {
+                    if (!altResult.isSuccess()) {
+                        // Never let an earlier successful empty page mask a denial (or
+                        // malformed/network failure). Do not probe other comment types.
+                        result = altResult;
+                    } else if (!alt.isEmpty()) {
                         Logu.d("ReplyFragment", "热度排序返回空但共 " + pageCount + " 条，改用时间排序拉到 " + alt.size() + " 条");
                         list = alt;
                         result = altResult;
@@ -701,7 +713,12 @@ public class ReplyFragment extends RefreshListFragment {
                         altDetail = (altDetail == null ? "" : altDetail) + "\n\n【改用 type=" + altType + " 重拉】\n"
                                 + "成功=" + typedResult.isSuccess() + " 条数=" + typed.size() + "\n"
                                 + typedResult.detail;
-                        if (typedResult.isSuccess() && !typed.isEmpty()) {
+                        if (!typedResult.isSuccess()) {
+                            // A denial in one alternate type is terminal. Only another
+                            // confirmed successful, empty result may advance the search.
+                            result = typedResult;
+                            break;
+                        } else if (!typed.isEmpty()) {
                             Logu.w("ReplyFragment", "评论类型兜底生效：type " + pageType + " → " + altType
                                     + "，拉到 " + typed.size() + " 条");
                             list = typed;
