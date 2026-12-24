@@ -1081,14 +1081,14 @@
                         android:id="@+id/switch_liquid_glass"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="液态玻璃（降级版）"
+                        android:text="液态玻璃"
                         android:textSize="14sp" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginHorizontal="2dp"
-                        android:text="默认关闭。开启后卡片更透、描边带高光，看起来像玻璃片；不含实时模糊（minSdk 19 与低端手表性能约束），返回其他页面生效。"
+                        android:text="默认关闭。卡片更透，边缘带高光。新版界面使用自定义壁纸时，网格菜单和设置首页、界面设置还会局部放大壁纸，按下时更明显。返回后生效。"
                         android:textSize="11sp" />
 
                 </LinearLayout>
