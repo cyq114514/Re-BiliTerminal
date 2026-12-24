@@ -205,7 +205,26 @@ final class CodenameAcceptance {
                 }
             });
         } while (result[0] == null && SystemClock.uptimeMillis() < end);
-        check(result[0] != null, "not visible " + activity.getLocalClassName() + "/" + resource);
+        if (result[0] == null) {
+            String[] details = {""};
+            runner.runOnMainSync(() -> {
+                View card = activity.findViewById(id);
+                details[0] = ",focus=" + activity.hasWindowFocus() + ",finishing=" + activity.isFinishing()
+                        + ",visibleRequired=" + requireVisible + ",decor="
+                        + activity.getWindow().getDecorView().getWidth() + "x" + activity.getWindow().getDecorView().getHeight()
+                        + (card == null ? ",view=missing" : ",view=" + card.getWidth() + "x" + card.getHeight()
+                        + ",visibility=" + card.getVisibility() + ",shown=" + card.isShown());
+            });
+            android.view.accessibility.AccessibilityNodeInfo root = runner.getUiAutomation().getRootInActiveWindow();
+            boolean ours = root != null && target.getPackageName().contentEquals(
+                    root.getPackageName() == null ? "" : root.getPackageName());
+            if (root != null) root.recycle();
+            AssertionError failure = new AssertionError("not visible " + activity.getLocalClassName() + "/"
+                    + resource + details[0] + ",appOwnedWindow=" + ours);
+            if (ours) try { capture("readiness-failure"); }
+            catch (Exception | AssertionError badShot) { failure.addSuppressed(badShot); }
+            throw failure;
+        }
         SystemClock.sleep(350);
         return result[0];
     }

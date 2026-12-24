@@ -54,6 +54,15 @@ cleanup() {
             fi
         fi
     fi
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        for phase in 100 180; do
+            local diagnostic="codename-$phase-readiness-failure.png"
+            if timeout 5 adb shell run-as "$app" ls "files/settings-acceptance/$diagnostic.b64" >/dev/null 2>&1; then
+                timeout 10 adb shell run-as "$app" cat "files/settings-acceptance/$diagnostic.b64" \
+                    | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$diagnostic" || :
+            fi
+        done
+    fi
     kill -TERM "$pid" 2>/dev/null || :
     for _ in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     kill -KILL "$pid" 2>/dev/null || :
@@ -87,6 +96,7 @@ run_suite() {
     local suite=$1 scale=$2 out="legacy-evidence/$1-$2.txt"
     adb shell am force-stop "$app"
     if ((API >= 21)); then adb shell input keyevent 224; fi
+    if ((API == 28)); then adb shell wm dismiss-keyguard; fi
     adb shell input keyevent 82
     timeout -k 5 130 adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"

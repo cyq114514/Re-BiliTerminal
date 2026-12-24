@@ -42,6 +42,8 @@ import java.util.Map;
 final class MenuMediaGlyphContract {
     private static final String[] KEYS = {"short_video", "follow_videos", "movie"};
     private static final String[] LABELS = {"短片", "追更", "电影"};
+    private static final int[] GLYPHS = {R.drawable.icon_menu_media_short,
+            R.drawable.icon_menu_media_follow, R.drawable.icon_menu_media_film};
     private static final Class<?>[] TARGETS = {ShortVideoPlayerActivity.class,
             FollowVideosActivity.class, MovieActivity.class};
 
@@ -159,6 +161,7 @@ final class MenuMediaGlyphContract {
                 throw error;
             }
             final MenuGlyphFrame[] frame = new MenuGlyphFrame[1];
+            StringBuilder maskMismatch = new StringBuilder();
             int[] xy = new int[2];
             Throwable[] problem = new Throwable[1];
             inst.runOnMainSync(() -> {
@@ -174,7 +177,8 @@ final class MenuMediaGlyphContract {
                     ImageView reference = android.view.LayoutInflater.from(grid.getContext())
                             .inflate(R.layout.cell_menu_grid, grid, false).findViewById(R.id.menu_icon);
                     for (int i = 0; i < 3; i++) {
-                        reference.setImageResource(MenuActivity.menuIconRes(KEYS[i]));
+                        require(MenuActivity.menuIconRes(KEYS[i]) == GLYPHS[i], "wrong icon resource for " + KEYS[i]);
+                        reference.setImageResource(GLYPHS[i]);
                         templates[i] = foregroundMask(reference.getDrawable());
                     }
                     for (int slot = 0; slot < columns; slot++) {
@@ -185,10 +189,12 @@ final class MenuMediaGlyphContract {
                         ImageView image = cell.findViewById(R.id.menu_icon);
                         require(LABELS[order[slot]].contentEquals(title.getText()) && image.isShown(), "wrong menu cell " + slot);
                         masks[slot] = foregroundMask(image.getDrawable());
-                        require(java.util.Arrays.equals(templates[order[slot]], masks[slot]), "wrong bound glyph "
-                                + KEYS[order[slot]] + ": slot=" + slot + ",cols=" + columns + ",mask diff="
-                                + difference(templates[order[slot]], masks[slot]) + ",type="
-                                + image.getDrawable().getClass().getSimpleName());
+                        int delta = difference(templates[order[slot]], masks[slot]);
+                        if (delta != 0) maskMismatch.append(" slot=").append(slot).append(" key=")
+                                .append(KEYS[order[slot]]).append(" diff=").append(delta)
+                                .append(" bound=").append(java.util.Arrays.hashCode(masks[slot]))
+                                .append(" template=").append(java.util.Arrays.hashCode(templates[order[slot]]))
+                                .append(" type=").append(image.getDrawable().getClass().getSimpleName());
                         if (slot == 1) {
                             frame[0] = new MenuGlyphFrame(image, templates, target, columns == 2);
                             Rect visible = new Rect();
@@ -218,6 +224,9 @@ final class MenuMediaGlyphContract {
             }
             try { if (columns == 2 || target == 1) save(inst, ctx, stem, proven); }
             finally { proven.recycle(); }
+            // Save the actual composited frame first: preserve the numeric discrepancy and its
+            // on-screen evidence even if the separate exact bound-resource contract fails.
+            require(maskMismatch.length() == 0, "canonical bound glyph mismatch:" + maskMismatch + " " + stem);
             for (int i = 0; i < 3; i++) {
                 monitors[i] = inst.addMonitor(TARGETS[i].getName(), new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
             }
@@ -245,16 +254,27 @@ final class MenuMediaGlyphContract {
         require(icon != null && icon.getConstantState() != null, "missing drawable resource state");
         // Never resize the drawable mounted in a live ImageView or reuse its platform bitmap cache.
         icon = icon.getConstantState().newDrawable().mutate();
-        final int side = 20;
-        Rect old = new Rect(icon.getBounds());
-        Bitmap b = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
-        int[] mask = new int[side * side]; int lit = 0;
+        // Render larger than the watch raster cache, then area-sample the same canonical
+        // 20x20 mask. Reading single antialias boundary pixels from an already displayed
+        // VectorDrawable can differ from a freshly loaded instance on API30.
+        final int side = 20, samples = 12, size = side * samples;
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        int[] scan = new int[size * samples], mask = new int[side * side];
+        int lit = 0;
         try {
-            icon.setBounds(0, 0, side, side);
+            icon.setBounds(0, 0, size, size);
             icon.draw(new Canvas(b));
-            b.getPixels(mask, 0, side, 0, 0, side, side);
-            for (int i = 0; i < mask.length; i++) { mask[i] = (mask[i] >>> 24) >= 128 ? 1 : 0; lit += mask[i]; }
-        } finally { icon.setBounds(old); b.recycle(); }
+            for (int y = 0; y < side; y++) {
+                b.getPixels(scan, 0, size, 0, y * samples, size, samples);
+                for (int x = 0; x < side; x++) {
+                    int sum = 0;
+                    for (int sy = 0; sy < samples; sy++)
+                        for (int sx = 0; sx < samples; sx++) sum += scan[sy * size + x * samples + sx] >>> 24;
+                    mask[y * side + x] = sum >= 128 * samples * samples ? 1 : 0;
+                    lit += mask[y * side + x];
+                }
+            }
+        } finally { b.recycle(); }
         require(lit > 15 && lit < 330, "empty/opaque glyph: " + lit);
         return mask;
     }

@@ -13,10 +13,13 @@ diagnose() {
     local rc=$?
     trap - EXIT
     if (( rc != 0 )); then
-        local shot=menu-media-readiness-failure.png
-        if adb shell run-as "$pkg" test -f "/sdcard/Android/data/$pkg/files/ui-shots/$shot"; then
-            adb exec-out run-as "$pkg" cat "/sdcard/Android/data/$pkg/files/ui-shots/$shot" > "$out/$shot" || :
-        fi
+        local shot
+        for shot in menu-media-readiness-failure.png "menu-media-$shape-180.png" \
+                menu-media-"$shape"-2col-{short_video,follow_videos,movie}-180.png; do
+            if adb shell run-as "$pkg" test -f "/sdcard/Android/data/$pkg/files/ui-shots/$shot"; then
+                adb exec-out run-as "$pkg" cat "/sdcard/Android/data/$pkg/files/ui-shots/$shot" > "$out/$shot" || :
+            fi
+        done
     fi
     exit "$rc"
 }
