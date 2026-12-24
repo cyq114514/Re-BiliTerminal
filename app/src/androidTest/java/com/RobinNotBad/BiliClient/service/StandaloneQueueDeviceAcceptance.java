@@ -18,6 +18,8 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.GetIntentActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
+import com.RobinNotBad.BiliClient.activity.player.AudioQueueActivity;
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.ui.Api28DebugWarning;
@@ -97,6 +99,17 @@ public final class StandaloneQueueDeviceAcceptance {
                 layout.draw(canvas);
             }else return null;
             int[] argb=new int[width*height];reference.getPixels(argb,0,width,0,0,width,height);
+            if(round&&target.getId()==R.id.btnPlayMode){
+                // Generated pre-Lollipop vector PNGs must use the current theme, including
+                // the '1' repeat icon. This checks actual tinted drawable ink, not the background.
+                int onSurface=ThemeManager.getOnSurface(),opaqueThemeInk=0;
+                for(int c:argb)if((c>>>24)>=220
+                        &&Math.abs(android.graphics.Color.red(c)-android.graphics.Color.red(onSurface))<=3
+                        &&Math.abs(android.graphics.Color.green(c)-android.graphics.Color.green(onSurface))<=3
+                        &&Math.abs(android.graphics.Color.blue(c)-android.graphics.Color.blue(onSurface))<=3)
+                    opaqueThemeInk++;
+                if(opaqueThemeInk<8)return null;
+            }
             Rect actualInk=new Rect();boolean seen=false;
             for(int y=0;y<height;y++)for(int x=0;x<width;x++){
                 if((argb[y*width+x]>>>24)<96)continue;
@@ -298,6 +311,11 @@ public final class StandaloneQueueDeviceAcceptance {
                         android.util.Log.i("AU-QA","QUEUE_TOUCH stage="+stage+" shape="+shape+" id="+id+
                                 " xy="+last.x+","+last.y+" visible="+last.visible.toShortString()+" bright="+light+
                                 " glyphCorrelation="+score[0]+" glyphContrast="+score[1]+" templateRange="+score[2]+" drags="+drags);
+                        if("square".equals(shape)&&AudioQueue.get().isStandaloneAudio()){
+                            // This is the native 240×240, actual 1.8x fixture. Primary
+                            // transport and mode may need one small scroll, not ten.
+                            check(drags<=2,"tiny standalone "+stage+" requires "+drags+" real drags");
+                        }
                         long down=SystemClock.uptimeMillis();
                         for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
                             MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,last.x,last.y,0);
@@ -610,6 +628,19 @@ public final class StandaloneQueueDeviceAcceptance {
             await(()->nativePlayer()==secondGain.player&&AudioPlayerService.isPlaying()&&nativeClock()>=150&&nativeClock()<2500,
                     6500,"explicit repeat did not restart the same IJK clock");
             check(AudioQueue.get().current()==cardOwner&&streams.get()==finalStreams&&gainCalls.get()==2,"repeat rebuilt native source");
+            if(round){
+                // Return from the real local queue Activity. The existing player receives
+                // a real resume/theme rebind, and the same once tap below must still see
+                // readable, theme-colored repeat ink and operate the same native player.
+                Activity queuePage=inst.startActivitySync(new Intent(ctx,AudioQueueActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                try{check(queuePage instanceof AudioQueueActivity,"queue activity did not open");}
+                finally{inst.runOnMainSync(queuePage::finish);}
+                inst.waitForIdleSync();
+                check(!cardPage.isFinishing()&&AudioQueue.get().current()==cardOwner
+                        &&nativePlayer()==secondGain.player&&streams.get()==finalStreams,
+                        "return from local queue lost repeating AU");
+            }
             tap(inst,cardPage,R.id.btnPlayMode,"once");
             await(()->AudioQueue.get().getPlayMode()==0&&prefs.getInt(AudioQueue.KEY_SINGLE_AUDIO_PLAY_MODE,-1)==0,
                     3000,"play-once button not applied");

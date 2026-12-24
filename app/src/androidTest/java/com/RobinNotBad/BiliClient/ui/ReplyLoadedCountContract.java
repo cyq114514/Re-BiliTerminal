@@ -340,6 +340,7 @@ final class ReplyLoadedCountContract {
         // A half-screen reverse fling may overshoot the top: that is an intentional refresh and
         // correctly starts a NEW count. Return gently by real touch and stop on actual visibility.
         int settlePolls = 0;
+        String lastExternal = "not queried";
         for (int n=0; n<=80; n++) {
             assertNormalReads(first.get(),second.get());
             assertEquals("no account write while returning to header",0,writes.get());
@@ -375,11 +376,13 @@ final class ReplyLoadedCountContract {
             if (headerObservation[0] != null)
                 System.out.println("REPLY_RETURN_HEADER geometry="+headerObservation[0].describe());
             if (reached[0]) {
-                ExternalCountObservation outside=observeExternalCount(automation,pkg,PAGED_LABEL,headerObservation[0].bounds);
+                ExternalCountObservation outside=observeExternalCount(automation,pkg,PAGED_LABEL,headerObservation[0]);
+                lastExternal=outside.describe();
                 if (outside.matched) {
                     SystemClock.sleep(80);
                     CountObservation settled = observeAttachedCount(inst,fragment,PAGED_LABEL);
-                    ExternalCountObservation settledOutside=observeExternalCount(automation,pkg,PAGED_LABEL,settled.bounds);
+                    ExternalCountObservation settledOutside=observeExternalCount(automation,pkg,PAGED_LABEL,settled);
+                    lastExternal=settledOutside.describe();
                     assertNormalReads(first.get(),second.get());
                     assertEquals("no account write while settling header",0,writes.get());
                     if (settled.ready() && !settled.settling && settledOutside.matched) {
@@ -396,9 +399,15 @@ final class ReplyLoadedCountContract {
                 }
             }
             if (waitForLayout[0]) {
-                assertTrue("complete physically readable and externally visible count did not settle: "
-                        +(headerObservation[0]==null?"not attached":headerObservation[0].describe()),
-                        ++settlePolls<=8);
+                if (++settlePolls>8) {
+                    String failure="complete physically readable and externally visible count did not settle: "
+                            +(headerObservation[0]==null?"not attached":headerObservation[0].describe())
+                            +" external="+lastExternal+" page1="+first.get()+" page2="+second.get()+" writes="+writes.get();
+                    // Keep the precise external failure in the terminal test stream, even if
+                    // the later tests overwrite the emulator's logcat ring.
+                    reportWitness(inst,"REPLY_RETURN_EXTERNAL_FAILED "+failure);
+                    fail(failure);
+                }
                 SystemClock.sleep(80);
                 n--;
                 continue;
@@ -505,7 +514,7 @@ final class ReplyLoadedCountContract {
         try {
             automation.setServiceInfo(info);
             CountObservation observed=observeAttachedCount(inst,fragment,PAGED_LABEL);
-            ExternalCountObservation external=observeExternalCount(automation,pkg,PAGED_LABEL,observed.bounds);
+            ExternalCountObservation external=observeExternalCount(automation,pkg,PAGED_LABEL,observed);
             assertTrue("the whole paging count must remain exposed before sorting: "+observed.describe()+" "+external.describe(),
                     observed.ready() && !observed.settling && external.matched);
             assertNormalReads(first.get(),second.get());
@@ -665,7 +674,7 @@ final class ReplyLoadedCountContract {
                 assertEquals("no account write while waiting for refreshed header",0,writes.get());
                 CountObservation observed = observeAttachedCount(inst,fragment,expected);
                 attached = observed.describe();
-                ExternalCountObservation outside = observeExternalCount(automation,pkg,expected,observed.bounds);
+                ExternalCountObservation outside = observeExternalCount(automation,pkg,expected,observed);
                 external = outside.describe();
                 if (observed.ready() && !observed.settling && outside.matched && first.get() == expectedFirst) {
                     captureCountFrame(ctx,device,pkg,"honest-reply-paging-refresh-"+expectedFirst+".png");
@@ -876,38 +885,74 @@ final class ReplyLoadedCountContract {
     }
 
     private static final class ExternalCountObservation {
-        boolean matched, root;
-        int candidates, visible, clickable, important, exact, overlap;
+        boolean matched, root, rootFresh, rootOwner, idleAttempted, eventIdle;
+        int rootWindow=-1, candidates, fresh, sameId, sameWindow, owner, visible, clickable, important, exact, overlap;
         String describe() {
-            return "root="+root+" candidates="+candidates+" visible="+visible+" clickable="+clickable
+            return "root="+root+" rootFresh="+rootFresh+" rootOwner="+rootOwner+" rootWindow="+rootWindow
+                    +" idleAttempted="+idleAttempted+" eventIdle="+eventIdle
+                    +" candidates="+candidates+" fresh="+fresh+" sameId="+sameId+" sameWindow="+sameWindow
+                    +" owner="+owner+" visible="+visible+" clickable="+clickable
                     +" important="+important+" exact="+exact+" overlap="+overlap+" matched="+matched;
         }
     }
 
     private static ExternalCountObservation observeExternalCount(UiAutomation automation,String pkg,
-                                                                  String expected,Rect renderedBounds) {
+                                                                  String expected,CountObservation rendered) {
         ExternalCountObservation o = new ExternalCountObservation();
+        // RecyclerView may have completed layout while the external accessibility event
+        // stream still reports the old header bounds. Wait for actual event quiescence,
+        // not another touch or a longer arbitrary sleep. Ongoing legitimate events do
+        // not themselves fail the test: only a newly refreshed external node can pass it.
+        if (rendered.ready() && !rendered.settling) {
+            o.idleAttempted=true;
+            try {
+                automation.waitForIdle(120,400);
+                o.eventIdle=true;
+            } catch (java.util.concurrent.TimeoutException busy) {
+                // Still demand the fresh result below, within the original poll budget.
+            }
+        }
         AccessibilityNodeInfo root = automation.getRootInActiveWindow();
         if (root == null) return o;
         o.root=true;
         try {
-            java.util.List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(pkg+":id/count_label");
+            // The public refresh() API fetches the current accessibility state instead of
+            // trusting the previous cached object. Never accept a retired/inactive window
+            // or search behind another app/dialog for a convenient match.
+            o.rootFresh=root.refresh();
+            if (!o.rootFresh) return o;
+            o.rootWindow=root.getWindowId();
+            o.rootOwner=root.getPackageName()!=null && pkg.contentEquals(root.getPackageName());
+            if (!o.rootOwner) return o;
+            String id=pkg+":id/count_label";
+            java.util.List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(id);
             try {
                 for (AccessibilityNodeInfo node : nodes) {
                     ++o.candidates;
+                    // An ID lookup can return an object from before the last scroll/rebind.
+                    // The same external node must still exist and expose the exact current
+                    // state; a failed refresh is not evidence of a user-visible control.
+                    if (!node.refresh()) continue;
+                    ++o.fresh;
+                    boolean sameId=id.equals(node.getViewIdResourceName());
+                    boolean sameWindow=node.getWindowId()==o.rootWindow;
+                    boolean owner=node.getPackageName()!=null && pkg.contentEquals(node.getPackageName());
                     boolean shown = node.isVisibleToUser(), clickable = node.isClickable();
                     boolean important = node.isImportantForAccessibility(), exact =
                             node.getText()!=null && expected.contentEquals(node.getText());
                     Rect bounds = new Rect();
                     node.getBoundsInScreen(bounds);
-                    boolean overlap = !bounds.isEmpty() && Rect.intersects(bounds,renderedBounds);
+                    boolean overlap = !bounds.isEmpty() && Rect.intersects(bounds,rendered.bounds);
+                    if (sameId) ++o.sameId;
+                    if (sameWindow) ++o.sameWindow;
+                    if (owner) ++o.owner;
                     if (shown) ++o.visible;
                     if (clickable) ++o.clickable;
                     if (important) ++o.important;
                     if (exact) ++o.exact;
                     if (overlap) ++o.overlap;
-                    if (node.getPackageName()!=null && pkg.contentEquals(node.getPackageName())
-                            && shown && clickable && important && exact && overlap) o.matched=true;
+                    if (owner && sameId && sameWindow && shown && clickable && important && exact && overlap)
+                        o.matched=true;
                 }
             } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
         } finally { root.recycle(); }

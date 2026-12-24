@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.PorterDuff;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -50,6 +51,7 @@ import com.RobinNotBad.BiliClient.util.PressFeedback;
 import com.RobinNotBad.BiliClient.util.RoundMorePage;
 import com.RobinNotBad.BiliClient.util.RoundVolumeOverlay;
 import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
@@ -188,6 +190,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
         int widthPx = metrics.widthPixels, heightPx = metrics.heightPixels;
         float density = metrics.density;
+        boolean compactStandalone = shouldPinStandaloneControls();
+        // App density overrides may over-report resource dimensions on some watch ROMs.
+        if (compactStandalone && getScreenProfile() != null) {
+            widthPx = Math.min(widthPx, getScreenProfile().widthPx);
+            heightPx = Math.min(heightPx, getScreenProfile().heightPx);
+        }
 
         // 封面：取屏宽 56% 与屏高 30% 的较小值，夹在「96dp（且不超半屏宽）」~240dp
         int coverSide = (int) Math.min(widthPx * 0.56f, heightPx * 0.30f);
@@ -206,7 +214,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         VideoCard item = AudioQueue.get().current();
         boolean compactCache = item != null
                 && CacheAudioControls.pinFirst(item.localPath, widthPx, heightPx, density);
-        if (compactCache) {
+        if (compactCache || compactStandalone) {
             int maxHeight = CacheAudioControls.heightCap(heightPx, density);
             sideBtn = Math.min(sideBtn, maxHeight);
             playBtn = Math.min(playBtn, maxHeight);
@@ -214,16 +222,53 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         applySize(findViewById(R.id.btnPrev), sideBtn, sideBtn);
         applySize(findViewById(R.id.btnNext), sideBtn, sideBtn);
         applyPlayButtonSize(playBtn, gap);
-        if (compactCache) {
-            View row = findViewById(R.id.controls);
-            if (row != null && row.getParent() instanceof android.widget.LinearLayout) {
-                android.widget.LinearLayout column = (android.widget.LinearLayout) row.getParent();
-                if (column.indexOfChild(row) > 0) {
-                    column.removeView(row);
-                    column.addView(row, 0);
-                }
-            }
+        reorderSquareControls(compactCache, compactStandalone);
+    }
+
+    private boolean compactStandaloneControls;
+    private int originalControlsIndex = -1, originalModeIndex = -1;
+
+    private boolean shouldPinStandaloneControls() {
+        if (roundMode) return false;
+        ScreenProfile.Profile profile = getScreenProfile();
+        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        return CacheAudioControls.pinStandaloneFirst(AudioQueue.get().isStandaloneAudio(),
+                profile == null ? metrics.widthPixels : profile.widthPx,
+                profile == null ? metrics.heightPixels : profile.heightPx, metrics.density);
+    }
+
+    private void reorderSquareControls(boolean compactCache, boolean compactStandalone) {
+        View row = findViewById(R.id.controls);
+        View mode = findViewById(R.id.btnPlayMode);
+        if (row == null || !(row.getParent() instanceof android.widget.LinearLayout)) return;
+        android.widget.LinearLayout column = (android.widget.LinearLayout) row.getParent();
+        if (mode == null || mode.getParent() != column) return;
+        if (originalControlsIndex < 0) {
+            originalControlsIndex = column.indexOfChild(row);
+            originalModeIndex = column.indexOfChild(mode);
         }
+        if (compactStandaloneControls && !compactStandalone) {
+            // A retained Activity may see the queue change back to a folder. Restore the
+            // existing XML order before applying the unchanged local-cache behavior.
+            column.removeView(row);
+            column.removeView(mode);
+            column.addView(row, originalControlsIndex);
+            column.addView(mode, originalModeIndex);
+        }
+        if (compactStandalone) {
+            // No duplicate action or label: move the original primary controls together,
+            // ahead of artwork, only on a very small standalone square playback page.
+            if (column.indexOfChild(row) != 0 || column.indexOfChild(mode) != 1) {
+                column.removeView(row);
+                column.removeView(mode);
+                column.addView(row, 0);
+                column.addView(mode, 1);
+            }
+        } else if (compactCache && column.indexOfChild(row) > 0) {
+            column.removeView(row);
+            column.addView(row, 0);
+        }
+        compactStandaloneControls = compactStandalone;
     }
 
     private void applySize(android.view.View view, int width, int height) {
@@ -459,6 +504,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             return;
         }
 
+        if (!roundMode && shouldPinStandaloneControls() != compactStandaloneControls) {
+            applyResponsiveLayout();
+        }
         title.setText(item.title);
         String modeName = AudioQueue.get().currentPlayModeName();
         if (btnPlayMode != null && !modeName.contentEquals(btnPlayMode.getContentDescription() == null
@@ -1319,6 +1367,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (upName != null) upName.setTextColor(onSurfaceVariant);
         RoundPlayerUi.styleRoundPlayButton(btnPlay);
         RoundPlayerUi.styleRoundSeekBar(seekBar);
+        updateRoundPlayModeIcon();
         if (coverCard instanceof MaterialCardView) {
             MaterialCardView card = (MaterialCardView) coverCard;
             card.setCardBackgroundColor(ThemeManager.getSurfaceContainer());
@@ -1456,7 +1505,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         int res = mode == AudioQueue.MODE_SINGLE_LOOP ? R.drawable.icon_loop_one
                 : (mode == AudioQueue.MODE_RANDOM ? R.drawable.icon_round_shuffle
                 : (AudioQueue.get().isStandaloneAudio() ? R.drawable.icon_play_16 : R.drawable.icon_loop));
-        if (btnPlayModeIcon != null) btnPlayModeIcon.setImageResource(res);
+        if (btnPlayModeIcon != null) {
+            btnPlayModeIcon.setImageResource(res);
+            // API 19 uses the generated PNG for this vector. Rebind against the current
+            // theme after each resource change (and after resume), not its baked fill.
+            btnPlayModeIcon.setColorFilter(ThemeManager.getOnSurface(), PorterDuff.Mode.SRC_IN);
+        }
         if (btnPlayMode != null) btnPlayMode.setText("");
     }
 
