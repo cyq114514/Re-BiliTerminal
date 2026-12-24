@@ -262,7 +262,7 @@ public class SettingUIActivity extends BaseActivity {
                 edgeFade.setEnabled(enabled);
             });
 
-            //液态玻璃（降级版）：默认关闭，即时写 SP，返回其它页面生效
+            //液态玻璃：默认关闭，即时写 SP，返回其它页面生效
             liquidGlass = findViewById(R.id.switch_liquid_glass);
             liquidGlass.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, false));
             liquidGlass.setOnCheckedChangeListener((buttonView, isChecked) -> {
