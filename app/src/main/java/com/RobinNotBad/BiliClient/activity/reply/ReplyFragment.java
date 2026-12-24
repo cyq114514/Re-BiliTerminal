@@ -666,7 +666,7 @@ public class ReplyFragment extends RefreshListFragment {
                 //top_replies，置顶评论会整条消失（2026-11-27 反馈：消息跳转后看不到置顶）。
                 //这里单独补一次首页、只取置顶插到列表头；与普通列表重复的 rpid
                 //由下面的 filterDuplicateReplies 按"先到先得"去掉，所以置顶一定留得住
-                if (seek > 0) {
+                if (seek > 0 && result.isSuccess()) {
                     List<Reply> topList = new ArrayList<>();
                     ReplyApi.fillTopReplies(aid, pageType, pageSort, topList);
                     if (generation != loadGeneration) return;
@@ -691,7 +691,11 @@ public class ReplyFragment extends RefreshListFragment {
                     altDetail = "\n\n【改用时间排序重拉】\n"
                             + "成功=" + altResult.isSuccess() + " 条数=" + alt.size() + "\n"
                             + altResult.detail;
-                    if (altResult.isSuccess() && !alt.isEmpty()) {
+                    if (!altResult.isSuccess()) {
+                        // Never let an earlier successful empty page mask a denial (or
+                        // malformed/network failure). Do not probe other comment types.
+                        result = altResult;
+                    } else if (!alt.isEmpty()) {
                         Logu.d("ReplyFragment", "热度排序返回空但共 " + pageCount + " 条，改用时间排序拉到 " + alt.size() + " 条");
                         list = alt;
                         result = altResult;
@@ -709,7 +713,12 @@ public class ReplyFragment extends RefreshListFragment {
                         altDetail = (altDetail == null ? "" : altDetail) + "\n\n【改用 type=" + altType + " 重拉】\n"
                                 + "成功=" + typedResult.isSuccess() + " 条数=" + typed.size() + "\n"
                                 + typedResult.detail;
-                        if (typedResult.isSuccess() && !typed.isEmpty()) {
+                        if (!typedResult.isSuccess()) {
+                            // A denial in one alternate type is terminal. Only another
+                            // confirmed successful, empty result may advance the search.
+                            result = typedResult;
+                            break;
+                        } else if (!typed.isEmpty()) {
                             Logu.w("ReplyFragment", "评论类型兜底生效：type " + pageType + " → " + altType
                                     + "，拉到 " + typed.size() + " 条");
                             list = typed;
