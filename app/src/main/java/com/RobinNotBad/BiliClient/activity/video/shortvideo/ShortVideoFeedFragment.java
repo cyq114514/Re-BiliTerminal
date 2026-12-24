@@ -2063,6 +2063,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             videoSurface.release();
             videoSurface = null;
         }
+        if (localFeed && recyclerView != null) recyclerView.setAdapter(null);
         recyclerView = null;
         textureView = null;
         super.onDestroyView();

@@ -3,10 +3,6 @@ package com.RobinNotBad.BiliClient.activity.user.favorite;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
-import android.view.View;
-import android.widget.TextView;
-
-
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
 import com.RobinNotBad.BiliClient.adapter.favorite.FavoriteFolderAdapter;
@@ -42,12 +38,9 @@ public class FavoriteFolderListActivity extends RefreshListActivity {
         folderList = new ArrayList<>();
 
         final long pageAccountGeneration = NetWorkUtil.getAccountGeneration();
+        Runnable openSubscriptions = null;
         if (!readOnly && NetWorkUtil.isCurrentReadAccount(mid, pageAccountGeneration)) {
-            findViewById(R.id.filterBar).setVisibility(View.VISIBLE);
-            findViewById(R.id.filterUnfinished).setVisibility(View.GONE);
-            TextView subscriptions = findViewById(R.id.filterAll);
-            subscriptions.setText(R.string.subscription_title);
-            subscriptions.setOnClickListener(view -> {
+            openSubscriptions = () -> {
                 if (NetWorkUtil.isCurrentReadAccount(mid, pageAccountGeneration)) {
                     startActivity(new Intent(this, SubscriptionBrowseActivity.class)
                             .putExtra(SubscriptionBrowseActivity.EXTRA_MID, mid)
@@ -55,12 +48,27 @@ public class FavoriteFolderListActivity extends RefreshListActivity {
                 } else {
                     MsgUtil.showMsg(getString(R.string.subscription_account_changed));
                 }
-            });
+            };
         }
+
+        // Only the original subscription entry was available before the first successful
+        // folder load. Keep that entry reachable in the scrolling list without exposing
+        // create/aggregate/opus earlier than before (including after a failed first load).
+        if (openSubscriptions != null) attachAdapter(openSubscriptions, false);
 
         //注册下拉刷新：基类默认禁用且此前未注册，收藏夹数量此前只在创建/编辑回调后才刷新（X-03）
         setOnRefreshListener(this::loadFolders);
         loadFolders();
+    }
+
+    private void attachAdapter(Runnable openSubscriptions, boolean foldersLoaded) {
+        adapter = new FavoriteFolderAdapter(this, folderList, mid, readOnly, openSubscriptions, foldersLoaded);
+        //只读模式不挂创建/编辑回调：他人的收藏夹只能看
+        if (!readOnly) {
+            adapter.setOnCreateClickListener(this::showCreateDialog);
+            adapter.setOnLongClickListener(this::onFolderLongClick);
+        }
+        setAdapter(adapter);
     }
 
     private void loadFolders() {
@@ -86,15 +94,12 @@ public class FavoriteFolderListActivity extends RefreshListActivity {
         folderList.clear();
         folderList.addAll(loaded);
         if (adapter == null) {
-            adapter = new FavoriteFolderAdapter(this, folderList, mid, readOnly);
-            //只读模式不挂创建/编辑回调：他人的收藏夹只能看
-            if (!readOnly) {
-                adapter.setOnCreateClickListener(this::showCreateDialog);
-                adapter.setOnLongClickListener(this::onFolderLongClick);
-            }
-            setAdapter(adapter);
+            // Guest/read-only/invalid-session screens retain their original first-load timing.
+            attachAdapter(null, true);
         } else {
-            //刷新时复用同一个 adapter：数据与通知在同一帧内完成，RecyclerView 不会读到中间态
+            // First successful load reveals the other actions and folders in the same frame.
+            // Later failed refreshes leave the previous rows in place.
+            adapter.markFoldersLoaded();
             adapter.notifyDataSetChanged();
         }
         //他人主页没有公开夹时给出明确空态；自己的收藏页仍保留创建入口与图文收藏夹

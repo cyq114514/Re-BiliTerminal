@@ -57,6 +57,7 @@ class StandardContracts(unittest.TestCase):
                 shared = {PKG + "UiSmokeTest#" + name for name in (
                     "replyComposerEntryByTouch", "honestCommentCountOnNormalPaging",
                     "commentReadDenialStopsAlternateRequests",
+                    "favoriteSubscriptionCardScrollsAndOpens",
                     "settingsCrownAdjustsOnlyFocusedSoftwareGain",
                     "switchingEpisodeNeverWritesToPreviousCommentTarget",
                     "defaultGridRefreshesAccountOwnedBadges", "legacyMenuRefreshesAccountOwnedBadges")}

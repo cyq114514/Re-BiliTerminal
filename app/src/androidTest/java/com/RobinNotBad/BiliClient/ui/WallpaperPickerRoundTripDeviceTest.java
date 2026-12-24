@@ -14,7 +14,9 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.SystemClock;
+import android.util.Xml;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -29,6 +31,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.image.BuiltinImagePickerActivity;
 import com.RobinNotBad.BiliClient.activity.settings.WallpaperLibraryActivity;
 import com.RobinNotBad.BiliClient.util.BackgroundManager;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.WallpaperLibrary;
 import com.RobinNotBad.BiliClient.util.WallpaperRotation;
 
@@ -37,6 +40,10 @@ import org.junit.runner.RunWith;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
+import java.io.IOException;
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -71,6 +78,10 @@ public class WallpaperPickerRoundTripDeviceTest {
             await(() -> WallpaperLibrary.getMode() == WallpaperRotation.ROTATE);
             assertEquals("Choosing rotation should not change this process", 0, WallpaperLibrary.getActiveSlot());
         }
+        // The UI completed and ActivityScenario closed normally. Verify the real
+        // asynchronous preference write while this instrumentation is still alive,
+        // before the host force-stops this process for the next cold launch.
+        awaitPersistedRotation(context, null);
     }
 
     @Test
@@ -100,11 +111,75 @@ public class WallpaperPickerRoundTripDeviceTest {
             });
         }
         assertEquals("Navigation within the process changed selection", expected, WallpaperLibrary.getActiveSlot());
+        awaitPersistedRotation(context, expected);
     }
 
     private static void requireOptIn() {
         assumeTrue("Run through the dedicated wallpaper fixture script",
                 "1".equals(InstrumentationRegistry.getArguments().getString("wallpaperFixture")));
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertTrue("Dedicated disposable debug emulator only",
+                "com.RobinNotBad.BiliClient.re.test".equals(context.getPackageName())
+                        && ("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE)));
+        assertTrue("Signed-out synthetic fixture only",
+                SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0L) == 0L
+                        && SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "").isEmpty());
+    }
+
+    // A SharedPreferences.getInt() read alone can see the in-memory value before
+    // apply() reaches disk. Observe only the two rotation integers in the actual
+    // app-private file; never write preferences, dump its contents, or fake a slot.
+    private static void awaitPersistedRotation(Context context, Integer expectedLast) {
+        File xml = new File(context.getApplicationInfo().dataDir, "shared_prefs/default.xml");
+        File backup = new File(xml.getPath() + ".bak");
+        long started = SystemClock.uptimeMillis();
+        do {
+            if (rotationIsPersisted(xml, backup, expectedLast)) {
+                android.os.Bundle report = new android.os.Bundle();
+                report.putString("stream", "\nWALLPAPER_DISK_WITNESS mode=6 last="
+                        + (expectedLast == null ? "not-required-in-prepare" : expectedLast)
+                        + " elapsedMs=" + (SystemClock.uptimeMillis()-started) + "\n");
+                InstrumentationRegistry.getInstrumentation().sendStatus(2, report);
+                return;
+            }
+            SystemClock.sleep(100);
+        } while (SystemClock.uptimeMillis()-started < TIMEOUT_MS);
+        throw new AssertionError("Actual rotation preferences did not persist before next cold launch (mode=6, last="
+                + (expectedLast == null ? "not-required-in-prepare" : expectedLast) + ")");
+    }
+
+    private static boolean rotationIsPersisted(File xml, File backup, Integer expectedLast) {
+        // SharedPreferencesImpl uses a backup during writes; don't accept a partially
+        // published file, and require full XML parsing rather than a text substring.
+        if (backup.exists() || !xml.isFile() || xml.length() > 1024 * 1024) return false;
+        Integer mode = null, last = null;
+        boolean map = false;
+        try (FileInputStream input = new FileInputStream(xml)) {
+            XmlPullParser parser = Xml.newPullParser();
+            parser.setInput(input, "UTF-8");
+            for (int event = parser.getEventType(); event != XmlPullParser.END_DOCUMENT; event = parser.next()) {
+                if (event != XmlPullParser.START_TAG) continue;
+                if (parser.getDepth() == 1) {
+                    if (map || !"map".equals(parser.getName())) return false;
+                    map = true;
+                }
+                String key = parser.getAttributeValue(null, "name");
+                if (!"wallpaper_library_mode".equals(key) && !"wallpaper_library_last".equals(key)) continue;
+                if (parser.getDepth() != 2 || !"int".equals(parser.getName())) return false;
+                int value = Integer.parseInt(parser.getAttributeValue(null, "value"));
+                if ("wallpaper_library_mode".equals(key)) {
+                    if (mode != null) return false;
+                    mode = value;
+                } else {
+                    if (last != null) return false;
+                    last = value;
+                }
+            }
+        } catch (IOException | XmlPullParserException | NumberFormatException incompleteWrite) {
+            return false;
+        }
+        return map && !backup.exists() && Integer.valueOf(WallpaperRotation.ROTATE).equals(mode)
+                && (expectedLast == null || expectedLast.equals(last));
     }
 
     private static void addGenerated(Instrumentation instr, ActivityScenario<WallpaperLibraryActivity> scenario,

@@ -13,6 +13,10 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.video.local.LocalFeedCover;
+import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import android.graphics.Bitmap;
+import com.bumptech.glide.Glide;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeApplier;
 import com.RobinNotBad.BiliClient.model.ShortVideoItem;
@@ -134,6 +138,12 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
     }
 
     @Override
+    public void onViewRecycled(@NonNull Holder holder) {
+        if (holder.localItem) holder.clearOwnedCover();
+        super.onViewRecycled(holder);
+    }
+
+    @Override
     public int getItemCount() {
         return items.size();
     }
@@ -158,6 +168,12 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
         boolean seeking = false;
         /** 本地缓存条目：隐藏点赞/收藏/评论/更多等需要联网的操作栏 */
         boolean localItem = false;
+        private long coverGeneration;
+        private long coverCompletedGeneration = -1;
+        private boolean coverLoading;
+        private String pendingLocalCover;
+        private int pendingCoverEdge;
+        private Bitmap ownedLocalCover;
 
         public Holder(@NonNull View itemView) {
             super(itemView);
@@ -305,7 +321,56 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
             //复用的 holder 会带着上一条的显隐状态，绑定时要按当前状态重新套一遍
             setControlsVisible(controlsVisible);
 
-            GlideUtil.request(coverImage, item.cover, 0, R.mipmap.placeholder);
+            clearOwnedCover();
+            if (localItem) {
+                // Local cache artwork never reaches a String-model failure log. The online
+                // feed continues to use the same Glide request and options as before.
+                if (ToolsUtil.isHostAlive(coverImage.getContext())) Glide.with(coverImage).clear(coverImage);
+                coverImage.setImageResource(R.mipmap.placeholder);
+                if (android.text.TextUtils.isEmpty(item.cover)) coverCompletedGeneration = coverGeneration;
+                else {
+                    pendingLocalCover = item.cover;
+                    android.util.DisplayMetrics metrics = coverImage.getResources().getDisplayMetrics();
+                    pendingCoverEdge = Math.max(metrics.widthPixels, metrics.heightPixels);
+                    startLocalCover();
+                }
+            } else GlideUtil.request(coverImage, item.cover, 0, R.mipmap.placeholder);
+        }
+
+        private void clearOwnedCover() {
+            coverGeneration++;
+            pendingLocalCover = null;
+            if (ownedLocalCover != null) {
+                coverImage.setImageDrawable(null);
+                // A bitmap already submitted to RenderThread must not be recycled prematurely.
+                ownedLocalCover = null;
+            }
+        }
+
+        /** One worker per holder at most; fast rebinds replace only the pending request. */
+        private void startLocalCover() {
+            if (coverLoading || pendingLocalCover == null) return;
+            final String path = pendingLocalCover;
+            final int edge = pendingCoverEdge;
+            final long generation = coverGeneration;
+            pendingLocalCover = null;
+            coverLoading = true;
+            CenterThreadPool.run(() -> {
+                Bitmap decoded = LocalFeedCover.decode(path, edge);
+                CenterThreadPool.runOnUiThread(() -> {
+                    coverLoading = false;
+                    boolean alive = ToolsUtil.isHostAlive(coverImage.getContext());
+                    if (alive && localItem && coverGeneration == generation) {
+                        coverCompletedGeneration = generation;
+                        if (decoded != null) {
+                            ownedLocalCover = decoded;
+                            coverImage.setImageBitmap(decoded);
+                        }
+                    } else if (decoded != null) decoded.recycle();
+                    if (alive && localItem) startLocalCover();
+                    else pendingLocalCover = null;
+                });
+            });
         }
 
         /**
