@@ -427,6 +427,20 @@ public class NetWorkUtil {
         return executeWithDoctypeRetry(getOkHttpInstance(), buildGetRequest(url, headers, redirectHandler));
     }
 
+    /** Status-aware API callers own their retry budget; do not retry an HTML denial here. */
+    public static Response getApiOnce(String url, ArrayList<String> headers) throws IOException {
+        if (NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted())
+            throw new java.io.InterruptedIOException("请求已取消");
+        Request request = buildGetRequest(url, headers, null);
+        try {
+            return NetworkCallScope.scopedCall(getOkHttpInstance(), HttpTrace.wrapAttempt(request, 1)).execute();
+        } catch (IOException e) {
+            if (NetworkCallScope.cancellingScope())
+                throw new java.io.InterruptedIOException("请求已取消");
+            throw e;
+        }
+    }
+
     /** Media has its own bounded retry policy; do not repeat a large GET as an API request. */
     public static Response getMediaOnce(String url, ArrayList<String> headers) throws IOException {
         // Preserve the same scoped client, cookie generation and redirect policy.

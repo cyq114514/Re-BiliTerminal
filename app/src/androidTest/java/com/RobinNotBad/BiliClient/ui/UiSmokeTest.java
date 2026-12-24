@@ -189,6 +189,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         ReplyLoadedCountContract.run();
     }
 
+    @Test(timeout = 60000)
+    public void commentReadDenialStopsAlternateRequests() throws Exception {
+        ReplyReadDenialContract.run();
+    }
+
     @Test(timeout = 45000)
     public void switchingEpisodeNeverWritesToPreviousCommentTarget() throws Exception {
         ReplyEpisodeTargetContract.run();

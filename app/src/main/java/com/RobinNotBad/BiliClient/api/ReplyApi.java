@@ -130,6 +130,9 @@ public class ReplyApi {
         public String message = "";
         /** cursor.all_count：平台声明的总数，不用于推断折叠原因；-1 表示接口未提供 */
         public long allCount = -1;
+        // Only a successful, non-empty first page with incompatible cursor schema
+        // may try the existing unsigned cursor endpoint. Denials never set this flag.
+        private boolean incompatibleCursor;
         /** 实际走的接口（wbi/main、main 或降级链），排查用 */
         public String endpoint = "";
         /** 调试详情：原始返回片段、游标、条数等，只在「显示详细接口错误」开关打开时展示 */
@@ -205,35 +208,41 @@ public class ReplyApi {
         //useWbi=true 走需 WBI 签名的 /x/v2/reply/wbi/main；useWbi=false 走无需签名的 /x/v2/reply/main 作为降级
         String path = useWbi ? "/x/v2/reply/wbi/main" : "/x/v2/reply/main";
         String url = "https://api.bilibili.com" + path + reqData;
-        String finalUrl = useWbi ? ConfInfoApi.signWBI(url) : url;
-        //直接用 JSONObject 解析，绕过 Gson 泛型/类型适配器偶发解析失败的问题（B站返回合法 JSON 但 Gson 可能返回 null）
-        //doctype 重试压到 2 次：外层 tryWithRetry 已有 3+1 次退避重试，两层相乘会把弱网加载拖到分钟级
-        JSONObject root = NetWorkUtil.getJson(finalUrl, NetWorkUtil.webHeaders, 2);
-        Logu.d("ReplyApi", "getRepliesLazy " + (useWbi ? "wbi" : "nowbi") + " type=" + type + " oid=" + oid + " sort=" + sort + " offset=" + pagination);
-
-        String endpoint = path + "?type=" + type + "&oid=" + oid + "&mode=" + sort
-                + (TextUtils.isEmpty(pagination) ? "" : "&offset=" + pagination);
-        int code = root.optInt("code", -1);
-        if (code != 0) {
-            String msg = root.optString("message", "");
-            Logu.w("ReplyApi", "getRepliesLazy api error code=" + code + " msg=" + msg);
-            ReplyResult err = ReplyResult.apiError(code, msg);
+        String endpoint = path + "?type=" + type + "&mode=" + sort;
+        final long generation = NetWorkUtil.getAccountGeneration();
+        String finalUrl;
+        try {
+            finalUrl = useWbi ? ConfInfoApi.signWBI(url) : url;
+        } catch (IOException | JSONException | RuntimeException ex) {
+            // A failed signing/key request is not permission to try an unsigned endpoint.
+            ReplyResult err = ReplyResult.netError("评论签名暂不可用");
             err.endpoint = endpoint;
-            err.detail = "endpoint=" + endpoint + "\n\nB站返回：\n" + truncateForDetail(root.toString());
             return err;
         }
+        if (generation != NetWorkUtil.getAccountGeneration()) return ReplyResult.netError("会话已变更");
+        JSONObject root;
+        try {
+            root = requestCommentPage(finalUrl);
+        } catch (ReplyReadRejected rejected) {
+            ReplyResult err = ReplyResult.apiError(rejected.code, "评论接口拒绝请求");
+            err.endpoint = endpoint;
+            err.detail = "endpoint=" + endpoint + "\nHTTP " + rejected.httpStatus + " / code=" + rejected.code;
+            return err;
+        }
+        Logu.d("ReplyApi", "getRepliesLazy " + (useWbi ? "wbi" : "nowbi"));
+
         JSONObject data = root.optJSONObject("data");
         if (data == null) {
             ReplyResult err = ReplyResult.netError("data 字段缺失");
             err.endpoint = endpoint;
-            err.detail = "endpoint=" + endpoint + "\n\nB站返回：\n" + truncateForDetail(root.toString());
             return err;
         }
         JSONObject cursor = data.optJSONObject("cursor");
         if (cursor == null) {
             ReplyResult err = ReplyResult.netError("cursor 字段缺失");
             err.endpoint = endpoint;
-            err.detail = "endpoint=" + endpoint + "\n\nB站返回：\n" + truncateForDetail(root.toString());
+            err.incompatibleCursor = rpid <= 0 && TextUtils.isEmpty(pagination)
+                    && hasIdentifiedReply(data.optJSONArray("replies"));
             return err;
         }
 
@@ -286,22 +295,102 @@ public class ReplyApi {
         } catch (JSONException ignored) {
             return;
         }
-        //wbi 失败时按主链路的同一口径降级到无签名接口，各试一次
-        for (int attempt = 0; attempt < 2; attempt++) {
-            boolean useWbi = attempt == 0;
+        // A successful empty top list is authoritative, and a denial is terminal.
+        // Never probe another endpoint merely because it might show more comments.
+        long accountGeneration = NetWorkUtil.getAccountGeneration();
+        try {
+            String url = ConfInfoApi.signWBI("https://api.bilibili.com/x/v2/reply/wbi/main" + reqData);
+            if (accountGeneration != NetWorkUtil.getAccountGeneration()) return;
+            JSONObject root = requestCommentPage(url);
+            if (accountGeneration != NetWorkUtil.getAccountGeneration()) return;
+            JSONObject data = root.optJSONObject("data");
+            JSONArray topReplies = data != null ? data.optJSONArray("top_replies") : null;
+            if (topReplies != null) analyzeReplyArray(true, topReplies, out);
+        } catch (Exception ex) {
+            Logu.w("ReplyApi", "fillTopReplies failed: " + ex.getClass().getSimpleName());
+        }
+    }
+
+    // Do not treat placeholders or broken rows as evidence that the server allowed
+    // an ordinary comment read. A valid root identity and real content are required.
+    private static boolean hasIdentifiedReply(JSONArray rows) {
+        if (rows == null) return false;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            Object id = row.opt("rpid");
+            if (!(id instanceof Number) && !(id instanceof String)) continue;
             try {
-                String path = useWbi ? "/x/v2/reply/wbi/main" : "/x/v2/reply/main";
-                String url = "https://api.bilibili.com" + path + reqData;
-                JSONObject root = NetWorkUtil.getJson(useWbi ? ConfInfoApi.signWBI(url) : url,
-                        NetWorkUtil.webHeaders, 2);
-                if (root.optInt("code", -1) != 0) continue;
-                JSONObject data = root.optJSONObject("data");
-                JSONArray topReplies = data != null ? data.optJSONArray("top_replies") : null;
-                if (topReplies != null) analyzeReplyArray(true, topReplies, out);
-                if (!out.isEmpty()) return;
-            } catch (Exception e) {
-                Logu.w("ReplyApi", "fillTopReplies(" + (useWbi ? "wbi" : "nowbi") + ") failed: " + e.getMessage());
+                if (Long.parseLong(id.toString()) <= 0) continue;
+            } catch (NumberFormatException invalid) {
+                continue;
             }
+            JSONObject content = row.optJSONObject("content");
+            if (content == null) continue;
+            Object message = content.opt("message");
+            if (message instanceof String && !((String) message).trim().isEmpty()) return true;
+            JSONArray pictures = content.optJSONArray("pictures");
+            if (pictures != null) for (int j = 0; j < pictures.length(); j++) {
+                JSONObject picture = pictures.optJSONObject(j);
+                if (picture == null) continue;
+                Object src = picture.opt("img_src"), url = picture.opt("img_url");
+                if ((src instanceof String && !((String) src).trim().isEmpty())
+                        || (url instanceof String && !((String) url).trim().isEmpty())) return true;
+            }
+        }
+        return false;
+    }
+
+    private static final class ReplyReadRejected extends IOException {
+        final int code, httpStatus;
+        ReplyReadRejected(int code, int httpStatus) {
+            this.code = code;
+            this.httpStatus = httpStatus;
+        }
+    }
+
+    private static Integer readCommentCode(JSONObject json) {
+        if (json == null) return null;
+        Object raw = json.opt("code");
+        if (raw instanceof Number) {
+            double value = ((Number) raw).doubleValue();
+            if (value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE && value == (int) value)
+                return (int) value;
+        } else if (raw instanceof String) {
+            try { return Integer.valueOf((String) raw); } catch (NumberFormatException ignored) { }
+        }
+        return null;
+    }
+
+    /** Preserve HTTP status and Bilibili business codes before considering retry/fallback. */
+    private static JSONObject requestCommentPage(String url) throws IOException, JSONException {
+        try (Response response = NetWorkUtil.getApiOnce(url, NetWorkUtil.webHeaders)) {
+            JSONObject json = null;
+            ResponseBody body = response.body();
+            if (body != null) {
+                try {
+                    json = new JSONObject(body.string());
+                } catch (JSONException malformed) {
+                    if (response.isSuccessful()) throw malformed;
+                } catch (IOException unreadable) {
+                    // A broken denial body must not erase the known HTTP status.
+                    if (response.code() >= 400 && response.code() < 500)
+                        throw new ReplyReadRejected(response.code(), response.code());
+                    throw unreadable;
+                }
+            }
+            Integer code = readCommentCode(json);
+            if (code != null && code != 0)
+                throw new ReplyReadRejected(code, response.code());
+            if (!response.isSuccessful()) {
+                // A gateway/server failure may merit a retry of the SAME request.
+                // HTTP 4xx (including 401/403/412/429), redirects and business errors do not.
+                if (response.code() >= 500 && response.code() < 600)
+                    throw new IOException("评论服务暂不可用");
+                throw new ReplyReadRejected(response.code(), response.code());
+            }
+            if (code == null) throw new JSONException("评论返回格式异常");
+            return json;
         }
     }
 
@@ -311,20 +400,33 @@ public class ReplyApi {
         return s.length() <= 800 ? s : s.substring(0, 800) + "…（共 " + s.length() + " 字符）";
     }
 
-    /**单条路径的重试包装：网络/解析异常时指数退避重试。*/
-    private static ReplyResult tryWithRetry(boolean useWbi, long oid, long rpid, String pagination, int type, int sort, List<Reply> replyArrayList) {
-        int maxRetry = useWbi ? 3 : 1;
+    /** One bounded transport retry on the signed endpoint; never retry a business denial. */
+    private static ReplyResult tryWithRetry(boolean useWbi, long oid, long rpid, String pagination,
+                                            int type, int sort, List<Reply> out, long accountGeneration) {
         for (int attempt = 0; ; attempt++) {
+            if (Thread.currentThread().isInterrupted() || accountGeneration != NetWorkUtil.getAccountGeneration()) {
+                return ReplyResult.netError("请求中断或会话已变更");
+            }
+            List<Reply> page = new ArrayList<>();
             try {
-                return getRepliesLazy(oid, rpid, pagination, type, sort, replyArrayList, useWbi);
-            } catch (Exception e) {
-                Logu.w("ReplyApi", "getRepliesLazy(" + (useWbi ? "wbi" : "nowbi") + ") attempt " + (attempt + 1) + " failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
-                if (attempt >= maxRetry) {
-                    return ReplyResult.netError(e.getClass().getSimpleName() + ": " + e.getMessage());
+                ReplyResult result = getRepliesLazy(oid, rpid, pagination, type, sort, page, useWbi);
+                if (accountGeneration != NetWorkUtil.getAccountGeneration()) {
+                    return ReplyResult.netError("会话已变更");
+                }
+                if (result.isSuccess()) out.addAll(page);
+                return result;
+            } catch (JSONException malformed) {
+                // HTML or malformed JSON may be a risk-control page. Do not probe another API.
+                return ReplyResult.netError("评论返回格式异常");
+            } catch (IOException transport) {
+                if (!useWbi || attempt >= 1 || transport instanceof java.io.InterruptedIOException
+                        || Thread.currentThread().isInterrupted()
+                        || accountGeneration != NetWorkUtil.getAccountGeneration()) {
+                    return ReplyResult.netError("评论网络请求失败");
                 }
                 try {
-                    Thread.sleep(1000L * (1L << attempt));   //指数退避：1s、2s、4s
-                } catch (InterruptedException ie) {
+                    Thread.sleep(1000L);
+                } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     return ReplyResult.netError("请求被中断");
                 }
@@ -333,23 +435,33 @@ public class ReplyApi {
     }
 
     /**
-     * 带重试与降级的评论加载入口：
-     * 1. 先走需 WBI 签名的 /x/v2/reply/wbi/main（主路径），网络异常时指数退避重试 3 次；
-     * 2. 若 WBI 路径失败（签名校验失败/网络异常/解析失败），降级到无需签名的 /x/v2/reply/main 再试 1 次；
-     * 3. 两条路径都失败时返回带详情的错误信息，便于上层提示与排查。
-     * API 业务错误（如 -404/-101/12002）不重试不降级，直接返回。
+     * Preserve the normal signed cursor route. A non-empty successful first page with
+     * incompatible cursor metadata may try the existing unsigned cursor route once.
+     * Never restart a continuation at page one or change endpoint after a denial.
      */
+    private static final String SIGNED_CURSOR = "wbi:";
+    private static final String UNSIGNED_CURSOR = "plain:";
+
     @NonNull
     public static ReplyResult getRepliesLazyWithRetry(long oid, long rpid, String pagination, int type, int sort, List<Reply> replyArrayList) {
-        ReplyResult result = tryWithRetry(true, oid, rpid, pagination, type, sort, replyArrayList);
-        if (result.isSuccess()) return result;
-        //WBI 路径失败：降级到无签名接口。先清空可能被部分填充的临时列表，避免降级返回时混入脏数据
-        Logu.w("ReplyApi", "wbi 路径失败(status=" + result.status + ")，降级到无签名接口");
-        replyArrayList.clear();
-        ReplyResult fallback = tryWithRetry(false, oid, rpid, pagination, type, sort, replyArrayList);
-        if (fallback.isSuccess()) return fallback;
-        //两条路径都失败，合并错误详情（优先 WBI 路径信息）
-        return ReplyResult.netError(result.message + " | 降级也失败：" + fallback.message);
+        long generation = NetWorkUtil.getAccountGeneration();
+        // Once a page is accepted, keep its endpoint for the lifetime of this
+        // cursor. The route prefix is internal; never send it to the server.
+        boolean useWbi = pagination == null || !pagination.startsWith(UNSIGNED_CURSOR);
+        String offset = pagination;
+        if (!useWbi) offset = pagination.substring(UNSIGNED_CURSOR.length());
+        else if (pagination != null && pagination.startsWith(SIGNED_CURSOR))
+            offset = pagination.substring(SIGNED_CURSOR.length());
+        ReplyResult result = tryWithRetry(useWbi, oid, rpid, offset, type, sort, replyArrayList, generation);
+        if (useWbi && result.incompatibleCursor && rpid <= 0 && TextUtils.isEmpty(pagination)
+                && !Thread.currentThread().isInterrupted() && generation == NetWorkUtil.getAccountGeneration()) {
+            Logu.w("ReplyApi", "首屏游标格式不兼容，尝试一次原有无签名接口");
+            useWbi = false;
+            result = tryWithRetry(false, oid, rpid, offset, type, sort, replyArrayList, generation);
+        }
+        if (result.isSuccess() && !result.isEnd())
+            result.nextOffset = (useWbi ? SIGNED_CURSOR : UNSIGNED_CURSOR) + result.nextOffset;
+        return result;
     }
 
     /**
